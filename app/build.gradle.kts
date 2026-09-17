@@ -1,0 +1,50 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    application
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(project(":quest-model"))
+    implementation(project(":formula"))
+    implementation(project(":parser-qm"))
+    implementation(project(":parser-qmm"))
+    implementation(project(":engine"))
+    implementation(project(":ui-cli"))
+    implementation(project(":galaxy-engine"))
+    implementation(project(":player-model"))
+    implementation(project(":player-engine"))
+    implementation(project(":multiplayer-engine"))
+    implementation(project(":save-model"))
+    implementation(libs.kotlin.coroutines.core)
+    implementation(libs.jackson.module.kotlin)
+    implementation(libs.jackson.databind)
+    implementation(libs.slf4j.api)
+    implementation(libs.slf4j.simple)
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+}
+
+application {
+    mainClass.set("org.oncraft.app.MainKt")
+    applicationDefaultJvmArgs = listOf(
+        "-Dfile.encoding=UTF-8",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+        "-Dsun.stdout.encoding=UTF-8",
+        "-Dsun.stderr.encoding=UTF-8",
+        "-Doncraft.galaxy.dir=${projectDir}/src/main/resources/galaxy"
+    )
+}
+
+tasks.named<org.gradle.api.tasks.application.CreateStartScripts>("startScripts") {
+    doLast {
+        val batFile = windowsScript
+        val content = batFile.readText()
+        if (!content.contains("chcp 65001")) {
+            batFile.writeText("@echo off\nchcp 65001 > nul\n" + content.removePrefix("@echo off\n"))
+        }
+    }
+}

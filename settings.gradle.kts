@@ -1,0 +1,18 @@
+rootProject.name = "oncraft"
+
+include(":core")
+include(":i18n")
+include(":quest-model")
+include(":formula")
+include(":parser-qm")
+include(":parser-qmm")
+include(":engine")
+include(":galaxy-model")
+include(":galaxy-engine")
+include(":player-model")
+include(":player-engine")
+include(":multiplayer-model")
+include(":multiplayer-engine")
+include(":save-model")
+include(":ui-cli")
+include(":app")

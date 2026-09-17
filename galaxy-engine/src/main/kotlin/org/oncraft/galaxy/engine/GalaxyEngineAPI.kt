@@ -1,0 +1,24 @@
+package org.oncraft.galaxy.engine
+
+import org.oncraft.core.errors.Result
+import org.oncraft.galaxy.model.Facility
+import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.galaxy.model.GalaxyState
+import org.oncraft.galaxy.model.Planet
+import org.oncraft.galaxy.model.Route
+import org.oncraft.galaxy.model.StarSystem
+
+interface GalaxyEngineAPI {
+    suspend fun start(galaxy: Galaxy): Result<GalaxyState>
+    suspend fun current(): Result<GalaxyState>
+    suspend fun galaxy(): Result<Galaxy>
+    suspend fun currentSystem(): Result<StarSystem>
+    suspend fun currentPlanet(): Result<Planet?>
+    suspend fun availableRoutes(): Result<List<Route>>
+    suspend fun travel(routeId: String): Result<GalaxyState>
+    suspend fun land(planetId: String): Result<GalaxyState>
+    suspend fun takeOff(): Result<GalaxyState>
+    suspend fun enterFacility(facilityId: String): Result<Facility>
+    suspend fun exitFacility(): Result<GalaxyState>
+    suspend fun restore(galaxy: Galaxy, state: GalaxyState): Result<GalaxyState>
+}

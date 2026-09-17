@@ -1,0 +1,49 @@
+{
+  "id": "short_circuit_test",
+  "title": "Short-Circuit Evaluation Test",
+  "startLocationId": "start",
+  "parameters": [
+    {"id": "hp", "type": "NUMBER", "initialValue": 100.0},
+    {"id": "alive", "type": "BOOLEAN", "initialValue": true}
+  ],
+  "locations": {
+    "start": {
+      "id": "start",
+      "title": "Start",
+      "text": "Testing short-circuit && and ||.\n\nConditions:\n  sc1: false && (hp / 0 > 0) — should be FALSE (short-circuit, no division)\n  sc2: true || (hp / 0 > 0) — should be TRUE (short-circuit, no division)\n\nIf short-circuit works, you should see transition to room2.",
+      "transitions": [
+        {
+          "id": "sc1_to_dead",
+          "target": "dead",
+          "text": "Dead path (should NOT appear — sc1 is false)",
+          "conditions": [{"expression": "false && (hp / 0 > 0)"}],
+          "actions": [],
+          "hidden": false
+        },
+        {
+          "id": "sc2_to_room2",
+          "target": "room2",
+          "text": "Go to room2 (sc2 is true)",
+          "conditions": [{"expression": "true || (hp / 0 > 0)"}],
+          "actions": [],
+          "hidden": false
+        }
+      ]
+    },
+    "room2": {
+      "id": "room2",
+      "title": "Room 2",
+      "text": "Short-circuit works! && and || correctly skip evaluation of the right side.\n\nNo FormulaException was thrown — division by zero was never executed.",
+      "transitions": [],
+      "terminal": true
+    },
+    "dead": {
+      "id": "dead",
+      "title": "Dead End",
+      "text": "This should NOT be reachable — sc1 is false due to short-circuit.",
+      "transitions": [],
+      "fail": true
+    }
+  },
+  "actions": {}
+}

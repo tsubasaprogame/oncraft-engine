@@ -1,0 +1,30 @@
+{
+  "id": "invalid_action",
+  "title": "Invalid Action",
+  "version": "1.0",
+  "startLocationId": "start",
+  "parameters": [],
+  "locations": {
+    "start": {
+      "id": "start",
+      "title": "Start",
+      "text": "Begin",
+      "transitions": [
+        { "id": "t1", "targetLocationId": "end", "text": "Go", "actions": ["ghost_action"] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "end": {
+      "id": "end",
+      "title": "End",
+      "text": "Done",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": true,
+      "fail": false
+    }
+  },
+  "actions": {}
+}

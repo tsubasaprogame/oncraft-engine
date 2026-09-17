@@ -1,0 +1,864 @@
+package org.oncraft.ui.cli
+
+import org.oncraft.core.errors.Result
+import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.galaxy.model.Facility
+import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.galaxy.model.GalaxySource
+import org.oncraft.galaxy.model.GalaxyState
+import org.oncraft.galaxy.model.Planet
+import org.oncraft.galaxy.model.Route
+import org.oncraft.quest.model.Quest
+import org.oncraft.quest.model.QuestEngineAPI
+import org.oncraft.quest.model.QuestSource
+import org.oncraft.quest.model.QuestState
+import org.oncraft.quest.model.Transition
+import org.oncraft.ui.cli.command.Command
+import org.oncraft.ui.cli.command.CommandParser
+import org.oncraft.ui.cli.output.QuestRenderer
+import org.oncraft.ui.cli.render.AnsiRenderer
+import org.oncraft.ui.cli.render.GalaxyRenderer
+import org.oncraft.ui.cli.render.StyledText
+import org.oncraft.ui.cli.render.Style
+import org.oncraft.i18n.Messages
+import org.oncraft.i18n.MessagesRegistry
+import org.oncraft.player.engine.PlayerEngineAPI
+import org.oncraft.player.model.PlayerState
+import org.oncraft.player.model.withLocale
+import org.oncraft.multiplayer.engine.MultiplayerEngineAPI
+import org.oncraft.multiplayer.model.MultiplayerState
+import org.oncraft.multiplayer.model.PlayerRef
+import org.oncraft.multiplayer.model.GameMode
+import org.oncraft.save.model.GameSaveService
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.module.kotlin.KotlinModule
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import org.jline.reader.EndOfFileException
+import org.jline.reader.LineReader
+import org.jline.reader.LineReaderBuilder
+import org.jline.reader.UserInterruptException
+import org.jline.terminal.Terminal
+import org.jline.terminal.TerminalBuilder
+import org.jline.terminal.Terminal.TYPE_DUMB
+
+/**
+ * Main CLI loop for the quest game.
+ *
+ * Integrates JLine for interactive input, QuestEngineAPI for game logic,
+ * QuestSource for loading quests, and GameSaveService for persistence.
+ */
+class QuestCli(
+    private val engine: QuestEngineAPI,
+    private val questSource: QuestSource,
+    private var gameSaveService: GameSaveService? = null,
+    private val galaxyEngine: GalaxyEngineAPI? = null,
+    private val galaxySource: GalaxySource? = null,
+    private val playerEngine: PlayerEngineAPI? = null,
+    private val multiplayerEngine: MultiplayerEngineAPI? = null,
+    private val renderer: QuestRenderer = QuestRenderer
+) {
+
+    private var currentLocale: String = "en"
+    private var messages: Messages = MessagesRegistry.forLocale(currentLocale)
+
+    var currentQuestFile: String? = null
+        private set
+
+    var currentGalaxyFile: String? = null
+        private set
+
+    fun attachSaveService(service: GameSaveService) {
+        this.gameSaveService = service
+    }
+
+    private val jsonMapper: ObjectMapper = ObjectMapper()
+        .registerModule(KotlinModule.Builder().build())
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+
+    private var lastAvailableTransitions: List<Transition> = emptyList()
+    private var currentQuest: Quest? = null
+    private var currentGalaxy: Galaxy? = null
+
+    /**
+     * Runs the interactive CLI loop.
+     * Uses JLine Terminal for input, with proper cleanup on exit.
+     * Falls back to BufferedReader if JLine terminal is dumb or creation fails.
+     */
+    suspend fun run() {
+        val terminal: Terminal? = try {
+            TerminalBuilder.builder().build()
+        } catch (e: Exception) {
+            null
+        }
+
+        if (terminal != null && terminal.type != Terminal.TYPE_DUMB) {
+            try {
+                runWithJLine(terminal)
+            } finally {
+                terminal.close()
+            }
+        } else {
+            terminal?.close()
+            runWithBufferedReader()
+        }
+    }
+
+    private suspend fun runWithJLine(terminal: Terminal) {
+        val reader = LineReaderBuilder.builder()
+            .terminal(terminal)
+            .appName("oncraft")
+            .build()
+
+        terminal.writer().println(messages.get("cli.welcome"))
+        terminal.writer().println(messages.get("cli.welcome.title"))
+        terminal.writer().println(messages.get("cli.welcome"))
+        terminal.writer().println()
+        terminal.writer().println(messages.get("cli.welcome.hint"))
+        terminal.writer().println()
+
+        while (true) {
+            terminal.writer().print("> ")
+            terminal.writer().flush()
+
+            val line: String
+            try {
+                line = reader.readLine()
+            } catch (e: EndOfFileException) {
+                break
+            } catch (e: UserInterruptException) {
+                break
+            }
+            if (line.isNullOrBlank()) continue
+            val command = CommandParser.parse(line)
+
+            try {
+                handleCommand(command)
+            } catch (e: QuitException) {
+                break
+            } catch (e: Exception) {
+                terminal.writer().println("  ERROR: ${e.message}")
+            }
+        }
+        terminal.writer().println()
+    }
+
+    private suspend fun runWithBufferedReader() {
+        val reader = BufferedReader(InputStreamReader(System.`in`, Charsets.UTF_8))
+        println(messages.get("cli.welcome"))
+        println(messages.get("cli.welcome.title"))
+        println(messages.get("cli.welcome"))
+        println()
+        println(messages.get("cli.welcome.hint"))
+        println()
+
+        while (true) {
+            print("> ")
+            System.out.flush()
+            val line = reader.readLine()
+            if (line == null) break
+            if (line.isBlank()) continue
+            val command = CommandParser.parse(line)
+
+            try {
+                handleCommand(command)
+            } catch (e: QuitException) {
+                break
+            } catch (e: Exception) {
+                println(messages.get("cli.error", e.message ?: ""))
+            }
+        }
+        println()
+    }
+
+    /**
+     * Handles a parsed command and renders the result.
+     */
+    private suspend fun handleCommand(command: Command) {
+        when (command) {
+            is Command.Start -> handleStart(command.fileName)
+            is Command.Choose -> handleChoose(command.transitionId)
+            Command.Status -> handleStatus()
+            Command.Transitions -> handleTransitions()
+            is Command.Save -> handleSave(command.slot)
+            is Command.Load -> handleLoad(command.slot)
+            Command.Help -> handleHelp()
+            Command.Quit -> handleQuit()
+            is Command.Unknown -> {
+                println(messages.get("cli.unknown_command", command.raw))
+            }
+            // Galaxy commands
+            Command.Map -> handleMap()
+            is Command.Goto -> handleGoto(command.target)
+            Command.System -> handleSystem()
+            is Command.Land -> handleLand(command.target)
+            Command.TakeOff -> handleTakeOff()
+            is Command.Visit -> handleVisit(command.target)
+            Command.Leave -> handleLeave()
+            Command.ExitContext -> handleExitContext()
+            Command.PlayerInfo -> handlePlayerInfo()
+            is Command.Lang -> handleLang(command.code)
+            // Multiplayer commands
+            is Command.Mode -> handleMode(command.mode)
+            Command.Players -> handlePlayers()
+            Command.Turn -> handleTurn()
+            Command.EndTurn -> handleEndTurn()
+            Command.WhoAmI -> handleWhoAmI()
+            Command.Initiative -> handleInitiative()
+        }
+    }
+
+    // ---- Quest handlers (unchanged) ----
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun handleStart(fileName: String) {
+        val loadResult: Result<Quest> = when (questSource) {
+            is LoadableQuestSource -> (questSource as LoadableQuestSource).load(fileName)
+            else -> Result.Failure(
+                org.oncraft.core.errors.OnCraftError.SourceError(
+                    "Quest source does not support file loading"
+                )
+            )
+        }
+
+        when (loadResult) {
+            is Result.Success -> {
+                val quest = loadResult.value
+                currentQuest = quest
+                currentQuestFile = fileName
+                when (val startResult = engine.start(quest)) {
+                    is Result.Success -> {
+                        val state = startResult.value as QuestState
+                        val transitions = engine.availableTransitions().getOrNull() ?: emptyList()
+                        lastAvailableTransitions = transitions
+                        println(renderer.renderLocation(quest, state, transitions, messages))
+                    }
+                    is Result.Failure -> {
+                        println(renderer.renderError(startResult.error, messages))
+                    }
+                }
+            }
+            is Result.Failure -> {
+                println(renderer.renderError(loadResult.error, messages))
+            }
+        }
+    }
+
+    private suspend fun handleChoose(input: String) {
+        val currentResult: Result<QuestState> = engine.current()
+        if (currentResult is Result.Failure) {
+            println(renderer.renderError(currentResult.error, messages))
+            return
+        }
+
+        val state: QuestState = currentResult.getOrNull() ?: return
+        val transitions = lastAvailableTransitions
+
+        // Try to parse as numeric index
+        val chosen = input.toIntOrNull()
+        if (chosen != null) {
+            if (chosen < 1 || chosen > transitions.size) {
+                println("  Ошибка: индекс $chosen вне диапазона (1..${transitions.size})")
+                return
+            }
+            val transition = transitions[chosen - 1]
+            doChoose(transition.id)
+        } else {
+            doChoose(input)
+        }
+    }
+
+    private suspend fun doChoose(transitionId: String) {
+        when (val result = engine.choose(transitionId)) {
+            is Result.Success -> {
+                val newState = result.value as QuestState
+                val quest = currentQuest ?: engine.currentQuest().getOrNull()
+                if (quest != null) {
+                    val nextTransitions = engine.availableTransitions().getOrNull() ?: emptyList()
+                    lastAvailableTransitions = nextTransitions
+                    println(renderer.renderLocation(quest, newState, nextTransitions, messages))
+                } else {
+                    println("  Переход выполнен, но квест не найден.")
+                }
+            }
+            is Result.Failure -> {
+                println(renderer.renderError(result.error, messages))
+            }
+        }
+    }
+
+    private suspend fun handleStatus() {
+        when (val result = engine.current()) {
+            is Result.Success -> {
+                println(renderer.renderStatus(result.value as QuestState, messages))
+            }
+            is Result.Failure -> {
+                println(renderer.renderError(result.error, messages))
+            }
+        }
+    }
+
+    private suspend fun handleTransitions() {
+        when (val result = engine.availableTransitions()) {
+            is Result.Success -> {
+                lastAvailableTransitions = result.value
+                println(renderer.renderTransitions(result.value, messages))
+            }
+            is Result.Failure -> {
+                println(renderer.renderError(result.error, messages))
+            }
+        }
+    }
+
+    private suspend fun handleSave(slot: String) {
+        val svc = gameSaveService ?: run {
+            println(AnsiRenderer.render(StyledText.error("Save service not available")))
+            return
+        }
+        when (val result = svc.save(slot)) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(StyledText.success(messages.get("cli.saved", result.value))))
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: messages.get("cli.saved"))))
+            }
+        }
+    }
+
+    private suspend fun handleLoad(slot: String) {
+        val svc = gameSaveService ?: run {
+            println(AnsiRenderer.render(StyledText.error("Save service not available")))
+            return
+        }
+        val save = when (val r = svc.load(slot)) {
+            is Result.Success -> r.value
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(r.error.message ?: "load failed")))
+                return
+            }
+        }
+
+        // 1. Player
+        val playerNode = save.sections["player"]
+        if (playerNode != null && playerEngine != null && !playerNode.isNull) {
+            try {
+                val playerState = jsonMapper.treeToValue(playerNode, PlayerState::class.java)
+                playerEngine.restore(playerState)
+                // Restore locale from PlayerState
+                val loadedLocale = (playerEngine.current() as? Result.Success)?.value?.let { ps ->
+                    if (ps is PlayerState.Active) ps.locale else null
+                }
+                if (loadedLocale != null && loadedLocale != currentLocale) {
+                    currentLocale = loadedLocale
+                    messages = MessagesRegistry.forLocale(loadedLocale)
+                }
+            } catch (e: Exception) {
+                println(AnsiRenderer.render(StyledText.warning("Player restore failed: ${e.message}")))
+            }
+        }
+
+        // 2. Galaxy
+        val galaxyNode = save.sections["galaxy"]
+        if (galaxyNode != null && galaxyEngine != null && galaxySource != null && !galaxyNode.isNull) {
+            try {
+                val galaxyIdText = galaxyNode.get("galaxyId")?.takeIf { !it.isNull }?.asText()
+                val stateNode = galaxyNode.get("state")?.takeIf { !it.isNull }
+                if (galaxyIdText != null && stateNode != null) {
+                    val galaxy = when (val g = galaxySource.load()) {
+                        is Result.Success -> g.value
+                        is Result.Failure -> null
+                    }
+                    if (galaxy != null) {
+                        currentGalaxyFile = galaxyIdText
+                        val galaxyState = jsonMapper.treeToValue(stateNode, GalaxyState::class.java)
+                        galaxyEngine.restore(galaxy, galaxyState)
+                    }
+                }
+            } catch (e: Exception) {
+                println(AnsiRenderer.render(StyledText.warning("Galaxy restore failed: ${e.message}")))
+            }
+        }
+
+        // 3. Quest
+        val questNode = save.sections["quest"]
+        val loadable = questSource as? LoadableQuestSource
+        if (questNode != null && loadable != null && !questNode.isNull) {
+            try {
+                val questFileName = questNode.get("questId")?.takeIf { !it.isNull }?.asText()
+                val stateNode = questNode.get("state")?.takeIf { !it.isNull }
+                if (questFileName != null && stateNode != null) {
+                    val quest = when (val q = loadable.load(questFileName)) {
+                        is Result.Success -> q.value
+                        is Result.Failure -> null
+                    }
+                    if (quest != null) {
+                        currentQuestFile = questFileName
+                        val questState = jsonMapper.treeToValue(stateNode, QuestState::class.java)
+                        engine.restore(quest, questState)
+                    }
+                }
+            } catch (e: Exception) {
+                println(AnsiRenderer.render(StyledText.warning(messages.get("cli.quest_restore_failed", e.message ?: "unknown"))))
+            }
+        }
+
+        println(AnsiRenderer.render(StyledText.success(messages.get("cli.loaded", slot))))
+    }
+
+    // ---- Galaxy handlers ----
+
+    private suspend fun handleMap() {
+        val ge = galaxyEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_engine_not_available"))))
+            return
+        }
+        val gs = galaxySource ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_source_not_available"))))
+            return
+        }
+        if (currentGalaxy == null) {
+            when (val loaded = gs.load()) {
+                is Result.Success -> {
+                    val galaxy = loaded.value
+                    currentGalaxy = galaxy
+                    currentGalaxyFile = "milky_way.json"
+                    ge.start(galaxy)
+                }
+                is Result.Failure -> {
+                    println(AnsiRenderer.render(StyledText.error(loaded.error.message ?: "load failed")))
+                    return
+                }
+            }
+        }
+        val galaxy = currentGalaxy ?: return
+        when (val state = ge.current()) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(GalaxyRenderer.renderMap(galaxy, state.value, messages)))
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(state.error.message ?: "")))
+            }
+        }
+    }
+
+    private suspend fun handleGoto(target: String) {
+        val ge = galaxyEngine ?: return
+        val galaxy = currentGalaxy ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_not_loaded"))))
+            return
+        }
+        val route = resolveRoute(galaxy, ge, target) ?: return
+        when (val result = ge.travel(route.id)) {
+            is Result.Success -> {
+                val toSystem = galaxy.systems[route.toSystemId]?.name ?: route.toSystemId
+                currentGalaxyFile = "milky_way.json"
+                println(AnsiRenderer.render(StyledText.success(messages.get("cli.jump_success", toSystem, result.value.fuel))))
+                handleSystem()
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
+            }
+        }
+    }
+
+    private suspend fun resolveRoute(galaxy: Galaxy, ge: GalaxyEngineAPI, target: String): Route? {
+        val routes = (ge.availableRoutes() as? Result.Success)?.value ?: emptyList()
+        val n = target.toIntOrNull()
+        if (n != null) {
+            if (n < 1 || n > routes.size) {
+                println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, routes.size))))
+                return null
+            }
+            return routes[n - 1]
+        }
+        return routes.find { it.id == target } ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_not_found", target))))
+            null
+        }
+    }
+
+    private suspend fun handleSystem() {
+        val ge = galaxyEngine ?: return
+        val galaxy = currentGalaxy ?: return
+        val state = (ge.current() as? Result.Success)?.value ?: return
+        val system = (ge.currentSystem() as? Result.Success)?.value ?: return
+        val planet = (ge.currentPlanet() as? Result.Success)?.value
+
+        val rendered = if (planet != null) {
+            GalaxyRenderer.renderPlanet(planet, system, state, messages)
+        } else {
+            val routes = (ge.availableRoutes() as? Result.Success)?.value ?: emptyList()
+            GalaxyRenderer.renderSystem(galaxy, state, system, routes, messages)
+        }
+        println(AnsiRenderer.render(rendered))
+    }
+
+    private suspend fun handleLand(target: String) {
+        val ge = galaxyEngine ?: return
+        val galaxy = currentGalaxy ?: return
+        val state = (ge.current() as? Result.Success)?.value ?: return
+        val system = galaxy.systems[state.currentSystemId] ?: return
+        val n = target.toIntOrNull()
+        val planet = if (n != null) {
+            if (n < 1 || n > system.planets.size) {
+                println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, system.planets.size))))
+                return
+            }
+            system.planets[n - 1]
+        } else {
+            system.planets.find { it.id == target } ?: run {
+                println(AnsiRenderer.render(StyledText.error(messages.get("cli.planet_not_found", target))))
+                return
+            }
+        }
+        when (val result = ge.land(planet.id)) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(StyledText.success(messages.get("cli.landing_success", planet.name))))
+                handleSystem()
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
+            }
+        }
+    }
+
+    private suspend fun handleTakeOff() {
+        val ge = galaxyEngine ?: run {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_space"))))
+            return
+        }
+        val state = (ge.current() as? Result.Success)?.value
+        if (state == null || state.currentPlanetId == null) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_space"))))
+            return
+        }
+        when (val result = ge.takeOff()) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(StyledText.success(messages.get("cli.takeoff_success"))))
+                handleSystem()
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
+            }
+        }
+    }
+
+    private suspend fun handleVisit(target: String) {
+        val ge = galaxyEngine ?: return
+        val planet = (ge.currentPlanet() as? Result.Success)?.value ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.not_on_planet"))))
+            return
+        }
+        val n = target.toIntOrNull()
+        val facility = if (n != null) {
+            if (n < 1 || n > planet.facilities.size) {
+                println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, planet.facilities.size))))
+                return
+            }
+            planet.facilities[n - 1]
+        } else {
+            planet.facilities.find { it.id == target } ?: run {
+                println(AnsiRenderer.render(StyledText.error(messages.get("cli.facility_not_found", target))))
+                return
+            }
+        }
+        when (val result = ge.enterFacility(facility.id)) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(GalaxyRenderer.renderFacility(facility, planet, messages)))
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
+            }
+        }
+    }
+
+    private suspend fun handleLeave() {
+        val ge = galaxyEngine
+        val currentFacility = ge?.let {
+            (it.current() as? Result.Success)?.value?.currentFacilityId
+        }
+
+        if (currentFacility == null) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_facility"))))
+            return
+        }
+
+        when (val result = ge.exitFacility()) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(StyledText.success(messages.get("cli.return_to_planet"))))
+                handleSystem()
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
+            }
+        }
+    }
+
+    private suspend fun handleExitContext() {
+        val ge = galaxyEngine ?: return
+        val state = (ge.current() as? Result.Success)?.value
+        when {
+            state?.currentFacilityId != null -> handleLeave()
+            state?.currentPlanetId != null -> handleTakeOff()
+            else -> {
+                println(AnsiRenderer.render(StyledText.success(messages.get("cli.goodbye"))))
+                throw QuitException()
+            }
+        }
+    }
+
+    private fun handleHelp() {
+        println(messages.get("cli.help.quest"))
+        println(messages.get("cli.help.start"))
+        println(messages.get("cli.help.choose"))
+        println(messages.get("cli.help.choose_short"))
+        println(messages.get("cli.help.status"))
+        println(messages.get("cli.help.status_short"))
+        println(messages.get("cli.help.transitions"))
+        println(messages.get("cli.help.transitions_short"))
+        println()
+        println(messages.get("cli.help.galaxy"))
+        println(messages.get("cli.help.map"))
+        println(messages.get("cli.help.goto"))
+        println(messages.get("cli.help.goto_short"))
+        println(messages.get("cli.help.system"))
+        println(messages.get("cli.help.system_short"))
+        println(messages.get("cli.help.land"))
+        println(messages.get("cli.help.takeoff"))
+        println(messages.get("cli.help.takeoff_short"))
+        println(messages.get("cli.help.visit"))
+        println(messages.get("cli.help.visit_short"))
+        println(messages.get("cli.help.leave"))
+        println(messages.get("cli.help.leave_short"))
+        println()
+        println(messages.get("cli.help.general"))
+        println(messages.get("cli.help.save"))
+        println(messages.get("cli.help.load"))
+        println(messages.get("cli.help.player"))
+        println(messages.get("cli.help.player_short"))
+        println(messages.get("cli.help.inventory"))
+        println(messages.get("cli.help.help"))
+        println(messages.get("cli.help.help_short"))
+        println(messages.get("cli.help.exit"))
+        println(messages.get("cli.help.quit"))
+        println(messages.get("cli.help.quit_short"))
+        println()
+        println(messages.get("cli.help.multiplayer_header"))
+        println(messages.get("cli.help.mode"))
+        println(messages.get("cli.help.players"))
+        println(messages.get("cli.help.turn"))
+        println(messages.get("cli.help.endturn"))
+        println(messages.get("cli.help.whoami"))
+        println(messages.get("cli.help.initiative"))
+    }
+
+    private suspend fun handlePlayerInfo() {
+        val pe = playerEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.player_engine_not_available"))))
+            return
+        }
+        val state = (pe.current() as? Result.Success)?.value ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.cannot_read_player_state"))))
+            return
+        }
+
+        val lines = mutableListOf<StyledText>()
+        lines += StyledText.header("+==================================================+")
+        lines += StyledText.header(centerLine("Player: ${state.name}"))
+        lines += StyledText.header("+==================================================+")
+        lines += StyledText.normal("")
+        lines += StyledText.of("  ${messages.get("player.credits")}:    ${state.credits}", Style.PARAM)
+        lines += StyledText.of("  ${messages.get("player.ship")}:       ${state.shipId}", Style.PARAM)
+        lines += StyledText.of("  ${messages.get("player.version")}:    ${state.version}", Style.PARAM)
+        lines += StyledText.normal("")
+        lines += StyledText.subheader("  ${messages.get("player.inventory")}:")
+        if (state.inventory.isEmpty()) {
+            lines += StyledText.normal("    ${messages.get("player.empty")}")
+        } else {
+            state.inventory.forEach { (itemId, qty) ->
+                if (qty > 0) {
+                    lines += StyledText.normal("    $itemId x$qty")
+                }
+            }
+        }
+        lines += StyledText.normal("")
+        lines += StyledText.subheader("  ${messages.get("player.reputation")}:")
+        if (state.reputation.isEmpty()) {
+            lines += StyledText.normal("    ${messages.get("player.none")}")
+        } else {
+            state.reputation.forEach { (factionId, value) ->
+                lines += StyledText.normal("    $factionId: $value")
+            }
+        }
+        println(AnsiRenderer.render(lines))
+    }
+
+    private fun centerLine(text: String): String {
+        val inner = 48
+        if (text.length >= inner) return "| " + text.take(inner - 2) + " |"
+        val padLeft = (inner - text.length) / 2
+        val padRight = inner - text.length - padLeft
+        return "|" + " ".repeat(padLeft) + text + " ".repeat(padRight) + "|"
+    }
+
+    private fun handleQuit() {
+        println(messages.get("cli.goodbye"))
+        throw QuitException()
+    }
+
+    private suspend fun handleLang(code: String) {
+        when (code) {
+            "en", "ru" -> {
+                currentLocale = code
+                messages = MessagesRegistry.forLocale(code)
+                // Persist to PlayerState if available
+                playerEngine?.let { pe ->
+                    val currentState = (pe.current() as? Result.Success)?.value
+                    if (currentState is PlayerState.Active) {
+                        val newState = currentState.withLocale(code)
+                        pe.restore(newState)
+                    }
+                }
+                val langName = messages.get("lang.name.$code")
+                println(messages.get("cli.lang_changed", langName))
+            }
+            else -> {
+                println(messages.get("cli.lang_invalid"))
+            }
+        }
+    }
+
+    private suspend fun handleMode(modeStr: String) {
+        val me = multiplayerEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.multiplayer_unavailable"))))
+            return
+        }
+        val mode = when (modeStr) {
+            "single" -> GameMode.SINGLE
+            "turn", "turn_based", "tb" -> GameMode.TURN_BASED
+            "bg3" -> GameMode.BG3
+            "async" -> GameMode.ASYNC
+            else -> {
+                println(AnsiRenderer.render(StyledText.error(messages.get("cli.mode_unknown", modeStr))))
+                return
+            }
+        }
+        val players = listOf(PlayerRef(me.localPlayerId, "Ranger", isHost = true, isMaster = true))
+        val result = when (mode) {
+            GameMode.SINGLE -> me.startSingle("Ranger")
+            GameMode.TURN_BASED -> me.startTurnBased(players, me.localPlayerId)
+            GameMode.BG3 -> me.startBg3(players, me.localPlayerId)
+            GameMode.ASYNC -> me.startAsync(players, me.localPlayerId)
+        }
+        when (result) {
+            is Result.Success -> println(AnsiRenderer.render(
+                StyledText.success(messages.get("cli.mode_set", modeStr))
+            ))
+            is Result.Failure -> println(AnsiRenderer.render(
+                StyledText.error(result.error.message ?: "mode failed")
+            ))
+        }
+    }
+
+    private suspend fun handlePlayers() {
+        val me = multiplayerEngine ?: return
+        val state = (me.current() as? Result.Success)?.value ?: run {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.no_multiplayer"))))
+            return
+        }
+        println(AnsiRenderer.render(StyledText.header(messages.get("cli.players_title"))))
+        state.players.forEach { p ->
+            val marker = if (p.id == state.localPlayerId) "* " else "  "
+            val dm = if (p.isMaster) " [DM]" else ""
+            println("$marker${p.name} (${p.id})$dm")
+        }
+    }
+
+    private suspend fun handleTurn() {
+        val me = multiplayerEngine ?: return
+        when (val modeResult = me.mode()) {
+            is Result.Failure -> println(AnsiRenderer.render(
+                StyledText.warning(messages.get("cli.no_multiplayer"))
+            ))
+            is Result.Success -> when (modeResult.value) {
+                GameMode.TURN_BASED -> {
+                    val current = (me.currentTurnPlayerId() as? Result.Success)?.value ?: "?"
+                    println(AnsiRenderer.render(StyledText.of(
+                        messages.get("cli.current_turn", current), Style.PARAM
+                    )))
+                    if (me.isMyTurn()) println(AnsiRenderer.render(
+                        StyledText.success(messages.get("cli.your_turn"))
+                    ))
+                }
+                GameMode.BG3 -> {
+                    val current = (me.currentInitiativePlayer() as? Result.Success)?.value ?: "?"
+                    println(AnsiRenderer.render(StyledText.of(
+                        messages.get("cli.current_initiative", current), Style.PARAM
+                    )))
+                }
+                GameMode.ASYNC -> {
+                    val waiting = (me.waitingFor() as? Result.Success)?.value ?: emptyList()
+                    println(AnsiRenderer.render(StyledText.of(
+                        messages.get("cli.waiting_for", waiting.joinToString(", ")), Style.PARAM
+                    )))
+                }
+                GameMode.SINGLE -> println(AnsiRenderer.render(
+                    StyledText.normal(messages.get("cli.mode_single"))
+                ))
+            }
+        }
+    }
+
+    private suspend fun handleEndTurn() {
+        val me = multiplayerEngine ?: return
+        when (val result = me.endTurn()) {
+            is Result.Success -> {
+                val next = (result.value as? MultiplayerState.TurnBased)?.currentTurnPlayerId ?: "?"
+                println(AnsiRenderer.render(StyledText.success(
+                    messages.get("cli.turn_passed", next)
+                )))
+            }
+            is Result.Failure -> println(AnsiRenderer.render(
+                StyledText.error(result.error.message ?: "endTurn failed")
+            ))
+        }
+    }
+
+    private suspend fun handleWhoAmI() {
+        val me = multiplayerEngine ?: return
+        println(AnsiRenderer.render(StyledText.of(
+            messages.get("cli.you_are", me.localPlayerId), Style.PARAM
+        )))
+    }
+
+    private suspend fun handleInitiative() {
+        val me = multiplayerEngine ?: return
+        val state = (me.current() as? Result.Success)?.value
+        if (state !is MultiplayerState.Bg3) {
+            println(AnsiRenderer.render(StyledText.warning(
+                messages.get("cli.no_initiative")
+            )))
+            return
+        }
+        println(AnsiRenderer.render(StyledText.header(messages.get("cli.initiative_title"))))
+        state.initiative.forEachIndexed { idx, entry ->
+            val marker = if (idx == state.currentInitiativeIndex) ">" else " "
+            val player = state.players.find { it.id == entry.playerId }
+            println("$marker ${entry.order + 1}. ${player?.name ?: entry.playerId} (roll: ${entry.roll})")
+        }
+    }
+}
+
+/**
+ * Extension interface for QuestSource that supports loading by file name.
+ * Implemented by FileQuestSource in :app.
+ */
+interface LoadableQuestSource : QuestSource {
+    suspend fun load(fileName: String): Result<Quest>
+}
+
+/**
+ * Internal exception to signal CLI quit.
+ */
+private class QuitException : RuntimeException("quit", null, false, false)

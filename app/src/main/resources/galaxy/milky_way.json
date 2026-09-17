@@ -1,0 +1,107 @@
+{
+  "id": "milky_way",
+  "title": "Milky Way",
+  "startSystemId": "sol",
+  "startFuel": 20,
+  "systems": {
+    "sol": {
+      "id": "sol",
+      "name": "Solar System",
+      "coordinates": { "x": 0.0, "y": 0.0 },
+      "description": "Home system of humanity.",
+      "starClass": "G",
+      "planets": [
+        {
+          "id": "earth", "name": "Earth", "type": "HABITABLE",
+          "description": "Homeworld of humanity.",
+          "population": 8000000000,
+          "facilities": [
+            { "id": "earth_spaceport",  "name": "Earth Spaceport",   "type": "SPACEPORT",  "description": "" },
+            { "id": "earth_market",     "name": "Grand Bazaar",      "type": "MARKET",     "description": "" },
+            { "id": "earth_government", "name": "Earth Council",     "type": "GOVERNMENT", "description": "" },
+            { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR",        "description": "" },
+            { "id": "earth_shipyard",   "name": "Orbital Shipyards", "type": "SHIPYARD",   "description": "" },
+            { "id": "earth_bank",       "name": "First Solar Bank",  "type": "BANK",       "description": "" }
+          ]
+        },
+        {
+          "id": "mars", "name": "Mars", "type": "DESERT",
+          "description": "Red planet, partially terraformed.",
+          "population": 1200000,
+          "facilities": [
+            { "id": "mars_shipyard", "name": "Mars Shipyards", "type": "SHIPYARD", "description": "" },
+            { "id": "mars_bar",      "name": "Red Dust Bar",   "type": "BAR",      "description": "" }
+          ]
+        },
+        {
+          "id": "jupiter", "name": "Jupiter", "type": "GAS_GIANT",
+          "description": "Massive gas giant with orbital stations.",
+          "population": 50000,
+          "facilities": [
+            { "id": "jupiter_hospital", "name": "Jupiter Medical", "type": "HOSPITAL", "description": "" }
+          ]
+        }
+      ]
+    },
+    "alpha_centauri": {
+      "id": "alpha_centauri", "name": "Alpha Centauri",
+      "coordinates": { "x": 4.0, "y": 0.0 },
+      "description": "Closest star system to Sol.",
+      "starClass": "G",
+      "planets": [
+        {
+          "id": "alpha_cen_ii", "name": "Alpha Cen II", "type": "HABITABLE",
+          "description": "Earth-like colony world.",
+          "population": 1200000000,
+          "facilities": [
+            { "id": "ac2_spaceport", "name": "Alpha Cen Spaceport", "type": "SPACEPORT", "description": "" },
+            { "id": "ac2_market",    "name": "Colonial Market",     "type": "MARKET",    "description": "" },
+            { "id": "ac2_bar",       "name": "Proxima Bar",         "type": "BAR",       "description": "" }
+          ]
+        }
+      ]
+    },
+    "sirius": {
+      "id": "sirius", "name": "Sirius",
+      "coordinates": { "x": 5.0, "y": 2.0 },
+      "description": "Bright A-class star with industrial colonies.",
+      "starClass": "A",
+      "planets": [
+        {
+          "id": "sirius_iii", "name": "Sirius III", "type": "ROCKY",
+          "description": "Industrial mining colony.",
+          "population": 300000,
+          "facilities": [
+            { "id": "s3_government", "name": "Sirius Authority", "type": "GOVERNMENT", "description": "" },
+            { "id": "s3_shipyard",   "name": "Sirius Drydocks",  "type": "SHIPYARD",   "description": "" }
+          ]
+        }
+      ]
+    },
+    "tau_ceti": {
+      "id": "tau_ceti", "name": "Tau Ceti",
+      "coordinates": { "x": 2.0, "y": 5.0 },
+      "description": "Quiet system on the frontier.",
+      "starClass": "K",
+      "planets": [
+        {
+          "id": "tc1", "name": "Tau Ceti I", "type": "OCEAN",
+          "description": "Ocean world with floating cities.",
+          "population": 80000,
+          "facilities": [
+            { "id": "tc1_spaceport", "name": "Tau Ceti Port",  "type": "SPACEPORT", "description": "" },
+            { "id": "tc1_hospital",  "name": "Floating Clinic", "type": "HOSPITAL", "description": "" }
+          ]
+        }
+      ]
+    }
+  },
+  "routes": [
+    { "id": "sol_ac",     "fromSystemId": "sol",            "toSystemId": "alpha_centauri", "distance": 4.0, "fuelCost": 2 },
+    { "id": "ac_sol",     "fromSystemId": "alpha_centauri", "toSystemId": "sol",            "distance": 4.0, "fuelCost": 2 },
+    { "id": "sol_sirius", "fromSystemId": "sol",            "toSystemId": "sirius",         "distance": 8.6, "fuelCost": 5 },
+    { "id": "sirius_sol", "fromSystemId": "sirius",         "toSystemId": "sol",            "distance": 8.6, "fuelCost": 5 },
+    { "id": "ac_tc",      "fromSystemId": "alpha_centauri", "toSystemId": "tau_ceti",       "distance": 6.0, "fuelCost": 3 },
+    { "id": "tc_ac",      "fromSystemId": "tau_ceti",       "toSystemId": "alpha_centauri", "distance": 6.0, "fuelCost": 3 }
+  ]
+}

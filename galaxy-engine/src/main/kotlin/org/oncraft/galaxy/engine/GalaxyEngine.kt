@@ -1,0 +1,236 @@
+package org.oncraft.galaxy.engine
+
+import org.oncraft.core.errors.Result
+import org.oncraft.core.errors.OnCraftError
+import org.oncraft.galaxy.model.*
+
+class GalaxyEngine : GalaxyEngineAPI {
+
+    private var currentGalaxy: Galaxy? = null
+    private var currentState: GalaxyState? = null
+
+    private fun requireState(): GalaxyState {
+        return currentState ?: throw OnCraftError.GalaxyError("No galaxy started")
+    }
+
+    private fun requireGalaxy(): Galaxy {
+        return currentGalaxy ?: throw OnCraftError.GalaxyError("No galaxy loaded")
+    }
+
+    override suspend fun start(galaxy: Galaxy): Result<GalaxyState> {
+        val state = GalaxyState.Active(
+            galaxyId = galaxy.id,
+            currentSystemId = galaxy.startSystemId,
+            currentPlanetId = null,
+            currentFacilityId = null,
+            fuel = galaxy.startFuel,
+            visitedSystemIds = setOf(galaxy.startSystemId)
+        )
+        currentGalaxy = galaxy
+        currentState = state
+        return Result.Success(state)
+    }
+
+    override suspend fun current(): Result<GalaxyState> {
+        return try {
+            Result.Success(requireState())
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun galaxy(): Result<Galaxy> {
+        return try {
+            Result.Success(requireGalaxy())
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun currentSystem(): Result<StarSystem> {
+        return try {
+            val state = requireState()
+            val galaxy = requireGalaxy()
+            val system = galaxy.systems[state.currentSystemId]
+                ?: throw OnCraftError.SystemNotFound("System ${state.currentSystemId} not found in galaxy ${galaxy.id}")
+            Result.Success(system)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun currentPlanet(): Result<Planet?> {
+        return try {
+            val state = requireState()
+            if (state.currentPlanetId == null) return Result.Success(null)
+            val system = currentSystem().getOrThrow()
+            val planet = system.planets.find { it.id == state.currentPlanetId }
+                ?: throw OnCraftError.PlanetNotFound("Planet ${state.currentPlanetId} not found in system ${system.id}")
+            Result.Success(planet)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun availableRoutes(): Result<List<Route>> {
+        return try {
+            val state = requireState()
+            val galaxy = requireGalaxy()
+            Result.Success(galaxy.routes.filter { it.fromSystemId == state.currentSystemId })
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun travel(routeId: String): Result<GalaxyState> {
+        return try {
+            val state = requireState()
+            val galaxy = requireGalaxy()
+            val route = galaxy.routes.find { it.id == routeId }
+                ?: throw OnCraftError.RouteNotFound("Route $routeId not found")
+
+            if (route.fromSystemId != state.currentSystemId) {
+                throw OnCraftError.WrongLocation("Route $routeId goes from ${route.fromSystemId}, but you are in ${state.currentSystemId}")
+            }
+
+            if (state.fuel < route.fuelCost) {
+                throw OnCraftError.NotEnoughFuel("Need $route.fuelCost fuel, have ${state.fuel}")
+            }
+
+            val newState = GalaxyState.Active(
+                galaxyId = state.galaxyId,
+                currentSystemId = route.toSystemId,
+                currentPlanetId = null,
+                currentFacilityId = null,
+                fuel = state.fuel - route.fuelCost,
+                visitedSystemIds = state.visitedSystemIds + route.toSystemId
+            )
+            currentState = newState
+            Result.Success(newState)
+        } catch (e: OnCraftError.GalaxyError) {
+            Result.Failure(e)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun land(planetId: String): Result<GalaxyState> {
+        return try {
+            val state = requireState()
+
+            if (state.currentPlanetId != null) {
+                throw OnCraftError.WrongLocation("Already on planet ${state.currentPlanetId}")
+            }
+
+            val system = currentSystem().getOrThrow()
+            val planet = system.planets.find { it.id == planetId }
+                ?: throw OnCraftError.PlanetNotFound("Planet $planetId not found in system ${system.id}")
+
+            val newState = GalaxyState.Active(
+                galaxyId = state.galaxyId,
+                currentSystemId = state.currentSystemId,
+                currentPlanetId = planetId,
+                currentFacilityId = null,
+                fuel = state.fuel,
+                visitedSystemIds = state.visitedSystemIds
+            )
+            currentState = newState
+            Result.Success(newState)
+        } catch (e: OnCraftError.GalaxyError) {
+            Result.Failure(e)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun takeOff(): Result<GalaxyState> {
+        return try {
+            val state = requireState()
+
+            if (state.currentPlanetId == null) {
+                throw OnCraftError.WrongLocation("Not on any planet")
+            }
+
+            val newState = GalaxyState.Active(
+                galaxyId = state.galaxyId,
+                currentSystemId = state.currentSystemId,
+                currentPlanetId = null,
+                currentFacilityId = null,
+                fuel = state.fuel,
+                visitedSystemIds = state.visitedSystemIds
+            )
+            currentState = newState
+            Result.Success(newState)
+        } catch (e: OnCraftError.GalaxyError) {
+            Result.Failure(e)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun enterFacility(facilityId: String): Result<Facility> {
+        return try {
+            val state = requireState()
+
+            if (state.currentPlanetId == null) {
+                throw OnCraftError.WrongLocation("Not on any planet")
+            }
+
+            if (state.currentFacilityId != null) {
+                throw OnCraftError.WrongLocation("Already inside facility ${state.currentFacilityId}")
+            }
+
+            val planet = currentPlanet().getOrThrow()
+                ?: throw OnCraftError.PlanetNotFound("Current planet not found")
+
+            val facility = planet.facilities.find { it.id == facilityId }
+                ?: throw OnCraftError.FacilityNotFound("Facility $facilityId not found on planet ${planet.id}")
+
+            val newState = GalaxyState.Active(
+                galaxyId = state.galaxyId,
+                currentSystemId = state.currentSystemId,
+                currentPlanetId = state.currentPlanetId,
+                currentFacilityId = facilityId,
+                fuel = state.fuel,
+                visitedSystemIds = state.visitedSystemIds
+            )
+            currentState = newState
+            Result.Success(facility)
+        } catch (e: OnCraftError.GalaxyError) {
+            Result.Failure(e)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun exitFacility(): Result<GalaxyState> {
+        return try {
+            val state = requireState()
+
+            if (state.currentFacilityId == null) {
+                throw OnCraftError.WrongLocation("Not inside any facility")
+            }
+
+            val newState = GalaxyState.Active(
+                galaxyId = state.galaxyId,
+                currentSystemId = state.currentSystemId,
+                currentPlanetId = state.currentPlanetId,
+                currentFacilityId = null,
+                fuel = state.fuel,
+                visitedSystemIds = state.visitedSystemIds
+            )
+            currentState = newState
+            Result.Success(newState)
+        } catch (e: OnCraftError.GalaxyError) {
+            Result.Failure(e)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun restore(galaxy: Galaxy, state: GalaxyState): Result<GalaxyState> {
+        currentGalaxy = galaxy
+        currentState = state
+        return Result.Success(state)
+    }
+}

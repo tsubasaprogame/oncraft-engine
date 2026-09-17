@@ -1,0 +1,37 @@
+package org.oncraft.ui.cli.command
+
+/**
+ * Sealed interface for CLI commands.
+ * Each command represents a user action in the quest CLI.
+ */
+sealed interface Command {
+    data class Start(val fileName: String) : Command
+    data class Choose(val transitionId: String) : Command
+    data object Status : Command
+    data object Transitions : Command
+    data class Save(val slot: String) : Command
+    data class Load(val slot: String) : Command
+    data object Help : Command
+    data object Quit : Command
+    data class Unknown(val raw: String) : Command
+
+    // Galaxy commands
+    data object Map : Command
+    data class Goto(val target: String) : Command
+    data object System : Command
+    data class Land(val target: String) : Command
+    data object TakeOff : Command
+    data class Visit(val target: String) : Command
+    data object Leave : Command
+    data object ExitContext : Command
+    data object PlayerInfo : Command
+    data class Lang(val code: String) : Command
+
+    // Multiplayer commands
+    data class Mode(val mode: String) : Command
+    data object Players : Command
+    data object Turn : Command
+    data object EndTurn : Command
+    data object WhoAmI : Command
+    data object Initiative : Command
+}

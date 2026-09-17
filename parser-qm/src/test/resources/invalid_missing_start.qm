@@ -1,0 +1,19 @@
+{
+  "id": "invalid_start",
+  "title": "Invalid Start",
+  "version": "1.0",
+  "startLocationId": "nonexistent",
+  "parameters": [],
+  "locations": {
+    "start": {
+      "id": "start",
+      "title": "Start",
+      "text": "Begin",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    }
+  },
+  "actions": {}
+}

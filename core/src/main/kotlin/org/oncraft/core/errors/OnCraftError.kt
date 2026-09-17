@@ -1,0 +1,40 @@
+package org.oncraft.core.errors
+
+sealed class OnCraftError(
+    message: String,
+    cause: Throwable? = null
+) : Exception(message, cause) {
+    class ParseError(message: String, cause: Throwable? = null) : OnCraftError(message, cause)
+    class ValidationError(message: String, cause: Throwable? = null) : OnCraftError(message, cause)
+    class EngineError(message: String, cause: Throwable? = null) : OnCraftError(message, cause)
+    open class FormulaError(message: String, cause: Throwable? = null) : OnCraftError(message, cause)
+    class SourceError(message: String, cause: Throwable? = null) : OnCraftError(message, cause)
+
+    open class GalaxyError(message: String, cause: Throwable? = null) : OnCraftError(message, cause)
+    class NotEnoughFuel(message: String, cause: Throwable? = null) : GalaxyError(message, cause)
+    class RouteNotFound(message: String, cause: Throwable? = null) : GalaxyError(message, cause)
+    class SystemNotFound(message: String, cause: Throwable? = null) : GalaxyError(message, cause)
+    class PlanetNotFound(message: String, cause: Throwable? = null) : GalaxyError(message, cause)
+    class FacilityNotFound(message: String, cause: Throwable? = null) : GalaxyError(message, cause)
+    class WrongLocation(message: String, cause: Throwable? = null) : GalaxyError(message, cause)
+
+    open class PlayerError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class InsufficientFunds(message: String, cause: Throwable? = null)
+        : PlayerError(message, cause)
+    class InsufficientItems(message: String, cause: Throwable? = null)
+        : PlayerError(message, cause)
+    class InvalidAmount(message: String, cause: Throwable? = null)
+        : PlayerError(message, cause)
+    class PlayerNotFound(message: String, cause: Throwable? = null)
+        : PlayerError(message, cause)
+    class VersionMismatch(message: String, cause: Throwable? = null)
+        : PlayerError(message, cause)
+
+    open class MultiplayerError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class NotYourTurn(message: String) : MultiplayerError(message)
+    class PlayerNotInGame(message: String) : MultiplayerError(message)
+    class InvalidMode(message: String) : MultiplayerError(message)
+    class NoActiveMultiplayer(message: String) : MultiplayerError(message)
+}

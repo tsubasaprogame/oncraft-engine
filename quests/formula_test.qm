@@ -1,0 +1,80 @@
+{
+  "id": "formula_test",
+  "title": "Formula Strict Bool Test",
+  "startLocationId": "t1",
+  "parameters": [
+    {"id": "hp", "type": "NUMBER", "initialValue": 100.0},
+    {"id": "ammo", "type": "NUMBER", "initialValue": 5.0},
+    {"id": "has_key", "type": "BOOLEAN", "initialValue": false}
+  ],
+  "locations": {
+    "t1": {
+      "id": "t1",
+      "title": "Start",
+      "text": "You are at the start. Check your stats.",
+      "transitions": [
+        {
+          "id": "t1_to_dead",
+          "target": "dead",
+          "text": "You have no HP (should NOT appear)",
+          "conditions": [{"expression": "hp > 0 && false"}],
+          "actions": [],
+          "hidden": false
+        },
+        {
+          "id": "t1_to_t2",
+          "target": "t2",
+          "text": "Go to t2 (hp > 0 && ammo >= 1)",
+          "conditions": [{"expression": "hp > 0 && ammo >= 1"}],
+          "actions": [],
+          "hidden": false
+        }
+      ]
+    },
+    "t2": {
+      "id": "t2",
+      "title": "Room 2",
+      "text": "You are in room 2. Check has_key.",
+      "transitions": [
+        {
+          "id": "t2_to_locked",
+          "target": "locked",
+          "text": "Try locked door (should NOT appear)",
+          "conditions": [{"expression": "has_key && false"}],
+          "actions": [],
+          "hidden": false
+        },
+        {
+          "id": "t2_to_t3",
+          "target": "t3",
+          "text": "Go to t3 (has_key || true)",
+          "conditions": [{"expression": "has_key || true"}],
+          "actions": [],
+          "hidden": false
+        }
+      ]
+    },
+    "t3": {
+      "id": "t3",
+      "title": "Room 3 (End)",
+      "text": "You reached the end! && and || work correctly with strict Bool.",
+      "transitions": [],
+      "terminal": true
+    },
+    "dead": {
+      "id": "dead",
+      "title": "Dead End",
+      "text": "This should NOT be reachable with hp=100.",
+      "transitions": [],
+      "fail": true
+    },
+    "locked": {
+      "id": "locked",
+      "title": "Locked Room",
+      "text": "This should NOT be reachable with has_key=false.",
+      "transitions": [],
+      "fail": true
+    }
+  },
+  "actions": {}
+}
