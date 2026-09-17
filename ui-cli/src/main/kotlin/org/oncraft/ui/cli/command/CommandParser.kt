@@ -20,15 +20,19 @@ object CommandParser {
 
         // Flight commands MUST come before multiplayer (same prefix "turn")
         if (command == "turn") {
-            val turnParts = arg?.split(" ") ?: return Unknown(line)
-            if (turnParts.size == 2) {
-                val dir = turnParts[0].lowercase()
-                val amount = turnParts[1].toDoubleOrNull()
-                if (dir in listOf("left", "right") && amount != null) {
-                    return Turning(dir, amount.coerceIn(0.0, 1.0))
+            // turn <dir> <amount> → flight
+            if (arg != null) {
+                val turnParts = arg.split(" ")
+                if (turnParts.size == 2) {
+                    val dir = turnParts[0].lowercase()
+                    val amount = turnParts[1].toDoubleOrNull()
+                    if (dir in listOf("left", "right") && amount != null) {
+                        return Turning(dir, amount.coerceIn(0.0, 1.0))
+                    }
                 }
             }
-            return Unknown(line)
+            // turn без аргументов → multiplayer
+            return Command.Turn
         }
 
         return when (command) {
