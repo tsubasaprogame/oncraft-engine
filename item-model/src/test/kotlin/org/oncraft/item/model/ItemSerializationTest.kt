@@ -22,6 +22,14 @@ class ItemSerializationTest {
     }
 
     @Test
+    fun `JSON does not contain isStackable or stats`() {
+        val original = ItemInstance("i1", "sword", null, 5, mapOf("damage" to 10), 80)
+        val json = mapper.writeValueAsString(original)
+        assertFalse(json.contains("\"isStackable\""), "JSON must not contain 'isStackable'")
+        assertFalse(json.contains("\"stats\""), "JSON must not contain 'stats'")
+    }
+
+    @Test
     fun `ItemInstance round-trip with customName`() {
         val original = ItemInstance("i1", "sword", "Клинок Судьбы", 1, mapOf("damage" to 10), 100)
         val json = mapper.writeValueAsString(original)

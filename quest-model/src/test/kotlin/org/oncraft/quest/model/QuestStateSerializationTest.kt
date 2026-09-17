@@ -14,6 +14,54 @@ class QuestStateSerializationTest {
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     @Test
+    fun `deserialize Active without optional fields`() {
+        val json = """
+        {
+          "type": "active",
+          "questId": "example",
+          "currentLocationId": "cave"
+        }
+        """.trimIndent()
+        val state = mapper.readValue(json, QuestState::class.java)
+        assertTrue(state is ActiveQuestState)
+        assertEquals("example", state.questId)
+        assertEquals("cave", state.currentLocationId)
+        assertTrue(state.parameters.isEmpty())
+        assertTrue(state.visitedLocationIds.isEmpty())
+    }
+
+    @Test
+    fun `deserialize Completed without optional fields`() {
+        val json = """
+        {
+          "type": "completed",
+          "questId": "example",
+          "currentLocationId": "victory"
+        }
+        """.trimIndent()
+        val state = mapper.readValue(json, QuestState::class.java)
+        assertTrue(state is CompletedQuestState)
+        assertTrue(state.parameters.isEmpty())
+        assertTrue(state.visitedLocationIds.isEmpty())
+    }
+
+    @Test
+    fun `deserialize Failed without optional fields`() {
+        val json = """
+        {
+          "type": "failed",
+          "questId": "example",
+          "currentLocationId": "death"
+        }
+        """.trimIndent()
+        val state = mapper.readValue(json, QuestState::class.java)
+        assertTrue(state is FailedQuestState)
+        assertTrue(state.parameters.isEmpty())
+        assertTrue(state.visitedLocationIds.isEmpty())
+        assertTrue((state as FailedQuestState).reason.isEmpty())
+    }
+
+    @Test
     fun `Active round-trip`() {
         val original: QuestState = ActiveQuestState(
             questId = "example",

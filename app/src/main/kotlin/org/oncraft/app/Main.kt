@@ -33,6 +33,7 @@ import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.save.model.migrations.V1ToV2Migration
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.item.model.ItemResolver
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.event.engine.InMemoryEventBus
@@ -165,7 +166,10 @@ fun main(args: Array<String>) {
 
     System.err.println("Loaded ${templateRegistry.size()} templates")
 
-    // 9. CLI (without save service — attached after registry is built)
+    // 9. Item resolver
+    val itemResolver = ItemResolver(templateRegistry)
+
+    // 9b. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
         engine = questEngine,
         questSource = questSource,
@@ -174,6 +178,7 @@ fun main(args: Array<String>) {
         playerEngine = playerEngine,
         multiplayerEngine = multiplayerEngine,
         templateRegistry = templateRegistry,
+        itemResolver = itemResolver,
         eventBusHolder = eventBusHolder
     )
 

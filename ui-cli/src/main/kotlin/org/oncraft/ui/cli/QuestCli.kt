@@ -31,6 +31,7 @@ import org.oncraft.multiplayer.model.PlayerRef
 import org.oncraft.multiplayer.model.GameMode
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.event.engine.EventBusHolder
+import org.oncraft.item.model.ItemResolver
 import org.oncraft.save.model.GameSaveService
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.DeserializationFeature
@@ -60,6 +61,7 @@ class QuestCli(
     private val playerEngine: PlayerEngineAPI? = null,
     private val multiplayerEngine: MultiplayerEngineAPI? = null,
     private val templateRegistry: TemplateRegistry? = null,
+    private val itemResolver: ItemResolver? = null,
     private val eventBusHolder: EventBusHolder? = null,
     private val renderer: QuestRenderer = QuestRenderer
 ) {
@@ -681,12 +683,14 @@ class QuestCli(
         lines += StyledText.of("  ${messages.get("player.ship")}:       ${state.shipId}", Style.PARAM)
         lines += StyledText.of("  ${messages.get("player.version")}:    ${state.version}", Style.PARAM)
         lines += StyledText.normal("")
-        lines += StyledText.subheader("  ${messages.get("player.inventory")}:")
-        if (state.inventory.isEmpty) {
+        val inv = state.inventory
+        lines += StyledText.subheader("  ${messages.get("player.inventory")} (${inv.size}):")
+        if (inv.isEmpty) {
             lines += StyledText.normal("    ${messages.get("player.empty")}")
         } else {
-            state.inventory.all().forEach { item ->
-                lines += StyledText.normal("    ${item.templateId} x${item.count}")
+            inv.all().sortedBy { it.templateId }.forEachIndexed { idx, item ->
+                val line = formatInventoryLine(idx + 1, item)
+                lines += StyledText.normal(line)
             }
         }
         lines += StyledText.normal("")
@@ -699,6 +703,24 @@ class QuestCli(
             }
         }
         println(AnsiRenderer.render(lines))
+    }
+
+    private fun formatInventoryLine(index: Int, item: org.oncraft.item.model.ItemInstance): String {
+        val name = itemResolver?.displayName(item) ?: item.templateId
+        val namePadded = name.padEnd(24)
+        val count = "x${item.count}".padEnd(6)
+
+        val stats = itemResolver?.mergedStats(item) ?: item.customStats
+        val statsPart = if (stats.isEmpty()) {
+            ""
+        } else {
+            val statsStr = stats.entries
+                .sortedBy { it.key }
+                .joinToString(", ") { "${it.key} ${it.value}" }
+            "[$statsStr]"
+        }
+
+        return "    ${index}. $namePadded $count $statsPart".trimEnd()
     }
 
     private fun centerLine(text: String): String {

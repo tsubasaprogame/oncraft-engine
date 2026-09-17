@@ -41,9 +41,11 @@ data class ItemInstance @JsonCreator constructor(
      * Final stats. Currently = customStats.
      * Later: merge with template.stats via ItemResolver.
      */
+    @get:JsonIgnore
     override val stats: Map<String, Int>
         get() = customStats
 
+    @get:JsonIgnore
     val isStackable: Boolean get() = count > 1
 
     /**

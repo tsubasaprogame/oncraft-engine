@@ -1,6 +1,7 @@
 package org.oncraft.inventory.model
 
 import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.oncraft.item.model.ItemInstance
 
@@ -14,8 +15,13 @@ data class Inventory @JsonCreator constructor(
     @JsonProperty("slots") val slots: Map<String, ItemInstance> = emptyMap()
 ) {
 
+    @get:JsonIgnore
     val size: Int get() = slots.size
+
+    @get:JsonIgnore
     val isEmpty: Boolean get() = slots.isEmpty()
+
+    @get:JsonIgnore
     val isNotEmpty: Boolean get() = slots.isNotEmpty()
 
     fun all(): List<ItemInstance> = slots.values.toList()

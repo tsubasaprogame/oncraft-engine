@@ -1,9 +1,8 @@
 package org.oncraft.quest.model
 
-import com.fasterxml.jackson.annotation.JsonCreator
-import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonProperty
 
 @JsonTypeInfo(
     use = JsonTypeInfo.Id.NAME,
@@ -22,24 +21,24 @@ sealed interface QuestState {
     val visitedLocationIds: Set<String>
 }
 
-data class ActiveQuestState @JsonCreator constructor(
+data class ActiveQuestState constructor(
     @JsonProperty("questId") override val questId: String,
     @JsonProperty("currentLocationId") override val currentLocationId: String,
-    @JsonProperty("parameters") override val parameters: Map<String, Any>,
+    @JsonProperty("parameters") override val parameters: Map<String, Any> = emptyMap(),
     @JsonProperty("visitedLocationIds") override val visitedLocationIds: Set<String> = emptySet()
 ) : QuestState
 
-data class CompletedQuestState @JsonCreator constructor(
+data class CompletedQuestState constructor(
     @JsonProperty("questId") override val questId: String,
     @JsonProperty("currentLocationId") override val currentLocationId: String,
-    @JsonProperty("parameters") override val parameters: Map<String, Any>,
+    @JsonProperty("parameters") override val parameters: Map<String, Any> = emptyMap(),
     @JsonProperty("visitedLocationIds") override val visitedLocationIds: Set<String> = emptySet()
 ) : QuestState
 
-data class FailedQuestState @JsonCreator constructor(
+data class FailedQuestState constructor(
     @JsonProperty("questId") override val questId: String,
     @JsonProperty("currentLocationId") override val currentLocationId: String,
-    @JsonProperty("parameters") override val parameters: Map<String, Any>,
+    @JsonProperty("parameters") override val parameters: Map<String, Any> = emptyMap(),
     @JsonProperty("visitedLocationIds") override val visitedLocationIds: Set<String> = emptySet(),
     @JsonProperty("reason") val reason: String = ""
 ) : QuestState

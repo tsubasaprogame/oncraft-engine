@@ -7,6 +7,7 @@ import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemFactory
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PlayerStateSerializationTest {
 
@@ -60,6 +61,24 @@ class PlayerStateSerializationTest {
         assertEquals(original, restored)
         assertEquals(2, restored.inventory.size)
         assertEquals(1L, restored.version)
+    }
+
+    @Test
+    fun `deserialize Active without reputation field`() {
+        val json = """
+        {
+          "type": "active",
+          "playerId": "p1",
+          "name": "Ranger",
+          "credits": 1000,
+          "inventory": { "slots": {} },
+          "shipId": "starter",
+          "version": 0
+        }
+        """.trimIndent()
+        val state = mapper.readValue(json, PlayerState::class.java)
+        assertTrue(state is PlayerState.Active)
+        assertTrue(state.reputation.isEmpty())
     }
 
     @Test
