@@ -678,3 +678,19 @@ oncraft/
 
 \*\*Но и одного `AI\_CONTEXT.md` хватит.\*\*
 
+### Gradle-кэш ловушка (критично)
+
+`processResources` кэшируется. Если .properties изменился, но jar
+не пересобрался — старая версия остаётся.
+
+**Правило**: при любых изменениях в `src/main/resources/` использовать:
+    .\gradlew.bat clean --rerun-tasks
+    .\gradlew.bat build :app:installDist --rerun-tasks
+
+Не `--rerun-tasks` без `clean`. Не просто `installDist`.
+
+Это уже выстрелило дважды:
+1. i18n properties в CP1251 в jar.
+2. GalaxyRenderer старая версия после правок.
+
+Профилактика: перед каждым CLI-тестом — `clean`.
