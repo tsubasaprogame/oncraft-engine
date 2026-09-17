@@ -1,0 +1,18 @@
+{
+  "systemId": "alpha_centauri",
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    { "planetId": "alpha_cen_ii", "coordinates": { "x": 500, "y": 500 }, "radius": 50 },
+    { "planetId": "alpha_cen_iii", "coordinates": { "x": 200, "y": 800 }, "radius": 60 }
+  ],
+  "jumpPoints": [
+    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 950, "y": 500 }, "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "alpha_hub", "coordinates": { "x": 200, "y": 300 }, "radius": 30 }
+  ],
+  "asteroidFields": [
+    { "id": "af_main", "center": { "x": 700, "y": 300 }, "radius": 200, "dangerLevel": 2 }
+  ]
+}

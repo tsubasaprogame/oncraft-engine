@@ -1,0 +1,47 @@
+package org.oncraft.system.state
+
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import org.oncraft.entity.model.Coordinates
+import org.oncraft.ship.model.ShipInstance
+
+/**
+ * Корабль в пространстве системы.
+ * Ссылается на ShipInstance (hp, shield, fuel) + добавляет позицию и движение.
+ */
+data class ShipInSpace(
+    @JsonProperty("shipId") val shipId: String,
+    @JsonProperty("ship") val ship: ShipInstance,
+    @JsonProperty("coordinates") val coordinates: Coordinates,
+    @JsonProperty("velocity") val velocity: Velocity = Velocity.ZERO,
+    @JsonProperty("heading") val heading: Double = 0.0,
+    @JsonProperty("controller") val controller: ControllerType = ControllerType.PLAYER_MANUAL,
+    @JsonProperty("faction") val faction: String? = null,
+    @JsonProperty("blueprintId") val blueprintId: String? = null,
+    @JsonProperty("targetCoordinates") val targetCoordinates: Coordinates? = null,
+    @JsonProperty("targetShipId") val targetShipId: String? = null
+) {
+    @get:JsonIgnore
+    val isMoving: Boolean get() = !velocity.isStationary()
+
+    @get:JsonIgnore
+    val speed: Double get() = velocity.magnitude
+
+    @get:JsonIgnore
+    val isAlive: Boolean get() = ship.isAlive
+
+    fun withPosition(newCoords: Coordinates): ShipInSpace =
+        copy(coordinates = newCoords)
+
+    fun withVelocity(newVelocity: Velocity): ShipInSpace =
+        copy(velocity = newVelocity)
+
+    fun withHeading(newHeading: Double): ShipInSpace =
+        copy(heading = newHeading)
+
+    fun withTarget(coords: Coordinates?): ShipInSpace =
+        copy(targetCoordinates = coords)
+
+    fun withShip(newShip: ShipInstance): ShipInSpace =
+        copy(ship = newShip)
+}

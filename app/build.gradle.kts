@@ -5,6 +5,11 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":grid-model"))
+    implementation(project(":system-state"))
+    implementation(project(":tick-model"))
+    implementation(project(":flight-engine"))
+    implementation(project(":ship-model"))
     implementation(project(":quest-model"))
     implementation(project(":formula"))
     implementation(project(":parser-qm"))

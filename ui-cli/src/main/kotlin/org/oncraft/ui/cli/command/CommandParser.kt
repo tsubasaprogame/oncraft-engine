@@ -1,6 +1,7 @@
 package org.oncraft.ui.cli.command
 
 import org.oncraft.ui.cli.command.Command.*
+import org.oncraft.ui.cli.command.Command.Turning
 
 /**
  * Parses raw CLI input strings into [Command] objects.
@@ -70,6 +71,33 @@ object CommandParser {
                 Events(n)
             }
             "blueprints", "bp" -> Blueprints
+            // Flight commands
+            "thrust", "th" -> {
+                val n = arg?.toDoubleOrNull() ?: return Unknown(line)
+                if (n < 0.0 || n > 1.0) Unknown(line) else Thrust(n)
+            }
+            "turn" -> {
+                val parts = arg?.split(" ") ?: return Unknown(line)
+                if (parts.size != 2) return Unknown(line)
+                val dir = parts[0].lowercase()
+                val amount = parts[1].toDoubleOrNull() ?: return Unknown(line)
+                if (dir != "left" && dir != "right") Unknown(line)
+                else Turning(dir, amount.coerceIn(0.0, 1.0))
+            }
+            "autopilot", "ap" -> {
+                val target = arg ?: return Unknown(line)
+                if (target.isBlank()) Unknown(line) else Autopilot(target)
+            }
+            "tick" -> Tick(arg?.toIntOrNull())
+            "speed" -> {
+                val raw = arg?.removeSuffix("x") ?: return Unknown(line)
+                val scale = raw.toDoubleOrNull() ?: return Unknown(line)
+                if (scale <= 0.0) Unknown(line) else Speed(scale)
+            }
+            "enter", "fly" -> {
+                val systemId = arg ?: return Unknown(line)
+                if (systemId.isBlank()) Unknown(line) else EnterSystem(systemId)
+            }
             else -> Unknown(line)
         }
     }

@@ -43,4 +43,12 @@ sealed interface Command {
 
     // Blueprint commands
     data object Blueprints : Command
+
+    // Flight commands
+    data class Thrust(val amount: Double) : Command
+    data class Turning(val direction: String, val amount: Double) : Command
+    data class Autopilot(val targetId: String) : Command
+    data class Tick(val count: Int?) : Command
+    data class Speed(val scale: Double) : Command
+    data class EnterSystem(val systemId: String) : Command
 }

@@ -3,6 +3,10 @@ plugins { alias(libs.plugins.kotlin.jvm) }
 dependencies {
     implementation(project(":core"))
     implementation(project(":i18n"))
+    implementation(project(":grid-model"))
+    implementation(project(":system-state"))
+    implementation(project(":tick-model"))
+    implementation(project(":flight-engine"))
     implementation(project(":engine"))
     implementation(project(":quest-model"))
     implementation(project(":galaxy-engine"))

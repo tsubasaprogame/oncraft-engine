@@ -7,6 +7,9 @@ import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileBlueprintSource
 import org.oncraft.app.source.FileTemplateSource
+import org.oncraft.app.source.FileSystemMapSource
+import org.oncraft.app.system.SystemSession
+import org.oncraft.ui.cli.FlightSession
 import org.oncraft.app.save.sections.PlayerSaveSection
 import org.oncraft.app.save.sections.MultiplayerSaveSection
 import org.oncraft.app.save.sections.QuestSaveSection
@@ -190,7 +193,13 @@ fun main(args: Array<String>) {
 
     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
 
-    // 9b. CLI (without save service — attached after registry is built)
+    // 9b. Systems directory for flight
+    val systemsDir = Paths.get(
+        System.getProperty("oncraft.systems.dir")
+            ?: "content/systems"
+    )
+
+    // 9c. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
         engine = questEngine,
         questSource = questSource,
@@ -202,7 +211,13 @@ fun main(args: Array<String>) {
         itemResolver = itemResolver,
         eventBusHolder = eventBusHolder,
         blueprintRegistry = blueprintRegistry,
-        blueprintSpawner = blueprintSpawner
+        blueprintSpawner = blueprintSpawner,
+        sessionLoader = { systemId: String ->
+            when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
+                is Result.Success -> SystemSession.start(r.value) as FlightSession
+                is Result.Failure -> null
+            }
+        }
     )
 
     // 10. Save system — registry + service

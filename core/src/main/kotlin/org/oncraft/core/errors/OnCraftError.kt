@@ -86,4 +86,14 @@ sealed class OnCraftError(
         : BlueprintError(message, cause)
     class BlueprintSpawnFailed(message: String, cause: Throwable? = null)
         : BlueprintError(message, cause)
+
+    open class GridError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class OutOfBounds(message: String) : GridError(message)
+    class InvalidGridSize(message: String) : GridError(message)
+    class LocationNotFound(message: String) : GridError(message)
+
+    open class SystemStateError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class ShipNotInSystem(message: String) : SystemStateError(message)
 }

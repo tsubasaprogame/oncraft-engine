@@ -1,0 +1,26 @@
+package org.oncraft.ui.cli
+
+import org.oncraft.core.errors.Result
+import org.oncraft.entity.model.Coordinates
+import org.oncraft.flight.engine.ShipCommand
+import org.oncraft.grid.model.SystemMap
+import org.oncraft.system.state.ShipInSpace
+import org.oncraft.system.state.SystemState
+import org.oncraft.tick.model.GameTime
+import org.oncraft.tick.model.TimeScale
+
+/**
+ * Интерфейс сессии полёта для :ui-cli.
+ * Реализуется SystemSession из :app.
+ * Позволяет :ui-cli работать с сессией без зависимости от :app.
+ */
+interface FlightSession {
+    val map: SystemMap
+    val state: SystemState
+    val gameTime: GameTime
+    fun playerShip(): ShipInSpace?
+    fun applyCommand(cmd: ShipCommand): Result<SystemState>
+    fun setAutopilotTarget(target: Coordinates): Result<SystemState>
+    fun tick(n: Int): Result<SystemState>
+    fun setTimeScale(scale: TimeScale)
+}

@@ -1,6 +1,9 @@
 package org.oncraft.ui.cli
 
 import org.oncraft.core.errors.Result
+import org.oncraft.entity.model.Coordinates
+import org.oncraft.flight.engine.ShipCommand
+import org.oncraft.grid.model.GridNavigator
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.model.Facility
 import org.oncraft.galaxy.model.Galaxy
@@ -16,6 +19,9 @@ import org.oncraft.quest.model.Transition
 import org.oncraft.ui.cli.command.Command
 import org.oncraft.ui.cli.command.CommandParser
 import org.oncraft.ui.cli.output.QuestRenderer
+import org.oncraft.system.state.SystemState
+import org.oncraft.system.state.ShipInSpace
+import org.oncraft.tick.model.TimeScale
 import org.oncraft.ui.cli.render.AnsiRenderer
 import org.oncraft.ui.cli.render.GalaxyRenderer
 import org.oncraft.ui.cli.render.StyledText
@@ -67,7 +73,8 @@ class QuestCli(
     private val eventBusHolder: EventBusHolder? = null,
     private val blueprintRegistry: BlueprintRegistry? = null,
     private val blueprintSpawner: BlueprintSpawner? = null,
-    private val renderer: QuestRenderer = QuestRenderer
+    private val renderer: QuestRenderer = QuestRenderer,
+    private val sessionLoader: ((String) -> FlightSession?)? = null
 ) {
 
     private var currentLocale: String = "en"
@@ -90,6 +97,7 @@ class QuestCli(
     private var lastAvailableTransitions: List<Transition> = emptyList()
     private var currentQuest: Quest? = null
     private var currentGalaxy: Galaxy? = null
+    private var systemSession: FlightSession? = null
 
     /**
      * Runs the interactive CLI loop.
@@ -219,6 +227,13 @@ class QuestCli(
             Command.Templates -> handleTemplates()
             is Command.Events -> handleEvents(command.limit)
             Command.Blueprints -> handleBlueprints()
+            // Flight commands
+            is Command.Thrust -> handleThrust(command.amount)
+            is Command.Turning -> handleTurn(command.direction, command.amount)
+            is Command.Autopilot -> handleAutopilot(command.targetId)
+            is Command.Tick -> handleTick(command.count)
+            is Command.Speed -> handleSpeed(command.scale)
+            is Command.EnterSystem -> handleEnterSystem(command.systemId)
         }
     }
 
@@ -492,6 +507,11 @@ class QuestCli(
     }
 
     private suspend fun handleSystem() {
+        val session = systemSession
+        if (session != null) {
+            showSystemState(session)
+            return
+        }
         val ge = galaxyEngine ?: return
         val galaxy = currentGalaxy ?: return
         val state = (ge.current() as? Result.Success)?.value ?: return
@@ -621,6 +641,152 @@ class QuestCli(
         }
     }
 
+    // ---- Flight handlers ----
+
+    private fun requireSession(): FlightSession? {
+        val s = systemSession
+        if (s == null) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.no_system_session"))))
+        }
+        return s
+    }
+
+    private suspend fun handleThrust(amount: Double) {
+        val session = requireSession() ?: return
+        val ship = session.playerShip() ?: return
+        val cmd = ShipCommand(thrust = amount, turn = 0.0)
+        session.applyCommand(cmd)
+        println(AnsiRenderer.render(StyledText.success(
+            messages.get("cli.thrust_applied", amount)
+        )))
+    }
+
+    private suspend fun handleTurn(direction: String, amount: Double) {
+        val session = requireSession() ?: return
+        val turnAmount = if (direction == "left") -amount else amount
+        val cmd = ShipCommand(thrust = 0.0, turn = turnAmount)
+        session.applyCommand(cmd)
+        println(AnsiRenderer.render(StyledText.success(
+            messages.get("cli.turn_applied", direction, amount)
+        )))
+    }
+
+    private suspend fun handleAutopilot(targetId: String) {
+        val session = requireSession() ?: return
+        val map = session.map
+
+        val targetCoords = map.findPlanet(targetId)?.coordinates
+            ?: map.findStation(targetId)?.coordinates
+            ?: map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }?.coordinates
+
+        if (targetCoords == null) {
+            println(AnsiRenderer.render(StyledText.error(
+                messages.get("cli.autopilot_target_not_found", targetId)
+            )))
+            return
+        }
+
+        session.setAutopilotTarget(targetCoords)
+        println(AnsiRenderer.render(StyledText.success(
+            messages.get("cli.autopilot_set", targetId)
+        )))
+    }
+
+    private suspend fun handleTick(count: Int?) {
+        val session = requireSession() ?: return
+        val n = (count ?: 1).coerceAtLeast(1)
+        session.tick(n)
+        println(AnsiRenderer.render(StyledText.success(
+            messages.get("cli.tick_advanced", n)
+        )))
+        showSystemState(session)
+    }
+
+    private suspend fun handleSpeed(scale: Double) {
+        val session = requireSession() ?: return
+        val timeScale = TimeScale.of(scale)
+        session.setTimeScale(timeScale)
+        println(AnsiRenderer.render(StyledText.success(
+            messages.get("cli.speed_set", scale)
+        )))
+    }
+
+    private suspend fun handleEnterSystem(systemId: String) {
+        val loader = sessionLoader ?: run {
+            println(AnsiRenderer.render(StyledText.error("Session loader not available")))
+            return
+        }
+        val session = loader(systemId) ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                messages.get("cli.system_map_not_found", systemId)
+            )))
+            return
+        }
+        systemSession = session
+        println(AnsiRenderer.render(StyledText.success(
+            messages.get("cli.entered_system", systemId)
+        )))
+        showSystemState(session)
+    }
+
+    private fun showSystemState(session: FlightSession) {
+        val state = session.state
+        val map = session.map
+        val player = session.playerShip() ?: return
+
+        println(AnsiRenderer.render(StyledText.header(
+            messages.get("cli.space_title", map.systemId)
+        )))
+        println()
+
+        println(AnsiRenderer.render(StyledText.of(
+            messages.get("cli.space_ship", player.ship.name), Style.PARAM
+        )))
+        println("  Position: (${player.coordinates.x}, ${player.coordinates.y})")
+        val vxStr = String.format(java.util.Locale.US, "%.1f", player.velocity.vx)
+        val vyStr = String.format(java.util.Locale.US, "%.1f", player.velocity.vy)
+        val spdStr = String.format(java.util.Locale.US, "%.1f", player.speed)
+        println("  Velocity: ($vxStr, $vyStr)  speed $spdStr")
+        val headingDegrees = ((Math.toDegrees(player.heading) % 360) + 360) % 360
+        val headingDeg = String.format(java.util.Locale.US, "%.0f", headingDegrees)
+        println("  Heading: ${headingDeg}\u00b0")
+        val hullStr = "${player.ship.hullHp}/${player.ship.maxHullHp}"
+        val shieldStr = "${player.ship.shieldHp}/${player.ship.maxShieldHp}"
+        val fuelStr = String.format(java.util.Locale.US, "%.1f", player.ship.fuel)
+        val maxFuelStr = String.format(java.util.Locale.US, "%.1f", player.ship.maxFuel)
+        println("  Hull: $hullStr  Shield: $shieldStr  Fuel: $fuelStr/$maxFuelStr")
+        println()
+
+        println(AnsiRenderer.render(StyledText.subheader("  Navigation:")))
+        map.planets.forEach { p ->
+            val dist = GridNavigator.distance(player.coordinates, p.coordinates)
+            val distStr = String.format(java.util.Locale.US, "%.0f", dist)
+            println("    Planet ${p.planetId.padEnd(20)} (${p.coordinates.x}, ${p.coordinates.y})  dist $distStr")
+        }
+        map.stations.forEach { s ->
+            val dist = GridNavigator.distance(player.coordinates, s.coordinates)
+            val distStr = String.format(java.util.Locale.US, "%.0f", dist)
+            println("    Station ${s.stationId.padEnd(20)} (${s.coordinates.x}, ${s.coordinates.y})  dist $distStr")
+        }
+        map.jumpPoints.forEach { j ->
+            val dist = GridNavigator.distance(player.coordinates, j.coordinates)
+            val distStr = String.format(java.util.Locale.US, "%.0f", dist)
+            println("    Jump ${j.targetSystemId.padEnd(20)} (${j.coordinates.x}, ${j.coordinates.y})  dist $distStr")
+        }
+        println()
+
+        val targetCoords = player.targetCoordinates
+        if (targetCoords != null) {
+            println(AnsiRenderer.render(StyledText.of(
+                "  Autopilot: → (${targetCoords.x}, ${targetCoords.y})",
+                Style.SUCCESS
+            )))
+        }
+        println()
+        val timeScaleVal = session.gameTime.timeScale.value
+        println("  Tick ${state.tick}  Scale ${timeScaleVal}x  Commands: thrust, turn, autopilot, tick, speed, land, help")
+    }
+
     private fun handleHelp() {
         println(messages.get("cli.help.quest"))
         println(messages.get("cli.help.start"))
@@ -668,6 +834,14 @@ class QuestCli(
         println(messages.get("cli.help.templates"))
         println(messages.get("cli.help.events"))
         println(messages.get("cli.help.blueprints"))
+        println()
+        println(messages.get("cli.help.flight"))
+        println(messages.get("cli.help.enter"))
+        println(messages.get("cli.help.thrust"))
+        println(messages.get("cli.help.turn"))
+        println(messages.get("cli.help.autopilot"))
+        println(messages.get("cli.help.tick"))
+        println(messages.get("cli.help.speed"))
     }
 
     private suspend fun handlePlayerInfo() {
@@ -757,7 +931,9 @@ class QuestCli(
                     }
                 }
                 val langName = messages.get("lang.name.$code")
-                println(messages.get("cli.lang_changed", langName))
+                println(AnsiRenderer.render(StyledText.success(
+                    messages.get("cli.lang_changed", langName)
+                )))
             }
             else -> {
                 println(messages.get("cli.lang_invalid"))
