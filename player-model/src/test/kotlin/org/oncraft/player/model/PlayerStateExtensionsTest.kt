@@ -1,5 +1,6 @@
 package org.oncraft.player.model
 
+import org.oncraft.inventory.model.Inventory
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -10,7 +11,7 @@ class PlayerStateExtensionsTest {
         playerId = "test_player",
         name = "Ranger",
         credits = 1000L,
-        inventory = emptyMap(),
+        inventory = Inventory.EMPTY,
         reputation = emptyMap(),
         shipId = "starter_ship",
         version = 0L
@@ -26,30 +27,15 @@ class PlayerStateExtensionsTest {
     }
 
     @Test
-    fun `withItem adds new item`() {
+    fun `withInventory replaces inventory and increases version`() {
         val state = makeBaseState()
-        val newState = state.withItem("iron", 5)
+        val newInv = Inventory.EMPTY.add(
+            org.oncraft.item.model.ItemFactory.create("sword", count = 3)
+        )
+        val newState = state.withInventory(newInv)
 
-        assertEquals(5, newState.inventory["iron"])
+        assertEquals(1, newState.inventory.size)
         assertEquals(1L, newState.version)
-    }
-
-    @Test
-    fun `withItem with qty=0 removes item`() {
-        val state = makeBaseState().withItem("iron", 5)
-        val newState = state.withItem("iron", 0)
-
-        assertTrue(newState.inventory.isEmpty())
-        assertEquals(2L, newState.version)
-    }
-
-    @Test
-    fun `withItem updates existing item`() {
-        val state = makeBaseState().withItem("iron", 5)
-        val newState = state.withItem("iron", 10)
-
-        assertEquals(10, newState.inventory["iron"])
-        assertEquals(2L, newState.version)
     }
 
     @Test
@@ -58,6 +44,24 @@ class PlayerStateExtensionsTest {
         val newState = state.withReputation("pirates", 10)
 
         assertEquals(10, newState.reputation["pirates"])
+        assertEquals(1L, newState.version)
+    }
+
+    @Test
+    fun `withShip changes shipId`() {
+        val state = makeBaseState()
+        val newState = state.withShip("cruiser")
+
+        assertEquals("cruiser", newState.shipId)
+        assertEquals(1L, newState.version)
+    }
+
+    @Test
+    fun `withLocale changes locale`() {
+        val state = makeBaseState()
+        val newState = state.withLocale("ru")
+
+        assertEquals("ru", newState.locale)
         assertEquals(1L, newState.version)
     }
 

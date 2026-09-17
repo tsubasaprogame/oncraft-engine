@@ -1,6 +1,8 @@
 package org.oncraft.player.engine
 
 import kotlinx.coroutines.runBlocking
+import org.oncraft.inventory.model.Inventory
+import org.oncraft.item.model.ItemFactory
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -13,7 +15,7 @@ class PlayerEngineInventoryTest {
         val result = engine.addItem("iron", 5)
 
         assertTrue(result.isSuccess())
-        assertEquals(5, result.getOrThrow().inventory["iron"])
+        assertEquals(5, result.getOrThrow().inventory.totalCount("iron"))
         assertEquals(1L, result.getOrThrow().version)
     }
 
@@ -24,7 +26,7 @@ class PlayerEngineInventoryTest {
         val result = engine.addItem("iron", 3)
 
         assertTrue(result.isSuccess())
-        assertEquals(8, result.getOrThrow().inventory["iron"])
+        assertEquals(8, result.getOrThrow().inventory.totalCount("iron"))
         assertEquals(2L, result.getOrThrow().version)
     }
 
@@ -35,7 +37,7 @@ class PlayerEngineInventoryTest {
         val result = engine.removeItem("iron", 2)
 
         assertTrue(result.isSuccess())
-        assertEquals(3, result.getOrThrow().inventory["iron"])
+        assertEquals(3, result.getOrThrow().inventory.totalCount("iron"))
     }
 
     @Test

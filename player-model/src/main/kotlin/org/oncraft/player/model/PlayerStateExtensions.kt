@@ -1,23 +1,18 @@
 package org.oncraft.player.model
 
+import org.oncraft.inventory.model.Inventory
+
 fun PlayerState.withCredits(newCredits: Long): PlayerState.Active {
     require(newCredits >= 0) { "Credits cannot be negative: $newCredits" }
     return (this as? PlayerState.Active)?.copy(credits = newCredits, version = version + 1)
         ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
 
-fun PlayerState.withItem(itemId: String, qty: Int): PlayerState.Active {
-    require(itemId.isNotBlank()) { "Item id must not be blank" }
-    require(qty >= 0) { "Quantity cannot be negative: $qty" }
-    return (this as? PlayerState.Active)?.let { state ->
-        val newInventory = state.inventory.toMutableMap()
-        if (qty == 0) {
-            newInventory.remove(itemId)
-        } else {
-            newInventory[itemId] = qty
-        }
-        state.copy(inventory = newInventory, version = state.version + 1)
-    } ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
+fun PlayerState.withInventory(newInventory: Inventory): PlayerState.Active {
+    return (this as? PlayerState.Active)?.copy(
+        inventory = newInventory,
+        version = version + 1
+    ) ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
 
 fun PlayerState.withReputation(factionId: String, value: Int): PlayerState.Active {

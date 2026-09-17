@@ -1,5 +1,6 @@
 package org.oncraft.player.engine
 
+import org.oncraft.inventory.model.Inventory
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.PlayerState.Active
 
@@ -8,7 +9,7 @@ fun makeEngine(credits: Long = 1000L): PlayerEngine {
         playerId = "test_player",
         name = "Tester",
         credits = credits,
-        inventory = emptyMap(),
+        inventory = Inventory.EMPTY,
         reputation = emptyMap(),
         shipId = "starter",
         version = 0L

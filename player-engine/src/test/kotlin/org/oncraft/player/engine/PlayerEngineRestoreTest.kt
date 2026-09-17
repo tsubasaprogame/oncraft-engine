@@ -1,8 +1,9 @@
 package org.oncraft.player.engine
 
 import kotlinx.coroutines.runBlocking
-import org.junit.jupiter.api.Test
+import org.oncraft.inventory.model.Inventory
 import org.oncraft.player.model.PlayerState
+import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -34,7 +35,7 @@ class PlayerEngineRestoreTest {
             playerId = "other_player",
             name = "Other",
             credits = 0L,
-            inventory = emptyMap(),
+            inventory = Inventory.EMPTY,
             reputation = emptyMap(),
             shipId = "other",
             version = 0L

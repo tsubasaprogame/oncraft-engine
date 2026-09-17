@@ -1,0 +1,83 @@
+package org.oncraft.item.model
+
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonProperty
+import org.oncraft.entity.model.Entity
+import org.oncraft.entity.model.EntityType
+import org.oncraft.entity.model.HasStats
+import org.oncraft.entity.model.Typed
+
+/**
+ * Concrete instance of an item in inventory.
+ *
+ * Difference from ItemTemplate:
+ * - templateId — which template was used
+ * - count — how many in stack
+ * - customStats — modifications on top of template (e.g., +2 damage)
+ * - durability — current durability (if applicable)
+ * - instanceId — unique id of instance (for equip, quests)
+ */
+data class ItemInstance @JsonCreator constructor(
+    @JsonProperty("instanceId") override val id: String,
+    @JsonProperty("templateId") val templateId: String,
+    @JsonProperty("customName") val customName: String?,
+    @JsonProperty("count") val count: Int,
+    @JsonProperty("customStats") val customStats: Map<String, Int>,
+    @JsonProperty("durability") val durability: Int?
+) : Entity, Typed, HasStats {
+
+    /**
+     * name is NOT serialized. Fallback to templateId.
+     * Later ItemResolver will replace with ItemTemplate.name.
+     */
+    @get:JsonIgnore
+    override val name: String
+        get() = customName ?: templateId
+
+    override val type: EntityType = EntityType.ITEM
+
+    /**
+     * Final stats. Currently = customStats.
+     * Later: merge with template.stats via ItemResolver.
+     */
+    override val stats: Map<String, Int>
+        get() = customStats
+
+    val isStackable: Boolean get() = count > 1
+
+    /**
+     * Can this item stack with another?
+     * Stack possible if templateId matches and customStats are identical.
+     */
+    fun canStackWith(other: ItemInstance): Boolean =
+        templateId == other.templateId && customStats == other.customStats
+
+    /**
+     * Create a copy with new count.
+     */
+    fun withCount(newCount: Int): ItemInstance {
+        require(newCount > 0) { "count must be > 0, got $newCount" }
+        return copy(count = newCount)
+    }
+
+    /**
+     * Create a copy with reduced durability.
+     */
+    fun withDurability(newDurability: Int): ItemInstance {
+        require(newDurability >= 0) { "durability must be >= 0" }
+        return copy(durability = newDurability)
+    }
+
+    companion object {
+        const val DEFAULT_MAX_STACK = 99
+
+        fun single(id: String, templateId: String): ItemInstance =
+            ItemInstance(id, templateId, null, 1, emptyMap(), null)
+
+        fun stack(id: String, templateId: String, count: Int): ItemInstance {
+            require(count > 0) { "count must be > 0" }
+            return ItemInstance(id, templateId, null, count, emptyMap(), null)
+        }
+    }
+}

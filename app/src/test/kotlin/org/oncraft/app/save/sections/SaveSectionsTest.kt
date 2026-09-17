@@ -3,6 +3,7 @@ package org.oncraft.app.save.sections
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
+import org.oncraft.inventory.model.Inventory
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import kotlin.test.Test
@@ -19,7 +20,7 @@ class SaveSectionsTest {
             playerId = "p1",
             name = "Ranger",
             credits = 1000L,
-            inventory = emptyMap(),
+            inventory = Inventory.EMPTY,
             reputation = emptyMap(),
             shipId = "starter",
             version = 0L
@@ -38,7 +39,7 @@ class SaveSectionsTest {
     fun `PlayerSaveSection sectionId is player`() {
         val engine = PlayerEngine(
             "p1",
-            PlayerState.Active("p1", "R", 0L, emptyMap(), emptyMap(), "s", 0L)
+            PlayerState.Active("p1", "R", 0L, Inventory.EMPTY, emptyMap(), "s", 0L)
         )
         assertEquals("player", PlayerSaveSection(engine).sectionId)
         assertEquals(1, PlayerSaveSection(engine).sectionVersion)

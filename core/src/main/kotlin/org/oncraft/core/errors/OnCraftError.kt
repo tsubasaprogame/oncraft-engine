@@ -49,4 +49,22 @@ sealed class OnCraftError(
         : EventError(message, cause)
     class EventStoreFailed(message: String, cause: Throwable? = null)
         : EventError(message, cause)
+
+    open class ItemError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class ItemNotFound(message: String) : ItemError(message)
+    class ItemStackOverflow(message: String) : ItemError(message)
+    class InvalidItemCount(message: String) : ItemError(message)
+
+    open class InventoryError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class InventoryFull(message: String) : InventoryError(message)
+    class ItemStackNotFound(message: String) : InventoryError(message)
+    class NotEnoughItems(message: String) : InventoryError(message)
+
+    open class SaveError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class MigrationFailed(message: String, cause: Throwable? = null)
+        : SaveError(message, cause)
+    class UnsupportedSaveVersion(message: String) : SaveError(message)
 }

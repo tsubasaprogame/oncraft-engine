@@ -24,8 +24,15 @@ import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.QuestGenerator
 import org.oncraft.quest.model.validation.QuestValidator
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.oncraft.save.model.GameSaveService
+import org.oncraft.save.model.SaveFormat
+import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
+import org.oncraft.save.model.migrations.V1ToV2Migration
+import org.oncraft.inventory.model.Inventory
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.event.engine.InMemoryEventBus
@@ -120,7 +127,7 @@ fun main(args: Array<String>) {
             playerId = "local_player",
             name = "Ranger",
             credits = 1000L,
-            inventory = emptyMap(),
+            inventory = Inventory.EMPTY,
             reputation = emptyMap(),
             shipId = "starter_ship",
             version = 0L
@@ -180,10 +187,22 @@ fun main(args: Array<String>) {
         register(MultiplayerSaveSection(multiplayerEngine))
     }
 
+    val migrationMapper = ObjectMapper()
+        .registerModule(KotlinModule.Builder().build())
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+
+    val saveMigrator = SaveMigrator(
+        migrations = listOf(
+            V1ToV2Migration(migrationMapper)
+        ),
+        currentVersion = SaveFormat.CURRENT_VERSION
+    )
+
     val gameSaveService = GameSaveService(
         saveDir = savesDir,
         registry = saveRegistry,
-        playerNameProvider = { "Ranger" } // TODO: replace with real player name after 6b
+        playerNameProvider = { "Ranger" },
+        migrator = saveMigrator
     )
 
     cli.attachSaveService(gameSaveService)

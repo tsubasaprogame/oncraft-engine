@@ -11,8 +11,10 @@ import com.fasterxml.jackson.databind.module.SimpleModule
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import kotlin.io.path.nameWithoutExtension
 import kotlin.streams.toList
@@ -56,7 +58,8 @@ class DoubleToLongModule : SimpleModule() {
 class GameSaveService(
     private val saveDir: Path,
     private val registry: SaveRegistry,
-    private val playerNameProvider: () -> String = { "Ranger" }
+    private val playerNameProvider: () -> String = { "Ranger" },
+    private val migrator: SaveMigrator? = null
 ) {
 
     private val mapper: ObjectMapper = ObjectMapper()
@@ -67,19 +70,33 @@ class GameSaveService(
 
     fun save(slot: String): Result<Path> {
         require(slot.isNotBlank()) { "slot must not be blank" }
+        Files.createDirectories(saveDir)
+        val path = saveDir.resolve("$slot.json")
+        val tmpPath = saveDir.resolve("$slot.json.tmp")
         return try {
-            Files.createDirectories(saveDir)
             val save = GameSave(
                 formatVersion = SaveFormat.CURRENT_VERSION,
                 savedAt = Instant.now().toString(),
                 playerName = playerNameProvider(),
                 sections = registry.buildSectionsJson(mapper)
             )
-            val path = saveDir.resolve("$slot.json")
             val json = mapper.writeValueAsString(save)
-            Files.writeString(path, json, Charsets.UTF_8)
+            Files.writeString(tmpPath, json, Charsets.UTF_8)
+            try {
+                Files.move(
+                    tmpPath,
+                    path,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (e: AtomicMoveNotSupportedException) {
+                // FAT32/exFAT/network drives may not support ATOMIC_MOVE.
+                // Fall back to regular move with REPLACE_EXISTING.
+                Files.move(tmpPath, path, StandardCopyOption.REPLACE_EXISTING)
+            }
             Result.Success(path)
         } catch (e: Exception) {
+            try { Files.deleteIfExists(tmpPath) } catch (_: Exception) {}
             Result.Failure(
                 OnCraftError.SourceError("Save failed: ${e.message}", e)
             )
@@ -97,7 +114,11 @@ class GameSaveService(
         return try {
             val json = Files.readString(path, Charsets.UTF_8)
             val save = mapper.readValue(json, GameSave::class.java)
-            Result.Success(save)
+            val migrated = migrator?.migrate(save) ?: Result.Success(save)
+            when (migrated) {
+                is Result.Success -> Result.Success(migrated.value)
+                is Result.Failure -> migrated
+            }
         } catch (e: Exception) {
             Result.Failure(
                 OnCraftError.ParseError("Load failed: ${e.message}", e)

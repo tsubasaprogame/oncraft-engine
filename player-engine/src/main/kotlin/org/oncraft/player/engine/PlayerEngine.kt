@@ -2,13 +2,14 @@ package org.oncraft.player.engine
 
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
-import org.oncraft.player.model.*
+import org.oncraft.event.model.CreditsChangedEvent
 import org.oncraft.event.model.EventBus
 import org.oncraft.event.model.EventFactory
-import org.oncraft.event.model.CreditsChangedEvent
 import org.oncraft.event.model.ItemAddedEvent
 import org.oncraft.event.model.ItemRemovedEvent
 import org.oncraft.event.model.ReputationChangedEvent
+import org.oncraft.item.model.ItemFactory
+import org.oncraft.player.model.*
 
 class PlayerEngine(
     override val playerId: String,
@@ -87,11 +88,11 @@ class PlayerEngine(
             require(itemId.isNotBlank()) { "Item id must not be blank" }
             require(qty > 0) { "Quantity must be positive: $qty" }
 
-            val currentQty = currentState.inventory[itemId] ?: 0
-            if (currentQty > Int.MAX_VALUE - qty) {
-                return Result.Failure(OnCraftError.InvalidAmount("Item overflow for $itemId"))
-            }
-            val newState = currentState.withItem(itemId, currentQty + qty)
+            val item = ItemFactory.create(templateId = itemId, count = qty)
+            val newInventory = currentState.inventory.add(item)
+            val newTotal = newInventory.totalCount(itemId)
+            val newState = (currentState as PlayerState.Active)
+                .withInventory(newInventory)
             currentState = newState
 
             eventBus?.publish(ItemAddedEvent(
@@ -100,7 +101,7 @@ class PlayerEngine(
                 playerId = playerId,
                 itemId = itemId,
                 count = qty,
-                newTotal = newState.inventory[itemId] ?: 0
+                newTotal = newTotal
             ))
 
             Result.Success(newState)
@@ -114,14 +115,16 @@ class PlayerEngine(
             require(itemId.isNotBlank()) { "Item id must not be blank" }
             require(qty > 0) { "Quantity must be positive: $qty" }
 
-            val currentQty = currentState.inventory[itemId] ?: 0
-            if (currentQty < qty) {
+            val oldTotal = currentState.inventory.totalCount(itemId)
+            if (oldTotal < qty) {
                 return Result.Failure(OnCraftError.InsufficientItems(
-                    "Need $qty of $itemId, have $currentQty"
+                    "Need $qty of $itemId, have $oldTotal"
                 ))
             }
-            val newQty = currentQty - qty
-            val newState = currentState.withItem(itemId, newQty)
+            val newInventory = currentState.inventory.removeByTemplate(itemId, qty)
+            val newTotal = newInventory.totalCount(itemId)
+            val newState = (currentState as PlayerState.Active)
+                .withInventory(newInventory)
             currentState = newState
 
             eventBus?.publish(ItemRemovedEvent(
@@ -130,7 +133,7 @@ class PlayerEngine(
                 playerId = playerId,
                 itemId = itemId,
                 count = qty,
-                newTotal = newQty
+                newTotal = newTotal
             ))
 
             Result.Success(newState)
@@ -140,11 +143,11 @@ class PlayerEngine(
     }
 
     override suspend fun hasItem(itemId: String, qty: Int): Boolean {
-        return (currentState.inventory[itemId] ?: 0) >= qty
+        return currentState.inventory.totalCount(itemId) >= qty
     }
 
     override suspend fun itemCount(itemId: String): Int {
-        return currentState.inventory[itemId] ?: 0
+        return currentState.inventory.totalCount(itemId)
     }
 
     override suspend fun addReputation(factionId: String, delta: Int): Result<PlayerState> {

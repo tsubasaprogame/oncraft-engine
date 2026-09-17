@@ -109,7 +109,23 @@
 :player-engine, :save-model, :i18n, :ui-cli, :app
 
 ```
+**Модули (20+, обновлено)**:
+:core, :entity-model, :template-model, :quest-model, :formula,
+:parser-qm, :parser-qmm, :engine, :galaxy-model, :galaxy-engine,
+:player-model, :player-engine, :multiplayer-model, :multiplayer-engine,
+:event-model, :event-engine, :save-model, :i18n, :ui-cli, :app
 
+**Event Bus (готово)**:
+- 18 типов событий (quest, player, galaxy, system)
+- InMemoryEventBus с авто-append в InMemoryEventStore
+- Движки публикуют: QuestEngine (5), GalaxyEngine (5), PlayerEngine (4)
+- Команда `events [N]` в CLI
+- Тесты: 40+
+
+**i18n (готово)**:
+- 10 языков: EN + RU полные, 8 заглушек
+- Gradle-таск validatePropertiesEncoding
+- Все .properties в UTF-8 без BOM
 
 
 \*\*Что работает сейчас\*\*:

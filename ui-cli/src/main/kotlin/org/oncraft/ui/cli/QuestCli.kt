@@ -682,13 +682,11 @@ class QuestCli(
         lines += StyledText.of("  ${messages.get("player.version")}:    ${state.version}", Style.PARAM)
         lines += StyledText.normal("")
         lines += StyledText.subheader("  ${messages.get("player.inventory")}:")
-        if (state.inventory.isEmpty()) {
+        if (state.inventory.isEmpty) {
             lines += StyledText.normal("    ${messages.get("player.empty")}")
         } else {
-            state.inventory.forEach { (itemId, qty) ->
-                if (qty > 0) {
-                    lines += StyledText.normal("    $itemId x$qty")
-                }
+            state.inventory.all().forEach { item ->
+                lines += StyledText.normal("    ${item.templateId} x${item.count}")
             }
         }
         lines += StyledText.normal("")
