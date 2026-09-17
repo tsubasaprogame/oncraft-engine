@@ -5,6 +5,7 @@ import org.oncraft.app.ai.StubQuestGenerator
 import org.oncraft.app.source.FileGalaxySource
 import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestSource
+import org.oncraft.app.source.FileTemplateSource
 import org.oncraft.app.save.sections.PlayerSaveSection
 import org.oncraft.app.save.sections.MultiplayerSaveSection
 import org.oncraft.app.save.sections.QuestSaveSection
@@ -25,6 +26,7 @@ import org.oncraft.quest.model.QuestGenerator
 import org.oncraft.quest.model.validation.QuestValidator
 import org.oncraft.save.model.GameSaveService
 import org.oncraft.save.model.SaveRegistry
+import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.ui.cli.QuestCli
 import java.io.PrintStream
 import java.nio.file.Paths
@@ -128,6 +130,23 @@ fun main(args: Array<String>) {
         localPlayerId = "local_player"
     )
 
+    // 8c. Templates (data-driven)
+    val templatesDir = Paths.get(
+        System.getProperty("oncraft.templates.dir")
+            ?: "app/src/main/resources/templates"
+    )
+    val templateSource = FileTemplateSource(templatesDir)
+    val templateRegistry = TemplateRegistry()
+
+    when (val loaded = templateSource.load()) {
+        is Result.Success -> loaded.value.forEach { templateRegistry.register(it) }
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+        }
+    }
+
+    System.err.println("Loaded ${templateRegistry.size()} templates")
+
     // 9. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
         engine = questEngine,
@@ -135,7 +154,8 @@ fun main(args: Array<String>) {
         galaxyEngine = galaxyEngine,
         galaxySource = galaxySource,
         playerEngine = playerEngine,
-        multiplayerEngine = multiplayerEngine
+        multiplayerEngine = multiplayerEngine,
+        templateRegistry = templateRegistry
     )
 
     // 10. Save system — registry + service

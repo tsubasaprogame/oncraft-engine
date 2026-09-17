@@ -29,6 +29,7 @@ import org.oncraft.multiplayer.engine.MultiplayerEngineAPI
 import org.oncraft.multiplayer.model.MultiplayerState
 import org.oncraft.multiplayer.model.PlayerRef
 import org.oncraft.multiplayer.model.GameMode
+import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.save.model.GameSaveService
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.DeserializationFeature
@@ -57,6 +58,7 @@ class QuestCli(
     private val galaxySource: GalaxySource? = null,
     private val playerEngine: PlayerEngineAPI? = null,
     private val multiplayerEngine: MultiplayerEngineAPI? = null,
+    private val templateRegistry: TemplateRegistry? = null,
     private val renderer: QuestRenderer = QuestRenderer
 ) {
 
@@ -206,6 +208,7 @@ class QuestCli(
             Command.EndTurn -> handleEndTurn()
             Command.WhoAmI -> handleWhoAmI()
             Command.Initiative -> handleInitiative()
+            Command.Templates -> handleTemplates()
         }
     }
 
@@ -651,6 +654,8 @@ class QuestCli(
         println(messages.get("cli.help.endturn"))
         println(messages.get("cli.help.whoami"))
         println(messages.get("cli.help.initiative"))
+        println()
+        println(messages.get("cli.help.templates"))
     }
 
     private suspend fun handlePlayerInfo() {
@@ -846,6 +851,28 @@ class QuestCli(
             val marker = if (idx == state.currentInitiativeIndex) ">" else " "
             val player = state.players.find { it.id == entry.playerId }
             println("$marker ${entry.order + 1}. ${player?.name ?: entry.playerId} (roll: ${entry.roll})")
+        }
+    }
+
+    private fun handleTemplates() {
+        val reg = templateRegistry ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.templates_unavailable"))))
+            return
+        }
+        if (reg.size() == 0) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.templates_empty"))))
+            return
+        }
+        println(AnsiRenderer.render(StyledText.header(messages.get("cli.templates_title", reg.size()))))
+        println()
+
+        val byKind = reg.all().groupBy { it::class.simpleName ?: "unknown" }
+        byKind.forEach { (kind, list) ->
+            println(AnsiRenderer.render(StyledText.subheader("  $kind:")))
+            list.sortedBy { it.id }.forEach { t ->
+                println("    ${t.id.padEnd(24)} ${t.name}")
+            }
+            println()
         }
     }
 }

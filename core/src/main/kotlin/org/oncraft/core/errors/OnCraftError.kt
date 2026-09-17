@@ -37,4 +37,9 @@ sealed class OnCraftError(
     class PlayerNotInGame(message: String) : MultiplayerError(message)
     class InvalidMode(message: String) : MultiplayerError(message)
     class NoActiveMultiplayer(message: String) : MultiplayerError(message)
+
+    open class TemplateError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class TemplateNotFound(message: String) : TemplateError(message)
+    class InvalidTemplate(message: String, cause: Throwable? = null) : TemplateError(message, cause)
 }

@@ -64,6 +64,7 @@ object CommandParser {
             "endturn", "et" -> EndTurn
             "whoami", "who" -> WhoAmI
             "initiative", "init" -> Initiative
+            "templates", "tpl" -> Templates
             else -> Unknown(line)
         }
     }

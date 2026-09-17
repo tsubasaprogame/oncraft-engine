@@ -34,4 +34,7 @@ sealed interface Command {
     data object EndTurn : Command
     data object WhoAmI : Command
     data object Initiative : Command
+
+    // Template commands
+    data object Templates : Command
 }
