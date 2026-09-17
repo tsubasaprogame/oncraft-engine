@@ -19,6 +19,13 @@ import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.QuestEngineAPI
 import org.oncraft.quest.model.QuestState
 import org.oncraft.quest.model.Transition
+import org.oncraft.event.model.EventBus
+import org.oncraft.event.model.EventFactory
+import org.oncraft.event.model.QuestStartedEvent
+import org.oncraft.event.model.QuestCompletedEvent
+import org.oncraft.event.model.QuestFailedEvent
+import org.oncraft.event.model.LocationEnteredEvent
+import org.oncraft.event.model.TransitionChosenEvent
 
 /**
  * QuestEngine — реализация QuestEngineAPI.
@@ -29,7 +36,8 @@ import org.oncraft.quest.model.Transition
 class QuestEngine(
     private val loader: QuestLoader,
     private val registry: QuestActionRegistry,
-    private val formulaFacade: (String, FormulaContext) -> Value
+    private val formulaFacade: (String, FormulaContext) -> Value,
+    private val eventBus: EventBus? = null
 ) : QuestEngineAPI {
 
     private var currentQuest: Quest? = null
@@ -59,6 +67,21 @@ class QuestEngine(
 
         currentQuest = quest
         currentState = s
+
+        eventBus?.publish(QuestStartedEvent(
+            eventId = EventFactory.nextId(),
+            timestampMs = EventFactory.now(),
+            questId = quest.id,
+            title = quest.title
+        ))
+        eventBus?.publish(LocationEnteredEvent(
+            eventId = EventFactory.nextId(),
+            timestampMs = EventFactory.now(),
+            questId = quest.id,
+            locationId = startLocation.id,
+            locationTitle = startLocation.title
+        ))
+
         return Result.Success(s)
     }
 
@@ -105,8 +128,47 @@ class QuestEngine(
             ?: return Result.Failure(EngineException("Target location not found"))
 
         return try {
+            val oldLocationId = state.currentLocationId
             val newState = executor.execute(state, quest, transition, targetLocation)
             currentState = newState
+
+            eventBus?.publish(TransitionChosenEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                questId = quest.id,
+                transitionId = transitionId,
+                fromLocationId = oldLocationId,
+                toLocationId = newState.currentLocationId
+            ))
+            eventBus?.publish(LocationEnteredEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                questId = quest.id,
+                locationId = newState.currentLocationId,
+                locationTitle = targetLocation.title
+            ))
+
+            when (newState) {
+                is org.oncraft.quest.model.CompletedQuestState -> {
+                    eventBus?.publish(QuestCompletedEvent(
+                        eventId = EventFactory.nextId(),
+                        timestampMs = EventFactory.now(),
+                        questId = quest.id,
+                        locationCount = (currentState as? org.oncraft.quest.model.ActiveQuestState)
+                            ?.visitedLocationIds?.size ?: 0
+                    ))
+                }
+                is org.oncraft.quest.model.FailedQuestState -> {
+                    eventBus?.publish(QuestFailedEvent(
+                        eventId = EventFactory.nextId(),
+                        timestampMs = EventFactory.now(),
+                        questId = quest.id,
+                        reason = newState.reason
+                    ))
+                }
+                is org.oncraft.quest.model.ActiveQuestState -> { /* ongoing */ }
+            }
+
             Result.Success(newState)
         } catch (e: EngineException) {
             Result.Failure(e)

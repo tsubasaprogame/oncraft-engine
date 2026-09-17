@@ -3,10 +3,17 @@ package org.oncraft.player.engine
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.player.model.*
+import org.oncraft.event.model.EventBus
+import org.oncraft.event.model.EventFactory
+import org.oncraft.event.model.CreditsChangedEvent
+import org.oncraft.event.model.ItemAddedEvent
+import org.oncraft.event.model.ItemRemovedEvent
+import org.oncraft.event.model.ReputationChangedEvent
 
 class PlayerEngine(
     override val playerId: String,
-    initialState: PlayerState
+    initialState: PlayerState,
+    private val eventBus: EventBus? = null
 ) : PlayerEngineAPI {
 
     init {
@@ -33,6 +40,16 @@ class PlayerEngine(
             }
             val newState = currentState.withCredits(currentState.credits + amount)
             currentState = newState
+
+            eventBus?.publish(CreditsChangedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+                oldValue = currentState.credits,
+                newValue = newState.credits,
+                delta = amount
+            ))
+
             Result.Success(newState)
         } catch (e: IllegalArgumentException) {
             Result.Failure(OnCraftError.InvalidAmount(e.message ?: "Invalid amount"))
@@ -49,6 +66,16 @@ class PlayerEngine(
             }
             val newState = currentState.withCredits(currentState.credits - amount)
             currentState = newState
+
+            eventBus?.publish(CreditsChangedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+                oldValue = currentState.credits,
+                newValue = newState.credits,
+                delta = -amount
+            ))
+
             Result.Success(newState)
         } catch (e: IllegalArgumentException) {
             Result.Failure(OnCraftError.InvalidAmount(e.message ?: "Invalid amount"))
@@ -66,6 +93,16 @@ class PlayerEngine(
             }
             val newState = currentState.withItem(itemId, currentQty + qty)
             currentState = newState
+
+            eventBus?.publish(ItemAddedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+                itemId = itemId,
+                count = qty,
+                newTotal = newState.inventory[itemId] ?: 0
+            ))
+
             Result.Success(newState)
         } catch (e: IllegalArgumentException) {
             Result.Failure(OnCraftError.InvalidAmount(e.message ?: "Invalid item"))
@@ -86,6 +123,16 @@ class PlayerEngine(
             val newQty = currentQty - qty
             val newState = currentState.withItem(itemId, newQty)
             currentState = newState
+
+            eventBus?.publish(ItemRemovedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+                itemId = itemId,
+                count = qty,
+                newTotal = newQty
+            ))
+
             Result.Success(newState)
         } catch (e: IllegalArgumentException) {
             Result.Failure(OnCraftError.InvalidAmount(e.message ?: "Invalid item"))
@@ -104,8 +151,20 @@ class PlayerEngine(
         return try {
             require(factionId.isNotBlank()) { "Faction id must not be blank" }
             val currentRep = currentState.reputation[factionId] ?: 0
-            val newState = currentState.withReputation(factionId, currentRep + delta)
+            val newRep = currentRep + delta
+            val newState = currentState.withReputation(factionId, newRep)
             currentState = newState
+
+            eventBus?.publish(ReputationChangedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+                factionId = factionId,
+                oldValue = currentRep,
+                newValue = newRep,
+                delta = delta
+            ))
+
             Result.Success(newState)
         } catch (e: IllegalArgumentException) {
             Result.Failure(OnCraftError.InvalidAmount(e.message ?: "Invalid faction"))

@@ -6,7 +6,9 @@ import org.oncraft.event.model.EventBus
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.GameEvent
 
-class InMemoryEventBus : EventBus {
+class InMemoryEventBus(
+    private val store: InMemoryEventStore? = null
+) : EventBus {
 
     private data class Subscriber(
         val filterTypeName: String?,
@@ -31,6 +33,8 @@ class InMemoryEventBus : EventBus {
                 }
             }
         }
+        // AUTO-APPEND to store (after subscribers, so even on failure we keep events)
+        store?.append(event)
         return Result.Success(Unit)
     }
 

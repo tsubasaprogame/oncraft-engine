@@ -120,4 +120,30 @@ class InMemoryEventBusTest {
         assertTrue(result.isFailure()) // because badListener threw
         assertEquals(0, goodCount) // good listener never reached
     }
+
+    @Test
+    fun `bus with store appends event on publish`() {
+        val store = InMemoryEventStore(100)
+        val busWithStore = InMemoryEventBus(store = store)
+        val listener = EventListener { }
+        busWithStore.subscribe(listener)
+
+        val event = QuestStartedEvent("e1", 1000L, "q1", "Title")
+        busWithStore.publish(event)
+
+        assertEquals(1, store.size())
+        assertEquals(event, store.all()[0])
+    }
+
+    @Test
+    fun `bus without store publish does not throw`() {
+        val busWithoutStore = InMemoryEventBus()
+        val listener = EventListener { }
+        busWithoutStore.subscribe(listener)
+
+        val event = QuestStartedEvent("e1", 1000L, "q1", "Title")
+        val result = busWithoutStore.publish(event)
+
+        assertTrue(result.isSuccess())
+    }
 }

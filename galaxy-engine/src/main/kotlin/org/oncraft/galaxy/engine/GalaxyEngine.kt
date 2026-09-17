@@ -3,8 +3,17 @@ package org.oncraft.galaxy.engine
 import org.oncraft.core.errors.Result
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.galaxy.model.*
+import org.oncraft.event.model.EventBus
+import org.oncraft.event.model.EventFactory
+import org.oncraft.event.model.SystemJumpedEvent
+import org.oncraft.event.model.PlanetLandedEvent
+import org.oncraft.event.model.PlanetTookOffEvent
+import org.oncraft.event.model.FacilityEnteredEvent
+import org.oncraft.event.model.FacilityLeftEvent
 
-class GalaxyEngine : GalaxyEngineAPI {
+class GalaxyEngine(
+    private val eventBus: EventBus? = null
+) : GalaxyEngineAPI {
 
     private var currentGalaxy: Galaxy? = null
     private var currentState: GalaxyState? = null
@@ -106,6 +115,16 @@ class GalaxyEngine : GalaxyEngineAPI {
                 visitedSystemIds = state.visitedSystemIds + route.toSystemId
             )
             currentState = newState
+
+            eventBus?.publish(SystemJumpedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                fromSystemId = state.currentSystemId,
+                toSystemId = route.toSystemId,
+                fuelCost = route.fuelCost,
+                fuelLeft = newState.fuel
+            ))
+
             Result.Success(newState)
         } catch (e: OnCraftError.GalaxyError) {
             Result.Failure(e)
@@ -135,6 +154,15 @@ class GalaxyEngine : GalaxyEngineAPI {
                 visitedSystemIds = state.visitedSystemIds
             )
             currentState = newState
+
+            eventBus?.publish(PlanetLandedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                systemId = state.currentSystemId,
+                planetId = planetId,
+                planetName = planet.name
+            ))
+
             Result.Success(newState)
         } catch (e: OnCraftError.GalaxyError) {
             Result.Failure(e)
@@ -151,6 +179,7 @@ class GalaxyEngine : GalaxyEngineAPI {
                 throw OnCraftError.WrongLocation("Not on any planet")
             }
 
+            val planetId = state.currentPlanetId ?: ""
             val newState = GalaxyState.Active(
                 galaxyId = state.galaxyId,
                 currentSystemId = state.currentSystemId,
@@ -160,6 +189,13 @@ class GalaxyEngine : GalaxyEngineAPI {
                 visitedSystemIds = state.visitedSystemIds
             )
             currentState = newState
+
+            eventBus?.publish(PlanetTookOffEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                planetId = planetId
+            ))
+
             Result.Success(newState)
         } catch (e: OnCraftError.GalaxyError) {
             Result.Failure(e)
@@ -195,6 +231,15 @@ class GalaxyEngine : GalaxyEngineAPI {
                 visitedSystemIds = state.visitedSystemIds
             )
             currentState = newState
+
+            eventBus?.publish(FacilityEnteredEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                planetId = state.currentPlanetId ?: "",
+                facilityId = facilityId,
+                facilityType = facility.type.name
+            ))
+
             Result.Success(facility)
         } catch (e: OnCraftError.GalaxyError) {
             Result.Failure(e)
@@ -211,6 +256,7 @@ class GalaxyEngine : GalaxyEngineAPI {
                 throw OnCraftError.WrongLocation("Not inside any facility")
             }
 
+            val facilityId = state.currentFacilityId ?: ""
             val newState = GalaxyState.Active(
                 galaxyId = state.galaxyId,
                 currentSystemId = state.currentSystemId,
@@ -220,6 +266,13 @@ class GalaxyEngine : GalaxyEngineAPI {
                 visitedSystemIds = state.visitedSystemIds
             )
             currentState = newState
+
+            eventBus?.publish(FacilityLeftEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                facilityId = facilityId
+            ))
+
             Result.Success(newState)
         } catch (e: OnCraftError.GalaxyError) {
             Result.Failure(e)

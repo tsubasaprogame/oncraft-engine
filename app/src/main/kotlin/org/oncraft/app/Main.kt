@@ -88,6 +88,13 @@ fun main(args: Array<String>) {
     // 5. Quest generator stub (TODO: replace with real AI)
     val questGenerator: QuestGenerator = StubQuestGenerator()
 
+    // 8d. Event bus (infrastructure)
+    val eventStore = InMemoryEventStore(maxSize = 1000)
+    val eventBus = InMemoryEventBus(store = eventStore)
+    val eventBusHolder = EventBusHolder(eventBus, eventStore)
+    // Optional: debug logging to stderr
+    // eventBus.subscribe(org.oncraft.event.engine.LoggingEventListener({ System.err.println(it) }))
+
     // 7. Quest engine
     val questEngine = QuestEngine(
         loader = object : org.oncraft.engine.loader.QuestLoader {
@@ -99,7 +106,8 @@ fun main(args: Array<String>) {
                 )
         },
         registry = registry,
-        formulaFacade = formulaFacade
+        formulaFacade = formulaFacade,
+        eventBus = eventBus
     )
 
     // 7. Player state
@@ -119,14 +127,14 @@ fun main(args: Array<String>) {
         )
     }
 
-    val playerEngine = PlayerEngine("local_player", initialPlayer)
+    val playerEngine = PlayerEngine("local_player", initialPlayer, eventBus = eventBus)
 
     // 8. Galaxy (optional — loaded on demand)
     val galaxyDir = Paths.get(
         System.getProperty("oncraft.galaxy.dir") ?: "galaxy"
     )
     val galaxySource = FileGalaxySource(galaxyDir)
-    val galaxyEngine = GalaxyEngine()
+    val galaxyEngine = GalaxyEngine(eventBus = eventBus)
 
     // 8b. Multiplayer (optional — always available)
     val multiplayerEngine = org.oncraft.multiplayer.engine.MultiplayerEngine(
@@ -149,13 +157,6 @@ fun main(args: Array<String>) {
     }
 
     System.err.println("Loaded ${templateRegistry.size()} templates")
-
-    // 8d. Event bus (infrastructure — engines not publishing yet)
-    val eventBus = InMemoryEventBus()
-    val eventStore = InMemoryEventStore(maxSize = 1000)
-    val eventBusHolder = EventBusHolder(eventBus, eventStore)
-    // Optional: debug logging to stderr
-    // eventBus.subscribe(org.oncraft.event.engine.LoggingEventListener({ System.err.println(it) }))
 
     // 9. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
