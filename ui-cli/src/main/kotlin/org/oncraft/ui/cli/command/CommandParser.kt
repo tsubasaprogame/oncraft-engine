@@ -18,6 +18,19 @@ object CommandParser {
         val command = parts[0].lowercase()
         val arg = parts.getOrNull(1)?.trim()
 
+        // Flight commands MUST come before multiplayer (same prefix "turn")
+        if (command == "turn") {
+            val turnParts = arg?.split(" ") ?: return Unknown(line)
+            if (turnParts.size == 2) {
+                val dir = turnParts[0].lowercase()
+                val amount = turnParts[1].toDoubleOrNull()
+                if (dir in listOf("left", "right") && amount != null) {
+                    return Turning(dir, amount.coerceIn(0.0, 1.0))
+                }
+            }
+            return Unknown(line)
+        }
+
         return when (command) {
             "start" -> {
                 val fileName = arg ?: return Unknown(line)
@@ -61,7 +74,6 @@ object CommandParser {
                 if (m.isBlank()) Unknown(line) else Mode(m.lowercase())
             }
             "players", "pl" -> Players
-            "turn" -> Turn
             "endturn", "et" -> EndTurn
             "whoami", "who" -> WhoAmI
             "initiative", "init" -> Initiative
@@ -71,18 +83,10 @@ object CommandParser {
                 Events(n)
             }
             "blueprints", "bp" -> Blueprints
-            // Flight commands
+            // Flight commands (turn handled above before multiplayer)
             "thrust", "th" -> {
                 val n = arg?.toDoubleOrNull() ?: return Unknown(line)
                 if (n < 0.0 || n > 1.0) Unknown(line) else Thrust(n)
-            }
-            "turn" -> {
-                val parts = arg?.split(" ") ?: return Unknown(line)
-                if (parts.size != 2) return Unknown(line)
-                val dir = parts[0].lowercase()
-                val amount = parts[1].toDoubleOrNull() ?: return Unknown(line)
-                if (dir != "left" && dir != "right") Unknown(line)
-                else Turning(dir, amount.coerceIn(0.0, 1.0))
             }
             "autopilot", "ap" -> {
                 val target = arg ?: return Unknown(line)

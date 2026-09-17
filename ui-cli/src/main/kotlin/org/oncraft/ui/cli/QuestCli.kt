@@ -838,7 +838,7 @@ class QuestCli(
         println(messages.get("cli.help.flight"))
         println(messages.get("cli.help.enter"))
         println(messages.get("cli.help.thrust"))
-        println(messages.get("cli.help.turn"))
+        println(messages.get("cli.help.turn_flight"))
         println(messages.get("cli.help.autopilot"))
         println(messages.get("cli.help.tick"))
         println(messages.get("cli.help.speed"))

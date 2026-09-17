@@ -66,6 +66,17 @@ tasks.register("validatePropertiesEncoding") {
                     failed = true
                 }
             }
+            // Check: file must have enough newlines (not a one-liner)
+            val newlineCount = bytes.count { it == 0x0A.toByte() }
+            val crCount = bytes.count { it == 0x0D.toByte() }
+            val totalNewlines = newlineCount + crCount
+            if (bytes.size > 1000 && totalNewlines < 50) {
+                logger.error(
+                    "File ${file.name}: only $totalNewlines newlines in ${bytes.size} bytes — " +
+                    "looks like one-liner (Properties.load() will miss most keys)"
+                )
+                failed = true
+            }
         }
         if (failed) {
             throw GradleException(

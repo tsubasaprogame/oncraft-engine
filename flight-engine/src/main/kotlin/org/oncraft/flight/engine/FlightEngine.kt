@@ -92,20 +92,21 @@ class FlightEngine(
         val targetHeading = atan2(dy, dx)
         val turn = normalizeTurn(targetHeading - ship.heading)
 
-        // Вычисляем max velocity на основе дистанции (v_max = sqrt(2*dist))
-        // Это гарантирует что корабль может затормозить в пределах dist
+        // Вычисляем max velocity: sqrt(2*dist) но не больше 5.0
+        // Это предотвращает осцилляцию при приближении
         val maxVelocity = kotlin.math.sqrt(2.0 * dist)
+            .coerceAtMost(5.0)
 
         val currentSpeed = kotlin.math.sqrt(
             ship.velocity.vx * ship.velocity.vx +
             ship.velocity.vy * ship.velocity.vy
         )
 
-        // Зона 2: ТОРМОЖЕНИЕ (< 50 units)
-        if (dist < 50.0) {
-            // Если скорость выше max — гасим, иначе — лёгкий thrust к цели
+        // Зона 2: ТОРМОЖЕНИЕ (< 100 units)
+        if (dist < 100.0) {
+            // Если скорость выше max — сильно гасим (brake 0.3)
             if (currentSpeed > maxVelocity) {
-                val factor = 0.5
+                val factor = 0.3
                 val newVx = ship.velocity.vx * factor
                 val newVy = ship.velocity.vy * factor
                 return ship.copy(

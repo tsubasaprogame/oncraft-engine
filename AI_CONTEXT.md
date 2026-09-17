@@ -643,19 +643,74 @@ oncraft/
 \*Сохрани его в корень проекта. При новой сессии — скинь первым.\*
 
 ```
+## 14. .properties файлы — КРИТИЧНЫЕ правила
+
+### Проблемы, которые уже были
+1. **CP1251** — PowerShell пишет в системной кодировке
+2. **BOM** — `-Encoding UTF8` добавляет 3 байта (EF BB BF)
+3. **Одна строка** — newlines заменяются пробелами.
+   `Properties.load()` парсит только первый `=` в строке.
+   Симптом: 18 ключей вместо 170, `cli.lang_changed = null`.
+
+### Правила
+1. **НИКОГДА** не использовать PowerShell `Set-Content` / `Out-File` / `Add-Content` для .properties.
+2. **ИСПОЛЬЗОВАТЬ:**
+   - GigaCode `write_file` (если пишет UTF-8 без BOM)
+   - Kotlin-скрипт: `Files.writeString(path, content, Charsets.UTF_8)`
+   - `[System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))`
+3. **Проверка после КАЖДОЙ правки .properties:**
+   ```powershell
+   chcp 65001
+   $path = "i18n/src/main/resources/i18n/messages_ru.properties"
+   $bytes = [System.IO.File]::ReadAllBytes($path)
+   # LF count (должно быть 100+)
+   ($bytes | Where-Object { $_ -eq 10 }).Count
+   # CR count (должно быть 100+)
+   ($bytes | Where-Object { $_ -eq 13 }).Count
+   # Ключ читаем
+   [System.Text.Encoding]::UTF8.GetString($bytes) -split "`r`n" |
+       Select-String "cli.lang_changed"
+   ```
+
+### Валидатор (i18n/build.gradle.kts)
+Добавлена проверка на "one-liner" файлы:
+```kotlin
+val newlineCount = bytes.count { it == 0x0A.toByte() }
+val crCount = bytes.count { it == 0x0D.toByte() }
+val totalNewlines = newlineCount + crCount
+if (bytes.size > 1000 && totalNewlines < 50) {
+    logger.error("File ${file.name}: only $totalNewlines newlines in ${bytes.size} bytes — looks like one-liner")
+    failed = true
+}
+```
+
+Проверка: `.\\gradlew.bat :i18n:validatePropertiesEncoding`
+
+---
+
 ### Работа с .properties (КРИТИЧНО)
 
-НИКОГДА не использовать PowerShell для записи messages_*.properties.
-Причины:
-1. Set-Content / Out-File → CP1251 на русской Windows
-2. -Encoding UTF8 → добавляет BOM (ломает парсер)
-3. Даже ReadAllText + WriteAllText могут испортить, если читать без явной кодировки
+**НИКОГДА** не использовать PowerShell для записи `messages_*.properties`.
 
-ПРАВИЛЬНО:
-1. GigaCode должен использовать свой write_file (проверить, что UTF-8)
-2. ИЛИ Kotlin-скрипт: Files.writeString(path, text, Charsets.UTF_8)
-3. ИЛИ в крайнем случае:
+**Причины:**
+1. `Set-Content` / `Out-File` → CP1251 на русской Windows
+2. `-Encoding UTF8` → добавляет BOM (ломает парсер)
+3. Даже `ReadAllText` + `WriteAllText` могут испортить, если читать без явной кодировки
+4. **Newlines могут замениться пробелами** — `Properties.load()` видит только первый `=` в строке
+
+**ПРАВИЛЬНО:**
+1. GigaCode `write_file` (проверить, что UTF-8 без BOM)
+2. Kotlin-скрипт: `Files.writeString(path, text, Charsets.UTF_8)`
+3. В крайнем случае:
+   ```powershell
    [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
+   ```
+4. **После записи проверить:**
+   ```powershell
+   $bytes = [System.IO.File]::ReadAllBytes($path)
+   ($bytes | Where-Object { $_ -eq 10 }).Count  # LF (должно быть 100+)
+   ($bytes | Where-Object { $_ -eq 13 }).Count  # CR (должно быть 100+)
+   ```
 
 
 \---
