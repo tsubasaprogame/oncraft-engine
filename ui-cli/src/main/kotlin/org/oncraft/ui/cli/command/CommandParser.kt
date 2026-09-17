@@ -69,6 +69,7 @@ object CommandParser {
                 val n = arg?.toIntOrNull()
                 Events(n)
             }
+            "blueprints", "bp" -> Blueprints
             else -> Unknown(line)
         }
     }

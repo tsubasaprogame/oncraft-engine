@@ -18,6 +18,8 @@ dependencies {
     implementation(project(":save-model"))
     implementation(project(":template-model"))
     implementation(project(":event-engine"))
+    implementation(project(":blueprint-model"))
+    implementation(project(":blueprint-engine"))
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)

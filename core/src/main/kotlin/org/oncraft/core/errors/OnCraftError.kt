@@ -78,4 +78,12 @@ sealed class OnCraftError(
     class MigrationFailed(message: String, cause: Throwable? = null)
         : SaveError(message, cause)
     class UnsupportedSaveVersion(message: String) : SaveError(message)
+
+    open class BlueprintError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class BlueprintNotFound(message: String) : BlueprintError(message)
+    class InvalidBlueprint(message: String, cause: Throwable? = null)
+        : BlueprintError(message, cause)
+    class BlueprintSpawnFailed(message: String, cause: Throwable? = null)
+        : BlueprintError(message, cause)
 }

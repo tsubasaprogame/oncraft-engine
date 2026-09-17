@@ -14,6 +14,8 @@ dependencies {
     implementation(project(":inventory-model"))
     implementation(project(":event-model"))
     implementation(project(":event-engine"))
+    implementation(project(":blueprint-model"))
+    implementation(project(":blueprint-engine"))
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jline.terminal)

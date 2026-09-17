@@ -40,4 +40,7 @@ sealed interface Command {
 
     // Event commands
     data class Events(val limit: Int?) : Command
+
+    // Blueprint commands
+    data object Blueprints : Command
 }

@@ -1,0 +1,21 @@
+{
+  "id": "patrol_corvette",
+  "kind": "SHIP",
+  "displayName": "Patrol Corvette",
+  "ship": {
+    "templateId": "corvette",
+    "customName": "Patrol Corvette",
+    "stats": { "hullHp": 120, "shieldHp": 50, "speed": 6 }
+  },
+  "pilot": {
+    "templateId": "patrol_officer",
+    "skills": { "gunnery": 6, "piloting": 7 }
+  },
+  "loot": [
+    { "templateId": "credits", "min": 30, "max": 80 }
+  ],
+  "faction": "patrol",
+  "behavior": "defensive",
+  "dialogue": "patrol_hail",
+  "voiceProfile": "patrol_formal"
+}

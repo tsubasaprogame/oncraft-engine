@@ -1,0 +1,13 @@
+{
+  "id": "barkeeper",
+  "kind": "NPC",
+  "displayName": "Space Bar Keeper",
+  "pilot": {
+    "templateId": "civilian",
+    "skills": { "charisma": 8 }
+  },
+  "faction": "neutral",
+  "behavior": "idle",
+  "dialogue": "barkeeper_greeting",
+  "voiceProfile": "civilian_friendly"
+}

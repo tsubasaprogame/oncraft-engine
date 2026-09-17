@@ -5,6 +5,7 @@ import org.oncraft.app.ai.StubQuestGenerator
 import org.oncraft.app.source.FileGalaxySource
 import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestSource
+import org.oncraft.app.source.FileBlueprintSource
 import org.oncraft.app.source.FileTemplateSource
 import org.oncraft.app.save.sections.PlayerSaveSection
 import org.oncraft.app.save.sections.MultiplayerSaveSection
@@ -36,6 +37,9 @@ import org.oncraft.save.model.migrations.V2ToV3Migration
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemResolver
 import org.oncraft.template.model.TemplateRegistry
+import org.oncraft.blueprint.engine.BlueprintSpawner
+import org.oncraft.blueprint.engine.LootRoller
+import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.engine.InMemoryEventStore
@@ -170,6 +174,22 @@ fun main(args: Array<String>) {
     // 9. Item resolver
     val itemResolver = ItemResolver(templateRegistry)
 
+    // 9a. Blueprints (data-driven entities)
+    val blueprintsDir = Paths.get(
+        System.getProperty("oncraft.blueprints.dir")
+            ?: "content/blueprints"
+    )
+    val blueprintSource = FileBlueprintSource(blueprintsDir)
+    val blueprintRegistry = BlueprintRegistry()
+
+    when (val loaded = blueprintSource.load()) {
+        is Result.Success -> loaded.value.forEach { blueprintRegistry.register(it) }
+        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    }
+    System.err.println("Loaded ${blueprintRegistry.size()} blueprints")
+
+    val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
+
     // 9b. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
         engine = questEngine,
@@ -180,7 +200,9 @@ fun main(args: Array<String>) {
         multiplayerEngine = multiplayerEngine,
         templateRegistry = templateRegistry,
         itemResolver = itemResolver,
-        eventBusHolder = eventBusHolder
+        eventBusHolder = eventBusHolder,
+        blueprintRegistry = blueprintRegistry,
+        blueprintSpawner = blueprintSpawner
     )
 
     // 10. Save system — registry + service

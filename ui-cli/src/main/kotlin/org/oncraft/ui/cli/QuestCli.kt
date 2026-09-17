@@ -30,6 +30,8 @@ import org.oncraft.multiplayer.model.MultiplayerState
 import org.oncraft.multiplayer.model.PlayerRef
 import org.oncraft.multiplayer.model.GameMode
 import org.oncraft.template.model.TemplateRegistry
+import org.oncraft.blueprint.engine.BlueprintSpawner
+import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.item.model.ItemResolver
 import org.oncraft.save.model.GameSaveService
@@ -63,6 +65,8 @@ class QuestCli(
     private val templateRegistry: TemplateRegistry? = null,
     private val itemResolver: ItemResolver? = null,
     private val eventBusHolder: EventBusHolder? = null,
+    private val blueprintRegistry: BlueprintRegistry? = null,
+    private val blueprintSpawner: BlueprintSpawner? = null,
     private val renderer: QuestRenderer = QuestRenderer
 ) {
 
@@ -214,6 +218,7 @@ class QuestCli(
             Command.Initiative -> handleInitiative()
             Command.Templates -> handleTemplates()
             is Command.Events -> handleEvents(command.limit)
+            Command.Blueprints -> handleBlueprints()
         }
     }
 
@@ -662,6 +667,7 @@ class QuestCli(
         println()
         println(messages.get("cli.help.templates"))
         println(messages.get("cli.help.events"))
+        println(messages.get("cli.help.blueprints"))
     }
 
     private suspend fun handlePlayerInfo() {
@@ -924,6 +930,24 @@ class QuestCli(
                 println("    ${t.id.padEnd(24)} ${t.name}")
             }
             println()
+        }
+    }
+
+    private fun handleBlueprints() {
+        val reg = blueprintRegistry ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.blueprints_unavailable"))))
+            return
+        }
+        if (reg.size() == 0) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.blueprints_empty"))))
+            return
+        }
+        println(AnsiRenderer.render(StyledText.header(messages.get("cli.blueprints_title", reg.size()))))
+        println()
+        reg.all().sortedBy { it.id }.forEach { bp ->
+            val kind = bp.kind.name.padEnd(8)
+            val faction = (bp.faction ?: "-").padEnd(10)
+            println("  ${bp.id.padEnd(24)} $kind $faction ${bp.displayName}")
         }
     }
 }

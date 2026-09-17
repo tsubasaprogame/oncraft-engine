@@ -220,45 +220,45 @@
 
 ```
 
-1\.  Отдых                              ← сейчас
+✅ Фаза 0 (сделано):
+core, entity, template, item, inventory,
+character, ship, event, save, multiplayer, i18n
 
-2\.  :entity-model (иерархия)           1-2 дня
+🔴 Фаза 1 — СЕЙЧАС:
+10. :action-model                1-2 дня  ← КРИТИЧНО
+11. :world-model                 2 дня
+12. Integration tests            0.5 дня
+13. :template-validator          2 часа
 
-3\.  :template-model (шаблоны)          2-3 дня
+🟠 Фаза 2 — Пространство и бой:
+14. :grid-model                  3-5 дней
+15. :intent-model                1 день
+16. :input-model + :ai-model     2 дня
+17. :combat-engine               3-5 дней
+18. :snapshot-model              1 день
 
-4\.  :grid-model (сетка)                3-5 дней
+🟡 Фаза 3 — Геймплей:
+19. :dialogue-model              1 неделя
+20. Missions + QuestGiver        1-2 недели
+21. :chat-model                  1 день
+22. Trading + Crafting           1 неделя
 
-5\.  :action-model + :intent-model      2 дня
+🟢 Фаза 4 — UI:
+23. :ui-model                    2-3 дня
+24. Refactor :ui-cli             2 дня
+25. :render-compose (2D)         1-2 недели
+26. :asset-model                 2-3 дня
+27. :visual-model                2-3 дня
 
-6\.  :input-model + :ai-model           2 дня
+🔵 Фаза 5 — Расширения:
+28. Network (real)               1-2 недели
+29. Lua sandbox                  1 неделя
+30. LLM-narrator                 1-2 недели
+31. LLM-questgen                 1-2 недели
+32. Voice (Piper TTS)            3-5 дней
+33. :render-3d (опционально)     1-2 месяца
 
-7\.  :action-engine + :snapshot-model   2 дня
-
-8\.  :event-model + :event-engine       1-2 дня
-
-9\.  :chat-model                        1 день
-
-10\. :ui-model + рефакторинг CLI        3-4 дня
-
-11\. :asset-model + :asset-engine       2-3 дня
-
-12\. :visual-model + :visual-engine     2-3 дня
-
-13\. PlayerAction + GameTime            2 дня
-
-14\. Item + Character + Ship            1-2 недели
-
-15\. QuestLog + QuestGiver + цепочки    1-2 недели
-
-16\. :render-compose (2D GUI)           1-2 недели
-
-17\. Диалоги                             1 неделя
-
-18\. Сеть + Lua                          2 недели
-
-19\. Миссии                              1 неделя
-
-20\. :render-3d (если надо)             1-2 месяца
+ВСЕГО: 6-9 месяцев до играбельной RPG (без 3D)
 
 ```
 
@@ -643,7 +643,19 @@ oncraft/
 \*Сохрани его в корень проекта. При новой сессии — скинь первым.\*
 
 ```
+### Работа с .properties (КРИТИЧНО)
 
+НИКОГДА не использовать PowerShell для записи messages_*.properties.
+Причины:
+1. Set-Content / Out-File → CP1251 на русской Windows
+2. -Encoding UTF8 → добавляет BOM (ломает парсер)
+3. Даже ReadAllText + WriteAllText могут испортить, если читать без явной кодировки
+
+ПРАВИЛЬНО:
+1. GigaCode должен использовать свой write_file (проверить, что UTF-8)
+2. ИЛИ Kotlin-скрипт: Files.writeString(path, text, Charsets.UTF_8)
+3. ИЛИ в крайнем случае:
+   [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
 
 
 \---

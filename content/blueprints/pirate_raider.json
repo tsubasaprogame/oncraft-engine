@@ -1,0 +1,27 @@
+{
+  "id": "pirate_raider_basic",
+  "kind": "SHIP",
+  "displayName": "Basic Pirate Raider",
+  "ship": {
+    "templateId": "raider_ship",
+    "customName": "Pirate Raider",
+    "stats": { "hullHp": 80, "shieldHp": 30, "speed": 8 }
+  },
+  "pilot": {
+    "templateId": "aggressive_pirate",
+    "skills": { "gunnery": 7, "piloting": 6 }
+  },
+  "inventory": [
+    { "templateId": "laser_mk1", "count": 1, "equipped": true },
+    { "templateId": "missile_light", "count": 2 }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 50, "max": 150, "chance": 1.0 },
+    { "templateId": "laser_mk1", "chance": 0.3 }
+  ],
+  "faction": "pirates",
+  "reputation": { "pirates": 50, "traders": -30 },
+  "behavior": "aggressive",
+  "dialogue": "pirate_taunt_1",
+  "voiceProfile": "pirate_gruff"
+}

@@ -1,0 +1,443 @@
+# Modules
+
+## Обзор
+
+OnCraft состоит из 23 модулей, организованных в 4 слоя:
+
+1. **Core** — ядро (ошибки, утилиты)
+2. **Models** — модели данных
+3. **Engines** — бизнес-логика
+4. **UI & App** — интерфейс и интеграция
+
+---
+
+## Core Layer
+
+### :core
+
+**Пакет:** `org.oncraft.core`
+
+**Назначение:** Базовые типы и утилиты.
+
+**Ключевые классы:**
+- `OnCraftError` — sealed class для всех ошибок (20+ подтипов)
+- `Result<T>` — sealed interface для обработки ошибок (Success/Failure)
+- JSON-утилиты
+
+**Зависимости:** нет
+
+**Зависят от:** `:entity-model`, `:template-model`, `:item-model`, `:inventory-model`, `:event-model`, `:save-model`, `:player-engine`, `:galaxy-engine`, `:engine`
+
+---
+
+## Models Layer
+
+### :entity-model
+
+**Пакет:** `org.oncraft.entity.model`
+
+**Назначение:** Базовые сущности.
+
+**Иерархия:**
+```
+Entity (id, name, type)
+  |
+  +-> LivingEntity (hp, maxHp)
+  |     |
+  |     +-> Character (level, xp)
+  |     +-> NPC (factionId)
+  |
+  +-> Ship (hullHp, maxHullHp, shieldHp, maxShieldHp, fuel, maxFuel)
+  +-> Item (description)
+```
+
+**Capabilities:**
+- `Attacker` — attackPower, attackRange
+- `Movable` — coordinates, speed
+- `HasStats` — stats: Map<String, Int>
+- `Typed` — type: EntityType
+
+**Зависимости:** `:core`
+
+### :template-model
+
+**Пакет:** `org.oncraft.template.model`
+
+**Назначение:** Шаблоны для создания сущностей.
+
+**Классы:**
+- `Template` (id, name, description)
+- `CharacterTemplate` (hp, attackPower, attackRange, speed, stats)
+- `ShipTemplate` (hullHp, shieldHp, maxFuel, cargoCapacity, speed, stats)
+- `ItemTemplate` (description, stats)
+
+**TemplateRegistry:**
+- `register(template: Template)`
+- `get(id: String): Template?`
+- `byTypeOf(cls: Class<T>): Class<T>?`
+
+**Зависимости:** `:core`, `:entity-model`
+
+### :item-model
+
+**Пакет:** `org.oncraft.item.model`
+
+**Назначение:** Предметы.
+
+**Классы:**
+- `ItemInstance` — Entity, Typed, HasStats
+  - Поля: id, templateId, customName, count, customStats, durability
+  - Computed: `name` (customName ?: templateName), `isStackable`
+  - `@get:JsonIgnore` на computed properties
+
+- `ItemFactory` — `create(template, count, customName)`
+
+**Зависимости:** `:core`, `:template-model`
+
+### :inventory-model
+
+**Пакет:** `org.oncraft.inventory.model`
+
+**Назначение:** Инвентарь игрока.
+
+**Классы:**
+- `Inventory` — immutable
+  - `EMPTY` — пустой инвентарь
+  - `add(item: ItemInstance)` — stacking по templateId
+  - `remove(instanceId: String, count: Int)`
+  - `reduce(instanceId: String, count: Int)`
+  - `clear()`
+  - `all(): List<ItemInstance>`
+  - `get(instanceId: String): ItemInstance?`
+
+**Computed (JsonIgnore):**
+- `size: Int`
+- `isEmpty: Boolean`
+- `isNotEmpty: Boolean`
+
+**Зависимости:** `:core`, `:item-model`
+
+### :quest-model
+
+**Пакет:** `org.oncraft.quest.model`
+
+**Назначение:** Модели квестов.
+
+**Классы:**
+- `Quest` (id, name, description, locations: Map<String, Location>)
+- `Location` (id, name, description, exits: List<Exit>)
+- `Exit` (id, text, targetLocation, condition, actions)
+- `Parameter` (name, value)
+- `QuestState` (questId, state, currentLocation, parameters, visitedLocations)
+
+**Зависимости:** `:core`
+
+### :formula
+
+**Пакет:** `org.oncraft.formula`
+
+**Назначение:** Язык формул.
+
+**Компоненты:**
+- Lexer — токенизация
+- Parser — AST
+- Evaluator — вычисление
+
+**Использование:**
+```kotlin
+Formula.evaluate("hp - 10", context, random)
+```
+
+**Зависимости:** `:core`
+
+### :galaxy-model
+
+**Пакет:** `org.oncraft.galaxy.model`
+
+**Назначение:** Модели галактики.
+
+**Классы:**
+- `Galaxy` (id, name, systems: List<StarSystem>)
+- `StarSystem` (id, name, planets: List<Planet>, routes: List<Route>)
+- `Planet` (id, name, facilities: List<Facility>)
+- `Facility` (id, name, description)
+- `Route` (from, to, fuelCost: Double)
+
+**Зависимости:** `:core`
+
+### :player-model
+
+**Пакет:** `org.oncraft.player.model`
+
+**Назначение:** Состояние игрока.
+
+**Классы:**
+- `PlayerState` — sealed interface
+  - `Active` (playerId, name, credits, inventory, reputation, ship, version, locale)
+
+**Extensions:**
+- `withCredits(newCredits: Long)`
+- `withInventory(newInventory: Inventory)`
+- `withReputation(factionId, value)`
+- `withShip(ship: ShipInstance?)`
+- `withLocale(locale: String)`
+- `nextVersion()`
+
+**Зависимости:** `:core`, `:inventory-model`, `:ship-model`
+
+### :multiplayer-model
+
+**Пакет:** `org.oncraft.multiplayer.model`
+
+**Назначение:** Состояние мультиплеера.
+
+**Классы:**
+- `MultiplayerState` — sealed interface
+  - `Single`
+  - `TurnBased`
+  - `Bg3`
+  - `Async`
+
+**Зависимости:** `:core`
+
+### :character-model
+
+**Пакет:** `org.oncraft.character.model`
+
+**Назначение:** Персонажи.
+
+**Классы:**
+- `CharacterInstance` — LivingEntity, Attacker, Movable, HasStats, Typed
+  - Поля: id, templateId, name, hp, maxHp, level, xp, attackPower, attackRange, coordinates, speed, stats
+  - Методы: `takeDamage()`, `heal()`, `move()`, `gainXp()`
+
+- `CharacterFactory` — `create(template, customName, coordinates)`
+- `CharacterResolver` — `displayName()`, `description()`, `template()`
+
+**Зависимости:** `:core`, `:entity-model`, `:template-model`
+
+### :ship-model
+
+**Пакет:** `org.oncraft.ship.model`
+
+**Назначение:** Корабли.
+
+**Классы:**
+- `ShipInstance` — Ship, HasStats, Typed
+  - Поля: id, templateId, name, hullHp, maxHullHp, shieldHp, maxShieldHp, fuel, maxFuel, cargoCapacity, speed, stats
+  - Computed: `isAlive`, `hasShield`
+  - Методы: `takeDamage()`, `repairHull()`, `rechargeShield()`, `spendFuel()`, `refuel()`
+
+- `ShipFactory` — `create(template, customName)`
+- `ShipResolver` — `displayName()`, `description()`, `template()`
+
+**Зависимости:** `:core`, `:entity-model`, `:template-model`
+
+---
+
+## Engines Layer
+
+### :event-model
+
+**Пакет:** `org.oncraft.event.model`
+
+**Назначение:** Модели событий.
+
+**Классы:**
+- `GameEvent` — sealed interface (18 подтипов)
+- `EventType` — enum
+- `EventListener` — functional interface
+- `EventPublisher` — interface
+- `EventFactory` — create events
+
+**18 подтипов событий:**
+- **Quest:** QuestStarted, QuestCompleted, QuestFailed, LocationVisited
+- **Player:** PlayerDamaged, PlayerHealed, CreditsChanged, ItemAdded, ItemRemoved
+- **Galaxy:** SystemEntered, PlanetLanded, FuelSpent
+- **System:** GameStarted, GamePaused, GameResumed
+
+**Зависимости:** `:core`
+
+### :event-engine
+
+**Пакет:** `org.oncraft.event.engine`
+
+**Назначение:** Реализация EventBus.
+
+**Классы:**
+- `InMemoryEventBus` — subscribers execute synchronously, store auto-append
+- `InMemoryEventStore` — ring buffer (maxSize=1000)
+  - `append(event)`
+  - `recent(limit)`
+  - `all()`
+  - `clear()`
+- `CompositeListener` — multiple listeners
+- `LoggingEventListener` — debug logging
+- `EventBusHolder` — global access
+
+**Зависимости:** `:event-model`
+
+### :parser-qm
+
+**Пакет:** `org.oncraft.parser.qm`
+
+**Назначение:** Парсер .qm файлов.
+
+**Зависимости:** `:core`, `:quest-model`
+
+### :parser-qmm
+
+**Пакет:** `org.oncraft.parser.qmm`
+
+**Назначение:** Парсер .qmm файлов.
+
+**Зависимости:** `:core`, `:quest-model`
+
+### :engine
+
+**Пакет:** `org.oncraft.engine`
+
+**Назначение:** QuestEngine.
+
+**Классы:**
+- `QuestEngine` — load, execute, actions
+- `QuestActionRegistry` — register, execute
+- `SetParameterAction` — set parameter by formula
+
+**Зависимости:** `:core`, `:quest-model`, `:formula`, `:event-engine`
+
+### :galaxy-engine
+
+**Пакет:** `org.oncraft.galaxy.engine`
+
+**Назначение:** GalaxyEngine.
+
+**Методы:**
+- `goto(systemId)` — check fuel, spendFuel, publish SystemEntered
+- `land(planetIndex)` — set currentPlanet
+- `leave()` — set currentPlanet = -1
+- `takeoff()` — return to space
+- `visit(facilityIndex)` — interact with facility
+
+**Зависимости:** `:core`, `:galaxy-model`, `:event-engine`
+
+### :player-engine
+
+**Пакет:** `org.oncraft.player.engine`
+
+**Назначение:** PlayerEngine.
+
+**Методы:**
+- `current(): Result<PlayerState.Active>`
+- `restore(state: PlayerState.Active): Result<PlayerState.Active>`
+- `addCredits(amount: Long)`
+- `spendCredits(amount: Long)`
+- `addItem(item: ItemInstance)`
+- `removeItem(instanceId: String, count: Int)`
+- `hasItem(instanceId: String): Boolean`
+- `addReputation(factionId: String, value: Int)`
+
+**Зависимости:** `:core`, `:player-model`, `:event-engine`
+
+### :multiplayer-engine
+
+**Пакет:** `org.oncraft.multiplayer.engine`
+
+**Назначение:** MultiplayerEngine (offline stub).
+
+**Зависимости:** `:core`, `:multiplayer-model`
+
+---
+
+## Save & UI Layer
+
+### :save-model
+
+**Пакет:** `org.oncraft.save.model`
+
+**Назначение:** Система сохранений.
+
+**Классы:**
+- `GameSave` (formatVersion, savedAt, playerName, sections: Map<String, JsonNode>)
+- `SaveRegistry` — register sections, buildSectionsJson, restoreSections
+- `GameSaveService` — save, load, exists, listSaves
+  - Atomic writes (.tmp -> ATOMIC_MOVE)
+  - FAT32/exFAT fallback
+
+**Migrations:**
+- `V1ToV2Migration` — inventory Map -> slots
+- `V2ToV3Migration` — shipId String -> ship ShipInstance
+
+**Зависимости:** `:core`
+
+### :ui-cli
+
+**Пакет:** `org.oncraft.ui.cli`
+
+**Назначение:** CLI-интерфейс (JLine).
+
+**Классы:**
+- `QuestCli` — commands, rendering, styling
+- `StyledText` — color output
+- `Style` — color constants
+
+**Команды:**
+- `help`, `status`, `exit`
+- `start`, `choose`, `back`, `inventory`
+- `map`, `goto`, `system`, `land`, `leave`, `takeoff`, `visit`
+- `save`, `load`, `list`
+
+**Зависимости:** `:core`, `:engine`, `:quest-model`, `:galaxy-engine`, `:player-engine`, `:event-engine`, `:item-model`
+
+### :app
+
+**Пакет:** `org.oncraft.app`
+
+**Назначение:** Точка входа, интеграция.
+
+**Ключевые файлы:**
+- `Main.kt` — dependency graph, CLI entry point
+- `FileQuestSource` — load .qm files
+- `FileGalaxySource` — load galaxy JSON
+- `FilePlayerSource` — load PlayerState
+- `FileTemplateSource` — load templates
+- `StubQuestGenerator` — AI stub
+
+**SaveSections:**
+- `PlayerSaveSection`
+- `QuestSaveSection`
+- `GalaxySaveSection`
+- `RngSaveSection`
+- `MultiplayerSaveSection`
+
+**Зависимости:** все модули
+
+---
+
+## Зависимости между модулями
+
+```
+core
+  |
+  +-> entity-model -> template-model -> item-model -> inventory-model -> player-model -> player-engine
+  |     |                                                                                    |
+  |     +-> character-model                                                                  |
+  |     +-> ship-model                                                                       |
+  |                                                                                          |
+  +-> quest-model -> parser-qm/parser-qmm -> engine -> ui-cli -> app                         |
+  |         |                                                                            |
+  |         +-> formula --------------------------------------------------------+          |
+  |                                                                                |          |
+  +-> galaxy-model -> galaxy-engine ---------------------------------------------+          |
+  |                                                                                        |
+  +-> event-model -> event-engine -> player-engine, galaxy-engine, engine, ui-cli --------+|
+  |                                                                                        ||
+  +-> multiplayer-model -> multiplayer-engine --------------------------------------------+||
+  |                                                                                        |||
+  +-> save-model -> app -----------------------------------------------------------------+|||
+```
+
+**Запрещённые зависимости:**
+- Верхние модули не зависят от нижних
+- :app не зависит напрямую от :engine, :formula, :parser-*, :quest-model, :galaxy-*, :player-*, :multiplayer-*, :entity-model, :template-model, :item-model, :inventory-model, :character-model, :ship-model, :event-*
+- :save-model не знает про конкретные модели (миграции через JsonNode)
