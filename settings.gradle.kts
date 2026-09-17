@@ -1,6 +1,7 @@
 rootProject.name = "oncraft"
 
 include(":core")
+include(":entity-model")
 include(":i18n")
 include(":quest-model")
 include(":formula")
