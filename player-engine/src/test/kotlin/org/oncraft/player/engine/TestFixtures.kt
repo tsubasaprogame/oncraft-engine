@@ -11,7 +11,7 @@ fun makeEngine(credits: Long = 1000L): PlayerEngine {
         credits = credits,
         inventory = Inventory.EMPTY,
         reputation = emptyMap(),
-        shipId = "starter",
+        ship = null,
         version = 0L
     )
     return PlayerEngine("test_player", state)

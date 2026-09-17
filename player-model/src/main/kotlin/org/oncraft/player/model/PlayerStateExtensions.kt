@@ -1,6 +1,7 @@
 package org.oncraft.player.model
 
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.ship.model.ShipInstance
 
 fun PlayerState.withCredits(newCredits: Long): PlayerState.Active {
     require(newCredits >= 0) { "Credits cannot be negative: $newCredits" }
@@ -24,9 +25,8 @@ fun PlayerState.withReputation(factionId: String, value: Int): PlayerState.Activ
     } ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
 
-fun PlayerState.withShip(shipId: String): PlayerState.Active {
-    require(shipId.isNotBlank()) { "Ship id must not be blank" }
-    return (this as? PlayerState.Active)?.copy(shipId = shipId, version = version + 1)
+fun PlayerState.withShip(ship: ShipInstance?): PlayerState.Active {
+    return (this as? PlayerState.Active)?.copy(ship = ship, version = version + 1)
         ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
 

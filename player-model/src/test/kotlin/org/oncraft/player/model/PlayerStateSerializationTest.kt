@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemFactory
+import org.oncraft.ship.model.ShipInstance
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -16,14 +17,14 @@ class PlayerStateSerializationTest {
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     @Test
-    fun `round-trip with empty inventory`() {
+    fun `round-trip with empty inventory and null ship`() {
         val original = PlayerState.Active(
             playerId = "test_player",
             name = "Ranger",
             credits = 1000L,
             inventory = Inventory.EMPTY,
             reputation = emptyMap(),
-            shipId = "starter_ship",
+            ship = null,
             version = 0L
         )
         val json = mapper.writeValueAsString(original)
@@ -36,7 +37,7 @@ class PlayerStateSerializationTest {
         assertEquals(1000L, restored.credits)
         assertEquals(0, (restored as PlayerState.Active).inventory.size)
         assertEquals(emptyMap<String, Int>(), restored.reputation)
-        assertEquals("starter_ship", restored.shipId)
+        assertEquals(null, restored.ship)
         assertEquals(0L, restored.version)
     }
 
@@ -51,7 +52,7 @@ class PlayerStateSerializationTest {
             credits = 5000L,
             inventory = inv,
             reputation = emptyMap(),
-            shipId = "freighter",
+            ship = null,
             version = 1L
         )
         val json = mapper.writeValueAsString(original)
@@ -64,6 +65,39 @@ class PlayerStateSerializationTest {
     }
 
     @Test
+    fun `round-trip with ship`() {
+        val ship = ShipInstance(
+            id = "s1",
+            templateId = "freighter",
+            name = "Freighter",
+            hullHp = 200,
+            maxHullHp = 200,
+            shieldHp = 100,
+            maxShieldHp = 100,
+            fuel = 50.0,
+            maxFuel = 50.0,
+            cargoCapacity = 20,
+            speed = 8
+        )
+        val original = PlayerState.Active(
+            playerId = "test_player",
+            name = "Captain",
+            credits = 5000L,
+            inventory = Inventory.EMPTY,
+            reputation = emptyMap(),
+            ship = ship,
+            version = 1L
+        )
+        val json = mapper.writeValueAsString(original)
+
+        val restored = mapper.readValue(json, PlayerState::class.java) as PlayerState.Active
+
+        assertEquals(original, restored)
+        assertEquals(ship, restored.ship)
+        assertEquals("freighter", restored.ship!!.templateId)
+    }
+
+    @Test
     fun `deserialize Active without reputation field`() {
         val json = """
         {
@@ -72,13 +106,13 @@ class PlayerStateSerializationTest {
           "name": "Ranger",
           "credits": 1000,
           "inventory": { "slots": {} },
-          "shipId": "starter",
           "version": 0
         }
         """.trimIndent()
         val state = mapper.readValue(json, PlayerState::class.java)
         assertTrue(state is PlayerState.Active)
         assertTrue(state.reputation.isEmpty())
+        assertEquals(null, (state as PlayerState.Active).ship)
     }
 
     @Test
@@ -89,7 +123,7 @@ class PlayerStateSerializationTest {
             credits = 99999L,
             inventory = Inventory.EMPTY,
             reputation = mapOf("pirates" to -10, "alliance" to 25),
-            shipId = "interceptor",
+            ship = null,
             version = 42L
         )
         val json = mapper.writeValueAsString(original)

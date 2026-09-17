@@ -680,7 +680,8 @@ class QuestCli(
         lines += StyledText.header("+==================================================+")
         lines += StyledText.normal("")
         lines += StyledText.of("  ${messages.get("player.credits")}:    ${state.credits}", Style.PARAM)
-        lines += StyledText.of("  ${messages.get("player.ship")}:       ${state.shipId}", Style.PARAM)
+        val shipName = state.ship?.name ?: "None"
+        lines += StyledText.of("  ${messages.get("player.ship")}:       $shipName", Style.PARAM)
         lines += StyledText.of("  ${messages.get("player.version")}:    ${state.version}", Style.PARAM)
         lines += StyledText.normal("")
         val inv = state.inventory

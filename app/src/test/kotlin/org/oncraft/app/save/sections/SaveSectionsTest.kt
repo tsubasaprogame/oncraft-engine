@@ -22,7 +22,7 @@ class SaveSectionsTest {
             credits = 1000L,
             inventory = Inventory.EMPTY,
             reputation = emptyMap(),
-            shipId = "starter",
+            ship = null,
             version = 0L
         )
         val engine = PlayerEngine("p1", initial)
@@ -39,7 +39,7 @@ class SaveSectionsTest {
     fun `PlayerSaveSection sectionId is player`() {
         val engine = PlayerEngine(
             "p1",
-            PlayerState.Active("p1", "R", 0L, Inventory.EMPTY, emptyMap(), "s", 0L)
+            PlayerState.Active("p1", "R", 0L, Inventory.EMPTY, emptyMap(), null, 0L)
         )
         assertEquals("player", PlayerSaveSection(engine).sectionId)
         assertEquals(1, PlayerSaveSection(engine).sectionVersion)

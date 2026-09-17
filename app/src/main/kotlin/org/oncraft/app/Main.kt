@@ -32,6 +32,7 @@ import org.oncraft.save.model.SaveFormat
 import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.save.model.migrations.V1ToV2Migration
+import org.oncraft.save.model.migrations.V2ToV3Migration
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemResolver
 import org.oncraft.template.model.TemplateRegistry
@@ -130,7 +131,7 @@ fun main(args: Array<String>) {
             credits = 1000L,
             inventory = Inventory.EMPTY,
             reputation = emptyMap(),
-            shipId = "starter_ship",
+            ship = null,
             version = 0L
         )
     }
@@ -198,7 +199,8 @@ fun main(args: Array<String>) {
 
     val saveMigrator = SaveMigrator(
         migrations = listOf(
-            V1ToV2Migration(migrationMapper)
+            V1ToV2Migration(migrationMapper),
+            V2ToV3Migration(migrationMapper)
         ),
         currentVersion = SaveFormat.CURRENT_VERSION
     )

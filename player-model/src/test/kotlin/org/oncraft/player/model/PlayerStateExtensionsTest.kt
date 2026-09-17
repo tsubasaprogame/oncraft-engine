@@ -1,6 +1,7 @@
 package org.oncraft.player.model
 
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.ship.model.ShipInstance
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -13,7 +14,7 @@ class PlayerStateExtensionsTest {
         credits = 1000L,
         inventory = Inventory.EMPTY,
         reputation = emptyMap(),
-        shipId = "starter_ship",
+        ship = null,
         version = 0L
     )
 
@@ -48,12 +49,43 @@ class PlayerStateExtensionsTest {
     }
 
     @Test
-    fun `withShip changes shipId`() {
+    fun `withShip changes ship`() {
         val state = makeBaseState()
-        val newState = state.withShip("cruiser")
+        val ship = ShipInstance(
+            id = "s1",
+            templateId = "cruiser",
+            name = "Cruiser",
+            hullHp = 150,
+            maxHullHp = 150,
+            shieldHp = 75,
+            maxShieldHp = 75,
+            fuel = 30.0,
+            maxFuel = 30.0
+        )
+        val newState = state.withShip(ship)
 
-        assertEquals("cruiser", newState.shipId)
+        assertEquals(ship, newState.ship)
         assertEquals(1L, newState.version)
+    }
+
+    @Test
+    fun `withShip null`() {
+        val ship = ShipInstance(
+            id = "s1",
+            templateId = "cruiser",
+            name = "Cruiser",
+            hullHp = 150,
+            maxHullHp = 150,
+            shieldHp = 75,
+            maxShieldHp = 75,
+            fuel = 30.0,
+            maxFuel = 30.0
+        )
+        val state = makeBaseState().withShip(ship)
+        val newState = state.withShip(null)
+
+        assertEquals(null, newState.ship)
+        assertEquals(2L, newState.version)
     }
 
     @Test

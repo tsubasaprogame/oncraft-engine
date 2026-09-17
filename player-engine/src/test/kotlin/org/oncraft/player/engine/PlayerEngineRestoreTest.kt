@@ -19,7 +19,7 @@ class PlayerEngineRestoreTest {
             credits = currentState.credits,
             inventory = currentState.inventory,
             reputation = currentState.reputation,
-            shipId = currentState.shipId,
+            ship = currentState.ship,
             version = 99L
         )
         val result = engine.restore(newState)
@@ -37,7 +37,7 @@ class PlayerEngineRestoreTest {
             credits = 0L,
             inventory = Inventory.EMPTY,
             reputation = emptyMap(),
-            shipId = "other",
+            ship = null,
             version = 0L
         )
         val result = engine.restore(otherState)

@@ -62,6 +62,17 @@ sealed class OnCraftError(
     class ItemStackNotFound(message: String) : InventoryError(message)
     class NotEnoughItems(message: String) : InventoryError(message)
 
+    open class CharacterError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class CharacterNotFound(message: String) : CharacterError(message)
+    class InvalidCharacterStats(message: String) : CharacterError(message)
+
+    open class ShipError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class ShipNotFound(message: String) : ShipError(message)
+    class InvalidShipStats(message: String) : ShipError(message)
+    class InsufficientFuel(message: String) : ShipError(message)
+
     open class SaveError(message: String, cause: Throwable? = null)
         : OnCraftError(message, cause)
     class MigrationFailed(message: String, cause: Throwable? = null)
