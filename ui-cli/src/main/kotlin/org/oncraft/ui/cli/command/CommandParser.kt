@@ -65,6 +65,10 @@ object CommandParser {
             "whoami", "who" -> WhoAmI
             "initiative", "init" -> Initiative
             "templates", "tpl" -> Templates
+            "events", "ev" -> {
+                val n = arg?.toIntOrNull()
+                Events(n)
+            }
             else -> Unknown(line)
         }
     }

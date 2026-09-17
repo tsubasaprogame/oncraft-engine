@@ -42,4 +42,11 @@ sealed class OnCraftError(
         : OnCraftError(message, cause)
     class TemplateNotFound(message: String) : TemplateError(message)
     class InvalidTemplate(message: String, cause: Throwable? = null) : TemplateError(message, cause)
+
+    open class EventError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class EventDeliveryFailed(message: String, cause: Throwable? = null)
+        : EventError(message, cause)
+    class EventStoreFailed(message: String, cause: Throwable? = null)
+        : EventError(message, cause)
 }

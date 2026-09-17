@@ -17,6 +17,7 @@ dependencies {
     implementation(project(":multiplayer-engine"))
     implementation(project(":save-model"))
     implementation(project(":template-model"))
+    implementation(project(":event-engine"))
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)

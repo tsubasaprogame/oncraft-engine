@@ -10,6 +10,8 @@ dependencies {
     implementation(project(":multiplayer-engine"))
     implementation(project(":save-model"))
     implementation(project(":template-model"))
+    implementation(project(":event-model"))
+    implementation(project(":event-engine"))
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jline.terminal)

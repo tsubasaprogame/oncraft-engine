@@ -30,6 +30,7 @@ import org.oncraft.multiplayer.model.MultiplayerState
 import org.oncraft.multiplayer.model.PlayerRef
 import org.oncraft.multiplayer.model.GameMode
 import org.oncraft.template.model.TemplateRegistry
+import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.save.model.GameSaveService
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.DeserializationFeature
@@ -59,6 +60,7 @@ class QuestCli(
     private val playerEngine: PlayerEngineAPI? = null,
     private val multiplayerEngine: MultiplayerEngineAPI? = null,
     private val templateRegistry: TemplateRegistry? = null,
+    private val eventBusHolder: EventBusHolder? = null,
     private val renderer: QuestRenderer = QuestRenderer
 ) {
 
@@ -209,6 +211,7 @@ class QuestCli(
             Command.WhoAmI -> handleWhoAmI()
             Command.Initiative -> handleInitiative()
             Command.Templates -> handleTemplates()
+            is Command.Events -> handleEvents(command.limit)
         }
     }
 
@@ -656,6 +659,7 @@ class QuestCli(
         println(messages.get("cli.help.initiative"))
         println()
         println(messages.get("cli.help.templates"))
+        println(messages.get("cli.help.events"))
     }
 
     private suspend fun handlePlayerInfo() {
@@ -851,6 +855,32 @@ class QuestCli(
             val marker = if (idx == state.currentInitiativeIndex) ">" else " "
             val player = state.players.find { it.id == entry.playerId }
             println("$marker ${entry.order + 1}. ${player?.name ?: entry.playerId} (roll: ${entry.roll})")
+        }
+    }
+
+    private fun handleEvents(limit: Int?) {
+        val holder = eventBusHolder ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.events_unavailable"))))
+            return
+        }
+        val n = limit ?: 20
+        if (n <= 0) {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.events_invalid_limit", n))))
+            return
+        }
+        val events = holder.store.recent(n)
+        if (events.isEmpty()) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.events_empty"))))
+            return
+        }
+        println(AnsiRenderer.render(StyledText.header(messages.get("cli.events_title", events.size))))
+        println()
+        events.forEach { e ->
+            val typeName = e::class.simpleName ?: "?"
+            println(AnsiRenderer.render(StyledText.of(
+                "  [$typeName] ${e.timestampMs}", Style.PARAM
+            )))
+            println("    ${e.toString().take(120)}")
         }
     }
 

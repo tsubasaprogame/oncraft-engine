@@ -1,0 +1,44 @@
+package org.oncraft.event.model
+
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+
+/**
+ * Base type for all events. All events are immutable DTOs.
+ *
+ * Field timestampMs — monotonic time (for ordering).
+ * eventId — unique id (for idempotency, logs, replay).
+ */
+@JsonTypeInfo(
+    use = JsonTypeInfo.Id.NAME,
+    include = JsonTypeInfo.As.PROPERTY,
+    property = "eventType"
+)
+@JsonSubTypes(
+    // Quest
+    JsonSubTypes.Type(value = QuestStartedEvent::class, name = "quest.started"),
+    JsonSubTypes.Type(value = QuestCompletedEvent::class, name = "quest.completed"),
+    JsonSubTypes.Type(value = QuestFailedEvent::class, name = "quest.failed"),
+    JsonSubTypes.Type(value = LocationEnteredEvent::class, name = "quest.location_entered"),
+    JsonSubTypes.Type(value = TransitionChosenEvent::class, name = "quest.transition_chosen"),
+    // Player
+    JsonSubTypes.Type(value = CreditsChangedEvent::class, name = "player.credits_changed"),
+    JsonSubTypes.Type(value = ItemAddedEvent::class, name = "player.item_added"),
+    JsonSubTypes.Type(value = ItemRemovedEvent::class, name = "player.item_removed"),
+    JsonSubTypes.Type(value = ReputationChangedEvent::class, name = "player.reputation_changed"),
+    // Galaxy
+    JsonSubTypes.Type(value = SystemJumpedEvent::class, name = "galaxy.system_jumped"),
+    JsonSubTypes.Type(value = PlanetLandedEvent::class, name = "galaxy.planet_landed"),
+    JsonSubTypes.Type(value = PlanetTookOffEvent::class, name = "galaxy.planet_took_off"),
+    JsonSubTypes.Type(value = FacilityEnteredEvent::class, name = "galaxy.facility_entered"),
+    JsonSubTypes.Type(value = FacilityLeftEvent::class, name = "galaxy.facility_left"),
+    // System
+    JsonSubTypes.Type(value = GameSavedEvent::class, name = "system.game_saved"),
+    JsonSubTypes.Type(value = GameLoadedEvent::class, name = "system.game_loaded"),
+    JsonSubTypes.Type(value = LanguageChangedEvent::class, name = "system.language_changed"),
+    JsonSubTypes.Type(value = GameModeChangedEvent::class, name = "system.game_mode_changed")
+)
+sealed interface GameEvent {
+    val eventId: String
+    val timestampMs: Long
+}

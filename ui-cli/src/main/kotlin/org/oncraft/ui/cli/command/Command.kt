@@ -37,4 +37,7 @@ sealed interface Command {
 
     // Template commands
     data object Templates : Command
+
+    // Event commands
+    data class Events(val limit: Int?) : Command
 }

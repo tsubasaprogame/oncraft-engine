@@ -27,6 +27,9 @@ import org.oncraft.quest.model.validation.QuestValidator
 import org.oncraft.save.model.GameSaveService
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.template.model.TemplateRegistry
+import org.oncraft.event.engine.EventBusHolder
+import org.oncraft.event.engine.InMemoryEventBus
+import org.oncraft.event.engine.InMemoryEventStore
 import org.oncraft.ui.cli.QuestCli
 import java.io.PrintStream
 import java.nio.file.Paths
@@ -147,6 +150,13 @@ fun main(args: Array<String>) {
 
     System.err.println("Loaded ${templateRegistry.size()} templates")
 
+    // 8d. Event bus (infrastructure — engines not publishing yet)
+    val eventBus = InMemoryEventBus()
+    val eventStore = InMemoryEventStore(maxSize = 1000)
+    val eventBusHolder = EventBusHolder(eventBus, eventStore)
+    // Optional: debug logging to stderr
+    // eventBus.subscribe(org.oncraft.event.engine.LoggingEventListener({ System.err.println(it) }))
+
     // 9. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
         engine = questEngine,
@@ -155,7 +165,8 @@ fun main(args: Array<String>) {
         galaxySource = galaxySource,
         playerEngine = playerEngine,
         multiplayerEngine = multiplayerEngine,
-        templateRegistry = templateRegistry
+        templateRegistry = templateRegistry,
+        eventBusHolder = eventBusHolder
     )
 
     // 10. Save system — registry + service
