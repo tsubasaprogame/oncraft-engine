@@ -24,6 +24,7 @@ import org.oncraft.system.state.ShipInSpace
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.ui.cli.render.AnsiRenderer
 import org.oncraft.ui.cli.render.GalaxyRenderer
+import org.oncraft.ui.cli.render.SystemMapRenderer
 import org.oncraft.ui.cli.render.StyledText
 import org.oncraft.ui.cli.render.Style
 import org.oncraft.i18n.Messages
@@ -774,6 +775,12 @@ class QuestCli(
             messages.get("cli.space_title", map.systemId)
         )))
         println()
+
+        val mapRendered = SystemMapRenderer.render(session)
+        if (mapRendered.isNotEmpty()) {
+            println(mapRendered)
+            println()
+        }
 
         println(AnsiRenderer.render(StyledText.of(
             messages.get("cli.space_ship", player.ship.name), Style.PARAM
