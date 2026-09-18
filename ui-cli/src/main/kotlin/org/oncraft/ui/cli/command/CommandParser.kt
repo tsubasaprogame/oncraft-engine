@@ -98,7 +98,7 @@ object CommandParser {
             // Flight commands (turn handled above before multiplayer)
             "thrust", "th" -> {
                 val n = arg?.toDoubleOrNull() ?: return Unknown(line)
-                if (n < 0.0 || n > 1.0) Unknown(line) else Thrust(n)
+                if (n < 0.0) Unknown(line) else Thrust(n)
             }
             "autopilot", "ap" -> {
                 val target = arg ?: return Unknown(line)

@@ -690,10 +690,11 @@ class QuestCli(
     private suspend fun handleThrust(amount: Double) {
         val session = requireSession() ?: return
         val ship = session.playerShip() ?: return
-        val cmd = ShipCommand(thrust = amount, turn = 0.0)
+        val clamped = amount.coerceIn(0.0, 1.0)
+        val cmd = ShipCommand(thrust = clamped, turn = 0.0)
         session.applyCommand(cmd)
         println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.thrust_applied", amount)
+            messages.get("cli.thrust_applied", clamped)
         )))
     }
 
@@ -711,6 +712,17 @@ class QuestCli(
         val session = requireSession() ?: return
         val map = session.map
 
+        // Формат "x y" → координаты
+        val coordsFromNumbers = parseCoordinates(targetId)
+        if (coordsFromNumbers != null) {
+            session.setAutopilotTarget(coordsFromNumbers)
+            println(AnsiRenderer.render(StyledText.success(
+                messages.get("cli.autopilot_set", "(${coordsFromNumbers.x}, ${coordsFromNumbers.y})")
+            )))
+            return
+        }
+
+        // Иначе — поиск по id
         val targetCoords = map.findPlanet(targetId)?.coordinates
             ?: map.findStation(targetId)?.coordinates
             ?: map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }?.coordinates
@@ -726,6 +738,14 @@ class QuestCli(
         println(AnsiRenderer.render(StyledText.success(
             messages.get("cli.autopilot_set", targetId)
         )))
+    }
+
+    private fun parseCoordinates(s: String): Coordinates? {
+        val parts = s.trim().split("\\s+".toRegex())
+        if (parts.size != 2) return null
+        val x = parts[0].toIntOrNull() ?: return null
+        val y = parts[1].toIntOrNull() ?: return null
+        return Coordinates(x, y)
     }
 
     private suspend fun handleTick(count: Int?) {
