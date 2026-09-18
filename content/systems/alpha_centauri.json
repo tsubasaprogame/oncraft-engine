@@ -7,7 +7,9 @@
     { "planetId": "alpha_cen_iii", "coordinates": { "x": 200, "y": 800 }, "radius": 60 }
   ],
   "jumpPoints": [
-    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 950, "y": 500 }, "radius": 20 }
+    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 950, "y": 500 }, "radius": 20 },
+    { "id": "jp_tc", "targetSystemId": "tau_ceti", "coordinates": { "x": 200, "y": 900 }, "radius": 20 },
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 950, "y": 200 }, "radius": 20 }
   ],
   "stations": [
     { "stationId": "alpha_hub", "coordinates": { "x": 200, "y": 300 }, "radius": 30 }

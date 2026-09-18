@@ -1,0 +1,19 @@
+{
+  "systemId": "blackwater",
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    { "planetId": "bw_station", "coordinates": { "x": 500, "y": 500 }, "radius": 35 },
+    { "planetId": "bw_ice", "coordinates": { "x": 200, "y": 800 }, "radius": 45 }
+  ],
+  "jumpPoints": [
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 950, "y": 500 }, "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "bw_platform", "coordinates": { "x": 700, "y": 300 }, "radius": 20 }
+  ],
+  "asteroidFields": [
+    { "id": "af_debris", "center": { "x": 300, "y": 200 }, "radius": 180, "dangerLevel": 3 },
+    { "id": "af_ice", "center": { "x": 800, "y": 800 }, "radius": 120, "dangerLevel": 1 }
+  ]
+}

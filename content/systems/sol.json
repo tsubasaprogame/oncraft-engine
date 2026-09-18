@@ -9,7 +9,8 @@
   ],
   "jumpPoints": [
     { "id": "jp_ac", "targetSystemId": "alpha_centauri", "coordinates": { "x": 950, "y": 500 }, "radius": 20 },
-    { "id": "jp_sirius", "targetSystemId": "sirius", "coordinates": { "x": 100, "y": 100 }, "radius": 20 }
+    { "id": "jp_sirius", "targetSystemId": "sirius", "coordinates": { "x": 100, "y": 100 }, "radius": 20 },
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 500, "y": 100 }, "radius": 20 }
   ],
   "stations": [
     { "stationId": "earth_station", "coordinates": { "x": 400, "y": 400 }, "radius": 30 }

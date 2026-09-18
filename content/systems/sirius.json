@@ -1,0 +1,18 @@
+{
+  "systemId": "sirius",
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    { "planetId": "sirius_iii", "coordinates": { "x": 500, "y": 500 }, "radius": 55 }
+  ],
+  "jumpPoints": [
+    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 100, "y": 200 }, "radius": 20 },
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 900, "y": 800 }, "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "sirius_mining", "coordinates": { "x": 300, "y": 700 }, "radius": 30 }
+  ],
+  "asteroidFields": [
+    { "id": "af_mining", "center": { "x": 700, "y": 300 }, "radius": 200, "dangerLevel": 2 }
+  ]
+}

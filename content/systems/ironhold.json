@@ -1,0 +1,22 @@
+{
+  "systemId": "ironhold",
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    { "planetId": "ironhold_prime", "coordinates": { "x": 400, "y": 500 }, "radius": 60 },
+    { "planetId": "ironhold_v", "coordinates": { "x": 650, "y": 200 }, "radius": 40 }
+  ],
+  "jumpPoints": [
+    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 100, "y": 500 }, "radius": 20 },
+    { "id": "jp_ac", "targetSystemId": "alpha_centauri", "coordinates": { "x": 500, "y": 950 }, "radius": 20 },
+    { "id": "jp_sirius", "targetSystemId": "sirius", "coordinates": { "x": 950, "y": 300 }, "radius": 20 },
+    { "id": "jp_bw", "targetSystemId": "blackwater", "coordinates": { "x": 950, "y": 700 }, "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "ironhold_drydock", "coordinates": { "x": 550, "y": 550 }, "radius": 40 },
+    { "stationId": "ironhold_market", "coordinates": { "x": 300, "y": 300 }, "radius": 25 }
+  ],
+  "asteroidFields": [
+    { "id": "af_ring", "center": { "x": 750, "y": 600 }, "radius": 150, "dangerLevel": 2 }
+  ]
+}
