@@ -1,0 +1,60 @@
+{
+  "id": "TEMPLATE_MISSION",
+  "title": "Template Mission",
+  "description": "A template mission for creating new missions",
+  "objectives": [
+    {
+      "id": "objective_1",
+      "description": "First objective description",
+      "type": "COLLECT",
+      "targetCount": 5,
+      "currentCount": 0,
+      "done": false
+    },
+    {
+      "id": "objective_2",
+      "description": "Second objective description",
+      "type": "DEFEAT",
+      "targetCount": 3,
+      "currentCount": 0,
+      "done": false
+    },
+    {
+      "id": "objective_3",
+      "description": "Third objective description",
+      "type": "VISIT",
+      "location": "target_location",
+      "done": false
+    }
+  ],
+  "reward": {
+    "credits": 1000,
+    "items": [
+      "item_template_id_1",
+      "item_template_id_2"
+    ],
+    "reputation": {
+      "faction_id_1": 10,
+      "faction_id_2": -5
+    }
+  },
+  "prerequisites": {
+    "minPlayerLevel": 1,
+    "requiredFactions": [],
+    "completedMissions": []
+  },
+  "availability": {
+    "systems": ["sol"],
+    "planets": [],
+    "facilities": ["facility_id"]
+  },
+  "notes": {
+    "type": "COLLECT|DEFEAT|VISIT|DELIVER|EXPLORE",
+    "objective_count": "Number of objectives (1-5 recommended)",
+    "reward_credits": "Amount of credits to reward",
+    "reward_items": "Array of item template IDs",
+    "reward_reputation": "Map of faction_id to reputation change",
+    "prerequisites": "Optional requirements to start mission",
+    "availability": "Where mission is available (systems, planets, facilities)"
+  }
+}

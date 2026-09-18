@@ -527,10 +527,15 @@ class QuestCli(
             }
             return routes[n - 1]
         }
-        return routes.find { it.id == target } ?: run {
+        // Try by targetSystemId first, then by routeId
+        val bySystem = routes.find { it.toSystemId == target }
+        val byId = routes.find { it.id == target }
+        val route = bySystem ?: byId
+        if (route == null) {
             println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_not_found", target))))
-            null
+            return null
         }
+        return route
     }
 
     private suspend fun handleSystem() {

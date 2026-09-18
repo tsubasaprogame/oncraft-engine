@@ -1,0 +1,117 @@
+{
+  "id": "TEMPLATE_SYSTEM",
+  "systemId": "template_system_id",
+  "name": "Template System",
+  "description": "A template galaxy system",
+  "systems": [
+    {
+      "id": "template_system_id",
+      "name": "Template System",
+      "description": "System description",
+      "coordinates": {
+        "x": 0,
+        "y": 0
+      },
+      "planets": [
+        {
+          "id": "planet_1",
+          "name": "Template Planet",
+          "description": "A template planet",
+          "coordinates": {
+            "x": 10,
+            "y": 20
+          },
+          "radius": 100,
+          "facilities": [
+            {
+              "id": "facility_1",
+              "name": "Spaceport",
+              "description": "Main spaceport",
+              "type": "SPACEPORT",
+              "coordinates": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": "facility_2",
+              "name": "Market",
+              "description": "Trading post",
+              "type": "MARKET",
+              "coordinates": {
+                "x": 5,
+                "y": 5
+              }
+            }
+          ]
+        }
+      ],
+      "stations": [
+        {
+          "id": "station_1",
+          "name": "Template Station",
+          "description": "A space station",
+          "coordinates": {
+            "x": 50,
+            "y": 50
+          },
+          "radius": 50
+        }
+      ],
+      "jumpPoints": [
+        {
+          "id": "jump_1",
+          "targetSystemId": "neighboring_system_id",
+          "coordinates": {
+            "x": 100,
+            "y": 100
+          }
+        }
+      ],
+      "routes": [
+        {
+          "id": "route_1",
+          "fromSystemId": "template_system_id",
+          "toSystemId": "neighboring_system_id",
+          "distance": 100,
+          "fuelCost": 10.0
+        }
+      ]
+    }
+  ],
+  "notes": {
+    "id": "System file identifier",
+    "systemId": "Unique system ID",
+    "name": "System display name",
+    "description": "System description",
+    "systems": "Array of systems (usually 1)",
+    "systems[].id": "System ID",
+    "systems[].name": "System name",
+    "systems[].description": "System description",
+    "systems[].coordinates": "System position (x, y)",
+    "systems[].planets": "Planets in system",
+    "systems[].planets[].id": "Planet ID",
+    "systems[].planets[].name": "Planet name",
+    "systems[].planets[].description": "Planet description",
+    "systems[].planets[].coordinates": "Planet position",
+    "systems[].planets[].radius": "Planet radius",
+    "systems[].planets[].facilities": "Facilities on planet",
+    "systems[].planets[].facilities[].id": "Facility ID",
+    "systems[].planets[].facilities[].name": "Facility name",
+    "systems[].planets[].facilities[].type": "SPACEPORT|MARKET|SHIPYARD|MILITARY",
+    "systems[].stations": "Stations in system",
+    "systems[].stations[].id": "Station ID",
+    "systems[].stations[].name": "Station name",
+    "systems[].stations[].coordinates": "Station position",
+    "systems[].jumpPoints": "Jump points to other systems",
+    "systems[].jumpPoints[].id": "Jump point ID",
+    "systems[].jumpPoints[].targetSystemId": "Target system ID",
+    "systems[].jumpPoints[].coordinates": "Jump point position",
+    "systems[].routes": "Travel routes",
+    "systems[].routes[].id": "Route ID",
+    "systems[].routes[].fromSystemId": "Source system",
+    "systems[].routes[].toSystemId": "Target system",
+    "systems[].routes[].distance": "Route distance",
+    "systems[].routes[].fuelCost": "Fuel cost to travel"
+  }
+}

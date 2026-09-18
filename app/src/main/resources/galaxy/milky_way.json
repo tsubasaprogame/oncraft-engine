@@ -94,14 +94,78 @@
           ]
         }
       ]
+    },
+    "ironhold": {
+      "id": "ironhold", "name": "Ironhold",
+      "coordinates": { "x": 8.0, "y": 1.0 },
+      "description": "Heavily fortified trade hub at the edge of known space. Massive orbital drydocks and black-market exchanges make it a haven for smugglers, mercenaries, and independent traders.",
+      "starClass": "K",
+      "planets": [
+        {
+          "id": "ironhold_prime", "name": "Ironhold Prime", "type": "ROCKY",
+          "description": "Fortified asteroid colony with reinforced hull-gates and heavy defenses.",
+          "population": 500000,
+          "facilities": [
+            { "id": "ih_spaceport",     "name": "Ironhold Gate",      "type": "SPACEPORT",  "description": "" },
+            { "id": "ih_market",        "name": "The Bazaar",         "type": "MARKET",     "description": "" },
+            { "id": "ih_government",    "name": "Garrison Command",   "type": "GOVERNMENT", "description": "" },
+            { "id": "ih_bar",           "name": "Rust Bucket",        "type": "BAR",        "description": "" },
+            { "id": "ih_shipyard",      "name": "Ironworks Drydock",  "type": "SHIPYARD",   "description": "" }
+          ]
+        },
+        {
+          "id": "ironhold_v", "name": "Ironhold V", "type": "DESERT",
+          "description": "Scorched mining world orbiting the K-class star. Strip-mined to the mantle.",
+          "population": 45000,
+          "facilities": [
+            { "id": "iv_spaceport", "name": "Veinport",       "type": "SPACEPORT", "description": "" },
+            { "id": "iv_market",    "name": "Scrap Exchange", "type": "MARKET",    "description": "" },
+            { "id": "iv_bar",       "name": "Dust & Bolts",   "type": "BAR",       "description": "" }
+          ]
+        }
+      ]
+    },
+    "blackwater": {
+      "id": "blackwater", "name": "Blackwater",
+      "coordinates": { "x": 12.0, "y": 0.5 },
+      "description": "A forgotten outpost at the edge of the mapped sectors. Dark nebulae obscure navigation. Pirate hideouts and desperate survivors share the void.",
+      "starClass": "M",
+      "planets": [
+        {
+          "id": "bw_station", "name": "Blackwater Station", "type": "ICE",
+          "description": "A decaying orbital platform held together by weld-seals and desperation. The only habitable structure for light-years.",
+          "population": 2000,
+          "facilities": [
+            { "id": "bw_spaceport", "name": "Docking Ring",   "type": "SPACEPORT", "description": "" },
+            { "id": "bw_bar",       "name": "The Last Drop",  "type": "BAR",       "description": "" },
+            { "id": "bw_market",    "name": "Scrap Counter",  "type": "MARKET",    "description": "" }
+          ]
+        },
+        {
+          "id": "bw_ice", "name": "Blackwater Ice", "type": "ICE",
+          "description": "Frozen dwarf planet. Subsurface oceans detected. No official presence.",
+          "population": 0,
+          "facilities": [
+            { "id": "bi_spaceport", "name": "Frozen Landing", "type": "SPACEPORT", "description": "" }
+          ]
+        }
+      ]
     }
   },
   "routes": [
-    { "id": "sol_ac",     "fromSystemId": "sol",            "toSystemId": "alpha_centauri", "distance": 4.0, "fuelCost": 2 },
-    { "id": "ac_sol",     "fromSystemId": "alpha_centauri", "toSystemId": "sol",            "distance": 4.0, "fuelCost": 2 },
-    { "id": "sol_sirius", "fromSystemId": "sol",            "toSystemId": "sirius",         "distance": 8.6, "fuelCost": 5 },
-    { "id": "sirius_sol", "fromSystemId": "sirius",         "toSystemId": "sol",            "distance": 8.6, "fuelCost": 5 },
-    { "id": "ac_tc",      "fromSystemId": "alpha_centauri", "toSystemId": "tau_ceti",       "distance": 6.0, "fuelCost": 3 },
-    { "id": "tc_ac",      "fromSystemId": "tau_ceti",       "toSystemId": "alpha_centauri", "distance": 6.0, "fuelCost": 3 }
+    { "id": "sol_ac",       "fromSystemId": "sol",            "toSystemId": "alpha_centauri", "distance": 4.0, "fuelCost": 2 },
+    { "id": "ac_sol",       "fromSystemId": "alpha_centauri", "toSystemId": "sol",            "distance": 4.0, "fuelCost": 2 },
+    { "id": "sol_sirius",   "fromSystemId": "sol",            "toSystemId": "sirius",         "distance": 8.6, "fuelCost": 5 },
+    { "id": "sirius_sol",   "fromSystemId": "sirius",         "toSystemId": "sol",            "distance": 8.6, "fuelCost": 5 },
+    { "id": "ac_tc",        "fromSystemId": "alpha_centauri", "toSystemId": "tau_ceti",       "distance": 6.0, "fuelCost": 3 },
+    { "id": "tc_ac",        "fromSystemId": "tau_ceti",       "toSystemId": "alpha_centauri", "distance": 6.0, "fuelCost": 3 },
+    { "id": "sol_ironhold", "fromSystemId": "sol",            "toSystemId": "ironhold",       "distance": 12.0, "fuelCost": 6 },
+    { "id": "ironhold_sol", "fromSystemId": "ironhold",       "toSystemId": "sol",            "distance": 12.0, "fuelCost": 6 },
+    { "id": "ac_ironhold",  "fromSystemId": "alpha_centauri", "toSystemId": "ironhold",       "distance": 8.0, "fuelCost": 4 },
+    { "id": "ironhold_ac",  "fromSystemId": "ironhold",       "toSystemId": "alpha_centauri", "distance": 8.0, "fuelCost": 4 },
+    { "id": "sirius_ironhold", "fromSystemId": "sirius",      "toSystemId": "ironhold",       "distance": 6.0, "fuelCost": 3 },
+    { "id": "ironhold_sirius", "fromSystemId": "ironhold",    "toSystemId": "sirius",         "distance": 6.0, "fuelCost": 3 },
+    { "id": "ironhold_bw",  "fromSystemId": "ironhold",       "toSystemId": "blackwater",     "distance": 5.0, "fuelCost": 2 },
+    { "id": "bw_ironhold",  "fromSystemId": "blackwater",     "toSystemId": "ironhold",       "distance": 5.0, "fuelCost": 2 }
   ]
 }
