@@ -96,4 +96,11 @@ sealed class OnCraftError(
     open class SystemStateError(message: String, cause: Throwable? = null)
         : OnCraftError(message, cause)
     class ShipNotInSystem(message: String) : SystemStateError(message)
+
+    open class MissionError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class MissionNotFound(message: String) : MissionError(message)
+    class MissionAlreadyAccepted(message: String) : MissionError(message)
+    class MissionPrerequisiteNotMet(message: String) : MissionError(message)
+    class MissionNotComplete(message: String) : MissionError(message)
 }

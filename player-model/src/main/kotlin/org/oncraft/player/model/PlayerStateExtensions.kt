@@ -1,6 +1,7 @@
 package org.oncraft.player.model
 
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.mission.model.MissionLog
 import org.oncraft.ship.model.ShipInstance
 
 fun PlayerState.withCredits(newCredits: Long): PlayerState.Active {
@@ -39,4 +40,11 @@ fun PlayerState.withLocale(locale: String): PlayerState.Active {
 fun PlayerState.nextVersion(): PlayerState.Active {
     return (this as? PlayerState.Active)?.copy(version = version + 1)
         ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
+}
+
+fun PlayerState.withMissionLog(newLog: MissionLog): PlayerState.Active {
+    return (this as? PlayerState.Active)?.copy(
+        missionLog = newLog,
+        version = version + 1
+    ) ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }

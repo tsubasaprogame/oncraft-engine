@@ -1,0 +1,35 @@
+{
+  "id": "find_brother",
+  "title": "Find the Lost Brother",
+  "description": "A worried citizen asks you to find his brother on Alpha Cen II.",
+  "giverSystemId": "sol",
+  "giverPlanetId": "earth",
+  "giverFacilityId": "earth_government",
+  "prerequisites": [],
+  "objectives": [
+    {
+      "kind": "visit_planet",
+      "id": "o1",
+      "description": "Travel to Alpha Cen II",
+      "planetId": "alpha_cen_ii"
+    },
+    {
+      "kind": "complete_quest",
+      "id": "o2",
+      "description": "Find the brother",
+      "questId": "dark_forest"
+    },
+    {
+      "kind": "visit_facility",
+      "id": "o3",
+      "description": "Report back to Earth Council",
+      "facilityId": "earth_government"
+    }
+  ],
+  "reward": {
+    "credits": 2000,
+    "items": ["iron_sword"],
+    "reputation": { "earth_council": 20 }
+  },
+  "returnToGiver": true
+}

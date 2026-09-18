@@ -51,4 +51,10 @@ sealed interface Command {
     data class Tick(val count: Int?) : Command
     data class Speed(val scale: Double) : Command
     data class EnterSystem(val systemId: String) : Command
+
+    // Mission commands
+    data class Missions(val giverId: String?) : Command
+    data class Take(val missionId: String) : Command
+    data object QuestLog : Command
+    data class CompleteMission(val missionId: String) : Command
 }

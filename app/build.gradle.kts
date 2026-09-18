@@ -25,6 +25,8 @@ dependencies {
     implementation(project(":event-engine"))
     implementation(project(":blueprint-model"))
     implementation(project(":blueprint-engine"))
+    implementation(project(":mission-model"))
+    implementation(project(":mission-engine"))
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)

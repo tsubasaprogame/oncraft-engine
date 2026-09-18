@@ -106,6 +106,16 @@ object CommandParser {
                 val systemId = arg ?: return Unknown(line)
                 if (systemId.isBlank()) Unknown(line) else EnterSystem(systemId)
             }
+            "missions", "ms" -> Missions(arg)
+            "take" -> {
+                val id = arg ?: return Unknown(line)
+                if (id.isBlank()) Unknown(line) else Take(id)
+            }
+            "questlog", "ql" -> QuestLog
+            "complete" -> {
+                val id = arg ?: return Unknown(line)
+                if (id.isBlank()) Unknown(line) else CompleteMission(id)
+            }
             else -> Unknown(line)
         }
     }

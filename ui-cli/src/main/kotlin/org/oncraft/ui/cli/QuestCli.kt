@@ -29,8 +29,7 @@ import org.oncraft.ui.cli.render.Style
 import org.oncraft.i18n.Messages
 import org.oncraft.i18n.MessagesRegistry
 import org.oncraft.player.engine.PlayerEngineAPI
-import org.oncraft.player.model.PlayerState
-import org.oncraft.player.model.withLocale
+import org.oncraft.player.model.*
 import org.oncraft.multiplayer.engine.MultiplayerEngineAPI
 import org.oncraft.multiplayer.model.MultiplayerState
 import org.oncraft.multiplayer.model.PlayerRef
@@ -40,7 +39,12 @@ import org.oncraft.blueprint.engine.BlueprintSpawner
 import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.item.model.ItemResolver
+import org.oncraft.mission.engine.MissionEngine
+import org.oncraft.mission.engine.MissionRegistry
+import org.oncraft.mission.model.Mission
+import org.oncraft.mission.model.MissionLog
 import org.oncraft.save.model.GameSaveService
+import org.oncraft.player.model.PlayerSource
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.KotlinModule
@@ -73,6 +77,9 @@ class QuestCli(
     private val eventBusHolder: EventBusHolder? = null,
     private val blueprintRegistry: BlueprintRegistry? = null,
     private val blueprintSpawner: BlueprintSpawner? = null,
+    val missionEngine: MissionEngine? = null,
+    val missionRegistry: MissionRegistry? = null,
+    val playerSource: PlayerSource? = null,
     private val renderer: QuestRenderer = QuestRenderer,
     private val sessionLoader: ((String) -> FlightSession?)? = null
 ) {
@@ -95,6 +102,7 @@ class QuestCli(
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     private var lastAvailableTransitions: List<Transition> = emptyList()
+    private var lastAvailableMissions: List<Mission> = emptyList()
     private var currentQuest: Quest? = null
     private var currentGalaxy: Galaxy? = null
     private var systemSession: FlightSession? = null
@@ -227,6 +235,11 @@ class QuestCli(
             Command.Templates -> handleTemplates()
             is Command.Events -> handleEvents(command.limit)
             Command.Blueprints -> handleBlueprints()
+            // Mission commands
+            is Command.Missions -> handleMissions()
+            is Command.Take -> handleTake(command.missionId)
+            Command.QuestLog -> handleQuestLog()
+            is Command.CompleteMission -> handleCompleteMission(command.missionId)
             // Flight commands
             is Command.Thrust -> handleThrust(command.amount)
             is Command.Turning -> handleTurn(command.direction, command.amount)
@@ -549,6 +562,7 @@ class QuestCli(
             is Result.Success -> {
                 println(AnsiRenderer.render(StyledText.success(messages.get("cli.landing_success", planet.name))))
                 handleSystem()
+                showMissionHint()
             }
             is Result.Failure -> {
                 println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
@@ -834,6 +848,12 @@ class QuestCli(
         println(messages.get("cli.help.templates"))
         println(messages.get("cli.help.events"))
         println(messages.get("cli.help.blueprints"))
+        println()
+        println(messages.get("cli.help.missions_header"))
+        println(messages.get("cli.help.missions"))
+        println(messages.get("cli.help.take"))
+        println(messages.get("cli.help.questlog"))
+        println(messages.get("cli.help.complete"))
         println()
         println(messages.get("cli.help.flight"))
         println(messages.get("cli.help.enter"))
@@ -1125,6 +1145,281 @@ class QuestCli(
             val faction = (bp.faction ?: "-").padEnd(10)
             println("  ${bp.id.padEnd(24)} $kind $faction ${bp.displayName}")
         }
+    }
+
+    // ---- Mission handlers ----
+
+    private suspend fun handleMissions() {
+        val me = missionEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.missions_unavailable"))))
+            return
+        }
+        val (systemId, planetId, facilityId) = currentLocationContext()
+        if (facilityId == null) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.missions_need_facility"))))
+            return
+        }
+        val progress = buildPlayerProgress()
+        val available = me.availableAt(systemId ?: "", planetId ?: "", facilityId, progress)
+        lastAvailableMissions = available
+        if (available.isEmpty()) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.missions_empty"))))
+            return
+        }
+        println(AnsiRenderer.render(StyledText.header(messages.get("cli.missions_title", available.size))))
+        println()
+        available.forEachIndexed { idx, mission ->
+            println("  ${idx + 1}. ${mission.title} [${mission.id}]")
+            val rewardStr = formatReward(mission)
+            if (rewardStr.isNotEmpty()) {
+                println("     Reward: $rewardStr")
+            }
+            println()
+        }
+    }
+
+    private suspend fun handleTake(missionIdInput: String) {
+        val me = missionEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.missions_unavailable"))))
+            return
+        }
+        val missionId = resolveMissionId(missionIdInput, forComplete = false) ?: return
+        val progress = buildPlayerProgress()
+        val result = me.accept(missionId, progress)
+        when (result) {
+            is org.oncraft.core.errors.Result.Success -> {
+                val activeMission = result.value.active.firstOrNull()?.mission
+                if (activeMission != null) {
+                    println(AnsiRenderer.render(StyledText.success(
+                        messages.get("cli.mission_accepted", activeMission.title)
+                    )))
+                    println("  Objectives:")
+                    activeMission.objectives.forEach { obj ->
+                        println("    [ ] ${obj.description}")
+                    }
+                    syncMissionLogToPlayer(result.value)
+                }
+            }
+            is org.oncraft.core.errors.Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "take failed")))
+            }
+        }
+    }
+
+    private fun handleQuestLog() {
+        val me = missionEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.missions_unavailable"))))
+            return
+        }
+        val log = me.log()
+        if (log.isEmpty) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.questlog_empty"))))
+            return
+        }
+        if (log.active.isNotEmpty()) {
+            println(AnsiRenderer.render(StyledText.header(messages.get("cli.questlog_active", log.activeCount))))
+            println()
+            log.active.forEach { active ->
+                val pct = active.progressPercent
+                println("  ${active.mission.title} [$pct%]")
+                active.mission.objectives.forEach { obj ->
+                    val mark = if (obj.done) "[x]" else "[ ]"
+                    println("    $mark ${obj.description}")
+                }
+                println()
+            }
+        }
+        if (log.completed.isNotEmpty()) {
+            println(AnsiRenderer.render(StyledText.header(messages.get("cli.questlog_completed", log.completedCount))))
+            println()
+            log.completed.forEach { completed ->
+                println("  ✓ ${completed.mission.title}")
+            }
+            println()
+        }
+    }
+
+    private suspend fun handleCompleteMission(missionIdInput: String) {
+        val me = missionEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.missions_unavailable"))))
+            return
+        }
+        val missionId = resolveMissionId(missionIdInput, forComplete = true) ?: return
+        val log = me.log()
+        val active = log.findActive(missionId)
+        if (active == null) {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.mission_not_active", missionId))))
+            return
+        }
+        val result = me.complete(missionId)
+        when (result) {
+            is org.oncraft.core.errors.Result.Success -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    messages.get("cli.mission_completed", active.mission.title)
+                )))
+
+                val reward = active.mission.reward
+                val pe = playerEngine
+
+                if (!reward.isEmpty) {
+                    if (pe == null) {
+                        println(AnsiRenderer.render(StyledText.warning(
+                            messages.get("cli.player_engine_not_available")
+                        )))
+                    } else {
+                        if (reward.credits > 0) {
+                            when (val r = pe.addCredits(reward.credits)) {
+                                is Result.Success -> println("    + ${reward.credits} credits")
+                                is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                                    messages.get("cli.reward_failed", "credits", r.error.message ?: "unknown")
+                                )))
+                            }
+                        }
+                        reward.items.forEach { itemId ->
+                            when (val r = pe.addItem(itemId, 1)) {
+                                is Result.Success -> println("    + $itemId")
+                                is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                                    messages.get("cli.reward_failed", itemId, r.error.message ?: "unknown")
+                                )))
+                            }
+                        }
+                        reward.reputation.forEach { (faction, value) ->
+                            when (val r = pe.addReputation(faction, value)) {
+                                is Result.Success -> println("    + $faction: $value")
+                                is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                                    messages.get("cli.reward_failed", faction, r.error.message ?: "unknown")
+                                )))
+                            }
+                        }
+                    }
+                }
+
+                syncMissionLogToPlayer(result.value)
+                savePlayerState()
+            }
+            is org.oncraft.core.errors.Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "complete failed")))
+            }
+        }
+    }
+
+    private suspend fun showMissionHint() {
+        val me = missionEngine ?: return
+        val log = me.log()
+        if (log.active.isEmpty()) return
+
+        log.active.forEach { active ->
+            val m = active.mission
+
+            if (active.allObjectivesDone) {
+                println(AnsiRenderer.render(StyledText.success(
+                    messages.get("cli.mission_ready", m.title, m.id)
+                )))
+                return@forEach
+            }
+
+            val progressStr = if (active.progressPercent > 0) {
+                " (${active.progressPercent}%)"
+            } else ""
+
+            println(AnsiRenderer.render(StyledText.of(
+                messages.get("cli.mission_in_progress", m.title, progressStr),
+                Style.PARAM
+            )))
+        }
+    }
+
+    private suspend fun savePlayerState() {
+        val ps = playerSource ?: return
+        val state = (playerEngine?.current() as? Result.Success)?.value ?: return
+        when (val r = ps.save(state)) {
+            is Result.Success -> {}
+            is Result.Failure -> System.err.println("Warning: player save failed: ${r.error.message}")
+        }
+    }
+
+    // ---- Mission helpers ----
+
+    private suspend fun currentLocationContext(): Triple<String?, String?, String?> {
+        val systemId = systemSession?.map?.systemId
+            ?: (galaxyEngine?.current()?.getOrNull() as? org.oncraft.galaxy.model.GalaxyState)?.currentSystemId
+        val planetId = (galaxyEngine?.current()?.getOrNull() as? org.oncraft.galaxy.model.GalaxyState)?.currentPlanetId
+        val facilityId = (galaxyEngine?.current()?.getOrNull() as? org.oncraft.galaxy.model.GalaxyState)?.currentFacilityId
+        return Triple(systemId, planetId, facilityId)
+    }
+
+    private suspend fun buildPlayerProgress(): org.oncraft.mission.engine.PlayerProgress {
+        val playerState = playerEngine?.current()?.getOrNull() as? PlayerState.Active ?: return org.oncraft.mission.engine.PlayerProgress.EMPTY
+        val items = playerState.inventory.all().groupBy { it.templateId }.mapValues { it.value.sumOf { item -> item.count } }
+        val reputation = playerState.reputation
+        val completedMissionIds = playerState.missionLog.completed.map { it.mission.id }.toSet()
+        return org.oncraft.mission.engine.PlayerProgress(
+            items = items,
+            reputation = reputation,
+            completedMissionIds = completedMissionIds
+        )
+    }
+
+    private suspend fun syncMissionLogToPlayer(log: org.oncraft.mission.model.MissionLog) {
+        val pe = playerEngine ?: return
+        val currentState = pe.current()?.getOrNull() as? PlayerState.Active ?: return
+        val updated = (currentState as PlayerState).withMissionLog(log)
+        pe.restore(updated)
+    }
+
+    private fun resolveMissionId(input: String, forComplete: Boolean): String? {
+        val num = input.toIntOrNull()
+        if (num == null) return input
+        if (num < 1) return null
+        val me = missionEngine ?: return null
+        if (forComplete) {
+            val candidates = me.log().active
+            if (num > candidates.size) {
+                println(AnsiRenderer.render(StyledText.error(
+                    messages.get("cli.mission_index_out_of_range", num, candidates.size)
+                )))
+                return null
+            }
+            return candidates[num - 1].mission.id
+        } else {
+            val candidates = lastAvailableMissions
+            if (num > candidates.size) {
+                println(AnsiRenderer.render(StyledText.error(
+                    messages.get("cli.mission_index_out_of_range", num, candidates.size)
+                )))
+                return null
+            }
+            return candidates[num - 1].id
+        }
+    }
+
+    private fun formatReward(mission: org.oncraft.mission.model.Mission): String {
+        val parts = mutableListOf<String>()
+        if (mission.reward.credits > 0) {
+            parts.add("${mission.reward.credits}cr")
+        }
+        if (mission.reward.items.isNotEmpty()) {
+            parts.add(mission.reward.items.joinToString(", "))
+        }
+        if (mission.reward.reputation.isNotEmpty()) {
+            parts.add(mission.reward.reputation.entries.joinToString(", ") { "${it.value} rep (${it.key})" })
+        }
+        return parts.joinToString("; ")
+    }
+
+    private suspend fun restorePlayerWithCredits(pe: org.oncraft.player.engine.PlayerEngineAPI, credits: Long) {
+        val state = pe.current()?.getOrNull() as? PlayerState.Active ?: return
+        pe.restore((state as PlayerState).withCredits(state.credits + credits))
+    }
+
+    private suspend fun addReputationToPlayer(pe: org.oncraft.player.engine.PlayerEngineAPI, faction: String, value: Int) {
+        val state = pe.current()?.getOrNull() as? PlayerState.Active ?: return
+        val newRep = state.reputation.toMutableMap()
+        newRep[faction] = (newRep[faction] ?: 0) + value
+        pe.restore(state.copy(
+            reputation = newRep,
+            version = state.version + 1
+        ))
     }
 }
 

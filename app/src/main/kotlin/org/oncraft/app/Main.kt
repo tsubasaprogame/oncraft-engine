@@ -7,6 +7,7 @@ import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileBlueprintSource
 import org.oncraft.app.source.FileTemplateSource
+import org.oncraft.app.source.FileMissionSource
 import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.app.system.SystemSession
 import org.oncraft.ui.cli.FlightSession
@@ -37,6 +38,7 @@ import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.save.model.migrations.V1ToV2Migration
 import org.oncraft.save.model.migrations.V2ToV3Migration
+import org.oncraft.save.model.migrations.V3ToV4Migration
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemResolver
 import org.oncraft.template.model.TemplateRegistry
@@ -46,6 +48,9 @@ import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.engine.InMemoryEventStore
+import org.oncraft.mission.engine.MissionEngine
+import org.oncraft.mission.engine.MissionRegistry
+import org.oncraft.ship.model.ShipInstance
 import org.oncraft.ui.cli.QuestCli
 import java.io.PrintStream
 import java.nio.file.Paths
@@ -60,6 +65,30 @@ import kotlin.random.Random
  *   SaveRegistry + GameSaveService -> save system
  *   StubQuestGenerator -> QuestGenerator (TODO: replace with real AI)
  */
+
+private fun createStarterShip(
+    templateRegistry: TemplateRegistry
+): ShipInstance {
+    val template = templateRegistry.get("starter_ship")
+        as? org.oncraft.template.model.ShipTemplate
+    return if (template != null) {
+        org.oncraft.ship.model.ShipFactory.create(
+            template, customName = "Scout Mk I"
+        )
+    } else {
+        ShipInstance(
+            id = org.oncraft.ship.model.ShipFactory.newId(),
+            templateId = "starter_ship",
+            name = "Scout Mk I",
+            hullHp = 100, maxHullHp = 100,
+            shieldHp = 50, maxShieldHp = 50,
+            fuel = 20.0, maxFuel = 20.0,
+            cargoCapacity = 10, speed = 5,
+            stats = emptyMap()
+        )
+    }
+}
+
 fun main(args: Array<String>) {
     // Force UTF-8 for Windows console to avoid mojibake in PowerShell
     System.setOut(PrintStream(System.out, true, "UTF-8"))
@@ -174,6 +203,17 @@ fun main(args: Array<String>) {
 
     System.err.println("Loaded ${templateRegistry.size()} templates")
 
+    // Обновить player с ship, если ship == null
+    val playerStateNow = (playerEngine.current() as? Result.Success)?.value
+    if (playerStateNow is PlayerState.Active && playerStateNow.ship == null) {
+        val initialShip = createStarterShip(templateRegistry)
+        val updated = playerStateNow.copy(
+            ship = initialShip,
+            version = playerStateNow.version + 1
+        )
+        playerEngine.restore(updated)
+    }
+
     // 9. Item resolver
     val itemResolver = ItemResolver(templateRegistry)
 
@@ -193,11 +233,40 @@ fun main(args: Array<String>) {
 
     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
 
-    // 9b. Systems directory for flight
+    // 9b. Missions
+    val missionsDir = Paths.get(
+        System.getProperty("oncraft.missions.dir")
+            ?: "content/missions"
+    )
+    val missionSource = FileMissionSource(missionsDir)
+    val missionRegistry = MissionRegistry()
+    when (val loaded = missionSource.load()) {
+        is Result.Success -> loaded.value.forEach { missionRegistry.register(it) }
+        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    }
+    System.err.println("Loaded ${missionRegistry.size()} missions")
+
+    val missionEngine = MissionEngine(missionRegistry)
+
+    // Restore from PlayerState, if available
+    val playerStateForMissions = (playerEngine.current() as? Result.Success)?.value
+    if (playerStateForMissions is PlayerState.Active) {
+        missionEngine.restore(playerStateForMissions.missionLog)
+    }
+
+    // Subscribe to events (auto-progress)
+    eventBus.subscribe { event -> missionEngine.progress(event) }
+
+    // 9c. Systems directory for flight
     val systemsDir = Paths.get(
         System.getProperty("oncraft.systems.dir")
             ?: "content/systems"
     )
+
+    // Capture player ship reference for sessionLoader
+    val playerShipRef = (playerEngine.current() as? Result.Success)?.value?.let { s ->
+        if (s is PlayerState.Active) s.ship else null
+    }
 
     // 9c. CLI (without save service — attached after registry is built)
     val cli = QuestCli(
@@ -212,9 +281,19 @@ fun main(args: Array<String>) {
         eventBusHolder = eventBusHolder,
         blueprintRegistry = blueprintRegistry,
         blueprintSpawner = blueprintSpawner,
+        missionEngine = missionEngine,
+        missionRegistry = missionRegistry,
+        playerSource = playerSource,
         sessionLoader = { systemId: String ->
             when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
-                is Result.Success -> SystemSession.start(r.value) as FlightSession
+                is Result.Success -> {
+                    if (playerShipRef != null) {
+                        SystemSession.start(r.value, playerShipRef) as FlightSession
+                    } else {
+                        System.err.println("Warning: player has no ship, cannot enter system")
+                        null
+                    }
+                }
                 is Result.Failure -> null
             }
         }
@@ -237,7 +316,8 @@ fun main(args: Array<String>) {
     val saveMigrator = SaveMigrator(
         migrations = listOf(
             V1ToV2Migration(migrationMapper),
-            V2ToV3Migration(migrationMapper)
+            V2ToV3Migration(migrationMapper),
+            V3ToV4Migration(migrationMapper)
         ),
         currentVersion = SaveFormat.CURRENT_VERSION
     )

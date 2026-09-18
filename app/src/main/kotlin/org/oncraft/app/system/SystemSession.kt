@@ -106,29 +106,16 @@ class SystemSession(
          * Создать начальную сессию для системы.
          * Игрок появляется у jump point.
          */
-        fun start(map: SystemMap, playerShipName: String = "Scout Mk I"): SystemSession {
+        fun start(
+            map: SystemMap,
+            playerShip: org.oncraft.ship.model.ShipInstance
+        ): SystemSession {
             val startCoords = map.jumpPoints.firstOrNull()?.coordinates
                 ?: Coordinates(map.width / 2, map.height / 2)
 
-            val shipId = ShipFactory.newId()
-            val ship = ShipInstance(
-                id = shipId,
-                templateId = "scout",
-                name = playerShipName,
-                hullHp = 100,
-                maxHullHp = 100,
-                shieldHp = 50,
-                maxShieldHp = 50,
-                fuel = 20.0,
-                maxFuel = 20.0,
-                cargoCapacity = 10,
-                speed = 5,
-                stats = emptyMap()
-            )
-
             val shipInSpace = ShipInSpace(
-                shipId = shipId,
-                ship = ship,
+                shipId = playerShip.id,
+                ship = playerShip,
                 coordinates = startCoords,
                 velocity = Velocity.ZERO,
                 heading = 0.0,
@@ -138,12 +125,12 @@ class SystemSession(
 
             val systemState = SystemState(
                 systemId = map.systemId,
-                ships = mapOf(shipId to shipInSpace),
+                ships = mapOf(playerShip.id to shipInSpace),
                 tick = 0,
                 paused = true
             )
 
-            return SystemSession(map, shipId, systemState)
+            return SystemSession(map, playerShip.id, systemState)
         }
     }
 }

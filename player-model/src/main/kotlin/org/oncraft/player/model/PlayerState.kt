@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.mission.model.MissionLog
 import org.oncraft.ship.model.ShipInstance
 
 @JsonTypeInfo(
@@ -23,6 +24,7 @@ sealed interface PlayerState {
     val ship: ShipInstance?
     val version: Long
     val locale: String
+    val missionLog: MissionLog
 
     data class Active constructor(
         @JsonProperty("playerId") override val playerId: String,
@@ -32,6 +34,7 @@ sealed interface PlayerState {
         @JsonProperty("reputation") override val reputation: Map<String, Int> = emptyMap(),
         @JsonProperty("ship") override val ship: ShipInstance? = null,
         @JsonProperty("version") override val version: Long = 0L,
-        @JsonProperty("locale") override val locale: String = "en"
+        @JsonProperty("locale") override val locale: String = "en",
+        @JsonProperty("missionLog") override val missionLog: MissionLog = MissionLog.EMPTY
     ) : PlayerState
 }
