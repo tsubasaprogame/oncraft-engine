@@ -11,6 +11,7 @@ import org.oncraft.app.source.FileMissionSource
 import org.oncraft.app.source.FileDialogueSource
 import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.app.system.SystemSession
+import org.oncraft.app.system.SystemSpawner
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.app.save.sections.PlayerSaveSection
 import org.oncraft.app.save.sections.MultiplayerSaveSection
@@ -315,7 +316,23 @@ fun main(args: Array<String>) {
             when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
                 is Result.Success -> {
                     if (playerShipRef != null) {
-                        SystemSession.start(r.value, playerShipRef) as FlightSession
+                        val initial = SystemSession.start(r.value, playerShipRef)
+                        val systemSeed = gameSeed.xor(systemId.hashCode().toLong())
+                        val populated = SystemSpawner(
+                            blueprintRegistry,
+                            blueprintSpawner
+                        ).populate(
+                            map = r.value,
+                            playerShipId = playerShipRef.id,
+                            currentState = initial.state,
+                            seed = systemSeed
+                        )
+                        SystemSession(
+                            r.value,
+                            playerShipRef.id,
+                            populated,
+                            initial.time
+                        ) as FlightSession
                     } else {
                         System.err.println("Warning: player has no ship, cannot enter system")
                         null

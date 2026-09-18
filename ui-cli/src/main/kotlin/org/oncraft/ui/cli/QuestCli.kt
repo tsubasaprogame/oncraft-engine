@@ -811,6 +811,19 @@ class QuestCli(
         }
         println()
 
+        val npcs = state.ships.values.filter { it.shipId != player.shipId }
+        if (npcs.isNotEmpty()) {
+            println(AnsiRenderer.render(StyledText.subheader("  Contacts:")))
+            npcs.forEach { npc ->
+                val dist = GridNavigator.distance(player.coordinates, npc.coordinates)
+                val distStr = String.format(java.util.Locale.US, "%.0f", dist)
+                val faction = npc.faction?.padEnd(12) ?: "-".padEnd(12)
+                val shipName = npc.ship.name.padEnd(20)
+                println("    $faction $shipName (${npc.coordinates.x}, ${npc.coordinates.y})  dist $distStr")
+            }
+            println()
+        }
+
         val targetCoords = player.targetCoordinates
         if (targetCoords != null) {
             println(AnsiRenderer.render(StyledText.of(

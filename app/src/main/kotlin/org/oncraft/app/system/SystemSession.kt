@@ -108,7 +108,8 @@ class SystemSession(
          */
         fun start(
             map: SystemMap,
-            playerShip: org.oncraft.ship.model.ShipInstance
+            playerShip: org.oncraft.ship.model.ShipInstance,
+            extraShips: List<ShipInSpace> = emptyList()
         ): SystemSession {
             val startCoords = map.jumpPoints.firstOrNull()?.coordinates
                 ?: Coordinates(map.width / 2, map.height / 2)
@@ -123,9 +124,14 @@ class SystemSession(
                 faction = "player"
             )
 
+            val shipsMap = buildMap {
+                put(playerShip.id, shipInSpace)
+                extraShips.forEach { put(it.shipId, it) }
+            }
+
             val systemState = SystemState(
                 systemId = map.systemId,
-                ships = mapOf(playerShip.id to shipInSpace),
+                ships = shipsMap,
                 tick = 0,
                 paused = true
             )
