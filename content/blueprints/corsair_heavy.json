@@ -1,0 +1,27 @@
+{
+  "id": "corsair_heavy",
+  "kind": "SHIP",
+  "displayName": "Corsair Heavy",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Revenant",
+    "stats": { "hullHp": 200, "shieldHp": 80, "speed": 4 }
+  },
+  "pilot": {
+    "templateId": "pirate_captain",
+    "skills": { "gunnery": 10, "piloting": 6, "tactics": 8, "navigation": 6 }
+  },
+  "inventory": [
+    { "templateId": "iron_sword", "count": 1, "equipped": true },
+    { "templateId": "health_potion", "count": 3 }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 150, "max": 400, "chance": 1.0 },
+    { "templateId": "health_potion", "chance": 0.6 }
+  ],
+  "faction": "corsairs",
+  "reputation": { "corsairs": 80, "traders": -60, "pirates": -20 },
+  "behavior": "aggressive",
+  "dialogue": "pirate_taunt_1",
+  "voiceProfile": "pirate_gruff"
+}

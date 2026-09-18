@@ -1,0 +1,13 @@
+{
+  "id": "bartender",
+  "kind": "NPC",
+  "displayName": "Ironhold Bartender",
+  "pilot": {
+    "templateId": "pirate_captain",
+    "skills": { "charisma": 9, "persuasion": 7 }
+  },
+  "faction": "neutral",
+  "behavior": "idle",
+  "dialogue": "barkeeper_greeting",
+  "voiceProfile": "civilian_friendly"
+}

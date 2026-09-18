@@ -1,0 +1,23 @@
+{
+  "id": "freighter",
+  "kind": "SHIP",
+  "displayName": "Ironhold Freighter",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Cargo Hauler",
+    "stats": { "hullHp": 180, "shieldHp": 40, "speed": 3 }
+  },
+  "pilot": {
+    "templateId": "ranger",
+    "skills": { "piloting": 7, "navigation": 8, "charisma": 5 }
+  },
+  "inventory": [],
+  "loot": [
+    { "templateId": "credits", "min": 200, "max": 500, "chance": 1.0 }
+  ],
+  "faction": "traders",
+  "reputation": { "traders": 40, "pirates": -10 },
+  "behavior": "trader",
+  "dialogue": "barkeeper_greeting",
+  "voiceProfile": "civilian_friendly"
+}

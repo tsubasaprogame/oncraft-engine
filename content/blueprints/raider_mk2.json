@@ -1,0 +1,26 @@
+{
+  "id": "raider_mk2",
+  "kind": "SHIP",
+  "displayName": "Raider Mk II",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Iron Claw",
+    "stats": { "hullHp": 90, "shieldHp": 25, "speed": 10 }
+  },
+  "pilot": {
+    "templateId": "pirate_captain",
+    "skills": { "gunnery": 8, "piloting": 7, "navigation": 5 }
+  },
+  "inventory": [
+    { "templateId": "iron_sword", "count": 1, "equipped": true }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 80, "max": 200, "chance": 1.0 },
+    { "templateId": "health_potion", "chance": 0.4 }
+  ],
+  "faction": "pirates",
+  "reputation": { "pirates": 60, "traders": -40 },
+  "behavior": "aggressive",
+  "dialogue": "pirate_taunt_1",
+  "voiceProfile": "pirate_gruff"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "patrol_cutter",
+  "kind": "SHIP",
+  "displayName": "Patrol Cutter",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Lawkeeper",
+    "stats": { "hullHp": 100, "shieldHp": 45, "speed": 8 }
+  },
+  "pilot": {
+    "templateId": "ranger",
+    "skills": { "gunnery": 6, "piloting": 7, "tactics": 5 }
+  },
+  "inventory": [
+    { "templateId": "iron_sword", "count": 1, "equipped": true }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 40, "max": 100, "chance": 1.0 }
+  ],
+  "faction": "patrol",
+  "reputation": { "patrol": 40, "pirates": -20 },
+  "behavior": "defensive",
+  "dialogue": "patrol_hail",
+  "voiceProfile": "patrol_formal"
+}
