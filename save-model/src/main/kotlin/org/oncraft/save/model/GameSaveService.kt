@@ -63,7 +63,7 @@ class GameSaveService(
 ) {
 
     private val mapper: ObjectMapper = ObjectMapper()
-        .registerModule(KotlinModule.Builder().build())
+        .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
         .registerModule(DoubleToLongModule())
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
         .enable(SerializationFeature.INDENT_OUTPUT)
@@ -74,10 +74,13 @@ class GameSaveService(
         val path = saveDir.resolve("$slot.json")
         val tmpPath = saveDir.resolve("$slot.json.tmp")
         return try {
+            val playerName = playerNameProvider()
+            val metadata = SaveMetadata(playerName = playerName)
             val save = GameSave(
                 formatVersion = SaveFormat.CURRENT_VERSION,
                 savedAt = Instant.now().toString(),
-                playerName = playerNameProvider(),
+                playerName = playerName,
+                metadata = metadata,
                 sections = registry.buildSectionsJson(mapper)
             )
             val json = mapper.writeValueAsString(save)
@@ -131,6 +134,7 @@ class GameSaveService(
         return Files.list(saveDir).use { stream ->
             stream
                 .filter { it.fileName.toString().endsWith(".json") }
+                .filter { it.fileName.toString() != "player.json" }
                 .map { it.nameWithoutExtension }
                 .toList()
         }
@@ -138,4 +142,40 @@ class GameSaveService(
 
     fun exists(slot: String): Boolean =
         Files.exists(saveDir.resolve("$slot.json"))
+
+    /**
+     * Fast reading metadata for all slots.
+     * Does not load sections - only metadata.
+     */
+    fun listSavesWithInfo(): List<SaveSlotInfo> {
+        if (!Files.exists(saveDir)) return emptyList()
+        return try {
+            Files.list(saveDir).use { stream ->
+                stream
+                    .filter { it.fileName.toString().endsWith(".json") }
+                    .filter { it.fileName.toString() != "player.json" }
+                    .map { path -> readSlotInfo(path) }
+                    .filter { it != null }
+                    .map { it!! }
+                    .toList()
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun readSlotInfo(path: Path): SaveSlotInfo? {
+        return try {
+            val json = Files.readString(path, Charsets.UTF_8)
+            val save = mapper.readValue(json, GameSave::class.java)
+            SaveSlotInfo(
+                slot = path.fileName.toString().removeSuffix(".json"),
+                metadata = save.metadata,
+                savedAt = save.savedAt,
+                formatVersion = save.formatVersion
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
 }

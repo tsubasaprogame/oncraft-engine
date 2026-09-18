@@ -42,6 +42,11 @@ import org.oncraft.item.model.ItemResolver
 import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.mission.model.Mission
+import org.oncraft.dialogue.engine.DialogueEngine
+import org.oncraft.dialogue.engine.DialogueRegistry
+import org.oncraft.dialogue.engine.DialogueContext
+import org.oncraft.dialogue.engine.DialogueSession
+import org.oncraft.dialogue.model.DialogueAction
 import org.oncraft.mission.model.MissionLog
 import org.oncraft.save.model.GameSaveService
 import org.oncraft.player.model.PlayerSource
@@ -79,6 +84,9 @@ class QuestCli(
     private val blueprintSpawner: BlueprintSpawner? = null,
     val missionEngine: MissionEngine? = null,
     val missionRegistry: MissionRegistry? = null,
+    val dialogueEngine: DialogueEngine? = null,
+    val dialogueRegistry: DialogueRegistry? = null,
+    val dialogueActionApplier: org.oncraft.dialogue.engine.DialogueActionApplier? = null,
     val playerSource: PlayerSource? = null,
     private val renderer: QuestRenderer = QuestRenderer,
     private val sessionLoader: ((String) -> FlightSession?)? = null
@@ -247,6 +255,9 @@ class QuestCli(
             is Command.Tick -> handleTick(command.count)
             is Command.Speed -> handleSpeed(command.scale)
             is Command.EnterSystem -> handleEnterSystem(command.systemId)
+            // Dialogue commands
+            is Command.Dialogue -> handleDialogue(command.dialogueId, command.npcId)
+            is Command.DialogueSelect -> handleDialogueSelect(command.choiceId)
         }
     }
 
@@ -274,6 +285,7 @@ class QuestCli(
                         val transitions = engine.availableTransitions().getOrNull() ?: emptyList()
                         lastAvailableTransitions = transitions
                         println(renderer.renderLocation(quest, state, transitions, messages))
+                        savePlayerState()
                     }
                     is Result.Failure -> {
                         println(renderer.renderError(startResult.error, messages))
@@ -319,6 +331,7 @@ class QuestCli(
                     val nextTransitions = engine.availableTransitions().getOrNull() ?: emptyList()
                     lastAvailableTransitions = nextTransitions
                     println(renderer.renderLocation(quest, newState, nextTransitions, messages))
+                    savePlayerState()
                 } else {
                     println("  Переход выполнен, но квест не найден.")
                 }
@@ -495,6 +508,7 @@ class QuestCli(
                 val toSystem = galaxy.systems[route.toSystemId]?.name ?: route.toSystemId
                 currentGalaxyFile = "milky_way.json"
                 println(AnsiRenderer.render(StyledText.success(messages.get("cli.jump_success", toSystem, result.value.fuel))))
+                savePlayerState()
                 handleSystem()
             }
             is Result.Failure -> {
@@ -561,6 +575,7 @@ class QuestCli(
         when (val result = ge.land(planet.id)) {
             is Result.Success -> {
                 println(AnsiRenderer.render(StyledText.success(messages.get("cli.landing_success", planet.name))))
+                savePlayerState()
                 handleSystem()
                 showMissionHint()
             }
@@ -583,6 +598,7 @@ class QuestCli(
         when (val result = ge.takeOff()) {
             is Result.Success -> {
                 println(AnsiRenderer.render(StyledText.success(messages.get("cli.takeoff_success"))))
+                savePlayerState()
                 handleSystem()
             }
             is Result.Failure -> {
@@ -740,6 +756,7 @@ class QuestCli(
         println(AnsiRenderer.render(StyledText.success(
             messages.get("cli.entered_system", systemId)
         )))
+        savePlayerState()
         showSystemState(session)
     }
 
@@ -854,6 +871,10 @@ class QuestCli(
         println(messages.get("cli.help.take"))
         println(messages.get("cli.help.questlog"))
         println(messages.get("cli.help.complete"))
+        println()
+        println(messages.get("cli.help.dialogues_header"))
+        println(messages.get("cli.help.dialogue"))
+        println(messages.get("cli.help.select"))
         println()
         println(messages.get("cli.help.flight"))
         println(messages.get("cli.help.enter"))
@@ -1198,6 +1219,7 @@ class QuestCli(
                         println("    [ ] ${obj.description}")
                     }
                     syncMissionLogToPlayer(result.value)
+                    savePlayerState()
                 }
             }
             is org.oncraft.core.errors.Result.Failure -> {
@@ -1420,6 +1442,301 @@ class QuestCli(
             reputation = newRep,
             version = state.version + 1
         ))
+    }
+
+    // ---- Dialogue handlers ----
+
+    private var currentDialogueSessionId: String? = null
+    private var currentDialogueId: String? = null
+
+    private suspend fun handleDialogue(dialogueId: String, npcId: String) {
+        val de = dialogueEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.dialogues_unavailable"))))
+            return
+        }
+
+        val result = de.start(dialogueId, npcId)
+        when (result) {
+            is Result.Success -> {
+                val session = result.value
+                currentDialogueSessionId = session.sessionId
+                currentDialogueId = session.dialogueId
+
+                val node = session.dialogue.findNode(session.state.currentNodeId)
+                if (node != null) {
+                    println(AnsiRenderer.render(StyledText.header(
+                        messages.get("cli.dialogue_started", session.dialogue.title)
+                    )))
+                    println()
+                    println(AnsiRenderer.render(StyledText.of(
+                        "${node.speaker}: ${node.text}", Style.SUCCESS
+                    )))
+                    println()
+                    renderDialogueChoices(de, session.sessionId)
+                    savePlayerState()
+                }
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "dialogue start failed")))
+            }
+        }
+    }
+
+    private suspend fun renderDialogueChoices(de: DialogueEngine, sessionId: String) {
+        val context = buildDialogueContext()
+        val choices = de.getActiveChoices(sessionId, context)
+        if (choices.isEmpty()) {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.dialogue_no_choices"))))
+            println(AnsiRenderer.render(StyledText.normal(messages.get("cli.dialogue_end", currentDialogueId ?: "?"))))
+            de.closeSession(sessionId)
+            currentDialogueSessionId = null
+            currentDialogueId = null
+            return
+        }
+
+        println(AnsiRenderer.render(StyledText.subheader(messages.get("cli.dialogue_choices_title"))))
+        choices.forEachIndexed { idx, choice ->
+            val condStr = if (choice.conditions.isNotEmpty()) " [${choice.conditions.joinToString(", ") { it.expression }}]" else ""
+            println("  ${idx + 1}. ${choice.text}$condStr")
+        }
+        println()
+        println(AnsiRenderer.render(StyledText.normal(messages.get("cli.dialogue_choices_hint"))))
+    }
+
+    private suspend fun handleDialogueSelect(choiceIdInput: String) {
+        val sessionId = currentDialogueSessionId ?: run {
+            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.no_active_dialogue"))))
+            return
+        }
+        val de = dialogueEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(messages.get("cli.dialogues_unavailable"))))
+            return
+        }
+
+        val choiceId = resolveDialogueChoiceId(choiceIdInput, de, sessionId)
+            ?: return
+
+        val context = buildDialogueContext()
+        val result = de.selectChoice(sessionId, choiceId, context)
+        when (result) {
+            is Result.Success -> {
+                val execResult = result.value
+
+                // Execute actions
+                executeDialogueActionBatch(execResult.executedActions)
+                savePlayerState()
+
+                // Show next node text
+                val nextNodeId = execResult.nextNodeId
+                if (nextNodeId != null) {
+                    val session = de.getSession(sessionId)
+                    val node = session?.dialogue?.findNode(nextNodeId)
+                    if (node != null) {
+                        println()
+                        println(AnsiRenderer.render(StyledText.of(
+                            "${node.speaker}: ${node.text}", Style.SUCCESS
+                        )))
+                        println()
+                        renderDialogueChoices(de, sessionId)
+                    }
+                } else {
+                    // Terminal node - dialogue ends
+                    println()
+                    println(AnsiRenderer.render(StyledText.success(
+                        messages.get("cli.dialogue_ended")
+                    )))
+                    de.closeSession(sessionId)
+                    currentDialogueSessionId = null
+                    currentDialogueId = null
+                }
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "dialogue select failed")))
+            }
+        }
+    }
+
+    private suspend fun executeDialogueActionBatch(actions: List<DialogueAction>) {
+        actions.forEach { action ->
+            executeDialogueAction(action)
+        }
+    }
+
+    private suspend fun resolveDialogueChoiceId(input: String, de: DialogueEngine, sessionId: String): String? {
+        val context = buildDialogueContext()
+        val choices = de.getActiveChoices(sessionId, context)
+
+        val num = input.toIntOrNull()
+        if (num != null && num in 1..choices.size) {
+            return choices[num - 1].id
+        }
+
+        // Try to match by choice id
+        return choices.find { it.id == input }?.id
+    }
+
+    private suspend fun buildDialogueContext(): DialogueContext {
+        val playerState = playerEngine?.current()?.getOrNull() as? PlayerState.Active
+            ?: return DialogueContext.EMPTY
+
+        val items = playerState.inventory.all().groupBy { it.templateId }.mapValues { it.value.sumOf { item -> item.count } }
+        return DialogueContext(
+            credits = playerState.credits.toInt(),
+            items = items,
+            reputation = playerState.reputation,
+            completedDialogueIds = emptySet(),
+            flags = emptyMap(),
+            systemsUnlocked = emptySet()
+        )
+    }
+
+    private suspend fun executeDialogueAction(action: DialogueAction) {
+        val applier = dialogueActionApplier
+        if (applier != null) {
+            when (val r = applier.apply(action)) {
+                is Result.Success -> { /* ok, silently */ }
+                is Result.Failure -> println(AnsiRenderer.render(
+                    StyledText.error(messages.get("cli.dialogue_action_failed",
+                        r.error.message ?: "unknown"))
+                ))
+            }
+        } else {
+            // Fallback: legacy logic (если applier не передан)
+            executeDialogueActionLegacy(action)
+        }
+    }
+
+    private suspend fun executeDialogueActionLegacy(action: DialogueAction) {
+        val pe = playerEngine
+        when (action) {
+            is DialogueAction.GiveCredits -> {
+                if (pe != null) {
+                    when (val r = pe.addCredits(action.amount)) {
+                        is Result.Success -> println(AnsiRenderer.render(StyledText.success(
+                            "    + ${action.amount} credits"
+                        )))
+                        is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                            messages.get("cli.reward_failed", "credits", r.error.message ?: "unknown")
+                        )))
+                    }
+                }
+            }
+            is DialogueAction.TakeCredits -> {
+                if (pe != null) {
+                    when (val r = pe.addCredits(-action.amount)) {
+                        is Result.Success -> println(AnsiRenderer.render(StyledText.success(
+                            "    - ${action.amount} credits"
+                        )))
+                        is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                            messages.get("cli.reward_failed", "credits", r.error.message ?: "unknown")
+                        )))
+                    }
+                }
+            }
+            is DialogueAction.GiveItem -> {
+                if (pe != null) {
+                    when (val r = pe.addItem(action.templateId, action.count)) {
+                        is Result.Success -> println(AnsiRenderer.render(StyledText.success(
+                            "    + $action.templateId (x${action.count})"
+                        )))
+                        is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                            messages.get("cli.reward_failed", action.templateId, r.error.message ?: "unknown")
+                        )))
+                    }
+                }
+            }
+            is DialogueAction.TakeItem -> {
+                if (pe != null) {
+                    when (val r = pe.removeItem(action.templateId, action.count)) {
+                        is Result.Success -> println(AnsiRenderer.render(StyledText.success(
+                            "    - $action.templateId (x${action.count})"
+                        )))
+                        is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                            messages.get("cli.reward_failed", action.templateId, r.error.message ?: "unknown")
+                        )))
+                    }
+                }
+            }
+            is DialogueAction.AddReputation -> {
+                if (pe != null) {
+                    when (val r = pe.addReputation(action.factionId, action.delta)) {
+                        is Result.Success -> println(AnsiRenderer.render(StyledText.success(
+                            "    + $action.factionId: ${action.delta}"
+                        )))
+                        is Result.Failure -> println(AnsiRenderer.render(StyledText.error(
+                            messages.get("cli.reward_failed", action.factionId, r.error.message ?: "unknown")
+                        )))
+                    }
+                }
+            }
+            is DialogueAction.SetFlag -> {
+                println(AnsiRenderer.render(StyledText.of(
+                    "    [flag] ${action.flagId} = ${action.value}", Style.PARAM
+                )))
+            }
+            is DialogueAction.StartMission -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    "    [mission] Started: ${action.missionId}"
+                )))
+                missionEngine?.let { me ->
+                    val progress = buildPlayerProgress()
+                    when (val acceptResult = me.accept(action.missionId, progress)) {
+                        is Result.Success -> {
+                            val activeMission = acceptResult.value.active.firstOrNull()?.mission
+                            if (activeMission != null) {
+                                println(AnsiRenderer.render(StyledText.success(
+                                    messages.get("cli.mission_accepted", activeMission.title)
+                                )))
+                                syncMissionLogToPlayer(acceptResult.value)
+                            }
+                        }
+                        is Result.Failure -> {
+                            // Mission may already be accepted or prerequisites not met
+                        }
+                    }
+                }
+            }
+            is DialogueAction.CompleteMission -> {
+                missionEngine?.let { me ->
+                    when (val completeResult = me.complete(action.missionId)) {
+                        is Result.Success -> {
+                            println(AnsiRenderer.render(StyledText.success(
+                                messages.get("cli.mission_completed", action.missionId)
+                            )))
+                            syncMissionLogToPlayer(completeResult.value)
+                        }
+                        is Result.Failure -> {
+                            // Mission may not be active or objectives not complete
+                        }
+                    }
+                }
+            }
+            is DialogueAction.FailMission -> {
+                println(AnsiRenderer.render(StyledText.warning(
+                    "    [mission] Failed: ${action.missionId} (${action.reason})"
+                )))
+            }
+            is DialogueAction.TriggerEvent -> {
+                println(AnsiRenderer.render(StyledText.of(
+                    "    [event] Triggered: ${action.eventId}${if (action.data.isNotEmpty()) " (${action.data})" else ""}", Style.PARAM
+                )))
+            }
+            is DialogueAction.UnlockSystem -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    "    [system] Unlocked: ${action.systemId}"
+                )))
+            }
+            is DialogueAction.ModifyShipStat -> {
+                println(AnsiRenderer.render(StyledText.of(
+                    "    [ship] ${action.stat} ${action.delta}", Style.PARAM
+                )))
+            }
+            is DialogueAction.AddSkill -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    "    [skill] Learned: ${action.skillId}"
+                )))
+            }
+        }
     }
 }
 

@@ -15,5 +15,6 @@ data class GameSave @JsonCreator constructor(
     @JsonProperty("formatVersion") val formatVersion: Int = 1,
     @JsonProperty("savedAt") val savedAt: String,
     @JsonProperty("playerName") val playerName: String = "",
+    @JsonProperty("metadata") val metadata: SaveMetadata = SaveMetadata(),
     @JsonProperty("sections") val sections: Map<String, JsonNode> = emptyMap()
 )

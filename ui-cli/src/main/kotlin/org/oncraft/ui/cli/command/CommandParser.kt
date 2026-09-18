@@ -10,6 +10,14 @@ object CommandParser {
 
     private val TrimmedPattern = Regex("\\s+")
 
+    private fun parseDialogueCommand(target: String): Command {
+        // Format: "dialogue_id npc_id" or just "dialogue_id"
+        val parts = target.split(TrimmedPattern, limit = 2)
+        val dialogueId = parts[0]
+        val npcId = parts.getOrNull(1) ?: dialogueId
+        return Dialogue(dialogueId, npcId)
+    }
+
     fun parse(line: String): Command {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return Unknown(line)
@@ -115,6 +123,15 @@ object CommandParser {
             "complete" -> {
                 val id = arg ?: return Unknown(line)
                 if (id.isBlank()) Unknown(line) else CompleteMission(id)
+            }
+            // Dialogue commands
+            "dialogue", "dlg" -> {
+                val target = arg ?: return Unknown(line)
+                if (target.isBlank()) Unknown(line) else parseDialogueCommand(target)
+            }
+            "select", "s" -> {
+                val choiceId = arg ?: return Unknown(line)
+                if (choiceId.isBlank()) Unknown(line) else DialogueSelect(choiceId)
             }
             else -> Unknown(line)
         }

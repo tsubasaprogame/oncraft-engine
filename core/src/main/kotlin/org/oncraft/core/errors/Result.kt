@@ -16,4 +16,9 @@ sealed interface Result<out T> {
         is Result.Success -> value
         is Result.Failure -> throw error
     }
+
+    fun <R> map(transform: (T) -> R): Result<R> = when (this) {
+        is Result.Success -> Result.Success(transform(value))
+        is Result.Failure -> this as Result.Failure
+    }
 }

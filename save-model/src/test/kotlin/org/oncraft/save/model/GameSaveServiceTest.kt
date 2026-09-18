@@ -48,12 +48,11 @@ class GameSaveServiceTest {
             }
             assertTrue(tmpFiles.isEmpty(), "No .tmp files should remain")
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -78,12 +77,11 @@ class GameSaveServiceTest {
             val credits: Long = loaded.value.sections["player"]!!.get("credits").asLong()
             assertEquals(200L, credits)
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -99,12 +97,11 @@ class GameSaveServiceTest {
             assertTrue(result is Result.Success)
             assertTrue(Files.exists(tempDir.resolve("mysave.json")))
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -120,12 +117,11 @@ class GameSaveServiceTest {
             val result = service.load("slot1")
             assertTrue(result is Result.Success)
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -156,12 +152,11 @@ class GameSaveServiceTest {
             assertTrue(saves.contains("save1"))
             assertTrue(saves.contains("save2"))
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -176,12 +171,11 @@ class GameSaveServiceTest {
             service.save("slot1")
             assertTrue(service.exists("slot1"))
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -237,12 +231,11 @@ class GameSaveServiceTest {
             val result = service.load("slot1")
             assertTrue(result is Result.Success)
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
-            }
-            Files.delete(tempDir)
         }
     }
 
@@ -272,12 +265,66 @@ class GameSaveServiceTest {
             val result = service.load("slot1")
             assertTrue(result is Result.Success)
         } finally {
-            Files.list(tempDir).use { stream ->
-                stream.forEach { f ->
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
                     try { Files.delete(f) } catch (_: Exception) {}
                 }
+        }
+    }
+
+    @Test
+    fun `listSavesWithInfo returns slot info`() {
+        val tempDir = Files.createTempDirectory("save-test")
+        try {
+            val registry = SaveRegistry().apply {
+                register(FakeSection("player", mapOf("credits" to 1000L)))
             }
-            Files.delete(tempDir)
+            val service = GameSaveService(tempDir, registry, { "Ranger" })
+
+            service.save("slot1")
+            service.save("slot2")
+
+            val infos = service.listSavesWithInfo()
+            assertEquals(2, infos.size)
+            
+            // Debug: check what's in the JSON
+            val json1 = Files.readString(tempDir.resolve("slot1.json"), Charsets.UTF_8)
+            val testMapper = ObjectMapper()
+                .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
+                .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+            val loadedGameSave = testMapper.readValue(json1, GameSave::class.java)
+            assertEquals("Ranger", loadedGameSave.metadata.playerName, "metadata from direct load")
+            
+            assertEquals("Ranger", infos[0].metadata.playerName)
+            assertEquals(4, infos[0].formatVersion)
+        } finally {
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
+                    try { Files.delete(f) } catch (_: Exception) {}
+                }
+        }
+    }
+
+    @Test
+    fun `listSavesWithInfo ignores player json`() {
+        val tempDir = Files.createTempDirectory("save-test")
+        try {
+            Files.writeString(
+                tempDir.resolve("player.json"),
+                """{"type":"active","playerId":"p1","name":"R"}"""
+            )
+            val service = GameSaveService(tempDir, SaveRegistry(), { "Ranger" })
+
+            val infos = service.listSavesWithInfo()
+            assertTrue(infos.isEmpty())
+        } finally {
+            Files.walk(tempDir)
+                .sorted(Comparator.reverseOrder())
+                .forEach { f ->
+                    try { Files.delete(f) } catch (_: Exception) {}
+                }
         }
     }
 }

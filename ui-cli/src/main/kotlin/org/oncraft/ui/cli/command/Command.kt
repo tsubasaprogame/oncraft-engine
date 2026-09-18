@@ -57,4 +57,8 @@ sealed interface Command {
     data class Take(val missionId: String) : Command
     data object QuestLog : Command
     data class CompleteMission(val missionId: String) : Command
+
+    // Dialogue commands
+    data class Dialogue(val dialogueId: String, val npcId: String) : Command
+    data class DialogueSelect(val choiceId: String) : Command
 }

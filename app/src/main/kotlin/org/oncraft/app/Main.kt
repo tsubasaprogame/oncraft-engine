@@ -8,6 +8,7 @@ import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileBlueprintSource
 import org.oncraft.app.source.FileTemplateSource
 import org.oncraft.app.source.FileMissionSource
+import org.oncraft.app.source.FileDialogueSource
 import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.app.system.SystemSession
 import org.oncraft.ui.cli.FlightSession
@@ -50,6 +51,9 @@ import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.engine.InMemoryEventStore
 import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.mission.engine.MissionRegistry
+import org.oncraft.app.dialogue.PlayerDialogueActionApplier
+import org.oncraft.dialogue.engine.DialogueEngine
+import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.ui.cli.QuestCli
 import java.io.PrintStream
@@ -257,6 +261,26 @@ fun main(args: Array<String>) {
     // Subscribe to events (auto-progress)
     eventBus.subscribe { event -> missionEngine.progress(event) }
 
+    // 9d. Dialogues
+    val dialoguesDir = Paths.get(
+        System.getProperty("oncraft.dialogues.dir")
+            ?: "content/dialogues"
+    )
+    val dialogueSource = FileDialogueSource(dialoguesDir)
+    val dialogueRegistry = DialogueRegistry()
+    when (val loaded = dialogueSource.load()) {
+        is Result.Success -> loaded.value.forEach { dialogueRegistry.register(it) }
+        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    }
+    System.err.println("Loaded ${dialogueRegistry.size()} dialogues")
+
+    val dialogueEngine = DialogueEngine(dialogueRegistry)
+
+    val dialogueActionApplier = PlayerDialogueActionApplier(
+        playerEngine = playerEngine,
+        missionEngine = missionEngine
+    )
+
     // 9c. Systems directory for flight
     val systemsDir = Paths.get(
         System.getProperty("oncraft.systems.dir")
@@ -283,6 +307,9 @@ fun main(args: Array<String>) {
         blueprintSpawner = blueprintSpawner,
         missionEngine = missionEngine,
         missionRegistry = missionRegistry,
+        dialogueEngine = dialogueEngine,
+        dialogueRegistry = dialogueRegistry,
+        dialogueActionApplier = dialogueActionApplier,
         playerSource = playerSource,
         sessionLoader = { systemId: String ->
             when (val r = FileSystemMapSource(systemsDir).load(systemId)) {

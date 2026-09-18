@@ -42,7 +42,7 @@ class MissionEngine(
     ): List<Mission> {
         return registry.byGiver(systemId, planetId, facilityId).filter { mission ->
             !currentLog.isActive(mission.id)
-                && !currentLog.isCompleted(mission.id)
+                && (mission.repeatable || !currentLog.isCompleted(mission.id))
                 && canAccept(mission, progress)
         }
     }

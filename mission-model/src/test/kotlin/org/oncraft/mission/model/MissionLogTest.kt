@@ -102,4 +102,46 @@ class MissionLogTest {
         assertEquals(1, log2.failedCount)
         assertEquals("Player died", log2.failed[0].reason)
     }
+
+    @Test
+    fun complete_repeatable_does_not_add_to_completed() {
+        val mission = Mission(
+            id = "m1",
+            title = "Contract",
+            repeatable = true,
+            objectives = listOf(MissionObjective.VisitSystem("o1", "Visit", "s1"))
+        )
+        val log = MissionLog.EMPTY.withActive(MissionState.Active(mission))
+        val log2 = log.complete("m1")
+        assertEquals(0, log2.activeCount)
+        assertEquals(0, log2.completedCount)
+    }
+
+    @Test
+    fun complete_non_repeatable_adds_to_completed() {
+        val mission = Mission(
+            id = "m1",
+            title = "Story",
+            repeatable = false,
+            objectives = listOf(MissionObjective.VisitSystem("o1", "Visit", "s1"))
+        )
+        val log = MissionLog.EMPTY.withActive(MissionState.Active(mission))
+        val log2 = log.complete("m1")
+        assertEquals(0, log2.activeCount)
+        assertEquals(1, log2.completedCount)
+    }
+
+    @Test
+    fun repeatable_mission_can_be_taken_again_after_complete() {
+        val mission = Mission(
+            id = "m1",
+            title = "Contract",
+            repeatable = true,
+            objectives = listOf(MissionObjective.VisitSystem("o1", "Visit", "s1"))
+        )
+        var log = MissionLog.EMPTY.withActive(MissionState.Active(mission))
+        log = log.complete("m1")
+        log = log.withActive(MissionState.Active(mission))
+        assertEquals(1, log.activeCount)
+    }
 }

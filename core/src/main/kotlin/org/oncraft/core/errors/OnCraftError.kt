@@ -103,4 +103,12 @@ sealed class OnCraftError(
     class MissionAlreadyAccepted(message: String) : MissionError(message)
     class MissionPrerequisiteNotMet(message: String) : MissionError(message)
     class MissionNotComplete(message: String) : MissionError(message)
+
+    open class DialogueError(message: String, cause: Throwable? = null)
+        : OnCraftError(message, cause)
+    class DialogueNotFound(message: String) : DialogueError(message)
+    class DialogueNodeNotFound(message: String) : DialogueError(message)
+    class DialogueChoiceNotFound(message: String) : DialogueError(message)
+    class DialogueConditionFailed(message: String) : DialogueError(message)
+    class DialogueActionFailed(message: String) : DialogueError(message)
 }

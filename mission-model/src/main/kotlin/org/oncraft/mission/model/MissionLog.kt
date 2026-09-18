@@ -45,10 +45,15 @@ data class MissionLog(
 
     fun complete(missionId: String, tick: Long = 0): MissionLog {
         val state = findActive(missionId) ?: return this
-        return copy(
-            active = active.filterNot { it.mission.id == missionId },
-            completed = completed + MissionState.Completed(state.mission, tick)
-        )
+        val newActive = active.filterNot { it.mission.id == missionId }
+        return if (state.mission.repeatable) {
+            copy(active = newActive)
+        } else {
+            copy(
+                active = newActive,
+                completed = completed + MissionState.Completed(state.mission, tick)
+            )
+        }
     }
 
     fun fail(missionId: String, reason: String): MissionLog {

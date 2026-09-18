@@ -1,0 +1,33 @@
+{
+  "id": "tutorial_intro",
+  "title": "Tutorial",
+  "source": "SHIP_COMPUTER",
+  "scope": "ONLY_ME",
+  "mode": "OVERLAY",
+  "priority": 10,
+  "triggers": [
+    { "kind": "manual", "id": "tutorial" }
+  ],
+  "startNodeId": "n1",
+  "nodes": {
+    "n1": {
+      "id": "n1",
+      "speaker": "Ship Computer",
+      "text": "Welcome aboard, Captain. Here are 500 credits for your first flight.",
+      "choices": [
+        {
+          "id": "accept",
+          "text": "Thank you",
+          "conditions": [],
+          "actions": [
+            { "kind": "give_credits", "amount": 500 },
+            { "kind": "set_flag", "flagId": "tutorial_done", "value": true }
+          ],
+          "nextNodeId": null
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false
+    }
+  }
+}

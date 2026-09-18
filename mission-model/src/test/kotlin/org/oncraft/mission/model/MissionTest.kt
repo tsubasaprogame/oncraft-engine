@@ -1,6 +1,7 @@
 package org.oncraft.mission.model
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -109,5 +110,37 @@ class MissionTest {
         assertEquals("Deliver cargo", mission.description)
         assertEquals(100L, mission.reward.credits)
         assertEquals(false, mission.returnToGiver)
+    }
+
+    @Test
+    fun repeatable_default_false() {
+        val mission = Mission(
+            id = "test",
+            title = "Test",
+            objectives = listOf(MissionObjective.VisitSystem("o1", "d", "s"))
+        )
+        assertFalse(mission.repeatable)
+    }
+
+    @Test
+    fun isContract_true_when_repeatable() {
+        val mission = Mission(
+            id = "contract",
+            title = "Contract",
+            repeatable = true,
+            objectives = listOf(MissionObjective.VisitSystem("o1", "d", "s"))
+        )
+        assertTrue(mission.isContract)
+    }
+
+    @Test
+    fun isStory_true_when_not_repeatable() {
+        val mission = Mission(
+            id = "story",
+            title = "Story",
+            repeatable = false,
+            objectives = listOf(MissionObjective.VisitSystem("o1", "d", "s"))
+        )
+        assertTrue(mission.isStory)
     }
 }
