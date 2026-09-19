@@ -59,9 +59,14 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - `player` показывает Reputation
   - ReputationEngine: чистая логика (event + context → deltas)
   - ReputationRuleRegistry + QuestCompletedRule с factionIdProvider
-  - questFactions Map: QuestStartedEvent → currentQuest() → factionId
-  - CoroutineScope(Dispatchers.Unconfined) для suspend вызовов
+  - questFactions Map: QuestStartedEvent → currentQuestSync() → factionId (sync)
+  - CoroutineScope(Dispatchers.Default + SupervisorJob()) для suspend вызовов
   - PlayerEngine.addReputation(factionId, delta) применяется через EventBus subscribe
+
+- **AppContext** ✅ (2e-1..2)
+  - createAppContext() — DI-граф в отдельном файле (307 строк)
+  - Main.kt: 350 → 113 строк (-68%)
+  - createStarterShip: private → internal
 
 - **Фаза 2 (прогресс)**:
   - 2a: world-model + world-engine (LOD tiers)
@@ -69,6 +74,15 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - 2c: NpcRelation (personal reputation)
   - Fix: fractional velocity accumulation (position при thrust < 1.0)
   - 2d-4: ReputationEngine end-to-end (QuestCompletedRule → faction rep)
+  - 2d-4-fix: sync questFactions + Dispatchers.Default + SupervisorJob
+  - 2e-1..2: AppContext + main() refactored (350 → 113 строк)
+
+### Backlog Фазы 2
+- 2d-5: data-driven rules из JSON (content/factions/*.json)
+- 2e: persuasion-engine (mini-game как в Обливионе)
+- 2b-5: интеграция NpcPriorityScorer в SystemSession.tick()
+- Save-секция для InstanceRegistry (NPC stable только в одной сессии)
+- Рефакторинг QuestCli.kt (74 KB монолит)
 
 **Тесты**: 800+ (все зелёные).
 
@@ -453,6 +467,24 @@ oncraft/
 5. Не давить.
 
 ---
+
+## 14. Фаза 2 — прогресс (2026-09-19)
+
+### Готово
+- 2a: world-model + world-engine (LOD tiers)
+- 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC,
+  NpcFlag + NpcPriorityScorer
+- 2c: NpcRelation (personal reputation)
+- 2d-1..4: reputation end-to-end (QuestCompletedRule → faction rep)
+- 2d-4-fix: sync questFactions + Dispatchers.Default
+- 2e-1..2: AppContext + main() refactored (350 → 113 строк)
+
+### Backlog Фазы 2
+- 2d-5: data-driven rules из JSON (content/factions/*.json)
+- 2e: persuasion-engine (mini-game как в Обливионе)
+- 2b-5: интеграция NpcPriorityScorer в SystemSession.tick()
+- Save-секция для InstanceRegistry (NPC stable только в одной сессии)
+- Рефакторинг QuestCli.kt (74 KB монолит)
 
 ## 15. Геймдизайн — зафиксированные решения (2026-09-19)
 
