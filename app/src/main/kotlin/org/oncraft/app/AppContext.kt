@@ -120,6 +120,12 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         reg.register(SetParameterAction("dec_ammo", "ammo", "ammo - 1", formulaFacade))
         reg.register(SetParameterAction("has_key_check", "has_key", "has_key", formulaFacade))
         reg.register(SetParameterAction("take_key", "has_key", "true", formulaFacade))
+        reg.register(SetParameterAction("set_trusts_marcus", "trusts_marcus", "true", formulaFacade))
+        reg.register(SetParameterAction("set_knows_truth", "knows_truth", "true", formulaFacade))
+        reg.register(SetParameterAction("set_has_container", "has_container", "true", formulaFacade))
+        reg.register(SetParameterAction("set_pirate_friendly", "pirate_friendly", "true", formulaFacade))
+        reg.register(SetParameterAction("set_marcus_angry", "marcus_angry", "true", formulaFacade))
+        reg.register(SetParameterAction("set_colony_saved", "colony_saved", "true", formulaFacade))
     }
 
     // 2. Sources

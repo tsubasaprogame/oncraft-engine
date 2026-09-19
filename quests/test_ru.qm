@@ -1,0 +1,32 @@
+{
+  "id": "test_ru",
+  "title": "Тест",
+  "version": "1.0",
+  "startLocationId": "start",
+  "parameters": [
+    { "id": "hp", "type": "NUMBER", "initialValue": 100, "critical": true, "minValue": 0, "maxValue": 100 }
+  ],
+  "locations": {
+    "start": {
+      "id": "start",
+      "title": "Начало",
+      "text": "Привет.",
+      "transitions": [
+        { "id": "t1", "targetLocationId": "end", "text": "Конец", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "end": {
+      "id": "end",
+      "title": "Конец",
+      "text": "Готово.",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": true,
+      "fail": false
+    }
+  },
+  "actions": {}
+}

@@ -1,5 +1,7 @@
 package org.oncraft.parser.qm
 
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.oncraft.core.errors.OnCraftError
@@ -17,13 +19,15 @@ import java.nio.file.Path
  */
 object QmParser {
 
-    private val mapper = jacksonObjectMapper()
+    private val mapper: ObjectMapper = jacksonObjectMapper()
+        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     /**
      * Parses a JSON string into a [Quest].
      */
     fun parseJson(json: String): Result<Quest> {
         return try {
+            println("[QmParser] json.take(500): ${json.take(500)}")
             val quest: Quest = mapper.readValue(json, Quest::class.java)
             Quest.validate(quest)
             Result.Success(quest)
