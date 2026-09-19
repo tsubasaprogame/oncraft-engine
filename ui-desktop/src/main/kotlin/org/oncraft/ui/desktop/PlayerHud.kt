@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -25,6 +26,8 @@ import org.oncraft.ship.model.ShipInstance
 fun PlayerHud(
     playerState: PlayerState.Active,
     ship: ShipInstance,
+    currentLanguage: String,
+    onLanguageChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -48,6 +51,15 @@ fun PlayerHud(
                 color = Color(0xFF4FC3F7),
                 fontSize = 13.sp
             )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    onLanguageChange(if (currentLanguage == "en") "ru" else "en")
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(currentLanguage.uppercase(), fontSize = 11.sp)
+            }
         }
         Spacer(Modifier.width(4.dp))
         Row(

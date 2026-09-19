@@ -16,7 +16,7 @@ class FileQuestIndexSource(
         .registerModule(KotlinModule.Builder().build())
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
-    fun scan(): List<QuestMeta> {
+    fun scan(language: String = "en"): List<QuestMeta> {
         if (!Files.exists(baseDir)) return emptyList()
         return Files.walk(baseDir, 1)
             .filter { it.isRegularFile() && (it.extension == "qm" || it.extension == "qmm") }
@@ -55,7 +55,7 @@ class FileQuestIndexSource(
                     QuestMeta(
                         id = id,
                         fileName = file.fileName.toString(),
-                        title = resolveTitle(tree, raw, id),
+                        title = resolveTitle(tree, raw, id, language),
                         factionId = tree.get("factionId")?.asText(),
                         version = tree.get("version")?.asText() ?: "1.0",
                         triggers = finalTriggers
@@ -73,13 +73,13 @@ class FileQuestIndexSource(
 
     /**
      * Если title = "$key", ищем в meta.localization[lang][key].
-     * Язык пока hardcoded "en" — потом заменим на AppContext.language.
-     * Fallback: en → ru → id.
+     * Fallback: requested → en → ru → id.
      */
     private fun resolveTitle(
         questNode: com.fasterxml.jackson.databind.JsonNode,
         rawRoot: com.fasterxml.jackson.databind.JsonNode,
-        fallbackId: String
+        fallbackId: String,
+        language: String
     ): String {
         val rawTitle = questNode.get("title")?.asText() ?: return fallbackId
         if (!rawTitle.startsWith("$")) return rawTitle
@@ -88,8 +88,8 @@ class FileQuestIndexSource(
         val meta = rawRoot.get("meta") ?: return fallbackId
         val loc = meta.get("localization") ?: return fallbackId
 
-        // Try en first, then ru, then any available
-        val langs = listOf("en", "ru")
+        // Try requested language → en → ru
+        val langs = listOf(language, "en", "ru")
         for (lang in langs) {
             val langNode = loc.get(lang) ?: continue
             val resolved = langNode.get(key)?.asText()

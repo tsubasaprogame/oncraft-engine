@@ -102,6 +102,7 @@ private fun OnCraftApp(ctx: AppContext) {
     var questTick by remember { mutableStateOf(0) }
     var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
     var questError by remember { mutableStateOf<String?>(null) }
+    var currentLanguage by remember { mutableStateOf("en") }
 
     LaunchedEffect(Unit) {
         val r = ctx.galaxyEngine.current()
@@ -120,7 +121,14 @@ private fun OnCraftApp(ctx: AppContext) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        player?.let { p -> PlayerHud(p, ctx.playerShipRef) }
+        player?.let { p ->
+            PlayerHud(
+                playerState = p,
+                ship = ctx.playerShipRef,
+                currentLanguage = currentLanguage,
+                onLanguageChange = { newLang -> currentLanguage = newLang }
+            )
+        }
         Box(Modifier.fillMaxSize()) {
             when (val gs = galaxyState) {
                 is GalaxyLoadState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -367,7 +375,9 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
                         }
                         is Screen.QuestList -> {
-                            val allQuests = remember { ctx.questIndexSource.scan() }
+                            val allQuests = remember(currentLanguage) {
+                                ctx.questIndexSource.scan(currentLanguage)
+                            }
                             val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
                                 value = (ctx.galaxyEngine.current() as? Result.Success)?.value
                             }
