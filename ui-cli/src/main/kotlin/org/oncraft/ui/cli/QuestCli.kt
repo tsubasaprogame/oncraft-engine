@@ -252,6 +252,7 @@ class QuestCli(
             // Flight commands
             is Command.Thrust -> handleThrust(command.amount)
             is Command.Turning -> handleTurn(command.direction, command.amount)
+            is Command.TurnDegrees -> handleTurnDegrees(command.degrees)
             is Command.Autopilot -> handleAutopilot(command.targetId)
             is Command.Tick -> handleTick(command.count)
             is Command.Speed -> handleSpeed(command.scale)
@@ -706,6 +707,35 @@ class QuestCli(
         println(AnsiRenderer.render(StyledText.success(
             messages.get("cli.turn_applied", direction, amount)
         )))
+    }
+
+    private suspend fun handleTurnDegrees(degrees: Double) {
+        val session = requireSession() ?: return
+        val ship = session.playerShip() ?: return
+
+        val currentDeg = Math.toDegrees(ship.heading)
+        var diff = degrees - currentDeg
+        while (diff > 180.0) diff -= 360.0
+        while (diff < -180.0) diff += 360.0
+
+        val maxPerStep = 22.5  // PI/8
+        val sign = if (diff < 0) -1.0 else 1.0
+        var remaining = kotlin.math.abs(diff)
+        while (remaining > 0.01) {
+            val step = kotlin.math.min(remaining, maxPerStep)
+            val fraction = step / maxPerStep
+            session.applyCommand(ShipCommand(thrust = 0.0, turn = sign * fraction))
+            remaining -= step
+        }
+
+        val newShip = session.playerShip()
+        val rawDeg = newShip?.let { Math.toDegrees(it.heading) } ?: degrees
+        val normalized = ((rawDeg % 360) + 360) % 360
+        val degStr = String.format(java.util.Locale.US, "%.1f", normalized)
+        println(AnsiRenderer.render(StyledText.success(
+            "Heading set: ${degStr}°"
+        )))
+        showSystemState(session)
     }
 
     private suspend fun handleAutopilot(targetId: String) {

@@ -39,6 +39,13 @@ object CommandParser {
                     }
                 }
             }
+            // turn <degrees> → flight
+            if (arg != null) {
+                val degrees = arg.toDoubleOrNull()
+                if (degrees != null) {
+                    return TurnDegrees(degrees)
+                }
+            }
             // turn без аргументов → multiplayer
             return Command.Turn
         }

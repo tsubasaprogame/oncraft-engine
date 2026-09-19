@@ -47,6 +47,7 @@ sealed interface Command {
     // Flight commands
     data class Thrust(val amount: Double) : Command
     data class Turning(val direction: String, val amount: Double) : Command
+    data class TurnDegrees(val degrees: Double) : Command
     data class Autopilot(val targetId: String) : Command
     data class Tick(val count: Int?) : Command
     data class Speed(val scale: Double) : Command
