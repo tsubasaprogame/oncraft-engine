@@ -77,7 +77,7 @@ import kotlin.random.Random
  *   StubQuestGenerator -> QuestGenerator (TODO: replace with real AI)
  */
 
-private fun createStarterShip(
+internal fun createStarterShip(
     templateRegistry: TemplateRegistry
 ): ShipInstance {
     val template = templateRegistry.get("starter_ship")
