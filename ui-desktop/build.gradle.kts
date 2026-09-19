@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":ship-model"))
     implementation(project(":ui-cli"))
     implementation(project(":system-state"))
+    implementation(project(":galaxy-engine"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }

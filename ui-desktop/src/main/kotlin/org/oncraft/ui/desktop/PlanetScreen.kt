@@ -1,0 +1,88 @@
+package org.oncraft.ui.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.oncraft.galaxy.model.Planet
+
+/**
+ * Экран планеты: описание + facilities + кнопка взлёта.
+ */
+@Composable
+fun PlanetScreen(
+    planet: Planet,
+    onTakeOff: () -> Unit,
+    onFacilityClick: (facilityId: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(32.dp),
+            verticalArrangement = Arrangement.Top
+        ) {
+            Button(
+                onClick = onTakeOff,
+                modifier = Modifier.align(Alignment.Start)
+            ) {
+                Text("↑ Take Off")
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = planet.name,
+                color = Color(0xFFFFD54F),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${planet.type} — population ${planet.population}",
+                color = Color(0xFFB0C4DE),
+                fontSize = 13.sp
+            )
+            if (planet.description.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = planet.description,
+                    color = Color(0xFF9E9E9E),
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = "Facilities:",
+                color = Color(0xFFFFD54F),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+            if (planet.facilities.isEmpty()) {
+                Text("(none)", color = Color(0xFF9E9E9E), fontSize = 12.sp)
+            } else {
+                planet.facilities.forEach { f ->
+                    Button(
+                        onClick = { onFacilityClick(f.id) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    ) {
+                        Text("${f.name} (${f.type})", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}

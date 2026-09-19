@@ -8,16 +8,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.oncraft.app.AppContext
 import org.oncraft.app.createAppContext
 import org.oncraft.core.errors.Result
@@ -32,6 +36,14 @@ private sealed interface AppState {
 private sealed interface Screen {
     data object Galaxy : Screen
     data class System(val systemId: String) : Screen
+    data class Planet(val planetId: String) : Screen
+    data class Facility(val facilityId: String) : Screen
+}
+
+private sealed interface PlanetUiState {
+    data object Loading : PlanetUiState
+    data class Ready(val planet: org.oncraft.galaxy.model.Planet) : PlanetUiState
+    data class Error(val message: String) : PlanetUiState
 }
 
 fun main() = application {
@@ -70,6 +82,16 @@ fun main() = application {
 @Composable
 private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
     var screen by remember { mutableStateOf<Screen>(Screen.Galaxy) }
+    var currentPlanetId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val r = ctx.galaxyEngine.current()
+        if (r is Result.Success) {
+            currentPlanetId = r.value.currentPlanetId
+        }
+    }
+
+    val scope = rememberCoroutineScope()
 
     val galaxyState by produceState<GalaxyLoadState>(initialValue = GalaxyLoadState.Loading) {
         value = when (val r = ctx.galaxySource.load()) {
@@ -89,6 +111,17 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
                     Text(gs.message, color = Color.Red)
                 }
                 is GalaxyLoadState.Ready -> {
+                    // Запустить galaxyEngine ОДИН раз при загрузке галактики
+                    LaunchedEffect(gs) {
+                        val current = ctx.galaxyEngine.current()
+                        if (current is Result.Failure) {
+                            val started = ctx.galaxyEngine.start(gs.galaxy)
+                            if (started is Result.Failure) {
+                                System.err.println("[Galaxy] start failed: ${started.error.message}")
+                            }
+                        }
+                    }
+
                     when (val s = screen) {
                         is Screen.Galaxy -> GalaxyMapView(
                             galaxy = gs.galaxy,
@@ -99,14 +132,127 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
                             val session = remember(s.systemId) {
                                 ctx.sessionLoader(s.systemId)
                             }
+
+                            // Синхронизировать galaxyEngine с этой системой
+                            LaunchedEffect(s.systemId) {
+                                val readyGalaxy = galaxyState as? GalaxyLoadState.Ready
+                                if (readyGalaxy != null) {
+                                    val current = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                                    val newState = org.oncraft.galaxy.model.GalaxyState.Active(
+                                        galaxyId = readyGalaxy.galaxy.id,
+                                        currentSystemId = s.systemId,
+                                        currentPlanetId = null,
+                                        currentFacilityId = null,
+                                        fuel = current?.fuel ?: readyGalaxy.galaxy.startFuel,
+                                        visitedSystemIds = (current?.visitedSystemIds ?: emptySet()) + s.systemId
+                                    )
+                                    val restored = ctx.galaxyEngine.restore(readyGalaxy.galaxy, newState)
+                                    if (restored is Result.Failure) {
+                                        System.err.println("[Galaxy] restore failed: ${restored.error.message}")
+                                    } else {
+                                        currentPlanetId = null
+                                    }
+                                }
+                            }
+
                             if (session != null) {
                                 SystemMapView(
                                     session = session,
-                                    onBack = { screen = Screen.Galaxy }
+                                    onBack = { screen = Screen.Galaxy },
+                                    onPlanetClick = { planetId ->
+                                        scope.launch {
+                                            kotlinx.coroutines.delay(50)
+                                            when (val r = ctx.galaxyEngine.land(planetId)) {
+                                                is Result.Success -> {
+                                                    currentPlanetId = planetId
+                                                    screen = Screen.Planet(planetId)
+                                                }
+                                                is Result.Failure -> {
+                                                    System.err.println("[Land] failed: ${r.error.message}")
+                                                }
+                                            }
+                                        }
+                                    }
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
                                     Text("Failed to load system: ${s.systemId}", color = Color.Red)
+                                }
+                            }
+                        }
+                        is Screen.Planet -> {
+                            val planetState by produceState<PlanetUiState>(initialValue = PlanetUiState.Loading) {
+                                value = when (val r = ctx.galaxyEngine.currentPlanet()) {
+                                    is Result.Success -> when (val p = r.value) {
+                                        null -> PlanetUiState.Error("Not on any planet")
+                                        else -> PlanetUiState.Ready(p)
+                                    }
+                                    is Result.Failure -> PlanetUiState.Error(r.error.message ?: "load failed")
+                                }
+                            }
+                            when (val ps = planetState) {
+                                is PlanetUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                                is PlanetUiState.Error -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    Text(ps.message, color = Color.Red)
+                                }
+                                is PlanetUiState.Ready -> {
+                                    PlanetScreen(
+                                        planet = ps.planet,
+                                        onTakeOff = {
+                                            scope.launch {
+                                                when (val r = ctx.galaxyEngine.takeOff()) {
+                                                    is Result.Success -> {
+                                                    currentPlanetId = null
+                                                    val sysId = r.value.currentSystemId
+                                                    if (sysId.isNotBlank()) {
+                                                        screen = Screen.System(sysId)
+                                                    } else {
+                                                        System.err.println("[TakeOff] currentSystemId is blank, fallback to Galaxy")
+                                                        screen = Screen.Galaxy
+                                                    }
+                                                    }
+                                                    is Result.Failure -> {
+                                                        System.err.println("[TakeOff] failed: ${r.error.message}")
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onFacilityClick = { facilityId ->
+                                            screen = Screen.Facility(facilityId)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        is Screen.Facility -> {
+                            val planetResult by produceState<org.oncraft.galaxy.model.Planet?>(initialValue = null) {
+                                value = when (val r = ctx.galaxyEngine.currentPlanet()) {
+                                    is Result.Success -> r.value
+                                    is Result.Failure -> null
+                                }
+                            }
+                            when (val pr = planetResult) {
+                                null -> {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                }
+                                else -> {
+                                    val facility = pr.facilities.find { it.id == s.facilityId }
+                                    if (facility != null) {
+                                        FacilityScreen(
+                                            facility = facility,
+                                            planet = pr,
+                                            onBack = { screen = Screen.Planet(pr.id) }
+                                        )
+                                    } else {
+                                        System.err.println("[Facility] not found: ${s.facilityId}")
+                                        Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                            Text("Facility not found: ${s.facilityId}", color = Color.Red)
+                                        }
+                                    }
                                 }
                             }
                         }

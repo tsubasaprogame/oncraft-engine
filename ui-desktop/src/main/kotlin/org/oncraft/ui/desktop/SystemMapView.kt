@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,6 +36,7 @@ import org.oncraft.ui.cli.FlightSession
 fun SystemMapView(
     session: FlightSession,
     onBack: () -> Unit,
+    onPlanetClick: (planetId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val systemMap = session.map
@@ -124,7 +126,21 @@ fun SystemMapView(
             }
         }
 
-        // Слой 2: Подписи — Text overlay
+        // Слой 2: кликабельные зоны над планетами
+        systemMap.planets.forEach { p ->
+            val pos = toScreen(p.coordinates.x, p.coordinates.y)
+            Box(
+                modifier = Modifier
+                    .offset(
+                        x = with(density) { pos.x.toDp() } - 16.dp,
+                        y = with(density) { pos.y.toDp() } - 16.dp
+                    )
+                    .size(32.dp)
+                    .clickable { onPlanetClick(p.planetId) }
+            )
+        }
+
+        // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
             val pos = toScreen(p.coordinates.x, p.coordinates.y)
             Text(
