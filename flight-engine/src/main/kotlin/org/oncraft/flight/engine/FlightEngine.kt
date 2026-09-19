@@ -156,11 +156,23 @@ class FlightEngine(
     // ---- private helpers ----
 
     private fun updatePosition(ship: ShipInSpace, map: SystemMap): ShipInSpace {
-        if (ship.velocity.isStationary()) return ship
-        val newX = ship.coordinates.x + ship.velocity.vx.toInt()
-        val newY = ship.coordinates.y + ship.velocity.vy.toInt()
+        if (ship.velocity.isStationary() && ship.fractionalAccum.isStationary()) {
+            return ship
+        }
+        val totalVx = ship.velocity.vx + ship.fractionalAccum.vx
+        val totalVy = ship.velocity.vy + ship.fractionalAccum.vy
+        val intDx = totalVx.toInt()
+        val intDy = totalVy.toInt()
+        val newFrac = Velocity(totalVx - intDx, totalVy - intDy)
+
+        val newX = ship.coordinates.x + intDx
+        val newY = ship.coordinates.y + intDy
         val clamped = GridNavigator.clamp(Coordinates(newX, newY), map.width, map.height)
-        return ship.withPosition(clamped)
+
+        return ship.copy(
+            coordinates = clamped,
+            fractionalAccum = newFrac
+        )
     }
 
     private fun maxThrust(ship: ShipInSpace): Double {

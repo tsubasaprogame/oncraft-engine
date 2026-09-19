@@ -19,7 +19,8 @@ data class ShipInSpace(
     @JsonProperty("faction") val faction: String? = null,
     @JsonProperty("blueprintId") val blueprintId: String? = null,
     @JsonProperty("targetCoordinates") val targetCoordinates: Coordinates? = null,
-    @JsonProperty("targetShipId") val targetShipId: String? = null
+    @JsonProperty("targetShipId") val targetShipId: String? = null,
+    @JsonProperty("fractionalAccum") val fractionalAccum: Velocity = Velocity.ZERO
 ) {
     @get:JsonIgnore
     val isMoving: Boolean get() = !velocity.isStationary()
