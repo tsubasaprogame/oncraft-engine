@@ -1,0 +1,8 @@
+{
+  "id": "pirates",
+  "name": "Pirate Clans",
+  "description": "Loose alliance of raiders. Hostile to Federation.",
+  "startingReputation": -10,
+  "hostileTo": ["federation", "traders"],
+  "alliedTo": []
+}
