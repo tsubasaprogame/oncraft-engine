@@ -32,6 +32,7 @@ import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.validation.QuestValidator
+import org.oncraft.app.source.FileQuestIndexSource
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.QuestCompletedRule
 import org.oncraft.ship.model.ShipInstance
@@ -57,6 +58,7 @@ class AppContext(
     val systemsDir: Path,
 
     val questSource: FileQuestSource,
+    val questIndexSource: FileQuestIndexSource,
     val playerSource: FilePlayerSource,
     val galaxySource: FileGalaxySource,
     val templateSource: FileTemplateSource,
@@ -127,6 +129,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         validator = QuestValidator(),
         registeredActionIds = actionRegistry.allIds()
     )
+    val questIndexSource = FileQuestIndexSource(baseDir)
 
     // 3. EventBus
     val eventStore = InMemoryEventStore(maxSize = 1000)
@@ -339,6 +342,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         gameSeed = gameSeed,
         systemsDir = systemsDir,
         questSource = questSource,
+        questIndexSource = questIndexSource,
         playerSource = playerSource,
         galaxySource = galaxySource,
         templateSource = templateSource,

@@ -48,7 +48,8 @@ private sealed interface Screen {
     data class Planet(val planetId: String) : Screen
     data class Facility(val facilityId: String) : Screen
     data class Dialogue(val dialogueId: String, val npcId: String) : Screen
-    data class Quest(val facilityId: String) : Screen
+    data class QuestList(val facilityId: String) : Screen
+    data class Quest(val facilityId: String, val fileName: String) : Screen
 }
 
 private sealed interface PlanetUiState {
@@ -274,7 +275,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                             },
                                             onQuests = {
                                                 currentFacilityId = s.facilityId
-                                                screen = Screen.Quest(s.facilityId)
+                                                screen = Screen.QuestList(s.facilityId)
                                             }
                                         )
                                     } else {
@@ -363,12 +364,22 @@ private fun OnCraftApp(ctx: AppContext) {
                                 }
                             }
                         }
+                        is Screen.QuestList -> {
+                            val quests = remember { ctx.questIndexSource.scan() }
+                            QuestListScreen(
+                                quests = quests,
+                                onQuestClick = { fileName ->
+                                    screen = Screen.Quest(s.facilityId, fileName)
+                                },
+                                onBack = { screen = Screen.Facility(s.facilityId) }
+                            )
+                        }
                         is Screen.Quest -> {
                             val facilityId = s.facilityId
                             // Загрузить и запустить квест (один раз)
-                            LaunchedEffect(Unit) {
+                            LaunchedEffect(s.fileName, questLoadedQuestId) {
                                 if (questLoadedQuestId == null && questError == null) {
-                                    val loadResult = ctx.questSource.load("example.qm")
+                                    val loadResult = ctx.questSource.load(s.fileName)
                                     if (loadResult is Success) {
                                         val startResult = ctx.questEngine.start(loadResult.value)
                                         if (startResult is Success) {
