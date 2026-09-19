@@ -7,12 +7,15 @@ import org.oncraft.reputation.model.ReputationDelta
 import org.oncraft.reputation.model.ReputationRule
 
 /**
- * Квест выполнен: +20 к фракции, выдавшей квест (если известна).
+ * Квест выполнен: +20 к фракции, выдавшей квест.
  *
- * Веса вынести как параметры конструктора (2d-5: из JSON).
+ * factionIdProvider — провайдер factionId по questId.
+ * Передаётся в :app при регистрации правила.
+ * Если провайдер возвращает null — delta пустая.
  */
 class QuestCompletedRule(
-    private val factionBonus: Int = 20
+    private val factionBonus: Int = 20,
+    private val factionIdProvider: (questId: String) -> String? = { null }
 ) : ReputationRule {
 
     override val id: String = "quest_completed"
@@ -20,14 +23,8 @@ class QuestCompletedRule(
     override fun appliesTo(event: GameEvent): Boolean = event is QuestCompletedEvent
 
     override fun computeDelta(event: GameEvent, context: ReputationContext): ReputationDelta {
-        // QuestCompletedEvent не содержит factionId напрямую.
-        // Используем playerFactionId из контекста как ближайшую эвристику.
-        val changes = mutableMapOf<String, Int>()
-        val faction = context.playerFactionId
-        if (faction != null) {
-            changes[faction] = factionBonus
-        }
-        return if (changes.isEmpty()) ReputationDelta.EMPTY
-               else ReputationDelta(changes, "quest_completed")
+        val e = event as QuestCompletedEvent
+        val factionId = factionIdProvider(e.questId) ?: return ReputationDelta.EMPTY
+        return ReputationDelta(mapOf(factionId to factionBonus), "quest_completed")
     }
 }
