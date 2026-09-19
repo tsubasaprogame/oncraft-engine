@@ -19,7 +19,8 @@ data class PersistentInstance(
     @JsonProperty("factionId") val factionId: String? = null,
     @JsonProperty("flags") val flags: Set<NpcFlag> = emptySet(),
     @JsonProperty("lastAttackTick") val lastAttackTick: Long? = null,
-    @JsonProperty("lastInteractionTick") val lastInteractionTick: Long? = null
+    @JsonProperty("lastInteractionTick") val lastInteractionTick: Long? = null,
+    @JsonProperty("relations") val relations: Map<String, NpcRelation> = emptyMap()
 ) {
     init {
         require(instanceId.isNotBlank()) { "instanceId must not be blank" }
@@ -39,6 +40,24 @@ data class PersistentInstance(
         copy(lastAttackTick = tick, flags = flags + NpcFlag.PlayerAttacked)
     fun withLastInteraction(tick: Long): PersistentInstance =
         copy(lastInteractionTick = tick, flags = flags + NpcFlag.PlayerMet)
+
+    fun relationFor(playerId: String): NpcRelation =
+        relations[playerId] ?: NpcRelation(playerId = playerId)
+
+    fun withRelation(relation: NpcRelation): PersistentInstance =
+        copy(relations = relations + (relation.playerId to relation))
+
+    fun adjustReputation(playerId: String, delta: Int): PersistentInstance =
+        withRelation(relationFor(playerId).adjusted(delta))
+
+    /**
+     * Итоговое мнение NPC об игроке.
+     * Формула: factionRep * 0.6 + personalRep * 0.4, см. 3.17.
+     */
+    fun effectiveOpinion(playerId: String, factionReputation: Int): Int {
+        val personal = relationFor(playerId).reputation
+        return (factionReputation * 0.6 + personal * 0.4).toInt()
+    }
 
     fun withLocation(newLocation: InstanceLocation): PersistentInstance =
         copy(location = newLocation)
