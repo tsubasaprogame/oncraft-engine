@@ -1,5 +1,7 @@
 package org.oncraft.app
 
+import org.oncraft.faction.model.FactionRegistry
+import org.oncraft.app.source.FileFactionSource
 import org.oncraft.app.source.*
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
@@ -57,11 +59,13 @@ class AppContext(
     val playerSource: FilePlayerSource,
     val galaxySource: FileGalaxySource,
     val templateSource: FileTemplateSource,
+    val factionSource: FileFactionSource,
     val blueprintSource: FileBlueprintSource,
     val missionSource: FileMissionSource,
     val dialogueSource: FileDialogueSource,
 
     val templateRegistry: TemplateRegistry,
+    val factionRegistry: FactionRegistry,
     val blueprintRegistry: BlueprintRegistry,
     val missionRegistry: MissionRegistry,
     val dialogueRegistry: DialogueRegistry,
@@ -173,6 +177,18 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
     }
     System.err.println("Loaded ${templateRegistry.size()} templates")
+
+    // 8b. Factions (data-driven)
+    val factionsDir = Paths.get(
+        System.getProperty("oncraft.factions.dir") ?: "content/factions"
+    )
+    val factionSource = FileFactionSource(factionsDir)
+    val factionRegistry = FactionRegistry()
+    when (val loaded = factionSource.load()) {
+        is Result.Success -> loaded.value.forEach { factionRegistry.register(it) }
+        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    }
+    System.err.println("Loaded ${factionRegistry.size()} factions")
 
     // 9. Starter ship
     val playerStateNow = (playerEngine.current() as? Result.Success)?.value
@@ -314,10 +330,12 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         playerSource = playerSource,
         galaxySource = galaxySource,
         templateSource = templateSource,
+        factionSource = factionSource,
         blueprintSource = blueprintSource,
         missionSource = missionSource,
         dialogueSource = dialogueSource,
         templateRegistry = templateRegistry,
+        factionRegistry = factionRegistry,
         blueprintRegistry = blueprintRegistry,
         missionRegistry = missionRegistry,
         dialogueRegistry = dialogueRegistry,
