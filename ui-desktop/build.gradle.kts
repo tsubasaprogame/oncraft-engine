@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":app"))
     implementation(project(":galaxy-model"))
+    implementation(project(":grid-model"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
