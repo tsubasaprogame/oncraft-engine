@@ -126,7 +126,10 @@ private fun OnCraftApp(ctx: AppContext) {
                 playerState = p,
                 ship = ctx.playerShipRef,
                 currentLanguage = currentLanguage,
-                onLanguageChange = { newLang -> currentLanguage = newLang }
+                onLanguageChange = { newLang ->
+                    currentLanguage = newLang
+                    ctx.questSource.language = newLang
+                }
             )
         }
         Box(Modifier.fillMaxSize()) {
@@ -402,21 +405,21 @@ private fun OnCraftApp(ctx: AppContext) {
                         is Screen.Quest -> {
                             val facilityId = s.facilityId
                             // Загрузить и запустить квест (один раз)
-                            LaunchedEffect(s.fileName, questLoadedQuestId) {
-                                if (questLoadedQuestId == null && questError == null) {
-                                    val loadResult = ctx.questSource.load(s.fileName)
-                                    if (loadResult is Success) {
-                                        val startResult = ctx.questEngine.start(loadResult.value)
-                                        if (startResult is Success) {
-                                            questLoadedQuestId = startResult.value.questId
-                                        } else if (startResult is Failure) {
-                                            System.err.println("[Quest] start failed: ${startResult.error.message}")
-                                            questError = "Start failed: ${startResult.error.message}"
-                                        }
-                                    } else if (loadResult is Failure) {
-                                        System.err.println("[Quest] load failed: ${loadResult.error.message}")
-                                        questError = "Load failed: ${loadResult.error.message}"
+                            LaunchedEffect(s.fileName, currentLanguage) {
+                                // При смене языка — сбросить и перезагрузить
+                                questLoadedQuestId = null
+                                questError = null
+                                val loadResult = ctx.questSource.load(s.fileName)
+                                if (loadResult is Success) {
+                                    val startResult = ctx.questEngine.start(loadResult.value)
+                                    if (startResult is Success) {
+                                        questLoadedQuestId = startResult.value.questId
+                                        questTick++
+                                    } else if (startResult is Failure) {
+                                        questError = startResult.error.message
                                     }
+                                } else if (loadResult is Failure) {
+                                    questError = loadResult.error.message
                                 }
                             }
 

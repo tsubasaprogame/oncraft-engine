@@ -89,7 +89,7 @@ class FileQuestIndexSource(
         val loc = meta.get("localization") ?: return fallbackId
 
         // Try requested language → en → ru
-        val langs = listOf(language, "en", "ru")
+        val langs = listOf(language, "en", "ru").distinct()
         for (lang in langs) {
             val langNode = loc.get(lang) ?: continue
             val resolved = langNode.get(key)?.asText()

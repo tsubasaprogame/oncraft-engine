@@ -24,7 +24,7 @@ import java.nio.file.Path
  */
 class FileQuestSource(
     private val baseDir: Path,
-    private val language: String = "en",
+    var language: String = "en",
     private val validator: QuestValidator = QuestValidator(),
     private val registeredActionIds: Set<String> = emptySet()
 ) : QuestSource, LoadableQuestSource {
