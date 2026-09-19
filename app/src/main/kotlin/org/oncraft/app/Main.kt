@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.oncraft.app.ai.StubQuestGenerator
 import org.oncraft.app.source.FileGalaxySource
 import org.oncraft.app.source.FilePlayerSource
@@ -274,11 +275,19 @@ fun main(args: Array<String>) {
     eventBus.subscribe { event -> missionEngine.progress(event) }
 
     // Reputation engine
-    val reputationScope = CoroutineScope(Dispatchers.Unconfined)
+    val reputationScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     val reputationEngine = org.oncraft.reputation.engine.ReputationEngine()
 
-    // Reputation — track quest → faction mapping
+    // Reputation — track quest → faction mapping (sync, no race)
     val questFactions = mutableMapOf<String, String>()
+    eventBus.subscribe { event ->
+        if (event is QuestStartedEvent) {
+            val q = questEngine.currentQuestSync()
+            if (q != null) {
+                questFactions[event.questId] = q.factionId ?: ""
+            }
+        }
+    }
 
     reputationEngine.register(
         org.oncraft.reputation.engine.rules.QuestCompletedRule(
@@ -286,16 +295,6 @@ fun main(args: Array<String>) {
             factionIdProvider = { questId -> questFactions[questId]?.takeIf { it.isNotBlank() } }
         )
     )
-    eventBus.subscribe { event ->
-        if (event is QuestStartedEvent) {
-            reputationScope.launch {
-                val q = questEngine.currentQuest()
-                if (q is Result.Success && q.value != null) {
-                    questFactions[event.questId] = q.value!!.factionId ?: ""
-                }
-            }
-        }
-    }
 
     eventBus.subscribe { event ->
         reputationScope.launch {

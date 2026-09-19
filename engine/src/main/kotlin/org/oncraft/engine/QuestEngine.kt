@@ -46,6 +46,8 @@ class QuestEngine(
     private val conditionChecker = ConditionChecker(formulaFacade)
     private val executor = TransitionExecutor(registry, conditionChecker, formulaFacade)
 
+    override fun currentQuestSync(): Quest? = currentQuest
+
     override suspend fun start(quest: Quest): Result<QuestState> {
         val startLocation = quest.locations[quest.startLocationId]
             ?: return Result.Failure(EngineException("Start location not found"))

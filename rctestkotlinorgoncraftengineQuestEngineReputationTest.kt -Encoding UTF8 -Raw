@@ -1,0 +1,104 @@
+warning: in the working copy of 'app/src/main/kotlin/org/oncraft/app/Main.kt', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/app/src/main/kotlin/org/oncraft/app/Main.kt b/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[1mindex 39d400d..12e9ad4 100644[m
+[1m--- a/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[1m+++ b/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[36m@@ -4,6 +4,7 @@[m [mimport kotlinx.coroutines.runBlocking[m
+ import kotlinx.coroutines.CoroutineScope[m
+ import kotlinx.coroutines.launch[m
+ import kotlinx.coroutines.Dispatchers[m
+[32m+[m[32mimport kotlinx.coroutines.SupervisorJob[m
+ import org.oncraft.app.ai.StubQuestGenerator[m
+ import org.oncraft.app.source.FileGalaxySource[m
+ import org.oncraft.app.source.FilePlayerSource[m
+[36m@@ -274,11 +275,19 @@[m [mfun main(args: Array<String>) {[m
+     eventBus.subscribe { event -> missionEngine.progress(event) }[m
+ [m
+     // Reputation engine[m
+[31m-    val reputationScope = CoroutineScope(Dispatchers.Unconfined)[m
+[32m+[m[32m    val reputationScope = CoroutineScope(Dispatchers.Default + SupervisorJob())[m
+     val reputationEngine = org.oncraft.reputation.engine.ReputationEngine()[m
+ [m
+[31m-    // Reputation — track quest → faction mapping[m
+[32m+[m[32m    // Reputation — track quest → faction mapping (sync, no race)[m
+     val questFactions = mutableMapOf<String, String>()[m
+[32m+[m[32m    eventBus.subscribe { event ->[m
+[32m+[m[32m        if (event is QuestStartedEvent) {[m
+[32m+[m[32m            val q = questEngine.currentQuestSync()[m
+[32m+[m[32m            if (q != null) {[m
+[32m+[m[32m                questFactions[event.questId] = q.factionId ?: ""[m
+[32m+[m[32m            }[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+ [m
+     reputationEngine.register([m
+         org.oncraft.reputation.engine.rules.QuestCompletedRule([m
+[36m@@ -286,16 +295,6 @@[m [mfun main(args: Array<String>) {[m
+             factionIdProvider = { questId -> questFactions[questId]?.takeIf { it.isNotBlank() } }[m
+         )[m
+     )[m
+[31m-    eventBus.subscribe { event ->[m
+[31m-        if (event is QuestStartedEvent) {[m
+[31m-            reputationScope.launch {[m
+[31m-                val q = questEngine.currentQuest()[m
+[31m-                if (q is Result.Success && q.value != null) {[m
+[31m-                    questFactions[event.questId] = q.value!!.factionId ?: ""[m
+[31m-                }[m
+[31m-            }[m
+[31m-        }[m
+[31m-    }[m
+ [m
+     eventBus.subscribe { event ->[m
+         reputationScope.launch {[m
+warning: in the working copy of 'app/src/main/kotlin/org/oncraft/app/Main.kt', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/app/src/main/kotlin/org/oncraft/app/Main.kt b/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[1mindex 39d400d..12e9ad4 100644[m
+[1m--- a/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[1m+++ b/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[36m@@ -4,6 +4,7 @@[m [mimport kotlinx.coroutines.runBlocking[m
+ import kotlinx.coroutines.CoroutineScope[m
+ import kotlinx.coroutines.launch[m
+ import kotlinx.coroutines.Dispatchers[m
+[32m+[m[32mimport kotlinx.coroutines.SupervisorJob[m
+ import org.oncraft.app.ai.StubQuestGenerator[m
+ import org.oncraft.app.source.FileGalaxySource[m
+ import org.oncraft.app.source.FilePlayerSource[m
+[36m@@ -274,11 +275,19 @@[m [mfun main(args: Array<String>) {[m
+     eventBus.subscribe { event -> missionEngine.progress(event) }[m
+ [m
+     // Reputation engine[m
+[31m-    val reputationScope = CoroutineScope(Dispatchers.Unconfined)[m
+[32m+[m[32m    val reputationScope = CoroutineScope(Dispatchers.Default + SupervisorJob())[m
+     val reputationEngine = org.oncraft.reputation.engine.ReputationEngine()[m
+ [m
+[31m-    // Reputation — track quest → faction mapping[m
+[32m+[m[32m    // Reputation — track quest → faction mapping (sync, no race)[m
+     val questFactions = mutableMapOf<String, String>()[m
+[32m+[m[32m    eventBus.subscribe { event ->[m
+[32m+[m[32m        if (event is QuestStartedEvent) {[m
+[32m+[m[32m            val q = questEngine.currentQuestSync()[m
+[32m+[m[32m            if (q != null) {[m
+[32m+[m[32m                questFactions[event.questId] = q.factionId ?: ""[m
+[32m+[m[32m            }[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+ [m
+     reputationEngine.register([m
+         org.oncraft.reputation.engine.rules.QuestCompletedRule([m
+[36m@@ -286,16 +295,6 @@[m [mfun main(args: Array<String>) {[m
+             factionIdProvider = { questId -> questFactions[questId]?.takeIf { it.isNotBlank() } }[m
+         )[m
+     )[m
+[31m-    eventBus.subscribe { event ->[m
+[31m-        if (event is QuestStartedEvent) {[m
+[31m-            reputationScope.launch {[m
+[31m-                val q = questEngine.currentQuest()[m
+[31m-                if (q is Result.Success && q.value != null) {[m
+[31m-                    questFactions[event.questId] = q.value!!.factionId ?: ""[m
+[31m-                }[m
+[31m-            }[m
+[31m-        }[m
+[31m-    }[m
+ [m
+     eventBus.subscribe { event ->[m
+         reputationScope.launch {[m

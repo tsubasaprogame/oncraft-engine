@@ -18,4 +18,10 @@ interface QuestEngineAPI {
      * Used for loading save games. The quest must match the one the state was saved for.
      */
     suspend fun restore(quest: Quest, state: QuestState): Result<QuestState>
+
+    /**
+     * Returns the currently loaded quest synchronously (no suspend).
+     * Useful for event handlers that cannot suspend.
+     */
+    fun currentQuestSync(): Quest?
 }
