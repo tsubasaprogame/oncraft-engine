@@ -82,7 +82,7 @@ fun SystemMapView(
         ) {
             // Звезда в (0, 0) — жёлтый круг
             val starPos = toScreen(0, 0)
-            drawCircle(Color(0xFFFFE082), radius = 18f, center = starPos)
+            drawCircle(Color(0xFFFF9800), radius = 16f, center = starPos)
 
             // Jump points — фиолетовые
             systemMap.jumpPoints.forEach { jp ->
@@ -154,7 +154,7 @@ fun SystemMapView(
             Text(
                 text = "→ ${jp.targetSystemId}",
                 color = Color(0xFFCE93D8),
-                fontSize = 10.sp,
+                fontSize = 8.sp,
                 modifier = Modifier.offset(
                     x = with(density) { pos.x.toDp() } + 10.dp,
                     y = with(density) { pos.y.toDp() } - 6.dp

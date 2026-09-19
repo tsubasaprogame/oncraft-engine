@@ -28,7 +28,8 @@ compose.desktop {
             "-Doncraft.missions.dir=../content/missions",
             "-Doncraft.dialogues.dir=../content/dialogues",
             "-Doncraft.systems.dir=../content/systems",
-            "-Doncraft.factions.dir=../content/factions"
+            "-Doncraft.factions.dir=../content/factions",
+            "-Doncraft.saves.dir=../saves"
         )
     }
 }

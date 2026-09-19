@@ -99,7 +99,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     } catch (e: Exception) {
         Paths.get("quests")
     }
-    val saveDir = Paths.get("saves")
+    val saveDir = Paths.get(System.getProperty("oncraft.saves.dir") ?: "saves")
     val gameSeed = System.currentTimeMillis()
     val gameRandom = Random(gameSeed)
     val formulaFacade: (String, FormulaContext) -> Value =
