@@ -368,9 +368,12 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
                         is Screen.QuestList -> {
                             val allQuests = remember { ctx.questIndexSource.scan() }
+                            val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
+                                value = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                            }
                             val context = QuestTriggerContext(
-                                systemId = null,     // TODO: получить из galaxyEngine
-                                planetId = null,     // TODO
+                                systemId = galaxyState?.currentSystemId,
+                                planetId = galaxyState?.currentPlanetId,
                                 facilityId = s.facilityId,
                                 npcId = null
                             )
