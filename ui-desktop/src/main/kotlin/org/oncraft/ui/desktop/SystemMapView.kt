@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,11 +11,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +34,7 @@ fun SystemMapView(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
 
     BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         val widthPx = constraints.maxWidth.toFloat()
@@ -40,13 +47,22 @@ fun SystemMapView(
         val mapH = systemMap.height.toDouble().coerceAtLeast(1.0)
 
         fun toScreen(x: Int, y: Int): Offset {
-            val sx = paddingPx + (x.toDouble() / mapW).toFloat() * w
-            val sy = paddingPx + (y.toDouble() / mapH).toFloat() * h
+            val sx = paddingPx + (x.toDouble() / mapW).toFloat() * w + panOffset.x
+            val sy = paddingPx + (y.toDouble() / mapH).toFloat() * h + panOffset.y
             return Offset(sx, sy)
         }
 
         // Слой 1: Canvas — фигуры
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        panOffset += dragAmount
+                    }
+                }
+        ) {
             // Звезда в (0, 0) — жёлтый круг
             val starPos = toScreen(0, 0)
             drawCircle(Color(0xFFFFE082), radius = 18f, center = starPos)

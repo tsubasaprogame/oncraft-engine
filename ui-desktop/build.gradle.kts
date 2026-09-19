@@ -9,6 +9,9 @@ dependencies {
     implementation(project(":app"))
     implementation(project(":galaxy-model"))
     implementation(project(":grid-model"))
+    implementation(project(":player-engine"))
+    implementation(project(":player-model"))
+    implementation(project(":ship-model"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
@@ -16,6 +19,15 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "org.oncraft.ui.desktop.MainKt"
+        jvmArgs += listOf(
+            "-Doncraft.templates.dir=../app/src/main/resources/templates",
+            "-Doncraft.galaxy.dir=../app/src/main/resources/galaxy",
+            "-Doncraft.blueprints.dir=../content/blueprints",
+            "-Doncraft.missions.dir=../content/missions",
+            "-Doncraft.dialogues.dir=../content/dialogues",
+            "-Doncraft.systems.dir=../content/systems",
+            "-Doncraft.factions.dir=../content/factions"
+        )
     }
 }
 

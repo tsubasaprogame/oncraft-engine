@@ -1,0 +1,82 @@
+package org.oncraft.ui.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.oncraft.player.model.PlayerState
+import org.oncraft.ship.model.ShipInstance
+
+/**
+ * HUD сверху: кредиты, корабль, HP, топливо, репутация.
+ */
+@Composable
+fun PlayerHud(
+    playerState: PlayerState.Active,
+    ship: ShipInstance,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xCC0B1020))
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Pilot: ${playerState.name}",
+                color = Color(0xFFB0C4DE),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${ship.name}",
+                color = Color(0xFF4FC3F7),
+                fontSize = 13.sp
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Credits: ${playerState.credits}",
+                color = Color(0xFFFFD54F),
+                fontSize = 12.sp
+            )
+            Text(
+                text = "HP: ${ship.hullHp}/${ship.maxHullHp}  Shield: ${ship.shieldHp}/${ship.maxShieldHp}",
+                color = Color(0xFF80CBC4),
+                fontSize = 12.sp
+            )
+            Text(
+                text = "Fuel: ${"%.1f".format(ship.fuel)}/${"%.1f".format(ship.maxFuel)}",
+                color = Color(0xFFFFA726),
+                fontSize = 12.sp
+            )
+        }
+        if (playerState.reputation.isNotEmpty()) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "Rep: " + playerState.reputation.entries.joinToString("  ") { "${it.key}: ${it.value}" },
+                color = Color(0xFFCE93D8),
+                fontSize = 11.sp
+            )
+        }
+    }
+}

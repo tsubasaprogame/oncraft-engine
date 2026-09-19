@@ -3,6 +3,7 @@ package org.oncraft.ui.desktop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +48,7 @@ fun GalaxyMapView(
     }
 
     val density = LocalDensity.current
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         val widthPx = constraints.maxWidth.toFloat()
@@ -59,13 +65,22 @@ fun GalaxyMapView(
         val rangeY = (maxY - minY).coerceAtLeast(1.0)
 
         fun toScreen(sys: StarSystem): Offset {
-            val sx = paddingPx + ((sys.coordinates.x - minX) / rangeX).toFloat() * w
-            val sy = paddingPx + ((sys.coordinates.y - minY) / rangeY).toFloat() * h
+            val sx = paddingPx + ((sys.coordinates.x - minX) / rangeX).toFloat() * w + panOffset.x
+            val sy = paddingPx + ((sys.coordinates.y - minY) / rangeY).toFloat() * h + panOffset.y
             return Offset(sx, sy)
         }
 
         // Слой 1: Canvas — маршруты + системы
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        panOffset += dragAmount
+                    }
+                }
+        ) {
             galaxy.routes.forEach { route ->
                 val from = galaxy.systems[route.fromSystemId] ?: return@forEach
                 val to = galaxy.systems[route.toSystemId] ?: return@forEach
