@@ -7,6 +7,7 @@ plugins {
 dependencies {
     implementation(project(":core"))
     implementation(project(":app"))
+    implementation(project(":galaxy-model"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
