@@ -35,6 +35,8 @@ import org.oncraft.core.errors.Result
 import org.oncraft.core.errors.Result.Failure
 import org.oncraft.core.errors.Result.Success
 import org.oncraft.player.model.PlayerState
+import org.oncraft.quest.model.QuestTriggerContext
+import org.oncraft.quest.model.matches
 
 private sealed interface AppState {
     data object Loading : AppState
@@ -365,9 +367,19 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
                         }
                         is Screen.QuestList -> {
-                            val quests = remember { ctx.questIndexSource.scan() }
+                            val allQuests = remember { ctx.questIndexSource.scan() }
+                            val context = QuestTriggerContext(
+                                systemId = null,     // TODO: получить из galaxyEngine
+                                planetId = null,     // TODO
+                                facilityId = s.facilityId,
+                                npcId = null
+                            )
+                            val filtered = allQuests.filter { q ->
+                                q.triggers.isEmpty() ||
+                                q.triggers.any { it.matches(context) }
+                            }
                             QuestListScreen(
-                                quests = quests,
+                                quests = filtered,
                                 onQuestClick = { fileName ->
                                     screen = Screen.Quest(s.facilityId, fileName)
                                 },

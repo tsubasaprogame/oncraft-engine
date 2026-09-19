@@ -61,3 +61,29 @@ sealed interface QuestTrigger {
 
     data object Manual : QuestTrigger
 }
+
+/**
+ * Контекст, где сейчас находится игрок.
+ * Используется для фильтрации квестов.
+ */
+data class QuestTriggerContext(
+    val systemId: String? = null,
+    val planetId: String? = null,
+    val facilityId: String? = null,
+    val npcId: String? = null
+)
+
+/**
+ * Проверяет, доступен ли квест в текущем контексте.
+ * Manual — всегда доступен (текущее поведение).
+ */
+fun QuestTrigger.matches(context: QuestTriggerContext): Boolean = when (this) {
+    is QuestTrigger.Galaxy -> true
+    is QuestTrigger.Manual -> true
+    is QuestTrigger.System -> systemId == context.systemId
+    is QuestTrigger.Planet -> planetId == context.planetId
+    is QuestTrigger.Facility -> facilityId == context.facilityId
+    is QuestTrigger.Npc -> npcId == context.npcId
+    is QuestTrigger.Event -> false   // events не фильтруются в UI
+    is QuestTrigger.Condition -> true // TODO: evaluate formula
+}
