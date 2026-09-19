@@ -19,11 +19,16 @@ class FileQuestIndexSource(
     fun scan(): List<QuestMeta> {
         if (!Files.exists(baseDir)) return emptyList()
         return Files.walk(baseDir, 1)
-            .filter { it.isRegularFile() && it.extension == "qm" }
+            .filter { it.isRegularFile() && (it.extension == "qm" || it.extension == "qmm") }
             .map { file: Path ->
                 try {
                     val json = Files.readString(file)
-                    val tree = mapper.readTree(json)
+                    val raw = mapper.readTree(json)
+                    // Normalize: .qmm wraps quest in { "quest": {...} }
+                    val tree = when (raw.get("format")?.asText()) {
+                        "qmm" -> raw.get("quest") ?: raw
+                        else -> raw
+                    }
                     val id = tree.get("id")?.asText()
                     if (id == null) {
                         System.err.println("[QuestIndex] no id in $file")
@@ -50,7 +55,7 @@ class FileQuestIndexSource(
                     QuestMeta(
                         id = id,
                         fileName = file.fileName.toString(),
-                        title = tree.get("title")?.asText() ?: id,
+                        title = resolveTitle(tree, raw, id),
                         factionId = tree.get("factionId")?.asText(),
                         version = tree.get("version")?.asText() ?: "1.0",
                         triggers = finalTriggers
@@ -64,5 +69,32 @@ class FileQuestIndexSource(
             .map { it!! }
             .toList()
             .sortedBy { it.title }
+    }
+
+    /**
+     * Если title = "$key", ищем в meta.localization[lang][key].
+     * Язык пока hardcoded "en" — потом заменим на AppContext.language.
+     * Fallback: en → ru → id.
+     */
+    private fun resolveTitle(
+        questNode: com.fasterxml.jackson.databind.JsonNode,
+        rawRoot: com.fasterxml.jackson.databind.JsonNode,
+        fallbackId: String
+    ): String {
+        val rawTitle = questNode.get("title")?.asText() ?: return fallbackId
+        if (!rawTitle.startsWith("$")) return rawTitle
+
+        val key = rawTitle.substring(1)
+        val meta = rawRoot.get("meta") ?: return fallbackId
+        val loc = meta.get("localization") ?: return fallbackId
+
+        // Try en first, then ru, then any available
+        val langs = listOf("en", "ru")
+        for (lang in langs) {
+            val langNode = loc.get(lang) ?: continue
+            val resolved = langNode.get(key)?.asText()
+            if (resolved != null) return resolved
+        }
+        return fallbackId
     }
 }

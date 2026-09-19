@@ -61,7 +61,8 @@ object QmmParser {
                 )
 
             // Apply localization if available
-            val localizedQuest = applyLocalization(questNode, rootNode["meta"], language)
+            val metaNode = rootNode["meta"]
+            val localizedQuest = localizeQuest(questNode, metaNode, language)
 
             // Deserialize directly to Quest (Quest has @JsonProperty annotations)
             val quest = mapper.treeToValue(localizedQuest, Quest::class.java)
@@ -91,7 +92,7 @@ object QmmParser {
         }
     }
 
-    private fun applyLocalization(
+    private fun localizeQuest(
         questNode: JsonNode,
         metaNode: JsonNode?,
         language: String
@@ -99,64 +100,58 @@ object QmmParser {
         if (metaNode == null || !metaNode.has("localization")) {
             return questNode
         }
-
         val localization = metaNode["localization"]
         if (!localization.isObject || localization.size() == 0) {
             return questNode
         }
-
-        // Try the requested language, fall back to "en"
-        val langNode = if (localization.has(language)) {
-            localization[language]
-        } else if (localization.has("en")) {
-            localization["en"]
-        } else {
-            return questNode
+        // Try requested language → fallback to en → leave as is
+        val langNode = when {
+            localization.has(language) -> localization[language]
+            localization.has("en") -> localization["en"]
+            else -> return questNode
         }
-
         if (!langNode.isObject) return questNode
 
-        // Create a mutable copy of the quest node
-        val modified = questNode.deepCopy() as ObjectNode
+        return localizeNode(questNode, langNode)
+    }
 
-        // Apply localization to locations
-        val locationsNode = modified.get("locations")
-        if (locationsNode != null && locationsNode.isObject) {
-            val locationsObj = locationsNode as ObjectNode
-            val locationFieldNames = locationsObj.fieldNames().asSequence().toList()
-            for (locationKey in locationFieldNames) {
-                val locNode = locationsObj.get(locationKey) as? ObjectNode ?: continue
-
-                // Localize location text
-                val textField = locNode.get("text")
-                val locationText = textField?.asText()
-                if (locationText != null && locationText.startsWith("$")) {
-                    val keyName = locationText.substring(1)
-                    val localizedText = langNode.get(keyName)?.asText()
-                    if (localizedText != null) {
-                        locNode.put("text", localizedText)
+    /**
+     * Рекурсивно заменяет все строковые узлы вида "$key" на значения
+     * из meta.localization[language][key].
+     * Fallback: если ключа нет в выбранном языке — пробует "en".
+     * Если и там нет — оставляет "$key" как есть.
+     */
+    private fun localizeNode(node: JsonNode, langNode: JsonNode): JsonNode {
+        return when {
+            node.isTextual -> {
+                val text = node.asText()
+                if (text.startsWith("$") && text.length > 1) {
+                    val key = text.substring(1)
+                    val localized = langNode.get(key)?.asText()
+                    if (localized != null) {
+                        mapper.nodeFactory.textNode(localized)
+                    } else {
+                        node   // оставляем $key — не критично
                     }
-                }
-
-                // Localize transition texts
-                val transitionsNode = locNode.get("transitions")
-                if (transitionsNode != null && transitionsNode.isArray) {
-                    for (i in 0 until transitionsNode.size()) {
-                        val transition = transitionsNode[i] as? ObjectNode ?: continue
-                        val transitionTextField = transition.get("text")
-                        val transitionText = transitionTextField?.asText()
-                        if (transitionText != null && transitionText.startsWith("$")) {
-                            val keyName = transitionText.substring(1)
-                            val localizedText = langNode.get(keyName)?.asText()
-                            if (localizedText != null) {
-                                transition.put("text", localizedText)
-                            }
-                        }
-                    }
+                } else {
+                    node
                 }
             }
+            node.isObject -> {
+                val obj = mapper.createObjectNode()
+                node.fields().forEach { (key, value) ->
+                    obj.set<JsonNode>(key, localizeNode(value, langNode))
+                }
+                obj
+            }
+            node.isArray -> {
+                val arr = mapper.createArrayNode()
+                node.forEach { item ->
+                    arr.add(localizeNode(item, langNode))
+                }
+                arr
+            }
+            else -> node
         }
-
-        return modified
     }
 }

@@ -1,0 +1,379 @@
+{
+  "format": "qmm",
+  "formatVersion": 1,
+  "meta": {
+    "author": "tsubasaprogame",
+    "createdAt": "2026-09-19T00:00:00Z",
+    "tags": ["story", "branching", "traders"],
+    "localization": {
+      "en": {
+        "quest_title": "The Lost Cargo",
+
+        "spaceport_meet_title": "A Desperate Merchant",
+        "spaceport_meet_text": "An elderly trader named Marcus approaches you nervously. 'Captain, please — my cargo container vanished three days ago. It's worth my entire livelihood. I heard you might help.'",
+        "spaceport_meet_t_accept": "I'll help you, Marcus.",
+        "spaceport_meet_t_ask_more": "What was in the container?",
+        "spaceport_meet_t_refuse": "Not interested. Find someone else.",
+
+        "marcus_more_title": "Marcus Hesitates",
+        "marcus_more_text": "Marcus glances around, then whispers: 'Medical supplies. Antibiotics. They were meant for a small colony in Tau Ceti. I... I bought them on credit. If they're gone, so am I.'",
+        "marcus_more_t_accept2": "I'll find your cargo.",
+
+        "bar_ask_title": "The Drunken Pilot",
+        "bar_ask_text": "The bar is dim and loud. Behind the counter, a grizzled bartender polishes a glass and watches you. 'What do you want, spacer?'",
+        "bar_ask_t_ask_rumors": "Ask about a missing cargo container.",
+        "bar_ask_t_ask_directly": "I need a name. Someone stole a container.",
+
+        "bartender_rumors_title": "Bartender's Silence",
+        "bartender_rumors_text": "He shrugs. 'Containers go missing every day. Try the docks. Or the drunk pilot in the corner — she knows things.'",
+        "bartender_rumors_t_to_pilot": "Approach the drunk pilot.",
+
+        "bartender_direct_title": "The Bartender Leans In",
+        "bartender_direct_text": "He lowers his voice. 'The drunk pilot in the corner — she flew a job for the corsairs last week. Ask her. But be careful. She's not friendly.'",
+        "bartender_direct_t_to_pilot2": "Approach the drunk pilot.",
+
+        "pilot_talk_title": "The Pilot's Secret",
+        "pilot_talk_text": "The woman looks up from her glass with bloodshot eyes. 'Cargo? I might know something. But information isn't free, spacer.'",
+        "pilot_talk_t_pay": "Pay her (500 credits).",
+        "pilot_talk_t_threaten": "Threaten her.",
+
+        "pilot_tells_title": "The Lead",
+        "pilot_tells_text": "She pockets the credits. 'Container was taken by a raider. Solo. He's in the docks, hangar 7. Calls himself Vex. Don't tell him I sent you.'",
+        "pilot_tells_t_to_lair": "Head to Hangar 7.",
+
+        "pilot_threat_title": "The Pilot Yields",
+        "pilot_threat_text": "She flinches, then talks. 'Alright, alright! Hangar 7. A raider named Vex. Now leave me alone.' The other patrons glare at you.",
+        "pilot_threat_t_to_lair2": "Head to Hangar 7.",
+
+        "pirate_lair_title": "Hangar 7",
+        "pirate_lair_text": "The hangar is dim. A modified raider ship sits in the corner — and in front of it, a wiry man in worn armor. He sees you and his hand drops to his sidearm. 'You looking for me?'",
+        "pirate_lair_t_peace": "I just want to talk.",
+        "pirate_lair_t_fight": "Draw your weapon.",
+
+        "pirate_peace_title": "Vex Listens",
+        "pirate_peace_text": "Vex relaxes slightly. 'Talk, then. About what?'",
+        "pirate_peace_t_ask_container": "The container you took from Marcus.",
+
+        "pirate_fight_title": "A Short Skirmish",
+        "pirate_fight_text": "You dive behind a crate as a shot rings out. You take a graze to the shoulder, but you manage to disarm him. He's on his knees, breathing hard. 'Alright... alright. We can talk.'",
+        "pirate_fight_t_after_fight": "Now talk.",
+
+        "pirate_explain_title": "The Truth",
+        "pirate_explain_text": "Vex looks away. 'I took it, yeah. But I had a reason. Marcus was going to sell those meds to the highest bidder — not to the colony. I was going to deliver them myself. Tau Ceti, Rhea colony. They're dying there.'",
+        "pirate_explain_t_believe": "I believe you.",
+        "pirate_explain_t_doubt": "I don't trust you.",
+
+        "decision_title": "The Choice",
+        "decision_text": "The container sits on the floor between you and Vex. Somewhere in Tau Ceti, a colony waits. In Sol, Marcus waits. You have to decide.",
+        "decision_t_return": "Take the container back to Marcus.",
+        "decision_t_give": "Let Vex deliver it to the colony.",
+        "decision_t_keep": "Take the container for yourself.",
+
+        "victory_marcus_title": "The Merchant's Gratitude",
+        "victory_marcus_text": "Marcus weeps when you return his container. 'Thank you, captain. Truly.' But as you walk away, you wonder about the colony in Tau Ceti. The meds will be sold — to whoever pays most.",
+
+        "victory_colony_title": "A Quiet Victory",
+        "victory_colony_text": "Vex nods. 'I'll take it to Rhea myself. Maybe I'm not the hero here, but... someone has to be.' He lifts off. Marcus will be furious. But a thousand lives in Tau Ceti will continue.",
+
+        "victory_dark_title": "The Weight of Credits",
+        "victory_dark_text": "You sell the container on the black market. The credits are good. Very good. But somewhere in Tau Ceti, a colony waits for medicine that will never come. You don't look back.",
+
+        "refuse_end_title": "You Walk Away",
+        "refuse_end_text": "You turn your back on Marcus. His desperate voice fades behind you as the doors close. Not your problem. Not your cargo. Not your colony."
+      },
+
+      "ru": {
+        "quest_title": "Пропавший груз",
+
+        "spaceport_meet_title": "Отчаявшийся торговец",
+        "spaceport_meet_text": "Пожилой торговец по имени Маркус нервно подходит к тебе. «Капитан, прошу — три дня назад пропал мой грузовой контейнер. Это всё, что у меня есть. Говорят, вы можете помочь.»",
+        "spaceport_meet_t_accept": "Я помогу тебе, Маркус.",
+        "spaceport_meet_t_ask_more": "Что было в контейнере?",
+        "spaceport_meet_t_refuse": "Не интересно. Найди кого-нибудь другого.",
+
+        "marcus_more_title": "Маркус колеблется",
+        "marcus_more_text": "Маркус оглядывается и шепчет: «Медикаменты. Антибиотики. Предназначались небольшой колонии в Тау Кита. Я... я взял их в кредит. Если они пропадут — пропаду и я.»",
+        "marcus_more_t_accept2": "Я найду твой груз.",
+
+        "bar_ask_title": "Пьяный пилот",
+        "bar_ask_text": "Бар тёмный и шумный. За стойкой бармен протирает стакан и наблюдает за тобой. «Чего надо, космонавт?»",
+        "bar_ask_t_ask_rumors": "Спросить о пропавшем контейнере.",
+        "bar_ask_t_ask_directly": "Мне нужно имя. Кто-то украл контейнер.",
+
+        "bartender_rumors_title": "Молчание бармена",
+        "bartender_rumors_text": "Он пожимает плечами. «Контейнеры пропадают каждый день. Попробуй в доках. Или вон та пьяная пилотесса в углу — она много знает.»",
+        "bartender_rumors_t_to_pilot": "Подойти к пьяному пилоту.",
+
+        "bartender_direct_title": "Бармен наклоняется ближе",
+        "bartender_direct_text": "Он понижает голос. «Пьяная пилотесса в углу — она на прошлой неделе летала на корсаров. Спроси её. Только осторожно. Она не добрая.»",
+        "bartender_direct_t_to_pilot2": "Подойти к пьяному пилоту.",
+
+        "pilot_talk_title": "Секрет пилота",
+        "pilot_talk_text": "Женщина поднимает на тебя мутные глаза. «Груз? Может, знаю что-то. Но информация не бесплатна, космонавт.»",
+        "pilot_talk_t_pay": "Заплатить ей (500 кредитов).",
+        "pilot_talk_t_threaten": "Пригрозить ей.",
+
+        "pilot_tells_title": "Наводка",
+        "pilot_tells_text": "Она прячет кредиты. «Контейнер взял рейдер. Одиночка. Он в доках, ангар 7. Зовёт себя Векс. Не говори ему, что это я.»",
+        "pilot_tells_t_to_lair": "Идти в ангар 7.",
+
+        "pilot_threat_title": "Пилот уступает",
+        "pilot_threat_text": "Она вздрагивает и говорит. «Ладно, ладно! Ангар 7. Рейдер по имени Векс. Теперь оставь меня в покое.» Остальные посетители косятся на тебя.",
+        "pilot_threat_t_to_lair2": "Идти в ангар 7.",
+
+        "pirate_lair_title": "Ангар 7",
+        "pirate_lair_text": "Ангар тусклый. В углу стоит модифицированный рейдерский корабль — а перед ним худой мужчина в потрёпанной броне. Он видит тебя, и его рука тянется к пистолету. «Это ты меня искал?»",
+        "pirate_lair_t_peace": "Я просто хочу поговорить.",
+        "pirate_lair_t_fight": "Обнажить оружие.",
+
+        "pirate_peace_title": "Векс слушает",
+        "pirate_peace_text": "Векс слегка расслабляется. «Говори. О чём?»",
+        "pirate_peace_t_ask_container": "О контейнере, что ты забрал у Маркуса.",
+
+        "pirate_fight_title": "Короткая стычка",
+        "pirate_fight_text": "Ты ныряешь за ящик — звучит выстрел. Тебя царапает в плечо, но ты обезоруживаешь его. Он на коленях, тяжело дышит. «Ладно... ладно. Поговорим.»",
+        "pirate_fight_t_after_fight": "Теперь говори.",
+
+        "pirate_explain_title": "Правда",
+        "pirate_explain_text": "Векс отводит взгляд. «Я взял его, да. Но у меня была причина. Маркус собирался продать эти лекарства тому, кто больше заплатит — а не колонии. Я хотел доставить их сам. Тау Кита, колония Рея. Они там умирают.»",
+        "pirate_explain_t_believe": "Я тебе верю.",
+        "pirate_explain_t_doubt": "Я тебе не верю.",
+
+        "decision_title": "Выбор",
+        "decision_text": "Контейнер стоит на полу между тобой и Вексом. Где-то в Тау Кита ждёт колония. В Соле ждёт Маркус. Ты должен решить.",
+        "decision_t_return": "Отнести контейнер Маркусу.",
+        "decision_t_give": "Позволить Вексу доставить его в колонию.",
+        "decision_t_keep": "Оставить контейнер себе.",
+
+        "victory_marcus_title": "Благодарность торговца",
+        "victory_marcus_text": "Маркус плачет, когда ты возвращаешь контейнер. «Спасибо, капитан. Правда спасибо.» Но уходя, ты думаешь о колонии в Тау Кита. Лекарства продадут — тому, кто больше заплатит.",
+
+        "victory_colony_title": "Тихая победа",
+        "victory_colony_text": "Векс кивает. «Я сам отвезу его в Рею. Может, я и не герой, но... кто-то должен им быть.» Он взлетает. Маркус будет в ярости. Но тысяча жизней в Тау Кита продолжится.",
+
+        "victory_dark_title": "Вес кредитов",
+        "victory_dark_text": "Ты продаёшь контейнер на чёрном рынке. Кредиты хороши. Очень хороши. Но где-то в Тау Кита колония ждёт лекарства, которые никогда не придут. Ты не оборачиваешься.",
+
+        "refuse_end_title": "Ты уходишь",
+        "refuse_end_text": "Ты поворачиваешься спиной к Маркусу. Его отчаянный голос затихает за дверями. Не твоя проблема. Не твой груз. Не твоя колония."
+      }
+    }
+  },
+  "quest": {
+    "id": "lost_cargo",
+    "title": "$quest_title",
+    "factionId": "traders",
+    "version": "1.0",
+    "startLocationId": "spaceport_meet",
+    "parameters": [
+      { "id": "hp", "type": "NUMBER", "initialValue": 100, "critical": true, "minValue": 0, "maxValue": 100 },
+      { "id": "trusts_marcus", "type": "BOOLEAN", "initialValue": false },
+      { "id": "knows_truth", "type": "BOOLEAN", "initialValue": false },
+      { "id": "has_container", "type": "BOOLEAN", "initialValue": false },
+      { "id": "pirate_friendly", "type": "BOOLEAN", "initialValue": false },
+      { "id": "marcus_angry", "type": "BOOLEAN", "initialValue": false },
+      { "id": "colony_saved", "type": "BOOLEAN", "initialValue": false }
+    ],
+    "locations": {
+      "spaceport_meet": {
+        "id": "spaceport_meet",
+        "title": "$spaceport_meet_title",
+        "text": "$spaceport_meet_text",
+        "transitions": [
+          { "id": "t_accept", "targetLocationId": "bar_ask", "text": "$spaceport_meet_t_accept", "conditions": [], "actions": [] },
+          { "id": "t_ask_more", "targetLocationId": "marcus_more", "text": "$spaceport_meet_t_ask_more", "conditions": [], "actions": [] },
+          { "id": "t_refuse", "targetLocationId": "refuse_end", "text": "$spaceport_meet_t_refuse", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "marcus_more": {
+        "id": "marcus_more",
+        "title": "$marcus_more_title",
+        "text": "$marcus_more_text",
+        "transitions": [
+          { "id": "t_accept2", "targetLocationId": "bar_ask", "text": "$marcus_more_t_accept2", "conditions": [], "actions": ["set_trusts_marcus"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "bar_ask": {
+        "id": "bar_ask",
+        "title": "$bar_ask_title",
+        "text": "$bar_ask_text",
+        "transitions": [
+          { "id": "t_ask_rumors", "targetLocationId": "bartender_rumors", "text": "$bar_ask_t_ask_rumors", "conditions": [], "actions": [] },
+          { "id": "t_ask_directly", "targetLocationId": "bartender_direct", "text": "$bar_ask_t_ask_directly", "conditions": [{ "expression": "trusts_marcus == true" }], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "bartender_rumors": {
+        "id": "bartender_rumors",
+        "title": "$bartender_rumors_title",
+        "text": "$bartender_rumors_text",
+        "transitions": [
+          { "id": "t_to_pilot", "targetLocationId": "pilot_talk", "text": "$bartender_rumors_t_to_pilot", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "bartender_direct": {
+        "id": "bartender_direct",
+        "title": "$bartender_direct_title",
+        "text": "$bartender_direct_text",
+        "transitions": [
+          { "id": "t_to_pilot2", "targetLocationId": "pilot_talk", "text": "$bartender_direct_t_to_pilot2", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pilot_talk": {
+        "id": "pilot_talk",
+        "title": "$pilot_talk_title",
+        "text": "$pilot_talk_text",
+        "transitions": [
+          { "id": "t_pay", "targetLocationId": "pilot_tells", "text": "$pilot_talk_t_pay", "conditions": [], "actions": [] },
+          { "id": "t_threaten", "targetLocationId": "pilot_threat", "text": "$pilot_talk_t_threaten", "conditions": [], "actions": ["set_marcus_angry"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pilot_tells": {
+        "id": "pilot_tells",
+        "title": "$pilot_tells_title",
+        "text": "$pilot_tells_text",
+        "transitions": [
+          { "id": "t_to_lair", "targetLocationId": "pirate_lair", "text": "$pilot_tells_t_to_lair", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pilot_threat": {
+        "id": "pilot_threat",
+        "title": "$pilot_threat_title",
+        "text": "$pilot_threat_text",
+        "transitions": [
+          { "id": "t_to_lair2", "targetLocationId": "pirate_lair", "text": "$pilot_threat_t_to_lair2", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pirate_lair": {
+        "id": "pirate_lair",
+        "title": "$pirate_lair_title",
+        "text": "$pirate_lair_text",
+        "transitions": [
+          { "id": "t_peace", "targetLocationId": "pirate_peace", "text": "$pirate_lair_t_peace", "conditions": [], "actions": [] },
+          { "id": "t_fight", "targetLocationId": "pirate_fight", "text": "$pirate_lair_t_fight", "conditions": [], "actions": ["dec_hp"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pirate_peace": {
+        "id": "pirate_peace",
+        "title": "$pirate_peace_title",
+        "text": "$pirate_peace_text",
+        "transitions": [
+          { "id": "t_ask_container", "targetLocationId": "pirate_explain", "text": "$pirate_peace_t_ask_container", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pirate_fight": {
+        "id": "pirate_fight",
+        "title": "$pirate_fight_title",
+        "text": "$pirate_fight_text",
+        "transitions": [
+          { "id": "t_after_fight", "targetLocationId": "pirate_explain", "text": "$pirate_fight_t_after_fight", "conditions": [], "actions": ["dec_hp"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "pirate_explain": {
+        "id": "pirate_explain",
+        "title": "$pirate_explain_title",
+        "text": "$pirate_explain_text",
+        "transitions": [
+          { "id": "t_believe", "targetLocationId": "decision", "text": "$pirate_explain_t_believe", "conditions": [], "actions": ["set_knows_truth", "set_pirate_friendly"] },
+          { "id": "t_doubt", "targetLocationId": "decision", "text": "$pirate_explain_t_doubt", "conditions": [], "actions": ["set_knows_truth"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "decision": {
+        "id": "decision",
+        "title": "$decision_title",
+        "text": "$decision_text",
+        "transitions": [
+          { "id": "t_return", "targetLocationId": "victory_marcus", "text": "$decision_t_return", "conditions": [], "actions": ["set_has_container", "set_marcus_angry"] },
+          { "id": "t_give", "targetLocationId": "victory_colony", "text": "$decision_t_give", "conditions": [{ "expression": "pirate_friendly == true" }], "actions": ["set_colony_saved"] },
+          { "id": "t_keep", "targetLocationId": "victory_dark", "text": "$decision_t_keep", "conditions": [], "actions": ["set_has_container"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "victory_marcus": {
+        "id": "victory_marcus",
+        "title": "$victory_marcus_title",
+        "text": "$victory_marcus_text",
+        "transitions": [],
+        "onEnterActions": [],
+        "terminal": true,
+        "fail": false
+      },
+      "victory_colony": {
+        "id": "victory_colony",
+        "title": "$victory_colony_title",
+        "text": "$victory_colony_text",
+        "transitions": [],
+        "onEnterActions": [],
+        "terminal": true,
+        "fail": false
+      },
+      "victory_dark": {
+        "id": "victory_dark",
+        "title": "$victory_dark_title",
+        "text": "$victory_dark_text",
+        "transitions": [],
+        "onEnterActions": [],
+        "terminal": true,
+        "fail": false
+      },
+      "refuse_end": {
+        "id": "refuse_end",
+        "title": "$refuse_end_title",
+        "text": "$refuse_end_text",
+        "transitions": [],
+        "onEnterActions": [],
+        "terminal": true,
+        "fail": false
+      }
+    },
+    "actions": {
+      "dec_hp": "Лose HP",
+      "inc_hp": "Restore HP",
+      "take_key": "Take key",
+      "has_key_check": "Check key",
+      "set_trusts_marcus": "Marcus trusts you",
+      "set_knows_truth": "Truth revealed",
+      "set_has_container": "Container taken",
+      "set_pirate_friendly": "Alliance with pirate",
+      "set_marcus_angry": "Marcus is angry",
+      "set_colony_saved": "Colony saved"
+    }
+  }
+}
