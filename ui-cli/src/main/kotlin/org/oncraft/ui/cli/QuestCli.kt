@@ -464,29 +464,43 @@ class QuestCli(
 
     // ---- Galaxy handlers ----
 
+    private suspend fun ensureGalaxyLoaded(): Boolean {
+        if (currentGalaxy != null) return true
+
+        val ge = galaxyEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[ensureGalaxy] GalaxyEngine not available"
+            )))
+            return false
+        }
+        val gs = galaxySource ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[ensureGalaxy] GalaxySource not available"
+            )))
+            return false
+        }
+
+        when (val loaded = gs.load()) {
+            is Result.Success -> {
+                val galaxy = loaded.value
+                currentGalaxy = galaxy
+                currentGalaxyFile = "milky_way.json"
+                ge.start(galaxy)
+                return true
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(loaded.error.message ?: "load failed")))
+                return false
+            }
+        }
+    }
+
     private suspend fun handleMap() {
         val ge = galaxyEngine ?: run {
             println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_engine_not_available"))))
             return
         }
-        val gs = galaxySource ?: run {
-            println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_source_not_available"))))
-            return
-        }
-        if (currentGalaxy == null) {
-            when (val loaded = gs.load()) {
-                is Result.Success -> {
-                    val galaxy = loaded.value
-                    currentGalaxy = galaxy
-                    currentGalaxyFile = "milky_way.json"
-                    ge.start(galaxy)
-                }
-                is Result.Failure -> {
-                    println(AnsiRenderer.render(StyledText.error(loaded.error.message ?: "load failed")))
-                    return
-                }
-            }
-        }
+        if (!ensureGalaxyLoaded()) return
         val galaxy = currentGalaxy ?: return
         when (val state = ge.current()) {
             is Result.Success -> {
@@ -562,10 +576,30 @@ class QuestCli(
     }
 
     private suspend fun handleLand(target: String) {
-        val ge = galaxyEngine ?: return
-        val galaxy = currentGalaxy ?: return
-        val state = (ge.current() as? Result.Success)?.value ?: return
-        val system = galaxy.systems[state.currentSystemId] ?: return
+        val ge = galaxyEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[land] GalaxyEngine not available — use 'map' first"
+            )))
+            return
+        }
+        val galaxy = currentGalaxy ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[land] Galaxy not loaded — use 'map' first"
+            )))
+            return
+        }
+        val state = (ge.current() as? Result.Success)?.value ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[land] GalaxyEngine has no active state — use 'map' first"
+            )))
+            return
+        }
+        val system = galaxy.systems[state.currentSystemId] ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[land] System '${state.currentSystemId}' not found in galaxy"
+            )))
+            return
+        }
         val n = target.toIntOrNull()
         val planet = if (n != null) {
             if (n < 1 || n > system.planets.size) {
@@ -598,7 +632,13 @@ class QuestCli(
             return
         }
         val state = (ge.current() as? Result.Success)?.value
-        if (state == null || state.currentPlanetId == null) {
+        if (state == null) {
+            println(AnsiRenderer.render(StyledText.error(
+                "[takeoff] GalaxyEngine has no active state — use 'map' first"
+            )))
+            return
+        }
+        if (state.currentPlanetId == null) {
             println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_space"))))
             return
         }
@@ -615,7 +655,12 @@ class QuestCli(
     }
 
     private suspend fun handleVisit(target: String) {
-        val ge = galaxyEngine ?: return
+        val ge = galaxyEngine ?: run {
+            println(AnsiRenderer.render(StyledText.error(
+                "[visit] GalaxyEngine not available — use 'map' first"
+            )))
+            return
+        }
         val planet = (ge.currentPlanet() as? Result.Success)?.value ?: run {
             println(AnsiRenderer.render(StyledText.error(messages.get("cli.not_on_planet"))))
             return
@@ -809,6 +854,26 @@ class QuestCli(
             return
         }
         systemSession = session
+
+        // Ленивая загрузка galaxy, если ещё не загружена
+        if (!ensureGalaxyLoaded()) return
+
+        // Синхронизировать galaxyEngine с текущей системой (без списания топлива)
+        val galaxy = currentGalaxy
+        val ge = galaxyEngine
+        if (galaxy != null && ge != null) {
+            val current = (ge.current() as? Result.Success)?.value
+            val newGalaxyState = GalaxyState.Active(
+                galaxyId = galaxy.id,
+                currentSystemId = systemId,
+                currentPlanetId = null,
+                currentFacilityId = null,
+                fuel = current?.fuel ?: 20,
+                visitedSystemIds = (current?.visitedSystemIds ?: emptySet()) + systemId
+            )
+            ge.restore(galaxy, newGalaxyState)
+        }
+
         println(AnsiRenderer.render(StyledText.success(
             messages.get("cli.entered_system", systemId)
         )))
