@@ -15,3 +15,9 @@ Thumbs.db
 *.ear
 *.kotlin_builtins
 *.log
+
+# Runtime saves
+saves/
+
+# IDE gigaCode
+.idea/gigaCode/
