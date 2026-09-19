@@ -97,7 +97,12 @@ class AppContext(
 suspend fun createAppContext(args: Array<String>): AppContext {
     // 1. Setup
     val baseDir = try {
-        Paths.get(args.getOrElse(0) { "quests" })
+        val argPath = args.getOrElse(0) { "" }
+        if (argPath.isNotBlank()) {
+            Paths.get(argPath)
+        } else {
+            Paths.get(System.getProperty("oncraft.quests.dir") ?: "quests")
+        }
     } catch (e: Exception) {
         Paths.get("quests")
     }

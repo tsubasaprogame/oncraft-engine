@@ -3,7 +3,10 @@ package org.oncraft.ui.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,6 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import kotlinx.coroutines.delay
@@ -26,6 +32,8 @@ import kotlinx.coroutines.launch
 import org.oncraft.app.AppContext
 import org.oncraft.app.createAppContext
 import org.oncraft.core.errors.Result
+import org.oncraft.core.errors.Result.Failure
+import org.oncraft.core.errors.Result.Success
 import org.oncraft.player.model.PlayerState
 
 private sealed interface AppState {
@@ -40,6 +48,7 @@ private sealed interface Screen {
     data class Planet(val planetId: String) : Screen
     data class Facility(val facilityId: String) : Screen
     data class Dialogue(val dialogueId: String, val npcId: String) : Screen
+    data class Quest(val facilityId: String) : Screen
 }
 
 private sealed interface PlanetUiState {
@@ -87,6 +96,9 @@ private fun OnCraftApp(ctx: AppContext) {
     var currentFacilityId by remember { mutableStateOf<String?>(null) }
     var dialogueSessionId by remember { mutableStateOf<String?>(null) }
     var dialogueTick by remember { mutableStateOf(0) }
+    var questTick by remember { mutableStateOf(0) }
+    var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
+    var questError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val r = ctx.galaxyEngine.current()
@@ -259,6 +271,10 @@ private fun OnCraftApp(ctx: AppContext) {
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
                                                 screen = Screen.Dialogue("tutorial_intro", "local_player")
+                                            },
+                                            onQuests = {
+                                                currentFacilityId = s.facilityId
+                                                screen = Screen.Quest(s.facilityId)
                                             }
                                         )
                                     } else {
@@ -344,6 +360,94 @@ private fun OnCraftApp(ctx: AppContext) {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                        is Screen.Quest -> {
+                            val facilityId = s.facilityId
+                            // Загрузить и запустить квест (один раз)
+                            LaunchedEffect(Unit) {
+                                if (questLoadedQuestId == null && questError == null) {
+                                    val loadResult = ctx.questSource.load("example.qm")
+                                    if (loadResult is Success) {
+                                        val startResult = ctx.questEngine.start(loadResult.value)
+                                        if (startResult is Success) {
+                                            questLoadedQuestId = startResult.value.questId
+                                        } else if (startResult is Failure) {
+                                            System.err.println("[Quest] start failed: ${startResult.error.message}")
+                                            questError = "Start failed: ${startResult.error.message}"
+                                        }
+                                    } else if (loadResult is Failure) {
+                                        System.err.println("[Quest] load failed: ${loadResult.error.message}")
+                                        questError = "Load failed: ${loadResult.error.message}"
+                                    }
+                                }
+                            }
+
+                            val questState by produceState<org.oncraft.quest.model.QuestState?>(initialValue = null, questTick) {
+                                val r = ctx.questEngine.current()
+                                value = if (r is Success) r.value else null
+                            }
+                            val transitions by produceState<List<org.oncraft.quest.model.Transition>>(initialValue = emptyList(), questTick) {
+                                val r = ctx.questEngine.availableTransitions()
+                                value = if (r is Success) r.value ?: emptyList() else emptyList()
+                            }
+                            val currentQuest = ctx.questEngine.currentQuestSync()
+
+                            if (questError != null) {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("Quest error:", color = Color.Red, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(questError!!, color = Color.Red, fontSize = 12.sp)
+                                        Spacer(Modifier.height(16.dp))
+                                        Button(onClick = { 
+                                            questError = null
+                                            questLoadedQuestId = null
+                                            screen = Screen.Facility(facilityId)
+                                        }) {
+                                            Text("← Back")
+                                        }
+                                    }
+                                }
+                            } else if (questState == null || currentQuest == null) {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            } else {
+                                val location = currentQuest.locations[questState!!.currentLocationId]
+                                if (location == null) {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                        Text("Location not found: ${questState!!.currentLocationId}", color = Color.Red)
+                                    }
+                                } else {
+                                    val status = when (questState) {
+                                        is org.oncraft.quest.model.ActiveQuestState -> "ACTIVE"
+                                        is org.oncraft.quest.model.CompletedQuestState -> "COMPLETED"
+                                        is org.oncraft.quest.model.FailedQuestState -> "FAILED"
+                                        else -> "UNKNOWN"
+                                    }
+                                    QuestScreen(
+                                        questTitle = currentQuest.title,
+                                        location = location,
+                                        availableTransitions = transitions,
+                                        parameters = questState!!.parameters,
+                                        questStatus = status,
+                                        onTransitionClick = { transitionId ->
+                                            scope.launch {
+                                                val r = ctx.questEngine.choose(transitionId)
+                                                if (r is Success) {
+                                                    questTick++
+                                                } else if (r is Failure) {
+                                                    System.err.println("[Quest] choose failed: ${r.error.message}")
+                                                }
+                                            }
+                                        },
+                                        onClose = {
+                                            questLoadedQuestId = null
+                                            screen = Screen.Facility(currentFacilityId ?: "")
+                                        }
+                                    )
                                 }
                             }
                         }

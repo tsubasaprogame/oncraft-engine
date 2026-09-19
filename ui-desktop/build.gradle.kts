@@ -17,6 +17,8 @@ dependencies {
     implementation(project(":galaxy-engine"))
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
+    implementation(project(":quest-model"))
+    implementation(project(":engine"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
@@ -32,6 +34,7 @@ compose.desktop {
             "-Doncraft.dialogues.dir=../content/dialogues",
             "-Doncraft.systems.dir=../content/systems",
             "-Doncraft.factions.dir=../content/factions",
+            "-Doncraft.quests.dir=../quests",
             "-Doncraft.saves.dir=../saves"
         )
     }

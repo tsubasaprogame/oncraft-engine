@@ -30,6 +30,7 @@ fun FacilityScreen(
     planet: Planet,
     onBack: () -> Unit,
     onTalk: (() -> Unit)? = null,
+    onQuests: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -71,6 +72,15 @@ fun FacilityScreen(
                     modifier = Modifier.align(Alignment.Start)
                 ) {
                     Text("💬 Talk")
+                }
+            }
+            if (onQuests != null) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onQuests,
+                    modifier = Modifier.align(Alignment.Start)
+                ) {
+                    Text("📜 Quests")
                 }
             }
             Spacer(Modifier.height(32.dp))
