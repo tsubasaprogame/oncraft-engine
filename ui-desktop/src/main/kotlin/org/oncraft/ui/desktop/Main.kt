@@ -265,7 +265,17 @@ private fun OnCraftApp(ctx: AppContext) {
                                             }
                                         },
                                         onFacilityClick = { facilityId ->
-                                            screen = Screen.Facility(facilityId)
+                                            scope.launch {
+                                                val r = ctx.galaxyEngine.enterFacility(facilityId)
+                                                when (r) {
+                                                    is Result.Success -> {
+                                                        screen = Screen.Facility(facilityId)
+                                                    }
+                                                    is Result.Failure -> {
+                                                        System.err.println("[Facility] enter failed: ${r.error.message}")
+                                                    }
+                                                }
+                                            }
                                         },
                                         messages = messages
                                     )
@@ -292,8 +302,11 @@ private fun OnCraftApp(ctx: AppContext) {
                                             facility = facility,
                                             planet = pr,
                                             onBack = { 
-                                                currentFacilityId = null
-                                                screen = Screen.Planet(pr.id) 
+                                                scope.launch {
+                                                    ctx.galaxyEngine.exitFacility()
+                                                    currentFacilityId = null
+                                                    screen = Screen.Planet(pr.id)
+                                                }
                                             },
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
@@ -540,12 +553,21 @@ private fun OnCraftApp(ctx: AppContext) {
                                 if (gs == null) {
                                     value = emptyList()
                                 } else {
+                                    val sid = gs.currentSystemId ?: ""
+                                    val pid = gs.currentPlanetId ?: ""
+                                    val fid = gs.currentFacilityId ?: ""
+                                    System.err.println("[Missions] availableAt(system=$sid, planet=$pid, facility=$fid)")
+                                    System.err.println("[Missions] registry has ${ctx.missionRegistry.size()} missions")
+                                    ctx.missionRegistry.all().forEach { m ->
+                                        System.err.println("[Missions]   mission '${m.id}': giver=${m.giverSystemId}/${m.giverPlanetId}/${m.giverFacilityId}")
+                                    }
                                     val result = ctx.missionEngine.availableAt(
-                                        systemId = gs.currentSystemId ?: "",
-                                        planetId = gs.currentPlanetId ?: "",
-                                        facilityId = gs.currentFacilityId ?: "",
+                                        systemId = sid,
+                                        planetId = pid,
+                                        facilityId = fid,
                                         progress = prog
                                     )
+                                    System.err.println("[Missions] available count: ${result.size}")
                                     value = result
                                 }
                             }

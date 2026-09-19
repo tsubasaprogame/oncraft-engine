@@ -1,0 +1,21 @@
+{
+  "id": "bounty_pirate",
+  "title": "Bounty: The Ironhold Raider",
+  "description": "A bounty hunter in the bar needs help tracking a pirate in Ironhold. Find him, report back.",
+  "giverSystemId": "sol",
+  "giverPlanetId": "earth",
+  "giverFacilityId": "earth_bar",
+  "prerequisites": [],
+  "objectives": [
+    { "kind": "visit_system", "id": "o1", "description": "Travel to Ironhold", "systemId": "ironhold" },
+    { "kind": "visit_facility", "id": "o2", "description": "Ask around The Bazaar", "facilityId": "ih_market" },
+    { "kind": "visit_facility", "id": "o3", "description": "Return to The Drunken Pilot", "facilityId": "earth_bar" }
+  ],
+  "reward": {
+    "credits": 1500,
+    "items": [],
+    "reputation": { "traders": 15 }
+  },
+  "returnToGiver": true,
+  "repeatable": false
+}

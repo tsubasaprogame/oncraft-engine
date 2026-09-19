@@ -1,0 +1,21 @@
+{
+  "id": "patrol_sol",
+  "title": "Patrol the Trade Routes",
+  "description": "Federation command wants a patrol sweep of the Sol–Sirius corridor. Report back when done.",
+  "giverSystemId": "sol",
+  "giverPlanetId": "earth",
+  "giverFacilityId": "earth_spaceport",
+  "prerequisites": [],
+  "objectives": [
+    { "kind": "visit_system", "id": "o1", "description": "Jump to Sirius system", "systemId": "sirius" },
+    { "kind": "visit_system", "id": "o2", "description": "Return to Sol system", "systemId": "sol" },
+    { "kind": "visit_facility", "id": "o3", "description": "Report back to Earth Spaceport", "facilityId": "earth_spaceport" }
+  ],
+  "reward": {
+    "credits": 800,
+    "items": [],
+    "reputation": { "federation": 10 }
+  },
+  "returnToGiver": true,
+  "repeatable": true
+}
