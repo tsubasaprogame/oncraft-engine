@@ -88,6 +88,17 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - 2.5e-2: клик на facility → FacilityScreen (заглушка)
   - 2.5f: DialogueScreen + actions (give_credits, set_flag) + observable HUD (playerRefresh++)
   - 2.5g: QuestScreen + интеграция с QuestEngine + formatParam (9.0 → 9)
+  - 2.5h: QuestListScreen + FileQuestIndexSource (index по .qm)
+  - 2.5i: QuestTrigger model (8 подтипов) + parsing в FileQuestIndexSource
+  - 2.5j: QuestTrigger.matches() + фильтрация квестов по контексту
+  - 2.5k: QuestTriggerContext из galaxyEngine (systemId, planetId)
+
+- **QuestTrigger** ✅ (2.5i-k)
+  - 8 подтипов: Galaxy, System, Planet, Facility, Npc, Event, Condition, Manual
+  - Фильтрация по контексту: systemId, planetId, facilityId
+  - Manual fallback: если triggers пусто → квест виден везде
+  - Data-driven: положил .qm с trigger → квест появился где надо
+  - Для AI-нарратора и DLC
 
 ### Полная GUI-петля
 GalaxyMap → SystemMap → PlanetScreen → FacilityScreen
