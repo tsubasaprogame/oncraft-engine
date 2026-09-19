@@ -16,7 +16,10 @@ data class PersistentInstance(
     @JsonProperty("state") val state: InstanceState = InstanceState.ALIVE,
     @JsonProperty("createdAt") val createdAt: Long = 0L,
     @JsonProperty("lastSimulatedTick") val lastSimulatedTick: Long = 0L,
-    @JsonProperty("factionId") val factionId: String? = null
+    @JsonProperty("factionId") val factionId: String? = null,
+    @JsonProperty("flags") val flags: Set<NpcFlag> = emptySet(),
+    @JsonProperty("lastAttackTick") val lastAttackTick: Long? = null,
+    @JsonProperty("lastInteractionTick") val lastInteractionTick: Long? = null
 ) {
     init {
         require(instanceId.isNotBlank()) { "instanceId must not be blank" }
@@ -28,6 +31,14 @@ data class PersistentInstance(
 
     @get:JsonIgnore
     val isDead: Boolean get() = state == InstanceState.DEAD
+
+    fun hasFlag(flag: NpcFlag): Boolean = flag in flags
+    fun withFlag(flag: NpcFlag): PersistentInstance = copy(flags = flags + flag)
+    fun withoutFlag(flag: NpcFlag): PersistentInstance = copy(flags = flags - flag)
+    fun withLastAttack(tick: Long): PersistentInstance =
+        copy(lastAttackTick = tick, flags = flags + NpcFlag.PlayerAttacked)
+    fun withLastInteraction(tick: Long): PersistentInstance =
+        copy(lastInteractionTick = tick, flags = flags + NpcFlag.PlayerMet)
 
     fun withLocation(newLocation: InstanceLocation): PersistentInstance =
         copy(location = newLocation)

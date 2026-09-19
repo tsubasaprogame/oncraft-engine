@@ -47,6 +47,11 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - enter → autopilot → land → visit → leave → takeoff → start quest → choose → status
   - Все 10 шагов работают без ошибок.
 
+- **Persistent NPC** ✅ (2b-3)
+  - NPC переживают enter/leave: `InstanceRegistry` хранит их с stable ID
+  - Координаты/фракция сохраняются, координаты восстанавливаются из location
+  - В одной сессии (в памяти)
+
 **Тесты**: 800+ (все зелёные).
 
 ---
@@ -193,6 +198,11 @@ enter ironhold
 ### Известные мелочи (backlog)
 - Дубликаты имён NPC — у blueprint'ов фиксированный customName.
 - Кириллические `с`, `а`, `е` в CLI не распознаются. Нормализация — backlog.
+
+### Persistent NPC — что НЕ работает (backlog)
+1. **Реестр не сохраняется в save.** `instanceRegistry` — локальная переменная в main(). При перезапуске приложения — пустая. NPC создаются заново. Значит: в одной сессии NPC стабильны, между сессиями — нет. Это следующий подшаг — `:save-model` + InstanceSaveSection.
+2. **DEAD NPC не удаляются из реестра.** Если NPC убит — остаётся в registry навсегда. При fresh spawn добавится новый рядом. Backlog 2b-4: `cleanupDead()`.
+3. **ID не видны в Contacts.** Координаты совпадают — доказательство есть. Но чтобы видеть явно, можно было бы добавить `[a3f8c201]` в вывод. Backlog.
 - `ControllerType.AI_PIRATE` у всех NPC (включая трейдеров).
 - Aspect ratio 50×20 при range ~950×950 даёт сжатие по Y.
 - `minDistanceFromPlayer` в SpawnRules — декоративный (хардкод в randomPosition).
