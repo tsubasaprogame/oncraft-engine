@@ -1,7 +1,7 @@
 # OnCraft — космическая RPG в духе Space Rangers 2
 
 Модульный Kotlin/Gradle проект: галактическая песочница, квесты, полёт, симуляция мира.
-40+ модулей, 800+ тестов, играбельный CLI.
+40+ модулей, 800+ тестов, играбельный CLI. Фаза 2 — 25%.
 
 ## Возможности
 
@@ -20,6 +20,21 @@
 - **Сохранение/загрузка**: атомарные записи, миграции v1→v2→v3→v4, fallback FAT32
 - **i18n**: EN + RU полностью, 8 языков-заглушек (zh, es, de, fr, pt-BR, ja, ko, it)
 - **Мультиплеер**: модель + engine (заглушка для offline)
+
+- **Симуляция мира** ✅ (Фаза 2):
+  - LOD-тиры: NEAR / MID / FAR / DORMANT с разными интервалами тиков
+  - PersistentInstance + InstanceRegistry — NPC переживают enter/leave
+  - NpcFlag (16 флагов) + NpcPriorityScorer — приоритет симуляции
+  - NpcRelation — персональная репутация per-NPC, per-player
+  - Fractional velocity accumulation (position при thrust < 1.0)
+
+- **Репутация** ✅ (Фаза 2):
+  - ReputationEngine — чистая логика (event + context → deltas)
+  - QuestCompletedRule → faction rep (+20 за квест)
+  - 5 уровней: ALLIED / FRIENDLY / NEUTRAL / UNFRIENDLY / HOSTILE
+  - 4 механики: убеждение, угроза, подарок, долг
+  - Процедурные фракции из JSON (content/factions/*.json — DLC-friendly)
+  - Bartering: скидка при покупке + надбавка при продаже
 
 ## Быстрый старт
 
@@ -80,6 +95,8 @@ chcp 65001
 :mission-engine, :dialogue-engine	Логика миссий и диалогов
 :event-model, :event-engine	EventBus, EventStore
 :multiplayer-model, :multiplayer-engine	Мультиплеер (stub)
+:world-model, :world-engine	LOD-тиры, persistent instances, NPC priority
+:reputation-model, :reputation-engine	Репутация (faction + personal)
 Сохранение, UI, приложение
 Модуль	Назначение
 :save-model	GameSaveService, миграции, атомарные записи
@@ -138,9 +155,23 @@ docs/CLI.md — справочник команд
 docs/SAVE_FORMAT.md — формат сохранений
 
 Статус
-Фаза 1 (Blueprint + Пространство) — закрыта.
-Работает: квесты, полёт, спавн NPC, системная карта, save/load, i18n.
-Дальше: Фаза 2 (Actions + World: LOD, NPC priority, reputation).
+Фаза 1 (Blueprint + Пространство) — закрыта ✅
+Фаза 2 (Actions + World) — 25% ⚪
+
+Работает:
+- Квесты (.qm/.qmm), формулы, миссии, диалоги
+- Галактика: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
+- Полёт: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
+- Спавн NPC: детерминированный (seed), по зонам
+- Системная карта: ASCII 50×20
+- Blueprint'ы (11): ship + pilot + inventory + loot + faction
+- Save/load + миграции v1→v4, атомарные записи
+- i18n: EN + RU + 8 заглушек
+- EventBus (18+ типов)
+- LOD-тиры: NEAR/MID/FAR/DORMANT, persistent NPC
+- Репутация: QuestCompletedRule → faction rep
+
+Дальше: контент (missions, dialogues, .qm quests), combat, NPC brain.
 
 Лицензия
 Уточняется.

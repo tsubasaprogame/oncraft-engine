@@ -11,6 +11,7 @@
 | [GALAXY.md](GALAXY.md) | Creating galaxies |
 | [CLI.md](CLI.md) | CLI commands reference |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
+| [AI_CONTEXT.md](../AI_CONTEXT.md) | AI assistant context (most current) |
 
 ## Getting Started
 
@@ -38,3 +39,8 @@
 - **Migrations** — save format evolves, migrations apply automatically
 - **Templates** — data-driven entity creation
 - **Jackson** — JSON serialization with @JsonProperty on all fields
+- **LOD Tiers** — NEAR/MID/FAR/DORMANT for NPC simulation
+- **Persistent Instances** — NPCs survive system transitions
+- **Reputation** — faction (global) + personal (per-NPC) rep
+- **Blueprints** — JSON templates for ships, NPCs, inventory, loot
+- **Data-driven** — content in JSON (content/, quests/, galaxy/)

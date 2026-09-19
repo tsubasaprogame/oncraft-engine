@@ -2,7 +2,7 @@
 
 ## Обзор
 
-OnCraft состоит из 23 модулей, организованных в 4 слоя:
+OnCraft состоит из 40+ модулей, организованных в 4 слоя:
 
 1. **Core** — ядро (ошибки, утилиты)
 2. **Models** — модели данных
@@ -347,6 +347,69 @@ Formula.evaluate("hp - 10", context, random)
 
 **Зависимости:** `:core`, `:multiplayer-model`
 
+### :world-model
+
+**Пакет:** `org.oncraft.world.model`
+
+**Назначение:** Модели симуляции мира (LOD tiers, persistent instances).
+
+**Классы:**
+- `WorldTier` — enum: NEAR (60Hz), MID (10Hz), FAR (100 ticks), DORMANT
+- `FarSystemStats` — статистика для FAR-систем
+- `SystemSnapshot` — снимок системы для LOD
+- `WorldState` — глобальное состояние мира
+- `InstanceState` — состояние instance
+- `InstanceLocation` — sealed: InSystem, OnPlanet, InTransit, Destroyed, Unknown
+- `PersistentInstance` — persistent entity (id, blueprintId, overrides, location)
+- `NpcFlag` — 16 флагов (3 группы: Player-driven, World-driven, Temporal)
+- `NpcRelation` — персональная репутация per-NPC, per-player
+- `FactionStanding` — standing faction (tier: ALLIED/FRIENDLY/NEUTRAL/UNFRIENDLY/HOSTILE)
+- `StandingTier` — 5 уровней репутации
+
+**Зависимости:** `:core`
+
+### :world-engine
+
+**Пакет:** `org.oncraft.world.engine`
+
+**Назначение:** Логика LOD-симуляции и управления instances.
+
+**Классы:**
+- `WorldTierAssigner` — 2-hop BFS distance → tier assignment
+- `InstanceRegistry` — реестр persistent instances (stable ID)
+- `InstanceFactory` — создание instances из blueprints
+- `NpcPriorityScorer` — score/tier/decay для NPC
+
+**Зависимости:** `:core`, `:world-model`, `:entity-model`
+
+### :reputation-model
+
+**Пакет:** `org.oncraft.reputation.model`
+
+**Назначение:** Модели репутации.
+
+**Классы:**
+- `ReputationContext` — контекст для правил (currentReputation, currentTick, playerId, playerFactionId)
+- `ReputationDelta` — изменения репутации (Map<factionId, delta>)
+- `ReputationRule` — sealed interface для правил репутации
+- `FactionStanding` — standing faction (tier: ALLIED/FRIENDLY/NEUTRAL/UNFRIENDLY/HOSTILE)
+- `StandingTier` — 5 уровней репутации
+
+**Зависимости:** `:core`
+
+### :reputation-engine
+
+**Пакет:** `org.oncraft.reputation.engine`
+
+**Назначение:** Чистая логика репутации (event + context → deltas).
+
+**Классы:**
+- `ReputationEngine` — process(event, context) → List<ReputationDelta>
+- `ReputationRuleRegistry` — регистрация правил
+- `QuestCompletedRule` — +factionBonus за completion (factionIdProvider pattern)
+
+**Зависимости:** `:core`, `:reputation-model`, `:event-model`
+
 ---
 
 ## Save & UI Layer
@@ -432,12 +495,16 @@ core
   |                                                                                        |
   +-> event-model -> event-engine -> player-engine, galaxy-engine, engine, ui-cli --------+|
   |                                                                                        ||
-  +-> multiplayer-model -> multiplayer-engine --------------------------------------------+||
-  |                                                                                        |||
-  +-> save-model -> app -----------------------------------------------------------------+|||
+  +-> multiplayer-model -> multiplayer-engine --------------------------------------------+|||
+  |                                                                                        ||||
+  +-> save-model -> app -----------------------------------------------------------------+||||
+  |                                                                                        |||||
+  +-> world-model -> world-engine --------------------------------------------------------+|||||
+  |                                                                                        ||||||
+  +-> reputation-model -> reputation-engine ----------------------------------------------+|||||
 ```
 
 **Запрещённые зависимости:**
 - Верхние модули не зависят от нижних
-- :app не зависит напрямую от :engine, :formula, :parser-*, :quest-model, :galaxy-*, :player-*, :multiplayer-*, :entity-model, :template-model, :item-model, :inventory-model, :character-model, :ship-model, :event-*
+- :app не зависит напрямую от :engine, :formula, :parser-*, :quest-model, :galaxy-*, :player-*, :multiplayer-*, :entity-model, :template-model, :item-model, :inventory-model, :character-model, :ship-model, :event-*, :world-*, :reputation-*
 - :save-model не знает про конкретные модели (миграции через JsonNode)

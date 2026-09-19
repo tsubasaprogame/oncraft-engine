@@ -1,7 +1,7 @@
 # OnCraft — AI Context
 
 > Скидывай первым сообщением в новой сессии.
-> Обновлено: 2026-09-19 (Фаза 1 закрыта).
+> Обновлено: 2026-09-19 (Фаза 1 закрыта, Фаза 2 — 25%).
 
 ---
 
@@ -13,7 +13,8 @@
 - **Терминал**: Windows PowerShell 5.1 (НЕ 7), UTF-8 через `chcp 65001`
 - **Состояние**: 40+ модулей, 800+ тестов, играбельный CLI.
 - **Фаза 1 закрыта**: спавн NPC + системная карта работают.
-- **Следующее**: Фаза 2 (Actions + World: LOD, NPC priority, relations, reputation).
+- **Фаза 2**: ⚪ 25% (LOD, persistent NPC, reputation end-to-end).
+- **Следующее**: content generation (missions, dialogues, .qm quests).
 - **Особенность**: работаем через GigaCode. Ошибается — проверяем каждый шаг через Get-Content.
 
 ---
@@ -52,11 +53,22 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - Координаты/фракция сохраняются, координаты восстанавливаются из location
   - В одной сессии (в памяти)
 
+- **Репутация работает end-to-end** ✅ (2d-4)
+  - QuestCompletedRule → faction rep
+  - example.qm: factionId="federation" → +20 за квест
+  - `player` показывает Reputation
+  - ReputationEngine: чистая логика (event + context → deltas)
+  - ReputationRuleRegistry + QuestCompletedRule с factionIdProvider
+  - questFactions Map: QuestStartedEvent → currentQuest() → factionId
+  - CoroutineScope(Dispatchers.Unconfined) для suspend вызовов
+  - PlayerEngine.addReputation(factionId, delta) применяется через EventBus subscribe
+
 - **Фаза 2 (прогресс)**:
   - 2a: world-model + world-engine (LOD tiers)
   - 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC в SystemSpawner, NpcFlag + NpcPriorityScorer
   - 2c: NpcRelation (personal reputation)
   - Fix: fractional velocity accumulation (position при thrust < 1.0)
+  - 2d-4: ReputationEngine end-to-end (QuestCompletedRule → faction rep)
 
 **Тесты**: 800+ (все зелёные).
 
@@ -217,6 +229,14 @@ enter ironhold
 - `ControllerType.AI_PIRATE` у всех NPC (включая трейдеров).
 - Aspect ratio 50×20 при range ~950×950 даёт сжатие по Y.
 - `minDistanceFromPlayer` в SpawnRules — декоративный (хардкод в randomPosition).
+
+### Репутация — backlog
+- questFactions Map растёт вечно, нет очистки — memory leak
+- Race condition: Dispatchers.Unconfined + mutableMapOf — небезопасно
+- currentTick=0L в ReputationContext — заглушка, не используется
+- `c 1` после COMPLETED даёт «индекс вне диапазона» вместо «квест завершён»
+- Нет ShipAttackedEvent/ShipDestroyedEvent — нельзя добавить combat rep rules
+- Нет faction JSON файлов — фракции ещё не процедурные
 
 ---
 
