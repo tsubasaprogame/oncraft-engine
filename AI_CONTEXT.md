@@ -68,24 +68,23 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - Main.kt: 350 → 113 строк (-68%)
   - createStarterShip: private → internal
 
-- **Фаза 2 (прогресс)**:
+- **Фаза 2 (прогресс)** ✅ почти закрыта:
   - 2a: world-model + world-engine (LOD tiers)
-  - 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC в SystemSpawner, NpcFlag + NpcPriorityScorer
-  - 2c: NpcRelation (personal reputation)
-  - Fix: fractional velocity accumulation (position при thrust < 1.0)
-  - 2d-4: ReputationEngine end-to-end (QuestCompletedRule → faction rep)
-  - 2d-4-fix: sync questFactions + Dispatchers.Default + SupervisorJob
+  - 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC, NpcFlag + NpcPriorityScorer
+  - 2c: NpcRelation (personal reputation, effectiveOpinion)
+  - 2d-1..4: reputation end-to-end (QuestCompletedRule → faction rep) + 2d-4-fix (sync questFactions)
+  - 2d-5a..c: faction-model + JSON (4 фракции), FileFactionSource, FactionRegistry в AppContext, показ имени фракции в player info
   - 2e-1..2: AppContext + main() refactored (350 → 113 строк)
-
-### Backlog Фазы 2
-- 2d-5a: faction-model + JSON (content/factions/*.json) ✅ — готово (4 фракции)
-- 2d-5b: интеграция FileFactionSource в AppContext ✅ — готово
-- 2d-5c: показ имени фракции в player info ✅ — готово (FactionRegistry в QuestCli)
-- 2d-5d: data-driven reputation rules из JSON (content/reputation_rules/*.json)
-- 2e: persuasion-engine (mini-game как в Обливионе)
-- 2b-5: интеграция NpcPriorityScorer в SystemSession.tick()
-- Save-секция для InstanceRegistry (NPC stable только в одной сессии)
-- Рефакторинг QuestCli.kt (74 KB монолит)
+  
+- **GUI-слой (ui-desktop)** ✅ работает:
+  - 2.5a: Compose Desktop + окно + google() Maven в build.gradle.kts
+  - 2.5b: GalaxyMap — 6 систем, 14 маршрутов, подписи, pan
+  - 2.5c: SystemMap + навигация Galaxy ↔ System
+  - 2.5d-1: PlayerHud (credits, HP, shield, fuel, rep) + AppContext + pan
+  - 2.5d-2: игрок (жёлтый) + NPC (по фракции: красные/бирюзовые) на SystemMap
+  - 2.5d-fix: credits из save (jvmArgs `-Doncraft.saves.dir`), оранжевая звезда
+  - 2.5e-1: посадка на планету → PlanetScreen (список facilities) → TakeOff
+  - 2.5e-2: клик на заведение → FacilityScreen ([Coming soon] + Back)
 
 **Тесты**: 800+ (все зелёные).
 
@@ -474,23 +473,53 @@ oncraft/
 ## 14. Фаза 2 — прогресс (2026-09-19)
 
 ### Готово
-- 2a: world-model + world-engine (LOD tiers)
-- 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC,
-  NpcFlag + NpcPriorityScorer
-- 2c: NpcRelation (personal reputation)
-- 2d-1..4: reputation end-to-end (QuestCompletedRule → faction rep)
-- 2d-4-fix: sync questFactions + Dispatchers.Default
-- 2e-1..2: AppContext + main() refactored (350 → 113 строк)
+- **2a**: world-model + world-engine (LOD tiers: NEAR/MID/FAR/DORMANT)
+- **2b-1..4**: PersistentInstance, InstanceRegistry, InstanceFactory,
+  SystemSpawner (persistent NPC), NpcFlag, NpcPriorityScorer
+- **2c**: NpcRelation (personal reputation, effectiveOpinion)
+- **2d-1..4**: reputation-model + reputation-engine + QuestCompletedRule +
+  интеграция в Main.kt (EventBus → ReputationEngine.process → PlayerEngine.addReputation)
+- **2d-4-fix**: currentQuestSync + sync questFactions (убрали race)
+- **2d-5a..c**: faction-model + content/factions/*.json + FileFactionSource +
+  FactionRegistry в AppContext + faction name в player info
+- **2e-1..2**: AppContext + createAppContext() + main() refactored (350 → 113 строк)
 
-### Backlog Фазы 2
-- 2d-5a: faction-model + JSON (content/factions/*.json) ✅ — готово (4 фракции)
-- 2d-5b: интеграция FileFactionSource в AppContext ✅ — готово
-- 2d-5c: показ имени фракции в player info ✅ — готово (FactionRegistry в QuestCli)
+### GUI (ui-desktop, Compose Desktop)
+- **2.5a**: пустое окно + jvmArgs для resource dirs
+- **2.5b**: GalaxyMap на Canvas (точки, маршруты, подписи, pan)
+- **2.5c**: SystemMap + навигация Screen.Galaxy ↔ Screen.System
+- **2.5d-1**: PlayerHud + AppContext в Main + pan
+- **2.5d-2**: игрок (жёлтый с обводкой) + NPC (по faction: red/teal/gray)
+- **2.5d-fix**: credits из save (`-Doncraft.saves.dir=../saves`), оранжевая звезда
+- **2.5e-1**: клик по планете → galaxyEngine.land → PlanetScreen → takeOff → Screen.System
+- **2.5e-2**: клик на facility → FacilityScreen (заглушка)
+
+### Backlog Фазы 2.5
+- **2.5f**: диалоги в GUI (DialogueScreen через ctx.dialogueEngine)
+- **2.5g**: квесты в GUI (QuestView через ctx.questEngine)
+- Мелкие баги: `YOU` накладывается на jump label (сдвинуть ниже), star (0,0) в углу (можно центрировать по jump points)
+
+### Backlog Фазы 2 (не 2.5)
 - 2d-5d: data-driven reputation rules из JSON (content/reputation_rules/*.json)
-- 2e: persuasion-engine (mini-game как в Обливионе)
+- 2e (persuasion): mini-game как в Обливионе
 - 2b-5: интеграция NpcPriorityScorer в SystemSession.tick()
+- 2b-6: decay() снимает только 2 из 15 флагов
 - Save-секция для InstanceRegistry (NPC stable только в одной сессии)
-- Рефакторинг QuestCli.kt (74 KB монолит)
+- Рефакторинг QuestCli.kt (74 KB монолит → handlers)
+
+### Геймдизайн-решения (зафиксированы)
+- Репутация процедурная из данных (content/factions/*.json), DLC-friendly
+- FactionStanding.tier() — 5 уровней (ALLIED/FRIENDLY/NEUTRAL/UNFRIENDLY/HOSTILE)
+- Per-NPC: цены, диалоги, доступ к услугам, готовность помочь бесплатно
+- 4 механики: убеждение, угроза, подарок, долг
+- Навыки: persuasion, intimidation, bartering, charisma
+- Bartering — 2 эффекта: скидка при покупке + надбавка при продаже
+- 20 важных NPC (постепенно) + 50–100 rule-based
+- Death penalty: потеря груза, маяк в кооп, спасение за время
+- New Game+ с новой сложностью, сохраняет что было
+- Сюжет 6–8 часов, расширяемо до 40 через песочницу
+- Торговля вспомогательная, динамические цены, фракции управляют магазинами (планета/система/сектор)
+- Кооп: server-authoritative, один умер — потеря груза + маяк
 
 ## 15. Геймдизайн — зафиксированные решения (2026-09-19)
 
