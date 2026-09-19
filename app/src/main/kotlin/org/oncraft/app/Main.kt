@@ -88,6 +88,7 @@ fun main(args: Array<String>) {
             dialogueRegistry = ctx.dialogueRegistry,
             dialogueActionApplier = dialogueActionApplier,
             playerSource = ctx.playerSource,
+            factionRegistry = ctx.factionRegistry,
             sessionLoader = ctx.sessionLoader
         )
 

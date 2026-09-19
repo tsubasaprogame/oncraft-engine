@@ -48,6 +48,7 @@ import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.dialogue.engine.DialogueContext
 import org.oncraft.dialogue.engine.DialogueSession
 import org.oncraft.dialogue.model.DialogueAction
+import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.mission.model.MissionLog
 import org.oncraft.save.model.GameSaveService
 import org.oncraft.player.model.PlayerSource
@@ -89,6 +90,7 @@ class QuestCli(
     val dialogueRegistry: DialogueRegistry? = null,
     val dialogueActionApplier: org.oncraft.dialogue.engine.DialogueActionApplier? = null,
     val playerSource: PlayerSource? = null,
+    private val factionRegistry: FactionRegistry? = null,
     private val renderer: QuestRenderer = QuestRenderer,
     private val sessionLoader: ((String) -> FlightSession?)? = null
 ) {
@@ -1061,7 +1063,8 @@ class QuestCli(
             lines += StyledText.normal("    ${messages.get("player.none")}")
         } else {
             state.reputation.forEach { (factionId, value) ->
-                lines += StyledText.normal("    $factionId: $value")
+                val fName = factionRegistry?.get(factionId)?.name ?: factionId
+                lines += StyledText.normal("    $fName: $value")
             }
         }
         println(AnsiRenderer.render(lines))

@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":mission-engine"))
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
+    implementation(project(":faction-model"))
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jline.terminal)
