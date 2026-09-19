@@ -52,6 +52,12 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - Координаты/фракция сохраняются, координаты восстанавливаются из location
   - В одной сессии (в памяти)
 
+- **Фаза 2 (прогресс)**:
+  - 2a: world-model + world-engine (LOD tiers)
+  - 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC в SystemSpawner, NpcFlag + NpcPriorityScorer
+  - 2c: NpcRelation (personal reputation)
+  - Fix: fractional velocity accumulation (position при thrust < 1.0)
+
 **Тесты**: 800+ (все зелёные).
 
 ---
@@ -203,6 +209,11 @@ enter ironhold
 1. **Реестр не сохраняется в save.** `instanceRegistry` — локальная переменная в main(). При перезапуске приложения — пустая. NPC создаются заново. Значит: в одной сессии NPC стабильны, между сессиями — нет. Это следующий подшаг — `:save-model` + InstanceSaveSection.
 2. **DEAD NPC не удаляются из реестра.** Если NPC убит — остаётся в registry навсегда. При fresh spawn добавится новый рядом. Backlog 2b-4: `cleanupDead()`.
 3. **ID не видны в Contacts.** Координаты совпадают — доказательство есть. Но чтобы видеть явно, можно было бы добавить `[a3f8c201]` в вывод. Backlog.
+
+### Фаза 2 — backlog интеграции
+- InstanceRegistry не сохраняется в save — NPC stable только в одной сессии (backlog 2b-5)
+- NpcPriorityScorer не интегрирован в tick (backlog)
+- NpcRelation не используется в gameplay (backlog)
 - `ControllerType.AI_PIRATE` у всех NPC (включая трейдеров).
 - Aspect ratio 50×20 при range ~950×950 даёт сжатие по Y.
 - `minDistanceFromPlayer` в SpawnRules — декоративный (хардкод в randomPosition).
