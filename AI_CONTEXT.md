@@ -68,23 +68,32 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - Main.kt: 350 → 113 строк (-68%)
   - createStarterShip: private → internal
 
-- **Фаза 2 (прогресс)** ✅ почти закрыта:
+- **Фаза 2 — ЗАКРЫТА** ✅ (2026-09-19)
   - 2a: world-model + world-engine (LOD tiers)
-  - 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC, NpcFlag + NpcPriorityScorer
+  - 2b-1..4: PersistentInstance, InstanceRegistry, persistent NPC,
+    NpcFlag + NpcPriorityScorer
   - 2c: NpcRelation (personal reputation, effectiveOpinion)
   - 2d-1..4: reputation end-to-end (QuestCompletedRule → faction rep) + 2d-4-fix (sync questFactions)
   - 2d-5a..c: faction-model + JSON (4 фракции), FileFactionSource, FactionRegistry в AppContext, показ имени фракции в player info
   - 2e-1..2: AppContext + main() refactored (350 → 113 строк)
   
 - **GUI-слой (ui-desktop)** ✅ работает:
-  - 2.5a: Compose Desktop + окно + google() Maven в build.gradle.kts
-  - 2.5b: GalaxyMap — 6 систем, 14 маршрутов, подписи, pan
-  - 2.5c: SystemMap + навигация Galaxy ↔ System
+  - 2.5a: Compose Desktop окно + jvmArgs для resource dirs
+  - 2.5b: GalaxyMap на Canvas (6 систем, 14 маршрутов, подписи, pan)
+  - 2.5c: SystemMap + навигация Screen.Galaxy ↔ Screen.System
   - 2.5d-1: PlayerHud (credits, HP, shield, fuel, rep) + AppContext + pan
-  - 2.5d-2: игрок (жёлтый) + NPC (по фракции: красные/бирюзовые) на SystemMap
-  - 2.5d-fix: credits из save (jvmArgs `-Doncraft.saves.dir`), оранжевая звезда
-  - 2.5e-1: посадка на планету → PlanetScreen (список facilities) → TakeOff
-  - 2.5e-2: клик на заведение → FacilityScreen ([Coming soon] + Back)
+  - 2.5d-2: игрок (жёлтый с обводкой) + NPC (по faction: red/teal/gray)
+  - 2.5d-fix: credits из save (`-Doncraft.saves.dir=../saves`), оранжевая звезда
+  - 2.5e-1: клик по планете → galaxyEngine.land → PlanetScreen → takeOff → Screen.System
+  - 2.5e-2: клик на facility → FacilityScreen (заглушка)
+  - 2.5f: DialogueScreen + actions (give_credits, set_flag) + observable HUD (playerRefresh++)
+  - 2.5g: QuestScreen + интеграция с QuestEngine + formatParam (9.0 → 9)
+
+### Полная GUI-петля
+GalaxyMap → SystemMap → PlanetScreen → FacilityScreen
+  → DialogueScreen (кредиты +500, HUD обновляется)
+  → QuestScreen (Campfire → Dark Cave → Treasure → Victory)
+  → Close → обратно на FacilityScreen
 
 **Тесты**: 800+ (все зелёные).
 
@@ -580,11 +589,115 @@ oncraft/
 
 ## Networking debt (переделать в Фазе 7)
 
+Правило: **не вызывать движки из Compose напрямую. Только через `ctx`.**
+Сейчас так и есть — не нарушай.
+
 - [ ] `playerRefresh++` в Main.kt → `Flow<PlayerState>` из сервера
+- [ ] `questTick++` в Main.kt → `Flow<QuestState>` из сервера
+- [ ] `dialogueTick++` → `Flow<DialogueSession>`
 - [ ] `sessionLoader: (String) -> FlightSession?` → `suspend (String) -> FlightSession?`
 - [ ] `ctx.galaxyEngine.land(...)` → `ctx.sendCommand(LandCommand(...))`
 - [ ] `AppContext` → интерфейс + `LocalAppContext` + `RemoteAppContext`
-- [ ] `Compose` UI должен читать state через `collectAsState()`, не через `produceState`
+- [ ] Compose UI: `produceState` → `collectAsState()`
+
+Оценка переделки: **1-2 дня**. Модели, движки, events — НЕ трогаются.
+
+---
+
+## Backlog UX (мелкие фиксы)
+
+### GUI
+- [ ] `YOU` накладывается на `alpha_centauri` label (сдвинуть под точку)
+- [ ] Blackwater обрезается справа (padding 80px мало)
+- [ ] Размер планет не зависит от `Planet.radius` (все 12f)
+- [ ] Нет tick-кнопки для симуляции полёта в GUI (только в CLI)
+- [ ] Нет команд thrust/turn/autopilot в GUI
+- [ ] Нет визуализации `land` на SystemMap (показать что на планете)
+
+### CLI
+- [ ] Кириллические `с`, `а` в командах не распознаются
+- [ ] `c 1` после COMPLETED → "индекс вне диапазона" (улучшить сообщение)
+- [ ] Дубликаты имён NPC (`Swift Dart` ×3)
+
+### Данные
+- [ ] `ControllerType.AI_PIRATE` у всех NPC, включая трейдеров
+- [ ] `SetFlag` в DialogueAction — TODO (нет storage)
+- [ ] `FailMission`, `TriggerEvent`, `ModifyShipStat`, `AddSkill`, 
+      `UnlockSystem` — TODO в PlayerDialogueActionApplier
+- [ ] `effectiveOpinion` в NpcRelation не используется
+- [ ] `NpcPriorityScorer` не вызывается в tick
+
+---
+
+## Backlog — крупные задачи
+
+### Перед Фазой 3 (бой)
+- [ ] **Save-секция для InstanceRegistry** — NPC persistent только в одной сессии
+- [ ] **2b-5**: интеграция NpcPriorityScorer в SystemSession.tick()
+- [ ] **QuestScreen завершение** — что происходит при Completed (награда игроку?)
+- [ ] **Рефакторинг QuestCli.kt** (74 KB монолит) → handlers
+
+### Фаза 3 — Бой
+- [ ] :combat-system — rule-based AI
+- [ ] :ai-pilot — поведение NPC
+- [ ] Бой в GUI (отдельный экран или overlay)
+
+### Фаза 4 — Квесты и контент
+- [ ] 2.5h — звук (3 звука: thrust, laser, explosion)
+- [ ] **Редактор квестов** (:quest-editor, Compose Desktop, 2-3 дня)
+- [ ] 20+ квестов в .qm
+- [ ] 30+ планет с описаниями
+- [ ] 500+ диалогов
+- [ ] Миссии (mission-engine)
+- [ ] Диалоги в GUI с conditions (кто/что доступно)
+
+### Фаза 5 — Director + LLM
+- [ ] :memory-model + :memory-engine
+- [ ] :npc-generator (ProceduralGenerator + LlmGenerator)
+- [ ] :director-model + :director-engine
+- [ ] Kotlin Script для квестов
+
+### Фаза 6-7 — UI, сеть
+- [ ] Меню (New Game, Load, Settings)
+- [ ] Save/Load UI
+- [ ] Настройки (язык, звук, графика)
+- [ ] :network-lan
+- [ ] :platform-steam
+
+---
+
+## Dialogue module — универсальность
+
+Модуль `:dialogue-model` + `:dialogue-engine` спроектирован УНИВЕРСАЛЬНО.
+Диалоги можно вызывать из ЛЮБОГО контекста:
+
+- **NpcTrigger** — диалог с NPC (прямая встреча)
+- **FacilityTrigger** — диалог в заведении (бармен, продавец)
+- **ShipBlueprintTrigger** — диалог при встрече с кораблём (патруль, пират)
+- **ShipInstanceTrigger** — диалог с конкретным кораблём
+- **SystemTrigger** — диалог при входе в систему
+- **EventTrigger** — диалог по событию (jump, land, item_added)
+- **ShipInRange** — корабль определённого blueprint в радиусе
+- **ScannerResult** — результат сканера
+- **Condition** — произвольная формула
+- **Manual** — ручной запуск (CLI/GUI)
+
+DialogueSource (кто говорит): NPC, FACTION, SHIP_COMPUTER, NARRATOR,
+DIRECTOR, SCANNER, SYSTEM, CUSTOM.
+
+DialogueMode (как отображается): PAUSE, OVERLAY, QUEUE, BLOCKING.
+
+DialogueScope (кто видит): ONLY_ME, PLAYERS_IN_ZONE, PLAYERS_IN_SYSTEM,
+ALL_PLAYERS, PARTY.
+
+**Это уже готово.** В GUI сейчас используется только Manual trigger —
+но архитектура поддерживает все 10.
+
+Будущие применения:
+- При входе в систему Sol → SHIP_COMPUTER приветствие (SystemTrigger)
+- При встрече с пиратским рейдером → диалог угрозы (ShipBlueprintTrigger)
+- При получении предмета → комментарий капитана (EventTrigger)
+- Результат сканирования → отчёт (ScannerResult)
 
 ---
 
