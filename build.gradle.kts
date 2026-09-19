@@ -5,7 +5,15 @@ plugins {
 allprojects {
     group = "org.oncraft"
     version = "0.1.0-SNAPSHOT"
-    repositories { mavenCentral() }
+    repositories {
+        google {
+            mavenContent {
+                includeGroupAndSubgroups("androidx")
+                includeGroupAndSubgroups("com.android")
+            }
+        }
+        mavenCentral()
+    }
 }
 
 subprojects {
