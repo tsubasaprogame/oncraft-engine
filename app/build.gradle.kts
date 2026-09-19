@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
     implementation(project(":world-engine"))
+    implementation(project(":reputation-engine"))
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)

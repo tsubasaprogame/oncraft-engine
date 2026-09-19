@@ -1,6 +1,9 @@
 package org.oncraft.app
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import org.oncraft.app.ai.StubQuestGenerator
 import org.oncraft.app.source.FileGalaxySource
 import org.oncraft.app.source.FilePlayerSource
@@ -50,6 +53,8 @@ import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.engine.InMemoryEventStore
+import org.oncraft.event.model.QuestStartedEvent
+import org.oncraft.event.model.GameEvent
 import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
@@ -267,6 +272,50 @@ fun main(args: Array<String>) {
 
     // Subscribe to events (auto-progress)
     eventBus.subscribe { event -> missionEngine.progress(event) }
+
+    // Reputation engine
+    val reputationScope = CoroutineScope(Dispatchers.Unconfined)
+    val reputationEngine = org.oncraft.reputation.engine.ReputationEngine()
+
+    // Reputation — track quest → faction mapping
+    val questFactions = mutableMapOf<String, String>()
+
+    reputationEngine.register(
+        org.oncraft.reputation.engine.rules.QuestCompletedRule(
+            factionBonus = 20,
+            factionIdProvider = { questId -> questFactions[questId]?.takeIf { it.isNotBlank() } }
+        )
+    )
+    eventBus.subscribe { event ->
+        if (event is QuestStartedEvent) {
+            reputationScope.launch {
+                val q = questEngine.currentQuest()
+                if (q is Result.Success && q.value != null) {
+                    questFactions[event.questId] = q.value!!.factionId ?: ""
+                }
+            }
+        }
+    }
+
+    eventBus.subscribe { event ->
+        reputationScope.launch {
+            val playerState = (playerEngine.current() as? Result.Success)?.value
+            if (playerState is PlayerState.Active) {
+                val context = org.oncraft.reputation.model.ReputationContext(
+                    currentReputation = playerState.reputation,
+                    currentTick = 0L,
+                    playerId = playerState.playerId,
+                    playerFactionId = null
+                )
+                val deltas = reputationEngine.process(event, context)
+                deltas.forEach { delta ->
+                    delta.changes.forEach { (factionId, d) ->
+                        playerEngine.addReputation(factionId, d)
+                    }
+                }
+            }
+        }
+    }
 
     // 9d. Dialogues
     val dialoguesDir = Paths.get(
