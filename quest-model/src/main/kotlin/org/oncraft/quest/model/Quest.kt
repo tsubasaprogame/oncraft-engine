@@ -9,7 +9,8 @@ data class Quest(
     @JsonProperty("startLocationId") val startLocationId: String,
     @JsonProperty("parameters") val parameters: List<Parameter> = emptyList(),
     @JsonProperty("locations") val locations: Map<String, Location>,
-    @JsonProperty("actions") val actions: Map<String, String> = emptyMap()
+    @JsonProperty("actions") val actions: Map<String, String> = emptyMap(),
+    @JsonProperty("factionId") val factionId: String? = null
 ) {
     companion object {
         /**

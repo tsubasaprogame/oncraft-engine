@@ -1,6 +1,7 @@
 {
   "id": "dark_forest",
   "title": "The Dark Forest",
+  "factionId": "federation",
   "version": "1.0",
   "startLocationId": "camp",
   "parameters": [

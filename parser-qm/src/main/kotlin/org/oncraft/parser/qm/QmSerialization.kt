@@ -14,7 +14,8 @@ data class QmQuestDto(
     @JsonProperty("startLocationId") val startLocationId: String,
     @JsonProperty("parameters") val parameters: List<QmParameterDto> = emptyList(),
     @JsonProperty("locations") val locations: Map<String, QmLocationDto>,
-    @JsonProperty("actions") val actions: Map<String, String> = emptyMap()
+    @JsonProperty("actions") val actions: Map<String, String> = emptyMap(),
+    @JsonProperty("factionId") val factionId: String? = null
 )
 
 data class QmParameterDto(
