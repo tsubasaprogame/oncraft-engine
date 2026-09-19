@@ -43,6 +43,10 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
 - EventBus (18+ типов)
 - i18n: EN + RU + 8 заглушек
 
+- **Полный игровой цикл** ✅ (проверено 2026-09-19)
+  - enter → autopilot → land → visit → leave → takeoff → start quest → choose → status
+  - Все 10 шагов работают без ошибок.
+
 **Тесты**: 800+ (все зелёные).
 
 ---
@@ -188,6 +192,7 @@ enter ironhold
 
 ### Известные мелочи (backlog)
 - Дубликаты имён NPC — у blueprint'ов фиксированный customName.
+- Кириллические `с`, `а`, `е` в CLI не распознаются. Нормализация — backlog.
 - `ControllerType.AI_PIRATE` у всех NPC (включая трейдеров).
 - Aspect ratio 50×20 при range ~950×950 даёт сжатие по Y.
 - `minDistanceFromPlayer` в SpawnRules — декоративный (хардкод в randomPosition).
