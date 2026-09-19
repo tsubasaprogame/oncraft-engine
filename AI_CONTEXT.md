@@ -78,7 +78,10 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - 2e-1..2: AppContext + main() refactored (350 → 113 строк)
 
 ### Backlog Фазы 2
-- 2d-5: data-driven rules из JSON (content/factions/*.json)
+- 2d-5a: faction-model + JSON (content/factions/*.json) ✅ — готово (4 фракции)
+- 2d-5b: интеграция FileFactionSource в AppContext ✅ — готово
+- 2d-5c: показ имени фракции в player info ✅ — готово (FactionRegistry в QuestCli)
+- 2d-5d: data-driven reputation rules из JSON (content/reputation_rules/*.json)
 - 2e: persuasion-engine (mini-game как в Обливионе)
 - 2b-5: интеграция NpcPriorityScorer в SystemSession.tick()
 - Save-секция для InstanceRegistry (NPC stable только в одной сессии)
@@ -480,7 +483,10 @@ oncraft/
 - 2e-1..2: AppContext + main() refactored (350 → 113 строк)
 
 ### Backlog Фазы 2
-- 2d-5: data-driven rules из JSON (content/factions/*.json)
+- 2d-5a: faction-model + JSON (content/factions/*.json) ✅ — готово (4 фракции)
+- 2d-5b: интеграция FileFactionSource в AppContext ✅ — готово
+- 2d-5c: показ имени фракции в player info ✅ — готово (FactionRegistry в QuestCli)
+- 2d-5d: data-driven reputation rules из JSON (content/reputation_rules/*.json)
 - 2e: persuasion-engine (mini-game как в Обливионе)
 - 2b-5: интеграция NpcPriorityScorer в SystemSession.tick()
 - Save-секция для InstanceRegistry (NPC stable только в одной сессии)
