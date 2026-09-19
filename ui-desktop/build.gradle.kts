@@ -15,6 +15,8 @@ dependencies {
     implementation(project(":ui-cli"))
     implementation(project(":system-state"))
     implementation(project(":galaxy-engine"))
+    implementation(project(":dialogue-model"))
+    implementation(project(":dialogue-engine"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }

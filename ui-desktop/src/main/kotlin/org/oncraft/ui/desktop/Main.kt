@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -29,7 +30,7 @@ import org.oncraft.player.model.PlayerState
 
 private sealed interface AppState {
     data object Loading : AppState
-    data class Ready(val ctx: AppContext, val player: PlayerState.Active) : AppState
+    data class Ready(val ctx: AppContext) : AppState
     data class Error(val message: String) : AppState
 }
 
@@ -38,6 +39,7 @@ private sealed interface Screen {
     data class System(val systemId: String) : Screen
     data class Planet(val planetId: String) : Screen
     data class Facility(val facilityId: String) : Screen
+    data class Dialogue(val dialogueId: String, val npcId: String) : Screen
 }
 
 private sealed interface PlanetUiState {
@@ -52,12 +54,7 @@ fun main() = application {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
                     val ctx = createAppContext(emptyArray())
-                    val playerState = (ctx.playerEngine.current() as? Result.Success)?.value
-                    if (playerState is PlayerState.Active) {
-                        AppState.Ready(ctx, playerState)
-                    } else {
-                        AppState.Error("PlayerState is not Active")
-                    }
+                    AppState.Ready(ctx)
                 } catch (e: Exception) {
                     AppState.Error("Init failed: ${e.message}")
                 }
@@ -73,16 +70,23 @@ fun main() = application {
                 ) {
                     Text(st.message, color = Color.Red)
                 }
-                is AppState.Ready -> OnCraftApp(st.ctx, st.player)
+                is AppState.Ready -> OnCraftApp(st.ctx)
             }
         }
     }
 }
 
 @Composable
-private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
+private fun OnCraftApp(ctx: AppContext) {
+    var playerRefresh by remember { mutableStateOf(0) }
+    val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
+        value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
+    }
     var screen by remember { mutableStateOf<Screen>(Screen.Galaxy) }
     var currentPlanetId by remember { mutableStateOf<String?>(null) }
+    var currentFacilityId by remember { mutableStateOf<String?>(null) }
+    var dialogueSessionId by remember { mutableStateOf<String?>(null) }
+    var dialogueTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         val r = ctx.galaxyEngine.current()
@@ -101,7 +105,7 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        PlayerHud(player, ctx.playerShipRef)
+        player?.let { p -> PlayerHud(p, ctx.playerShipRef) }
         Box(Modifier.fillMaxSize()) {
             when (val gs = galaxyState) {
                 is GalaxyLoadState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -165,6 +169,7 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
                                             when (val r = ctx.galaxyEngine.land(planetId)) {
                                                 is Result.Success -> {
                                                     currentPlanetId = planetId
+                                                    playerRefresh++
                                                     screen = Screen.Planet(planetId)
                                                 }
                                                 is Result.Failure -> {
@@ -205,6 +210,8 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
                                                 when (val r = ctx.galaxyEngine.takeOff()) {
                                                     is Result.Success -> {
                                                     currentPlanetId = null
+                                                    currentFacilityId = null
+                                                    playerRefresh++
                                                     val sysId = r.value.currentSystemId
                                                     if (sysId.isNotBlank()) {
                                                         screen = Screen.System(sysId)
@@ -245,12 +252,96 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
                                         FacilityScreen(
                                             facility = facility,
                                             planet = pr,
-                                            onBack = { screen = Screen.Planet(pr.id) }
+                                            onBack = { 
+                                                currentFacilityId = null
+                                                screen = Screen.Planet(pr.id) 
+                                            },
+                                            onTalk = {
+                                                currentFacilityId = s.facilityId
+                                                screen = Screen.Dialogue("tutorial_intro", "local_player")
+                                            }
                                         )
                                     } else {
                                         System.err.println("[Facility] not found: ${s.facilityId}")
                                         Box(Modifier.fillMaxSize(), Alignment.Center) {
                                             Text("Facility not found: ${s.facilityId}", color = Color.Red)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        is Screen.Dialogue -> {
+                            val de = ctx.dialogueEngine
+                            val registry = ctx.dialogueRegistry
+                            val dialogue = registry.get(s.dialogueId)
+                            
+                            if (de == null || dialogue == null) {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    Text("Dialogue not found: ${s.dialogueId}", color = Color.Red)
+                                }
+                            } else {
+                                LaunchedEffect(s.dialogueId) {
+                                    val r = de.start(s.dialogueId, s.npcId)
+                                    if (r is Result.Success) {
+                                        dialogueSessionId = r.value.sessionId
+                                    }
+                                }
+                                
+                                val sessionId = dialogueSessionId
+                                if (sessionId == null) {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                } else {
+                                    val session = de.getSession(sessionId)
+                                    if (session == null) {
+                                        Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                            Text("Session lost", color = Color.Red)
+                                        }
+                                    } else {
+                                        val context = org.oncraft.dialogue.engine.DialogueContext.EMPTY
+                                        val choices = de.getActiveChoices(sessionId, context)
+                                        val node = session.dialogue.findNode(session.state.currentNodeId)
+                                        if (node != null) {
+                                            key(dialogueTick) {
+                                                DialogueScreen(
+                                                    dialogueTitle = session.dialogue.title,
+                                                    currentNode = node,
+                                                    availableChoices = choices,
+                                                    onChoiceClick = { choiceId ->
+                                                        scope.launch {
+                                                            val r = de.selectChoice(sessionId, choiceId, context)
+                                                            if (r is Result.Success) {
+                                                                val exec = r.value
+                                                                
+                                                                // Применить все actions последовательно
+                                                                exec.executedActions.forEach { action ->
+                                                                    val applyResult = ctx.dialogueActionApplier.apply(action)
+                                                                    if (applyResult is Result.Failure) {
+                                                                        System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
+                                                                    }
+                                                                }
+                                                                playerRefresh++
+                                                                if (exec.nextNodeId == null) {
+                                                                    de.closeSession(sessionId)
+                                                                    dialogueSessionId = null
+                                                                    screen = Screen.Planet(currentPlanetId ?: "")
+                                                                } else {
+                                                                    dialogueTick++
+                                                                }
+                                                            } else {
+                                                                System.err.println("[Dialogue] select failed")
+                                                            }
+                                                        }
+                                                    },
+                                                    onClose = {
+                                                        de.closeSession(sessionId)
+                                                        dialogueSessionId = null
+                                                        val fid = currentFacilityId ?: ""
+                                                        screen = Screen.Facility(fid)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }

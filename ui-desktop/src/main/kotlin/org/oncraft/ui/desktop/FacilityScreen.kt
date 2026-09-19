@@ -29,6 +29,7 @@ fun FacilityScreen(
     facility: Facility,
     planet: Planet,
     onBack: () -> Unit,
+    onTalk: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -62,6 +63,15 @@ fun FacilityScreen(
                     color = Color(0xFF9E9E9E),
                     fontSize = 12.sp
                 )
+            }
+            if (onTalk != null) {
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onTalk,
+                    modifier = Modifier.align(Alignment.Start)
+                ) {
+                    Text("💬 Talk")
+                }
             }
             Spacer(Modifier.height(32.dp))
             Text(

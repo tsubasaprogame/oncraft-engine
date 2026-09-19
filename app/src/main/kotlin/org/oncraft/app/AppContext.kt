@@ -18,6 +18,7 @@ import org.oncraft.event.engine.InMemoryEventStore
 import org.oncraft.event.model.QuestStartedEvent
 import org.oncraft.dialogue.engine.DialogueEngine
 import org.oncraft.dialogue.engine.DialogueRegistry
+import org.oncraft.app.dialogue.PlayerDialogueActionApplier
 import org.oncraft.formula.Formula
 import org.oncraft.formula.FormulaContext
 import org.oncraft.formula.Value
@@ -79,6 +80,7 @@ class AppContext(
     val multiplayerEngine: MultiplayerEngine,
     val missionEngine: MissionEngine,
     val dialogueEngine: DialogueEngine,
+    val dialogueActionApplier: PlayerDialogueActionApplier,
     val reputationEngine: ReputationEngine,
 
     val blueprintSpawner: BlueprintSpawner,
@@ -293,6 +295,11 @@ suspend fun createAppContext(args: Array<String>): AppContext {
 
     val dialogueEngine = DialogueEngine(dialogueRegistry)
 
+    val dialogueActionApplier = PlayerDialogueActionApplier(
+        playerEngine = playerEngine,
+        missionEngine = missionEngine
+    )
+
     // 14. Systems dir + player ship ref
     val systemsDir = Paths.get(
         System.getProperty("oncraft.systems.dir") ?: "content/systems"
@@ -347,6 +354,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         multiplayerEngine = multiplayerEngine,
         missionEngine = missionEngine,
         dialogueEngine = dialogueEngine,
+        dialogueActionApplier = dialogueActionApplier,
         reputationEngine = reputationEngine,
         blueprintSpawner = blueprintSpawner,
         instanceRegistry = instanceRegistry,

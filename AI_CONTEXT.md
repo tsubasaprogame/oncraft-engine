@@ -578,6 +578,16 @@ oncraft/
 
 ---
 
+## Networking debt (переделать в Фазе 7)
+
+- [ ] `playerRefresh++` в Main.kt → `Flow<PlayerState>` из сервера
+- [ ] `sessionLoader: (String) -> FlightSession?` → `suspend (String) -> FlightSession?`
+- [ ] `ctx.galaxyEngine.land(...)` → `ctx.sendCommand(LandCommand(...))`
+- [ ] `AppContext` → интерфейс + `LocalAppContext` + `RemoteAppContext`
+- [ ] `Compose` UI должен читать state через `collectAsState()`, не через `produceState`
+
+---
+
 Обновлять при значительных изменениях.
 При новой сессии — скинуть первым сообщением.
 
