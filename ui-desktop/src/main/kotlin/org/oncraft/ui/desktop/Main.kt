@@ -96,17 +96,17 @@ private fun OnCraftApp(ctx: AppContext, player: PlayerState.Active) {
                             onSystemClick = { screen = Screen.System(it) }
                         )
                         is Screen.System -> {
-                            val systemMap = remember(s.systemId) {
-                                SystemMapLoader.load(s.systemId)
+                            val session = remember(s.systemId) {
+                                ctx.sessionLoader(s.systemId)
                             }
-                            if (systemMap != null) {
+                            if (session != null) {
                                 SystemMapView(
-                                    systemMap = systemMap,
+                                    session = session,
                                     onBack = { screen = Screen.Galaxy }
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                    Text("Failed to load: ${s.systemId}", color = Color.Red)
+                                    Text("Failed to load system: ${s.systemId}", color = Color.Red)
                                 }
                             }
                         }

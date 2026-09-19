@@ -12,6 +12,8 @@ dependencies {
     implementation(project(":player-engine"))
     implementation(project(":player-model"))
     implementation(project(":ship-model"))
+    implementation(project(":ui-cli"))
+    implementation(project(":system-state"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }

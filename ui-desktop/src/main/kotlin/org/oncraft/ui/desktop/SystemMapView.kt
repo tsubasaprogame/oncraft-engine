@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,19 +21,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.grid.model.SystemMap
+import org.oncraft.system.state.ShipInSpace
+import org.oncraft.ui.cli.FlightSession
 
 @Composable
 fun SystemMapView(
-    systemMap: SystemMap,
+    session: FlightSession,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val systemMap = session.map
+    val rawShips = session.state.ships.values.toList()
+    val playerShipId = session.playerShip()?.shipId
     val density = LocalDensity.current
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -50,6 +57,16 @@ fun SystemMapView(
             val sx = paddingPx + (x.toDouble() / mapW).toFloat() * w + panOffset.x
             val sy = paddingPx + (y.toDouble() / mapH).toFloat() * h + panOffset.y
             return Offset(sx, sy)
+        }
+
+        fun shipColor(s: org.oncraft.system.state.ShipInSpace): Color {
+            val isPlayer = s.shipId == playerShipId
+            return when {
+                isPlayer -> Color(0xFFFFEB3B)
+                s.faction == "pirates" || s.faction == "corsairs" -> Color(0xFFEF5350)
+                s.faction == "traders" -> Color(0xFF26A69A)
+                else -> Color(0xFF9E9E9E)
+            }
         }
 
         // Слой 1: Canvas — фигуры
@@ -87,6 +104,23 @@ fun SystemMapView(
             systemMap.planets.forEach { p ->
                 val pos = toScreen(p.coordinates.x, p.coordinates.y)
                 drawCircle(Color(0xFF4FC3F7), radius = 12f, center = pos)
+            }
+
+            // Корабли — жёлтые/цветные точки
+            rawShips.forEach { s ->
+                val pos = toScreen(s.coordinates.x, s.coordinates.y)
+                val isPlayer = s.shipId == playerShipId
+                val color = shipColor(s)
+                val radius = if (isPlayer) 9f else 6f
+                drawCircle(color = color, radius = radius, center = pos)
+                if (isPlayer) {
+                    drawCircle(
+                        color = Color(0xFF000000),
+                        radius = radius + 3f,
+                        center = pos,
+                        style = Stroke(width = 2f)
+                    )
+                }
             }
         }
 
@@ -128,6 +162,24 @@ fun SystemMapView(
             )
         }
 
+        // Подписи кораблей
+        rawShips.forEach { s ->
+            val pos = toScreen(s.coordinates.x, s.coordinates.y)
+            val isPlayer = s.shipId == playerShipId
+            val label = if (isPlayer) "YOU"
+                        else "${s.faction ?: "?"}: ${s.shipId.takeLast(8)}"
+            val color = if (isPlayer) Color(0xFFFFEB3B) else Color(0xFFBDBDBD)
+            Text(
+                text = label,
+                color = color,
+                fontSize = 9.sp,
+                modifier = Modifier.offset(
+                    x = with(density) { pos.x.toDp() } + 10.dp,
+                    y = with(density) { pos.y.toDp() } - 5.dp
+                )
+            )
+        }
+
         // Кнопка "Back"
         Button(
             onClick = onBack,
@@ -143,6 +195,14 @@ fun SystemMapView(
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.TopCenter).padding(20.dp)
+        )
+
+        // Счётчик кораблей
+        Text(
+            text = "Ships: ${rawShips.size}",
+            color = Color(0xFFB0C4DE),
+            fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
         )
     }
 }
