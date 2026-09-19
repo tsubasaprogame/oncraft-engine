@@ -415,3 +415,5 @@ oncraft/
     - thrust 0..1 (коэрсится), turn left|right 0..1, turn <degrees> 0..360, autopilot <id>|<x> <y>
     - tick <n> — сдвигает позицию, считает velocity/heading
     - Autopilot летит к цели, останавливается у неё
+    - enter <system> сам загружает galaxy (lazy) — 'map' перед 'enter' не нужен
+    - handleLand/handleTakeOff/handleVisit — видимые ошибки вместо тихих return
