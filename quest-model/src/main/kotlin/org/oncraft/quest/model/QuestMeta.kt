@@ -11,5 +11,6 @@ data class QuestMeta(
     @JsonProperty("fileName") val fileName: String,
     @JsonProperty("title") val title: String,
     @JsonProperty("factionId") val factionId: String? = null,
-    @JsonProperty("version") val version: String = "1.0"
+    @JsonProperty("version") val version: String = "1.0",
+    @JsonProperty("triggers") val triggers: List<QuestTrigger> = emptyList()
 )

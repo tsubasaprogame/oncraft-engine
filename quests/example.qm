@@ -2,6 +2,9 @@
   "id": "dark_forest",
   "title": "The Dark Forest",
   "factionId": "federation",
+  "triggers": [
+    { "kind": "facility", "facilityId": "earth_spaceport" }
+  ],
   "version": "1.0",
   "startLocationId": "camp",
   "parameters": [

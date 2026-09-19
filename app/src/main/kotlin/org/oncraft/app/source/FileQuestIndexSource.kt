@@ -29,12 +29,31 @@ class FileQuestIndexSource(
                         System.err.println("[QuestIndex] no id in $file")
                         return@map null
                     }
+                    val triggersNode = tree.get("triggers")
+                    val parsedTriggers: List<org.oncraft.quest.model.QuestTrigger> =
+                        if (triggersNode != null && triggersNode.isArray) {
+                            triggersNode.mapNotNull { node ->
+                                try {
+                                    mapper.treeToValue(node, org.oncraft.quest.model.QuestTrigger::class.java)
+                                } catch (e: Exception) {
+                                    System.err.println("[QuestIndex] failed to parse trigger in $file: ${e.message}")
+                                    null
+                                }
+                            }
+                        } else {
+                            emptyList()
+                        }
+                    val finalTriggers = if (parsedTriggers.isEmpty())
+                        listOf(org.oncraft.quest.model.QuestTrigger.Manual)
+                    else parsedTriggers
+
                     QuestMeta(
                         id = id,
                         fileName = file.fileName.toString(),
                         title = tree.get("title")?.asText() ?: id,
                         factionId = tree.get("factionId")?.asText(),
-                        version = tree.get("version")?.asText() ?: "1.0"
+                        version = tree.get("version")?.asText() ?: "1.0",
+                        triggers = finalTriggers
                     )
                 } catch (e: Exception) {
                     System.err.println("[QuestIndex] failed $file: ${e.message}")
