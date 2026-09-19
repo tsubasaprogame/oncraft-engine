@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.i18n.Messages
 import org.oncraft.quest.model.QuestMeta
 
 @Composable
@@ -26,6 +27,7 @@ fun QuestListScreen(
     quests: List<QuestMeta>,
     onQuestClick: (fileName: String) -> Unit,
     onBack: () -> Unit,
+    messages: Messages,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -40,28 +42,29 @@ fun QuestListScreen(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.Start)
             ) {
-                Text("\u2190 Back")
+                Text(messages.get("ui.back"))
             }
             Spacer(Modifier.height(24.dp))
             Text(
-                text = "Available Quests (${quests.size})",
+                text = messages.get("ui.quest_list_title", quests.size),
                 color = Color(0xFFFFD54F),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(16.dp))
             if (quests.isEmpty()) {
-                Text("(no quests available)", color = Color(0xFF9E9E9E), fontSize = 13.sp)
+                Text(messages.get("ui.quest_list_empty"), color = Color(0xFF9E9E9E), fontSize = 13.sp)
             } else {
                 quests.forEach { q ->
+                    val faction = q.factionId
                     Button(
                         onClick = { onQuestClick(q.fileName) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(q.title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            val sub = if (q.factionId != null)
-                                "faction: ${q.factionId}  \u2022  ${q.fileName}"
+                            val sub = if (faction != null)
+                                messages.get("ui.quest_list_item", faction, q.fileName)
                             else q.fileName
                             Text(sub, color = Color(0xFFB0C4DE), fontSize = 11.sp)
                         }

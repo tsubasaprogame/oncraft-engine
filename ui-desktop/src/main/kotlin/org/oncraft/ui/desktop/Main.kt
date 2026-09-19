@@ -34,7 +34,9 @@ import org.oncraft.app.createAppContext
 import org.oncraft.core.errors.Result
 import org.oncraft.core.errors.Result.Failure
 import org.oncraft.core.errors.Result.Success
+import org.oncraft.i18n.MessagesRegistry
 import org.oncraft.player.model.PlayerState
+import org.oncraft.player.model.withMissionLog
 import org.oncraft.quest.model.QuestTriggerContext
 import org.oncraft.quest.model.matches
 
@@ -52,6 +54,7 @@ private sealed interface Screen {
     data class Dialogue(val dialogueId: String, val npcId: String) : Screen
     data class QuestList(val facilityId: String) : Screen
     data class Quest(val facilityId: String, val fileName: String) : Screen
+    data class Missions(val returnTo: Screen) : Screen
 }
 
 private sealed interface PlanetUiState {
@@ -102,7 +105,11 @@ private fun OnCraftApp(ctx: AppContext) {
     var questTick by remember { mutableStateOf(0) }
     var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
     var questError by remember { mutableStateOf<String?>(null) }
+    var missionTick by remember { mutableStateOf(0) }
     var currentLanguage by remember { mutableStateOf("en") }
+    val messages = remember(currentLanguage) {
+        MessagesRegistry.forLocale(currentLanguage)
+    }
 
     LaunchedEffect(Unit) {
         val r = ctx.galaxyEngine.current()
@@ -129,7 +136,11 @@ private fun OnCraftApp(ctx: AppContext) {
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
                     ctx.questSource.language = newLang
-                }
+                },
+                onMissionsClick = if (screen !is Screen.Missions) {
+                    { screen = Screen.Missions(screen) }
+                } else null,
+                messages = messages
             )
         }
         Box(Modifier.fillMaxSize()) {
@@ -203,7 +214,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 }
                                             }
                                         }
-                                    }
+                                    },
+                                    messages = messages
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -254,7 +266,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                         },
                                         onFacilityClick = { facilityId ->
                                             screen = Screen.Facility(facilityId)
-                                        }
+                                        },
+                                        messages = messages
                                     )
                                 }
                             }
@@ -289,7 +302,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                             onQuests = {
                                                 currentFacilityId = s.facilityId
                                                 screen = Screen.QuestList(s.facilityId)
-                                            }
+                                            },
+                                            messages = messages
                                         )
                                     } else {
                                         System.err.println("[Facility] not found: ${s.facilityId}")
@@ -369,7 +383,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                                         dialogueSessionId = null
                                                         val fid = currentFacilityId ?: ""
                                                         screen = Screen.Facility(fid)
-                                                    }
+                                                    },
+                                                    messages = messages
                                                 )
                                             }
                                         }
@@ -399,7 +414,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                 onQuestClick = { fileName ->
                                     screen = Screen.Quest(s.facilityId, fileName)
                                 },
-                                onBack = { screen = Screen.Facility(s.facilityId) }
+                                onBack = { screen = Screen.Facility(s.facilityId) },
+                                messages = messages
                             )
                         }
                         is Screen.Quest -> {
@@ -485,10 +501,83 @@ private fun OnCraftApp(ctx: AppContext) {
                                         onClose = {
                                             questLoadedQuestId = null
                                             screen = Screen.Facility(currentFacilityId ?: "")
-                                        }
+                                        },
+                                        messages = messages
                                     )
                                 }
                             }
+                        }
+                        is Screen.Missions -> {
+                            val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(
+                                initialValue = null, missionTick
+                            ) {
+                                value = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                            }
+
+                            val progress by produceState<org.oncraft.mission.engine.PlayerProgress>(
+                                initialValue = org.oncraft.mission.engine.PlayerProgress.EMPTY
+                            ) {
+                                val ps = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState
+                                if (ps == null || ps !is PlayerState.Active) {
+                                    value = org.oncraft.mission.engine.PlayerProgress.EMPTY
+                                } else {
+                                    val items = ps.inventory.all()
+                                        .groupBy { it.templateId }
+                                        .mapValues { entry -> entry.value.sumOf { it.count } }
+                                    value = org.oncraft.mission.engine.PlayerProgress(
+                                        items = items,
+                                        reputation = ps.reputation,
+                                        completedMissionIds = ps.missionLog.completed.map { it.mission.id }.toSet()
+                                    )
+                                }
+                            }
+
+                            val available by produceState<List<org.oncraft.mission.model.Mission>>(
+                                initialValue = emptyList()
+                            ) {
+                                val gs = galaxyState
+                                val prog = progress
+                                if (gs == null) {
+                                    value = emptyList()
+                                } else {
+                                    val result = ctx.missionEngine.availableAt(
+                                        systemId = gs.currentSystemId ?: "",
+                                        planetId = gs.currentPlanetId ?: "",
+                                        facilityId = gs.currentFacilityId ?: "",
+                                        progress = prog
+                                    )
+                                    value = result
+                                }
+                            }
+
+                            val log by produceState<org.oncraft.mission.model.MissionLog>(
+                                initialValue = org.oncraft.mission.model.MissionLog.EMPTY
+                            ) {
+                                value = ctx.missionEngine.log()
+                            }
+
+                            MissionScreen(
+                                available = available,
+                                active = log.active,
+                                completed = log.completed,
+                                onAccept = { missionId ->
+                                    scope.launch {
+                                        val prog = progress
+                                        val r = ctx.missionEngine.accept(missionId, prog)
+                                        if (r is Success) {
+                                            val updatedPlayer = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
+                                                ?: run { System.err.println("[Missions] cannot read player"); return@launch }
+                                            val updated = updatedPlayer.withMissionLog(r.value)
+                                            ctx.playerEngine.restore(updated)
+                                            missionTick++
+                                        } else if (r is Failure) {
+                                            System.err.println("[Missions] accept failed: ${r.error.message}")
+                                        }
+                                    }
+                                },
+                                onBack = { screen = s.returnTo },
+                                messages = messages
+                            )
                         }
                     }
                 }

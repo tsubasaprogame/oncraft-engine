@@ -31,12 +31,14 @@ import androidx.compose.ui.unit.sp
 import org.oncraft.grid.model.SystemMap
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
+import org.oncraft.i18n.Messages
 
 @Composable
 fun SystemMapView(
     session: FlightSession,
     onBack: () -> Unit,
     onPlanetClick: (planetId: String) -> Unit,
+    messages: Messages,
     modifier: Modifier = Modifier
 ) {
     val systemMap = session.map
@@ -201,12 +203,12 @@ fun SystemMapView(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
         ) {
-            Text("← Back to Galaxy")
+            Text("← ${messages.get("ui.back_to_galaxy")}")
         }
 
         // Заголовок
         Text(
-            text = "System: ${systemMap.systemId}",
+            text = "${messages.get("ui.system")}: ${systemMap.systemId}",
             color = Color(0xFFFFD54F),
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
@@ -215,7 +217,7 @@ fun SystemMapView(
 
         // Счётчик кораблей
         Text(
-            text = "Ships: ${rawShips.size}",
+            text = "${messages.get("ui.ships")}: ${rawShips.size}",
             color = Color(0xFFB0C4DE),
             fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.galaxy.model.Facility
 import org.oncraft.galaxy.model.Planet
+import org.oncraft.i18n.Messages
 
 /**
  * Экран заведения внутри планеты.
@@ -31,6 +32,7 @@ fun FacilityScreen(
     onBack: () -> Unit,
     onTalk: (() -> Unit)? = null,
     onQuests: (() -> Unit)? = null,
+    messages: Messages,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -42,7 +44,7 @@ fun FacilityScreen(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.Start)
             ) {
-                Text("← Back to ${planet.name}")
+                Text(messages.get("ui.back_to_planet", planet.name))
             }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -71,7 +73,7 @@ fun FacilityScreen(
                     onClick = onTalk,
                     modifier = Modifier.align(Alignment.Start)
                 ) {
-                    Text("💬 Talk")
+                    Text(messages.get("ui.talk"))
                 }
             }
             if (onQuests != null) {
@@ -80,12 +82,12 @@ fun FacilityScreen(
                     onClick = onQuests,
                     modifier = Modifier.align(Alignment.Start)
                 ) {
-                    Text("📜 Quests")
+                    Text(messages.get("ui.quests"))
                 }
             }
             Spacer(Modifier.height(32.dp))
             Text(
-                text = "[Coming soon]",
+                text = messages.get("ui.coming_soon"),
                 color = Color(0xFF616161),
                 fontSize = 14.sp
             )

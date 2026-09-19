@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.dialogue.model.DialogueChoice
 import org.oncraft.dialogue.model.DialogueNode
+import org.oncraft.i18n.Messages
 
 /**
  * Экран диалога с NPC.
@@ -34,6 +35,7 @@ fun DialogueScreen(
     availableChoices: List<DialogueChoice>,
     onChoiceClick: (choiceId: String) -> Unit,
     onClose: () -> Unit,
+    messages: Messages,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -48,7 +50,7 @@ fun DialogueScreen(
                 onClick = onClose,
                 modifier = Modifier.align(Alignment.Start)
             ) {
-                Text("← Close")
+                Text(messages.get("ui.close"))
             }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -75,7 +77,7 @@ fun DialogueScreen(
             Spacer(Modifier.height(24.dp))
             if (availableChoices.isEmpty()) {
                 Text(
-                    text = "(End of dialogue)",
+                    text = messages.get("ui.dialogue_end"),
                     color = Color(0xFF9E9E9E),
                     fontSize = 12.sp
                 )
@@ -84,7 +86,7 @@ fun DialogueScreen(
                     onClick = onClose,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Close")
+                    Text(messages.get("ui.close"))
                 }
             } else {
                 availableChoices.forEach { choice ->

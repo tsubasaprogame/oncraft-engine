@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,8 @@ fun PlayerHud(
     ship: ShipInstance,
     currentLanguage: String,
     onLanguageChange: (String) -> Unit,
+    messages: org.oncraft.i18n.Messages,
+    onMissionsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -41,7 +44,7 @@ fun PlayerHud(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Pilot: ${playerState.name}",
+                text = "${messages.get("ui.pilot")}: ${playerState.name}",
                 color = Color(0xFFB0C4DE),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
@@ -52,6 +55,15 @@ fun PlayerHud(
                 fontSize = 13.sp
             )
             Spacer(Modifier.width(8.dp))
+            if (onMissionsClick != null) {
+                Button(
+                    onClick = onMissionsClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("📋", fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             Button(
                 onClick = {
                     onLanguageChange(if (currentLanguage == "en") "ru" else "en")
@@ -67,17 +79,17 @@ fun PlayerHud(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Credits: ${playerState.credits}",
+                text = "${messages.get("ui.credits")}: ${playerState.credits}",
                 color = Color(0xFFFFD54F),
                 fontSize = 12.sp
             )
             Text(
-                text = "HP: ${ship.hullHp}/${ship.maxHullHp}  Shield: ${ship.shieldHp}/${ship.maxShieldHp}",
+                text = "${messages.get("ui.hp")}: ${ship.hullHp}/${ship.maxHullHp}  ${messages.get("ui.shield")}: ${ship.shieldHp}/${ship.maxShieldHp}",
                 color = Color(0xFF80CBC4),
                 fontSize = 12.sp
             )
             Text(
-                text = "Fuel: ${"%.1f".format(ship.fuel)}/${"%.1f".format(ship.maxFuel)}",
+                text = "${messages.get("ui.fuel")}: ${"%.1f".format(ship.fuel)}/${"%.1f".format(ship.maxFuel)}",
                 color = Color(0xFFFFA726),
                 fontSize = 12.sp
             )
@@ -85,7 +97,7 @@ fun PlayerHud(
         if (playerState.reputation.isNotEmpty()) {
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "Rep: " + playerState.reputation.entries.joinToString("  ") { "${it.key}: ${it.value}" },
+                text = "${messages.get("ui.rep")}: " + playerState.reputation.entries.joinToString("  ") { "${it.key}: ${it.value}" },
                 color = Color(0xFFCE93D8),
                 fontSize = 11.sp
             )

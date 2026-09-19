@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.i18n.Messages
 import org.oncraft.quest.model.Location
 import org.oncraft.quest.model.Transition
 
@@ -36,6 +37,7 @@ fun QuestScreen(
     questStatus: String,
     onTransitionClick: (transitionId: String) -> Unit,
     onClose: () -> Unit,
+    messages: Messages,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -50,7 +52,7 @@ fun QuestScreen(
                 onClick = onClose,
                 modifier = Modifier.align(Alignment.Start)
             ) {
-                Text("← Close Quest")
+                Text(messages.get("ui.close_quest"))
             }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -61,7 +63,7 @@ fun QuestScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Status: $questStatus",
+                text = messages.get("ui.quest_status", questStatus),
                 color = when (questStatus) {
                     "ACTIVE" -> Color(0xFF4FC3F7)
                     "COMPLETED" -> Color(0xFF66BB6A)
@@ -86,7 +88,7 @@ fun QuestScreen(
             if (parameters.isNotEmpty()) {
                 Spacer(Modifier.height(20.dp))
                 Text(
-                    text = "Parameters:",
+                    text = messages.get("ui.parameters"),
                     color = Color(0xFFB0C4DE),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
@@ -103,7 +105,7 @@ fun QuestScreen(
             Spacer(Modifier.height(24.dp))
             if (location.terminal || availableTransitions.isEmpty()) {
                 Text(
-                    text = "(End of quest)",
+                    text = messages.get("ui.quest_end"),
                     color = Color(0xFF9E9E9E),
                     fontSize = 13.sp
                 )
@@ -112,7 +114,7 @@ fun QuestScreen(
                     onClick = onClose,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Close")
+                    Text(messages.get("ui.close"))
                 }
             } else {
                 availableTransitions.forEachIndexed { idx, t ->

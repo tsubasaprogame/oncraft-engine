@@ -19,6 +19,9 @@ dependencies {
     implementation(project(":dialogue-engine"))
     implementation(project(":quest-model"))
     implementation(project(":engine"))
+    implementation(project(":mission-model"))
+    implementation(project(":mission-engine"))
+    implementation(project(":i18n"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
