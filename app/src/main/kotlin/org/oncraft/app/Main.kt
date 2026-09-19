@@ -237,6 +237,12 @@ fun main(args: Array<String>) {
     System.err.println("Loaded ${blueprintRegistry.size()} blueprints")
 
     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
+    val instanceRegistry = org.oncraft.world.engine.InstanceRegistry()
+    val systemSpawner = org.oncraft.app.system.SystemSpawner(
+        blueprintRegistry,
+        blueprintSpawner,
+        instanceRegistry
+    )
 
     // 9b. Missions
     val missionsDir = Paths.get(
@@ -318,10 +324,7 @@ fun main(args: Array<String>) {
                     if (playerShipRef != null) {
                         val initial = SystemSession.start(r.value, playerShipRef)
                         val systemSeed = gameSeed.xor(systemId.hashCode().toLong())
-                        val populated = SystemSpawner(
-                            blueprintRegistry,
-                            blueprintSpawner
-                        ).populate(
+                        val populated = systemSpawner.populate(
                             map = r.value,
                             playerShipId = playerShipRef.id,
                             currentState = initial.state,

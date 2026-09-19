@@ -29,6 +29,7 @@ dependencies {
     implementation(project(":mission-engine"))
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
+    implementation(project(":world-engine"))
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)

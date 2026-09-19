@@ -1,0 +1,30 @@
+warning: in the working copy of 'app/src/main/kotlin/org/oncraft/app/Main.kt', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/app/src/main/kotlin/org/oncraft/app/Main.kt b/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[1mindex e2929ac..1cb6313 100644[m
+[1m--- a/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[1m+++ b/app/src/main/kotlin/org/oncraft/app/Main.kt[m
+[36m@@ -237,6 +237,12 @@[m [mfun main(args: Array<String>) {[m
+     System.err.println("Loaded ${blueprintRegistry.size()} blueprints")[m
+ [m
+     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())[m
+[32m+[m[32m    val instanceRegistry = org.oncraft.world.engine.InstanceRegistry()[m
+[32m+[m[32m    val systemSpawner = org.oncraft.app.system.SystemSpawner([m
+[32m+[m[32m        blueprintRegistry,[m
+[32m+[m[32m        blueprintSpawner,[m
+[32m+[m[32m        instanceRegistry[m
+[32m+[m[32m    )[m
+ [m
+     // 9b. Missions[m
+     val missionsDir = Paths.get([m
+[36m@@ -318,10 +324,7 @@[m [mfun main(args: Array<String>) {[m
+                     if (playerShipRef != null) {[m
+                         val initial = SystemSession.start(r.value, playerShipRef)[m
+                         val systemSeed = gameSeed.xor(systemId.hashCode().toLong())[m
+[31m-                        val populated = SystemSpawner([m
+[31m-                            blueprintRegistry,[m
+[31m-                            blueprintSpawner[m
+[31m-                        ).populate([m
+[32m+[m[32m                        val populated = systemSpawner.populate([m
+                             map = r.value,[m
+                             playerShipId = playerShipRef.id,[m
+                             currentState = initial.state,[m
