@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ fun PlayerHud(
     currentLanguage: String,
     onLanguageChange: (String) -> Unit,
     messages: org.oncraft.i18n.Messages,
+    breadcrumb: String,
     onMissionsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -72,6 +74,15 @@ fun PlayerHud(
             ) {
                 Text(currentLanguage.uppercase(), fontSize = 11.sp)
             }
+        }
+        if (breadcrumb.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = breadcrumb,
+                color = Color(0xFF9E9E9E),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal
+            )
         }
         Spacer(Modifier.width(4.dp))
         Row(

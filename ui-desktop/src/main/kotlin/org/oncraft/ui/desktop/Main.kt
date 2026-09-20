@@ -127,6 +127,39 @@ private fun OnCraftApp(ctx: AppContext) {
         }
     }
 
+    var breadcrumbTick by remember { mutableStateOf(0) }
+    LaunchedEffect(screen) { breadcrumbTick++ }
+
+    val breadcrumb by produceState<String>(initialValue = "", breadcrumbTick) {
+        val gs = galaxyState as? GalaxyLoadState.Ready ?: run { value = ""; return@produceState }
+        val galaxy = gs.galaxy
+        val state = (ctx.galaxyEngine.current() as? Result.Success)?.value
+            ?: run { value = ""; return@produceState }
+        val currentScreen = screen
+
+        val parts = mutableListOf<String>()
+        parts += "\uD83C\uDF0C" // Galaxy emoji
+
+        val sysId = when (currentScreen) {
+            is Screen.System -> currentScreen.systemId
+            else -> galaxy.startSystemId
+        }
+        val sys = galaxy.systems[sysId]
+        if (sys != null) {
+            parts += sys.name
+            val planet = sys.planets.find { it.id == state.currentPlanetId }
+            if (planet != null) {
+                parts += planet.name
+                val facility = planet.facilities.find { it.id == state.currentFacilityId }
+                if (facility != null) {
+                    parts += facility.name
+                }
+            }
+        }
+
+        value = parts.joinToString(" > ")
+    }
+
     Column(Modifier.fillMaxSize()) {
         player?.let { p ->
             PlayerHud(
@@ -137,6 +170,7 @@ private fun OnCraftApp(ctx: AppContext) {
                     currentLanguage = newLang
                     ctx.questSource.language = newLang
                 },
+                breadcrumb = breadcrumb,
                 onMissionsClick = if (screen !is Screen.Missions) {
                     { screen = Screen.Missions(screen) }
                 } else null,
