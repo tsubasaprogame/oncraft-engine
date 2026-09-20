@@ -25,8 +25,8 @@ import kotlin.math.sin
  */
 class FlightEngine(
     private val maxTurnRatePerTick: Double = PI / 8,
-    private val maxSpeed: Double = 30.0,
-    private val maxAccel: Double = 20.0,
+    private val maxSpeed: Double = 1.0,
+    private val maxAccel: Double = 0.8,
     private val autopilotTurnMultiplier: Double = 2.0
 ) {
 
@@ -84,8 +84,8 @@ class FlightEngine(
         val dy = (target.y - ship.coordinates.y).toDouble()
         val dist = kotlin.math.sqrt(dx * dx + dy * dy)
 
-        // Зона 1: СТОП (<= 5 units)
-        if (dist <= 5.0) {
+        // Зона 1: СТОП (<= 5 units), только если нет tracking цели
+        if (dist <= 5.0 && ship.targetObjectId == null) {
             return ship.copy(
                 velocity = Velocity.ZERO,
                 targetCoordinates = null

@@ -137,17 +137,54 @@ class SystemSession(
 
         map.findPlanet(targetId)?.let { planet ->
             val pos = planet.positionAt(tick)
-            return GridNavigator.distance(ship.coordinates, pos) <= planet.radius
+            return GridNavigator.distance(ship.coordinates, pos) <= 5.0
         }
 
         map.findMoon(targetId)?.let { moon ->
             val parent = map.findPlanet(moon.parentPlanetId) ?: return false
             val parentPos = parent.positionAt(tick)
             val moonPos = moon.positionAt(parentPos, tick)
-            return GridNavigator.distance(ship.coordinates, moonPos) <= moon.radius
+            return GridNavigator.distance(ship.coordinates, moonPos) <= 5.0
         }
 
         return false
+    }
+
+    /**
+     * Очистить автопилот.
+     */
+    fun clearAutopilot(): OnCraftResult<SystemState> {
+        val ship = playerShip()
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Player ship not found")
+            )
+        state = state.withShip(ship.copy(
+            targetCoordinates = null,
+            targetObjectId = null
+        ))
+        return OnCraftResult.Success(state)
+    }
+
+    /**
+     * Переместить ship на позицию планеты/луны (после land).
+     * Чтобы при takeoff ship стартовал от планеты, не от старой точки.
+     */
+    fun teleportPlayerTo(targetId: String): OnCraftResult<SystemState> {
+        val ship = playerShip()
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Player ship not found")
+            )
+        val coords = resolveTarget(targetId)
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Target not found: $targetId")
+            )
+        state = state.withShip(ship.copy(
+            coordinates = coords,
+            velocity = Velocity.ZERO,
+            targetCoordinates = null,
+            targetObjectId = null
+        ))
+        return OnCraftResult.Success(state)
     }
 
     companion object {

@@ -102,6 +102,7 @@ private fun OnCraftApp(ctx: AppContext) {
     }
     var screen by remember { mutableStateOf<Screen>(Screen.Galaxy) }
     var currentPlanetId by remember { mutableStateOf<String?>(null) }
+    var pendingLandId by remember { mutableStateOf<String?>(null) }
     var currentFacilityId by remember { mutableStateOf<String?>(null) }
     var dialogueSessionId by remember { mutableStateOf<String?>(null) }
     var dialogueTick by remember { mutableStateOf(0) }
@@ -137,8 +138,31 @@ private fun OnCraftApp(ctx: AppContext) {
         val sysScreen = screen as? Screen.System ?: return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay((1000L / timeSpeed).coerceAtLeast(16L))
-            ctx.sessionLoader(sysScreen.systemId)?.tick(1)
+            val session = ctx.sessionLoader(sysScreen.systemId)
+            session?.tick(1)
             tickCounter++
+
+            // Auto-land при достижении цели
+            val pending = pendingLandId
+            if (pending != null && session != null && session.canLand(pending)) {
+                when (val r = ctx.galaxyEngine.land(pending)) {
+                    is Result.Success -> {
+                        // Очищаем автопилот + телепортируем ship на позицию планеты
+                        val sysSession = session as? org.oncraft.app.system.SystemSession
+                        sysSession?.clearAutopilot()
+                        sysSession?.teleportPlayerTo(pending)
+                        currentPlanetId = pending
+                        playerRefresh++
+                        pendingLandId = null
+                        // screen меняется → LaunchedEffect перезапускается
+                        screen = Screen.Planet(pending)
+                    }
+                    is Result.Failure -> {
+                        System.err.println("[AutoLand] failed: ${r.error.message}")
+                        pendingLandId = null
+                    }
+                }
+            }
         }
     }
 
@@ -290,14 +314,33 @@ private fun OnCraftApp(ctx: AppContext) {
                                     onPlanetClick = { planetId ->
                                         scope.launch {
                                             kotlinx.coroutines.delay(50)
-                                            when (val r = ctx.galaxyEngine.land(planetId)) {
-                                                is Result.Success -> {
-                                                    currentPlanetId = planetId
-                                                    playerRefresh++
-                                                    screen = Screen.Planet(planetId)
+                                            val session = ctx.sessionLoader(s.systemId)
+                                            if (session == null) {
+                                                System.err.println("[Land] no session for ${s.systemId}")
+                                                return@launch
+                                            }
+                                            if (session.canLand(planetId)) {
+                                                // Уже рядом — садимся сразу
+                                                when (val r = ctx.galaxyEngine.land(planetId)) {
+                                                    is Result.Success -> {
+                                                        val sysSession = session as? org.oncraft.app.system.SystemSession
+                                                        sysSession?.clearAutopilot()
+                                                        sysSession?.teleportPlayerTo(planetId)
+                                                        currentPlanetId = planetId
+                                                        playerRefresh++
+                                                        screen = Screen.Planet(planetId)
+                                                    }
+                                                    is Result.Failure -> {
+                                                        System.err.println("[Land] failed: ${r.error.message}")
+                                                    }
                                                 }
-                                                is Result.Failure -> {
-                                                    System.err.println("[Land] failed: ${r.error.message}")
+                                            } else {
+                                                // Далеко — ставим автопилот, ждём приближения
+                                                val setResult = session.setAutopilotTargetById(planetId)
+                                                if (setResult is Result.Success) {
+                                                    pendingLandId = planetId
+                                                } else {
+                                                    System.err.println("[Autopilot] failed: ${(setResult as? Result.Failure)?.error?.message}")
                                                 }
                                             }
                                         }
