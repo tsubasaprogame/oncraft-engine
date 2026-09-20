@@ -32,6 +32,7 @@ fun PlayerHud(
     onLanguageChange: (String) -> Unit,
     messages: org.oncraft.i18n.Messages,
     breadcrumb: String,
+    activeMissions: List<String>,
     onMissionsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -83,6 +84,24 @@ fun PlayerHud(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Normal
             )
+        }
+        if (activeMissions.isNotEmpty()) {
+            Spacer(Modifier.height(2.dp))
+            activeMissions.take(3).forEach { line ->
+                Text(
+                    text = line,
+                    color = Color(0xFF80CBC4),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+            if (activeMissions.size > 3) {
+                Text(
+                    text = "... +${activeMissions.size - 3}",
+                    color = Color(0xFF616161),
+                    fontSize = 10.sp
+                )
+            }
         }
         Spacer(Modifier.width(4.dp))
         Row(

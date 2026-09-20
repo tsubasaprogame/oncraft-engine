@@ -160,6 +160,12 @@ private fun OnCraftApp(ctx: AppContext) {
         value = parts.joinToString(" > ")
     }
 
+    val activeMissions = remember(breadcrumbTick, missionTick) {
+        ctx.missionEngine.log().active.map { active ->
+            "📋 ${active.mission.title} (${active.progressPercent}%)"
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         player?.let { p ->
             PlayerHud(
@@ -171,6 +177,7 @@ private fun OnCraftApp(ctx: AppContext) {
                     ctx.questSource.language = newLang
                 },
                 breadcrumb = breadcrumb,
+                activeMissions = activeMissions,
                 onMissionsClick = if (screen !is Screen.Missions) {
                     { screen = Screen.Missions(screen) }
                 } else null,
