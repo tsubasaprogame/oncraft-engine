@@ -74,7 +74,6 @@ import org.jline.terminal.Terminal.TYPE_DUMB
 class QuestCli(
     private val engine: QuestEngineAPI,
     private val questSource: QuestSource,
-    private var gameSaveService: GameSaveService? = null,
     private val galaxyEngine: GalaxyEngineAPI? = null,
     private val galaxySource: GalaxySource? = null,
     private val playerEngine: PlayerEngineAPI? = null,
@@ -95,14 +94,48 @@ class QuestCli(
     private val sessionLoader: ((String) -> FlightSession?)? = null
 ) {
 
-    private var currentLocale: String = "en"
-    private var messages: Messages = MessagesRegistry.forLocale(currentLocale)
+    private val ctx: CliContext = CliContext(
+        engine = engine,
+        questSource = questSource,
+        galaxyEngine = galaxyEngine,
+        galaxySource = galaxySource,
+        playerEngine = playerEngine,
+        multiplayerEngine = multiplayerEngine,
+        templateRegistry = templateRegistry,
+        itemResolver = itemResolver,
+        eventBusHolder = eventBusHolder,
+        blueprintRegistry = blueprintRegistry,
+        blueprintSpawner = blueprintSpawner,
+        missionEngine = missionEngine,
+        missionRegistry = missionRegistry,
+        dialogueEngine = dialogueEngine,
+        dialogueRegistry = dialogueRegistry,
+        dialogueActionApplier = dialogueActionApplier,
+        playerSource = playerSource,
+        factionRegistry = factionRegistry,
+        renderer = renderer,
+        sessionLoader = sessionLoader
+    )
 
-    var currentQuestFile: String? = null
-        private set
+    private var gameSaveService: GameSaveService?
+        get() = ctx.gameSaveService
+        set(value) { ctx.gameSaveService = value }
 
-    var currentGalaxyFile: String? = null
-        private set
+    private var currentLocale: String
+        get() = ctx.currentLocale
+        set(value) { ctx.currentLocale = value }
+
+    private var messages: Messages
+        get() = ctx.messages
+        set(value) { ctx.messages = value }
+
+    var currentQuestFile: String?
+        get() = ctx.currentQuestFile
+        set(value) { ctx.currentQuestFile = value }
+
+    var currentGalaxyFile: String?
+        get() = ctx.currentGalaxyFile
+        set(value) { ctx.currentGalaxyFile = value }
 
     fun attachSaveService(service: GameSaveService) {
         this.gameSaveService = service
@@ -112,11 +145,25 @@ class QuestCli(
         .registerModule(KotlinModule.Builder().build())
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
-    private var lastAvailableTransitions: List<Transition> = emptyList()
-    private var lastAvailableMissions: List<Mission> = emptyList()
-    private var currentQuest: Quest? = null
-    private var currentGalaxy: Galaxy? = null
-    private var systemSession: FlightSession? = null
+    private var lastAvailableTransitions: List<Transition>
+        get() = ctx.lastAvailableTransitions
+        set(value) { ctx.lastAvailableTransitions = value }
+
+    private var lastAvailableMissions: List<Mission>
+        get() = ctx.lastAvailableMissions
+        set(value) { ctx.lastAvailableMissions = value }
+
+    private var currentQuest: Quest?
+        get() = ctx.currentQuest
+        set(value) { ctx.currentQuest = value }
+
+    private var currentGalaxy: Galaxy?
+        get() = ctx.currentGalaxy
+        set(value) { ctx.currentGalaxy = value }
+
+    private var systemSession: FlightSession?
+        get() = ctx.systemSession
+        set(value) { ctx.systemSession = value }
 
     /**
      * Runs the interactive CLI loop.
@@ -1591,8 +1638,13 @@ class QuestCli(
 
     // ---- Dialogue handlers ----
 
-    private var currentDialogueSessionId: String? = null
-    private var currentDialogueId: String? = null
+    private var currentDialogueSessionId: String?
+        get() = ctx.currentDialogueSessionId
+        set(value) { ctx.currentDialogueSessionId = value }
+
+    private var currentDialogueId: String?
+        get() = ctx.currentDialogueId
+        set(value) { ctx.currentDialogueId = value }
 
     private suspend fun handleDialogue(dialogueId: String, npcId: String) {
         val de = dialogueEngine ?: run {
