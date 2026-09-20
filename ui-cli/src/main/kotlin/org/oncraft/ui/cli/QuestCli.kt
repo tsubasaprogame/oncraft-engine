@@ -827,7 +827,11 @@ class QuestCli(
 
     private suspend fun handleTick(count: Int?) {
         val session = requireSession() ?: return
-        val n = (count ?: 1).coerceAtLeast(1)
+        if (count != null && count == 0) {
+            showSystemState(session)
+            return
+        }
+        val n = count ?: 1
         session.tick(n)
         println(AnsiRenderer.render(StyledText.success(
             messages.get("cli.tick_advanced", n)
@@ -917,16 +921,20 @@ class QuestCli(
         println("  Hull: $hullStr  Shield: $shieldStr  Fuel: $fuelStr/$maxFuelStr")
         println()
 
+        val navTick = session.state.tick
+
         println(AnsiRenderer.render(StyledText.subheader("  Navigation:")))
         map.planets.forEach { p ->
-            val dist = GridNavigator.distance(player.coordinates, p.coordinates)
+            val planetPos = p.positionAt(navTick)
+            val dist = GridNavigator.distance(player.coordinates, planetPos)
             val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-            println("    Planet ${p.planetId.padEnd(20)} (${p.coordinates.x}, ${p.coordinates.y})  dist $distStr")
+            println("    Planet ${p.planetId.padEnd(20)} (${planetPos.x}, ${planetPos.y})  dist $distStr")
         }
         map.stations.forEach { s ->
-            val dist = GridNavigator.distance(player.coordinates, s.coordinates)
+            val stationPos = s.positionAt(navTick)
+            val dist = GridNavigator.distance(player.coordinates, stationPos)
             val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-            println("    Station ${s.stationId.padEnd(20)} (${s.coordinates.x}, ${s.coordinates.y})  dist $distStr")
+            println("    Station ${s.stationId.padEnd(20)} (${stationPos.x}, ${stationPos.y})  dist $distStr")
         }
         map.jumpPoints.forEach { j ->
             val dist = GridNavigator.distance(player.coordinates, j.coordinates)

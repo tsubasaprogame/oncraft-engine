@@ -25,8 +25,8 @@ import kotlin.math.sin
  */
 class FlightEngine(
     private val maxTurnRatePerTick: Double = PI / 8,
-    private val maxSpeed: Double = 80.0,
-    private val maxAccel: Double = 12.5,
+    private val maxSpeed: Double = 30.0,
+    private val maxAccel: Double = 20.0,
     private val autopilotTurnMultiplier: Double = 2.0
 ) {
 
@@ -109,8 +109,12 @@ class FlightEngine(
         val vPerp = ship.velocity.vx * px + ship.velocity.vy * py
 
         // Безопасная скорость для торможения до цели
-        val safeSpeed = kotlin.math.sqrt(2.0 * maxAccel * dist)
-            .coerceAtMost(maxSpeed)
+        // При малых dist — ставим 0, чтобы корабль остановился и не перелетал
+        val safeSpeed = if (dist < maxSpeed * 0.5) {
+            0.0
+        } else {
+            kotlin.math.sqrt(2.0 * maxAccel * dist).coerceAtMost(maxSpeed)
+        }
 
         // Продольная: тянем к safeSpeed шагом до maxAccel
         val newVAlong = when {
@@ -119,8 +123,8 @@ class FlightEngine(
             else -> vAlong
         }
 
-        // Поперечная: гасим за maxAccel/2, чтобы не сносило
-        val perpDamp = maxAccel * 0.5
+        // Поперечная: гасим за maxAccel * 0.7, чтобы не сносило
+        val perpDamp = maxAccel * 0.7
         val newVPerp = when {
             vPerp > perpDamp -> vPerp - perpDamp
             vPerp < -perpDamp -> vPerp + perpDamp
