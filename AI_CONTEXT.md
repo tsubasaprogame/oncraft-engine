@@ -208,23 +208,47 @@ Faction rep + personal rep per-NPC. `effectiveOpinion = factionRep * 0.6 + perso
 - Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
 - Системный спавнер по seed
 
-### Луны + tracking autopilot + посадка (2026-09-20, Шаг 5)
-- MoonLocation в :grid-model (вложено в PlanetLocation, parentPlanetId для flat)
+### Луны end-to-end (2026-09-20, Шаги 5+6)
+**grid-model (физика):**
+- MoonLocation: moonId, parentPlanetId, radius, orbit
 - Orbit.offsetAt(tick) — локальная орбита без центра
-- PlanetLocation.moons, SystemMap.findMoon/allMoons
-- 7 лун в sol.json: Luna (Earth), Phobos/Deimos (Mars), 4 Galilean (Jupiter)
-- Tracking autopilot: ShipInSpace.targetObjectId, SystemSession.resolveTarget, retarget каждый tick
-- FlightSession.canLand — понимает планеты И луны
-- CLI посадка на луны через временный hack (ge.restore + moonId в currentPlanetId)
-- TODO: перенести в galaxy-model при рефакторинге CLI
+- PlanetLocation.moons: List<MoonLocation>
+- SystemMap.findMoon / allMoons
+- 7 лун в sol.json (периоды ускорены ×5 от реальных)
+
+**galaxy-model (семантика):**
+- PlanetType.MOON
+- Planet.moons: List<Planet> (рекурсивно — луна это Planet)
+- 7 лун в milky_way.json
+
+**galaxy-engine:**
+- findPlanetOrMoon(system, id) — резолвит на 2 уровня
+- land / currentPlanet понимают луны
+
+**CLI:**
+- handleLand делегирует ge.land(target) — сам не резолвит
+- Tracking autopilot: ShipInSpace.targetObjectId, retarget каждый tick
+- canLand (планеты + луны)
+
+**GUI:**
+- Клик по луне в SystemMapView → onPlanetClick(moonId)
+- PlanetScreen работает с лунами как есть (Planet)
+- Breadcrumb на луне неполный (показывает систему, не «> Luna")
+
+**Техдолг:**
+- `@JsonCreator` в galaxy-model.Planet / StarSystem / Galaxy — нарушение правил проекта (легаси)
+- Дублирование данных: sol.json (grid) и milky_way.json (galaxy) — разные модели одной системы
+- Breadcrumb: `sys.planets.find { it.id == ... }` не ищет в moons
 
 ### Backlog Фаза 3+ (приоритет)
 1. Рефакторинг CLI (QuestCli.kt = 74 KB монолит → handlers)
-2. Moons в galaxy-model.System (заменит hack)
-3. Модульная система (maxSpeed/maxAccel/dampeners в ShipInstance)
-4. Фаза 3 — бой
-5. Zoom в SystemMapView + масштаб кораблей
-6. Кнопки скорости времени в HUD (x1/x10/x60/x100)
+2. Фасилити на лунах (data-driven, если нужно)
+3. Breadcrumb fix для лун
+4. Модульная система (maxSpeed/maxAccel/dampeners в ShipInstance)
+5. Фаза 3 — бой
+6. Zoom в SystemMapView
+7. Кнопки скорости времени в HUD (x1/x10/x60/x100)
+8. Save tick persistence
 
 Фаза 1 — закрыта
 SystemSpawner: seed, зоны (sol/ac → patrol+trader 3, sirius/tc → trader+aggressive 4, ironhold → aggressive+trader 5, blackwater → aggressive 6).
@@ -619,5 +643,160 @@ oncraft/
    - Новые идеи?
 4. Следующий шаг по плану: 2.10d (5 квестов + 10 диалогов) или Фаза 3 (бой).
 5. Не давить.
+
+---
+
+## ТЕХНИЧЕСКИЕ ДОЛГИ (на 2026-09-20)
+
+> Обновлять при каждом значимом изменении. Сортировать по приоритету.
+
+### 🔴 КРИТИЧНО — баги (не долги)
+
+**TD-1: `galaxyEngine.land` не проверяет дистанцию.**
+- Симптом: `land luna` сработает из любой точки системы — телепорт.
+- Причина: `canLand` есть в `SystemSession`, но **никем не вызывается**.
+- Правильно: `handleLand` (CLI) и `onPlanetClick` (GUI) сначала `session.canLand(targetId)`, потом `ge.land`.
+- Оценка: 30 минут.
+- Риск: средний — трогаем GUI + CLI.
+
+**TD-2: Breadcrumb не показывает луны.**
+- Симптом: на луне breadcrumb = «Solar System», без «> Luna».
+- Причина: `Main.kt` → `sys.planets.find { it.id == ... }` не ищет в `.moons`.
+- Правильно: `sys.planets.find { ... } ?: sys.planets.flatMap { it.moons }.find { ... }`.
+- Оценка: 10 минут.
+- Риск: низкий.
+
+**TD-3: `system` в CLI на луне показывает карту системы, не инфо о луне.**
+- Симптом: сидишь на Luna, пишешь `system` — карта Sol, не «Luna, moon of Earth».
+- Причина: `handleSystem` приоритизирует `systemSession` над `galaxyEngine.currentPlanet`.
+- Правильно: если `currentPlanetId != null` — показать инфо о планете/луне.
+- Оценка: 30 минут.
+- Риск: низкий.
+
+### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
+
+**TD-4: Дублирование данных между `content/systems/sol.json` и `app/src/main/resources/galaxy/milky_way.json`.**
+- Симптом: одна система описана в 2 файлах. Луны добавлены в оба. Уже разъехались: в grid `radius: 15`, в galaxy радиуса нет.
+- Причина: `FileSystemMapSource` (grid) и `FileGalaxySource` (galaxy) — параллельные парсеры.
+- Варианты:
+  - **(a)** Объединить: один JSON на систему, два reader-а на разные части.
+  - **(b)** Разделить чётко: grid = физика (координаты, орбиты), galaxy = семантика (имена, facilities). Дублировать только `id`, синхронизацию проверять валидатором.
+- Оценка: **2-4 дня**.
+- Риск: высокий — трогаем загрузку, все системы.
+
+**TD-5: `@JsonCreator` в galaxy-model.**
+- Нарушение правил проекта. Ломает default values — пришлось явно писать `"moons": []` в JSON.
+- Файлы: `Planet.kt`, `StarSystem.kt`, `Galaxy.kt`, `Facility.kt`, `Route.kt`.
+- Причина: legacy, старый код до правил.
+- Правильно: убрать `@JsonCreator`, оставить `@JsonProperty` — Jackson + KotlinModule сам найдёт constructor с defaults.
+- Оценка: 1 день (плюс проверка сериализации тестами).
+- Риск: **высокий** — используется везде, есть save-форматы.
+
+**TD-6: `QuestCli.kt` — монолит 74 KB.**
+- Симптом: один файл = все команды, все хендлеры, вся логика.
+- Причина: естественный рост без рефакторинга.
+- Правильно: разделить на:
+  - `QuestCli.kt` — точка входа + dispatch
+  - `handlers/FlightHandlers.kt` (thrust, turn, autopilot, tick, land, takeoff)
+  - `handlers/QuestHandlers.kt` (start, select, complete)
+  - `handlers/MissionHandlers.kt`
+  - `handlers/DialogueHandlers.kt`
+  - `handlers/GalaxyHandlers.kt` (map, goto, system)
+  - `render/SystemMapRenderer.kt` — уже есть
+- Оценка: **2-3 дня**.
+- Риск: средний — чистая механика без смены логики.
+
+### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
+
+**TD-7: `safeSpeed` формула подобрана эмпирически.**
+- Файл: `FlightEngine.autopilotTick`.
+- Текущая: `min(sqrt(2*a*dist), dist)` + `effectiveDist = dist - 5.0`.
+- Работает, но нет вывода. Если менять `maxAccel` — надо перепроверять.
+- Правильно: вывести из кинематики (uniformly accelerated motion), покрыть property-тестом «за N тиков долетел».
+- Оценка: 4 часа.
+- Риск: низкий.
+
+**TD-8: `ShipInstance.speed = 5` не используется физикой.**
+- В тестах есть поле `speed`, но `FlightEngine` его игнорирует (использует собственные `maxSpeed`/`maxAccel`).
+- Симптом: разные корабли летают одинаково.
+- Правильно: модульная система — `maxSpeed`/`maxAccel`/`maxTurnRate`/`inertialDamp` в `ShipInstance`, `FlightEngine` читает из `ship.ship`.
+- Оценка: **2 дня** + save-миграции.
+- Риск: средний.
+
+### 🟢 МЕЛОЧИ
+
+**TD-9: `game_time` не сохраняется в save.**
+- Tick сбрасывается при перезапуске. Планеты «прыгают» на начальные позиции.
+- Правильно: `GameTime.currentTick` в save-секцию player.
+- Оценка: 2 часа.
+
+**TD-10: Auto-tick только для активной сессии.**
+- Сейчас `LaunchedEffect(screen, timeSpeed)` тикает **одну** сессию (та что на экране).
+- В КР2 все системы «живут» одновременно.
+- Правильно: глобальный `WorldTick` в `AppContext`, все сессии подписываются.
+- Оценка: **1-2 дня**.
+- Риск: средний — нужен мультисессионный дизайн.
+
+**TD-11: `tick 0` обрабатывается в CLI, но не в GUI.**
+- `handleTick(count=0)` → skip. В GUI нет «tick 0» — там auto-tick.
+- После TD-10 будет неактуально.
+
+**TD-12: Zoom / масштаб в `SystemMapView`.**
+- Нет зума. В КР2 колесо мыши.
+- Оценка: 1 день.
+
+**TD-13: Кнопки скорости времени в HUD.**
+- Сейчас `timeSpeed=60` хардкод.
+- Правильно: `[x1] [x10] [x60] [x100]` в HUD + индикатор tick.
+- Оценка: 3 часа.
+
+**TD-14: Фасилити на лунах.**
+- Сейчас `facilities: []`. Дизайн-решение: будут ли базы на Луне?
+- Если да — data-driven, тот же `Facility` что и у планет.
+- Оценка: зависит от контента.
+
+---
+
+### Порядок исправления (рекомендуемый)
+
+1. **TD-1** (критично, 30 мин) — телепорт-баг.
+2. **TD-2, TD-3** (мелочи, 40 мин) — UX консистентность.
+3. **TD-6** (рефакторинг CLI, 2-3 дня) — база для всего дальнейшего.
+4. **TD-8** (модульная система, 2 дня) — нужно для боёв.
+5. **TD-4, TD-5** (дублирование + @JsonCreator, 3-5 дней) — фундаментальный рефакторинг.
+6. **TD-10** (глобальный WorldTick) — перед мультиплеером.
+7. Остальное — по мере.
+
+---
+
+### Правила при работе с долгами
+
+- **Один TD = один коммит.** Не смешивать.
+- **Тесты перед и после.** Если тестов нет — сначала тест, потом фикс.
+- **Не трогать два TD за раз.** Даже если «по пути».
+- **Обновлять этот файл** после закрытия TD — статус ✅.
+
+---
+
+### Статусы
+
+| TD | Статус | Дата |
+|---|---|---|
+| TD-1 (distance check) | 🔴 открыт | 2026-09-20 |
+| TD-2 (breadcrumb moons) | 🔴 открыт | 2026-09-20 |
+| TD-3 (system on moon) | 🔴 открыт | 2026-09-20 |
+| TD-4 (data duplication) | 🔴 открыт | 2026-09-20 |
+| TD-5 (@JsonCreator) | 🔴 открыт | 2026-09-20 |
+| TD-6 (CLI refactor) | 🔴 открыт | 2026-09-20 |
+| TD-7 (safeSpeed derive) | 🟡 известен | 2026-09-20 |
+| TD-8 (ship stats) | 🔴 открыт | 2026-09-20 |
+| TD-9 (save game_time) | 🔴 открыт | 2026-09-20 |
+| TD-10 (global WorldTick) | 🔴 открыт | 2026-09-20 |
+| TD-11 (tick 0 GUI) | 🟡 устареет с TD-10 | — |
+| TD-12 (zoom) | 🟡 фича, не долг | — |
+| TD-13 (time speed buttons) | 🟡 фича | — |
+| TD-14 (moon facilities) | 🟡 дизайн | — |
+
+---
 
 Обновлять при значительных изменениях. При новой сессии — скинуть первым сообщением.
