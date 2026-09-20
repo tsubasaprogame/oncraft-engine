@@ -158,6 +158,26 @@ fun SystemMapView(
             )
         }
 
+        // Слой 2b: кликабельные зоны над лунами
+        systemMap.planets.forEach { p ->
+            val planetPos = p.positionAt(tick)
+            p.moons.forEach { m ->
+                val mpos = toScreen(
+                    m.positionAt(planetPos, tick).x,
+                    m.positionAt(planetPos, tick).y
+                )
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = with(density) { mpos.x.toDp() } - 10.dp,
+                            y = with(density) { mpos.y.toDp() } - 10.dp
+                        )
+                        .size(20.dp)
+                        .clickable { onPlanetClick(m.moonId) }
+                )
+            }
+        }
+
         // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
             val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
