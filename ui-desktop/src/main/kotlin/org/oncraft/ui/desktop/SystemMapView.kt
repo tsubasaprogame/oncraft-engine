@@ -36,11 +36,16 @@ import org.oncraft.i18n.Messages
 @Composable
 fun SystemMapView(
     session: FlightSession,
+    tickCounter: Int,
     onBack: () -> Unit,
     onPlanetClick: (planetId: String) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
+    // Регистрируем подписку Compose на tickCounter.
+    // Без этого перерисовки при tick не будет.
+    @Suppress("UNUSED_EXPRESSION")
+    tickCounter
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
     val playerShipId = session.playerShip()?.shipId

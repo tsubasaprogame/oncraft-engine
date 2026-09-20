@@ -95,6 +95,8 @@ fun main() = application {
 @Composable
 private fun OnCraftApp(ctx: AppContext) {
     var playerRefresh by remember { mutableStateOf(0) }
+    var tickCounter by remember { mutableStateOf(0) }
+    var timeSpeed by remember { mutableStateOf(60) }
     val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
         value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
@@ -130,6 +132,15 @@ private fun OnCraftApp(ctx: AppContext) {
 
     var breadcrumbTick by remember { mutableStateOf(0) }
     LaunchedEffect(screen) { breadcrumbTick++ }
+
+    LaunchedEffect(screen, timeSpeed) {
+        val sysScreen = screen as? Screen.System ?: return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay((1000L / timeSpeed).coerceAtLeast(16L))
+            ctx.sessionLoader(sysScreen.systemId)?.tick(1)
+            tickCounter++
+        }
+    }
 
     val breadcrumb by produceState<String>(initialValue = "", breadcrumbTick) {
         val gs = galaxyState as? GalaxyLoadState.Ready ?: run { value = ""; return@produceState }
@@ -230,6 +241,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             onSystemClick = { screen = Screen.System(it) }
                         )
                         is Screen.System -> {
+                            val tickCounterVal = tickCounter
                             val session = remember(s.systemId) {
                                 ctx.sessionLoader(s.systemId)
                             }
@@ -273,6 +285,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             if (session != null) {
                                 SystemMapView(
                                     session = session,
+                                    tickCounter = tickCounterVal,
                                     onBack = { screen = Screen.Galaxy },
                                     onPlanetClick = { planetId ->
                                         scope.launch {
