@@ -830,39 +830,23 @@ oncraft/
 
 ## ТЕХНИЧЕСКИЕ ДОЛГИ — ДОБАВЛЕНО
 
-### 🔴 TD-15: Разделить tick rate и render FPS
+### 🟢 TD-15a: Render interpolation (2026-09-20) — ЗАКРЫТО
 
-**Проблема:**
-Сейчас `LaunchedEffect(screen, timeSpeed)` тикает 60 раз/сек из Compose.
-Logic state и render state — один и тот же объект.
-- При медленном корабле + низком timeSpeed → дёргано.
-- При высоком timeSpeed → мгновенный полёт.
-- Нет способа сделать «плавно + медленно».
+**Сделано:**
+- `prevShips: Map<String, Coordinates>` в Main.kt
+- Tick loop захватывает позиции **до** tick
+- Render loop (`withFrameNanos`) считает `renderAlpha = sinceTick / interval`
+- `interpolateShip()` в SystemMapView — lerp по alpha
+- Корабли плавно движутся при любом tick rate
 
-**Правильная архитектура:**
-```
-Compose render loop — 60 FPS
-↓ (interpolation)
-Render state — промежуточные позиции
-↑
-Tick loop — фиксированный rate (10-30 Hz)
-↑
-Logic state — детерминированный
-```
+**Решение:** плавность достигнута. TD-15b (интерполяция планет/лун по углу орбиты) **отложен** — планеты медленные, визуально не критично. Вернуться если понадобится.
 
-**Что делать:**
-1. `LogicTick` — фиксированный, независимый от Compose.
-2. `ShipInSpace` рендерится через `lerp(prevPos, currPos, alpha)`, где `alpha = (now - lastTick) / tickInterval`.
-3. Compose перерисовывает каждый кадр (60 FPS), но tick зовётся по расписанию.
-4. Ввести `tickRate: Int` в настройки (10, 20, 30, 60).
+**Открыто (перенесено в TD-15-full):**
+- `pausePolicy` в GameState (для боя)
+- Fixed tick rate независимый от Compose
+- 1 tick = 1 ход (полу-пошаговый, как в КР2)
 
-**Для боя:**
-- В КР2 tick = ход. Сначала игрок действует, потом tick.
-- Опция: `pausePolicy` в `GameState` (Free / Vote / HostOnly / Disabled).
-- До боя TD-15 обязателен.
-
-**Оценка:** 2-3 дня.
-**Приоритет:** 🔴 перед Фазой 3 (бой).
+**Приоритет:** 🟡 TD-15-full — перед Фазой 3 (бой), но не блокирует.
 
 ---
 
