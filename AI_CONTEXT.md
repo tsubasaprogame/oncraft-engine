@@ -787,7 +787,7 @@ oncraft/
 | TD-3 (system on moon) | 🔴 открыт | 2026-09-20 |
 | TD-4 (data duplication) | 🔴 открыт | 2026-09-20 |
 | TD-5 (@JsonCreator) | 🔴 открыт | 2026-09-20 |
-| TD-6 (CLI refactor) | 🔴 открыт | 2026-09-20 |
+| TD-6 (CLI refactor) | 🟡 шаг 1 ✅ | 2026-09-20 |
 | TD-7 (safeSpeed derive) | 🟡 известен | 2026-09-20 |
 | TD-8 (ship stats) | 🔴 открыт | 2026-09-20 |
 | TD-9 (save game_time) | 🔴 открыт | 2026-09-20 |
@@ -919,6 +919,40 @@ fun leadPosition(
 - TD-15 — большой, но без него бой невозможен.
 - Рефакторинг CLI — можно делать параллельно с TD-15 (разные модули).
 - Бой — только после TD-15, TD-16, TD-6.
+
+---
+
+### TD-6: Рефакторинг CLI — прогресс
+
+**Шаг 0 ✅** — CliContext создан (20 deps + 11 state)
+**Шаг 1 ✅** — делегаты state (12 полей, get/set → ctx)
+**Шаг 1-fix ✅** — currentQuestFile/currentGalaxyFile остались public (используются app/Main.kt)
+
+**Smoke test пройден:** map, land, visit, missions, take, questlog, lang ru, player, help, quit — всё работает. Язык переключается через делегат.
+
+**Осталось:**
+- **Шаг 2:** MetaHandler — help, quit, lang, player, events, templates, blueprints, mode, players, whoami, initiative, endTurn (12 методов)
+- **Шаг 3:** GalaxyHandler — map, goto, system, land, takeoff, visit, leave, exitContext
+- **Шаг 4:** FlightHandler — thrust, turn, turnDegrees, autopilot, tick, speed, enterSystem
+- **Шаг 5:** QuestHandler — start, choose, status, transitions, save, load, questlog
+- **Шаг 6:** MissionHandler — missions, take, completeMission
+- **Шаг 7:** DialogueHandler — dialogue, dialogueSelect
+
+**Паттерн:** каждый handler = класс с `CliContext` + callbacks на helpers, которые пока в QuestCli (requireSession, savePlayerState, showSystemState).
+
+**Файловая структура:**
+```
+ui-cli/src/main/kotlin/org/oncraft/ui/cli/
+├── CliContext.kt ← создан (Шаг 0)
+├── QuestCli.kt ← постепенно ужимается
+├── handlers/ ← ещё не создан
+│ ├── MetaHandler.kt
+│ ├── GalaxyHandler.kt
+│ ├── FlightHandler.kt
+│ ├── QuestHandler.kt
+│ ├── MissionHandler.kt
+│ └── DialogueHandler.kt
+```
 
 ---
 
