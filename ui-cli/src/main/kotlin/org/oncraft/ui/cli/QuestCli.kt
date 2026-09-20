@@ -603,6 +603,43 @@ class QuestCli(
             return
         }
         val n = target.toIntOrNull()
+        // ВРЕМЕННАЯ посадка на луны (CLI-only).
+        // TODO: перенести в galaxy-model при рефакторинге CLI (moons в System).
+        val flightSession = systemSession
+        if (n == null && flightSession != null && flightSession.map.findMoon(target) != null) {
+            val moon = flightSession.map.findMoon(target)!!
+            val parent = flightSession.map.findPlanet(moon.parentPlanetId)
+            if (!flightSession.canLand(target)) {
+                println(AnsiRenderer.render(StyledText.error(
+                    "Too far to land on ${moon.moonId} — use 'autopilot ${moon.moonId}' first"
+                )))
+                return
+            }
+            val moonState = (state as? org.oncraft.galaxy.model.GalaxyState.Active)?.copy(
+                currentPlanetId = target,
+                currentFacilityId = null
+            ) ?: run {
+                println(AnsiRenderer.render(StyledText.error("Cannot restore galaxy state")))
+                return
+            }
+            when (ge.restore(galaxy, moonState)) {
+                is Result.Success -> {
+                    println(AnsiRenderer.render(StyledText.success(
+                        "Landed on ${moon.moonId} (moon of ${parent?.planetId ?: "?"})"
+                    )))
+                    println(AnsiRenderer.render(StyledText.warning(
+                        "No facilities here. Use 'takeoff' to return to space."
+                    )))
+                    savePlayerState()
+                }
+                is Result.Failure -> {
+                    println(AnsiRenderer.render(StyledText.error(
+                        "Landing failed: ${(ge.restore(galaxy, moonState) as? Result.Failure)?.error?.message ?: ""}"
+                    )))
+                }
+            }
+            return
+        }
         val planet = if (n != null) {
             if (n < 1 || n > system.planets.size) {
                 println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, system.planets.size))))

@@ -131,7 +131,7 @@ class SystemSession(
     /**
      * Посадить на планету или луну, если рядом.
      */
-    fun canLand(targetId: String): Boolean {
+    override fun canLand(targetId: String): Boolean {
         val ship = playerShip() ?: return false
         val tick = state.tick
 
