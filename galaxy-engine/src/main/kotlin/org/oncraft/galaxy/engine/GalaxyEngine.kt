@@ -26,6 +26,14 @@ class GalaxyEngine(
         return currentGalaxy ?: throw OnCraftError.GalaxyError("No galaxy loaded")
     }
 
+    private fun findPlanetOrMoon(system: StarSystem, id: String): Planet? {
+        system.planets.find { it.id == id }?.let { return it }
+        system.planets.forEach { p ->
+            p.moons.find { it.id == id }?.let { return it }
+        }
+        return null
+    }
+
     override suspend fun start(galaxy: Galaxy): Result<GalaxyState> {
         val state = GalaxyState.Active(
             galaxyId = galaxy.id,
@@ -71,10 +79,11 @@ class GalaxyEngine(
     override suspend fun currentPlanet(): Result<Planet?> {
         return try {
             val state = requireState()
-            if (state.currentPlanetId == null) return Result.Success(null)
+            val planetId = state.currentPlanetId
+            if (planetId == null) return Result.Success(null)
             val system = currentSystem().getOrThrow()
-            val planet = system.planets.find { it.id == state.currentPlanetId }
-                ?: throw OnCraftError.PlanetNotFound("Planet ${state.currentPlanetId} not found in system ${system.id}")
+            val planet = findPlanetOrMoon(system, planetId)
+                ?: throw OnCraftError.PlanetNotFound("Planet or moon $planetId not found in system ${system.id}")
             Result.Success(planet)
         } catch (e: Exception) {
             Result.Failure(e)
@@ -142,8 +151,8 @@ class GalaxyEngine(
             }
 
             val system = currentSystem().getOrThrow()
-            val planet = system.planets.find { it.id == planetId }
-                ?: throw OnCraftError.PlanetNotFound("Planet $planetId not found in system ${system.id}")
+            val planet = findPlanetOrMoon(system, planetId)
+                ?: throw OnCraftError.PlanetNotFound("Planet or moon $planetId not found in system ${system.id}")
 
             val newState = GalaxyState.Active(
                 galaxyId = state.galaxyId,

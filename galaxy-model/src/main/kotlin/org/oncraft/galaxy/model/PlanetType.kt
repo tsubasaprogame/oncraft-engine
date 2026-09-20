@@ -6,5 +6,6 @@ enum class PlanetType {
     HABITABLE,
     ICE,
     DESERT,
-    OCEAN
+    OCEAN,
+    MOON
 }

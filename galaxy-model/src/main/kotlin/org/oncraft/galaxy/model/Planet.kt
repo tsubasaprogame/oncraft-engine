@@ -9,5 +9,6 @@ data class Planet @JsonCreator constructor(
     @JsonProperty("type") val type: PlanetType,
     @JsonProperty("description") val description: String = "",
     @JsonProperty("population") val population: Long = 0,
-    @JsonProperty("facilities") val facilities: List<Facility> = emptyList()
+    @JsonProperty("facilities") val facilities: List<Facility> = emptyList(),
+    @JsonProperty("moons") val moons: List<Planet> = emptyList()
 )

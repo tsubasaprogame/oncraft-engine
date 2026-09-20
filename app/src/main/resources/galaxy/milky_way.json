@@ -22,6 +22,9 @@
             { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR",        "description": "" },
             { "id": "earth_shipyard",   "name": "Orbital Shipyards", "type": "SHIPYARD",   "description": "" },
             { "id": "earth_bank",       "name": "First Solar Bank",  "type": "BANK",       "description": "" }
+          ],
+          "moons": [
+            { "id": "luna", "name": "Luna", "type": "MOON", "description": "Earth's only natural satellite. Tidally locked, heavily mined on the near side.", "population": 0, "facilities": [] }
           ]
         },
         {
@@ -31,6 +34,10 @@
           "facilities": [
             { "id": "mars_shipyard", "name": "Mars Shipyards", "type": "SHIPYARD", "description": "" },
             { "id": "mars_bar",      "name": "Red Dust Bar",   "type": "BAR",      "description": "" }
+          ],
+          "moons": [
+            { "id": "phobos", "name": "Phobos", "type": "MOON", "description": "Small irregular moon, slowly spiraling inward. Unstable orbit.", "population": 0, "facilities": [] },
+            { "id": "deimos", "name": "Deimos", "type": "MOON", "description": "Tiny outer moon of Mars. Smooth, dusty surface.", "population": 0, "facilities": [] }
           ]
         },
         {
@@ -39,6 +46,12 @@
           "population": 50000,
           "facilities": [
             { "id": "jupiter_hospital", "name": "Jupiter Medical", "type": "HOSPITAL", "description": "" }
+          ],
+          "moons": [
+            { "id": "io", "name": "Io", "type": "MOON", "description": "Volcanic moon, constantly reshaped by tidal forces.", "population": 0, "facilities": [] },
+            { "id": "europa", "name": "Europa", "type": "MOON", "description": "Ice-covered ocean world. Possible microbial life below the crust.", "population": 0, "facilities": [] },
+            { "id": "ganymede", "name": "Ganymede", "type": "MOON", "description": "Largest moon in the solar system. Own magnetic field.", "population": 0, "facilities": [] },
+            { "id": "callisto", "name": "Callisto", "type": "MOON", "description": "Heavily cratered, geologically dead. Oldest surface known.", "population": 0, "facilities": [] }
           ]
         }
       ]
