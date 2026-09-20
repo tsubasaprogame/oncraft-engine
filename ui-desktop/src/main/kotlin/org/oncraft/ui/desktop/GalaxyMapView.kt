@@ -36,6 +36,7 @@ import org.oncraft.galaxy.model.StarSystem
 fun GalaxyMapView(
     galaxy: Galaxy,
     currentSystemId: String,
+    markers: Map<String, Int>,
     onSystemClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -131,6 +132,24 @@ fun GalaxyMapView(
                     y = with(density) { (pos.y).toDp() } - 8.dp
                 )
             )
+        }
+
+        // Слой 4: маркеры активных миссий
+        systems.forEach { sys ->
+            val count = markers[sys.id] ?: 0
+            if (count > 0) {
+                val pos = toScreen(sys)
+                Text(
+                    text = "⚠ $count",
+                    color = Color(0xFFFFA726),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.offset(
+                        x = with(density) { pos.x.toDp() } + 16.dp,
+                        y = with(density) { pos.y.toDp() } + 12.dp
+                    )
+                )
+            }
         }
     }
 }

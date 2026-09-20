@@ -170,6 +170,20 @@ private fun OnCraftApp(ctx: AppContext) {
         }
     }
 
+    val missionMarkers = remember(breadcrumbTick, missionTick, galaxyState) {
+        val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy ?: return@remember emptyMap<String, Int>()
+        val log = ctx.missionEngine.log()
+
+        val markers = mutableMapOf<String, Int>()
+        log.active.forEach { active ->
+            val sysId = missionNextSystem(active, galaxy)
+            if (sysId != null) {
+                markers[sysId] = (markers[sysId] ?: 0) + 1
+            }
+        }
+        markers
+    }
+
     Column(Modifier.fillMaxSize()) {
         player?.let { p ->
             PlayerHud(
@@ -212,6 +226,7 @@ private fun OnCraftApp(ctx: AppContext) {
                         is Screen.Galaxy -> GalaxyMapView(
                             galaxy = gs.galaxy,
                             currentSystemId = gs.galaxy.startSystemId,
+                            markers = missionMarkers,
                             onSystemClick = { screen = Screen.System(it) }
                         )
                         is Screen.System -> {
@@ -740,10 +755,13 @@ private fun OnCraftApp(ctx: AppContext) {
                                 value = ctx.missionEngine.log()
                             }
 
+                            val showAvailable = s.returnTo is Screen.Facility
+
                             MissionScreen(
                                 available = available,
                                 active = log.active,
                                 completed = log.completed,
+                                showAvailable = showAvailable,
                                 onAccept = { missionId ->
                                     scope.launch {
                                         val prog = progress
@@ -828,5 +846,36 @@ private fun computeMissionDestination(
         is MissionObjective.CollectItem -> "собрать ${next.templateId}"
         is MissionObjective.CompleteQuest -> "выполнить квест"
         is MissionObjective.CompleteQuestChain -> "выполнить цепочку"
+    }
+}
+
+private fun missionNextSystem(
+    active: org.oncraft.mission.model.MissionState.Active,
+    galaxy: org.oncraft.galaxy.model.Galaxy
+): String? {
+    // Case 1: всё готово — сдавать у giver'а
+    if (active.allObjectivesDone && active.mission.returnToGiver) {
+        return active.mission.giverSystemId.ifBlank { null }
+    }
+
+    // Case 2: next objective
+    val next = active.nextObjective ?: return null
+    return when (next) {
+        is MissionObjective.VisitSystem -> next.systemId
+        is MissionObjective.VisitPlanet -> {
+            for (sys in galaxy.systems.values) {
+                if (sys.planets.any { it.id == next.planetId }) return sys.id
+            }
+            null
+        }
+        is MissionObjective.VisitFacility -> {
+            for (sys in galaxy.systems.values) {
+                for (p in sys.planets) {
+                    if (p.facilities.any { it.id == next.facilityId }) return sys.id
+                }
+            }
+            null
+        }
+        else -> null  // CollectItem, CompleteQuest — нет системы
     }
 }
