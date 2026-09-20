@@ -338,6 +338,12 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
                         }
                         is Screen.Facility -> {
+                            val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
+                                value = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                            }
+                            val planetId = galaxyState?.currentPlanetId
+                            val systemId = galaxyState?.currentSystemId
+
                             val planetResult by produceState<org.oncraft.galaxy.model.Planet?>(initialValue = null) {
                                 value = when (val r = ctx.galaxyEngine.currentPlanet()) {
                                     is Result.Success -> r.value
@@ -353,23 +359,113 @@ private fun OnCraftApp(ctx: AppContext) {
                                 else -> {
                                     val facility = pr.facilities.find { it.id == s.facilityId }
                                     if (facility != null) {
+                                        val log = ctx.missionEngine.log()
+                                        val readyToTurnIn = log.active.filter { a ->
+                                            a.allObjectivesDone && a.mission.returnToGiver
+                                                && a.mission.giverFacilityId == facility.id
+                                        }
+                                        val objectiveHere = log.active.filter { a ->
+                                            val next = a.nextObjective
+                                            next is org.oncraft.mission.model.MissionObjective.VisitFacility
+                                                && next.facilityId == facility.id
+                                        }
+
+                                        // Available missions here - get player inventory
+                                        val playerInv = (player?.inventory ?: org.oncraft.inventory.model.Inventory.EMPTY)
+                                        val progress = org.oncraft.mission.engine.PlayerProgress(
+                                            items = playerInv.all()
+                                                .groupBy { it.templateId }
+                                                .mapValues { entry -> entry.value.sumOf { it.count } },
+                                            reputation = (player?.reputation ?: emptyMap()),
+                                            completedMissionIds = (player as? org.oncraft.player.model.PlayerState.Active)
+                                                ?.missionLog?.completed?.map { it.mission.id }?.toSet() ?: emptySet()
+                                        )
+                                        val availableMissions = ctx.missionEngine.availableAt(
+                                            systemId = systemId ?: "",
+                                            planetId = planetId ?: "",
+                                            facilityId = facility.id,
+                                            progress = progress
+                                        )
+
+                                        // Available quests here
+                                        val allQuests = ctx.questIndexSource.scan(currentLanguage)
+                                        val context = org.oncraft.quest.model.QuestTriggerContext(
+                                            systemId = systemId,
+                                            planetId = planetId,
+                                            facilityId = facility.id,
+                                            npcId = null
+                                        )
+                                        val availableQuests = allQuests.filter { q ->
+                                            q.triggers.isEmpty() || q.triggers.any { it.matches(context) }
+                                        }
+
                                         FacilityScreen(
                                             facility = facility,
                                             planet = pr,
-                                            onBack = { 
-                                                scope.launch {
-                                                    ctx.galaxyEngine.exitFacility()
-                                                    currentFacilityId = null
-                                                    screen = Screen.Planet(pr.id)
-                                                }
-                                            },
+                                            readyToTurnIn = readyToTurnIn,
+                                            objectiveHere = objectiveHere,
+                                            missionsCount = availableMissions.size,
+                                            questsCount = availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
                                                 screen = Screen.Dialogue("tutorial_intro", "local_player")
                                             },
+                                            onMissions = {
+                                                currentFacilityId = s.facilityId
+                                                screen = Screen.Missions(Screen.Facility(s.facilityId))
+                                            },
                                             onQuests = {
                                                 currentFacilityId = s.facilityId
                                                 screen = Screen.QuestList(s.facilityId)
+                                            },
+                                            onTurnIn = { missionId ->
+                                                scope.launch {
+                                                    // ВАЖНО: найти активную миссию ДО complete — она удалится
+                                                    val activeBefore = ctx.missionEngine.log().findActive(missionId)
+                                                    val missionToComplete = activeBefore?.mission
+
+                                                    val completeResult = ctx.missionEngine.complete(missionId)
+                                                    when (completeResult) {
+                                                        is Result.Success -> {
+                                                            val ps = (ctx.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
+                                                            if (ps != null) {
+                                                                ctx.playerEngine.restore(ps.withMissionLog(completeResult.value))
+
+                                                                if (missionToComplete != null) {
+                                                                    val reward = missionToComplete.reward
+                                                                    System.err.println("[Mission] turn in '$missionId': reward=${reward.credits}cr, items=${reward.items.size}, rep=${reward.reputation.size}")
+                                                                    if (reward.credits > 0) {
+                                                                        val cr = ctx.playerEngine.addCredits(reward.credits)
+                                                                        if (cr is Result.Failure) System.err.println("[Mission] addCredits failed: ${cr.error.message}")
+                                                                    }
+                                                                    reward.reputation.forEach { (f, d) ->
+                                                                        val rr = ctx.playerEngine.addReputation(f, d)
+                                                                        if (rr is Result.Failure) System.err.println("[Mission] addReputation failed: ${rr.error.message}")
+                                                                    }
+                                                                    reward.items.forEach { item ->
+                                                                        val ri = ctx.playerEngine.addItem(item, 1)
+                                                                        if (ri is Result.Failure) System.err.println("[Mission] addItem failed: ${ri.error.message}")
+                                                                    }
+                                                                } else {
+                                                                    System.err.println("[Mission] activeBefore not found for $missionId")
+                                                                }
+                                                                playerRefresh++
+                                                                missionTick++
+                                                            }
+                                                        }
+                                                        is Result.Failure -> {
+                                                            System.err.println("[Mission] complete failed: ${completeResult.error.message}")
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onBack = {
+                                                scope.launch {
+                                                    ctx.galaxyEngine.exitFacility()
+                                                    currentFacilityId = null
+                                                    if (planetId != null) screen = Screen.Planet(planetId)
+                                                    else screen = Screen.Galaxy
+                                                }
                                             },
                                             messages = messages
                                         )

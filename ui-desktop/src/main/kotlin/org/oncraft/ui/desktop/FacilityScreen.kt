@@ -4,10 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,18 +22,24 @@ import androidx.compose.ui.unit.sp
 import org.oncraft.galaxy.model.Facility
 import org.oncraft.galaxy.model.Planet
 import org.oncraft.i18n.Messages
+import org.oncraft.mission.model.MissionState
 
 /**
- * Экран заведения внутри планеты.
- * Пока заглушка — в 2.5f будет диалог.
+ * Экран заведения — хаб с миссиями, квестами, диалогами.
  */
 @Composable
 fun FacilityScreen(
     facility: Facility,
     planet: Planet,
+    readyToTurnIn: List<MissionState.Active> = emptyList(),
+    objectiveHere: List<MissionState.Active> = emptyList(),
+    missionsCount: Int = 0,
+    questsCount: Int = 0,
     onBack: () -> Unit,
     onTalk: (() -> Unit)? = null,
+    onMissions: (() -> Unit)? = null,
     onQuests: (() -> Unit)? = null,
+    onTurnIn: (missionId: String) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
@@ -40,6 +48,7 @@ fun FacilityScreen(
             modifier = Modifier.fillMaxSize().padding(32.dp),
             verticalArrangement = Arrangement.Top
         ) {
+            // 1. Back button
             Button(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.Start)
@@ -47,6 +56,8 @@ fun FacilityScreen(
                 Text(messages.get("ui.back_to_planet", planet.name))
             }
             Spacer(Modifier.height(24.dp))
+
+            // 2. Facility title
             Text(
                 text = facility.name,
                 color = Color(0xFFFFD54F),
@@ -60,37 +71,135 @@ fun FacilityScreen(
                 fontSize = 13.sp
             )
             if (facility.description.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = facility.description,
                     color = Color(0xFF9E9E9E),
                     fontSize = 12.sp
                 )
             }
-            if (onTalk != null) {
-                Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = onTalk,
-                    modifier = Modifier.align(Alignment.Start)
-                ) {
-                    Text(messages.get("ui.talk"))
-                }
-            }
-            if (onQuests != null) {
+            Spacer(Modifier.height(24.dp))
+
+            // 3. Block "Здесь" (приоритет)
+            if (readyToTurnIn.isNotEmpty() || objectiveHere.isNotEmpty()) {
+                Text(
+                    text = messages.get("ui.here"),
+                    color = Color(0xFFFFD54F),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onQuests,
-                    modifier = Modifier.align(Alignment.Start)
-                ) {
-                    Text(messages.get("ui.quests"))
+
+                // 3a. Ready to turn in (приоритет 1)
+                if (readyToTurnIn.isNotEmpty()) {
+                    Text(
+                        text = "✓ ${messages.get("ui.ready_to_turn_in")}",
+                        color = Color(0xFF4CAF50),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    readyToTurnIn.forEach { active ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF1A2F1A), androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = active.mission.title,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            active.mission.objectives.forEach { obj ->
+                                val mark = if (obj.done) "✓" else "○"
+                                val color = if (obj.done) Color(0xFF4CAF50) else Color(0xFF9E9E9E)
+                                Text(
+                                    text = "  $mark ${obj.description}",
+                                    color = color,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { onTurnIn(active.mission.id) }) {
+                                Text(messages.get("ui.turn_in"))
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+                // 3b. Objective here (приоритет 2)
+                if (objectiveHere.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "○ ${messages.get("ui.objective_here")}",
+                        color = Color(0xFF80CBC4),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    objectiveHere.forEach { active ->
+                        val next = active.nextObjective
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF1A1F2E), androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = active.mission.title,
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
+                            if (next != null) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "  → ${next.description}",
+                                    color = Color(0xFF80CBC4),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "  Progress: ${active.progressPercent}%",
+                                color = Color(0xFF9E9E9E),
+                                fontSize = 11.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            } else {
+                Text(
+                    text = messages.get("ui.no_content"),
+                    color = Color(0xFF616161),
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+
+            // 4. Buttons
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onTalk != null) {
+                    Button(onClick = onTalk) {
+                        Text(messages.get("ui.talk"))
+                    }
+                }
+                if (onMissions != null && missionsCount > 0) {
+                    Button(onClick = onMissions) {
+                        Text(messages.get("ui.missions_here", missionsCount))
+                    }
+                }
+                if (onQuests != null && questsCount > 0) {
+                    Button(onClick = onQuests) {
+                        Text(messages.get("ui.quests_here", questsCount))
+                    }
                 }
             }
-            Spacer(Modifier.height(32.dp))
-            Text(
-                text = messages.get("ui.coming_soon"),
-                color = Color(0xFF616161),
-                fontSize = 14.sp
-            )
         }
     }
 }
