@@ -208,6 +208,24 @@ Faction rep + personal rep per-NPC. `effectiveOpinion = factionRep * 0.6 + perso
 - Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
 - Системный спавнер по seed
 
+### Луны + tracking autopilot + посадка (2026-09-20, Шаг 5)
+- MoonLocation в :grid-model (вложено в PlanetLocation, parentPlanetId для flat)
+- Orbit.offsetAt(tick) — локальная орбита без центра
+- PlanetLocation.moons, SystemMap.findMoon/allMoons
+- 7 лун в sol.json: Luna (Earth), Phobos/Deimos (Mars), 4 Galilean (Jupiter)
+- Tracking autopilot: ShipInSpace.targetObjectId, SystemSession.resolveTarget, retarget каждый tick
+- FlightSession.canLand — понимает планеты И луны
+- CLI посадка на луны через временный hack (ge.restore + moonId в currentPlanetId)
+- TODO: перенести в galaxy-model при рефакторинге CLI
+
+### Backlog Фаза 3+ (приоритет)
+1. Рефакторинг CLI (QuestCli.kt = 74 KB монолит → handlers)
+2. Moons в galaxy-model.System (заменит hack)
+3. Модульная система (maxSpeed/maxAccel/dampeners в ShipInstance)
+4. Фаза 3 — бой
+5. Zoom в SystemMapView + масштаб кораблей
+6. Кнопки скорости времени в HUD (x1/x10/x60/x100)
+
 Фаза 1 — закрыта
 SystemSpawner: seed, зоны (sol/ac → patrol+trader 3, sirius/tc → trader+aggressive 4, ironhold → aggressive+trader 5, blackwater → aggressive 6).
 
