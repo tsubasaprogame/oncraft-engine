@@ -96,6 +96,9 @@ fun main() = application {
 private fun OnCraftApp(ctx: AppContext) {
     var playerRefresh by remember { mutableStateOf(0) }
     var tickCounter by remember { mutableStateOf(0) }
+    var lastTickTimeNanos by remember { mutableStateOf(0L) }
+    var renderAlpha by remember { mutableStateOf(0f) }
+    var prevShips by remember { mutableStateOf<Map<String, org.oncraft.entity.model.Coordinates>>(emptyMap()) }
     var timeSpeed by remember { mutableStateOf(60) }
     val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
         value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
@@ -139,6 +142,9 @@ private fun OnCraftApp(ctx: AppContext) {
         while (true) {
             kotlinx.coroutines.delay((1000L / timeSpeed).coerceAtLeast(16L))
             val session = ctx.sessionLoader(sysScreen.systemId)
+            // Захватить позиции ДО tick (для интерполяции)
+            prevShips = session?.state?.ships?.mapValues { it.value.coordinates } ?: emptyMap()
+            lastTickTimeNanos = System.nanoTime()
             session?.tick(1)
             tickCounter++
 
@@ -162,6 +168,17 @@ private fun OnCraftApp(ctx: AppContext) {
                         pendingLandId = null
                     }
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(screen, timeSpeed) {
+        if (screen !is Screen.System) return@LaunchedEffect
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { frameTimeNanos ->
+                val sinceTick = (frameTimeNanos - lastTickTimeNanos) / 1_000_000.0
+                val interval = 1000.0 / timeSpeed
+                renderAlpha = (sinceTick / interval).toFloat().coerceIn(0f, 1f)
             }
         }
     }
@@ -310,6 +327,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                 SystemMapView(
                                     session = session,
                                     tickCounter = tickCounterVal,
+                                    prevShips = prevShips,
+                                    renderAlpha = renderAlpha,
                                     onBack = { screen = Screen.Galaxy },
                                     onPlanetClick = { planetId ->
                                         scope.launch {

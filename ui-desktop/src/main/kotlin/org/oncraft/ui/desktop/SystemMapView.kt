@@ -33,10 +33,27 @@ import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.i18n.Messages
 
+private fun lerp(a: Int, b: Int, t: Float): Int =
+    (a + (b - a) * t).toInt()
+
+private fun interpolateShip(
+    current: org.oncraft.entity.model.Coordinates,
+    prev: org.oncraft.entity.model.Coordinates?,
+    alpha: Float
+): org.oncraft.entity.model.Coordinates {
+    if (prev == null) return current
+    return org.oncraft.entity.model.Coordinates(
+        lerp(prev.x, current.x, alpha),
+        lerp(prev.y, current.y, alpha)
+    )
+}
+
 @Composable
 fun SystemMapView(
     session: FlightSession,
     tickCounter: Int,
+    prevShips: Map<String, org.oncraft.entity.model.Coordinates>,
+    renderAlpha: Float,
     onBack: () -> Unit,
     onPlanetClick: (planetId: String) -> Unit,
     messages: Messages,
@@ -46,6 +63,8 @@ fun SystemMapView(
     // Без этого перерисовки при tick не будет.
     @Suppress("UNUSED_EXPRESSION")
     tickCounter
+    @Suppress("UNUSED_EXPRESSION")
+    renderAlpha
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
     val playerShipId = session.playerShip()?.shipId
@@ -128,7 +147,8 @@ fun SystemMapView(
 
             // Корабли — жёлтые/цветные точки
             rawShips.forEach { s ->
-                val pos = toScreen(s.coordinates.x, s.coordinates.y)
+                val interp = interpolateShip(s.coordinates, prevShips[s.shipId], renderAlpha)
+                val pos = toScreen(interp.x, interp.y)
                 val isPlayer = s.shipId == playerShipId
                 val color = shipColor(s)
                 val radius = if (isPlayer) 9f else 6f
@@ -218,7 +238,8 @@ fun SystemMapView(
 
         // Подписи кораблей
         rawShips.forEach { s ->
-            val pos = toScreen(s.coordinates.x, s.coordinates.y)
+            val interp = interpolateShip(s.coordinates, prevShips[s.shipId], renderAlpha)
+            val pos = toScreen(interp.x, interp.y)
             val isPlayer = s.shipId == playerShipId
             val label = if (isPlayer) "YOU"
                         else "${s.faction ?: "?"}: ${s.shipId.takeLast(8)}"
