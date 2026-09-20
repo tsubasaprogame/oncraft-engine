@@ -324,21 +324,28 @@ suspend fun createAppContext(args: Array<String>): AppContext {
 
     val playerShipId = playerShipRef.id
 
-    // 15. Session loader
+    // 15. Session cache
+    val sessionCache = mutableMapOf<String, SystemSession>()
+
+    // 16. Session loader
     val sessionLoader: (String) -> FlightSession? = { systemId: String ->
-        when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
-            is Result.Success -> {
-                val initial = SystemSession.start(r.value, playerShipRef)
-                val systemSeed = gameSeed.xor(systemId.hashCode().toLong())
-                val populated = systemSpawner.populate(
-                    map = r.value,
-                    playerShipId = playerShipId,
-                    currentState = initial.state,
-                    seed = systemSeed
-                )
-                SystemSession(r.value, playerShipId, populated, initial.time) as FlightSession
+        sessionCache[systemId] ?: run {
+            when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
+                is Result.Success -> {
+                    val initial = SystemSession.start(r.value, playerShipRef)
+                    val systemSeed = gameSeed.xor(systemId.hashCode().toLong())
+                    val populated = systemSpawner.populate(
+                        map = r.value,
+                        playerShipId = playerShipId,
+                        currentState = initial.state,
+                        seed = systemSeed
+                    )
+                    val session = SystemSession(r.value, playerShipId, populated, initial.time)
+                    sessionCache[systemId] = session
+                    session as FlightSession
+                }
+                is Result.Failure -> null
             }
-            is Result.Failure -> null
         }
     }
 
