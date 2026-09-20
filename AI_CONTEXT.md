@@ -267,6 +267,47 @@ Active Missions widget
 - Фаза 5 — Director + LLM + Voice.
 - 2.5h — звук.
 
+## Запланировано: модульная система + data-driven статы (Фаза 3+)
+
+### Проблема
+FlightEngine имеет hardcoded maxSpeed/maxAccel/maxTurnRate.
+Сейчас это ок, но в бою и для разных кораблей — нужны разные статы.
+
+### Модули корабля
+- Engine class 1-5 (как в КР2) → maxSpeed, maxAccel, fuelBurn
+- Maneuvering thrusters → maxTurnRate
+- Inertial dampeners → пассивное торможение без thrust
+  - 0.0 = нет, 1.0 = гасит скорость за 1 тик
+- Hull / Shield / Cargo / Scanner — параллельно
+
+Реализация: ShipInstance получает поля статов.
+FlightEngine читает их из ship.ship (ShipInstance), а не из конструктора.
+
+### Обобщение: blueprints для ВСЕХ объектов в космосе
+Не только корабли. Blueprint-модель расширяется:
+- Планеты (атмосфера, гравитация, ресурсы)
+- Станции (размер, экономика, оборона)
+- Астероиды (плотность, лут)
+- Jump points (тип, стабильность)
+- Аномалии, туманности, поля
+
+### Спавнер систем (после Фазы 3)
+Генерация звёздных систем по seed:
+- Звезда (класс, масса, орбиты)
+- Планеты из пула blueprints
+- Население по экономическому уровню
+- NPC из blueprints (patrol / trader / pirate / smuggler)
+- Случайные аномалии, обломки
+
+Всё data-driven. Никаких хардкодов. Контент — JSON.
+
+### Порядок
+1. Статы в ShipInstance — по ходу Фазы 3 (бой)
+2. Модульная система для игрока — Фаза 3.5
+3. Расширение blueprints на все объекты — Фаза 4 (контент)
+4. Спавнер систем — Фаза 4
+5. Моддинг (Lua) — Фаза 5+
+
 Backlog-мелочи
 - Убрать debug [Missions] ... логи из Main.kt после отладки.
 - Планеты одинакового размера в SystemMap — не используют radius.
@@ -525,22 +566,3 @@ oncraft/
 5. Не давить.
 
 Обновлять при значительных изменениях. При новой сессии — скинуть первым сообщением.
-
-text
-
----
-
-## Что делать
-
-1. **Открой `AI_CONTEXT.md` в IntelliJ.**
-2. **`Ctrl+A` → `Delete`.**
-3. **Вставь текст выше.**
-4. **`Ctrl+S`.**
-5. **Коммит:**
-   ```powershell
-   cd C:\Users\User\IdeaProjects\oncraft
-   git add AI_CONTEXT.md
-   git commit -m "docs: AI_CONTEXT — 2.9, 2.10, локализация, миссии, GUI hub"
-   git log --oneline | Select-Object -First 3
-   git status
-   ```
