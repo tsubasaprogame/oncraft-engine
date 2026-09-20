@@ -277,6 +277,12 @@ Active Missions widget
 - Фаза 5 — Director + LLM + Voice.
 - 2.5h — звук.
 
+### Backlog Фаза 3+ — модульная система
+- Статы корабля (maxSpeed, maxAccel, maxTurnRate, dampeners) в `ShipInstance`
+- Engine classes 1-5 как в КР2
+- Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
+- Спавнер систем по seed
+
 ## Запланировано: модульная система + data-driven статы (Фаза 3+)
 
 ### Проблема
@@ -317,12 +323,6 @@ FlightEngine читает их из ship.ship (ShipInstance), а не из ко�
 3. Расширение blueprints на все объекты — Фаза 4 (контент)
 4. Спавнер систем — Фаза 4
 5. Моддинг (Lua) — Фаза 5+
-
-### ### Backlog Фаза 3+ — модульная система
-- Статы корабля (maxSpeed, maxAccel, maxTurnRate, dampeners) в `ShipInstance`
-- Engine classes 1-5 как в КР2
-- Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
-- Спавнер систем по seed
 
 Backlog-мелочи
 - Убрать debug [Missions] ... логи из Main.kt после отладки.
