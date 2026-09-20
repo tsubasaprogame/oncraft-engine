@@ -114,6 +114,16 @@ fun SystemMapView(
             systemMap.planets.forEach { p ->
                 val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
                 drawCircle(Color(0xFF4FC3F7), radius = 12f, center = pos)
+
+                // Луны — серые точки поверх планет
+                val planetPos = p.positionAt(tick)
+                p.moons.forEach { m ->
+                    val mpos = toScreen(
+                        m.positionAt(planetPos, tick).x,
+                        m.positionAt(planetPos, tick).y
+                    )
+                    drawCircle(Color(0xFF78909C), radius = 5f, center = mpos)
+                }
             }
 
             // Корабли — жёлтые/цветные точки

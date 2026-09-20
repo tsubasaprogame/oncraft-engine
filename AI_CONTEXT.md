@@ -187,18 +187,26 @@ Faction rep + personal rep per-NPC. `effectiveOpinion = factionRep * 0.6 + perso
 - `maxSpeed=30, maxAccel=20` (тюнинг через модули в Фазе 3)
 - CLI: `tick 0` больше не двигает время
 
-### Сделано (Шаг 4, 2026-09-20)
-- Auto-tick в GUI: LaunchedEffect(screen, timeSpeed), timeSpeed=60
-- Пауза бесплатно: tick идёт только на Screen.System
-- tickCounter → Compose redraw через produceState
-- sessionCache: sessions survive screen switches
+### Auto-tick в GUI (2026-09-20, Шаг 4)
+- `LaunchedEffect(screen, timeSpeed)` в Main.kt тикает сессию
+- Время идёт только на `Screen.System` — пауза бесплатно на всех других экранах
+- `tickCounter` + регистрация чтения в SystemMapView → Compose перерисовывает
+- `timeSpeed = 60` по умолчанию (x1 в реале = 1 сек, не видно движения)
+- Session cache в AppContext: сессии живут между экранами, tick сохраняется
 
-### Backlog GUI
-- Zoom в SystemMapView (колесо мыши, +/− кнопки)
-- Масштаб кораблей / планет (в КР2 корабли крупнее при близком zoom)
-- Кнопки скорости времени x1/x10/x60/x100 в HUD
+### Backlog GUI (следующее)
+- Кнопки скорости времени в HUD: x1 / x10 / x60 / x100
 - Tick-индикатор в HUD (Tick N · x60)
-- Сохранять tick в save (сейчас сбрасывается при перезапуске)
+- Zoom в SystemMapView (колесо мыши)
+- Масштаб кораблей / планет (в КР2 при zoom корабли крупнее)
+- Tick в save (сейчас сбрасывается при перезапуске)
+- Auto-tick для других сессий (сейчас только та, что на экране)
+
+### Backlog Фаза 3+ (модульная система)
+- Статы корабля в ShipInstance: maxSpeed, maxAccel, maxTurnRate, inertialDamp
+- Engine classes 1-5 как в КР2 (двигатели, маневровые, гасители)
+- Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
+- Системный спавнер по seed
 
 Фаза 1 — закрыта
 SystemSpawner: seed, зоны (sol/ac → patrol+trader 3, sirius/tc → trader+aggressive 4, ironhold → aggressive+trader 5, blackwater → aggressive 6).

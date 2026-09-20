@@ -23,9 +23,13 @@ object SystemMapRenderer {
         val starPos = Coordinates(map.width / 2, map.height / 2)
         points += P(starPos, '*', 1)
 
-        // planets
+        // planets + moons
         map.planets.forEach { p ->
-            points += P(p.positionAt(tick), 'o', 3)
+            val planetPos = p.positionAt(tick)
+            points += P(planetPos, 'o', 3)
+            p.moons.forEach { m ->
+                points += P(m.positionAt(planetPos, tick), 'm', 4)
+            }
         }
 
         // stations
@@ -88,7 +92,7 @@ object SystemMapRenderer {
             sb.append("|").append(String(row)).append("|").append('\n')
         }
         sb.append("+").append("-".repeat(width)).append("+").append('\n')
-        sb.append("  Legend: @ you  * star  o planet  # station  ^ jump  n NPC")
+        sb.append("  Legend: @ you  * star  o planet  m moon  # station  ^ jump  n NPC")
         return sb.toString()
     }
 }

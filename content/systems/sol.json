@@ -11,7 +11,19 @@
         "centerX": 500.0, "centerY": 500.0,
         "radius": 180.0, "periodTicks": 8760,
         "phase0": 0.0, "clockwise": false
-      }
+      },
+      "moons": [
+        {
+          "moonId": "luna",
+          "parentPlanetId": "earth",
+          "radius": 15,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 80.0, "periodTicks": 648,
+            "phase0": 0.0, "clockwise": false
+          }
+        }
+      ]
     },
     {
       "planetId": "mars",
@@ -21,7 +33,29 @@
         "centerX": 500.0, "centerY": 500.0,
         "radius": 300.0, "periodTicks": 16488,
         "phase0": 0.8, "clockwise": false
-      }
+      },
+      "moons": [
+        {
+          "moonId": "phobos",
+          "parentPlanetId": "mars",
+          "radius": 8,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 40.0, "periodTicks": 8,
+            "phase0": 0.0, "clockwise": false
+          }
+        },
+        {
+          "moonId": "deimos",
+          "parentPlanetId": "mars",
+          "radius": 6,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 60.0, "periodTicks": 30,
+            "phase0": 1.5, "clockwise": false
+          }
+        }
+      ]
     },
     {
       "planetId": "jupiter",
@@ -31,7 +65,33 @@
         "centerX": 500.0, "centerY": 500.0,
         "radius": 420.0, "periodTicks": 103992,
         "phase0": 2.5, "clockwise": false
-      }
+      },
+      "moons": [
+        {
+          "moonId": "io",
+          "parentPlanetId": "jupiter",
+          "radius": 10,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 42, "phase0": 0.0, "clockwise": false }
+        },
+        {
+          "moonId": "europa",
+          "parentPlanetId": "jupiter",
+          "radius": 9,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 130.0, "periodTicks": 85, "phase0": 1.0, "clockwise": false }
+        },
+        {
+          "moonId": "ganymede",
+          "parentPlanetId": "jupiter",
+          "radius": 12,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 160.0, "periodTicks": 172, "phase0": 2.0, "clockwise": false }
+        },
+        {
+          "moonId": "callisto",
+          "parentPlanetId": "jupiter",
+          "radius": 11,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 200.0, "periodTicks": 400, "phase0": 3.0, "clockwise": false }
+        }
+      ]
     }
   ],
   "jumpPoints": [

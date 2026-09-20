@@ -32,4 +32,14 @@ data class Orbit(
             (centerY + radius * sin(angle)).toInt()
         )
     }
+
+    fun offsetAt(tick: Long): Coordinates {
+        val t = ((tick % periodTicks) + periodTicks) % periodTicks
+        val dir = if (clockwise) -1.0 else 1.0
+        val angle = phase0 + dir * 2.0 * PI * t.toDouble() / periodTicks.toDouble()
+        return Coordinates(
+            (radius * cos(angle)).toInt(),
+            (radius * sin(angle)).toInt()
+        )
+    }
 }

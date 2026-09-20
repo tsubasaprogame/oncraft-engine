@@ -33,4 +33,11 @@ data class SystemMap(
 
     fun findStation(stationId: String): StationLocation? =
         stations.find { it.stationId == stationId }
+
+    fun findMoon(moonId: String): MoonLocation? =
+        planets.asSequence().flatMap { it.moons.asSequence() }
+            .find { it.moonId == moonId }
+
+    fun allMoons(): List<MoonLocation> =
+        planets.flatMap { it.moons }
 }
