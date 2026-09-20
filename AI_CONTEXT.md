@@ -177,6 +177,16 @@ Faction rep + personal rep per-NPC. `effectiveOpinion = factionRep * 0.6 + perso
 
 5. Что сделано в последних сессиях (2026-09-19..20)
 
+### Орбиты + векторный автопилот (2026-09-20)
+- `Orbit` модель в `:grid-model` — детерминированная позиция от tick
+- `PlanetLocation.orbit / StationLocation.orbit` (nullable, backward compat)
+- `positionAt(tick)` во всех рендерах и `canLand`
+- Звезда в центре карты (не в углу)
+- Реалистичные периоды: Earth 8760ч, Mars 16488ч, Jupiter 103992ч
+- Векторный автопилот: vAlong/vPerp декомпозиция, без сноса вбок
+- `maxSpeed=30, maxAccel=20` (тюнинг через модули в Фазе 3)
+- CLI: `tick 0` больше не двигает время
+
 Фаза 1 — закрыта
 SystemSpawner: seed, зоны (sol/ac → patrol+trader 3, sirius/tc → trader+aggressive 4, ironhold → aggressive+trader 5, blackwater → aggressive 6).
 
@@ -307,6 +317,12 @@ FlightEngine читает их из ship.ship (ShipInstance), а не из ко�
 3. Расширение blueprints на все объекты — Фаза 4 (контент)
 4. Спавнер систем — Фаза 4
 5. Моддинг (Lua) — Фаза 5+
+
+### ### Backlog Фаза 3+ — модульная система
+- Статы корабля (maxSpeed, maxAccel, maxTurnRate, dampeners) в `ShipInstance`
+- Engine classes 1-5 как в КР2
+- Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
+- Спавнер систем по seed
 
 Backlog-мелочи
 - Убрать debug [Missions] ... логи из Main.kt после отладки.
