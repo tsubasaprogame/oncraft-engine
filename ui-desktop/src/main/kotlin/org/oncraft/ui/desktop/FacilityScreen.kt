@@ -34,10 +34,12 @@ fun FacilityScreen(
     readyToTurnIn: List<MissionState.Active> = emptyList(),
     objectiveHere: List<MissionState.Active> = emptyList(),
     missionsCount: Int = 0,
+    contractsCount: Int = 0,
     questsCount: Int = 0,
     onBack: () -> Unit,
     onTalk: (() -> Unit)? = null,
     onMissions: (() -> Unit)? = null,
+    onContracts: (() -> Unit)? = null,
     onQuests: (() -> Unit)? = null,
     onTurnIn: (missionId: String) -> Unit,
     messages: Messages,
@@ -192,6 +194,11 @@ fun FacilityScreen(
                 if (onMissions != null && missionsCount > 0) {
                     Button(onClick = onMissions) {
                         Text(messages.get("ui.missions_here", missionsCount))
+                    }
+                }
+                if (onContracts != null && contractsCount > 0) {
+                    Button(onClick = onContracts) {
+                        Text(messages.get("ui.contracts_here", contractsCount))
                     }
                 }
                 if (onQuests != null && questsCount > 0) {

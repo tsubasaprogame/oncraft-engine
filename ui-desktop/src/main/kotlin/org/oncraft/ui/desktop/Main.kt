@@ -39,6 +39,7 @@ import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withMissionLog
 import org.oncraft.quest.model.QuestTriggerContext
 import org.oncraft.quest.model.matches
+import org.oncraft.mission.model.MissionObjective
 
 private sealed interface AppState {
     data object Loading : AppState
@@ -160,9 +161,12 @@ private fun OnCraftApp(ctx: AppContext) {
         value = parts.joinToString(" > ")
     }
 
-    val activeMissions = remember(breadcrumbTick, missionTick) {
+    val activeMissions = remember(breadcrumbTick, missionTick, galaxyState) {
+        val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy
         ctx.missionEngine.log().active.map { active ->
-            "📋 ${active.mission.title} (${active.progressPercent}%)"
+            val dest = computeMissionDestination(active, galaxy)
+            val line = "📋 ${active.mission.title} (${active.progressPercent}%)"
+            if (dest != null) "$line — $dest" else line
         }
     }
 
@@ -386,6 +390,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                             facilityId = facility.id,
                                             progress = progress
                                         )
+                                        val storyMissions = availableMissions.filter { it.isStory }
+                                        val contractMissions = availableMissions.filter { it.isContract }
 
                                         // Available quests here
                                         val allQuests = ctx.questIndexSource.scan(currentLanguage)
@@ -404,13 +410,18 @@ private fun OnCraftApp(ctx: AppContext) {
                                             planet = pr,
                                             readyToTurnIn = readyToTurnIn,
                                             objectiveHere = objectiveHere,
-                                            missionsCount = availableMissions.size,
+                                            missionsCount = storyMissions.size,
+                                            contractsCount = contractMissions.size,
                                             questsCount = availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
                                                 screen = Screen.Dialogue("tutorial_intro", "local_player")
                                             },
                                             onMissions = {
+                                                currentFacilityId = s.facilityId
+                                                screen = Screen.Missions(Screen.Facility(s.facilityId))
+                                            },
+                                            onContracts = {
                                                 currentFacilityId = s.facilityId
                                                 screen = Screen.Missions(Screen.Facility(s.facilityId))
                                             },
@@ -697,7 +708,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
 
                             val available by produceState<List<org.oncraft.mission.model.Mission>>(
-                                initialValue = emptyList()
+                                initialValue = emptyList(), missionTick
                             ) {
                                 val gs = galaxyState
                                 val prog = progress
@@ -767,4 +778,55 @@ private sealed interface GalaxyLoadState {
     data object Loading : GalaxyLoadState
     data class Ready(val galaxy: org.oncraft.galaxy.model.Galaxy) : GalaxyLoadState
     data class Error(val message: String) : GalaxyLoadState
+}
+
+private fun computeMissionDestination(
+    active: org.oncraft.mission.model.MissionState.Active,
+    galaxy: org.oncraft.galaxy.model.Galaxy?
+): String? {
+    if (galaxy == null) return null
+
+    // Case 1: все objectives done — сдать
+    if (active.allObjectivesDone && active.mission.returnToGiver) {
+        val giverFacilityId = active.mission.giverFacilityId
+        val giverSystemId = active.mission.giverSystemId
+        val giverPlanetId = active.mission.giverPlanetId
+
+        val sys = galaxy.systems[giverSystemId]
+        val planet = sys?.planets?.find { it.id == giverPlanetId }
+        val facility = planet?.facilities?.find { it.id == giverFacilityId }
+
+        if (facility != null) return "сдать в ${facility.name}"
+        if (planet != null) return "сдать на ${planet.name}"
+        if (sys != null) return "сдать в ${sys.name}"
+        return "сдать"
+    }
+
+    // Case 2: есть next objective — куда лететь/что делать
+    val next = active.nextObjective ?: return null
+    return when (next) {
+        is MissionObjective.VisitSystem -> {
+            val sys = galaxy.systems[next.systemId]
+            if (sys != null) "лететь в ${sys.name}" else "лететь"
+        }
+        is MissionObjective.VisitPlanet -> {
+            for (s in galaxy.systems.values) {
+                val p = s.planets.find { it.id == next.planetId }
+                if (p != null) return "лететь на ${p.name}"
+            }
+            "лететь"
+        }
+        is MissionObjective.VisitFacility -> {
+            for (s in galaxy.systems.values) {
+                for (p in s.planets) {
+                    val f = p.facilities.find { it.id == next.facilityId }
+                    if (f != null) return "лететь в ${f.name}"
+                }
+            }
+            "лететь"
+        }
+        is MissionObjective.CollectItem -> "собрать ${next.templateId}"
+        is MissionObjective.CompleteQuest -> "выполнить квест"
+        is MissionObjective.CompleteQuestChain -> "выполнить цепочку"
+    }
 }

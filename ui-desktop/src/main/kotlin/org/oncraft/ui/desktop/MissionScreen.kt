@@ -84,21 +84,46 @@ fun MissionScreen(
 
             when (tab) {
                 0 -> {
-                    if (available.isEmpty()) {
+                    val stories = available.filter { it.isStory }
+                    val contracts = available.filter { it.isContract }
+
+                    if (stories.isEmpty() && contracts.isEmpty()) {
                         Text(messages.get("ui.mission_no_available"), color = Color(0xFF9E9E9E), fontSize = 13.sp)
                     } else {
-                        available.forEach { m ->
-                            MissionCard(
-                                title = m.title,
-                                description = m.description,
-                                objectives = m.objectives,
-                                reward = m.reward,
-                                progressPercent = null,
-                                onAction = { onAccept(m.id) },
-                                actionLabel = messages.get("ui.mission_accept"),
-                                messages = messages
-                            )
+                        if (stories.isNotEmpty()) {
+                            Text(messages.get("ui.missions_section"), color = Color(0xFFFFD54F), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(8.dp))
+                            stories.forEach { m ->
+                                MissionCard(
+                                    title = m.title,
+                                    description = m.description,
+                                    objectives = m.objectives,
+                                    reward = m.reward,
+                                    progressPercent = null,
+                                    onAction = { onAccept(m.id) },
+                                    actionLabel = messages.get("ui.mission_accept"),
+                                    messages = messages
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Spacer(Modifier.height(16.dp))
+                        }
+                        if (contracts.isNotEmpty()) {
+                            Text(messages.get("ui.contracts_section"), color = Color(0xFFFFD54F), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(8.dp))
+                            contracts.forEach { m ->
+                                MissionCard(
+                                    title = m.title,
+                                    description = m.description,
+                                    objectives = m.objectives,
+                                    reward = m.reward,
+                                    progressPercent = null,
+                                    onAction = { onAccept(m.id) },
+                                    actionLabel = messages.get("ui.mission_accept"),
+                                    messages = messages
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
                         }
                     }
                 }
