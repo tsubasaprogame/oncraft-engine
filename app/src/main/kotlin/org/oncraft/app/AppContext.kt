@@ -73,7 +73,7 @@ class AppContext(
     val missionRegistry: MissionRegistry,
     val dialogueRegistry: DialogueRegistry,
 
-    val eventBus: InMemoryEventBus,
+    val eventBus: org.oncraft.event.model.EventBus,
     val eventBusHolder: EventBusHolder,
 
     val questEngine: QuestEngine,

@@ -1,7 +1,7 @@
 # OnCraft — AI Context
 
 > Скидывай первым сообщением в новой сессии.
-> Обновлено: 2026-09-19 (Фаза 1 закрыта, Фаза 2 — 25%).
+> Обновлено: 2026-09-20 (Фаза 1 закрыта, Фаза 2 — 30%, 2.9 — миссии в GUI).
 
 ---
 
@@ -13,8 +13,8 @@
 - **Терминал**: Windows PowerShell 5.1 (НЕ 7), UTF-8 через `chcp 65001`
 - **Состояние**: 40+ модулей, 800+ тестов, играбельный CLI.
 - **Фаза 1 закрыта**: спавн NPC + системная карта работают.
-- **Фаза 2**: ⚪ 25% (LOD, persistent NPC, reputation end-to-end).
-- **Следующее**: content generation (missions, dialogues, .qm quests).
+- **Фаза 2**: ⚪ 30% (LOD, persistent NPC, reputation end-to-end, missions GUI).
+- **Следующее**: 2.9b-fix3 (reactive missionLog), 2.9c (breadcrumb), 2.9e (rewards), content gen.
 - **Особенность**: работаем через GigaCode. Ошибается — проверяем каждый шаг через Get-Content.
 
 ---
@@ -67,6 +67,13 @@ multiplayer-engine, save-model, i18n, ui-cli, app.
   - createAppContext() — DI-граф в отдельном файле (307 строк)
   - Main.kt: 350 → 113 строк (-68%)
   - createStarterShip: private → internal
+
+- **Mission system end-to-end** ✅ (2.9)
+  - MissionScreen: Available / Active / Completed
+  - Миссии в разных заведениях (Spaceport, Bar, Government)
+  - Objectives последовательны (`canMarkObjective` — только по порядку)
+  - Progress 0% → 33% → 66% → 100%
+  - Прогресс отслеживается через EventBus (SystemJumpedEvent, FacilityEnteredEvent, и т.д.)
 
 - **Фаза 2 — ЗАКРЫТА** ✅ (2026-09-19)
   - 2a: world-model + world-engine (LOD tiers)
@@ -519,6 +526,19 @@ oncraft/
 - **2.5g**: квесты в GUI (QuestView через ctx.questEngine)
 - Мелкие баги: `YOU` накладывается на jump label (сдвинуть ниже), star (0,0) в углу (можно центрировать по jump points)
 
+### Backlog Фазы 2.9 — Миссии в GUI
+- **Срочно**
+  - [ ] **2.9b-fix3**: `log()` через `produceState` — фикс Active таба
+- **Среднее**
+  - [ ] **2.9c**: breadcrumb в HUD — Галактика > Sol > Earth > Earth Spaceport
+  - [ ] **2.9d**: завершённые миссии в MissionScreen
+  - [ ] **2.9e**: награды за миссии (credits/items/reputation) при complete
+- **Контент**
+  - [ ] **2.10a**: 5-10 новых квестов .qmm
+  - [ ] **2.10b**: 10-15 диалогов в заведениях
+- **Рефакторинг**
+  - [ ] Рефакторинг QuestCli.kt (74 KB монолит) → handlers
+
 ### Backlog Фазы 2 (не 2.5)
 - 2d-5d: data-driven reputation rules из JSON (content/reputation_rules/*.json)
 - 2e (persuasion): mini-game как в Обливионе
@@ -711,6 +731,44 @@ ALL_PLAYERS, PARTY.
 - Результат сканирования → отчёт (ScannerResult)
 
 ---
+
+## Фаза 2.9 — Миссии в GUI (2026-09-20)
+
+### Готово
+- **MissionScreen** в GUI: табы Available / Active / Completed
+- **Кнопка `📋`** в HUD (скрыта на экране Missions)
+- **`Screen.Missions(returnTo: Screen)`** — Back возвращает куда пришёл
+- **`enterFacility` / `exitFacility`** синхронизируют galaxyEngine с GUI
+- **3 новых миссии** в `content/missions/`:
+  - `patrol_sol.json` — Earth Spaceport, repeatable, 800cr + fed +10
+  - `bounty_pirate.json` — Earth Bar, 1500cr + traders +15
+  - `delivery_run.json` — Earth Council, prereq fed≥50, 2500cr + laser_mk1 + fed +20
+- **PlayerProgress** строится из PlayerState (inventory, reputation, missionLog)
+
+### Открытые баги (2026-09-20)
+- **Active таб MissionScreen** — не обновляется после Accept (2.9b-fix3).
+- **CRLF** в messages_ru.properties — не критично, Properties.load работает.
+- **YOU** накладывается на `alpha_centauri` — сдвинуть под точку.
+- **Blackwater** обрезается справа в GalaxyMap — padding 80px мало.
+- **Планеты** одинакового размера в SystemMap — не используют radius.
+
+## Локализация (2.8) — ЗАКРЫТА
+
+- **`.qm`** — базовый квест, один язык.
+- **`.qmm`** — мультиязычный, `meta.localization[lang][key]`, `$key` в любых полях.
+- **`QmmParser`** — рекурсивная локализация (все `$key` в любом узле).
+- **`FileQuestIndexSource`** — читает `.qm` и `.qmm`, `resolveTitle(questNode, rawRoot, id, language)`.
+- **`FileQuestSource.language`** — `var`, меняется при переключении.
+- **Переключатель `[EN]/[RU]`** в HUD → i18n UI + `questSource.language` + рекомпозиция.
+- **i18n UI** — `MessagesRegistry.forLocale(lang)`, ключи `ui.*` в properties.
+- **Формат `.qmm`:**
+  ```json
+  {
+    "format": "qmm",
+    "formatVersion": 1,
+    "meta": { "localization": { "en": {...}, "ru": {...} } },
+    "quest": { "id": "lost_cargo", "title": "$quest_title", ... } }
+  ```
 
 Обновлять при значительных изменениях.
 При новой сессии — скинуть первым сообщением.

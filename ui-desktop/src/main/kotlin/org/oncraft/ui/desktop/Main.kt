@@ -192,6 +192,20 @@ private fun OnCraftApp(ctx: AppContext) {
                                         System.err.println("[Galaxy] restore failed: ${restored.error.message}")
                                     } else {
                                         currentPlanetId = null
+                                        // Публикуем SystemJumpedEvent, чтобы missionEngine.progress() сработал
+                                        val fromSystemId = current?.currentSystemId ?: ""
+                                        if (fromSystemId != s.systemId) {
+                                            ctx.eventBus.publish(
+                                                org.oncraft.event.model.SystemJumpedEvent(
+                                                    eventId = java.util.UUID.randomUUID().toString(),
+                                                    timestampMs = System.currentTimeMillis(),
+                                                    fromSystemId = fromSystemId,
+                                                    toSystemId = s.systemId,
+                                                    fuelCost = 0,
+                                                    fuelLeft = newState.fuel
+                                                )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -573,7 +587,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
 
                             val log by produceState<org.oncraft.mission.model.MissionLog>(
-                                initialValue = org.oncraft.mission.model.MissionLog.EMPTY
+                                initialValue = org.oncraft.mission.model.MissionLog.EMPTY, missionTick
                             ) {
                                 value = ctx.missionEngine.log()
                             }
@@ -587,10 +601,14 @@ private fun OnCraftApp(ctx: AppContext) {
                                         val prog = progress
                                         val r = ctx.missionEngine.accept(missionId, prog)
                                         if (r is Success) {
+                                            System.err.println("[Missions] accept OK: $missionId")
                                             val updatedPlayer = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
                                                 ?: run { System.err.println("[Missions] cannot read player"); return@launch }
                                             val updated = updatedPlayer.withMissionLog(r.value)
-                                            ctx.playerEngine.restore(updated)
+                                            val restoreResult = ctx.playerEngine.restore(updated)
+                                            if (restoreResult is Failure) {
+                                                System.err.println("[Missions] sync failed: ${restoreResult.error.message}")
+                                            }
                                             missionTick++
                                         } else if (r is Failure) {
                                             System.err.println("[Missions] accept failed: ${r.error.message}")

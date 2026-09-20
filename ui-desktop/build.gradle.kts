@@ -21,6 +21,7 @@ dependencies {
     implementation(project(":engine"))
     implementation(project(":mission-model"))
     implementation(project(":mission-engine"))
+    implementation(project(":event-model"))
     implementation(project(":i18n"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)

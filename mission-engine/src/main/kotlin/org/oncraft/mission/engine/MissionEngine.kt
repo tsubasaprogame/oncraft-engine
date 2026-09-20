@@ -107,6 +107,19 @@ class MissionEngine(
 
     // ---- private ----
 
+    /**
+     * Objectives должны выполняться последовательно.
+     * Все objectives ДО указанного должны быть done.
+     */
+    private fun canMarkObjective(
+        active: MissionState.Active,
+        obj: MissionObjective
+    ): Boolean {
+        val idx = active.mission.objectives.indexOf(obj)
+        if (idx <= 0) return true
+        return active.mission.objectives.subList(0, idx).all { it.done }
+    }
+
     private fun canAccept(mission: Mission, progress: PlayerProgress): Boolean {
         return mission.prerequisites.all { prereq ->
             when (prereq) {
@@ -137,6 +150,7 @@ class MissionEngine(
                     it is MissionObjective.VisitSystem
                         && it.systemId == event.toSystemId
                         && !it.done
+                        && canMarkObjective(active, it)
                 }
                 if (obj != null) active.markObjectiveDone(obj.id) else null
             }
@@ -145,6 +159,7 @@ class MissionEngine(
                     it is MissionObjective.VisitPlanet
                         && it.planetId == event.planetId
                         && !it.done
+                        && canMarkObjective(active, it)
                 }
                 if (obj != null) active.markObjectiveDone(obj.id) else null
             }
@@ -153,6 +168,7 @@ class MissionEngine(
                     it is MissionObjective.VisitFacility
                         && it.facilityId == event.facilityId
                         && !it.done
+                        && canMarkObjective(active, it)
                 }
                 if (obj != null) active.markObjectiveDone(obj.id) else null
             }
@@ -162,12 +178,20 @@ class MissionEngine(
                         && it.templateId == event.itemId
                         && event.newTotal >= it.count
                         && !it.done
+                        && canMarkObjective(active, it)
                 }
                 if (obj != null) active.markObjectiveDone(obj.id) else null
             }
             is QuestCompletedEvent -> {
-                active.markQuestObjectiveDone(event.questId)
+                val obj = active.mission.objectives.firstOrNull {
+                    ((it is MissionObjective.CompleteQuest && it.questId == event.questId)
+                        || (it is MissionObjective.CompleteQuestChain && it.questIds.contains(event.questId)))
+                        && !it.done
+                        && canMarkObjective(active, it)
+                }
+                if (obj != null) active.markQuestObjectiveDone(event.questId)
                     .takeIf { it != active }
+                else null
             }
             else -> null
         }
