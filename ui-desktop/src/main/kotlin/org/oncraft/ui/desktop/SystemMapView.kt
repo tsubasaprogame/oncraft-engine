@@ -44,6 +44,7 @@ fun SystemMapView(
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
     val playerShipId = session.playerShip()?.shipId
+    val tick = session.state.tick
     val density = LocalDensity.current
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -84,8 +85,8 @@ fun SystemMapView(
                     }
                 }
         ) {
-            // Звезда в (0, 0) — жёлтый круг
-            val starPos = toScreen(0, 0)
+            // Звезда в центре — жёлтый круг
+            val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
             drawCircle(Color(0xFFFF9800), radius = 16f, center = starPos)
 
             // Jump points — фиолетовые
@@ -96,7 +97,7 @@ fun SystemMapView(
 
             // Станции — оранжевые квадраты
             systemMap.stations.forEach { st ->
-                val pos = toScreen(st.coordinates.x, st.coordinates.y)
+                val pos = toScreen(st.positionAt(tick).x, st.positionAt(tick).y)
                 drawRect(
                     color = Color(0xFFFFA726),
                     topLeft = Offset(pos.x - 8f, pos.y - 8f),
@@ -106,7 +107,7 @@ fun SystemMapView(
 
             // Планеты — голубые круги
             systemMap.planets.forEach { p ->
-                val pos = toScreen(p.coordinates.x, p.coordinates.y)
+                val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
                 drawCircle(Color(0xFF4FC3F7), radius = 12f, center = pos)
             }
 
@@ -130,7 +131,7 @@ fun SystemMapView(
 
         // Слой 2: кликабельные зоны над планетами
         systemMap.planets.forEach { p ->
-            val pos = toScreen(p.coordinates.x, p.coordinates.y)
+            val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
             Box(
                 modifier = Modifier
                     .offset(
@@ -144,7 +145,7 @@ fun SystemMapView(
 
         // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
-            val pos = toScreen(p.coordinates.x, p.coordinates.y)
+            val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
             Text(
                 text = p.planetId,
                 color = Color(0xFFB0C4DE),
@@ -156,7 +157,7 @@ fun SystemMapView(
             )
         }
         systemMap.stations.forEach { st ->
-            val pos = toScreen(st.coordinates.x, st.coordinates.y)
+            val pos = toScreen(st.positionAt(tick).x, st.positionAt(tick).y)
             Text(
                 text = st.stationId,
                 color = Color(0xFFFFCC80),

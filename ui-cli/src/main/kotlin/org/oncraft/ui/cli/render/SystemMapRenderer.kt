@@ -15,21 +15,22 @@ object SystemMapRenderer {
         val map = session.map
         val player = session.playerShip() ?: return ""
         val state = session.state
+        val tick = state.tick
 
         val points = mutableListOf<P>()
 
         // star
-        val starPos = Coordinates(0, 0)
+        val starPos = Coordinates(map.width / 2, map.height / 2)
         points += P(starPos, '*', 1)
 
         // planets
         map.planets.forEach { p ->
-            points += P(p.coordinates, 'o', 3)
+            points += P(p.positionAt(tick), 'o', 3)
         }
 
         // stations
         map.stations.forEach { s ->
-            points += P(s.coordinates, '#', 4)
+            points += P(s.positionAt(tick), '#', 4)
         }
 
         // jumps

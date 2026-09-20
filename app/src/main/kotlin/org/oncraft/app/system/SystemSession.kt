@@ -95,8 +95,9 @@ class SystemSession(
     fun canLand(planetId: String): Boolean {
         val ship = playerShip() ?: return false
         val planet = map.findPlanet(planetId) ?: return false
+        val planetPos = planet.positionAt(state.tick)
         val dist = GridNavigator.distance(
-            ship.coordinates, planet.coordinates
+            ship.coordinates, planetPos
         )
         return dist <= planet.radius
     }

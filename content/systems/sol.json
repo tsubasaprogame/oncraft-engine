@@ -3,9 +3,36 @@
   "width": 1000,
   "height": 1000,
   "planets": [
-    { "planetId": "earth", "coordinates": { "x": 500, "y": 500 }, "radius": 50 },
-    { "planetId": "mars", "coordinates": { "x": 300, "y": 700 }, "radius": 40 },
-    { "planetId": "jupiter", "coordinates": { "x": 800, "y": 300 }, "radius": 80 }
+    {
+      "planetId": "earth",
+      "coordinates": { "x": 680, "y": 500 },
+      "radius": 50,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 180.0, "periodTicks": 8760,
+        "phase0": 0.0, "clockwise": false
+      }
+    },
+    {
+      "planetId": "mars",
+      "coordinates": { "x": 709, "y": 715 },
+      "radius": 40,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 300.0, "periodTicks": 16488,
+        "phase0": 0.8, "clockwise": false
+      }
+    },
+    {
+      "planetId": "jupiter",
+      "coordinates": { "x": 164, "y": 752 },
+      "radius": 80,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 420.0, "periodTicks": 103992,
+        "phase0": 2.5, "clockwise": false
+      }
+    }
   ],
   "jumpPoints": [
     { "id": "jp_ac", "targetSystemId": "alpha_centauri", "coordinates": { "x": 950, "y": 500 }, "radius": 20 },
@@ -13,7 +40,16 @@
     { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 500, "y": 100 }, "radius": 20 }
   ],
   "stations": [
-    { "stationId": "earth_station", "coordinates": { "x": 400, "y": 400 }, "radius": 30 }
+    {
+      "stationId": "earth_station",
+      "coordinates": { "x": 678, "y": 527 },
+      "radius": 30,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 180.0, "periodTicks": 8760,
+        "phase0": 0.15, "clockwise": false
+      }
+    }
   ],
   "asteroidFields": []
 }

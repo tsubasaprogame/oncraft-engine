@@ -3,6 +3,7 @@ package org.oncraft.grid.model
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.oncraft.entity.model.Coordinates
+import kotlin.test.assertFailsWith
 
 class OrbitTest {
 

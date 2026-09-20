@@ -20,11 +20,14 @@ import kotlin.math.sin
  * - координаты: units
  * - скорость: units per tick
  * - время: ticks
- * - thrust: доля от maxThrust корабля
+ * - thrust: доля от maxAccel (1.0 = максимальное ускорение)
  * - turn: доля от maxTurnRate (используем PI/8 за тик)
  */
 class FlightEngine(
-    private val maxTurnRatePerTick: Double = PI / 8
+    private val maxTurnRatePerTick: Double = PI / 8,
+    private val maxSpeed: Double = 80.0,
+    private val maxAccel: Double = 12.5,
+    private val autopilotTurnMultiplier: Double = 2.0
 ) {
 
     /**
@@ -51,7 +54,7 @@ class FlightEngine(
         map: SystemMap
     ): ShipInSpace {
         val newHeading = ship.heading + command.turn * maxTurnRatePerTick
-        val acceleration = command.thrust * maxThrust(ship)
+        val acceleration = command.thrust * maxAccel
         val newVx = ship.velocity.vx + acceleration * cos(newHeading)
         val newVy = ship.velocity.vy + acceleration * sin(newHeading)
 
@@ -77,7 +80,9 @@ class FlightEngine(
         map: SystemMap
     ): ShipInSpace {
         val target = ship.targetCoordinates ?: return ship
-        val dist = GridNavigator.distance(ship.coordinates, target)
+        val dx = (target.x - ship.coordinates.x).toDouble()
+        val dy = (target.y - ship.coordinates.y).toDouble()
+        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
 
         // Зона 1: СТОП (< 5 units)
         if (dist < 5.0) {
@@ -87,70 +92,48 @@ class FlightEngine(
             )
         }
 
+        val ux = dx / dist
+        val uy = dy / dist
+        // perp = поворот (ux, uy) на 90°
+        val px = -uy
+        val py = ux
+
         // Поворот к цели
-        val (dx, dy) = GridNavigator.direction(ship.coordinates, target)
         val targetHeading = atan2(dy, dx)
-        val turn = normalizeTurn(targetHeading - ship.heading)
+        val rawTurn = normalizeAngle(targetHeading - ship.heading)
+        val maxTurn = maxTurnRatePerTick * autopilotTurnMultiplier
+        val newHeading = ship.heading + rawTurn.coerceIn(-maxTurn, maxTurn)
 
-        // Вычисляем max velocity: sqrt(2*dist) но не больше 5.0
-        // Это предотвращает осцилляцию при приближении
-        val maxVelocity = kotlin.math.sqrt(2.0 * dist)
-            .coerceAtMost(5.0)
+        // Разложить скорость на продольную/поперечную
+        val vAlong = ship.velocity.vx * ux + ship.velocity.vy * uy
+        val vPerp = ship.velocity.vx * px + ship.velocity.vy * py
 
-        val currentSpeed = kotlin.math.sqrt(
-            ship.velocity.vx * ship.velocity.vx +
-            ship.velocity.vy * ship.velocity.vy
+        // Безопасная скорость для торможения до цели
+        val safeSpeed = kotlin.math.sqrt(2.0 * maxAccel * dist)
+            .coerceAtMost(maxSpeed)
+
+        // Продольная: тянем к safeSpeed шагом до maxAccel
+        val newVAlong = when {
+            vAlong < safeSpeed -> (vAlong + maxAccel).coerceAtMost(safeSpeed)
+            vAlong > safeSpeed -> (vAlong - maxAccel).coerceAtLeast(safeSpeed)
+            else -> vAlong
+        }
+
+        // Поперечная: гасим за maxAccel/2, чтобы не сносило
+        val perpDamp = maxAccel * 0.5
+        val newVPerp = when {
+            vPerp > perpDamp -> vPerp - perpDamp
+            vPerp < -perpDamp -> vPerp + perpDamp
+            else -> 0.0
+        }
+
+        val newVx = ux * newVAlong + px * newVPerp
+        val newVy = uy * newVAlong + py * newVPerp
+
+        return ship.copy(
+            velocity = Velocity(newVx, newVy),
+            heading = newHeading
         )
-
-        // Зона 2: ТОРМОЖЕНИЕ (< 100 units)
-        if (dist < 100.0) {
-            // Если скорость выше max — сильно гасим (brake 0.3)
-            if (currentSpeed > maxVelocity) {
-                val factor = 0.3
-                val newVx = ship.velocity.vx * factor
-                val newVy = ship.velocity.vy * factor
-                return ship.copy(
-                    velocity = Velocity(newVx, newVy),
-                    heading = targetHeading
-                )
-            } else {
-                val command = ShipCommand(thrust = 0.3, turn = turn)
-                return applyCommand(ship.copy(heading = targetHeading), command, map)
-            }
-        }
-
-        // Зона 3: ПОДХОД (< 150 units)
-        if (dist < 150.0) {
-            if (currentSpeed > maxVelocity) {
-                // Торможение — гасим velocity
-                val factor = 0.7
-                val newVx = ship.velocity.vx * factor
-                val newVy = ship.velocity.vy * factor
-                return ship.copy(
-                    velocity = Velocity(newVx, newVy),
-                    heading = targetHeading
-                )
-            } else {
-                // Разгон до maxVelocity
-                val command = ShipCommand(thrust = 0.7, turn = turn)
-                return applyCommand(ship.copy(heading = targetHeading), command, map)
-            }
-        }
-
-        // Зона 4: ДАЛЕКО — полный вперёд (без превышения maxVelocity)
-        if (currentSpeed < maxVelocity) {
-            val command = ShipCommand(thrust = 1.0, turn = turn)
-            return applyCommand(ship, command, map)
-        } else {
-            // Превышен safe speed — лёгкое торможение
-            val factor = 0.9
-            val newVx = ship.velocity.vx * factor
-            val newVy = ship.velocity.vy * factor
-            return ship.copy(
-                velocity = Velocity(newVx, newVy),
-                heading = targetHeading
-            )
-        }
     }
 
     // ---- private helpers ----
@@ -175,14 +158,10 @@ class FlightEngine(
         )
     }
 
-    private fun maxThrust(ship: ShipInSpace): Double {
-        return 1.0
-    }
-
-    private fun normalizeTurn(angle: Double): Double {
+    private fun normalizeAngle(angle: Double): Double {
         var a = angle
         while (a > PI) a -= 2 * PI
         while (a < -PI) a += 2 * PI
-        return (a / maxTurnRatePerTick).coerceIn(-1.0, 1.0)
+        return a
     }
 }
