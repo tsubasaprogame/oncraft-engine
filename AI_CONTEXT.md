@@ -187,6 +187,19 @@ Faction rep + personal rep per-NPC. `effectiveOpinion = factionRep * 0.6 + perso
 - `maxSpeed=30, maxAccel=20` (тюнинг через модули в Фазе 3)
 - CLI: `tick 0` больше не двигает время
 
+### Сделано (Шаг 4, 2026-09-20)
+- Auto-tick в GUI: LaunchedEffect(screen, timeSpeed), timeSpeed=60
+- Пауза бесплатно: tick идёт только на Screen.System
+- tickCounter → Compose redraw через produceState
+- sessionCache: sessions survive screen switches
+
+### Backlog GUI
+- Zoom в SystemMapView (колесо мыши, +/− кнопки)
+- Масштаб кораблей / планет (в КР2 корабли крупнее при близком zoom)
+- Кнопки скорости времени x1/x10/x60/x100 в HUD
+- Tick-индикатор в HUD (Tick N · x60)
+- Сохранять tick в save (сейчас сбрасывается при перезапуске)
+
 Фаза 1 — закрыта
 SystemSpawner: seed, зоны (sol/ac → patrol+trader 3, sirius/tc → trader+aggressive 4, ironhold → aggressive+trader 5, blackwater → aggressive 6).
 
