@@ -70,13 +70,13 @@ class SystemSession(
     override fun tick(n: Int): OnCraftResult<SystemState> {
         if (n <= 0) return OnCraftResult.Success(state)
         repeat(n) {
-            // Пересчёт targetCoordinates для движущихся целей
+            // Пересчёт targetCoordinates для движущихся целей (с lead pursuit)
             val retargeted = state.ships.mapValues { (_, ship) ->
                 val objectId = ship.targetObjectId ?: return@mapValues ship
                 if (ship.targetCoordinates == null) {
                     return@mapValues ship.copy(targetObjectId = null)
                 }
-                val newCoords = resolveTarget(objectId)
+                val newCoords = leadPosition(ship, objectId)
                 if (newCoords != null) ship.copy(targetCoordinates = newCoords)
                 else ship.copy(targetCoordinates = null, targetObjectId = null)
             }
@@ -101,8 +101,7 @@ class SystemSession(
         time = time.withScale(scale)
     }
 
-    private fun resolveTarget(targetId: String): Coordinates? {
-        val tick = state.tick
+    private fun resolveTarget(targetId: String, tick: Long = state.tick): Coordinates? {
         map.findPlanet(targetId)?.let { return it.positionAt(tick) }
         map.findMoon(targetId)?.let { moon ->
             map.findPlanet(moon.parentPlanetId)?.let { parent ->
@@ -113,6 +112,23 @@ class SystemSession(
         map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }
             ?.let { return it.coordinates }
         return null
+    }
+
+    /**
+     * Упреждение траектории цели.
+     * Итеративно: если цель движется, к моменту прибытия она будет в другой точке.
+     * dist / speed = время (тиков). Точка обновляется 4 раза — сходится.
+     */
+    private fun leadPosition(ship: ShipInSpace, targetId: String): Coordinates? {
+        var targetPos = resolveTarget(targetId) ?: return null
+        val speed = ship.velocity.magnitude.coerceAtLeast(0.5)
+        repeat(4) {
+            val dist = GridNavigator.distance(ship.coordinates, targetPos)
+            val ticksToHit = (dist / speed).toLong()
+            val next = resolveTarget(targetId, state.tick + ticksToHit) ?: return targetPos
+            targetPos = next
+        }
+        return targetPos
     }
 
     override fun setAutopilotTargetById(targetId: String): OnCraftResult<SystemState> {
