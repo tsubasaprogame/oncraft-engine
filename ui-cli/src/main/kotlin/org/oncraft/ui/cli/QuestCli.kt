@@ -799,22 +799,18 @@ class QuestCli(
             return
         }
 
-        // Иначе — поиск по id
-        val targetCoords = map.findPlanet(targetId)?.coordinates
-            ?: map.findStation(targetId)?.coordinates
-            ?: map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }?.coordinates
-
-        if (targetCoords == null) {
-            println(AnsiRenderer.render(StyledText.error(
-                messages.get("cli.autopilot_target_not_found", targetId)
-            )))
-            return
+        when (val r = session.setAutopilotTargetById(targetId)) {
+            is Result.Success -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    messages.get("cli.autopilot_set", targetId)
+                )))
+            }
+            is Result.Failure -> {
+                println(AnsiRenderer.render(StyledText.error(
+                    messages.get("cli.autopilot_target_not_found", targetId)
+                )))
+            }
         }
-
-        session.setAutopilotTarget(targetCoords)
-        println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.autopilot_set", targetId)
-        )))
     }
 
     private fun parseCoordinates(s: String): Coordinates? {

@@ -84,8 +84,8 @@ class FlightEngine(
         val dy = (target.y - ship.coordinates.y).toDouble()
         val dist = kotlin.math.sqrt(dx * dx + dy * dy)
 
-        // Зона 1: СТОП (< 5 units)
-        if (dist < 5.0) {
+        // Зона 1: СТОП (<= 5 units)
+        if (dist <= 5.0) {
             return ship.copy(
                 velocity = Velocity.ZERO,
                 targetCoordinates = null
@@ -109,12 +109,13 @@ class FlightEngine(
         val vPerp = ship.velocity.vx * px + ship.velocity.vy * py
 
         // Безопасная скорость для торможения до цели
-        // При малых dist — ставим 0, чтобы корабль остановился и не перелетал
-        val safeSpeed = if (dist < maxSpeed * 0.5) {
-            0.0
-        } else {
-            kotlin.math.sqrt(2.0 * maxAccel * dist).coerceAtMost(maxSpeed)
-        }
+        // Дискретное торможение: не быстрее чем тормозной путь
+        // и не больше оставшейся дистанции (иначе перелетим за tick)
+        val effectiveDist = (dist - 5.0).coerceAtLeast(0.0)
+        val safeSpeed = kotlin.math.min(
+            kotlin.math.sqrt(2.0 * maxAccel * effectiveDist),
+            effectiveDist
+        ).coerceAtMost(maxSpeed)
 
         // Продольная: тянем к safeSpeed шагом до maxAccel
         val newVAlong = when {

@@ -21,6 +21,7 @@ interface FlightSession {
     fun playerShip(): ShipInSpace?
     fun applyCommand(cmd: ShipCommand): Result<SystemState>
     fun setAutopilotTarget(target: Coordinates): Result<SystemState>
+    fun setAutopilotTargetById(targetId: String): Result<SystemState>
     fun tick(n: Int): Result<SystemState>
     fun setTimeScale(scale: TimeScale)
 }

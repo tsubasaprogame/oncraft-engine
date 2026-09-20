@@ -20,6 +20,7 @@ data class ShipInSpace(
     @JsonProperty("blueprintId") val blueprintId: String? = null,
     @JsonProperty("targetCoordinates") val targetCoordinates: Coordinates? = null,
     @JsonProperty("targetShipId") val targetShipId: String? = null,
+    @JsonProperty("targetObjectId") val targetObjectId: String? = null,
     @JsonProperty("fractionalAccum") val fractionalAccum: Velocity = Velocity.ZERO
 ) {
     @get:JsonIgnore
@@ -41,7 +42,10 @@ data class ShipInSpace(
         copy(heading = newHeading)
 
     fun withTarget(coords: Coordinates?): ShipInSpace =
-        copy(targetCoordinates = coords)
+        copy(targetCoordinates = coords, targetObjectId = null)
+
+    fun withTargetObject(coords: Coordinates?, objectId: String?): ShipInSpace =
+        copy(targetCoordinates = coords, targetObjectId = objectId)
 
     fun withShip(newShip: ShipInstance): ShipInSpace =
         copy(ship = newShip)

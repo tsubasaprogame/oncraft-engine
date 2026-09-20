@@ -70,6 +70,18 @@ class SystemSession(
     override fun tick(n: Int): OnCraftResult<SystemState> {
         if (n <= 0) return OnCraftResult.Success(state)
         repeat(n) {
+            // Пересчёт targetCoordinates для движущихся целей
+            val retargeted = state.ships.mapValues { (_, ship) ->
+                val objectId = ship.targetObjectId ?: return@mapValues ship
+                if (ship.targetCoordinates == null) {
+                    return@mapValues ship.copy(targetObjectId = null)
+                }
+                val newCoords = resolveTarget(objectId)
+                if (newCoords != null) ship.copy(targetCoordinates = newCoords)
+                else ship.copy(targetCoordinates = null, targetObjectId = null)
+            }
+            state = state.copy(ships = retargeted)
+
             // Автопилот для всех кораблей с целью
             val updatedShips = state.ships.mapValues { (_, ship) ->
                 if (ship.targetCoordinates != null) {
@@ -89,17 +101,53 @@ class SystemSession(
         time = time.withScale(scale)
     }
 
+    private fun resolveTarget(targetId: String): Coordinates? {
+        val tick = state.tick
+        map.findPlanet(targetId)?.let { return it.positionAt(tick) }
+        map.findMoon(targetId)?.let { moon ->
+            map.findPlanet(moon.parentPlanetId)?.let { parent ->
+                return moon.positionAt(parent.positionAt(tick), tick)
+            }
+        }
+        map.findStation(targetId)?.let { return it.positionAt(tick) }
+        map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }
+            ?.let { return it.coordinates }
+        return null
+    }
+
+    override fun setAutopilotTargetById(targetId: String): OnCraftResult<SystemState> {
+        val ship = playerShip()
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Player ship not found")
+            )
+        val coords = resolveTarget(targetId)
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Target not found: $targetId")
+            )
+        state = state.withShip(ship.withTargetObject(coords, targetId))
+        return OnCraftResult.Success(state)
+    }
+
     /**
-     * Посадить на планету, если рядом. Пока возвращает true/false.
+     * Посадить на планету или луну, если рядом.
      */
-    fun canLand(planetId: String): Boolean {
+    fun canLand(targetId: String): Boolean {
         val ship = playerShip() ?: return false
-        val planet = map.findPlanet(planetId) ?: return false
-        val planetPos = planet.positionAt(state.tick)
-        val dist = GridNavigator.distance(
-            ship.coordinates, planetPos
-        )
-        return dist <= planet.radius
+        val tick = state.tick
+
+        map.findPlanet(targetId)?.let { planet ->
+            val pos = planet.positionAt(tick)
+            return GridNavigator.distance(ship.coordinates, pos) <= planet.radius
+        }
+
+        map.findMoon(targetId)?.let { moon ->
+            val parent = map.findPlanet(moon.parentPlanetId) ?: return false
+            val parentPos = parent.positionAt(tick)
+            val moonPos = moon.positionAt(parentPos, tick)
+            return GridNavigator.distance(ship.coordinates, moonPos) <= moon.radius
+        }
+
+        return false
     }
 
     companion object {

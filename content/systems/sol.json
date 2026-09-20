@@ -19,7 +19,7 @@
           "radius": 15,
           "orbit": {
             "centerX": 0.0, "centerY": 0.0,
-            "radius": 80.0, "periodTicks": 648,
+            "radius": 50.0, "periodTicks": 3240,
             "phase0": 0.0, "clockwise": false
           }
         }
@@ -41,7 +41,7 @@
           "radius": 8,
           "orbit": {
             "centerX": 0.0, "centerY": 0.0,
-            "radius": 40.0, "periodTicks": 8,
+            "radius": 30.0, "periodTicks": 40,
             "phase0": 0.0, "clockwise": false
           }
         },
@@ -51,7 +51,7 @@
           "radius": 6,
           "orbit": {
             "centerX": 0.0, "centerY": 0.0,
-            "radius": 60.0, "periodTicks": 30,
+            "radius": 45.0, "periodTicks": 150,
             "phase0": 1.5, "clockwise": false
           }
         }
@@ -71,25 +71,25 @@
           "moonId": "io",
           "parentPlanetId": "jupiter",
           "radius": 10,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 42, "phase0": 0.0, "clockwise": false }
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 60.0, "periodTicks": 210, "phase0": 0.0, "clockwise": false }
         },
         {
           "moonId": "europa",
           "parentPlanetId": "jupiter",
           "radius": 9,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 130.0, "periodTicks": 85, "phase0": 1.0, "clockwise": false }
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 80.0, "periodTicks": 425, "phase0": 1.0, "clockwise": false }
         },
         {
           "moonId": "ganymede",
           "parentPlanetId": "jupiter",
           "radius": 12,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 160.0, "periodTicks": 172, "phase0": 2.0, "clockwise": false }
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 860, "phase0": 2.0, "clockwise": false }
         },
         {
           "moonId": "callisto",
           "parentPlanetId": "jupiter",
           "radius": 11,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 200.0, "periodTicks": 400, "phase0": 3.0, "clockwise": false }
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 120.0, "periodTicks": 2000, "phase0": 3.0, "clockwise": false }
         }
       ]
     }
