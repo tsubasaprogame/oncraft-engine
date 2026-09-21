@@ -54,9 +54,10 @@ fun GalaxyMapView(
     BoxWithConstraints(modifier = modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
-        val paddingPx = 80f
-        val w = (widthPx - paddingPx * 2).coerceAtLeast(1f)
-        val h = (heightPx - paddingPx * 2).coerceAtLeast(1f)
+        val paddingXPx = 120f
+        val paddingYPx = 80f
+        val w = (widthPx - paddingXPx * 2).coerceAtLeast(1f)
+        val h = (heightPx - paddingYPx * 2).coerceAtLeast(1f)
 
         val minX = systems.minOf { it.coordinates.x }
         val maxX = systems.maxOf { it.coordinates.x }
@@ -66,8 +67,8 @@ fun GalaxyMapView(
         val rangeY = (maxY - minY).coerceAtLeast(1.0)
 
         fun toScreen(sys: StarSystem): Offset {
-            val sx = paddingPx + ((sys.coordinates.x - minX) / rangeX).toFloat() * w + panOffset.x
-            val sy = paddingPx + ((sys.coordinates.y - minY) / rangeY).toFloat() * h + panOffset.y
+            val sx = paddingXPx + ((sys.coordinates.x - minX) / rangeX).toFloat() * w + panOffset.x
+            val sy = paddingYPx + ((sys.coordinates.y - minY) / rangeY).toFloat() * h + panOffset.y
             return Offset(sx, sy)
         }
 
