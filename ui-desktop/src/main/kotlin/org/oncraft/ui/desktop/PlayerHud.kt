@@ -92,7 +92,7 @@ fun PlayerHud(
                 )
                 Spacer(Modifier.width(8.dp))
                 listOf(TimeScale.SLOW, TimeScale.NORMAL, TimeScale.FAST, TimeScale.VERY_FAST).forEach { scale ->
-                    val selected = !paused && scale.value == timeScale.value
+                    val selected = scale.value == timeScale.value
                     Button(
                         onClick = { onTimeScaleChange(scale) },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
@@ -143,7 +143,7 @@ fun PlayerHud(
                 )
             }
         }
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -165,7 +165,7 @@ fun PlayerHud(
             )
         }
         if (playerState.reputation.isNotEmpty()) {
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "${messages.get("ui.rep")}: " + playerState.reputation.entries.joinToString("  ") { "${it.key}: ${it.value}" },
                 color = Color(0xFFCE93D8),
