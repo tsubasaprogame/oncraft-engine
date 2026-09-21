@@ -133,6 +133,13 @@ class GalaxyHandler(
         } else {
             target
         }
+        val session = ctx.systemSession
+        if (session != null && !session.canLand(planetId)) {
+            println(AnsiRenderer.render(StyledText.warning(
+                ctx.messages.get("cli.land_too_far", planetId)
+            )))
+            return
+        }
         when (val result = ge.land(planetId)) {
             is Result.Success -> {
                 val displayName = (ge.currentPlanet() as? Result.Success)?.value?.name ?: planetId
