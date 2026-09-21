@@ -1,1000 +1,710 @@
-# OnCraft — AI Context
+markdown
+# OnCraft — AI Context (2026-09-21, v3)
 
-> Скидывай первым сообщением в новой сессии. Обновлено: 2026-09-20.
-> Фаза 1 — ЗАКРЫТА. Фаза 2 — ЗАКРЫТА. GUI (2.5-2.10) — работает.
+> Скидывать первым сообщением в новой сессии.
+> Обновлён после сессий: орбиты, луны, кооп-дизайн, modding, UI-blueprint,
+> TD-6a (FlightHandler+GalaxyHandler), Фаза A (7 багов закрыто).
 
 ## TL;DR
 
-- **Проект**: OnCraft — космическая RPG в духе Space Rangers 2. Kotlin/JVM, data-driven.
-- **Путь**: `C:\Users\User\IdeaProjects\oncraft`
-- **Стек**: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
-- **Терминал**: Windows PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние**: 45+ модулей, 800+ тестов, играбельный CLI + GUI (Compose Desktop).
-- **Фаза 1**: ✅ закрыта (Blueprint + Пространство).
-- **Фаза 2**: ✅ закрыта (LOD, persistent NPC, reputation, factions).
-- **GUI 2.5-2.10**: ✅ работает (полная петля: galaxy → system → planet → facility → dialogue → quest/mission).
-- **Локализация 2.8**: ✅ закрыта (EN + RU end-to-end).
-- **Миссии 2.9-2.10**: ✅ закрыты (Available/Active/Completed, rewards, HUD destination, GalaxyMap markers).
-- **Следующее**: 2.10d (контент — 5 квестов + 10 диалогов) или Фаза 3 (бой).
-- **Особенность**: работаем через GigaCode. Ошибается — проверяем Get-Content.
+- **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
+- **Путь:** `C:\Users\User\IdeaProjects\oncraft`
+- **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
+- **Терминал:** Windows PowerShell 5.1, UTF-8 через `chcp 65001`
+- **Состояние:** 45+ модулей, 800+ тестов, играбельный CLI + GUI
+- **Фазы:** 0 ✅, 1 ✅ (Blueprint+Пространство), 2 ✅ (LOD+репутация), 3 ⚪ (Бой — следующий)
+- **Только что закрыто:** TD-6a (рефакторинг CLI), Фаза A (TD-1b, TD-1c, TD-2, TD-3, TD-29, TD-30, TD-31)
+- **Следующее:** TD-15 (tick/FPS) → TD-18 (referential integrity) → TD-8 (модули) → TD-19 (оружие) → TD-20 (бой)
+- **Особенность:** GigaCode ошибается → проверять Get-Content. Иногда переписывает файлы без запроса.
+- **Позиционирование:** Платформа, не игра. Modding. MMO-style кооп. Как KR2 + Minecraft + Skyrim.
 
 ---
 
-## 1. Проект
-
-**Тип**: космический симулятор + RPG в духе КР2.
-**Стек**: Kotlin 2.1.20, JVM 17, Gradle 8.13 (Kotlin DSL), Jackson 2.18.2, JLine 3.29, kotlinx-coroutines 1.10.1, SLF4J 2.0.16, Compose Desktop 1.7.3.
-
-**Модули (45+)**: core, entity-model, template-model, item-model, inventory-model, character-model, ship-model, quest-model, formula, parser-qm, parser-qmm, engine, galaxy-model, galaxy-engine, player-model, player-engine, mission-model, mission-engine, dialogue-model, dialogue-engine, blueprint-model, blueprint-engine, grid-model, system-state, tick-model, flight-engine, event-model, event-engine, multiplayer-model, multiplayer-engine, save-model, i18n, ui-cli, ui-desktop, app, world-model, world-engine, reputation-model, reputation-engine, faction-model.
-
-### Что работает
+## 1. ЧТО РАБОТАЕТ
 
 **Ядро:**
-- Квесты (.qm/.qmm), формулы, локализация
-- Галактика: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
-- Спавн NPC: детерминированный (seed), по зонам, persistent (в одной сессии)
+- Квесты (.qm/.qmm), формулы, локализация (EN+RU)
+- Галактика: 6 систем, 14 маршрутов, топливо, прыжки
+- Спавн NPC: детерминированный, persistent
 - Blueprint'ы (11): ship + pilot + inventory + loot + faction
-- Missions (4): objectives последовательны, rewards, progress
-- Dialogues (JSON) с actions
+- Миссии (4): objectives, rewards, progress
+- Диалоги: 10 triggers, 13 actions
 - Player: кредиты, инвентарь, репутация, missionLog
 - Save/load + миграции v1→v4 + атомарная запись
 - EventBus (18+ типов)
-- i18n: EN + RU + 8 заглушек
+- i18n: EN + RU (runtime store = `i18n/messages_<locale>.properties`)
 
-**GUI (ui-desktop, Compose Desktop):**
-- GalaxyMap: 6 систем, 14 маршрутов, подписи, pan, markers активных миссий
-- SystemMap: планеты, станции, NPC (цветные по faction), игрок (жёлтый с обводкой), pan
-- PlanetScreen: посадка, заведения
-- FacilityScreen: **хаб** — блок «Здесь» (Ready to turn in / Objective here), кнопки Talk / Missions / Contracts / Quests с counts
-- DialogueScreen: узлы, выборы, actions (give_credits, set_flag)
-- QuestListScreen: список с фильтром по QuestTrigger, локализация
-- QuestScreen: переходы, параметры, локализация, formatParam
-- MissionScreen: табы Available / Active / Completed. Available — **только из FacilityScreen** (from HUD → только Active/Completed)
-- PlayerHud: Pilot, Credits, HP, Shield, Fuel, Rep, breadcrumb, active missions с destination, [EN]/[RU]
+**Орбиты:**
+- `Orbit` модель — детерминированная от tick
+- Планеты, станции, луны на орбитах
+- Реалистичные периоды: Earth 8760ч, Mars 16488ч, Jupiter 103992ч
+- `positionAt(tick)` во всех рендерах
 
-**Полная GUI-петля:**
-GalaxyMap → SystemMap → PlanetScreen → FacilityScreen
-→ DialogueScreen (+кредиты, HUD обновляется)
-→ QuestListScreen (фильтр по триггерам)
-→ QuestScreen (Campfire → Victory)
-→ MissionScreen (Available → Accept → Active → 100% → Turn in → Reward)
-→ HUD: destination + маркеры на GalaxyMap
+**Луны (7):**
+- `MoonLocation` в grid-model (физика)
+- `Planet.moons` в galaxy-model (семантика)
+- `PlanetType.MOON`
+- Luna (Earth), Phobos/Deimos (Mars), 4 Galilean (Jupiter)
+- Landing end-to-end (CLI + GUI)
+- Breadcrumb показывает имя луны (TD-2)
 
-text
+**Flight:**
+- Векторный автопилот (vAlong/vPerp)
+- Tracking target (`targetObjectId`, retarget каждый tick)
+- Lead pursuit (TD-16 ✅)
+- Render interpolation (TD-15a ✅)
+- `canLand` (планеты + луны) — теперь проверяется в `handleLand` (TD-1b)
+- Дискретное торможение (safeSpeed)
 
-**Тесты**: 800+ (все зелёные).
+**GUI (Compose Desktop):**
+- GalaxyMap, SystemMap, PlanetScreen, FacilityScreen
+- DialogueScreen, QuestListScreen, QuestScreen, MissionScreen
+- HUD: Pilot, Credits, HP, Shield, Fuel, Rep, breadcrumb, [EN]/[RU]
+- Auto-tick (`LaunchedEffect(screen, timeSpeed)`, timeSpeed=60)
+- Пауза вне полёта (как в КР2)
+- Auto-approach: клик по планете/луне → автопилот → авто-ландинг
+- Session cache (сессии выживают переключение экранов)
+- Padding в GalaxyMapView разделён по X/Y (TD-30)
+- YOU-подпись сдвинута ниже маркера (TD-29)
+
+**CLI:**
+- Все квестовые команды, миссии, диалоги
+- Полёт: enter, thrust, turn, autopilot, tick, speed, land, takeoff
+- **Только ASCII-вывод** (TD-1c: `deg`, `->`, без `°`/`→`)
+- `land` проверяет дистанцию через `session.canLand()` (TD-1b)
+- `system` на планете/луне рендерит планету, не карту системы (TD-3)
+- `QuestCli.kt` — 1951 → 1480 строк после TD-6a
+- Хендлеры: `handler/FlightHandler.kt`, `handler/GalaxyHandler.kt`
+- Top-level: `handler/GalaxyLoader.kt` (ensureGalaxyLoaded), `handler/SystemStateView.kt` (showSystemState)
 
 ---
 
-## 2. Пользователь
+## 2. КЛЮЧЕВЫЕ АРХИТЕКТУРНЫЕ РЕШЕНИЯ
 
-- **Одиночка**. Мыслит системно, архитектурно.
-- **Устаёт** от долгих задач. Нужен отдых. **Не давить.**
-- **Стиль**: русский, термины английские, прямые ответы без воды.
-- **Принимает «не сейчас»**. Проверяет гипотезы.
-- **Видит картинку в голове** — конкретно описывает геймплейные сцены.
-- **Работает циклами**: 4-8 часов интенсива → отдых 1-2 дня.
+**Детерминизм:** Орбиты от tick, seeded RNG, playerId в событиях, replay-готовность.
+**EventBus:** 18+ типов, decoupling модулей, auto-append в store.
+**Result<T>:** `org.oncraft.core.errors.Result`, без исключений.
+**save:** Map<String, JsonNode> для секций, unknown sections preserved, атомарная запись.
+**Blueprint:** data-driven корабли/NPC/лут/faction.
+**Два клиента:** CLI + GUI, общая логика в :app.
+**MMO-style фундамент:** playerId, tick, suspend, EventBus — готовность к коопу.
+**Data-driven:** JSON везде. Контент отдельно от кода.
+**Модульность:** каждая мини-игра = новый модуль.
+**CLI-хендлеры (TD-6a):** класс с `ctx: CliContext` + callbacks. Top-level функции для cross-cutting (breaks Flight↔Galaxy цикл).
+**i18n store:** runtime читает ТОЛЬКО `i18n/src/main/resources/i18n/messages_<locale>.properties` через `Messages.kt:getResourceAsStream`. `core/messages_*.properties` — мёртвый store, не трогать.
 
 ---
 
-## 3. Ключевые архитектурные решения
+## 3. ПРАВИЛА ПРОЕКТА
 
-### 3.1 Game loop = B (real-time + manual pause)
-Pause policy — runtime-опция хоста, в `GameState.pausePolicy`. Free / Vote / HostOnly / Disabled.
+- Только ASCII в CLI и properties. Unicode-декорации ломаются.
+- Плейсхолдеры {0}, не %s.
+- НЕ @JsonCreator в data-классах (Jackson+KotlinModule сам).
+- @get:JsonIgnore на computed getters.
+- НЕ использовать PowerShell для `.properties` (только IntelliJ / GigaCode edit / `.NET WriteAllText` с UTF8Encoding(false)).
+- При изменениях в `src/main/resources/`: `Remove-Item build` + `clean build --rerun-tasks`.
+- Закрыть GUI перед clean (java держит файлы).
+- Имена тестов — только буквы/цифры/подчёркивания.
+- Иммутабельные состояния.
+- Не вызывать движки из Compose напрямую. Только через `ctx`.
+- **1 баг = 1 коммит.** Не смешивать правки.
+- **НЕ трогать `core/src/main/resources/messages_*.properties`** — мёртвый store (GigaCode иногда по ошибке лезет туда).
+- **PowerShell .NET `File::ReadAllBytes` требует `Resolve-Path`** — .NET current directory ≠ $PWD в PS 5.1.
 
-### 3.2 Replay
-InputEvent, TimeCommand, seed, StartTick, stateful снаряды. Не записывает эффекты, лазеры.
+---
 
-### 3.3 Save — гибрид
-snapshot + eventlog + meta. Snapshot каждые 60–300 тиков. Миграции накапливать.
+## 4. ТЕХНИЧЕСКИЕ ДОЛГИ
 
-### 3.4 Multiplayer-ready с первого дня
-playerId в InputEvent/TimeCommand. tick везде. Server-authoritative. protocolVersion в handshake.
+### ✅ ЗАКРЫТО в этой сессии
 
-### 3.5 Platform abstraction
-Всё через PlatformService. :platform-api + :platform-stub — Фаза 3.5.
+- **TD-6a** — FlightHandler + GalaxyHandler. `QuestCli.kt` 1951 → 1480.
+- **TD-1b** — `handleLand` проверяет дистанцию через `session.canLand()`.
+- **TD-1c** — Unicode `→`/`°` → ASCII в ui-cli.
+- **TD-2** — breadcrumb на луне показывает луну.
+- **TD-3** — `system` на планете/луне рендерит планету.
+- **TD-29** — YOU-подпись сдвинута ниже маркера.
+- **TD-30** — GalaxyMapView padding X/Y разделён.
+- **TD-31** — `[Missions]` debug-логи удалены.
+- **TD-16** — Lead pursuit.
+- **TD-15a** — Render interpolation для ship.
 
-### 3.6 Детерминизм
-Double + server-authoritative. Fixed timestep. Seeded RNG.
+### 🔴 КРИТИЧНО ДО БОЯ
 
-### 3.11 MemoryStore (LLM, Фаза 5a)
-Три слоя: working / episodic / semantic. Пирамида L0→L3. Narration LLM не знает будущее. Director — знает.
+**TD-15: Разделить tick rate и render FPS.**
+Сейчас tick = FPS. Логика привязана к Compose-эффекту (60/сек).
+Бой невозможен (1 выстрел = 1 tick, при 60 tick/sec — абсурд).
+Решение: LogicTick фиксированный (10-30 Hz) + Render loop + interpolation + pausePolicy.
+Оценка: 2-3 дня. Риск: 🔴 высокий.
+Прогресс: TD-15a ✅ (render interpolation для ship).
 
-### 3.14 Instances: Blueprint vs Transient vs Persistent
-Blueprint — шаблон. Transient — регенерируется. Persistent — instanceId + blueprintId + overrides + location.
+**TD-8: Модульная система корабля.**
+`maxSpeed/maxAccel/maxTurnRate` hardcoded в FlightEngine.
+Все корабли одинаковые. Нужны статы в ShipInstance + Engine classes 1-5.
+Оценка: 2 дня + save-миграции. Риск: 🟡 средний.
 
-### 3.15 Simulation LOD + NPC brain
-Tier: NEAR / MID / FAR / DORMANT. `NpcBrain` интерфейс. LLM по событию.
+**TD-18: Content referential integrity (~40% готово).**
+Критично при процедурной генерации мира.
+4 уровня: Startup validation, Validation перед generation, Runtime fallback, Save migration.
+Что есть: GalaxyValidator, SaveMigrator, FileXSource паттерн.
+Чего нет: cross-layer validation, unified ContentValidator.
+Оценка: 1-2 недели. Риск: 🟡 средний.
+⚠️ ДЕЛАТЬ ДО массовой генерации (30+ систем).
 
-### 3.16 NPC priority / relevance LOD
-Флаги: Player-driven / World-driven / Temporal. Priority score → tier.
+**TD-19: Data-driven оружие.**
+`WeaponBlueprint` (damage, range, fireRate, energyCost, projectileSpeed).
+Оценка: 1-2 дня. Риск: 🟢 низкий.
 
-### 3.17 NpcRelations + personal reputation
-Faction rep + personal rep per-NPC. `effectiveOpinion = factionRep * 0.6 + personalRep * 0.4`.
+**TD-20: Combat engine (Фаза 3).**
+`:combat-engine`, `:ai-pilot`, `:input-model`, CLI: fire/scan.
+Оценка: 4 недели (может ×2). Риск: 🔴 высокий.
 
-### 3.18 Reputation mechanics
-4 источника, 4 механики (Request, Persuasion, Obligation, Mood). Фаза 2 — пассивные; активные — Фаза 2e.
+### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
-### 3.19 NPC generation policy
-Спавн — процедурный, seed-based. Косметика — LLM async. Уникальные — Director-driven.
+**TD-4: Дублирование данных (grid vs galaxy).**
+`content/systems/sol.json` + `app/src/main/resources/galaxy/milky_way.json`.
+Одна система — два файла. Уже разъехались (луны).
+Решение: единый JSON ИЛИ чёткое разделение + валидатор.
+Оценка: 2-4 дня. Риск: 🔴 высокий.
 
-### 3.20 Scripts — Kotlin Script вместо Lua
-Для внутренних квестов и Director. Lua — только для моддинга.
+**TD-5: @JsonCreator в galaxy-model.**
+Нарушение правил. Файлы: Planet, StarSystem, Galaxy, Facility, Route.
+Оценка: 1 день. Риск: 🔴 высокий (save-форматы).
 
-### Карта — два уровня
-Галактическая: системы, маршруты. Системная: планеты, NPC.
+**TD-6b: Дорефакторить QuestCli (Meta/Quest/Mission/Dialogue handlers).**
+- TD-6a ✅ (FlightHandler + GalaxyHandler).
+- TD-6b — после боя.
 
-### QuestTrigger (2.5i-k)
-8 подтипов: Galaxy / System / Planet / Facility / Npc / Event / Condition / Manual.
-Фильтр по контексту. Manual fallback.
+**TD-7: safeSpeed формула эмпирическая.**
+Вывести из кинематики + property-тест. Оценка: 4 часа.
 
-### Dialogue — универсальный модуль
-10 типов триггеров (Npc, Facility, ShipBlueprint, ShipInstance, System, Event, ShipInRange, ScannerResult, Condition, Manual).
-8 источников (NPC, FACTION, SHIP_COMPUTER, NARRATOR, DIRECTOR, SCANNER, SYSTEM, CUSTOM).
-4 режима (PAUSE, OVERLAY, QUEUE, BLOCKING).
-5 scopes (ONLY_ME, PLAYERS_IN_ZONE, PLAYERS_IN_SYSTEM, ALL_PLAYERS, PARTY).
-**Готово, но используется только Manual.**
+**TD-35: Co-op (Фаза 7, 6-8 недель).** См. §6.
+**TD-36: UI Blueprint (ScreenBlueprint).** См. §7.
 
-### Локализация (2.8)
-- `.qm` — один язык.
-- `.qmm` — мультиязык: `meta.localization[lang][key]` + `$key` в любых полях.
-- `QmmParser` — **рекурсивная** локализация.
-- `FileQuestSource.language` — var, меняется.
-- Переключатель [EN]/[RU] в HUD.
-- `MessagesRegistry.forLocale(lang)` + `messages.get("ui.*")`.
+### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 
-**Формат .qmm:**
+**TD-9:** game_time не сохраняется в save. 2 часа.
+**TD-10:** auto-tick только для активной сессии. Глобальный WorldTick. 1-2 дня.
+**TD-17:** canLand / autopilot stop хрупко. Снимется с TD-15+TD-16.
+**TD-21:** Player stats (learn-by-doing). Рост через EventBus. Diminishing returns. 1-2 недели. После боя+экономики.
+
+### 🟢 ФИЧИ (после боя)
+
+**TD-22:** Магазин кораблей + чертежи. 2-3 недели.
+**TD-23:** Экономика / торговля. 2-3 недели.
+**TD-24:** AI NPC с целями. 2-3 недели.
+**TD-25:** Типы систем (PULSAR, BINARY, BLACK_HOLE, TRINARY). 3-5 дней.
+**TD-26:** Zoom в SystemMapView. 1 день.
+**TD-27:** Кнопки скорости времени в HUD. 3 часа.
+**TD-28:** Facilities на лунах. Зависит от контента.
+
+### 🎨 ВИЗУАЛ (перед релизом)
+
+**TD-32:** Спрайты планет (2D PNG, вращение через шейдер).
+**TD-33:** Спрайты кораблей (2D, покачивание, спрайт-листы).
+**TD-34:** Чёрная дыра / пульсар (процедурно, 1 вечер).
+
+---
+
+## 5. ПОРЯДОК РАБОТ
+
+### ✅ Фаза A: Стабилизация — ЗАКРЫТА
+TD-1b, TD-1c, TD-2, TD-3, TD-29, TD-30, TD-31
+
+### Фаза B: Перед боем (3-4 недели)
+1. ~~TD-6a~~ ✅
+2. **TD-15 (tick/FPS)** — 2-3 дня 🔴 ← СЛЕДУЮЩЕЕ
+3. TD-18 (referential integrity) — 1-2 недели 🔴
+4. TD-8 (модули корабля) — 2 дня 🔴
+5. TD-19 (оружие) — 1-2 дня 🔴
+
+### Фаза C: Бой (4-6 недель)
+6. TD-20 (combat engine) 🔴
+
+### Фаза D: После боя (4-6 недель)
+7. TD-4 (единая модель) — 2-4 дня
+8. TD-5 (@JsonCreator) — 1 день
+9. TD-6b (Meta/Quest/Mission/Dialogue handlers) — 1-2 дня
+10. TD-36 (UI Blueprint) — 1-2 недели
+11. TD-22 (магазин+чертежи) — 2-3 недели
+
+### Фаза E: Живой мир (4-6 недель)
+12. TD-23 (экономика) — 2-3 недели
+13. TD-24 (AI NPC) — 2-3 недели
+14. TD-21 (player stats) — 1-2 недели
+15. TD-25 (типы систем) — 3-5 дней
+16. TD-26, TD-27 — 1.5 дня
+
+### Фаза F: Контент (месяцы)
+17. 20-30 систем (процедурно + ручные hub)
+18. 50-100 квестов, 500+ диалогов, 30+ кораблей
+19. Спрайты, звук
+
+### Фаза G: Кооп (6-8 недель)
+20. TD-35
+
+### Фаза H: Director + LLM (8-10 недель)
+21. Script Kotlin, LLM, Director, Voice
+
+### Фаза I: UI полный (7-9 недель)
+22. Меню, settings, save/load UI
+
+### Фаза J: Network + Platform (2-3 месяца)
+23. LAN, Steam, протоколы, Steam Workshop
+
+**До играбельного боя: 6-8 недель.**
+**До Steam-готов (Early Access): 4-6 месяцев.**
+**До 1.0: 12-18 месяцев.**
+
+### КРИТИЧЕСКИЕ ЗАВИСИМОСТИ
+
+1. TD-15 до TD-20 — бой невозможен без tick/FPS.
+2. TD-18 до массовой генерации — иначе краши.
+3. TD-8 до TD-22 — магазин без модулей бессмысленен.
+4. TD-19 до TD-20 — оружие до боя.
+5. TD-4 до 20+ систем — дублирование взорвётся.
+6. TD-23 до TD-24 — NPC торгуют в экономике.
+7. TD-35 после боя — иначе нечего делать вместе.
+8. TD-36 до массового UI — иначе мододелы не смогут.
+9. Фаза H после ядра — иначе хайп без игры.
+
+---
+
+## 6. CO-OP DESIGN (TD-35, Фаза 7)
+
+### Модель: MMO-style в инди-обёртке
+
+**Analogies:**
+- Borderlands: мир shared, прогресс per-player.
+- Destiny 2: server-authoritative.
+- **Наш вариант:** shared world + **player-owned saves** + host validation + history log.
+
+### Что SHARED, что PER-PLAYER
+
+**SHARED:** мир, NPC, станции, орбиты, мировые события, фракционная репутация, последствия квестов, экономика.
+**PER-PLAYER:** кредиты, инвентарь, корабль, активные/завершённые квесты, NpcRelation, Player stats, visited systems, диалоговые флаги. **Save — у каждого свой.**
+
+### Quest scope (3 значения)
+- `repeatable` — сколько угодно.
+- `once_per_player` — один раз на игрока.
+- `once_global` — один раз на мир.
+
+### Save структура (у КАЖДОГО свой)
 ```json
 {
-  "format": "qmm",
-  "formatVersion": 1,
-  "meta": { "localization": { "en": {...}, "ru": {...} } },
-  "quest": { "id": "lost_cargo", "title": "$quest_title", ... }
+  "playerId": "player_a",
+  "personal": { "credits", "quests", "stats", "npcRelations" },
+  "worldSnapshot": { "currentSystemId", "factions", "worldEvents" },
+  "history": [ ... append-only events ... ],
+  "checksum": "sha256:..."
 }
 ```
 
-4. Фазы (порядок: 1 → 2 → 4 → 3 → 3.5 → 5 → 6 → 7)
+### Anti-cheat (host validation)
+- Каждый игрок имеет checksum своего save.
+- При соединении хост валидирует.
+- Откат при чите.
 
-| # | Фаза | Время | Статус |
-|---|---|---|---|
-| 0 | Фундамент | — | ✅ 100% |
-| 1 | Blueprint + Пространство | 4 нед | ✅ ЗАКРЫТА |
-| 2 | Actions + World | 2 нед | ✅ ЗАКРЫТА |
-| 4 | Квесты | 4 нед | 🟡 40% (инфра + 5 квестов) |
-| 3 | Бой + AI-пилот | 4 нед | ⚪ 0% |
-| 3.5 | Compose + Platform + Audio | 3 нед | 🟡 60% (Compose ✅, audio ⚪, platform stubs ⚪) |
-| 5 | Director + Kotlin Script + Voice | 8–10 нед | ⚪ 0% |
-| 6 | UI полный | 7–9 нед | 🟡 30% |
-| 7 | Network + Platform | 2–3 мес | 🟡 10% |
+### History log
+Append-only, shared, merge при соединении.
 
-Почему 4 до 3: бой требует LOD/priority из Фазы 2. Квесты не блокируются.
+### Solo ↔ Co-op transition
+- Personal — всегда свой.
+- World — от хоста.
+- Solo — свой worldSnapshot.
+- B вылетел → save сохранён. Прогресс не теряется.
+- Хост вылетел → B продолжает solo.
 
-Критические приоритеты:
+### Подзадачи TD-35
+- TD-35a: scope на квестах — 1 день
+- TD-35b: Player-owned save format — 2-3 дня
+- TD-35c: Checksum / signature — 2-3 дня
+- TD-35d: Host validation — 1-2 недели
+- TD-35e: History log + merge — 3-5 дней
+- TD-35f: WorldEvent vs PlayerEvent — 2 дня
+- TD-35g: AppContext → interface — 1 неделя
+- TD-35h: Sync + Solo/Co-op transition — 1-2 недели
+- TD-35i: UI (lobby, HUD) — 3-5 дней
 
-Фаза 1 → Фаза 2 → Бой.
+**Итого: 6-8 недель.** Риск 🔴.
 
-Спавн → Бой.
+### Что уже заложено (~50%)
+- playerId в events
+- PlayerState отдельно от world
+- NpcRelation личные
+- EventBus
+- SaveMigrator
+- suspend API
+- MultiplayerEngine каркас
 
-5. Что сделано в последних сессиях (2026-09-19..20)
+### Ключевые правила коопа
+1. Мир shared, персонажи личные, квесты per-player.
+2. scope на квестах обязателен.
+3. Server-authoritative (хост — истина).
+4. **Save — у каждого свой (не у хоста).**
+5. once_global = A проходит, B пропускает.
+6. LLM — только на хосте, broadcast всем.
+7. **MVP кооп можно выпустить с save у хоста (4 недели). Full — патч 2.0.**
 
-### Орбиты + векторный автопилот (2026-09-20)
-- `Orbit` модель в `:grid-model` — детерминированная позиция от tick
-- `PlanetLocation.orbit / StationLocation.orbit` (nullable, backward compat)
-- `positionAt(tick)` во всех рендерах и `canLand`
-- Звезда в центре карты (не в углу)
-- Реалистичные периоды: Earth 8760ч, Mars 16488ч, Jupiter 103992ч
-- Векторный автопилот: vAlong/vPerp декомпозиция, без сноса вбок
-- `maxSpeed=30, maxAccel=20` (тюнинг через модули в Фазе 3)
-- CLI: `tick 0` больше не двигает время
+---
 
-### Auto-tick в GUI (2026-09-20, Шаг 4)
-- `LaunchedEffect(screen, timeSpeed)` в Main.kt тикает сессию
-- Время идёт только на `Screen.System` — пауза бесплатно на всех других экранах
-- `tickCounter` + регистрация чтения в SystemMapView → Compose перерисовывает
-- `timeSpeed = 60` по умолчанию (x1 в реале = 1 сек, не видно движения)
-- Session cache в AppContext: сессии живут между экранами, tick сохраняется
-
-### Backlog GUI (следующее)
-- Кнопки скорости времени в HUD: x1 / x10 / x60 / x100
-- Tick-индикатор в HUD (Tick N · x60)
-- Zoom в SystemMapView (колесо мыши)
-- Масштаб кораблей / планет (в КР2 при zoom корабли крупнее)
-- Tick в save (сейчас сбрасывается при перезапуске)
-- Auto-tick для других сессий (сейчас только та, что на экране)
-
-### Backlog Фаза 3+ (модульная система)
-- Статы корабля в ShipInstance: maxSpeed, maxAccel, maxTurnRate, inertialDamp
-- Engine classes 1-5 как в КР2 (двигатели, маневровые, гасители)
-- Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
-- Системный спавнер по seed
-
-### Луны end-to-end (2026-09-20, Шаги 5+6)
-**grid-model (физика):**
-- MoonLocation: moonId, parentPlanetId, radius, orbit
-- Orbit.offsetAt(tick) — локальная орбита без центра
-- PlanetLocation.moons: List<MoonLocation>
-- SystemMap.findMoon / allMoons
-- 7 лун в sol.json (периоды ускорены ×5 от реальных)
-
-**galaxy-model (семантика):**
-- PlanetType.MOON
-- Planet.moons: List<Planet> (рекурсивно — луна это Planet)
-- 7 лун в milky_way.json
-
-**galaxy-engine:**
-- findPlanetOrMoon(system, id) — резолвит на 2 уровня
-- land / currentPlanet понимают луны
-
-**CLI:**
-- handleLand делегирует ge.land(target) — сам не резолвит
-- Tracking autopilot: ShipInSpace.targetObjectId, retarget каждый tick
-- canLand (планеты + луны)
-
-**GUI:**
-- Клик по луне в SystemMapView → onPlanetClick(moonId)
-- PlanetScreen работает с лунами как есть (Planet)
-- Breadcrumb на луне неполный (показывает систему, не «> Luna")
-
-**Техдолг:**
-- `@JsonCreator` в galaxy-model.Planet / StarSystem / Galaxy — нарушение правил проекта (легаси)
-- Дублирование данных: sol.json (grid) и milky_way.json (galaxy) — разные модели одной системы
-- Breadcrumb: `sys.planets.find { it.id == ... }` не ищет в moons
-
-### Backlog Фаза 3+ (приоритет)
-1. Рефакторинг CLI (QuestCli.kt = 74 KB монолит → handlers)
-2. Фасилити на лунах (data-driven, если нужно)
-3. Breadcrumb fix для лун
-4. Модульная система (maxSpeed/maxAccel/dampeners в ShipInstance)
-5. Фаза 3 — бой
-6. Zoom в SystemMapView
-7. Кнопки скорости времени в HUD (x1/x10/x60/x100)
-8. Save tick persistence
-
-Фаза 1 — закрыта
-SystemSpawner: seed, зоны (sol/ac → patrol+trader 3, sirius/tc → trader+aggressive 4, ironhold → aggressive+trader 5, blackwater → aggressive 6).
-
-SystemMapRenderer в CLI (ASCII 50×20).
-
-Persistent NPC через InstanceRegistry.
-
-Фаза 2 — закрыта
-2a: world-model + world-engine (LOD).
-
-2b-1..4: PersistentInstance, InstanceRegistry, SystemSpawner (persistent), NpcFlag, NpcPriorityScorer.
-
-2c: NpcRelation.
-
-2d-1..4: reputation end-to-end (QuestCompletedRule → faction rep).
-
-2d-4-fix: sync questFactions.
-
-2d-5a..c: faction-model + 4 JSON + FactionRegistry в AppContext.
-
-2e-1..2: AppContext + main() refactored (350 → 113 строк).
-
-Локализация 2.8 — закрыта
-QmmParser рекурсивный.
-
-FileQuestIndexSource: .qm + .qmm, resolveTitle.
-
-Переключатель [EN]/[RU] в HUD.
-
-i18n UI (ui.*).
-
-lost_cargo.qmm — EN + RU, 12 локаций, 3 концовки.
-
-Миссии 2.9 — закрыта
-MissionScreen: Available / Active / Completed.
-
-Screen.Missions(returnTo: Screen) — Back возвращает куда пришёл.
-
-enterFacility / exitFacility синхронизируют galaxyEngine с GUI.
-
-4 миссии: find_brother, patrol_sol (repeatable), bounty_pirate, delivery_run.
-
-PlayerProgress из PlayerState.
-
-Objectives последовательны (canMarkObjective).
-
-Progress отслежива��тся через EventBus.
-
-SystemJumpedEvent публикуется в GUI (вручную).
-
-2.10 — закрыта
-2.10a: FacilityScreen хаб + блок «Здесь» (Ready to turn in / Objective here) + rewards (credits/items/rep при Turn in).
-
-2.10b: Missions vs Contracts (разделение), Available обновляется после Accept.
-
-2.10c-1: HUD destination (— лететь в Sirius / — сдать в Earth Spaceport), fix ui.back.
-
-2.10c-2: GalaxyMap markers ⚠ N — сколько активного контента ждёт.
-
-2.10c-3: Available таб только из FacilityScreen (из HUD — только Active/Completed).
-
-Breadcrumb HUD (2.9c)
-🌌 > Solar System > Earth > Earth Spaceport — пересчитывается через LaunchedEffect(screen).
-
-Active Missions widget
-Под breadcrumb — строки активных миссий с destination и прогрессом.
-
-6. Backlog
-
-Срочно (1-2 дня)
-- Save-секция для InstanceRegistry — NPC persistent только в одной сессии.
-- 2b-5: интеграция NpcPriorityScorer в SystemSession.tick().
-- repeatable миссия: после Turn in возвращается в Available, но при следующем accept reward снова даётся. Проверить, что это желаемое поведение.
-- GetProcess java перед clean: java держит файлы, clean падает. Правило — закрыть GUI перед clean.
-
-Средне (1 неделя)
-- 2.10d: 5 новых квестов .qmm + 10 диалогов + 3 миссии.
-- QuestScreen завершение — что происходит при Completed (автонаграда?).
-- Меню в GUI: New Game / Load / Settings / Quit.
-- Save/Load UI.
-- Рефакторинг QuestCli.kt (74 KB монолит → handlers).
-- Баг: YOU накладывается на alpha_centauri (сдвинуть).
-- Баг: Blackwater обрезается справа в GalaxyMap (padding).
-
-Большое
-- Фаза 3 — бой.
-- Фаза 4 — контент (20+ квестов, 30+ планет, 500+ диалогов).
-- Фаза 5 — Director + LLM + Voice.
-- 2.5h — звук.
-
-### Backlog Фаза 3+ — модульная система
-- Статы корабля (maxSpeed, maxAccel, maxTurnRate, dampeners) в `ShipInstance`
-- Engine classes 1-5 как в КР2
-- Blueprint-расширение на все объекты в космосе (планеты, станции, астероиды)
-- Спавнер систем по seed
-
-## Запланировано: модульная система + data-driven статы (Фаза 3+)
+## 7. UI BLUEPRINT (TD-36)
 
 ### Проблема
-FlightEngine имеет hardcoded maxSpeed/maxAccel/maxTurnRate.
-Сейчас это ок, но в бою и для разных кораблей — нужны разные статы.
+Каждый экран хардкод в Compose. Мододелы не могут делать UI. `PlanetScreen.kt`, `FacilityScreen.kt`, `MissionScreen.kt` — 700+ строк вручную.
 
-### Модули корабля
-- Engine class 1-5 (как в КР2) → maxSpeed, maxAccel, fuelBurn
-- Maneuvering thrusters → maxTurnRate
-- Inertial dampeners → пассивное торможение без thrust
-  - 0.0 = нет, 1.0 = гасит скорость за 1 тик
-- Hull / Shield / Cargo / Scanner — параллельно
+### Решение
+`ScreenBlueprint` — JSON-описание экрана. Один `BlueprintRenderer` в Compose.
 
-Реализация: ShipInstance получает поля статов.
-FlightEngine читает их из ship.ship (ShipInstance), а не из конструктора.
+```json
+{
+  "screenId": "planet_view",
+  "title": "$planet.name",
+  "sections": [
+    { "type": "header", "text": "$planet.name" },
+    { "type": "text", "text": "$planet.description" },
+    { "type": "stat", "label": "Population", "value": "$planet.population" },
+    { "type": "list", "title": "Facilities",
+      "source": "$planet.facilities",
+      "item": { "type": "button",
+                "text": "$facility.name ($facility.type)",
+                "action": { "type": "enter_facility", "id": "$facility.id" } } }
+  ]
+}
+```
 
-### Обобщение: blueprints для ВСЕХ объектов в космосе
-Не только корабли. Blueprint-модель расширяется:
-- Планеты (атмосфера, гравитация, ресурсы)
-- Станции (размер, экономика, оборона)
-- Астероиды (плотность, лут)
-- Jump points (тип, стабильность)
-- Аномалии, туманности, поля
+### Что blueprint'ить
+- Меню, списки, формы, диалоги, PlanetScreen, FacilityScreen, MissionScreen, QuestListScreen.
 
-### Спавнер систем (после Фазы 3)
-Генерация звёздных систем по seed:
-- Звезда (класс, масса, орбиты)
-- Планеты из пула blueprints
-- Население по экономическому уровню
-- NPC из blueprints (patrol / trader / pirate / smuggler)
-- Случайные аномалии, обломки
+### Что НЕ blueprint'ить
+- SystemMap, GalaxyMap (Canvas).
+- Бой (графика).
 
-Всё data-driven. Никаких хардкодов. Контент — JSON.
+### Что даёт
+- Мододелы делают UI без кода.
+- Единый стиль, i18n автоматом.
+- Быстрее добавление экранов.
+- Тестируемость через JSON.
+
+### Оценка
+1-2 недели. **Когда:** Фаза D.
+
+---
+
+## 8. MODDING PLATFORM (Фаза 5+)
+
+### Философия
+Ты строишь **платформу**, не игру. Analogies: Minecraft, Skyrim, Factorio, KR2.
+**Роль:** Ты — **автор платформы**, не создатель всего контента.
+
+### Что готово (~60%)
+- Модульная архитектура (45+ модулей)
+- Data-driven (JSON)
+- Blueprint / Quest / Dialogue системы
+- EventBus, save-миграции, suspend API
+
+### Что нужно
+1. **Мод-API** — Kotlin Script + JSON (Lua отложен, см. §2 — выбран Kotlin Script).
+2. **Редакторы** — квестов, систем, кораблей.
+3. **Документация** — API, туториалы, примеры.
+4. **Server tools** — standalone server, LAN setup.
+5. **Steam Workshop** — интеграция.
+
+### Мод-API дизайн
+- **Kotlin Script** для ядра (производительность).
+- **JSON** для контента.
+- **Sandbox** — мод не ломает игру.
+- **Semantic versioning** — совместимость.
 
 ### Порядок
-1. Статы в ShipInstance — по ходу Фазы 3 (бой)
-2. Модульная система для игрока — Фаза 3.5
-3. Расширение blueprints на все объекты — Фаза 4 (контент)
-4. Спавнер систем — Фаза 4
-5. Моддинг (Lua) — Фаза 5+
+- Фаза 5: базовый мод-API.
+- После релиза: редакторы, документация, Workshop.
 
-Backlog-мелочи
-- Убрать debug [Missions] ... логи из Main.kt после отладки.
-- Планеты одинакового размера в SystemMap — не используют radius.
-- Нет tick-кнопки для симуляции полёта в GUI.
-- Нет команд thrust/turn/autopilot в GUI.
-- Нет визуализации land на SystemMap.
-- Dual language — «Готово к сдаче / Ready to turn in» — UI или data?
+### Что НЕ делать
+- Не закрывать API (комьюнити уйдёт).
+- Не делать DLC «моды за деньги».
+- Не игнорировать мододелов (это твоя армия).
 
-7. Правила проекта
+---
 
-Только ASCII в CLI и properties. Unicode-декорации (─, │, 📍, ★) — ломаются.
+## 9. ПИРАТСТВО — СТРАТЕГИЯ
 
-Плейсхолдеры {0}, не %s.
+**Философия:** пиратство = free marketing, не потеря.
 
-Messages — параметр/класс, не object.
+### Что делать
+- Не DRM.
+- Честная цена ($15-20).
+- Free demo (2-3 системы).
+- Steam Workshop (моды только там).
+- Регулярные обновления.
+- Комьюнити-ориентированность.
 
-api для библиотечных, implementation для прикладных.
+### Модели
+- Cave Story, Dwarf Fortress — freeware → Steam (успех).
+- Factorio, RimWorld — утечки → миллионы продаж.
 
-Иммутабельные состояния.
+### Что не делать
+- Не воевать с пиратами.
+- Не Denuvo.
+- Не кастрат-версии.
 
-org.oncraft.core.errors.Result, не kotlin.Result.
+**Ключ:** пират = потенциальный покупатель.
 
-@JsonTypeInfo + @JsonSubTypes для sealed.
+---
 
-FAIL_ON_UNKNOWN_PROPERTIES = false.
+## 10. ЦЕНООБРАЗОВАНИЕ
 
-Save-секции — Map<String, JsonNode>.
+**$5 — ошибка.** Сигнал «маленькая поделка».
 
-НЕ @JsonCreator в data-классах.
+| Сценарий | Что есть | Цена |
+|---|---|---|
+| Early Access (3-4 мес) | Бой, 10 систем, 20 квестов, спрайты | $10-12 |
+| 1.0 релиз (12-18 мес) | Бой, экономика, NPC AI, 30 систем, кооп MVP | $18-22 |
+| Definitive (2-3 года) | Полный кооп, LLM, моды, 50+ систем | $25-30 |
 
-@get:JsonIgnore на computed getters.
+**Конкуренты:** Starsim $15, VoidExpanse $10, SpaceBourne 2 $20, Star Valor $20, Avorion $25.
+**Steam берёт 30%, tax ~20%.** При $20: ~$11 чистыми.
 
-Атомарная запись save: writeString(tmp) → move(ATOMIC_MOVE).
+**Правило:** цена = сигнал качества.
 
-playerId в каждом InputEvent и TimeCommand.
+---
 
-tick везде.
+## 11. ТОН / СЕТТИНГ
 
-InputEvent и GameEvent — раздельно.
+**Серый космос** (Firefly, Expanse, KR2). Не оптимистичный, не grimdark.
 
-Pause policy — в GameState, не в LobbyConfig.
+**Что работает:**
+- У каждого NPC — своя правда.
+- У каждой фракции — свои интересы.
+- У каждого выбора — своя цена.
+- Мир **не судит** игрока.
+- Игрок **сам делает выводы**.
 
-Все платформенные вызовы — через PlatformService.
+**Что плохо:**
+- Чистый оптимизм (Starfield) — скучно.
+- Чистый пессимизм (Warhammer) — утомляет.
+- Морализаторство — не верят.
 
-Не вызывать движки из Compose напрямую. Только через ctx.
+**Усиление деталями:**
+- Названия баров: «The Drunken Pilot», «Rust Bucket», «The Last Drop».
+- Описания планет с лором, не «Homeworld of humanity».
+- Репутация с последствиями.
 
-.properties — КРИТИЧНО
-НИКОГДА PowerShell для записи. CP1251 + BOM + склейка строк.
+---
 
-Использовать: GigaCode write_file, Kotlin-скрипт с Charsets.UTF_8, или [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false)).
+## 12. СТАТУСЫ TD
 
-Проверка: счёт LF/CR байтов (100+ каждого).
+| TD | Тема | Приоритет | Готовность |
+|---|---|---|---|
+| TD-1b | CLI land distance | ✅ | 100% |
+| TD-1c | Unicode→ASCII CLI | ✅ | 100% |
+| TD-2 | Breadcrumb moon | ✅ | 100% |
+| TD-3 | system on moon | ✅ | 100% |
+| TD-4 | Data duplication | 🟠 арх | 0% |
+| TD-5 | @JsonCreator | 🟠 арх | 0% |
+| TD-6a | CLI refactor (Flight+Galaxy) | ✅ | 100% |
+| TD-6b | CLI refactor (Meta+Quest+Mission+Dialogue) | 🟠 арх | 0% |
+| TD-7 | safeSpeed formula | 🟡 физ | 0% |
+| TD-8 | Ship modules | 🔴 до боя | 0% |
+| TD-9 | game_time save | 🟡 физ | 0% |
+| TD-10 | World tick | 🟡 арх | 0% |
+| TD-15 | tick/FPS | 🔴 до боя | 25% (15a ✅) |
+| TD-16 | Lead pursuit | ✅ | 100% |
+| TD-17 | canLand dist | 🟡 физ | 50% |
+| TD-18 | Referential integrity | 🟠 арх | 40% |
+| TD-19 | Weapon data | 🔴 до боя | 0% |
+| TD-20 | Combat engine | 🔴 до боя | 0% |
+| TD-21 | Player stats | 🟢 фича | 0% |
+| TD-22 | Ship shop | 🟢 фича | 0% |
+| TD-23 | Economy | 🟢 фича | 0% |
+| TD-24 | NPC AI | 🟢 фича | 0% |
+| TD-25 | System kinds | 🟢 фича | 0% |
+| TD-26 | Zoom | 🟢 фича | 0% |
+| TD-27 | Time speed UI | 🟢 фича | 0% |
+| TD-28 | Moon facilities | 🟢 фича | 0% |
+| TD-29 | YOU overlap station | ✅ | 100% |
+| TD-30 | Blackwater clip | ✅ | 100% |
+| TD-31 | Debug [Missions] | ✅ | 100% |
+| TD-32-34 | Art | 🎨 визуал | 0% |
+| TD-35 | Co-op | 🔴 арх | 50% фундамент |
+| TD-36 | UI Blueprint | 🟠 арх | 0% |
 
-Gradle-кэш ловушка
-При изменениях в src/main/resources/:
+---
 
-text
+## 13. КЛЮЧЕВЫЕ ФАЙЛЫ
+
+```
+oncraft/
+├── AI_CONTEXT.md                    ← этот файл
+├── settings.gradle.kts              ← 45+ модулей
+│
+├── :core, :entity-model, :template-model
+├── :item-model, :inventory-model, :character-model, :ship-model
+├── :quest-model, :formula, :parser-qm, :parser-qmm, :engine
+├── :galaxy-model, :galaxy-engine
+├── :player-model, :player-engine
+├── :mission-model, :mission-engine
+├── :dialogue-model, :dialogue-engine
+├── :blueprint-model, :blueprint-engine
+├── :grid-model, :system-state, :tick-model, :flight-engine
+├── :event-model, :event-engine
+├── :multiplayer-model, :multiplayer-engine (заглушка)
+├── :save-model, :i18n, :ui-cli, :ui-desktop, :app
+│
+├── app/src/main/kotlin/org/oncraft/app/
+│   ├── Main.kt (113 строк)
+│   ├── AppContext.kt (307 строк)   ← DI-граф
+│   ├── source/                     ← File*Source
+│   └── system/SystemSession.kt, SystemSpawner.kt
+│
+├── ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/
+│   ├── Main.kt (700+ строк)
+│   ├── SystemMapView.kt, GalaxyMapView.kt
+│   ├── PlanetScreen.kt, FacilityScreen.kt, DialogueScreen.kt
+│   ├── QuestListScreen.kt, QuestScreen.kt, MissionScreen.kt
+│   └── PlayerHud.kt
+│
+├── ui-cli/src/main/kotlin/org/oncraft/ui/cli/
+│   ├── QuestCli.kt (1480 строк, TD-6a)
+│   ├── CliContext.kt
+│   ├── FlightSession.kt
+│   ├── command/
+│   │   ├── Command.kt, CommandParser.kt
+│   ├── handler/                    ← НОВОЕ (TD-6a)
+│   │   ├── FlightHandler.kt
+│   │   ├── GalaxyHandler.kt
+│   │   ├── GalaxyLoader.kt         ← top-level ensureGalaxyLoaded
+│   │   └── SystemStateView.kt      ← top-level showSystemState
+│   └── render/
+│       ├── SystemMapRenderer.kt, GalaxyRenderer.kt, AnsiRenderer.kt, Style.kt
+│
+├── content/
+│   ├── systems/sol.json (grid: координаты, орбиты, луны)
+│   ├── blueprints/*.json (11)
+│   ├── missions/*.json (4)
+│   ├── dialogues/*.json (1)
+│   └── factions/*.json (4)
+│
+├── app/src/main/resources/galaxy/milky_way.json  ← galaxy: имена, facilities, луны
+│
+├── i18n/src/main/resources/i18n/   ← ⚠️ РЕАЛЬНЫЙ runtime store
+│   ├── messages_en.properties
+│   ├── messages_ru.properties
+│   └── messages_<locale>.properties (de, es, fr, it, ja, ko, pt-BR, zh)
+│
+└── quests/ (example.qm, lost_cargo.qmm, ...)
+```
+
+---
+
+## 14. КОМАНДЫ
+
+**GUI:**
+```powershell
+cd C:\Users\User\IdeaProjects\oncraft
+Get-Process java -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item -Recurse -Force .\ui-desktop\build -ErrorAction SilentlyContinue
 .\gradlew.bat clean build :ui-desktop:build --rerun-tasks
-Перед clean — закрыть GUI. Иначе java держит app/build/libs/*.jar.
+.\gradlew.bat :ui-desktop:run
+```
 
-8. GigaCode — ошибки и правила
-
-Частые ошибки
-- Показывает diff, но не применяет → проверять Get-Content.
-- Создаёт файлы, которых нет → проверять Get-ChildItem.
-- Склеивает строки в properties.
-- Теряет параметры методов.
-- Забывает второй похожий метод.
-- Залезает в чужие модули.
-- Использует kotlin.Result вместо org.oncraft.core.errors.Result.
-- Пишет в CP1251 → chcp 65001.
-- Создаёт BOM.
-- Заменяет {0} на %s.
-- Хардкодит строки.
-- Оставляет Unicode-декорации.
-- «Улучшает» без запроса.
-- Пишет «BUILD SUCCESSFUL», когда сборка была не того модуля.
-
-Правила
-- Маленькие шаги. 1 файл = 1 промт.
-- Проверять с диска (Get-Content + Get-ChildItem).
-- Явные запреты на чужие модули.
-- Стоп после каждого шага.
-- git checkout -- <модуль> при поломке.
-- git commit перед рискованными шагами.
-
-Формат промта
-text
-[ЧАСТЬ X — задача]
-
-ЖЁСТКИЕ ПРАВИЛА
-- НЕ трогать :<список>.
-- Только :<целевые>.
-- Сначала Get-Content файла.
-
-СНАЧАЛА ПРОВЕРЬ (покажи):
-1. ...
-
-ЗАДАЧА
-...
-
-ПРОВЕРКА
-    .\gradlew.bat :<модуль>:build --rerun-tasks
-    <верификация через Get-Content>
-
-ПОДТВЕРЖДЕНИЕ
-    Get-Content <файл> | Select-String "<ключ>"
-    Ожидаем: N совпадений.
-    git status
-
-ФОРМАТ ОТВЕТА
-1. Diff <файл>.
-2. Подтверждение.
-3. git status.
-4. BUILD SUCCESSFUL / FAILED.
-5. Стоп.
-
-НАЧИНАЙ С ПРОВЕРКИ.
-
-9. Окружение
-
-PowerShell 5.1
-Нет Format-Hex -Count.
-
-Out-File -Encoding UTF8 добавляет BOM — не использовать.
-
-UTF-8 без BOM: [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false)).
-
-Сборка CLI
-powershell
+**CLI:**
+```powershell
 cd C:\Users\User\IdeaProjects\oncraft
 Remove-Item -Recurse -Force .\app\build -ErrorAction SilentlyContinue
 .\gradlew.bat clean build :app:installDist --rerun-tasks
 chcp 65001
 .\app\build\install\app\bin\app.bat
-
-Сборка GUI
-powershell
-cd C:\Users\User\IdeaProjects\oncraft
-# ЗАКРЫТЬ GUI перед clean!
-Get-Process java -ErrorAction SilentlyContinue | Stop-Process -Force
-Remove-Item -Recurse -Force .\app\build -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force .\ui-desktop\build -ErrorAction SilentlyContinue
-.\gradlew.bat clean build :ui-desktop:build --rerun-tasks
-.\gradlew.bat :ui-desktop:run
-
-JLine dumb terminal — норма, TYPE_DUMB фикс применён.
-
-10. Ключевые файлы
-
-text
-oncraft/
-├── AI_CONTEXT.md
-├── README.md
-├── CHANGELOG.md
-├── settings.gradle.kts              ← 45+ модулей
-│
-├── app/src/main/kotlin/org/oncraft/app/
-│   ├── Main.kt                      ← DI, 113 строк
-│   ├── AppContext.kt                ← createAppContext() (307 строк)
-│   └── system/
-│       ├── SystemSession.kt
-│       └── SystemSpawner.kt
-│
-├── ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/
-│   ├── Main.kt                      ← 700+ строк, навигация + Screen sealed
-│   ├── PlayerHud.kt
-│   ├── GalaxyMapView.kt             ← pan, markers
-│   ├── SystemMapView.kt             ← session-based
-│   ├── PlanetScreen.kt
-│   ├── FacilityScreen.kt            ← хаб
-│   ├── DialogueScreen.kt
-│   ├── QuestScreen.kt
-│   ├── QuestListScreen.kt
-│   └── MissionScreen.kt             ← Available только из Facility
-│
-├── ui-cli/src/main/kotlin/org/oncraft/ui/cli/
-│   ├── QuestCli.kt                  ← 74 KB монолит
-│   └── render/
-│       ├── SystemMapRenderer.kt
-│       └── GalaxyRenderer.kt
-│
-├── content/
-│   ├── systems/*.json               ← 6 grid-моделей
-│   ├── blueprints/*.json            ← 11 blueprints
-│   ├── missions/*.json              ← 4 миссии
-│   ├── dialogues/*.json             ← 1 диалог
-│   └── factions/*.json              ← 4 фракции
-│
-├── quests/
-│   ├── example.qm
-│   ├── gelios.qm
-│   ├── formula_test.qm
-│   ├── short_circuit_test.qm
-│   └── lost_cargo.qmm               ← EN + RU, 12 локаций
-│
-└── app/src/main/resources/
-    ├── templates/starter.json
-    └── galaxy/milky_way.json
-
-11. Что НЕ делать
-
-- Не переписывать работающее.
-- Не забегать вперёд.
-- Не делать большие промты (8 частей в одном).
-- Не залезать в чужие модули.
-- Не использовать @JsonCreator в data-классах.
-- Не использовать Out-File -Encoding UTF8.
-- Не забывать clean перед installDist.
-- Не вызывать движки из Compose напрямую.
-- Не запускать clean при работающем GUI.
-- Не пытаться сделать сеть/3D/MMO раньше времени.
-- Не забывать играть каждые 2 недели.
-- Не верить GigaCode «BUILD SUCCESSFUL» — проверять команду и модуль.
-
-12. Философия
-
-- Маленькие шаги. Один модуль за раз.
-- Фундамент важнее фич.
-- Data-driven. Контент в JSON.
-- Без переписывания. Наращивание модулями.
-- Архитектура — 30%. Ощущение — 70%.
-- Играть каждые 2 недели. Находить дыры. Чинить.
-- Если после этапа не нашёл дыр при игре — недостаточно играл.
-
-13. Networking debt (Фаза 7)
-
-Правило: не вызывать движки из Compose напрямую. Только через ctx.
-
-□ playerRefresh++ → Flow<PlayerState> из сервера
-□ questTick++ → Flow<QuestState>
-□ dialogueTick++ → Flow<DialogueSession>
-□ sessionLoader: (String) -> FlightSession? → suspend (String) -> FlightSession?
-□ ctx.galaxyEngine.land(...) → ctx.sendCommand(LandCommand(...))
-□ AppContext → интерфейс + LocalAppContext + RemoteAppContext
-□ Compose: produceState → collectAsState()
-
-Оценка: 1-2 дня. Модели, движки, events — НЕ трогаются.
-
-14. Первые шаги при возобновлении
-
-1. Прочитать AI_CONTEXT.md.
-2. Проверить сборку GUI:
-   ```powershell
-   cd C:\Users\User\IdeaProjects\oncraft
-   Get-Process java -ErrorAction SilentlyContinue | Stop-Process -Force
-   Remove-Item -Recurse -Force .\ui-desktop\build -ErrorAction SilentlyContinue
-   .\gradlew.bat clean build :ui-desktop:build --rerun-tasks
-   .\gradlew.bat :ui-desktop:run
-   ```
-3. Спросить:
-   - Отдохнул?
-   - С чего начинаем?
-   - Новые идеи?
-4. Следующий шаг по плану: 2.10d (5 квестов + 10 диалогов) или Фаза 3 (бой).
-5. Не давить.
-
----
-
-## ТЕХНИЧЕСКИЕ ДОЛГИ (на 2026-09-20)
-
-> Обновлять при каждом значимом изменении. Сортировать по приоритету.
-
-### 🔴 КРИТИЧНО — баги (не долги)
-
-**TD-1: `galaxyEngine.land` не проверяет дистанцию.**
-- Симптом: `land luna` сработает из любой точки системы — телепорт.
-- Причина: `canLand` есть в `SystemSession`, но **никем не вызывается**.
-- Правильно: `handleLand` (CLI) и `onPlanetClick` (GUI) сначала `session.canLand(targetId)`, потом `ge.land`.
-- Оценка: 30 минут.
-- Риск: средний — трогаем GUI + CLI.
-
-**TD-2: Breadcrumb не показывает луны.**
-- Симптом: на луне breadcrumb = «Solar System», без «> Luna».
-- Причина: `Main.kt` → `sys.planets.find { it.id == ... }` не ищет в `.moons`.
-- Правильно: `sys.planets.find { ... } ?: sys.planets.flatMap { it.moons }.find { ... }`.
-- Оценка: 10 минут.
-- Риск: низкий.
-
-**TD-3: `system` в CLI на луне показывает карту системы, не инфо о луне.**
-- Симптом: сидишь на Luna, пишешь `system` — карта Sol, не «Luna, moon of Earth».
-- Причина: `handleSystem` приоритизирует `systemSession` над `galaxyEngine.currentPlanet`.
-- Правильно: если `currentPlanetId != null` — показать инфо о планете/луне.
-- Оценка: 30 минут.
-- Риск: низкий.
-
-### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
-
-**TD-4: Дублирование данных между `content/systems/sol.json` и `app/src/main/resources/galaxy/milky_way.json`.**
-- Симптом: одна система описана в 2 файлах. Луны добавлены в оба. Уже разъехались: в grid `radius: 15`, в galaxy радиуса нет.
-- Причина: `FileSystemMapSource` (grid) и `FileGalaxySource` (galaxy) — параллельные парсеры.
-- Варианты:
-  - **(a)** Объединить: один JSON на систему, два reader-а на разные части.
-  - **(b)** Разделить чётко: grid = физика (координаты, орбиты), galaxy = семантика (имена, facilities). Дублировать только `id`, синхронизацию проверять валидатором.
-- Оценка: **2-4 дня**.
-- Риск: высокий — трогаем загрузку, все системы.
-
-**TD-5: `@JsonCreator` в galaxy-model.**
-- Нарушение правил проекта. Ломает default values — пришлось явно писать `"moons": []` в JSON.
-- Файлы: `Planet.kt`, `StarSystem.kt`, `Galaxy.kt`, `Facility.kt`, `Route.kt`.
-- Причина: legacy, старый код до правил.
-- Правильно: убрать `@JsonCreator`, оставить `@JsonProperty` — Jackson + KotlinModule сам найдёт constructor с defaults.
-- Оценка: 1 день (плюс проверка сериализации тестами).
-- Риск: **высокий** — используется везде, есть save-форматы.
-
-**TD-6: `QuestCli.kt` — монолит 74 KB.**
-- Симптом: один файл = все команды, все хендлеры, вся логика.
-- Причина: естественный рост без рефакторинга.
-- Правильно: разделить на:
-  - `QuestCli.kt` — точка входа + dispatch
-  - `handlers/FlightHandlers.kt` (thrust, turn, autopilot, tick, land, takeoff)
-  - `handlers/QuestHandlers.kt` (start, select, complete)
-  - `handlers/MissionHandlers.kt`
-  - `handlers/DialogueHandlers.kt`
-  - `handlers/GalaxyHandlers.kt` (map, goto, system)
-  - `render/SystemMapRenderer.kt` — уже есть
-- Оценка: **2-3 дня**.
-- Риск: средний — чистая механика без смены логики.
-
-### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
-
-**TD-7: `safeSpeed` формула подобрана эмпирически.**
-- Файл: `FlightEngine.autopilotTick`.
-- Текущая: `min(sqrt(2*a*dist), dist)` + `effectiveDist = dist - 5.0`.
-- Работает, но нет вывода. Если менять `maxAccel` — надо перепроверять.
-- Правильно: вывести из кинематики (uniformly accelerated motion), покрыть property-тестом «за N тиков долетел».
-- Оценка: 4 часа.
-- Риск: низкий.
-
-**TD-8: `ShipInstance.speed = 5` не используется физикой.**
-- В тестах есть поле `speed`, но `FlightEngine` его игнорирует (использует собственные `maxSpeed`/`maxAccel`).
-- Симптом: разные корабли летают одинаково.
-- Правильно: модульная система — `maxSpeed`/`maxAccel`/`maxTurnRate`/`inertialDamp` в `ShipInstance`, `FlightEngine` читает из `ship.ship`.
-- Оценка: **2 дня** + save-миграции.
-- Риск: средний.
-
-### 🟢 МЕЛОЧИ
-
-**TD-9: `game_time` не сохраняется в save.**
-- Tick сбрасывается при перезапуске. Планеты «прыгают» на начальные позиции.
-- Правильно: `GameTime.currentTick` в save-секцию player.
-- Оценка: 2 часа.
-
-**TD-10: Auto-tick только для активной сессии.**
-- Сейчас `LaunchedEffect(screen, timeSpeed)` тикает **одну** сессию (та что на экране).
-- В КР2 все системы «живут» одновременно.
-- Правильно: глобальный `WorldTick` в `AppContext`, все сессии подписываются.
-- Оценка: **1-2 дня**.
-- Риск: средний — нужен мультисессионный дизайн.
-
-**TD-11: `tick 0` обрабатывается в CLI, но не в GUI.**
-- `handleTick(count=0)` → skip. В GUI нет «tick 0» — там auto-tick.
-- После TD-10 будет неактуально.
-
-**TD-12: Zoom / масштаб в `SystemMapView`.**
-- Нет зума. В КР2 колесо мыши.
-- Оценка: 1 день.
-
-**TD-13: Кнопки скорости времени в HUD.**
-- Сейчас `timeSpeed=60` хардкод.
-- Правильно: `[x1] [x10] [x60] [x100]` в HUD + индикатор tick.
-- Оценка: 3 часа.
-
-**TD-14: Фасилити на лунах.**
-- Сейчас `facilities: []`. Дизайн-решение: будут ли базы на Луне?
-- Если да — data-driven, тот же `Facility` что и у планет.
-- Оценка: зависит от контента.
-
----
-
-### Порядок исправления (рекомендуемый)
-
-1. **TD-1** (критично, 30 мин) — телепорт-баг.
-2. **TD-2, TD-3** (мелочи, 40 мин) — UX консистентность.
-3. **TD-6** (рефакторинг CLI, 2-3 дня) — база для всего дальнейшего.
-4. **TD-8** (модульная система, 2 дня) — нужно для боёв.
-5. **TD-4, TD-5** (дублирование + @JsonCreator, 3-5 дней) — фундаментальный рефакторинг.
-6. **TD-10** (глобальный WorldTick) — перед мультиплеером.
-7. Остальное — по мере.
-
----
-
-### Правила при работе с долгами
-
-- **Один TD = один коммит.** Не смешивать.
-- **Тесты перед и после.** Если тестов нет — сначала тест, потом фикс.
-- **Не трогать два TD за раз.** Даже если «по пути».
-- **Обновлять этот файл** после закрытия TD — статус ✅.
-
----
-
-### Статусы
-
-| TD | Статус | Дата |
-|---|---|---|
-| TD-1 (distance check) | 🔴 открыт | 2026-09-20 |
-| TD-2 (breadcrumb moons) | 🔴 открыт | 2026-09-20 |
-| TD-3 (system on moon) | 🔴 открыт | 2026-09-20 |
-| TD-4 (data duplication) | 🔴 открыт | 2026-09-20 |
-| TD-5 (@JsonCreator) | 🔴 открыт | 2026-09-20 |
-| TD-6 (CLI refactor) | 🟡 шаг 1 ✅ | 2026-09-20 |
-| TD-7 (safeSpeed derive) | 🟡 известен | 2026-09-20 |
-| TD-8 (ship stats) | 🔴 открыт | 2026-09-20 |
-| TD-9 (save game_time) | 🔴 открыт | 2026-09-20 |
-| TD-10 (global WorldTick) | 🔴 открыт | 2026-09-20 |
-| TD-11 (tick 0 GUI) | 🟡 устареет с TD-10 | — |
-| TD-12 (zoom) | 🟡 фича, не долг | — |
-| TD-13 (time speed buttons) | 🟡 фича | — |
-| TD-14 (moon facilities) | 🟡 дизайн | — |
-
----
-
-Обновлять при значительных изменениях. При новой сессии — скинуть первым сообщением.
-
----
-
-## ДОБАВЛЕНО 2026-09-20 (после сессии орбит/лун/GUI)
-
-### Что сделано
-- Орбиты (планеты, станции, луны) — детерминированные от tick
-- Луны: 7 штук, две модели (grid + galaxy), лендинг работает
-- Tracking autopilot для движущихся целей
-- GUI auto-approach: клик по планете/луне → автопилот → авто-лендинг
-- Session cache, auto-tick, пауза вне полёта (как в КР2)
-- TD-1 (land distance check) → закрыт через canLand + auto-land
-
-### Что понял на этой сессии (важное для будущего)
-
-**Проблема 1: тики привязаны к FPS.**
-Сейчас `timeSpeed=60` → tick вызывается из Compose-эффекта 60 раз/сек.
-- Логика и рендер связаны. Работает для полёта, **сломается в бою**.
-- В КР2: tick = ход. Игрок думает → стреляет → tick.
-- Если tick = 60/сек, то пушка стреляет 60 раз/сек — абсурд.
-
-**Проблема 2: autopilot летит к текущей позиции цели.**
-- Для медленных планет сходит.
-- Для быстрой цели (или цели на орбите) — **всегда промахивается**.
-- Нужен lead pursuit (упреждение).
-
----
-
-## ТЕХНИЧЕСКИЕ ДОЛГИ — ДОБАВЛЕНО
-
-### 🟢 TD-15a: Render interpolation (2026-09-20) — ЗАКРЫТО
-
-**Сделано:**
-- `prevShips: Map<String, Coordinates>` в Main.kt
-- Tick loop захватывает позиции **до** tick
-- Render loop (`withFrameNanos`) считает `renderAlpha = sinceTick / interval`
-- `interpolateShip()` в SystemMapView — lerp по alpha
-- Корабли плавно движутся при любом tick rate
-
-**Решение:** плавность достигнута. TD-15b (интерполяция планет/лун по углу орбиты) **отложен** — планеты медленные, визуально не критично. Вернуться если понадобится.
-
-**Открыто (перенесено в TD-15-full):**
-- `pausePolicy` в GameState (для боя)
-- Fixed tick rate независимый от Compose
-- 1 tick = 1 ход (полу-пошаговый, как в КР2)
-
-**Приоритет:** 🟡 TD-15-full — перед Фазой 3 (бой), но не блокирует.
-
----
-
-### 🔴 TD-16: Lead pursuit (автопредсказание траектории)
-
-**Проблема:**
-Autopilot летит к **текущей** позиции цели. Пока долетаешь — цель уехала.
-- Для планет на орбите — промах на несколько units (терпимо).
-- Для быстрой цели (корабль в бою) — **полный промах**.
-
-**Решение — итеративное упреждение:**
-
-```kotlin
-fun leadPosition(
-    shooter: Coordinates,
-    targetId: String,
-    shipSpeed: Double,
-    tick: Long
-): Coordinates {
-    var targetPos = resolveTarget(targetId, tick)
-    repeat(4) {
-        val dist = distance(shooter, targetPos)
-        val timeToHit = dist / shipSpeed  // в тиках
-        targetPos = resolveTarget(targetId, tick + timeToHit.toLong())
-    }
-    return targetPos
-}
 ```
 
-Сходится за 3-4 итерации. Работает для любой траектории (круговая орбита, побег, манёвр).
-
-**Что делать:**
-1. В SystemSession.resolveTarget(targetId) — уже есть.
-2. В autopilotTick — рассчитывать lead position вместо текущей.
-3. Использовать в бою для наведения пушек/ракет.
-4. Стандарт в Elite Dangerous, EVE, Homeworld.
-
-**Оценка:** полдня.
-**Приоритет:** 🔴 нужен до боя (все цели движутся).
-
----
-
-### 🟡 TD-17: canLand / autopilot stop distance — стало лучше, но хрупко
-
-**Текущее состояние (после TD-1g):**
-- canLand: dist ≤ 5.0 до центра планеты.
-- Autopilot: не стопается для tracked planet (продолжает следовать).
-- Ship телепортируется в центр после land.
-
-**Хрупкость:**
-- Для быстрой Луны (период 3240) ship может не успеть в 5 units.
-- Параметры подобраны эмпирически.
-
-**Правильно:** после TD-15 + TD-16 — стабилизируется.
-
-**Оценка:** снимется автоматически после TD-15/TD-16.
-
----
-
-## ПОРЯДОК РАБОТ (следующая сессия)
-
-1. Коммит текущего (уже сделан / сделать сейчас).
-2. **TD-16** (lead pursuit) — полдня. Быстрый результат: автопилот станет точнее.
-3. **TD-15** (tick/FPS separation) — 2-3 дня. Фундамент для боя.
-4. Рефакторинг CLI (TD-6) — 2-3 дня. Параллельно с TD-15.
-5. Фаза 3 (бой) — после TD-15 + TD-16 + TD-6.
-
-**Почему такой порядок:**
-- TD-16 — маленький, немедленный эффект.
-- TD-15 — большой, но без него бой невозможен.
-- Рефакторинг CLI — можно делать параллельно с TD-15 (разные модули).
-- Бой — только после TD-15, TD-16, TD-6.
-
----
-
-### TD-6: Рефакторинг CLI — прогресс
-
-**Шаг 0 ✅** — CliContext создан (20 deps + 11 state)
-**Шаг 1 ✅** — делегаты state (12 полей, get/set → ctx)
-**Шаг 1-fix ✅** — currentQuestFile/currentGalaxyFile остались public (используются app/Main.kt)
-
-**Smoke test пройден:** map, land, visit, missions, take, questlog, lang ru, player, help, quit — всё работает. Язык переключается через делегат.
-
-**Осталось:**
-- **Шаг 2:** MetaHandler — help, quit, lang, player, events, templates, blueprints, mode, players, whoami, initiative, endTurn (12 методов)
-- **Шаг 3:** GalaxyHandler — map, goto, system, land, takeoff, visit, leave, exitContext
-- **Шаг 4:** FlightHandler — thrust, turn, turnDegrees, autopilot, tick, speed, enterSystem
-- **Шаг 5:** QuestHandler — start, choose, status, transitions, save, load, questlog
-- **Шаг 6:** MissionHandler — missions, take, completeMission
-- **Шаг 7:** DialogueHandler — dialogue, dialogueSelect
-
-**Паттерн:** каждый handler = класс с `CliContext` + callbacks на helpers, которые пока в QuestCli (requireSession, savePlayerState, showSystemState).
-
-**Файловая структура:**
+**Ожидаемо:**
 ```
-ui-cli/src/main/kotlin/org/oncraft/ui/cli/
-├── CliContext.kt ← создан (Шаг 0)
-├── QuestCli.kt ← постепенно ужимается
-├── handlers/ ← ещё не создан
-│ ├── MetaHandler.kt
-│ ├── GalaxyHandler.kt
-│ ├── FlightHandler.kt
-│ ├── QuestHandler.kt
-│ ├── MissionHandler.kt
-│ └── DialogueHandler.kt
+Loaded 5 templates
+Loaded 4 factions
+Loaded 11 blueprints
+Loaded 4 missions
+Loaded 1 dialogues
 ```
 
 ---
 
-## АРХИТЕКТУРНАЯ ЗАМЕТКА (важно!)
+## 15. ЧТО НЕ ДЕЛАТЬ
 
-**Тики — это не FPS.**
-
-Сейчас: 1 tick = 1 кадр = 1 итерация логики.
-Правильно: tick — детерминированный ход, независимый от рендера.
-
-**В бою:**
-- Пушка: 1 выстрел = 1 tick (не 60/сек).
-- Абилка: cooldown в тиках (не в мс).
-- Игрок: думает → действует → tick.
-
-Real-time feel достигается интерполяцией рендера, не ускорением tick.
-
-**Это ключевой архитектурный принцип. Сейчас он нарушен. TD-15 его восстановит.**
-
-В КР2: 1 tick = 1 ход. Pause policy — runtime-опция хоста.
+- Не делать unified save (отложено).
+- Не добавлять @JsonCreator в data-классы.
+- Не использовать PowerShell для `.properties`.
+- Не долбить GigaCode если застрял 5+ итераций — сменить подход.
+- Не делать 2 фазы в одной сессии.
+- Не забывать `Remove-Item` + `clean` перед `installDist`.
+- Не верить отчётам GigaCode — проверять `Get-Content`.
+- Не начинать кооп до боя.
+- Не гнать контент до ядра.
+- Не делать LLM до работающей игры.
+- Не удалять системы из content, если на них есть ссылки (TD-18).
+- Не продавать игру за $5.
+- Не делать DRM.
+- Не воевать с пиратами.
+- Не blueprint'ить Canvas-экраны.
+- **Не трогать `core/src/main/resources/messages_*.properties`** — мёртвый store.
+- **Не перезаписывать файлы целиком без запроса** (GigaCode иногда «улучшает»).
 
 ---
 
-## СТАТУС НА 2026-09-20
+## 16. ФИЛОСОФИЯ
 
-| Область | Статус |
-|---|---|
-| Орбиты (планеты/станции/луны) | ✅ работает |
-| Физика полёта (векторный autopilot) | ✅ работает, но без lead pursuit |
-| Луны (end-to-end) | ✅ работает (grid + galaxy + CLI + GUI) |
-| GUI auto-tick | ✅ работает, но tick привязан к FPS |
-| GUI auto-approach (click → auto-land) | ✅ работает |
-| Рефакторинг CLI | 🔴 не начат (QuestCli.kt = 74 KB) |
-| Модульная система (ship stats) | 🔴 не начата |
-| Lead pursuit | 🔴 не начат (TD-16) |
-| Tick/FPS separation | 🔴 не начат (TD-15) |
-| Фаза 3 (бой) | 🔴 не начата |
+- **Ядро прежде косметики.** Архитектура прежде контента.
+- **Маленькие шаги.** Один TD = один коммит.
+- **Проверка на диске.** GigaCode врёт.
+- **Одиночка не может всё.** Модули, мини-игры, наращивание.
+- **КР2-дух.** Оболочка + мини-игры. Не «Space Skyrim».
+- **Платформа, не игра.** База + комьюнити.
+- **Долгосрочная перспектива.** 12-18 месяцев до 1.0.
+- **Играть каждые 2 недели.** Находить дыры. Чинить.
+- **Серый космос.** Не оптимистичный, не grimdark.
+- **Пиратство — маркетинг.** Не бороться.
+- **Кооп — MMO-style.** Player-owned saves.
 
-## ИТОГ СЕССИИ
+---
 
-**Сделано:** орбиты, луны, tracking autopilot, GUI auto-land, session cache, auto-tick, пауза вне полёта.
-**Готово к:** игре в GUI (клик → планета → dialogue → quest → mission).
-**Не готово к:** бою (нет TD-15, TD-16).
+## 17. ЧТО ХОЧЕТ ПОЛЬЗОВАТЕЛЬ
 
-**Следующая сессия — начать с:** TD-16 (lead pursuit), потом TD-15 (tick/FPS).
+- **Космический симулятор в стиле КР2**, не «RPG с квестами».
+- **Полёт в системе** — не телепорт.
+- **Живой мир** — NPC с целями, экономика, события.
+- **Мини-игры как в КР2** — оболочка + модули.
+- **Кооп** — solo и вместе. Прогресс не теряется.
+- **LLM** — Director, narration, генерация (Фаза 5).
+- **Тон:** серый космос.
+- **20-30 систем** — не 1000.
+- **Идеал-класс корабль** — легендарная цель за 50-100 часов.
+- **Learn-by-doing** — stats растут от действий.
+- **Модульная архитектура** — мини-игры подключаются.
+- **Data-driven** — контент в JSON.
+- **Платформа для мододелов** — tools, API, Workshop.
+- **Мододелы делают мясо.** Ты — база.
+- **MMO-style кооп в инди-обёртке.**
+- **Цена:** $15-20, не $5.
+- **Пиратство — не проблема.** Стратегия.
+- **UI Blueprint** — для мододелов и скорости.
+
+---
+
+## 18. КОМАНДА
+
+**Ты** — один человек. Техлид. Оркестрируешь AI (Claude + GigaCode).
+**Claude** — архитектор. Даёт промты. Думает системно.
+**GigaCode** — исполнитель в IDE. Часто ошибается. Ты **проверяешь**.
+
+**Твой стиль работы (важно!):**
+- Проверяешь каждую гипотезу (Get-Content).
+- Отказываешься от «идеала» — «приемлемо» работает.
+- Держишь архитектуру в голове.
+- Не сорвёшься на контент.
+- Дисциплина в приоритетах.
+
+**Цель:** построить **работающее ядро** и **платформу** для модов. Не «выпустить игру за месяц».
+
+---
+
+*Обновлять при значительных изменениях.*
+*Скидывать первым сообщением в новой сессии.*
+*Версия: 2026-09-21 v3.*
