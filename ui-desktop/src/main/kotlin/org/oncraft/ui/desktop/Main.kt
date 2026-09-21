@@ -40,6 +40,9 @@ import org.oncraft.player.model.withMissionLog
 import org.oncraft.quest.model.QuestTriggerContext
 import org.oncraft.quest.model.matches
 import org.oncraft.mission.model.MissionObjective
+import org.oncraft.tick.model.PausePolicy
+import org.oncraft.tick.model.TickConfig
+import org.oncraft.tick.model.TimeScale
 
 private sealed interface AppState {
     data object Loading : AppState
@@ -99,7 +102,11 @@ private fun OnCraftApp(ctx: AppContext) {
     var lastTickTimeNanos by remember { mutableStateOf(0L) }
     var renderAlpha by remember { mutableStateOf(0f) }
     var prevShips by remember { mutableStateOf<Map<String, org.oncraft.entity.model.Coordinates>>(emptyMap()) }
-    var timeSpeed by remember { mutableStateOf(60) }
+    // Game speed multiplier (0.5x .. 5x). Tick rate is fixed (TickConfig.LOGIC_HZ).
+    var timeScale by remember { mutableStateOf(TimeScale.NORMAL) }
+    // TODO (TD-15.3): hard-coded until GameState exists (TD-10).
+    // Then move to GameState.pausePolicy.
+    val pausePolicy = PausePolicy.IN_GAME_ONLY
     val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
         value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
@@ -137,48 +144,63 @@ private fun OnCraftApp(ctx: AppContext) {
     var breadcrumbTick by remember { mutableStateOf(0) }
     LaunchedEffect(screen) { breadcrumbTick++ }
 
-    LaunchedEffect(screen, timeSpeed) {
+    // TD-15.3: fixed logic tick rate (30 Hz) with accumulator for game speed.
+    // See docs/TD-15-design.md.
+    LaunchedEffect(screen, timeScale.value, pausePolicy) {
         val sysScreen = screen as? Screen.System ?: return@LaunchedEffect
-        while (true) {
-            kotlinx.coroutines.delay((1000L / timeSpeed).coerceAtLeast(16L))
-            val session = ctx.sessionLoader(sysScreen.systemId)
-            // Захватить позиции ДО tick (для интерполяции)
-            prevShips = session?.state?.ships?.mapValues { it.value.coordinates } ?: emptyMap()
-            lastTickTimeNanos = System.nanoTime()
-            session?.tick(1)
-            tickCounter++
+        if (pausePolicy == PausePolicy.NEVER) return@LaunchedEffect
 
-            // Auto-land при достижении цели
-            val pending = pendingLandId
-            if (pending != null && session != null && session.canLand(pending)) {
-                when (val r = ctx.galaxyEngine.land(pending)) {
-                    is Result.Success -> {
-                        // Очищаем автопилот + телепортируем ship на позицию планеты
-                        val sysSession = session as? org.oncraft.app.system.SystemSession
-                        sysSession?.clearAutopilot()
-                        sysSession?.teleportPlayerTo(pending)
-                        currentPlanetId = pending
-                        playerRefresh++
-                        pendingLandId = null
-                        // screen меняется → LaunchedEffect перезапускается
-                        screen = Screen.Planet(pending)
+        var accumulator = 0.0
+        while (true) {
+            kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
+            accumulator += timeScale.value
+
+            // Run all whole ticks accumulated this frame (game speed multiplier).
+            while (accumulator >= 1.0) {
+                val session = ctx.sessionLoader(sysScreen.systemId)
+                // Capture positions BEFORE tick (for interpolation).
+                prevShips = session?.state?.ships?.mapValues { it.value.coordinates } ?: emptyMap()
+                session?.tick(1)
+                tickCounter++
+                accumulator -= 1.0
+
+                // Auto-land when target reached.
+                val pending = pendingLandId
+                if (pending != null && session != null && session.canLand(pending)) {
+                    when (val r = ctx.galaxyEngine.land(pending)) {
+                        is Result.Success -> {
+                            val sysSession = session as? org.oncraft.app.system.SystemSession
+                            sysSession?.clearAutopilot()
+                            sysSession?.teleportPlayerTo(pending)
+                            currentPlanetId = pending
+                            playerRefresh++
+                            pendingLandId = null
+                            // screen changes -> LaunchedEffect restarts
+                            screen = Screen.Planet(pending)
+                        }
+                        is Result.Failure -> {
+                            System.err.println("[AutoLand] failed: ${r.error.message}")
+                            pendingLandId = null
+                        }
                     }
-                    is Result.Failure -> {
-                        System.err.println("[AutoLand] failed: ${r.error.message}")
-                        pendingLandId = null
-                    }
+                    // Break inner loop after landing; outer loop restarts effect via screen key.
+                    break
                 }
             }
+
+            lastTickTimeNanos = System.nanoTime()
         }
     }
 
-    LaunchedEffect(screen, timeSpeed) {
+    // TD-15.3: renderAlpha from time since last logic tick (TickConfig interval).
+    // Independent of game speed; keyed only on screen.
+    LaunchedEffect(screen) {
         if (screen !is Screen.System) return@LaunchedEffect
         while (true) {
             androidx.compose.runtime.withFrameNanos { frameTimeNanos ->
-                val sinceTick = (frameTimeNanos - lastTickTimeNanos) / 1_000_000.0
-                val interval = 1000.0 / timeSpeed
-                renderAlpha = (sinceTick / interval).toFloat().coerceIn(0f, 1f)
+                val sinceTickNanos = frameTimeNanos - lastTickTimeNanos
+                renderAlpha = (sinceTickNanos.toFloat() / TickConfig.LOGIC_INTERVAL_NANOS.toFloat())
+                    .coerceIn(0f, 1f)
             }
         }
     }

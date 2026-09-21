@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":mission-engine"))
     implementation(project(":event-model"))
     implementation(project(":i18n"))
+    implementation(project(":tick-model"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
