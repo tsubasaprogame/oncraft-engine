@@ -1,9 +1,6 @@
 package org.oncraft.ui.cli
 
 import org.oncraft.core.errors.Result
-import org.oncraft.entity.model.Coordinates
-import org.oncraft.flight.engine.ShipCommand
-import org.oncraft.grid.model.GridNavigator
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.model.Facility
 import org.oncraft.galaxy.model.Galaxy
@@ -21,10 +18,12 @@ import org.oncraft.ui.cli.command.CommandParser
 import org.oncraft.ui.cli.output.QuestRenderer
 import org.oncraft.system.state.SystemState
 import org.oncraft.system.state.ShipInSpace
-import org.oncraft.tick.model.TimeScale
+import org.oncraft.ui.cli.handler.FlightHandler
+import org.oncraft.ui.cli.handler.GalaxyHandler
+import org.oncraft.ui.cli.handler.ensureGalaxyLoaded
+import org.oncraft.ui.cli.handler.showSystemState
 import org.oncraft.ui.cli.render.AnsiRenderer
 import org.oncraft.ui.cli.render.GalaxyRenderer
-import org.oncraft.ui.cli.render.SystemMapRenderer
 import org.oncraft.ui.cli.render.StyledText
 import org.oncraft.ui.cli.render.Style
 import org.oncraft.i18n.Messages
@@ -116,6 +115,9 @@ class QuestCli(
         renderer = renderer,
         sessionLoader = sessionLoader
     )
+
+    private val flightHandler = FlightHandler(ctx) { savePlayerState() }
+    private val galaxyHandler = GalaxyHandler(ctx, ::savePlayerState, ::showMissionHint)
 
     private var gameSaveService: GameSaveService?
         get() = ctx.gameSaveService
@@ -273,13 +275,13 @@ class QuestCli(
                 println(messages.get("cli.unknown_command", command.raw))
             }
             // Galaxy commands
-            Command.Map -> handleMap()
-            is Command.Goto -> handleGoto(command.target)
-            Command.System -> handleSystem()
-            is Command.Land -> handleLand(command.target)
-            Command.TakeOff -> handleTakeOff()
-            is Command.Visit -> handleVisit(command.target)
-            Command.Leave -> handleLeave()
+            Command.Map -> galaxyHandler.handleMap()
+            is Command.Goto -> galaxyHandler.handleGoto(command.target)
+            Command.System -> galaxyHandler.handleSystem()
+            is Command.Land -> galaxyHandler.handleLand(command.target)
+            Command.TakeOff -> galaxyHandler.handleTakeOff()
+            is Command.Visit -> galaxyHandler.handleVisit(command.target)
+            Command.Leave -> galaxyHandler.handleLeave()
             Command.ExitContext -> handleExitContext()
             Command.PlayerInfo -> handlePlayerInfo()
             is Command.Lang -> handleLang(command.code)
@@ -299,13 +301,13 @@ class QuestCli(
             Command.QuestLog -> handleQuestLog()
             is Command.CompleteMission -> handleCompleteMission(command.missionId)
             // Flight commands
-            is Command.Thrust -> handleThrust(command.amount)
-            is Command.Turning -> handleTurn(command.direction, command.amount)
-            is Command.TurnDegrees -> handleTurnDegrees(command.degrees)
-            is Command.Autopilot -> handleAutopilot(command.targetId)
-            is Command.Tick -> handleTick(command.count)
-            is Command.Speed -> handleSpeed(command.scale)
-            is Command.EnterSystem -> handleEnterSystem(command.systemId)
+            is Command.Thrust -> flightHandler.handleThrust(command.amount)
+            is Command.Turning -> flightHandler.handleTurn(command.direction, command.amount)
+            is Command.TurnDegrees -> flightHandler.handleTurnDegrees(command.degrees)
+            is Command.Autopilot -> flightHandler.handleAutopilot(command.targetId)
+            is Command.Tick -> flightHandler.handleTick(command.count)
+            is Command.Speed -> flightHandler.handleSpeed(command.scale)
+            is Command.EnterSystem -> flightHandler.handleEnterSystem(command.systemId)
             // Dialogue commands
             is Command.Dialogue -> handleDialogue(command.dialogueId, command.npcId)
             is Command.DialogueSelect -> handleDialogueSelect(command.choiceId)
@@ -511,502 +513,17 @@ class QuestCli(
         println(AnsiRenderer.render(StyledText.success(messages.get("cli.loaded", slot))))
     }
 
-    // ---- Galaxy handlers ----
-
-    private suspend fun ensureGalaxyLoaded(): Boolean {
-        if (currentGalaxy != null) return true
-
-        val ge = galaxyEngine ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[ensureGalaxy] GalaxyEngine not available"
-            )))
-            return false
-        }
-        val gs = galaxySource ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[ensureGalaxy] GalaxySource not available"
-            )))
-            return false
-        }
-
-        when (val loaded = gs.load()) {
-            is Result.Success -> {
-                val galaxy = loaded.value
-                currentGalaxy = galaxy
-                currentGalaxyFile = "milky_way.json"
-                ge.start(galaxy)
-                return true
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(loaded.error.message ?: "load failed")))
-                return false
-            }
-        }
-    }
-
-    private suspend fun handleMap() {
-        val ge = galaxyEngine ?: run {
-            println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_engine_not_available"))))
-            return
-        }
-        if (!ensureGalaxyLoaded()) return
-        val galaxy = currentGalaxy ?: return
-        when (val state = ge.current()) {
-            is Result.Success -> {
-                println(AnsiRenderer.render(GalaxyRenderer.renderMap(galaxy, state.value, messages)))
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(state.error.message ?: "")))
-            }
-        }
-    }
-
-    private suspend fun handleGoto(target: String) {
-        val ge = galaxyEngine ?: return
-        val galaxy = currentGalaxy ?: run {
-            println(AnsiRenderer.render(StyledText.error(messages.get("cli.galaxy_not_loaded"))))
-            return
-        }
-        val route = resolveRoute(galaxy, ge, target) ?: return
-        when (val result = ge.travel(route.id)) {
-            is Result.Success -> {
-                val toSystem = galaxy.systems[route.toSystemId]?.name ?: route.toSystemId
-                currentGalaxyFile = "milky_way.json"
-                println(AnsiRenderer.render(StyledText.success(messages.get("cli.jump_success", toSystem, result.value.fuel))))
-                savePlayerState()
-                handleSystem()
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
-            }
-        }
-    }
-
-    private suspend fun resolveRoute(galaxy: Galaxy, ge: GalaxyEngineAPI, target: String): Route? {
-        val routes = (ge.availableRoutes() as? Result.Success)?.value ?: emptyList()
-        val n = target.toIntOrNull()
-        if (n != null) {
-            if (n < 1 || n > routes.size) {
-                println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, routes.size))))
-                return null
-            }
-            return routes[n - 1]
-        }
-        // Try by targetSystemId first, then by routeId
-        val bySystem = routes.find { it.toSystemId == target }
-        val byId = routes.find { it.id == target }
-        val route = bySystem ?: byId
-        if (route == null) {
-            println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_not_found", target))))
-            return null
-        }
-        return route
-    }
-
-    private suspend fun handleSystem() {
-        val session = systemSession
-        if (session != null) {
-            showSystemState(session)
-            return
-        }
-        val ge = galaxyEngine ?: return
-        val galaxy = currentGalaxy ?: return
-        val state = (ge.current() as? Result.Success)?.value ?: return
-        val system = (ge.currentSystem() as? Result.Success)?.value ?: return
-        val planet = (ge.currentPlanet() as? Result.Success)?.value
-
-        val rendered = if (planet != null) {
-            GalaxyRenderer.renderPlanet(planet, system, state, messages)
-        } else {
-            val routes = (ge.availableRoutes() as? Result.Success)?.value ?: emptyList()
-            GalaxyRenderer.renderSystem(galaxy, state, system, routes, messages)
-        }
-        println(AnsiRenderer.render(rendered))
-    }
-
-    private suspend fun handleLand(target: String) {
-        val ge = galaxyEngine ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[land] GalaxyEngine not available — use 'map' first"
-            )))
-            return
-        }
-        val galaxy = currentGalaxy ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[land] Galaxy not loaded — use 'map' first"
-            )))
-            return
-        }
-        val state = (ge.current() as? Result.Success)?.value ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[land] GalaxyEngine has no active state — use 'map' first"
-            )))
-            return
-        }
-        val system = galaxy.systems[state.currentSystemId] ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[land] System '${state.currentSystemId}' not found in galaxy"
-            )))
-            return
-        }
-        val n = target.toIntOrNull()
-        val planetId: String = if (n != null) {
-            if (n < 1 || n > system.planets.size) {
-                println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, system.planets.size))))
-                return
-            }
-            system.planets[n - 1].id
-        } else {
-            target
-        }
-        when (val result = ge.land(planetId)) {
-            is Result.Success -> {
-                val displayName = (ge.currentPlanet() as? Result.Success)?.value?.name ?: planetId
-                println(AnsiRenderer.render(StyledText.success(messages.get("cli.landing_success", displayName))))
-                savePlayerState()
-                handleSystem()
-                showMissionHint()
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
-            }
-        }
-    }
-
-    private suspend fun handleTakeOff() {
-        val ge = galaxyEngine ?: run {
-            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_space"))))
-            return
-        }
-        val state = (ge.current() as? Result.Success)?.value
-        if (state == null) {
-            println(AnsiRenderer.render(StyledText.error(
-                "[takeoff] GalaxyEngine has no active state — use 'map' first"
-            )))
-            return
-        }
-        if (state.currentPlanetId == null) {
-            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_space"))))
-            return
-        }
-        when (val result = ge.takeOff()) {
-            is Result.Success -> {
-                println(AnsiRenderer.render(StyledText.success(messages.get("cli.takeoff_success"))))
-                savePlayerState()
-                handleSystem()
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
-            }
-        }
-    }
-
-    private suspend fun handleVisit(target: String) {
-        val ge = galaxyEngine ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                "[visit] GalaxyEngine not available — use 'map' first"
-            )))
-            return
-        }
-        val planet = (ge.currentPlanet() as? Result.Success)?.value ?: run {
-            println(AnsiRenderer.render(StyledText.error(messages.get("cli.not_on_planet"))))
-            return
-        }
-        val n = target.toIntOrNull()
-        val facility = if (n != null) {
-            if (n < 1 || n > planet.facilities.size) {
-                println(AnsiRenderer.render(StyledText.error(messages.get("cli.route_index_out_of_range", n, planet.facilities.size))))
-                return
-            }
-            planet.facilities[n - 1]
-        } else {
-            planet.facilities.find { it.id == target } ?: run {
-                println(AnsiRenderer.render(StyledText.error(messages.get("cli.facility_not_found", target))))
-                return
-            }
-        }
-        when (val result = ge.enterFacility(facility.id)) {
-            is Result.Success -> {
-                println(AnsiRenderer.render(GalaxyRenderer.renderFacility(facility, planet, messages)))
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
-            }
-        }
-    }
-
-    private suspend fun handleLeave() {
-        val ge = galaxyEngine
-        val currentFacility = ge?.let {
-            (it.current() as? Result.Success)?.value?.currentFacilityId
-        }
-
-        if (currentFacility == null) {
-            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.not_in_facility"))))
-            return
-        }
-
-        when (val result = ge.exitFacility()) {
-            is Result.Success -> {
-                println(AnsiRenderer.render(StyledText.success(messages.get("cli.return_to_planet"))))
-                handleSystem()
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))
-            }
-        }
-    }
-
     private suspend fun handleExitContext() {
         val ge = galaxyEngine ?: return
         val state = (ge.current() as? Result.Success)?.value
         when {
-            state?.currentFacilityId != null -> handleLeave()
-            state?.currentPlanetId != null -> handleTakeOff()
+            state?.currentFacilityId != null -> galaxyHandler.handleLeave()
+            state?.currentPlanetId != null -> galaxyHandler.handleTakeOff()
             else -> {
                 println(AnsiRenderer.render(StyledText.success(messages.get("cli.goodbye"))))
                 throw QuitException()
             }
         }
-    }
-
-    // ---- Flight handlers ----
-
-    private fun requireSession(): FlightSession? {
-        val s = systemSession
-        if (s == null) {
-            println(AnsiRenderer.render(StyledText.warning(messages.get("cli.no_system_session"))))
-        }
-        return s
-    }
-
-    private suspend fun handleThrust(amount: Double) {
-        val session = requireSession() ?: return
-        val ship = session.playerShip() ?: return
-        val clamped = amount.coerceIn(0.0, 1.0)
-        val cmd = ShipCommand(thrust = clamped, turn = 0.0)
-        session.applyCommand(cmd)
-        println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.thrust_applied", clamped)
-        )))
-    }
-
-    private suspend fun handleTurn(direction: String, amount: Double) {
-        val session = requireSession() ?: return
-        val turnAmount = if (direction == "left") -amount else amount
-        val cmd = ShipCommand(thrust = 0.0, turn = turnAmount)
-        session.applyCommand(cmd)
-        println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.turn_applied", direction, amount)
-        )))
-    }
-
-    private suspend fun handleTurnDegrees(degrees: Double) {
-        val session = requireSession() ?: return
-        val ship = session.playerShip() ?: return
-
-        val currentDeg = Math.toDegrees(ship.heading)
-        var diff = degrees - currentDeg
-        while (diff > 180.0) diff -= 360.0
-        while (diff < -180.0) diff += 360.0
-
-        val maxPerStep = 22.5  // PI/8
-        val sign = if (diff < 0) -1.0 else 1.0
-        var remaining = kotlin.math.abs(diff)
-        while (remaining > 0.01) {
-            val step = kotlin.math.min(remaining, maxPerStep)
-            val fraction = step / maxPerStep
-            session.applyCommand(ShipCommand(thrust = 0.0, turn = sign * fraction))
-            remaining -= step
-        }
-
-        val newShip = session.playerShip()
-        val rawDeg = newShip?.let { Math.toDegrees(it.heading) } ?: degrees
-        val normalized = ((rawDeg % 360) + 360) % 360
-        val degStr = String.format(java.util.Locale.US, "%.1f", normalized)
-        println(AnsiRenderer.render(StyledText.success(
-            "Heading set: ${degStr}°"
-        )))
-        showSystemState(session)
-    }
-
-    private suspend fun handleAutopilot(targetId: String) {
-        val session = requireSession() ?: return
-        val map = session.map
-
-        // Формат "x y" → координаты
-        val coordsFromNumbers = parseCoordinates(targetId)
-        if (coordsFromNumbers != null) {
-            session.setAutopilotTarget(coordsFromNumbers)
-            println(AnsiRenderer.render(StyledText.success(
-                messages.get("cli.autopilot_set", "(${coordsFromNumbers.x}, ${coordsFromNumbers.y})")
-            )))
-            return
-        }
-
-        when (val r = session.setAutopilotTargetById(targetId)) {
-            is Result.Success -> {
-                println(AnsiRenderer.render(StyledText.success(
-                    messages.get("cli.autopilot_set", targetId)
-                )))
-            }
-            is Result.Failure -> {
-                println(AnsiRenderer.render(StyledText.error(
-                    messages.get("cli.autopilot_target_not_found", targetId)
-                )))
-            }
-        }
-    }
-
-    private fun parseCoordinates(s: String): Coordinates? {
-        val parts = s.trim().split("\\s+".toRegex())
-        if (parts.size != 2) return null
-        val x = parts[0].toIntOrNull() ?: return null
-        val y = parts[1].toIntOrNull() ?: return null
-        return Coordinates(x, y)
-    }
-
-    private suspend fun handleTick(count: Int?) {
-        val session = requireSession() ?: return
-        if (count != null && count == 0) {
-            showSystemState(session)
-            return
-        }
-        val n = count ?: 1
-        session.tick(n)
-        println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.tick_advanced", n)
-        )))
-        showSystemState(session)
-    }
-
-    private suspend fun handleSpeed(scale: Double) {
-        val session = requireSession() ?: return
-        val timeScale = TimeScale.of(scale)
-        session.setTimeScale(timeScale)
-        println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.speed_set", scale)
-        )))
-    }
-
-    private suspend fun handleEnterSystem(systemId: String) {
-        val loader = sessionLoader ?: run {
-            println(AnsiRenderer.render(StyledText.error("Session loader not available")))
-            return
-        }
-        val session = loader(systemId) ?: run {
-            println(AnsiRenderer.render(StyledText.error(
-                messages.get("cli.system_map_not_found", systemId)
-            )))
-            return
-        }
-        systemSession = session
-
-        // Ленивая загрузка galaxy, если ещё не загружена
-        if (!ensureGalaxyLoaded()) return
-
-        // Синхронизировать galaxyEngine с текущей системой (без списания топлива)
-        val galaxy = currentGalaxy
-        val ge = galaxyEngine
-        if (galaxy != null && ge != null) {
-            val current = (ge.current() as? Result.Success)?.value
-            val newGalaxyState = GalaxyState.Active(
-                galaxyId = galaxy.id,
-                currentSystemId = systemId,
-                currentPlanetId = null,
-                currentFacilityId = null,
-                fuel = current?.fuel ?: 20,
-                visitedSystemIds = (current?.visitedSystemIds ?: emptySet()) + systemId
-            )
-            ge.restore(galaxy, newGalaxyState)
-        }
-
-        println(AnsiRenderer.render(StyledText.success(
-            messages.get("cli.entered_system", systemId)
-        )))
-        savePlayerState()
-        showSystemState(session)
-    }
-
-    private fun showSystemState(session: FlightSession) {
-        val state = session.state
-        val map = session.map
-        val player = session.playerShip() ?: return
-
-        println(AnsiRenderer.render(StyledText.header(
-            messages.get("cli.space_title", map.systemId)
-        )))
-        println()
-
-        val mapRendered = SystemMapRenderer.render(session)
-        if (mapRendered.isNotEmpty()) {
-            println(mapRendered)
-            println()
-        }
-
-        println(AnsiRenderer.render(StyledText.of(
-            messages.get("cli.space_ship", player.ship.name), Style.PARAM
-        )))
-        println("  Position: (${player.coordinates.x}, ${player.coordinates.y})")
-        val vxStr = String.format(java.util.Locale.US, "%.1f", player.velocity.vx)
-        val vyStr = String.format(java.util.Locale.US, "%.1f", player.velocity.vy)
-        val spdStr = String.format(java.util.Locale.US, "%.1f", player.speed)
-        println("  Velocity: ($vxStr, $vyStr)  speed $spdStr")
-        val headingDegrees = ((Math.toDegrees(player.heading) % 360) + 360) % 360
-        val headingDeg = String.format(java.util.Locale.US, "%.0f", headingDegrees)
-        println("  Heading: ${headingDeg}\u00b0")
-        val hullStr = "${player.ship.hullHp}/${player.ship.maxHullHp}"
-        val shieldStr = "${player.ship.shieldHp}/${player.ship.maxShieldHp}"
-        val fuelStr = String.format(java.util.Locale.US, "%.1f", player.ship.fuel)
-        val maxFuelStr = String.format(java.util.Locale.US, "%.1f", player.ship.maxFuel)
-        println("  Hull: $hullStr  Shield: $shieldStr  Fuel: $fuelStr/$maxFuelStr")
-        println()
-
-        val navTick = session.state.tick
-
-        println(AnsiRenderer.render(StyledText.subheader("  Navigation:")))
-        map.planets.forEach { p ->
-            val planetPos = p.positionAt(navTick)
-            val dist = GridNavigator.distance(player.coordinates, planetPos)
-            val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-            println("    Planet ${p.planetId.padEnd(20)} (${planetPos.x}, ${planetPos.y})  dist $distStr")
-        }
-        map.stations.forEach { s ->
-            val stationPos = s.positionAt(navTick)
-            val dist = GridNavigator.distance(player.coordinates, stationPos)
-            val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-            println("    Station ${s.stationId.padEnd(20)} (${stationPos.x}, ${stationPos.y})  dist $distStr")
-        }
-        map.jumpPoints.forEach { j ->
-            val dist = GridNavigator.distance(player.coordinates, j.coordinates)
-            val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-            println("    Jump ${j.targetSystemId.padEnd(20)} (${j.coordinates.x}, ${j.coordinates.y})  dist $distStr")
-        }
-        println()
-
-        val npcs = state.ships.values.filter { it.shipId != player.shipId }
-        if (npcs.isNotEmpty()) {
-            println(AnsiRenderer.render(StyledText.subheader("  Contacts:")))
-            npcs.forEach { npc ->
-                val dist = GridNavigator.distance(player.coordinates, npc.coordinates)
-                val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-                val faction = npc.faction?.padEnd(12) ?: "-".padEnd(12)
-                val shipName = npc.ship.name.padEnd(20)
-                println("    $faction $shipName (${npc.coordinates.x}, ${npc.coordinates.y})  dist $distStr")
-            }
-            println()
-        }
-
-        val targetCoords = player.targetCoordinates
-        if (targetCoords != null) {
-            println(AnsiRenderer.render(StyledText.of(
-                "  Autopilot: → (${targetCoords.x}, ${targetCoords.y})",
-                Style.SUCCESS
-            )))
-        }
-        println()
-        val timeScaleVal = session.gameTime.timeScale.value
-        println("  Tick ${state.tick}  Scale ${timeScaleVal}x  Commands: thrust, turn, autopilot, tick, speed, land, help")
     }
 
     private fun handleHelp() {
