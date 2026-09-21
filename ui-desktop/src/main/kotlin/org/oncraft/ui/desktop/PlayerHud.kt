@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.player.model.PlayerState
 import org.oncraft.ship.model.ShipInstance
+import org.oncraft.tick.model.TimeScale
 
 /**
  * HUD сверху: кредиты, корабль, HP, топливо, репутация.
@@ -34,6 +36,10 @@ fun PlayerHud(
     breadcrumb: String,
     activeMissions: List<String>,
     onMissionsClick: (() -> Unit)? = null,
+    timeScale: TimeScale? = null,
+    paused: Boolean = false,
+    onTimeScaleChange: ((TimeScale) -> Unit)? = null,
+    onTogglePause: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -74,6 +80,40 @@ fun PlayerHud(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 Text(currentLanguage.uppercase(), fontSize = 11.sp)
+            }
+        }
+        if (timeScale != null && onTimeScaleChange != null && onTogglePause != null) {
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${messages.get("ui.time_speed")}:",
+                    color = Color(0xFF9E9E9E),
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.width(8.dp))
+                listOf(TimeScale.SLOW, TimeScale.NORMAL, TimeScale.FAST, TimeScale.VERY_FAST).forEach { scale ->
+                    val selected = !paused && scale.value == timeScale.value
+                    Button(
+                        onClick = { onTimeScaleChange(scale) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${scale.value}x",
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Button(
+                    onClick = onTogglePause,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (paused) messages.get("ui.resume") else messages.get("ui.pause"),
+                        fontSize = 10.sp
+                    )
+                }
             }
         }
         if (breadcrumb.isNotBlank()) {

@@ -107,6 +107,7 @@ private fun OnCraftApp(ctx: AppContext) {
     // TODO (TD-15.3): hard-coded until GameState exists (TD-10).
     // Then move to GameState.pausePolicy.
     val pausePolicy = PausePolicy.IN_GAME_ONLY
+    var paused by remember { mutableStateOf(false) }
     val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
         value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
@@ -146,9 +147,10 @@ private fun OnCraftApp(ctx: AppContext) {
 
     // TD-15.3: fixed logic tick rate (30 Hz) with accumulator for game speed.
     // See docs/TD-15-design.md.
-    LaunchedEffect(screen, timeScale.value, pausePolicy) {
+    LaunchedEffect(screen, timeScale.value, pausePolicy, paused) {
         val sysScreen = screen as? Screen.System ?: return@LaunchedEffect
         if (pausePolicy == PausePolicy.NEVER) return@LaunchedEffect
+        if (paused) return@LaunchedEffect
 
         var accumulator = 0.0
         while (true) {
@@ -274,7 +276,11 @@ private fun OnCraftApp(ctx: AppContext) {
                 onMissionsClick = if (screen !is Screen.Missions) {
                     { screen = Screen.Missions(screen) }
                 } else null,
-                messages = messages
+                messages = messages,
+                timeScale = if (screen is Screen.System) timeScale else null,
+                paused = paused,
+                onTimeScaleChange = { ts -> timeScale = ts; paused = false },
+                onTogglePause = { paused = !paused }
             )
         }
         Box(Modifier.fillMaxSize()) {
