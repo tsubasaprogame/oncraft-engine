@@ -28,7 +28,7 @@ object CommandParser {
 
         // Flight commands MUST come before multiplayer (same prefix "turn")
         if (command == "turn") {
-            // turn <dir> <amount> → flight
+            // turn <dir> <amount> -> flight
             if (arg != null) {
                 val turnParts = arg.split(" ")
                 if (turnParts.size == 2) {
@@ -39,14 +39,14 @@ object CommandParser {
                     }
                 }
             }
-            // turn <degrees> → flight
+            // turn <degrees> -> flight
             if (arg != null) {
                 val degrees = arg.toDoubleOrNull()
                 if (degrees != null) {
                     return TurnDegrees(degrees)
                 }
             }
-            // turn без аргументов → multiplayer
+            // turn без аргументов -> multiplayer
             return Command.Turn
         }
 

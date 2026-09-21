@@ -35,7 +35,7 @@ fun showSystemState(ctx: CliContext, session: FlightSession) {
     println("  Velocity: ($vxStr, $vyStr)  speed $spdStr")
     val headingDegrees = ((Math.toDegrees(player.heading) % 360) + 360) % 360
     val headingDeg = String.format(java.util.Locale.US, "%.0f", headingDegrees)
-    println("  Heading: ${headingDeg}\u00b0")
+    println("  Heading: ${headingDeg} deg")
     val hullStr = "${player.ship.hullHp}/${player.ship.maxHullHp}"
     val shieldStr = "${player.ship.shieldHp}/${player.ship.maxShieldHp}"
     val fuelStr = String.format(java.util.Locale.US, "%.1f", player.ship.fuel)
@@ -81,7 +81,7 @@ fun showSystemState(ctx: CliContext, session: FlightSession) {
     val targetCoords = player.targetCoordinates
     if (targetCoords != null) {
         println(AnsiRenderer.render(StyledText.of(
-            "  Autopilot: в†' (${targetCoords.x}, ${targetCoords.y})",
+            "  Autopilot: -> (${targetCoords.x}, ${targetCoords.y})",
             Style.SUCCESS
         )))
     }
