@@ -250,7 +250,7 @@ fun SystemMapView(
                 fontSize = 9.sp,
                 modifier = Modifier.offset(
                     x = with(density) { pos.x.toDp() } + 10.dp,
-                    y = with(density) { pos.y.toDp() } - 5.dp
+                    y = with(density) { pos.y.toDp() } + (if (isPlayer) 14.dp else (-5).dp)
                 )
             )
         }
