@@ -74,23 +74,27 @@ class GalaxyHandler(
     }
 
     suspend fun handleSystem() {
+        val ge = ctx.galaxyEngine ?: return
+        val galaxy = ctx.currentGalaxy ?: return
+        val state = (ge.current() as? Result.Success)?.value ?: return
+        val planet = (ge.currentPlanet() as? Result.Success)?.value
+
+        if (planet != null) {
+            val system = (ge.currentSystem() as? Result.Success)?.value ?: return
+            val rendered = GalaxyRenderer.renderPlanet(planet, system, state, ctx.messages)
+            println(AnsiRenderer.render(rendered))
+            return
+        }
+
         val session = ctx.systemSession
         if (session != null) {
             showSystemState(ctx, session)
             return
         }
-        val ge = ctx.galaxyEngine ?: return
-        val galaxy = ctx.currentGalaxy ?: return
-        val state = (ge.current() as? Result.Success)?.value ?: return
-        val system = (ge.currentSystem() as? Result.Success)?.value ?: return
-        val planet = (ge.currentPlanet() as? Result.Success)?.value
 
-        val rendered = if (planet != null) {
-            GalaxyRenderer.renderPlanet(planet, system, state, ctx.messages)
-        } else {
-            val routes = (ge.availableRoutes() as? Result.Success)?.value ?: emptyList()
-            GalaxyRenderer.renderSystem(galaxy, state, system, routes, ctx.messages)
-        }
+        val system = (ge.currentSystem() as? Result.Success)?.value ?: return
+        val routes = (ge.availableRoutes() as? Result.Success)?.value ?: emptyList()
+        val rendered = GalaxyRenderer.renderSystem(galaxy, state, system, routes, ctx.messages)
         println(AnsiRenderer.render(rendered))
     }
 
