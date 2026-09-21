@@ -201,6 +201,7 @@ private fun OnCraftApp(ctx: AppContext) {
         if (sys != null) {
             parts += sys.name
             val planet = sys.planets.find { it.id == state.currentPlanetId }
+                ?: sys.planets.flatMap { it.moons }.find { it.id == state.currentPlanetId }
             if (planet != null) {
                 parts += planet.name
                 val facility = planet.facilities.find { it.id == state.currentFacilityId }
@@ -808,18 +809,12 @@ private fun OnCraftApp(ctx: AppContext) {
                                     val sid = gs.currentSystemId ?: ""
                                     val pid = gs.currentPlanetId ?: ""
                                     val fid = gs.currentFacilityId ?: ""
-                                    System.err.println("[Missions] availableAt(system=$sid, planet=$pid, facility=$fid)")
-                                    System.err.println("[Missions] registry has ${ctx.missionRegistry.size()} missions")
-                                    ctx.missionRegistry.all().forEach { m ->
-                                        System.err.println("[Missions]   mission '${m.id}': giver=${m.giverSystemId}/${m.giverPlanetId}/${m.giverFacilityId}")
-                                    }
                                     val result = ctx.missionEngine.availableAt(
                                         systemId = sid,
                                         planetId = pid,
                                         facilityId = fid,
                                         progress = prog
                                     )
-                                    System.err.println("[Missions] available count: ${result.size}")
                                     value = result
                                 }
                             }
@@ -842,17 +837,11 @@ private fun OnCraftApp(ctx: AppContext) {
                                         val prog = progress
                                         val r = ctx.missionEngine.accept(missionId, prog)
                                         if (r is Success) {
-                                            System.err.println("[Missions] accept OK: $missionId")
                                             val updatedPlayer = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
-                                                ?: run { System.err.println("[Missions] cannot read player"); return@launch }
+                                                ?: return@launch
                                             val updated = updatedPlayer.withMissionLog(r.value)
-                                            val restoreResult = ctx.playerEngine.restore(updated)
-                                            if (restoreResult is Failure) {
-                                                System.err.println("[Missions] sync failed: ${restoreResult.error.message}")
-                                            }
+                                            ctx.playerEngine.restore(updated)
                                             missionTick++
-                                        } else if (r is Failure) {
-                                            System.err.println("[Missions] accept failed: ${r.error.message}")
                                         }
                                     }
                                 },
