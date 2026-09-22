@@ -39,7 +39,13 @@ import org.oncraft.ship.model.ShipInstance
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.DuplicateIdValidator
+import org.oncraft.content.validator.FixAction
+import org.oncraft.content.validator.MissionValidator
+import org.oncraft.content.validator.Severity
+import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.mission.model.Mission
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,6 +122,90 @@ private fun <T> filterDuplicates(
         "with duplicate id(s): $dupIds"
     )
     return items.filter { idExtractor(it) !in dupIds }
+}
+
+/**
+ * TD-18.3c: build ContentSnapshot from galaxy + registries.
+ * Dialogues may be missing (loaded later) -> pass emptySet() for dialogueIds.
+ */
+private fun buildContentSnapshot(
+    galaxy: Galaxy?,
+    factionIds: Set<String>,
+    missionIds: Set<String>,
+    blueprintIds: Set<String>,
+    dialogueIds: Set<String>
+): ContentSnapshot {
+    val systemIds = galaxy?.systems?.keys ?: emptySet()
+    val planetIds = galaxy?.systems?.values
+        ?.flatMap { it.planets }
+        ?.map { it.id }
+        ?.toSet()
+        ?: emptySet()
+    val facilityIds = galaxy?.systems?.values
+        ?.flatMap { it.planets }
+        ?.flatMap { it.facilities }
+        ?.map { it.id }
+        ?.toSet()
+        ?: emptySet()
+    return ContentSnapshot(
+        systemIds = systemIds,
+        planetIds = planetIds,
+        facilityIds = facilityIds,
+        factionIds = factionIds,
+        missionIds = missionIds,
+        blueprintIds = blueprintIds,
+        dialogueIds = dialogueIds
+    )
+}
+
+/**
+ * TD-18.3c: validate missions against snapshot.
+ * - ERROR + SKIP (giverSystemId broken) -> mission removed.
+ * - WARNING + SET_NULL (giverPlanetId/giverFacilityId broken) -> field cleared to "".
+ * - Fail-safe: on any unexpected issue, mission kept as-is.
+ */
+private fun applyMissionFixes(
+    missions: List<Mission>,
+    snapshot: ContentSnapshot
+): List<Mission> {
+    if (missions.isEmpty()) return missions
+    val report = MissionValidator().validate(missions, snapshot)
+    if (report.issues.isEmpty()) return missions
+
+    val skipIds = mutableSetOf<String>()
+    val setNullFields = mutableMapOf<String, MutableSet<String>>()
+
+    for (issue in report.issues) {
+        val missionId = issue.source.removePrefix("mission:")
+        when {
+            issue.severity == Severity.ERROR && issue.fix?.action == FixAction.SKIP -> {
+                skipIds += missionId
+            }
+            issue.severity == Severity.WARNING && issue.fix?.action == FixAction.SET_NULL -> {
+                setNullFields.getOrPut(missionId) { mutableSetOf() } += issue.fix!!.field
+            }
+            else -> {
+                System.err.println("[ContentValidator] ${issue.severity} ${issue.source}.${issue.field}: ${issue.message}")
+            }
+        }
+    }
+
+    if (skipIds.isNotEmpty()) {
+        System.err.println("[ContentValidator] Skipping ${skipIds.size} mission(s) with broken giverSystemId: $skipIds")
+    }
+    if (setNullFields.isNotEmpty()) {
+        System.err.println("[ContentValidator] Clearing broken fields in ${setNullFields.size} mission(s): $setNullFields")
+    }
+
+    return missions
+        .filter { it.id !in skipIds }
+        .map { mission ->
+            val fields = setNullFields[mission.id] ?: return@map mission
+            var fixed = mission
+            if ("giverPlanetId" in fields) fixed = fixed.copy(giverPlanetId = "")
+            if ("giverFacilityId" in fields) fixed = fixed.copy(giverFacilityId = "")
+            fixed
+        }
 }
 
 suspend fun createAppContext(args: Array<String>): AppContext {
@@ -198,6 +288,15 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     // 6. GalaxyEngine
     val galaxyDir = Paths.get(System.getProperty("oncraft.galaxy.dir") ?: "galaxy")
     val galaxySource = FileGalaxySource(galaxyDir)
+    // TD-18.3c: eager-load galaxy for cross-layer validation only.
+    // Client (CLI/GUI) loads its own copy via ensureGalaxyLoaded / produceState.
+    val loadedGalaxy: Galaxy? = when (val loaded = galaxySource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("[ContentValidator] Galaxy load failed: ${loaded.error.message}")
+            null
+        }
+    }
     val galaxyEngine = GalaxyEngine(eventBus = eventBus)
 
     // 7. MultiplayerEngine
@@ -286,7 +385,20 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         }
     }
     val validMissions = filterDuplicates(loadedMissions, { it.id }, "mission")
-    validMissions.forEach { missionRegistry.register(it) }
+    val validatedMissions = if (loadedGalaxy != null) {
+        val snapshotForMissions = buildContentSnapshot(
+            galaxy = loadedGalaxy,
+            factionIds = validFactions.map { it.id }.toSet(),
+            missionIds = validMissions.map { it.id }.toSet(),
+            blueprintIds = validBlueprints.map { it.id }.toSet(),
+            dialogueIds = emptySet() // dialogues loaded later
+        )
+        applyMissionFixes(validMissions, snapshotForMissions)
+    } else {
+        System.err.println("[ContentValidator] Skipping mission validation (galaxy not loaded)")
+        validMissions
+    }
+    validatedMissions.forEach { missionRegistry.register(it) }
     System.err.println("Loaded ${missionRegistry.size()} missions")
 
     val missionEngine = MissionEngine(missionRegistry)
