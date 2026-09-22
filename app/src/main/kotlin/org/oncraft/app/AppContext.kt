@@ -39,6 +39,7 @@ import org.oncraft.ship.model.ShipInstance
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.content.validator.DuplicateIdValidator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -95,6 +96,27 @@ class AppContext(
 
     val sessionLoader: (String) -> FlightSession?
 )
+
+/**
+ * TD-18.3b: filter out objects with duplicate ids.
+ * If duplicates found - skip ALL objects with that id (no silent Map override).
+ * Logs to stderr.
+ */
+private fun <T> filterDuplicates(
+    items: List<T>,
+    idExtractor: (T) -> String,
+    typeName: String
+): List<T> {
+    if (items.isEmpty()) return items
+    val report = DuplicateIdValidator().validate(items, idExtractor, typeName)
+    if (report.errorCount == 0) return items
+    val dupIds = report.issues.map { it.value }.toSet()
+    System.err.println(
+        "[ContentValidator] Skipping ${items.count { idExtractor(it) in dupIds }} $typeName object(s) " +
+        "with duplicate id(s): $dupIds"
+    )
+    return items.filter { idExtractor(it) !in dupIds }
+}
 
 suspend fun createAppContext(args: Array<String>): AppContext {
     // 1. Setup
@@ -195,8 +217,8 @@ suspend fun createAppContext(args: Array<String>): AppContext {
             emptyList()
         }
     }
-    // TD-18.3b hook: validate loadedTemplates here (snapshot not yet built)
-    loadedTemplates.forEach { templateRegistry.register(it) }
+    val validTemplates = filterDuplicates(loadedTemplates, { it.id }, "template")
+    validTemplates.forEach { templateRegistry.register(it) }
     System.err.println("Loaded ${templateRegistry.size()} templates")
 
     // 8b. Factions (data-driven)
@@ -212,8 +234,8 @@ suspend fun createAppContext(args: Array<String>): AppContext {
             emptyList()
         }
     }
-    // TD-18.3b hook: validate loadedFactions here (snapshot not yet built)
-    loadedFactions.forEach { factionRegistry.register(it) }
+    val validFactions = filterDuplicates(loadedFactions, { it.id }, "faction")
+    validFactions.forEach { factionRegistry.register(it) }
     System.err.println("Loaded ${factionRegistry.size()} factions")
 
     // 9. Starter ship
@@ -242,8 +264,8 @@ suspend fun createAppContext(args: Array<String>): AppContext {
             emptyList()
         }
     }
-    // TD-18.3b hook: validate loadedBlueprints here (snapshot not yet built)
-    loadedBlueprints.forEach { blueprintRegistry.register(it) }
+    val validBlueprints = filterDuplicates(loadedBlueprints, { it.id }, "blueprint")
+    validBlueprints.forEach { blueprintRegistry.register(it) }
     System.err.println("Loaded ${blueprintRegistry.size()} blueprints")
 
     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
@@ -263,8 +285,8 @@ suspend fun createAppContext(args: Array<String>): AppContext {
             emptyList()
         }
     }
-    // TD-18.3b hook: validate loadedMissions here (snapshot not yet built)
-    loadedMissions.forEach { missionRegistry.register(it) }
+    val validMissions = filterDuplicates(loadedMissions, { it.id }, "mission")
+    validMissions.forEach { missionRegistry.register(it) }
     System.err.println("Loaded ${missionRegistry.size()} missions")
 
     val missionEngine = MissionEngine(missionRegistry)
@@ -328,8 +350,8 @@ suspend fun createAppContext(args: Array<String>): AppContext {
             emptyList()
         }
     }
-    // TD-18.3b hook: validate loadedDialogues here (snapshot not yet built)
-    loadedDialogues.forEach { dialogueRegistry.register(it) }
+    val validDialogues = filterDuplicates(loadedDialogues, { it.id }, "dialogue")
+    validDialogues.forEach { dialogueRegistry.register(it) }
     System.err.println("Loaded ${dialogueRegistry.size()} dialogues")
 
     val dialogueEngine = DialogueEngine(dialogueRegistry)
