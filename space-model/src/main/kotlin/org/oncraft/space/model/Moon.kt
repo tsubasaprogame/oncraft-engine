@@ -32,5 +32,5 @@ data class Moon @JsonCreator constructor(
      * Parent is applied by Planet.positionOfMoon(moon, tick).
      */
     fun positionRelativeToParent(tick: Long): Coordinates =
-        orbit?.positionAt(tick) ?: Coordinates(0, 0)
+        orbit?.offsetAt(tick) ?: Coordinates(0, 0)
 }
