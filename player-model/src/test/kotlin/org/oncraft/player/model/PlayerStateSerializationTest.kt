@@ -133,4 +133,43 @@ class PlayerStateSerializationTest {
         assertEquals(42L, restored.version)
         assertEquals(mapOf("pirates" to -10, "alliance" to 25), restored.reputation)
     }
+
+    @Test
+    fun `round-trip with brokenRefs`() {
+        val original = PlayerState.Active(
+            playerId = "test_player",
+            name = "Ranger",
+            credits = 1000L,
+            inventory = Inventory.EMPTY,
+            reputation = emptyMap(),
+            ship = null,
+            version = 1L,
+            brokenRefs = listOf("mission_giver_001", "blueprint_fp_002")
+        )
+        val json = mapper.writeValueAsString(original)
+
+        val restored = mapper.readValue(json, PlayerState::class.java) as PlayerState.Active
+
+        assertEquals(original, restored)
+        assertEquals(2, restored.brokenRefs.size)
+        assertEquals("mission_giver_001", restored.brokenRefs[0])
+        assertEquals("blueprint_fp_002", restored.brokenRefs[1])
+    }
+
+    @Test
+    fun `deserialize Active without brokenRefs field`() {
+        val json = """
+        {
+          "type": "active",
+          "playerId": "p1",
+          "name": "Ranger",
+          "credits": 1000,
+          "inventory": { "slots": {} },
+          "version": 0
+        }
+        """.trimIndent()
+        val state = mapper.readValue(json, PlayerState::class.java)
+        assertTrue(state is PlayerState.Active)
+        assertEquals(emptyList<String>(), (state as PlayerState.Active).brokenRefs)
+    }
 }
