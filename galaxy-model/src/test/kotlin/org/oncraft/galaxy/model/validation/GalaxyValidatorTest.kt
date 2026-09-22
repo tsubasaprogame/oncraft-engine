@@ -1,7 +1,9 @@
 package org.oncraft.galaxy.model.validation
 
 import org.oncraft.core.util.JsonUtil
+import org.oncraft.entity.model.Coordinates
 import org.oncraft.galaxy.model.*
+import org.oncraft.space.model.GalaxyCoordinates
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -19,13 +21,15 @@ class GalaxyValidatorTest {
                 "sol" to StarSystem(
                     id = "sol",
                     name = "Sol",
-                    coordinates = Coordinates(0.0, 0.0),
+                    galaxyCoordinates = GalaxyCoordinates(0.0, 0.0),
                     planets = listOf(
                         Planet(
                             id = "earth",
                             name = "Earth",
                             type = PlanetType.HABITABLE,
                             population = 1000000000L,
+                            coordinates = Coordinates(0, 0),
+                            radius = 50,
                             facilities = listOf(
                                 Facility(id = "spaceport", name = "Spaceport", type = FacilityType.SPACEPORT)
                             )
@@ -35,12 +39,14 @@ class GalaxyValidatorTest {
                 "sirius" to StarSystem(
                     id = "sirius",
                     name = "Sirius",
-                    coordinates = Coordinates(1.0, 0.0),
+                    galaxyCoordinates = GalaxyCoordinates(1.0, 0.0),
                     planets = listOf(
                         Planet(
                             id = "sirius_b",
                             name = "Sirius B",
                             type = PlanetType.ROCKY,
+                            coordinates = Coordinates(0, 0),
+                            radius = 50,
                             facilities = emptyList()
                         )
                     )
@@ -143,10 +149,10 @@ class GalaxyValidatorTest {
                 "sol" to StarSystem(
                     id = "sol",
                     name = "Sol",
-                    coordinates = Coordinates(0.0, 0.0),
+                    galaxyCoordinates = GalaxyCoordinates(0.0, 0.0),
                     planets = listOf(
-                        Planet("earth", "Earth", PlanetType.HABITABLE),
-                        Planet("earth", "Earth Duplicate", PlanetType.ROCKY)
+                        Planet("earth", "Earth", PlanetType.HABITABLE, coordinates = Coordinates(0, 0), radius = 50),
+                        Planet("earth", "Earth Duplicate", PlanetType.ROCKY, coordinates = Coordinates(0, 0), radius = 50)
                     )
                 )
             )
@@ -164,12 +170,14 @@ class GalaxyValidatorTest {
                 "sol" to StarSystem(
                     id = "sol",
                     name = "Sol",
-                    coordinates = Coordinates(0.0, 0.0),
+                    galaxyCoordinates = GalaxyCoordinates(0.0, 0.0),
                     planets = listOf(
                         Planet(
                             id = "earth",
                             name = "Earth",
                             type = PlanetType.HABITABLE,
+                            coordinates = Coordinates(0, 0),
+                            radius = 50,
                             facilities = listOf(
                                 Facility("spaceport", "Spaceport 1", FacilityType.SPACEPORT),
                                 Facility("spaceport", "Spaceport 2", FacilityType.SPACEPORT)
@@ -224,8 +232,8 @@ class GalaxyValidatorTest {
     fun `unreachable_system_produces_warning`() {
         val galaxy = createValidGalaxy().copy(
             systems = mapOf(
-                "sol" to StarSystem("sol", "Sol", Coordinates(0.0, 0.0)),
-                "isolated" to StarSystem("isolated", "Isolated", Coordinates(99.0, 99.0))
+                "sol" to StarSystem(id = "sol", name = "Sol", galaxyCoordinates = GalaxyCoordinates(0.0, 0.0)),
+                "isolated" to StarSystem(id = "isolated", name = "Isolated", galaxyCoordinates = GalaxyCoordinates(99.0, 99.0))
             ),
             routes = listOf(
                 Route("sol_sirius", "sol", "sol", 1.0, 1)
@@ -248,13 +256,15 @@ class GalaxyValidatorTest {
                 "sol" to StarSystem(
                     id = "sol",
                     name = "Sol",
-                    coordinates = Coordinates(0.0, 0.0),
+                    galaxyCoordinates = GalaxyCoordinates(0.0, 0.0),
                     planets = listOf(
                         Planet(
                             id = "empty_habitable",
                             name = "Empty Habitable",
                             type = PlanetType.HABITABLE,
-                            population = 0L
+                            population = 0L,
+                            coordinates = Coordinates(0, 0),
+                            radius = 50
                         )
                     )
                 )

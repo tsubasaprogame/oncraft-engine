@@ -2,6 +2,7 @@ plugins { alias(libs.plugins.kotlin.jvm) }
 
 dependencies {
     api(project(":core"))
+    api(project(":space-model"))
 
     implementation(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
