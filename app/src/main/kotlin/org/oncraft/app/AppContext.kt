@@ -1,5 +1,6 @@
 package org.oncraft.app
 
+import org.oncraft.faction.model.Faction
 import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.app.source.FileFactionSource
 import org.oncraft.app.source.*
@@ -43,6 +44,7 @@ import org.oncraft.blueprint.model.EntityBlueprint
 import org.oncraft.content.validator.BlueprintValidator
 import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.DuplicateIdValidator
+import org.oncraft.content.validator.FactionValidator
 import org.oncraft.content.validator.FixAction
 import org.oncraft.content.validator.MissionValidator
 import org.oncraft.content.validator.Severity
@@ -257,6 +259,33 @@ private fun applyMissionFixes(
         }
     }
 
+    /**
+     * TD-18.5b: validate factions against faction ids (hostileTo/alliedTo).
+     * WARNING-only. No skip, no fix. Factions are logged and registered as-is.
+     * Runtime ignores broken refs (FactionRegistry.get returns null).
+     */
+    private fun logFactionIssues(
+        factions: List<Faction>,
+        factionIds: Set<String>
+    ) {
+        if (factions.isEmpty()) return
+        val snapshot = ContentSnapshot(
+            systemIds = emptySet(),
+            planetIds = emptySet(),
+            facilityIds = emptySet(),
+            factionIds = factionIds,
+            missionIds = emptySet(),
+            blueprintIds = emptySet(),
+            dialogueIds = emptySet()
+        )
+        val report = FactionValidator().validate(factions, snapshot)
+        for (issue in report.issues) {
+            System.err.println(
+                "[ContentValidator] ${issue.severity} ${issue.source}.${issue.field}: ${issue.message}"
+            )
+        }
+    }
+
 suspend fun createAppContext(args: Array<String>): AppContext {
     // 1. Setup
     val baseDir = try {
@@ -383,6 +412,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         }
     }
     val validFactions = filterDuplicates(loadedFactions, { it.id }, "faction")
+    logFactionIssues(validFactions, validFactions.map { it.id }.toSet())
     validFactions.forEach { factionRegistry.register(it) }
     System.err.println("Loaded ${factionRegistry.size()} factions")
 
