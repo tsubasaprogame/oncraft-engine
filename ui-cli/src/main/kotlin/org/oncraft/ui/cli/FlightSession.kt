@@ -19,7 +19,7 @@ interface FlightSession {
     val state: SystemState
     val gameTime: GameTime
     fun playerShip(): ShipInSpace?
-    fun applyCommand(cmd: ShipCommand): Result<SystemState>
+    fun applyCommand(command: ShipCommand): Result<SystemState>
     fun setAutopilotTarget(target: Coordinates): Result<SystemState>
     fun setAutopilotTargetById(targetId: String): Result<SystemState>
     fun canLand(targetId: String): Boolean

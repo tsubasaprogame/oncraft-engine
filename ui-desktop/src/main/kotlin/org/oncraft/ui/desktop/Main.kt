@@ -624,7 +624,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             val registry = ctx.dialogueRegistry
                             val dialogue = registry.get(s.dialogueId)
                             
-                            if (de == null || dialogue == null) {
+                            if (dialogue == null) {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
                                     Text("Dialogue not found: ${s.dialogueId}", color = Color.Red)
                                 }

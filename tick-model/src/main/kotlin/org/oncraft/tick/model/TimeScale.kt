@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonValue
  *
  * Сериализуется в JSON как число (0.5, 1.0, 2.0).
  */
+@ConsistentCopyVisibility
 data class TimeScale private constructor(
     @get:JsonValue val value: Double
 ) {

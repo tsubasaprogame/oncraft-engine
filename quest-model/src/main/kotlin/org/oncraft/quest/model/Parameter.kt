@@ -27,9 +27,6 @@ data class Parameter(
          * Throws [IllegalArgumentException] on mismatch.
          */
         fun validate(param: Parameter) {
-            if (param.initialValue == null) {
-                throw IllegalArgumentException("Parameter '${param.id}': initialValue must not be null")
-            }
             when (param.type) {
                 ParameterType.NUMBER -> {
                     if (param.initialValue !is Number) {
