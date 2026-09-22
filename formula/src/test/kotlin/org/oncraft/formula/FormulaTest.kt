@@ -215,7 +215,7 @@ class FormulaTest {
 
     // Strict Bool type checking for && and ||
     @Test
-    fun `&& and || require strict Bool operands`() {
+    fun `&& and _ require strict Bool operands`() {
         // Number with && should throw
         assertThrows(FormulaException::class.java) {
             Formula.evaluate("x && true", context)
@@ -234,7 +234,7 @@ class FormulaTest {
     }
 
     @Test
-    fun `short-circuit || skips right side when left is true`() {
+    fun `short-circuit _ skips right side when left is true`() {
         // true || (x / 0) — right side should NOT be evaluated
         assertEquals(Bool(true), Formula.evaluate("true || (x / 0 > 0)", context))
     }
@@ -248,7 +248,7 @@ class FormulaTest {
     }
 
     @Test
-    fun `short-circuit || evaluates right side when left is false`() {
+    fun `short-circuit _ evaluates right side when left is false`() {
         // false || (x / 0) — right side IS evaluated, should throw
         assertThrows(FormulaException::class.java) {
             Formula.evaluate("false || (x / 0 > 0)", context)
