@@ -188,10 +188,15 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     )
     val templateSource = FileTemplateSource(templatesDir)
     val templateRegistry = TemplateRegistry()
-    when (val loaded = templateSource.load()) {
-        is Result.Success -> loaded.value.forEach { templateRegistry.register(it) }
-        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    val loadedTemplates = when (val loaded = templateSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
     }
+    // TD-18.3b hook: validate loadedTemplates here (snapshot not yet built)
+    loadedTemplates.forEach { templateRegistry.register(it) }
     System.err.println("Loaded ${templateRegistry.size()} templates")
 
     // 8b. Factions (data-driven)
@@ -200,10 +205,15 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     )
     val factionSource = FileFactionSource(factionsDir)
     val factionRegistry = FactionRegistry()
-    when (val loaded = factionSource.load()) {
-        is Result.Success -> loaded.value.forEach { factionRegistry.register(it) }
-        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    val loadedFactions = when (val loaded = factionSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
     }
+    // TD-18.3b hook: validate loadedFactions here (snapshot not yet built)
+    loadedFactions.forEach { factionRegistry.register(it) }
     System.err.println("Loaded ${factionRegistry.size()} factions")
 
     // 9. Starter ship
@@ -225,10 +235,15 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     )
     val blueprintSource = FileBlueprintSource(blueprintsDir)
     val blueprintRegistry = BlueprintRegistry()
-    when (val loaded = blueprintSource.load()) {
-        is Result.Success -> loaded.value.forEach { blueprintRegistry.register(it) }
-        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    val loadedBlueprints = when (val loaded = blueprintSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
     }
+    // TD-18.3b hook: validate loadedBlueprints here (snapshot not yet built)
+    loadedBlueprints.forEach { blueprintRegistry.register(it) }
     System.err.println("Loaded ${blueprintRegistry.size()} blueprints")
 
     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
@@ -241,10 +256,15 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     )
     val missionSource = FileMissionSource(missionsDir)
     val missionRegistry = MissionRegistry()
-    when (val loaded = missionSource.load()) {
-        is Result.Success -> loaded.value.forEach { missionRegistry.register(it) }
-        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    val loadedMissions = when (val loaded = missionSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
     }
+    // TD-18.3b hook: validate loadedMissions here (snapshot not yet built)
+    loadedMissions.forEach { missionRegistry.register(it) }
     System.err.println("Loaded ${missionRegistry.size()} missions")
 
     val missionEngine = MissionEngine(missionRegistry)
@@ -301,10 +321,15 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     )
     val dialogueSource = FileDialogueSource(dialoguesDir)
     val dialogueRegistry = DialogueRegistry()
-    when (val loaded = dialogueSource.load()) {
-        is Result.Success -> loaded.value.forEach { dialogueRegistry.register(it) }
-        is Result.Failure -> System.err.println("Warning: ${loaded.error.message}")
+    val loadedDialogues = when (val loaded = dialogueSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
     }
+    // TD-18.3b hook: validate loadedDialogues here (snapshot not yet built)
+    loadedDialogues.forEach { dialogueRegistry.register(it) }
     System.err.println("Loaded ${dialogueRegistry.size()} dialogues")
 
     val dialogueEngine = DialogueEngine(dialogueRegistry)
