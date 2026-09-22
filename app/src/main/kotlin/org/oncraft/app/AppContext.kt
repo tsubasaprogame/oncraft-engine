@@ -39,6 +39,8 @@ import org.oncraft.ship.model.ShipInstance
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.blueprint.model.EntityBlueprint
+import org.oncraft.content.validator.BlueprintValidator
 import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.DuplicateIdValidator
 import org.oncraft.content.validator.FixAction
@@ -206,7 +208,54 @@ private fun applyMissionFixes(
             if ("giverFacilityId" in fields) fixed = fixed.copy(giverFacilityId = "")
             fixed
         }
-}
+    }
+
+    /**
+     * TD-18.5a: validate blueprints against faction ids.
+     * Only faction ref checked in v1 (dialogues loaded later).
+     * WARNING + SET_NULL for broken faction -> clear to null.
+     */
+    private fun applyBlueprintFixes(
+        blueprints: List<EntityBlueprint>,
+        factionIds: Set<String>
+    ): List<EntityBlueprint> {
+        if (blueprints.isEmpty()) return blueprints
+        val snapshot = ContentSnapshot(
+            systemIds = emptySet(),
+            planetIds = emptySet(),
+            facilityIds = emptySet(),
+            factionIds = factionIds,
+            missionIds = emptySet(),
+            blueprintIds = emptySet(),
+            dialogueIds = emptySet()
+        )
+        val report = BlueprintValidator().validate(blueprints, snapshot)
+        if (report.issues.isEmpty()) return blueprints
+
+        val setNullFields = mutableMapOf<String, MutableSet<String>>()
+        for (issue in report.issues) {
+            val bpId = issue.source.removePrefix("blueprint:")
+            when {
+                issue.severity == Severity.WARNING && issue.fix?.action == FixAction.SET_NULL -> {
+                    setNullFields.getOrPut(bpId) { mutableSetOf() } += issue.fix!!.field
+                }
+                else -> {
+                    System.err.println("[ContentValidator] ${issue.severity} ${issue.source}.${issue.field}: ${issue.message}")
+                }
+            }
+        }
+
+        if (setNullFields.isNotEmpty()) {
+            System.err.println("[ContentValidator] Clearing broken fields in ${setNullFields.size} blueprint(s): $setNullFields")
+        }
+
+        return blueprints.map { bp ->
+            val fields = setNullFields[bp.id] ?: return@map bp
+            var fixed = bp
+            if ("faction" in fields) fixed = fixed.copy(faction = null)
+            fixed
+        }
+    }
 
 suspend fun createAppContext(args: Array<String>): AppContext {
     // 1. Setup
@@ -364,7 +413,11 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         }
     }
     val validBlueprints = filterDuplicates(loadedBlueprints, { it.id }, "blueprint")
-    validBlueprints.forEach { blueprintRegistry.register(it) }
+    val validatedBlueprints = applyBlueprintFixes(
+        validBlueprints,
+        factionIds = validFactions.map { it.id }.toSet()
+    )
+    validatedBlueprints.forEach { blueprintRegistry.register(it) }
     System.err.println("Loaded ${blueprintRegistry.size()} blueprints")
 
     val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
@@ -390,7 +443,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
             galaxy = loadedGalaxy,
             factionIds = validFactions.map { it.id }.toSet(),
             missionIds = validMissions.map { it.id }.toSet(),
-            blueprintIds = validBlueprints.map { it.id }.toSet(),
+            blueprintIds = validatedBlueprints.map { it.id }.toSet(),
             dialogueIds = emptySet() // dialogues loaded later
         )
         applyMissionFixes(validMissions, snapshotForMissions)
