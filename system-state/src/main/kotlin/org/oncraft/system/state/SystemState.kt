@@ -3,7 +3,7 @@ package org.oncraft.system.state
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.grid.model.GridNavigator
+import org.oncraft.space.model.GridNavigator
 
 /**
  * Состояние системы в момент tick.
