@@ -42,6 +42,8 @@ import org.oncraft.quest.model.matches
 import org.oncraft.mission.model.MissionObjective
 import org.oncraft.tick.model.PausePolicy
 import org.oncraft.tick.model.TickConfig
+import androidx.compose.runtime.rememberUpdatedState
+import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
 
 private sealed interface AppState {
@@ -145,26 +147,34 @@ private fun OnCraftApp(ctx: AppContext) {
     var breadcrumbTick by remember { mutableStateOf(0) }
     LaunchedEffect(screen) { breadcrumbTick++ }
 
+    // TD-15.5c: accumulator persists across timeScale changes via rememberUpdatedState.
+    val currentTimeScale by rememberUpdatedState(timeScale)
+    val currentPaused by rememberUpdatedState(paused)
+
     // TD-15.3: fixed logic tick rate (30 Hz) with accumulator for game speed.
     // See docs/TD-15-design.md.
-    LaunchedEffect(screen, timeScale.value, pausePolicy, paused) {
+    // TD-15.5c: key without timeScale/paused -> accumulator persists.
+    LaunchedEffect(screen, pausePolicy) {
         val sysScreen = screen as? Screen.System ?: return@LaunchedEffect
         if (pausePolicy == PausePolicy.NEVER) return@LaunchedEffect
-        if (paused) return@LaunchedEffect
 
-        var accumulator = 0.0
+        var accumulator = TickAccumulator()
         while (true) {
             kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
-            accumulator += timeScale.value
+            if (currentPaused) continue
 
-            // Run all whole ticks accumulated this frame (game speed multiplier).
-            while (accumulator >= 1.0) {
+            val step = accumulator.step(currentTimeScale.value)
+            accumulator = step.next
+
+            var landed = false
+            var i = 0
+            while (i < step.ticksToRun) {
+                i++
                 val session = ctx.sessionLoader(sysScreen.systemId)
                 // Capture positions BEFORE tick (for interpolation).
                 prevShips = session?.state?.ships?.mapValues { it.value.coordinates } ?: emptyMap()
                 session?.tick(1)
                 tickCounter++
-                accumulator -= 1.0
 
                 // Auto-land when target reached.
                 val pending = pendingLandId
@@ -185,12 +195,13 @@ private fun OnCraftApp(ctx: AppContext) {
                             pendingLandId = null
                         }
                     }
-                    // Break inner loop after landing; outer loop restarts effect via screen key.
+                    landed = true
                     break
                 }
             }
 
             lastTickTimeNanos = System.nanoTime()
+            if (landed) continue
         }
     }
 
