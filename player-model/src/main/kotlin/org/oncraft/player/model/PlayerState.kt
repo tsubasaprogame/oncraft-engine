@@ -25,6 +25,7 @@ sealed interface PlayerState {
     val version: Long
     val locale: String
     val missionLog: MissionLog
+    val brokenRefs: List<String>
 
     data class Active constructor(
         @JsonProperty("playerId") override val playerId: String,
@@ -35,6 +36,7 @@ sealed interface PlayerState {
         @JsonProperty("ship") override val ship: ShipInstance? = null,
         @JsonProperty("version") override val version: Long = 0L,
         @JsonProperty("locale") override val locale: String = "en",
-        @JsonProperty("missionLog") override val missionLog: MissionLog = MissionLog.EMPTY
+        @JsonProperty("missionLog") override val missionLog: MissionLog = MissionLog.EMPTY,
+        @JsonProperty("brokenRefs") override val brokenRefs: List<String> = emptyList()
     ) : PlayerState
 }

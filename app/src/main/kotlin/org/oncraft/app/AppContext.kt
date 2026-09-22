@@ -31,6 +31,7 @@ import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.multiplayer.engine.MultiplayerEngine
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
+import org.oncraft.player.model.withBrokenRefs
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.validation.QuestValidator
 import org.oncraft.app.source.FileQuestIndexSource
@@ -284,6 +285,58 @@ private fun applyMissionFixes(
                 "[ContentValidator] ${issue.severity} ${issue.source}.${issue.field}: ${issue.message}"
             )
         }
+    }
+
+    /**
+     * TD-18.6: validate PlayerState cross-layer references.
+     * Broken refs are ADDED TO brokenRefs list, not removed.
+     * Format: "mission:<id>", "faction:<id>", "ship_template:<id>", "item_template:<id>".
+     * If brokenRefs changed - returns updated state, else original.
+     */
+    private fun validatePlayerRefs(
+        playerState: PlayerState.Active,
+        snapshot: ContentSnapshot,
+        templateIds: Set<String>
+    ): PlayerState.Active {
+        val broken = mutableSetOf<String>()
+
+        // Mission refs
+        for (active in playerState.missionLog.active) {
+            val id = active.mission.id
+            if (id !in snapshot.missionIds) broken += "mission:$id"
+        }
+        for (completed in playerState.missionLog.completed) {
+            val id = completed.mission.id
+            if (id !in snapshot.missionIds) broken += "mission:$id"
+        }
+        for (failed in playerState.missionLog.failed) {
+            val id = failed.mission.id
+            if (id !in snapshot.missionIds) broken += "mission:$id"
+        }
+
+        // Reputation refs (faction)
+        for (factionId in playerState.reputation.keys) {
+            if (factionId !in snapshot.factionIds) broken += "faction:$factionId"
+        }
+
+        // Ship template ref
+        playerState.ship?.let { ship ->
+            if (ship.templateId !in templateIds) broken += "ship_template:${ship.templateId}"
+        }
+
+        // Inventory template refs
+        for (slot in playerState.inventory.slots.values) {
+            if (slot.templateId !in templateIds) broken += "item_template:${slot.templateId}"
+        }
+
+        val newRefs = broken.sorted()
+        val oldRefs = playerState.brokenRefs.sorted()
+        if (newRefs == oldRefs) return playerState
+
+        if (newRefs.isNotEmpty()) {
+            System.err.println("[ContentValidator] Player has ${newRefs.size} broken ref(s): $newRefs")
+        }
+        return playerState.withBrokenRefs(newRefs)
     }
 
 suspend fun createAppContext(args: Array<String>): AppContext {
@@ -548,6 +601,25 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     val validDialogues = filterDuplicates(loadedDialogues, { it.id }, "dialogue")
     validDialogues.forEach { dialogueRegistry.register(it) }
     System.err.println("Loaded ${dialogueRegistry.size()} dialogues")
+
+    // TD-18.6: validate player state refs against loaded content.
+    val currentPlayer = (playerEngine.current() as? Result.Success)?.value
+    if (currentPlayer is PlayerState.Active) {
+        val fullSnapshot = ContentSnapshot(
+            systemIds = loadedGalaxy?.systems?.keys ?: emptySet(),
+            planetIds = loadedGalaxy?.systems?.values?.flatMap { it.planets }?.map { it.id }?.toSet() ?: emptySet(),
+            facilityIds = loadedGalaxy?.systems?.values?.flatMap { it.planets }?.flatMap { it.facilities }?.map { it.id }?.toSet() ?: emptySet(),
+            factionIds = validFactions.map { it.id }.toSet(),
+            missionIds = validatedMissions.map { it.id }.toSet(),
+            blueprintIds = validatedBlueprints.map { it.id }.toSet(),
+            dialogueIds = validDialogues.map { it.id }.toSet()
+        )
+        val templateIds = templateRegistry.all().map { it.id }.toSet()
+        val validatedPlayer = validatePlayerRefs(currentPlayer, fullSnapshot, templateIds)
+        if (validatedPlayer !== currentPlayer) {
+            playerEngine.restore(validatedPlayer)
+        }
+    }
 
     val dialogueEngine = DialogueEngine(dialogueRegistry)
 

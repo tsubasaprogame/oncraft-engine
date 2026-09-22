@@ -48,3 +48,10 @@ fun PlayerState.withMissionLog(newLog: MissionLog): PlayerState.Active {
         version = version + 1
     ) ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
+
+fun PlayerState.withBrokenRefs(refs: List<String>): PlayerState.Active {
+    return (this as? PlayerState.Active)?.copy(
+        brokenRefs = refs,
+        version = version + 1
+    ) ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
+}
