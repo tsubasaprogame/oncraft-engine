@@ -13,17 +13,17 @@ import org.oncraft.entity.model.Coordinates
  * Merged from grid-model.PlanetLocation and galaxy-model.Planet.
  */
 data class Planet @JsonCreator constructor(
-    @JsonProperty("id") val id: String,
-    @JsonProperty("name") val name: String = "",
+    @JsonProperty("id") override val id: String,
+    @JsonProperty("name") override val name: String = "",
     @JsonProperty("type") val type: PlanetType = PlanetType.ROCKY,
-    @JsonProperty("description") val description: String = "",
-    @JsonProperty("population") val population: Long = 0,
+    @JsonProperty("description") override val description: String = "",
+    @JsonProperty("population") override val population: Long = 0,
     @JsonProperty("coordinates") val coordinates: Coordinates = Coordinates(0, 0),
-    @JsonProperty("radius") val radius: Int = 50,
+    @JsonProperty("radius") override val radius: Int = 50,
     @JsonProperty("orbit") val orbit: Orbit? = null,
-    @JsonProperty("facilities") val facilities: List<Facility> = emptyList(),
+    @JsonProperty("facilities") override val facilities: List<Facility> = emptyList(),
     @JsonProperty("moons") val moons: List<Moon> = emptyList()
-) {
+) : CelestialBody {
     init {
         require(id.isNotBlank()) { "planet id must not be blank" }
         require(radius > 0) { "radius must be > 0" }
