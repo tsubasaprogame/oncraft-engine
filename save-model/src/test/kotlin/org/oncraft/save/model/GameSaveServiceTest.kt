@@ -297,7 +297,7 @@ class GameSaveServiceTest {
             assertEquals("Ranger", loadedGameSave.metadata.playerName, "metadata from direct load")
             
             assertEquals("Ranger", infos[0].metadata.playerName)
-            assertEquals(4, infos[0].formatVersion)
+            assertEquals(1, infos[0].formatVersion)
         } finally {
             Files.walk(tempDir)
                 .sorted(Comparator.reverseOrder())

@@ -12,9 +12,6 @@ import org.oncraft.save.model.GameSaveService
 import org.oncraft.save.model.SaveFormat
 import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
-import org.oncraft.save.model.migrations.V1ToV2Migration
-import org.oncraft.save.model.migrations.V2ToV3Migration
-import org.oncraft.save.model.migrations.V3ToV4Migration
 import org.oncraft.app.save.sections.PlayerSaveSection
 import org.oncraft.app.save.sections.MultiplayerSaveSection
 import org.oncraft.app.save.sections.QuestSaveSection
@@ -97,11 +94,7 @@ fun main(args: Array<String>) {
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
         val saveMigrator = SaveMigrator(
-            migrations = listOf(
-                V1ToV2Migration(migrationMapper),
-                V2ToV3Migration(migrationMapper),
-                V3ToV4Migration(migrationMapper)
-            ),
+            migrations = emptyList(),
             currentVersion = SaveFormat.CURRENT_VERSION
         )
 
