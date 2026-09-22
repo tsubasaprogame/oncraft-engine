@@ -5,7 +5,7 @@ plugins {
 dependencies {
     api(project(":core"))
     api(project(":entity-model"))
-    api(project(":grid-model"))
+    api(project(":space-model"))
     api(project(":system-state"))
     api(project(":tick-model"))
     testImplementation(libs.kotlin.test)

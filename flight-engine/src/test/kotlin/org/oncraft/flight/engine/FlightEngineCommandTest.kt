@@ -3,7 +3,7 @@ package org.oncraft.flight.engine
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ControllerType
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ship.model.ShipInstance
@@ -24,8 +24,8 @@ class FlightEngineCommandTest {
         )
     }
 
-    private fun makeMap(): SystemMap {
-        return SystemMap(systemId = "sol")
+    private fun makeMap(): StarSystem {
+        return StarSystem(id = "sol")
     }
 
     private fun makeShipInSpace(

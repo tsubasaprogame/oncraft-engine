@@ -3,9 +3,9 @@ package org.oncraft.flight.engine
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.grid.model.GridNavigator
-import org.oncraft.grid.model.PlanetLocation
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.GridNavigator
+import org.oncraft.space.model.Planet
+import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ControllerType
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
@@ -28,8 +28,8 @@ class FlightEngineAutopilotTest {
         )
     }
 
-    private fun makeMap(): SystemMap {
-        return SystemMap(systemId = "sol")
+    private fun makeMap(): StarSystem {
+        return StarSystem(id = "sol")
     }
 
     private fun makeShipInSpace(
@@ -144,10 +144,10 @@ class FlightEngineAutopilotTest {
 
     @Test
     fun autopilot_stops_at_target() {
-        val map = SystemMap(
-            systemId = "test", width = 1000, height = 1000,
+        val map = StarSystem(
+            id = "test", width = 1000, height = 1000,
             planets = listOf(
-                PlanetLocation("p1", Coordinates(500, 500), 50)
+                Planet(id = "p1", coordinates = Coordinates(500, 500), radius = 50)
             )
         )
         val engine = FlightEngine()

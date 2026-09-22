@@ -1,8 +1,8 @@
 package org.oncraft.flight.engine
 
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.grid.model.GridNavigator
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.GridNavigator
+import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
 import org.oncraft.system.state.Velocity
@@ -37,7 +37,7 @@ class FlightEngine(
      * 1. Применить velocity к координатам
      * 2. Клэмпнуть по границам
      */
-    fun tick(state: SystemState, map: SystemMap): SystemState {
+    fun tick(state: SystemState, map: StarSystem): SystemState {
         val newShips = state.ships.mapValues { (_, ship) ->
             updatePosition(ship, map)
         }
@@ -51,7 +51,7 @@ class FlightEngine(
     fun applyCommand(
         ship: ShipInSpace,
         command: ShipCommand,
-        map: SystemMap
+        map: StarSystem
     ): ShipInSpace {
         val newHeading = ship.heading + command.turn * maxTurnRatePerTick
         val acceleration = command.thrust * maxAccel
@@ -77,7 +77,7 @@ class FlightEngine(
      */
     fun autopilotTick(
         ship: ShipInSpace,
-        map: SystemMap
+        map: StarSystem
     ): ShipInSpace {
         val target = ship.targetCoordinates ?: return ship
         val dx = (target.x - ship.coordinates.x).toDouble()
@@ -143,7 +143,7 @@ class FlightEngine(
 
     // ---- private helpers ----
 
-    private fun updatePosition(ship: ShipInSpace, map: SystemMap): ShipInSpace {
+    private fun updatePosition(ship: ShipInSpace, map: StarSystem): ShipInSpace {
         if (ship.velocity.isStationary() && ship.fractionalAccum.isStationary()) {
             return ship
         }
