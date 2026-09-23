@@ -15,6 +15,7 @@ import org.oncraft.entity.model.Coordinates
 data class Moon @JsonCreator constructor(
     @JsonProperty("id") override val id: String,
     @JsonProperty("name") override val name: String = "",
+    @JsonProperty("type") override val type: PlanetType = PlanetType.MOON,
     @JsonProperty("description") override val description: String = "",
     @JsonProperty("population") override val population: Long = 0,
     @JsonProperty("radius") override val radius: Int = 10,

@@ -13,6 +13,7 @@ package org.oncraft.space.model
 interface CelestialBody {
     val id: String
     val name: String
+    val type: PlanetType
     val description: String
     val population: Long
     val radius: Int
