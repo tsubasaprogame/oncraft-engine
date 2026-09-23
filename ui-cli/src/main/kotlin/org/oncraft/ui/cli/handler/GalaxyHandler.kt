@@ -77,11 +77,11 @@ class GalaxyHandler(
         val ge = ctx.galaxyEngine ?: return
         val galaxy = ctx.currentGalaxy ?: return
         val state = (ge.current() as? Result.Success)?.value ?: return
-        val planet = (ge.currentPlanet() as? Result.Success)?.value
+        val body = (ge.currentCelestialBody() as? Result.Success)?.value
 
-        if (planet != null) {
+        if (body != null) {
             val system = (ge.currentSystem() as? Result.Success)?.value ?: return
-            val rendered = GalaxyRenderer.renderPlanet(planet, system, state, ctx.messages)
+            val rendered = GalaxyRenderer.renderPlanet(body, system, state, ctx.messages)
             println(AnsiRenderer.render(rendered))
             return
         }
@@ -142,7 +142,7 @@ class GalaxyHandler(
         }
         when (val result = ge.land(planetId)) {
             is Result.Success -> {
-                val displayName = (ge.currentPlanet() as? Result.Success)?.value?.name ?: planetId
+                val displayName = (ge.currentCelestialBody() as? Result.Success)?.value?.name ?: planetId
                 println(AnsiRenderer.render(StyledText.success(ctx.messages.get("cli.landing_success", displayName))))
                 savePlayerState()
                 this.handleSystem()
@@ -189,26 +189,26 @@ class GalaxyHandler(
             )))
             return
         }
-        val planet = (ge.currentPlanet() as? Result.Success)?.value ?: run {
+        val body = (ge.currentCelestialBody() as? Result.Success)?.value ?: run {
             println(AnsiRenderer.render(StyledText.error(ctx.messages.get("cli.not_on_planet"))))
             return
         }
         val n = target.toIntOrNull()
         val facility = if (n != null) {
-            if (n < 1 || n > planet.facilities.size) {
-                println(AnsiRenderer.render(StyledText.error(ctx.messages.get("cli.route_index_out_of_range", n, planet.facilities.size))))
+            if (n < 1 || n > body.facilities.size) {
+                println(AnsiRenderer.render(StyledText.error(ctx.messages.get("cli.route_index_out_of_range", n, body.facilities.size))))
                 return
             }
-            planet.facilities[n - 1]
+            body.facilities[n - 1]
         } else {
-            planet.facilities.find { it.id == target } ?: run {
+            body.facilities.find { it.id == target } ?: run {
                 println(AnsiRenderer.render(StyledText.error(ctx.messages.get("cli.facility_not_found", target))))
                 return
             }
         }
         when (val result = ge.enterFacility(facility.id)) {
             is Result.Success -> {
-                println(AnsiRenderer.render(GalaxyRenderer.renderFacility(facility, planet, ctx.messages)))
+                println(AnsiRenderer.render(GalaxyRenderer.renderFacility(facility, body, ctx.messages)))
             }
             is Result.Failure -> {
                 println(AnsiRenderer.render(StyledText.error(result.error.message ?: "")))

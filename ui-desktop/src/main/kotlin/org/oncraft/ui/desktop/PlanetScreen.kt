@@ -21,13 +21,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.galaxy.model.Planet
 import org.oncraft.i18n.Messages
+import org.oncraft.space.model.CelestialBody
 
 /**
  * Экран планеты: описание + facilities + кнопка взлёта.
  */
 @Composable
 fun PlanetScreen(
-    planet: Planet,
+    body: CelestialBody,
     onTakeOff: () -> Unit,
     onFacilityClick: (facilityId: String) -> Unit,
     messages: Messages,
@@ -46,18 +47,18 @@ fun PlanetScreen(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = planet.name,
+                text = body.name,
                 color = Color(0xFFFFD54F),
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = messages.get("ui.planet_info", planet.type, planet.population),
+                text = messages.get("ui.planet_info", body.type, body.population),
                 color = Color(0xFFB0C4DE),
                 fontSize = 13.sp
             )
-            if (planet.description.isNotBlank()) {
+            if (body.description.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = planet.description,
@@ -73,10 +74,10 @@ fun PlanetScreen(
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(8.dp))
-            if (planet.facilities.isEmpty()) {
+            if (body.facilities.isEmpty()) {
                 Text(messages.get("ui.none"), color = Color(0xFF9E9E9E), fontSize = 12.sp)
             } else {
-                planet.facilities.forEach { f ->
+                body.facilities.forEach { f ->
                     Button(
                         onClick = { onFacilityClick(f.id) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)

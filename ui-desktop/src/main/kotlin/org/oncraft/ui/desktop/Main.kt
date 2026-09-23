@@ -42,6 +42,7 @@ import org.oncraft.quest.model.matches
 import org.oncraft.mission.model.MissionObjective
 import org.oncraft.tick.model.PausePolicy
 import org.oncraft.tick.model.TickConfig
+import org.oncraft.space.model.CelestialBody
 import androidx.compose.runtime.rememberUpdatedState
 import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
@@ -65,7 +66,7 @@ private sealed interface Screen {
 
 private sealed interface PlanetUiState {
     data object Loading : PlanetUiState
-    data class Ready(val planet: org.oncraft.galaxy.model.Planet) : PlanetUiState
+    data class Ready(val planet: CelestialBody) : PlanetUiState
     data class Error(val message: String) : PlanetUiState
 }
 
@@ -414,7 +415,7 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
                         is Screen.Planet -> {
                             val planetState by produceState<PlanetUiState>(initialValue = PlanetUiState.Loading) {
-                                value = when (val r = ctx.galaxyEngine.currentPlanet()) {
+                                value = when (val r = ctx.galaxyEngine.currentCelestialBody()) {
                                     is Result.Success -> when (val p = r.value) {
                                         null -> PlanetUiState.Error("Not on any planet")
                                         else -> PlanetUiState.Ready(p)
@@ -478,8 +479,8 @@ private fun OnCraftApp(ctx: AppContext) {
                             val planetId = galaxyState?.currentPlanetId
                             val systemId = galaxyState?.currentSystemId
 
-                            val planetResult by produceState<org.oncraft.galaxy.model.Planet?>(initialValue = null) {
-                                value = when (val r = ctx.galaxyEngine.currentPlanet()) {
+                            val planetResult by produceState<CelestialBody?>(initialValue = null) {
+                                value = when (val r = ctx.galaxyEngine.currentCelestialBody()) {
                                     is Result.Success -> r.value
                                     is Result.Failure -> null
                                 }

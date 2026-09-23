@@ -1,7 +1,9 @@
 package org.oncraft.ui.cli.render
 
+import org.oncraft.entity.model.Coordinates
 import org.oncraft.galaxy.model.*
 import org.oncraft.i18n.MessagesRegistry
+import org.oncraft.space.model.GalaxyCoordinates
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -11,28 +13,48 @@ class GalaxyRendererTest {
         val sol = StarSystem(
             id = "sol",
             name = "Solar System",
-            coordinates = Coordinates(0.0, 0.0),
+            galaxyCoordinates = GalaxyCoordinates(0.0, 0.0),
             description = "Home system",
             starClass = "G",
             planets = listOf(
-                Planet("earth", "Earth", PlanetType.HABITABLE, "Homeworld of humanity", 8_000_000_000L, listOf(
-                    Facility("earth_spaceport", "Earth Spaceport", FacilityType.SPACEPORT),
-                    Facility("earth_market", "Grand Bazaar", FacilityType.MARKET),
-                    Facility("earth_government", "Earth Council", FacilityType.GOVERNMENT),
-                    Facility("earth_bar", "The Drunken Pilot", FacilityType.BAR),
-                    Facility("earth_shipyard", "Orbital Shipyards", FacilityType.SHIPYARD)
-                )),
-                Planet("mars", "Mars", PlanetType.DESERT, "The Red Planet", 0L, emptyList()),
-                Planet("jupiter", "Jupiter", PlanetType.GAS_GIANT, "Gas giant", 0L, emptyList())
+                Planet(
+                    id = "earth",
+                    name = "Earth",
+                    type = PlanetType.HABITABLE,
+                    description = "Homeworld of humanity",
+                    population = 8_000_000_000L,
+                    coordinates = Coordinates(0, 0),
+                    radius = 50,
+                    facilities = listOf(
+                        Facility("earth_spaceport", "Earth Spaceport", FacilityType.SPACEPORT),
+                        Facility("earth_market", "Grand Bazaar", FacilityType.MARKET),
+                        Facility("earth_government", "Earth Council", FacilityType.GOVERNMENT),
+                        Facility("earth_bar", "The Drunken Pilot", FacilityType.BAR),
+                        Facility("earth_shipyard", "Orbital Shipyards", FacilityType.SHIPYARD)
+                    )
+                ),
+                Planet(
+                    id = "mars",
+                    name = "Mars",
+                    type = PlanetType.DESERT,
+                    coordinates = Coordinates(0, 0),
+                    radius = 50
+                ),
+                Planet(
+                    id = "jupiter",
+                    name = "Jupiter",
+                    type = PlanetType.GAS_GIANT,
+                    coordinates = Coordinates(0, 0),
+                    radius = 50
+                )
             )
         )
         val tauCeti = StarSystem(
             id = "tau_ceti",
             name = "Tau Ceti",
-            coordinates = Coordinates(2.0, 5.0),
+            galaxyCoordinates = GalaxyCoordinates(2.0, 5.0),
             description = "Quiet star",
-            starClass = "K",
-            planets = emptyList()
+            starClass = "K"
         )
         return Galaxy(
             id = "milky_way",
@@ -137,8 +159,8 @@ class GalaxyRendererTest {
         val galaxy = makeTestGalaxy()
         val state = GalaxyState.Active("milky_way", "sol", "earth", null, 20, setOf("sol"))
         val system = galaxy.systems["sol"]!!
-        val planet = system.planets[0]
-        val lines = GalaxyRenderer.renderPlanet(planet, system, state, messages)
+        val body = system.planets[0]
+        val lines = GalaxyRenderer.renderPlanet(body, system, state, messages)
         val rendered = AnsiRenderer.render(lines)
         val text = stripAnsi(rendered)
         assertTrue(text.contains("Planet: Earth"))
@@ -152,8 +174,8 @@ class GalaxyRendererTest {
         val galaxy = makeTestGalaxy()
         val state = GalaxyState.Active("milky_way", "sol", "mars", null, 20, setOf("sol"))
         val system = galaxy.systems["sol"]!!
-        val planet = system.planets[1]
-        val lines = GalaxyRenderer.renderPlanet(planet, system, state, messages)
+        val body = system.planets[1]
+        val lines = GalaxyRenderer.renderPlanet(body, system, state, messages)
         val rendered = AnsiRenderer.render(lines)
         val text = stripAnsi(rendered)
         assertTrue(text.contains("Planet: Mars"))
@@ -162,9 +184,15 @@ class GalaxyRendererTest {
 
     @Test
     fun `renderFacility SPACEPORT`() {
-        val planet = Planet("earth", "Earth", PlanetType.HABITABLE)
+        val body = Planet(
+            id = "earth",
+            name = "Earth",
+            type = PlanetType.HABITABLE,
+            coordinates = Coordinates(0, 0),
+            radius = 50
+        )
         val facility = Facility("earth_spaceport", "Earth Spaceport", FacilityType.SPACEPORT)
-        val lines = GalaxyRenderer.renderFacility(facility, planet, messages)
+        val lines = GalaxyRenderer.renderFacility(facility, body, messages)
         val rendered = AnsiRenderer.render(lines)
         val text = stripAnsi(rendered)
         assertTrue(text.contains("Spaceport"))
@@ -174,9 +202,15 @@ class GalaxyRendererTest {
 
     @Test
     fun `renderFacility MARKET`() {
-        val planet = Planet("earth", "Earth", PlanetType.HABITABLE)
+        val body = Planet(
+            id = "earth",
+            name = "Earth",
+            type = PlanetType.HABITABLE,
+            coordinates = Coordinates(0, 0),
+            radius = 50
+        )
         val facility = Facility("earth_market", "Grand Bazaar", FacilityType.MARKET)
-        val lines = GalaxyRenderer.renderFacility(facility, planet, messages)
+        val lines = GalaxyRenderer.renderFacility(facility, body, messages)
         val rendered = AnsiRenderer.render(lines)
         val text = stripAnsi(rendered)
         assertTrue(text.contains("Market") || text.contains("Bazaar"))
@@ -186,9 +220,15 @@ class GalaxyRendererTest {
 
     @Test
     fun `renderFacility with custom description`() {
-        val planet = Planet("earth", "Earth", PlanetType.HABITABLE)
+        val body = Planet(
+            id = "earth",
+            name = "Earth",
+            type = PlanetType.HABITABLE,
+            coordinates = Coordinates(0, 0),
+            radius = 50
+        )
         val facility = Facility("custom", "Custom", FacilityType.BAR, description = "My custom bar text")
-        val lines = GalaxyRenderer.renderFacility(facility, planet, messages)
+        val lines = GalaxyRenderer.renderFacility(facility, body, messages)
         val rendered = AnsiRenderer.render(lines)
         val text = stripAnsi(rendered)
         assertTrue(text.contains("My custom bar text"))

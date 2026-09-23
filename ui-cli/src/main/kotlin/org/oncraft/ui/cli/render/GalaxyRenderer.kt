@@ -2,6 +2,7 @@ package org.oncraft.ui.cli.render
 
 import org.oncraft.galaxy.model.*
 import org.oncraft.i18n.Messages
+import org.oncraft.space.model.CelestialBody
 
 object GalaxyRenderer {
 
@@ -29,7 +30,7 @@ object GalaxyRenderer {
                 id in state.visitedSystemIds -> Style.VISITED
                 else -> Style.UNVISITED
             }
-            val coord = "(${system.coordinates.x}, ${system.coordinates.y})"
+            val coord = "(${system.galaxyCoordinates.x}, ${system.galaxyCoordinates.y})"
             val line = "    $marker ${system.name.padEnd(24)}$coord   ${system.starClass}"
             lines += StyledText.of(line, markerStyle)
         }
@@ -56,7 +57,7 @@ object GalaxyRenderer {
 
         lines += StyledText.normal("")
         lines += StyledText.of(messages.get("galaxy.star_class", system.starClass), Style.PARAM)
-        lines += StyledText.of("${system.name} (${system.coordinates.x}, ${system.coordinates.y})", Style.PARAM)
+        lines += StyledText.of("${system.name} (${system.galaxyCoordinates.x}, ${system.galaxyCoordinates.y})", Style.PARAM)
 
         if (system.planets.isNotEmpty()) {
             lines += StyledText.normal("")
@@ -84,22 +85,22 @@ object GalaxyRenderer {
         return lines
     }
 
-    fun renderPlanet(planet: Planet, system: StarSystem, state: GalaxyState, messages: Messages): StyledLines {
+    fun renderPlanet(body: CelestialBody, system: StarSystem, state: GalaxyState, messages: Messages): StyledLines {
         val lines = mutableListOf<StyledText>()
-        lines += boxHeader(messages.get("galaxy.planet_title", planet.name))
+        lines += boxHeader(messages.get("galaxy.planet_title", body.name))
 
         lines += StyledText.normal("")
-        if (planet.description.isNotBlank()) {
-            lines += StyledText.normal("  ${planet.description}")
+        if (body.description.isNotBlank()) {
+            lines += StyledText.normal("  ${body.description}")
         }
-        val typeStr = messages.get("galaxy.planet_type.${planet.type.name.lowercase()}")
-        val popStr = formatPopulation(planet.population)
+        val typeStr = messages.get("galaxy.planet_type.${body.type.name.lowercase()}")
+        val popStr = formatPopulation(body.population)
         lines += StyledText.normal("  $typeStr, $popStr")
 
-        if (planet.facilities.isNotEmpty()) {
+        if (body.facilities.isNotEmpty()) {
             lines += StyledText.normal("")
             lines += StyledText.normal(messages.get("galaxy.facilities"))
-            planet.facilities.forEachIndexed { index, facility ->
+            body.facilities.forEachIndexed { index, facility ->
                 val line = "    ${index + 1}. ${facility.name.padEnd(24)}[${facility.type}]"
                 lines += StyledText.of(line, Style.FACILITY)
             }
@@ -114,7 +115,7 @@ object GalaxyRenderer {
         return lines
     }
 
-    fun renderFacility(facility: Facility, planet: Planet, messages: Messages): StyledLines {
+    fun renderFacility(facility: Facility, body: CelestialBody, messages: Messages): StyledLines {
         val lines = mutableListOf<StyledText>()
         lines += boxHeader(facility.name)
 
