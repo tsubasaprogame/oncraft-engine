@@ -5,8 +5,8 @@ import org.oncraft.core.errors.Result as OnCraftResult
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.FlightEngine
 import org.oncraft.flight.engine.ShipCommand
-import org.oncraft.grid.model.GridNavigator
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.GridNavigator
+import org.oncraft.space.model.StarSystem
 import org.oncraft.ship.model.ShipFactory
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.system.state.ControllerType
@@ -24,7 +24,7 @@ import org.oncraft.ui.cli.FlightSession
  * Пока для игрока одного. Позже — multiplayer.
  */
 class SystemSession(
-    override val map: SystemMap,
+    override val map: StarSystem,
     val playerShipId: String,
     initialState: SystemState,
     var time: GameTime = GameTime()
@@ -103,9 +103,10 @@ class SystemSession(
 
     private fun resolveTarget(targetId: String, tick: Long = state.tick): Coordinates? {
         map.findPlanet(targetId)?.let { return it.positionAt(tick) }
-        map.findMoon(targetId)?.let { moon ->
-            map.findPlanet(moon.parentPlanetId)?.let { parent ->
-                return moon.positionAt(parent.positionAt(tick), tick)
+        // Find moon by searching through all planets
+        map.planets.forEach { planet ->
+            planet.findMoon(targetId)?.let { moon ->
+                return planet.positionOfMoon(moon, tick)
             }
         }
         map.findStation(targetId)?.let { return it.positionAt(tick) }
@@ -156,11 +157,12 @@ class SystemSession(
             return GridNavigator.distance(ship.coordinates, pos) <= 5.0
         }
 
-        map.findMoon(targetId)?.let { moon ->
-            val parent = map.findPlanet(moon.parentPlanetId) ?: return false
-            val parentPos = parent.positionAt(tick)
-            val moonPos = moon.positionAt(parentPos, tick)
-            return GridNavigator.distance(ship.coordinates, moonPos) <= 5.0
+        // Find moon by searching through all planets
+        map.planets.forEach { planet ->
+            planet.findMoon(targetId)?.let { moon ->
+                val moonPos = planet.positionOfMoon(moon, tick)
+                return GridNavigator.distance(ship.coordinates, moonPos) <= 5.0
+            }
         }
 
         return false
@@ -209,7 +211,7 @@ class SystemSession(
          * Игрок появляется у jump point.
          */
         fun start(
-            map: SystemMap,
+            map: StarSystem,
             playerShip: org.oncraft.ship.model.ShipInstance,
             extraShips: List<ShipInSpace> = emptyList()
         ): SystemSession {
@@ -232,7 +234,7 @@ class SystemSession(
             }
 
             val systemState = SystemState(
-                systemId = map.systemId,
+                systemId = map.id,
                 ships = shipsMap,
                 tick = 0,
                 paused = true

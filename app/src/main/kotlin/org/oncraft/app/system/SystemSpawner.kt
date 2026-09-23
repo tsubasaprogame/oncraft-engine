@@ -4,8 +4,8 @@ import org.oncraft.blueprint.engine.BlueprintSpawner
 import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.blueprint.model.EntityBlueprint
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.grid.model.GridNavigator
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.GridNavigator
+import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ControllerType
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
@@ -23,13 +23,13 @@ class SystemSpawner(
 ) {
 
     fun populate(
-        map: SystemMap,
+        map: StarSystem,
         playerShipId: String,
         currentState: SystemState,
         seed: Long
     ): SystemState {
         val rng = Random(seed)
-        val rules = rulesFor(map.systemId)
+        val rules = rulesFor(map.id)
         val player = currentState.findShip(playerShipId)
             ?: return currentState
 
@@ -37,7 +37,7 @@ class SystemSpawner(
         val existing = instances.all().filter { inst ->
             inst.isAlive &&
             inst.location is InstanceLocation.InSystem &&
-            (inst.location as InstanceLocation.InSystem).systemId == map.systemId
+            (inst.location as InstanceLocation.InSystem).systemId == map.id
         }
 
         if (existing.isNotEmpty()) {
@@ -74,7 +74,7 @@ class SystemSpawner(
                 instanceId = instanceId,
                 blueprintId = bp.id,
                 overrides = null,
-                location = InstanceLocation.InSystem(map.systemId, pos),
+                location = InstanceLocation.InSystem(map.id, pos),
                 state = InstanceState.ALIVE,
                 createdAt = currentState.tick,
                 lastSimulatedTick = currentState.tick,
@@ -122,7 +122,7 @@ class SystemSpawner(
 }
 
 private fun randomPosition(
-    map: SystemMap,
+    map: StarSystem,
     playerCoords: Coordinates,
     occupied: List<Coordinates>,
     rng: Random

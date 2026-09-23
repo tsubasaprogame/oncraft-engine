@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.StarSystem
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -16,7 +16,7 @@ class FileSystemMapSource(
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 ) {
 
-    fun load(systemId: String): Result<SystemMap> {
+    fun load(systemId: String): Result<StarSystem> {
         val path = baseDir.resolve("$systemId.json")
         if (!Files.exists(path)) {
             return Result.Failure(
@@ -25,7 +25,7 @@ class FileSystemMapSource(
         }
         return try {
             val json = Files.readString(path, Charsets.UTF_8)
-            val map = mapper.readValue(json, SystemMap::class.java)
+            val map = mapper.readValue(json, StarSystem::class.java)
             Result.Success(map)
         } catch (e: Exception) {
             Result.Failure(
