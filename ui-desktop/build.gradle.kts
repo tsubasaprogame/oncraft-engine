@@ -8,7 +8,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":app"))
     implementation(project(":galaxy-model"))
-    implementation(project(":grid-model"))
+    implementation(project(":space-model"))
     implementation(project(":player-engine"))
     implementation(project(":player-model"))
     implementation(project(":ship-model"))

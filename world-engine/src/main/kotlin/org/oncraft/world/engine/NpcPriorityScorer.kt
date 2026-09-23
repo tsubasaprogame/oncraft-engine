@@ -1,7 +1,7 @@
 package org.oncraft.world.engine
 
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.grid.model.GridNavigator
+import org.oncraft.space.model.GridNavigator
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.NpcFlag
 import org.oncraft.world.model.PersistentInstance

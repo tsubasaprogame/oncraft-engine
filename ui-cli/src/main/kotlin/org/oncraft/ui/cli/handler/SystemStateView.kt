@@ -1,6 +1,6 @@
 package org.oncraft.ui.cli.handler
 
-import org.oncraft.grid.model.GridNavigator
+import org.oncraft.space.model.GridNavigator
 import org.oncraft.ui.cli.CliContext
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.ui.cli.render.AnsiRenderer

@@ -6,7 +6,7 @@ plugins {
 dependencies {
     api(project(":core"))
     api(project(":system-state"))
-    api(project(":grid-model"))
+    api(project(":space-model"))
     api(project(":galaxy-model"))
     testImplementation(kotlin("test"))
 }

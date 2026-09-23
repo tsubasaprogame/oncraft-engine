@@ -5,7 +5,7 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":grid-model"))
+    implementation(project(":space-model"))
     implementation(project(":system-state"))
     implementation(project(":tick-model"))
     implementation(project(":flight-engine"))
