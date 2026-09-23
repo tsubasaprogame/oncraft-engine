@@ -59,16 +59,16 @@ fun GalaxyMapView(
         val w = (widthPx - paddingXPx * 2).coerceAtLeast(1f)
         val h = (heightPx - paddingYPx * 2).coerceAtLeast(1f)
 
-        val minX = systems.minOf { it.coordinates.x }
-        val maxX = systems.maxOf { it.coordinates.x }
-        val minY = systems.minOf { it.coordinates.y }
-        val maxY = systems.maxOf { it.coordinates.y }
+        val minX = systems.minOf { it.galaxyCoordinates.x }
+        val maxX = systems.maxOf { it.galaxyCoordinates.x }
+        val minY = systems.minOf { it.galaxyCoordinates.y }
+        val maxY = systems.maxOf { it.galaxyCoordinates.y }
         val rangeX = (maxX - minX).coerceAtLeast(1.0)
         val rangeY = (maxY - minY).coerceAtLeast(1.0)
 
         fun toScreen(sys: StarSystem): Offset {
-            val sx = paddingXPx + ((sys.coordinates.x - minX) / rangeX).toFloat() * w + panOffset.x
-            val sy = paddingYPx + ((sys.coordinates.y - minY) / rangeY).toFloat() * h + panOffset.y
+            val sx = paddingXPx + ((sys.galaxyCoordinates.x - minX) / rangeX).toFloat() * w + panOffset.x
+            val sy = paddingYPx + ((sys.galaxyCoordinates.y - minY) / rangeY).toFloat() * h + panOffset.y
             return Offset(sx, sy)
         }
 

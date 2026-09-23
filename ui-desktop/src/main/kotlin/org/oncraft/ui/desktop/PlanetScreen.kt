@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.oncraft.galaxy.model.Planet
 import org.oncraft.i18n.Messages
 import org.oncraft.space.model.CelestialBody
 
@@ -61,7 +60,7 @@ fun PlanetScreen(
             if (body.description.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = planet.description,
+                    text = body.description,
                     color = Color(0xFF9E9E9E),
                     fontSize = 12.sp
                 )

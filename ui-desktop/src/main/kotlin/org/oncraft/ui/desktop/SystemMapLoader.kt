@@ -2,7 +2,7 @@ package org.oncraft.ui.desktop
 
 import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.core.errors.Result
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.StarSystem
 import java.nio.file.Files
 import java.nio.file.Paths
 
@@ -19,7 +19,7 @@ object SystemMapLoader {
         FileSystemMapSource(dir)
     }
 
-    fun load(systemId: String): SystemMap? {
+    fun load(systemId: String): StarSystem? {
         val src = source ?: run {
             System.err.println("[SystemMapLoader] content/systems not found in any candidate")
             return null

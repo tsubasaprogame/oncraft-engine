@@ -20,7 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.galaxy.model.Facility
-import org.oncraft.galaxy.model.Planet
+import org.oncraft.space.model.CelestialBody
 import org.oncraft.i18n.Messages
 import org.oncraft.mission.model.MissionState
 
@@ -30,7 +30,7 @@ import org.oncraft.mission.model.MissionState
 @Composable
 fun FacilityScreen(
     facility: Facility,
-    planet: Planet,
+    body: CelestialBody,
     readyToTurnIn: List<MissionState.Active> = emptyList(),
     objectiveHere: List<MissionState.Active> = emptyList(),
     missionsCount: Int = 0,
@@ -55,7 +55,7 @@ fun FacilityScreen(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.Start)
             ) {
-                Text(messages.get("ui.back_to_planet", planet.name))
+                Text(messages.get("ui.back_to_planet", body.name))
             }
             Spacer(Modifier.height(24.dp))
 

@@ -432,7 +432,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                 }
                                 is PlanetUiState.Ready -> {
                                     PlanetScreen(
-                                        planet = ps.planet,
+                                        body = ps.planet,
                                         onTakeOff = {
                                             scope.launch {
                                                 when (val r = ctx.galaxyEngine.takeOff()) {
@@ -538,7 +538,7 @@ private fun OnCraftApp(ctx: AppContext) {
 
                                         FacilityScreen(
                                             facility = facility,
-                                            planet = pr,
+                                            body = pr,
                                             readyToTurnIn = readyToTurnIn,
                                             objectiveHere = objectiveHere,
                                             missionsCount = storyMissions.size,

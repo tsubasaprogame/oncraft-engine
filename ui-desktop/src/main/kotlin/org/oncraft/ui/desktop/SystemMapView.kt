@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.i18n.Messages
@@ -138,8 +138,8 @@ fun SystemMapView(
                 val planetPos = p.positionAt(tick)
                 p.moons.forEach { m ->
                     val mpos = toScreen(
-                        m.positionAt(planetPos, tick).x,
-                        m.positionAt(planetPos, tick).y
+                        p.positionOfMoon(m, tick).x,
+                        p.positionOfMoon(m, tick).y
                     )
                     drawCircle(Color(0xFF78909C), radius = 5f, center = mpos)
                 }
@@ -174,7 +174,7 @@ fun SystemMapView(
                         y = with(density) { pos.y.toDp() } - 16.dp
                     )
                     .size(32.dp)
-                    .clickable { onPlanetClick(p.planetId) }
+                    .clickable { onPlanetClick(p.id) }
             )
         }
 
@@ -183,8 +183,8 @@ fun SystemMapView(
             val planetPos = p.positionAt(tick)
             p.moons.forEach { m ->
                 val mpos = toScreen(
-                    m.positionAt(planetPos, tick).x,
-                    m.positionAt(planetPos, tick).y
+                    p.positionOfMoon(m, tick).x,
+                    p.positionOfMoon(m, tick).y
                 )
                 Box(
                     modifier = Modifier
@@ -193,7 +193,7 @@ fun SystemMapView(
                             y = with(density) { mpos.y.toDp() } - 10.dp
                         )
                         .size(20.dp)
-                        .clickable { onPlanetClick(m.moonId) }
+                        .clickable { onPlanetClick(m.id) }
                 )
             }
         }
@@ -202,7 +202,7 @@ fun SystemMapView(
         systemMap.planets.forEach { p ->
             val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
             Text(
-                text = p.planetId,
+                text = p.id,
                 color = Color(0xFFB0C4DE),
                 fontSize = 11.sp,
                 modifier = Modifier.offset(
@@ -265,7 +265,7 @@ fun SystemMapView(
 
         // Заголовок
         Text(
-            text = "${messages.get("ui.system")}: ${systemMap.systemId}",
+            text = "${messages.get("ui.system")}: ${systemMap.id}",
             color = Color(0xFFFFD54F),
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
