@@ -1,6 +1,8 @@
 package org.oncraft.galaxy.engine
 
+import org.oncraft.entity.model.Coordinates
 import org.oncraft.galaxy.model.*
+import org.oncraft.space.model.GalaxyCoordinates
 
 object TestFixtures {
 
@@ -8,7 +10,7 @@ object TestFixtures {
         val sol = StarSystem(
             id = "sol",
             name = "Solar System",
-            coordinates = Coordinates(0.0, 0.0),
+            galaxyCoordinates = GalaxyCoordinates(0.0, 0.0),
             description = "Home system",
             planets = listOf(
                 Planet(
@@ -17,6 +19,8 @@ object TestFixtures {
                     type = PlanetType.HABITABLE,
                     description = "Homeworld of humanity",
                     population = 8_000_000_000L,
+                    coordinates = Coordinates(0, 0),
+                    radius = 50,
                     facilities = listOf(
                         Facility("earth_spaceport", "Earth Spaceport", FacilityType.SPACEPORT),
                         Facility("earth_market", "Grand Bazaar", FacilityType.MARKET),
@@ -31,6 +35,8 @@ object TestFixtures {
                     name = "Mars",
                     type = PlanetType.DESERT,
                     description = "The Red Planet",
+                    coordinates = Coordinates(0, 0),
+                    radius = 50,
                     facilities = listOf(
                         Facility("mars_shipyard", "Mars Shipyards", FacilityType.SHIPYARD),
                         Facility("mars_bar", "Red Dust Bar", FacilityType.BAR)
@@ -41,6 +47,8 @@ object TestFixtures {
                     name = "Jupiter",
                     type = PlanetType.GAS_GIANT,
                     description = "Gas giant",
+                    coordinates = Coordinates(0, 0),
+                    radius = 50,
                     facilities = listOf(
                         Facility("jupiter_hospital", "Jupiter Hospital", FacilityType.HOSPITAL)
                     )
@@ -51,7 +59,7 @@ object TestFixtures {
         val alphaCentauri = StarSystem(
             id = "alpha_centauri",
             name = "Alpha Centauri",
-            coordinates = Coordinates(4.0, 0.0),
+            galaxyCoordinates = GalaxyCoordinates(4.0, 0.0),
             description = "Nearest star system",
             planets = listOf(
                 Planet(
@@ -59,6 +67,8 @@ object TestFixtures {
                     name = "Alpha Cen II",
                     type = PlanetType.HABITABLE,
                     description = "Twin world",
+                    coordinates = Coordinates(0, 0),
+                    radius = 50,
                     facilities = listOf(
                         Facility("ac2_spaceport", "Alpha Cen II Spaceport", FacilityType.SPACEPORT),
                         Facility("ac2_market", "Alpha Market", FacilityType.MARKET),

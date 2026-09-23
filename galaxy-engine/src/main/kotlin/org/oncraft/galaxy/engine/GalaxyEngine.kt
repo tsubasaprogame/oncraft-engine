@@ -10,6 +10,8 @@ import org.oncraft.event.model.PlanetLandedEvent
 import org.oncraft.event.model.PlanetTookOffEvent
 import org.oncraft.event.model.FacilityEnteredEvent
 import org.oncraft.event.model.FacilityLeftEvent
+import org.oncraft.space.model.CelestialBody
+import org.oncraft.space.model.Moon
 
 class GalaxyEngine(
     private val eventBus: EventBus? = null
@@ -26,7 +28,7 @@ class GalaxyEngine(
         return currentGalaxy ?: throw OnCraftError.GalaxyError("No galaxy loaded")
     }
 
-    private fun findPlanetOrMoon(system: StarSystem, id: String): Planet? {
+    private fun findLandable(system: StarSystem, id: String): CelestialBody? {
         system.planets.find { it.id == id }?.let { return it }
         system.planets.forEach { p ->
             p.moons.find { it.id == id }?.let { return it }
@@ -76,15 +78,15 @@ class GalaxyEngine(
         }
     }
 
-    override suspend fun currentPlanet(): Result<Planet?> {
+    override suspend fun currentCelestialBody(): Result<CelestialBody?> {
         return try {
             val state = requireState()
             val planetId = state.currentPlanetId
             if (planetId == null) return Result.Success(null)
             val system = currentSystem().getOrThrow()
-            val planet = findPlanetOrMoon(system, planetId)
-                ?: throw OnCraftError.PlanetNotFound("Planet or moon $planetId not found in system ${system.id}")
-            Result.Success(planet)
+            val body = findLandable(system, planetId)
+                ?: throw OnCraftError.PlanetNotFound("Celestial body $planetId not found in system ${system.id}")
+            Result.Success(body)
         } catch (e: Exception) {
             Result.Failure(e)
         }
@@ -151,8 +153,8 @@ class GalaxyEngine(
             }
 
             val system = currentSystem().getOrThrow()
-            val planet = findPlanetOrMoon(system, planetId)
-                ?: throw OnCraftError.PlanetNotFound("Planet or moon $planetId not found in system ${system.id}")
+            val body = findLandable(system, planetId)
+                ?: throw OnCraftError.PlanetNotFound("Celestial body $planetId not found in system ${system.id}")
 
             val newState = GalaxyState.Active(
                 galaxyId = state.galaxyId,
@@ -169,7 +171,7 @@ class GalaxyEngine(
                 timestampMs = EventFactory.now(),
                 systemId = state.currentSystemId,
                 planetId = planetId,
-                planetName = planet.name
+                planetName = body.name
             ))
 
             Result.Success(newState)
@@ -225,11 +227,11 @@ class GalaxyEngine(
                 throw OnCraftError.WrongLocation("Already inside facility ${state.currentFacilityId}")
             }
 
-            val planet = currentPlanet().getOrThrow()
-                ?: throw OnCraftError.PlanetNotFound("Current planet not found")
+            val body = currentCelestialBody().getOrThrow()
+                ?: throw OnCraftError.PlanetNotFound("Current celestial body not found")
 
-            val facility = planet.facilities.find { it.id == facilityId }
-                ?: throw OnCraftError.FacilityNotFound("Facility $facilityId not found on planet ${planet.id}")
+            val facility = body.facilities.find { it.id == facilityId }
+                ?: throw OnCraftError.FacilityNotFound("Facility $facilityId not found on ${body.id}")
 
             val newState = GalaxyState.Active(
                 galaxyId = state.galaxyId,
