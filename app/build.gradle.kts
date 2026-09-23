@@ -52,7 +52,8 @@ application {
         "-Dstderr.encoding=UTF-8",
         "-Dsun.stdout.encoding=UTF-8",
         "-Dsun.stderr.encoding=UTF-8",
-        "-Doncraft.galaxy.dir=${projectDir}/src/main/resources/galaxy"
+        "-Doncraft.galaxy.dir=${projectDir}/src/main/resources/galaxy",
+        "-Doncraft.systems.dir=${projectDir}/../content/systems"
     )
 }
 

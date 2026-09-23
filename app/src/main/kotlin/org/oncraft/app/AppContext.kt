@@ -51,6 +51,7 @@ import org.oncraft.content.validator.MissionValidator
 import org.oncraft.content.validator.Severity
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.mission.model.Mission
+import org.oncraft.space.model.StarSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -161,6 +162,31 @@ private fun buildContentSnapshot(
         blueprintIds = blueprintIds,
         dialogueIds = dialogueIds
     )
+}
+
+/**
+ * TD-4.7a: eager-load all systems from the systems directory.
+ *
+ * Galaxy file now contains only stub StarSystems (no planets/facilities).
+ * ContentSnapshot needs real planets/facilities for validation.
+ * Loads each system by id; on failure keeps null (system will be skipped).
+ */
+private fun eagerLoadSystems(
+    systemIds: Set<String>,
+    systemsDir: java.nio.file.Path
+): Map<String, StarSystem> {
+    if (systemIds.isEmpty()) return emptyMap()
+    val source = FileSystemMapSource(systemsDir)
+    val result = mutableMapOf<String, StarSystem>()
+    for (systemId in systemIds) {
+        when (val r = source.load(systemId)) {
+            is Result.Success -> result[systemId] = r.value
+            is Result.Failure -> System.err.println(
+                "[ContentValidator] Failed to load system '$systemId': ${r.error.message}"
+            )
+        }
+    }
+    return result
 }
 
 /**
@@ -418,15 +444,28 @@ suspend fun createAppContext(args: Array<String>): AppContext {
 
     // 6. GalaxyEngine
     val galaxyDir = Paths.get(System.getProperty("oncraft.galaxy.dir") ?: "galaxy")
-    val galaxySource = FileGalaxySource(galaxyDir)
+    val systemsDir = Paths.get(
+        System.getProperty("oncraft.systems.dir") ?: "content/systems"
+    )
+    val galaxySource = FileGalaxySource(galaxyDir, systemsDir)
     // TD-18.3c: eager-load galaxy for cross-layer validation only.
     // Client (CLI/GUI) loads its own copy via ensureGalaxyLoaded / produceState.
-    val loadedGalaxy: Galaxy? = when (val loaded = galaxySource.load()) {
+    // TD-4.7a: eager-load systems so ContentSnapshot sees real planets/facilities.
+    val loadedGalaxyRaw: Galaxy? = when (val loaded = galaxySource.load()) {
         is Result.Success -> loaded.value
         is Result.Failure -> {
             System.err.println("[ContentValidator] Galaxy load failed: ${loaded.error.message}")
             null
         }
+    }
+    val loadedSystemsForValidation = eagerLoadSystems(
+        systemIds = loadedGalaxyRaw?.systems?.keys ?: emptySet(),
+        systemsDir = Paths.get(System.getProperty("oncraft.systems.dir") ?: "content/systems")
+    )
+    // Replace stub systems with eager-loaded ones (falls back to stub if load failed).
+    val loadedGalaxy: Galaxy? = loadedGalaxyRaw?.let { raw ->
+        val merged = raw.systems.mapValues { (id, stub) -> loadedSystemsForValidation[id] ?: stub }
+        raw.copy(systems = merged)
     }
     val galaxyEngine = GalaxyEngine(eventBus = eventBus)
 
@@ -628,10 +667,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         missionEngine = missionEngine
     )
 
-    // 14. Systems dir + player ship ref
-    val systemsDir = Paths.get(
-        System.getProperty("oncraft.systems.dir") ?: "content/systems"
-    )
+    // 14. Player ship ref
     val playerShipRef = (playerEngine.current() as? Result.Success)?.value?.let { s ->
         if (s is PlayerState.Active) s.ship else null
     } ?: throw IllegalStateException("Player ship not initialized")

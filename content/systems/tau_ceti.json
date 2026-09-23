@@ -1,15 +1,106 @@
 {
-  "systemId": "tau_ceti",
+  "id": "tau_ceti",
+  "name": "Tau Ceti",
+  "description": "A quiet red dwarf on the frontier. Unlikely worlds, unlikely people. Some say the system is too calm for its own good.",
+  "starClass": "M",
+  "galaxyCoordinates": { "x": 2.0, "y": 5.0 },
   "width": 1000,
   "height": 1000,
   "planets": [
-    { "planetId": "tc1", "coordinates": { "x": 500, "y": 500 }, "radius": 50 }
+    {
+      "id": "tc1",
+      "name": "Tau Ceti I",
+      "type": "OCEAN",
+      "description": "Ocean world with floating cities. Gentle tides, endless horizons. Local saying: 'If you can see land, you are lost.'",
+      "population": 80000,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 55,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 150.0, "periodTicks": 3000,
+        "phase0": 0.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "tc1_spaceport", "name": "Tau Ceti Port",  "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "tc1_hospital",  "name": "Floating Clinic", "type": "HOSPITAL",  "description": "", "available": true },
+        { "id": "tc1_bar",       "name": "The Tidepool",    "type": "BAR",       "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
+      "id": "tc2",
+      "name": "Tau Ceti II",
+      "type": "ROCKY",
+      "description": "Super-Earth. Heavy gravity, rich ore veins, hard people. Children born here never see a horizon without a wall.",
+      "population": 250000,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 70,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 280.0, "periodTicks": 8000,
+        "phase0": 1.5, "clockwise": false
+      },
+      "facilities": [
+        { "id": "tc2_spaceport", "name": "Deep Rock Port",  "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "tc2_shipyard",  "name": "Heavy Drydocks",  "type": "SHIPYARD",  "description": "", "available": true },
+        { "id": "tc2_bar",       "name": "The Anvil",       "type": "BAR",       "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "tc2_moon_a",
+          "name": "Hammer",
+          "type": "MOON",
+          "description": "Airless, cratered, dotted with automated mining rigs. No one lives here - machines only.",
+          "population": 0,
+          "radius": 12,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 80.0, "periodTicks": 180,
+            "phase0": 0.0, "clockwise": false
+          },
+          "facilities": []
+        },
+        {
+          "id": "tc2_moon_b",
+          "name": "Anvil",
+          "type": "MOON",
+          "description": "Slowly spiraling outward. Ice crust, ancient drill sites. Still warm inside.",
+          "population": 0,
+          "radius": 9,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 120.0, "periodTicks": 400,
+            "phase0": 2.0, "clockwise": false
+          },
+          "facilities": []
+        }
+      ]
+    },
+    {
+      "id": "tc3",
+      "name": "Tau Ceti III",
+      "type": "GAS_GIANT",
+      "description": "Jovian giant. Storms visible from orbit. An automated refueling station floats in the upper atmosphere - one of the few reasons to come here.",
+      "population": 0,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 95,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 420.0, "periodTicks": 20000,
+        "phase0": 4.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "tc3_refuel", "name": "Sky Hook", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": []
+    }
   ],
   "jumpPoints": [
     { "id": "jp_ac", "targetSystemId": "alpha_centauri", "coordinates": { "x": 950, "y": 500 }, "radius": 20 }
   ],
   "stations": [
-    { "stationId": "tc1_float", "coordinates": { "x": 300, "y": 300 }, "radius": 25 }
+    { "stationId": "tc1_float",    "coordinates": { "x": 300, "y": 300 }, "radius": 25 },
+    { "stationId": "tc_research",  "coordinates": { "x": 700, "y": 200 }, "radius": 30 }
   ],
   "asteroidFields": [
     { "id": "af_floating", "center": { "x": 750, "y": 200 }, "radius": 150, "dangerLevel": 1 }

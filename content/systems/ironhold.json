@@ -1,20 +1,98 @@
 {
-  "systemId": "ironhold",
+  "id": "ironhold",
+  "name": "Ironhold",
+  "description": "Heavily fortified trade hub at the edge of known space. Massive orbital drydocks, black-market exchanges, smugglers, mercenaries, independent traders. If it can be sold, it is sold here.",
+  "starClass": "K",
+  "galaxyCoordinates": { "x": 8.0, "y": 1.0 },
   "width": 1000,
   "height": 1000,
   "planets": [
-    { "planetId": "ironhold_prime", "coordinates": { "x": 400, "y": 500 }, "radius": 60 },
-    { "planetId": "ironhold_v", "coordinates": { "x": 650, "y": 200 }, "radius": 40 }
+    {
+      "id": "ironhold_prime",
+      "name": "Ironhold Prime",
+      "type": "ROCKY",
+      "description": "Fortified asteroid colony. Reinforced hull-gates, heavy defenses, no welcome mat. The only law here is the Garrison's, and the Garrison is not always watching.",
+      "population": 500000,
+      "coordinates": { "x": 400, "y": 500 },
+      "radius": 60,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 200.0, "periodTicks": 6000,
+        "phase0": 0.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "ih_spaceport",  "name": "Ironhold Gate",     "type": "SPACEPORT",  "description": "", "available": true },
+        { "id": "ih_market",     "name": "The Bazaar",        "type": "MARKET",     "description": "", "available": true },
+        { "id": "ih_government", "name": "Garrison Command",  "type": "GOVERNMENT", "description": "", "available": true },
+        { "id": "ih_bar",        "name": "Rust Bucket",       "type": "BAR",        "description": "", "available": true },
+        { "id": "ih_shipyard",   "name": "Ironworks Drydock", "type": "SHIPYARD",   "description": "", "available": true },
+        { "id": "ih_bank",       "name": "Vault Nine",        "type": "BANK",       "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "ih_moon_1",
+          "name": "Shackle",
+          "type": "MOON",
+          "description": "Small, dark, airless. Prison facility on the far side. Officially 're-education center'. Nobody asks.",
+          "population": 0,
+          "radius": 10,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 80.0, "periodTicks": 200,
+            "phase0": 0.0, "clockwise": false
+          },
+          "facilities": []
+        }
+      ]
+    },
+    {
+      "id": "ironhold_v",
+      "name": "Ironhold V",
+      "type": "DESERT",
+      "description": "Scorched mining world. Strip-mined to the mantle. The company pulls ore, the workers pull shifts, the wind pulls everything else.",
+      "population": 45000,
+      "coordinates": { "x": 650, "y": 200 },
+      "radius": 40,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 320.0, "periodTicks": 10000,
+        "phase0": 1.8, "clockwise": false
+      },
+      "facilities": [
+        { "id": "iv_spaceport", "name": "Veinport",       "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "iv_market",    "name": "Scrap Exchange", "type": "MARKET",    "description": "", "available": true },
+        { "id": "iv_bar",       "name": "Dust & Bolts",   "type": "BAR",       "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
+      "id": "ironhold_outpost",
+      "name": "Ironhold Outpost",
+      "type": "ICE",
+      "description": "Frozen military listening post on the outer edge. Crew of five. Six-month rotation. Nobody volunteers twice.",
+      "population": 5000,
+      "coordinates": { "x": 800, "y": 800 },
+      "radius": 30,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 440.0, "periodTicks": 18000,
+        "phase0": 3.5, "clockwise": false
+      },
+      "facilities": [
+        { "id": "io_spaceport", "name": "Colddock", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": []
+    }
   ],
   "jumpPoints": [
-    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 100, "y": 500 }, "radius": 20 },
-    { "id": "jp_ac", "targetSystemId": "alpha_centauri", "coordinates": { "x": 500, "y": 950 }, "radius": 20 },
-    { "id": "jp_sirius", "targetSystemId": "sirius", "coordinates": { "x": 950, "y": 300 }, "radius": 20 },
-    { "id": "jp_bw", "targetSystemId": "blackwater", "coordinates": { "x": 950, "y": 700 }, "radius": 20 }
+    { "id": "jp_sol",     "targetSystemId": "sol",            "coordinates": { "x": 100, "y": 500 }, "radius": 20 },
+    { "id": "jp_ac",      "targetSystemId": "alpha_centauri", "coordinates": { "x": 500, "y": 950 }, "radius": 20 },
+    { "id": "jp_sirius",  "targetSystemId": "sirius",         "coordinates": { "x": 950, "y": 300 }, "radius": 20 },
+    { "id": "jp_bw",      "targetSystemId": "blackwater",     "coordinates": { "x": 950, "y": 700 }, "radius": 20 }
   ],
   "stations": [
     { "stationId": "ironhold_drydock", "coordinates": { "x": 550, "y": 550 }, "radius": 40 },
-    { "stationId": "ironhold_market", "coordinates": { "x": 300, "y": 300 }, "radius": 25 }
+    { "stationId": "ironhold_market",  "coordinates": { "x": 300, "y": 300 }, "radius": 25 }
   ],
   "asteroidFields": [
     { "id": "af_ring", "center": { "x": 750, "y": 600 }, "radius": 150, "dangerLevel": 2 }

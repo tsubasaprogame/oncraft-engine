@@ -1,10 +1,18 @@
 {
-  "systemId": "sol",
+  "id": "sol",
+  "name": "Solar System",
+  "description": "Home system of humanity.",
+  "starClass": "G",
+  "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
   "width": 1000,
   "height": 1000,
   "planets": [
     {
-      "planetId": "earth",
+      "id": "earth",
+      "name": "Earth",
+      "type": "HABITABLE",
+      "description": "Homeworld of humanity.",
+      "population": 8000000000,
       "coordinates": { "x": 680, "y": 500 },
       "radius": 50,
       "orbit": {
@@ -12,21 +20,37 @@
         "radius": 180.0, "periodTicks": 8760,
         "phase0": 0.0, "clockwise": false
       },
+      "facilities": [
+        { "id": "earth_spaceport",  "name": "Earth Spaceport",   "type": "SPACEPORT",  "description": "", "available": true },
+        { "id": "earth_market",     "name": "Grand Bazaar",      "type": "MARKET",     "description": "", "available": true },
+        { "id": "earth_government", "name": "Earth Council",     "type": "GOVERNMENT", "description": "", "available": true },
+        { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR",        "description": "", "available": true },
+        { "id": "earth_shipyard",   "name": "Orbital Shipyards", "type": "SHIPYARD",   "description": "", "available": true },
+        { "id": "earth_bank",       "name": "First Solar Bank",  "type": "BANK",       "description": "", "available": true }
+      ],
       "moons": [
         {
-          "moonId": "luna",
-          "parentPlanetId": "earth",
+          "id": "luna",
+          "name": "Luna",
+          "type": "MOON",
+          "description": "Earth's only natural satellite. Tidally locked, heavily mined on the near side.",
+          "population": 0,
           "radius": 15,
           "orbit": {
             "centerX": 0.0, "centerY": 0.0,
             "radius": 50.0, "periodTicks": 3240,
             "phase0": 0.0, "clockwise": false
-          }
+          },
+          "facilities": []
         }
       ]
     },
     {
-      "planetId": "mars",
+      "id": "mars",
+      "name": "Mars",
+      "type": "DESERT",
+      "description": "Red planet, partially terraformed.",
+      "population": 1200000,
       "coordinates": { "x": 709, "y": 715 },
       "radius": 40,
       "orbit": {
@@ -34,31 +58,39 @@
         "radius": 300.0, "periodTicks": 16488,
         "phase0": 0.8, "clockwise": false
       },
+      "facilities": [
+        { "id": "mars_shipyard", "name": "Mars Shipyards", "type": "SHIPYARD", "description": "", "available": true },
+        { "id": "mars_bar",      "name": "Red Dust Bar",   "type": "BAR",      "description": "", "available": true }
+      ],
       "moons": [
         {
-          "moonId": "phobos",
-          "parentPlanetId": "mars",
+          "id": "phobos",
+          "name": "Phobos",
+          "type": "MOON",
+          "description": "Small irregular moon, slowly spiraling inward. Unstable orbit.",
+          "population": 0,
           "radius": 8,
-          "orbit": {
-            "centerX": 0.0, "centerY": 0.0,
-            "radius": 30.0, "periodTicks": 40,
-            "phase0": 0.0, "clockwise": false
-          }
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 30.0, "periodTicks": 40, "phase0": 0.0, "clockwise": false },
+          "facilities": []
         },
         {
-          "moonId": "deimos",
-          "parentPlanetId": "mars",
+          "id": "deimos",
+          "name": "Deimos",
+          "type": "MOON",
+          "description": "Tiny outer moon of Mars. Smooth, dusty surface.",
+          "population": 0,
           "radius": 6,
-          "orbit": {
-            "centerX": 0.0, "centerY": 0.0,
-            "radius": 45.0, "periodTicks": 150,
-            "phase0": 1.5, "clockwise": false
-          }
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 45.0, "periodTicks": 150, "phase0": 1.5, "clockwise": false },
+          "facilities": []
         }
       ]
     },
     {
-      "planetId": "jupiter",
+      "id": "jupiter",
+      "name": "Jupiter",
+      "type": "GAS_GIANT",
+      "description": "Massive gas giant with orbital stations.",
+      "population": 50000,
       "coordinates": { "x": 164, "y": 752 },
       "radius": 80,
       "orbit": {
@@ -66,30 +98,37 @@
         "radius": 420.0, "periodTicks": 103992,
         "phase0": 2.5, "clockwise": false
       },
+      "facilities": [
+        { "id": "jupiter_hospital", "name": "Jupiter Medical", "type": "HOSPITAL", "description": "", "available": true }
+      ],
       "moons": [
         {
-          "moonId": "io",
-          "parentPlanetId": "jupiter",
-          "radius": 10,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 60.0, "periodTicks": 210, "phase0": 0.0, "clockwise": false }
+          "id": "io", "name": "Io", "type": "MOON",
+          "description": "Volcanic moon, constantly reshaped by tidal forces.",
+          "population": 0, "radius": 10,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 60.0, "periodTicks": 210, "phase0": 0.0, "clockwise": false },
+          "facilities": []
         },
         {
-          "moonId": "europa",
-          "parentPlanetId": "jupiter",
-          "radius": 9,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 80.0, "periodTicks": 425, "phase0": 1.0, "clockwise": false }
+          "id": "europa", "name": "Europa", "type": "MOON",
+          "description": "Ice-covered ocean world. Possible microbial life below the crust.",
+          "population": 0, "radius": 9,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 80.0, "periodTicks": 425, "phase0": 1.0, "clockwise": false },
+          "facilities": []
         },
         {
-          "moonId": "ganymede",
-          "parentPlanetId": "jupiter",
-          "radius": 12,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 860, "phase0": 2.0, "clockwise": false }
+          "id": "ganymede", "name": "Ganymede", "type": "MOON",
+          "description": "Largest moon in the solar system. Own magnetic field.",
+          "population": 0, "radius": 12,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 860, "phase0": 2.0, "clockwise": false },
+          "facilities": []
         },
         {
-          "moonId": "callisto",
-          "parentPlanetId": "jupiter",
-          "radius": 11,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 120.0, "periodTicks": 2000, "phase0": 3.0, "clockwise": false }
+          "id": "callisto", "name": "Callisto", "type": "MOON",
+          "description": "Heavily cratered, geologically dead. Oldest surface known.",
+          "population": 0, "radius": 11,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 120.0, "periodTicks": 2000, "phase0": 3.0, "clockwise": false },
+          "facilities": []
         }
       ]
     }

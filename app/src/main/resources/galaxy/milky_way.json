@@ -7,162 +7,44 @@
     "sol": {
       "id": "sol",
       "name": "Solar System",
-      "coordinates": { "x": 0.0, "y": 0.0 },
-      "description": "Home system of humanity.",
+      "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
       "starClass": "G",
-      "planets": [
-        {
-          "id": "earth", "name": "Earth", "type": "HABITABLE",
-          "description": "Homeworld of humanity.",
-          "population": 8000000000,
-          "facilities": [
-            { "id": "earth_spaceport",  "name": "Earth Spaceport",   "type": "SPACEPORT",  "description": "" },
-            { "id": "earth_market",     "name": "Grand Bazaar",      "type": "MARKET",     "description": "" },
-            { "id": "earth_government", "name": "Earth Council",     "type": "GOVERNMENT", "description": "" },
-            { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR",        "description": "" },
-            { "id": "earth_shipyard",   "name": "Orbital Shipyards", "type": "SHIPYARD",   "description": "" },
-            { "id": "earth_bank",       "name": "First Solar Bank",  "type": "BANK",       "description": "" }
-          ],
-          "moons": [
-            { "id": "luna", "name": "Luna", "type": "MOON", "description": "Earth's only natural satellite. Tidally locked, heavily mined on the near side.", "population": 0, "facilities": [] }
-          ]
-        },
-        {
-          "id": "mars", "name": "Mars", "type": "DESERT",
-          "description": "Red planet, partially terraformed.",
-          "population": 1200000,
-          "facilities": [
-            { "id": "mars_shipyard", "name": "Mars Shipyards", "type": "SHIPYARD", "description": "" },
-            { "id": "mars_bar",      "name": "Red Dust Bar",   "type": "BAR",      "description": "" }
-          ],
-          "moons": [
-            { "id": "phobos", "name": "Phobos", "type": "MOON", "description": "Small irregular moon, slowly spiraling inward. Unstable orbit.", "population": 0, "facilities": [] },
-            { "id": "deimos", "name": "Deimos", "type": "MOON", "description": "Tiny outer moon of Mars. Smooth, dusty surface.", "population": 0, "facilities": [] }
-          ]
-        },
-        {
-          "id": "jupiter", "name": "Jupiter", "type": "GAS_GIANT",
-          "description": "Massive gas giant with orbital stations.",
-          "population": 50000,
-          "facilities": [
-            { "id": "jupiter_hospital", "name": "Jupiter Medical", "type": "HOSPITAL", "description": "" }
-          ],
-          "moons": [
-            { "id": "io", "name": "Io", "type": "MOON", "description": "Volcanic moon, constantly reshaped by tidal forces.", "population": 0, "facilities": [] },
-            { "id": "europa", "name": "Europa", "type": "MOON", "description": "Ice-covered ocean world. Possible microbial life below the crust.", "population": 0, "facilities": [] },
-            { "id": "ganymede", "name": "Ganymede", "type": "MOON", "description": "Largest moon in the solar system. Own magnetic field.", "population": 0, "facilities": [] },
-            { "id": "callisto", "name": "Callisto", "type": "MOON", "description": "Heavily cratered, geologically dead. Oldest surface known.", "population": 0, "facilities": [] }
-          ]
-        }
-      ]
+      "planets": []
     },
     "alpha_centauri": {
-      "id": "alpha_centauri", "name": "Alpha Centauri",
-      "coordinates": { "x": 4.0, "y": 0.0 },
-      "description": "Closest star system to Sol.",
+      "id": "alpha_centauri",
+      "name": "Alpha Centauri",
+      "galaxyCoordinates": { "x": 4.0, "y": 0.0 },
       "starClass": "G",
-      "planets": [
-        {
-          "id": "alpha_cen_ii", "name": "Alpha Cen II", "type": "HABITABLE",
-          "description": "Earth-like colony world.",
-          "population": 1200000000,
-          "facilities": [
-            { "id": "ac2_spaceport", "name": "Alpha Cen Spaceport", "type": "SPACEPORT", "description": "" },
-            { "id": "ac2_market",    "name": "Colonial Market",     "type": "MARKET",    "description": "" },
-            { "id": "ac2_bar",       "name": "Proxima Bar",         "type": "BAR",       "description": "" }
-          ]
-        }
-      ]
+      "planets": []
     },
     "sirius": {
-      "id": "sirius", "name": "Sirius",
-      "coordinates": { "x": 5.0, "y": 2.0 },
-      "description": "Bright A-class star with industrial colonies.",
+      "id": "sirius",
+      "name": "Sirius",
+      "galaxyCoordinates": { "x": 5.0, "y": 2.0 },
       "starClass": "A",
-      "planets": [
-        {
-          "id": "sirius_iii", "name": "Sirius III", "type": "ROCKY",
-          "description": "Industrial mining colony.",
-          "population": 300000,
-          "facilities": [
-            { "id": "s3_government", "name": "Sirius Authority", "type": "GOVERNMENT", "description": "" },
-            { "id": "s3_shipyard",   "name": "Sirius Drydocks",  "type": "SHIPYARD",   "description": "" }
-          ]
-        }
-      ]
+      "planets": []
     },
     "tau_ceti": {
-      "id": "tau_ceti", "name": "Tau Ceti",
-      "coordinates": { "x": 2.0, "y": 5.0 },
-      "description": "Quiet system on the frontier.",
+      "id": "tau_ceti",
+      "name": "Tau Ceti",
+      "galaxyCoordinates": { "x": 2.0, "y": 5.0 },
       "starClass": "K",
-      "planets": [
-        {
-          "id": "tc1", "name": "Tau Ceti I", "type": "OCEAN",
-          "description": "Ocean world with floating cities.",
-          "population": 80000,
-          "facilities": [
-            { "id": "tc1_spaceport", "name": "Tau Ceti Port",  "type": "SPACEPORT", "description": "" },
-            { "id": "tc1_hospital",  "name": "Floating Clinic", "type": "HOSPITAL", "description": "" }
-          ]
-        }
-      ]
+      "planets": []
     },
     "ironhold": {
-      "id": "ironhold", "name": "Ironhold",
-      "coordinates": { "x": 8.0, "y": 1.0 },
-      "description": "Heavily fortified trade hub at the edge of known space. Massive orbital drydocks and black-market exchanges make it a haven for smugglers, mercenaries, and independent traders.",
+      "id": "ironhold",
+      "name": "Ironhold",
+      "galaxyCoordinates": { "x": 8.0, "y": 1.0 },
       "starClass": "K",
-      "planets": [
-        {
-          "id": "ironhold_prime", "name": "Ironhold Prime", "type": "ROCKY",
-          "description": "Fortified asteroid colony with reinforced hull-gates and heavy defenses.",
-          "population": 500000,
-          "facilities": [
-            { "id": "ih_spaceport",     "name": "Ironhold Gate",      "type": "SPACEPORT",  "description": "" },
-            { "id": "ih_market",        "name": "The Bazaar",         "type": "MARKET",     "description": "" },
-            { "id": "ih_government",    "name": "Garrison Command",   "type": "GOVERNMENT", "description": "" },
-            { "id": "ih_bar",           "name": "Rust Bucket",        "type": "BAR",        "description": "" },
-            { "id": "ih_shipyard",      "name": "Ironworks Drydock",  "type": "SHIPYARD",   "description": "" }
-          ]
-        },
-        {
-          "id": "ironhold_v", "name": "Ironhold V", "type": "DESERT",
-          "description": "Scorched mining world orbiting the K-class star. Strip-mined to the mantle.",
-          "population": 45000,
-          "facilities": [
-            { "id": "iv_spaceport", "name": "Veinport",       "type": "SPACEPORT", "description": "" },
-            { "id": "iv_market",    "name": "Scrap Exchange", "type": "MARKET",    "description": "" },
-            { "id": "iv_bar",       "name": "Dust & Bolts",   "type": "BAR",       "description": "" }
-          ]
-        }
-      ]
+      "planets": []
     },
     "blackwater": {
-      "id": "blackwater", "name": "Blackwater",
-      "coordinates": { "x": 12.0, "y": 0.5 },
-      "description": "A forgotten outpost at the edge of the mapped sectors. Dark nebulae obscure navigation. Pirate hideouts and desperate survivors share the void.",
+      "id": "blackwater",
+      "name": "Blackwater",
+      "galaxyCoordinates": { "x": 12.0, "y": 0.5 },
       "starClass": "M",
-      "planets": [
-        {
-          "id": "bw_station", "name": "Blackwater Station", "type": "ICE",
-          "description": "A decaying orbital platform held together by weld-seals and desperation. The only habitable structure for light-years.",
-          "population": 2000,
-          "facilities": [
-            { "id": "bw_spaceport", "name": "Docking Ring",   "type": "SPACEPORT", "description": "" },
-            { "id": "bw_bar",       "name": "The Last Drop",  "type": "BAR",       "description": "" },
-            { "id": "bw_market",    "name": "Scrap Counter",  "type": "MARKET",    "description": "" }
-          ]
-        },
-        {
-          "id": "bw_ice", "name": "Blackwater Ice", "type": "ICE",
-          "description": "Frozen dwarf planet. Subsurface oceans detected. No official presence.",
-          "population": 0,
-          "facilities": [
-            { "id": "bi_spaceport", "name": "Frozen Landing", "type": "SPACEPORT", "description": "" }
-          ]
-        }
-      ]
+      "planets": []
     }
   },
   "routes": [
