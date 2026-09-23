@@ -7,6 +7,7 @@ dependencies {
     api(project(":world-model"))
     implementation(project(":galaxy-model"))
     implementation(project(":system-state"))
+    implementation(project(":space-model"))
     testImplementation(kotlin("test"))
 }
 
