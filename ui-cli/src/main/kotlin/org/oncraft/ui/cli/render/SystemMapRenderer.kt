@@ -28,7 +28,7 @@ object SystemMapRenderer {
             val planetPos = p.positionAt(tick)
             points += P(planetPos, 'o', 3)
             p.moons.forEach { m ->
-                points += P(m.positionAt(planetPos, tick), 'm', 4)
+                points += P(p.positionOfMoon(m, tick), 'm', 4)
             }
         }
 

@@ -15,7 +15,7 @@ fun showSystemState(ctx: CliContext, session: FlightSession) {
     val player = session.playerShip() ?: return
 
     println(AnsiRenderer.render(StyledText.header(
-        messages.get("cli.space_title", map.systemId)
+        messages.get("cli.space_title", map.id)
     )))
     println()
 
@@ -50,7 +50,7 @@ fun showSystemState(ctx: CliContext, session: FlightSession) {
         val planetPos = p.positionAt(navTick)
         val dist = GridNavigator.distance(player.coordinates, planetPos)
         val distStr = String.format(java.util.Locale.US, "%.0f", dist)
-        println("    Planet ${p.planetId.padEnd(20)} (${planetPos.x}, ${planetPos.y})  dist $distStr")
+        println("    Planet ${p.id.padEnd(20)} (${planetPos.x}, ${planetPos.y})  dist $distStr")
     }
     map.stations.forEach { s ->
         val stationPos = s.positionAt(navTick)

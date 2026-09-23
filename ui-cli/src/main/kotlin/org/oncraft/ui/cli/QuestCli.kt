@@ -1072,7 +1072,7 @@ class QuestCli(
     // ---- Mission helpers ----
 
     private suspend fun currentLocationContext(): Triple<String?, String?, String?> {
-        val systemId = systemSession?.map?.systemId
+        val systemId = systemSession?.map?.id
             ?: (galaxyEngine?.current()?.getOrNull() as? org.oncraft.galaxy.model.GalaxyState)?.currentSystemId
         val planetId = (galaxyEngine?.current()?.getOrNull() as? org.oncraft.galaxy.model.GalaxyState)?.currentPlanetId
         val facilityId = (galaxyEngine?.current()?.getOrNull() as? org.oncraft.galaxy.model.GalaxyState)?.currentFacilityId

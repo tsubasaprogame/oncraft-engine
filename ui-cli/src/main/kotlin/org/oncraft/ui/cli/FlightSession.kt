@@ -3,7 +3,7 @@ package org.oncraft.ui.cli
 import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.ShipCommand
-import org.oncraft.grid.model.SystemMap
+import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
 import org.oncraft.tick.model.GameTime
@@ -15,7 +15,7 @@ import org.oncraft.tick.model.TimeScale
  * Позволяет :ui-cli работать с сессией без зависимости от :app.
  */
 interface FlightSession {
-    val map: SystemMap
+    val map: StarSystem
     val state: SystemState
     val gameTime: GameTime
     fun playerShip(): ShipInSpace?
