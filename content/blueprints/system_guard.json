@@ -5,7 +5,18 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Ironwall",
-    "stats": { "hullHp": 160, "shieldHp": 70, "speed": 5 }
+    "stats": { "hullHp": 160, "shieldHp": 70, "speed": 5 },
+    "maxSlots": 7,
+    "baseMass": 70,
+    "slots": [
+      { "type": "WEAPON",  "index": 0 },
+      { "type": "WEAPON",  "index": 1 },
+      { "type": "WEAPON",  "index": 2 },
+      { "type": "SHIELD",  "index": 3 },
+      { "type": "SHIELD",  "index": 4 },
+      { "type": "ENGINE",  "index": 5 },
+      { "type": "REACTOR", "index": 6 }
+    ]
   },
   "pilot": {
     "templateId": "ranger",

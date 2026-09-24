@@ -5,7 +5,15 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Lawkeeper",
-    "stats": { "hullHp": 100, "shieldHp": 45, "speed": 8 }
+    "stats": { "hullHp": 100, "shieldHp": 45, "speed": 8 },
+    "maxSlots": 4,
+    "baseMass": 40,
+    "slots": [
+      { "type": "WEAPON",  "index": 0 },
+      { "type": "WEAPON",  "index": 1 },
+      { "type": "SHIELD",  "index": 2 },
+      { "type": "ENGINE",  "index": 3 }
+    ]
   },
   "pilot": {
     "templateId": "ranger",

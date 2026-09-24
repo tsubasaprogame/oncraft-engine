@@ -5,7 +5,15 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Swift Dart",
-    "stats": { "hullHp": 70, "shieldHp": 20, "speed": 12 }
+    "stats": { "hullHp": 70, "shieldHp": 20, "speed": 12 },
+    "maxSlots": 4,
+    "baseMass": 40,
+    "slots": [
+      { "type": "WEAPON",  "index": 0 },
+      { "type": "WEAPON",  "index": 1 },
+      { "type": "SHIELD",  "index": 2 },
+      { "type": "ENGINE",  "index": 3 }
+    ]
   },
   "pilot": {
     "templateId": "ranger",

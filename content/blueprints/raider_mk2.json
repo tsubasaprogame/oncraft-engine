@@ -5,7 +5,17 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Iron Claw",
-    "stats": { "hullHp": 90, "shieldHp": 25, "speed": 10 }
+    "stats": { "hullHp": 90, "shieldHp": 25, "speed": 10 },
+    "maxSlots": 6,
+    "baseMass": 60,
+    "slots": [
+      { "type": "WEAPON",  "index": 0 },
+      { "type": "WEAPON",  "index": 1 },
+      { "type": "WEAPON",  "index": 2 },
+      { "type": "SHIELD",  "index": 3 },
+      { "type": "ENGINE",  "index": 4 },
+      { "type": "REACTOR", "index": 5 }
+    ]
   },
   "pilot": {
     "templateId": "pirate_captain",

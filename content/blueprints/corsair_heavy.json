@@ -5,7 +5,19 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Revenant",
-    "stats": { "hullHp": 200, "shieldHp": 80, "speed": 4 }
+    "stats": { "hullHp": 200, "shieldHp": 80, "speed": 4 },
+    "maxSlots": 8,
+    "baseMass": 80,
+    "slots": [
+      { "type": "WEAPON",  "index": 0 },
+      { "type": "WEAPON",  "index": 1 },
+      { "type": "WEAPON",  "index": 2 },
+      { "type": "WEAPON",  "index": 3 },
+      { "type": "SHIELD",  "index": 4 },
+      { "type": "SHIELD",  "index": 5 },
+      { "type": "ENGINE",  "index": 6 },
+      { "type": "REACTOR", "index": 7 }
+    ]
   },
   "pilot": {
     "templateId": "pirate_captain",

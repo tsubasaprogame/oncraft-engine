@@ -5,7 +5,17 @@
   "ship": {
     "templateId": "corvette",
     "customName": "Patrol Corvette",
-    "stats": { "hullHp": 120, "shieldHp": 50, "speed": 6 }
+    "stats": { "hullHp": 120, "shieldHp": 50, "speed": 6 },
+    "maxSlots": 6,
+    "baseMass": 60,
+    "slots": [
+      { "type": "WEAPON",  "index": 0 },
+      { "type": "WEAPON",  "index": 1 },
+      { "type": "WEAPON",  "index": 2 },
+      { "type": "SHIELD",  "index": 3 },
+      { "type": "ENGINE",  "index": 4 },
+      { "type": "REACTOR", "index": 5 }
+    ]
   },
   "pilot": {
     "templateId": "patrol_officer",
