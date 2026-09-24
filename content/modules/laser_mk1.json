@@ -1,0 +1,10 @@
+{
+  "id": "laser_mk1",
+  "name": "Laser Mk1",
+  "description": "Basic energy weapon.",
+  "type": "WEAPON",
+  "tier": 1,
+  "hp": 5,
+  "energyCost": 3,
+  "stats": {}
+}

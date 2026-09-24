@@ -1,0 +1,43 @@
+package org.oncraft.blueprint.model
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import org.oncraft.entity.model.SlotType
+
+/**
+ * Модуль корабля: оружие, щит, двигатель, реактор, карго, специальный.
+ *
+ * Тип модуля (type) должен совпадать с SlotType слота, куда модуль ставится.
+ * Установка модуля в слот — в ShipLoadout (TD-8.4).
+ *
+ * tier — уровень технологии (1 = базовый).
+ * hp — здоровье модуля (TD-20.4, повреждения в бою).
+ * energyCost — потребление энергии (TD-20.3, per-weapon).
+ * stats — параметры, зависящие от типа модуля. Формат утвердится в TD-19.
+ * image — asset с fallback-цепочкой (TD-8.1).
+ */
+data class ModuleBlueprint @JsonCreator constructor(
+    @JsonProperty("id") val id: String,
+    @JsonProperty("name") val name: String,
+    @JsonProperty("description") val description: String = "",
+    @JsonProperty("type") val type: SlotType,
+    @JsonProperty("tier") val tier: Int = 1,
+    @JsonProperty("hp") val hp: Int = 10,
+    @JsonProperty("energyCost") val energyCost: Int = 0,
+    @JsonProperty("stats") val stats: Map<String, Int> = emptyMap(),
+    @JsonProperty("image") val image: AssetRef? = null
+) {
+    init {
+        require(id.isNotBlank()) { "ModuleBlueprint id must not be blank" }
+        require(tier >= 1) { "ModuleBlueprint tier must be >= 1, got $tier" }
+        require(hp >= 0) { "ModuleBlueprint hp must be >= 0, got $hp" }
+        require(energyCost >= 0) { "ModuleBlueprint energyCost must be >= 0, got $energyCost" }
+    }
+
+    @get:JsonIgnore
+    val isWeapon: Boolean get() = type == SlotType.WEAPON
+
+    @get:JsonIgnore
+    val isShield: Boolean get() = type == SlotType.SHIELD
+}
