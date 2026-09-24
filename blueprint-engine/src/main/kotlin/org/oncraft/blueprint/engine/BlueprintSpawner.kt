@@ -73,7 +73,9 @@ class BlueprintSpawner(
         }
 
         // Применить override stats из blueprint
-        return applyShipStats(base, blueprint.stats)
+        val withStats = applyShipStats(base, blueprint.stats)
+        return if (blueprint.slots.isEmpty()) withStats
+               else withStats.copy(slots = blueprint.slots)
     }
 
     private fun applyShipStats(

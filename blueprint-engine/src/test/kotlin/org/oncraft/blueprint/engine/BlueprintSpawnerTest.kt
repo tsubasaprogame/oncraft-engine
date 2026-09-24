@@ -8,6 +8,8 @@ import org.oncraft.blueprint.model.PilotBlueprint
 import org.oncraft.blueprint.model.ShipBlueprint
 import org.oncraft.character.model.CharacterFactory
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.entity.model.Slot
+import org.oncraft.entity.model.SlotType
 import org.oncraft.item.model.ItemFactory
 import org.oncraft.item.model.ItemInstance
 import org.oncraft.template.model.CharacterTemplate
@@ -201,5 +203,39 @@ class BlueprintSpawnerTest {
         if (r1.loot.isNotEmpty() && r2.loot.isNotEmpty()) {
             assertEquals(r1.loot[0].count, r2.loot[0].count)
         }
+    }
+
+    @Test
+    fun `slots from blueprint copied to ship instance`() {
+        val blueprint = EntityBlueprint(
+            id = "pirate_raider",
+            kind = BlueprintKind.SHIP,
+            ship = ShipBlueprint(
+                templateId = "raider_ship",
+                slots = listOf(
+                    Slot(type = SlotType.WEAPON, index = 0),
+                    Slot(type = SlotType.SHIELD, index = 1)
+                )
+            )
+        )
+        val result = spawner.spawn(blueprint, rng = Random(42))
+
+        assertNotNull(result.ship)
+        assertEquals(2, result.ship!!.slots.size)
+        assertEquals(SlotType.WEAPON, result.ship!!.slots[0].type)
+        assertEquals(SlotType.SHIELD, result.ship!!.slots[1].type)
+    }
+
+    @Test
+    fun `empty slots in blueprint gives empty slots in ship`() {
+        val blueprint = EntityBlueprint(
+            id = "pirate_raider",
+            kind = BlueprintKind.SHIP,
+            ship = ShipBlueprint("raider_ship")
+        )
+        val result = spawner.spawn(blueprint, rng = Random(42))
+
+        assertNotNull(result.ship)
+        assertEquals(0, result.ship!!.slots.size)
     }
 }
