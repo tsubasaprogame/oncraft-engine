@@ -44,11 +44,13 @@ import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.blueprint.model.EntityBlueprint
 import org.oncraft.content.validator.BlueprintValidator
 import org.oncraft.content.validator.ContentSnapshot
+import org.oncraft.content.validator.DialogueValidator
 import org.oncraft.content.validator.DuplicateIdValidator
 import org.oncraft.content.validator.FactionValidator
 import org.oncraft.content.validator.FixAction
 import org.oncraft.content.validator.MissionValidator
 import org.oncraft.content.validator.Severity
+import org.oncraft.dialogue.model.Dialogue
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.mission.model.Mission
 import kotlinx.coroutines.CoroutineScope
@@ -212,6 +214,44 @@ private fun applyMissionFixes(
             if ("giverFacilityId" in fields) fixed = fixed.copy(giverFacilityId = "")
             fixed
         }
+    }
+
+    /**
+     * TD-18.5c.2: validate dialogues against loaded content.
+     * ERROR + SKIP -> drop dialogue entirely.
+     * WARNING -> log only, keep dialogue.
+     */
+    private fun applyDialogueFixes(
+        dialogues: List<Dialogue>,
+        snapshot: ContentSnapshot
+    ): List<Dialogue> {
+        if (dialogues.isEmpty()) return dialogues
+        val report = DialogueValidator().validate(dialogues, snapshot)
+        if (report.issues.isEmpty()) return dialogues
+
+        val skipIds = mutableSetOf<String>()
+        for (issue in report.issues) {
+            when {
+                issue.severity == Severity.ERROR &&
+                    issue.fix?.action == FixAction.SKIP -> {
+                    val dialogueId = issue.source.removePrefix("dialogue:")
+                    skipIds += dialogueId
+                }
+                else -> {
+                    System.err.println(
+                        "[ContentValidator] ${issue.severity} ${issue.source}.${issue.field}: ${issue.message}"
+                    )
+                }
+            }
+        }
+
+        if (skipIds.isNotEmpty()) {
+            System.err.println(
+                "[ContentValidator] Skipping ${skipIds.size} dialogue(s) with broken refs: $skipIds"
+            )
+        }
+
+        return dialogues.filter { it.id !in skipIds }
     }
 
     /**
@@ -605,7 +645,21 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         }
     }
     val validDialogues = filterDuplicates(loadedDialogues, { it.id }, "dialogue")
-    validDialogues.forEach { dialogueRegistry.register(it) }
+    val validatedDialogues = if (loadedGalaxy != null) {
+        val snapshotForDialogues = buildContentSnapshot(
+            galaxy = loadedGalaxy,
+            factionIds = validFactions.map { it.id }.toSet(),
+            missionIds = validatedMissions.map { it.id }.toSet(),
+            blueprintIds = validatedBlueprints.map { it.id }.toSet(),
+            dialogueIds = validDialogues.map { it.id }.toSet()
+        )
+        applyDialogueFixes(validDialogues, snapshotForDialogues)
+    } else {
+        System.err.println("[ContentValidator] Skipping dialogue validation (galaxy not loaded)")
+        validDialogues
+    }
+
+    validatedDialogues.forEach { dialogueRegistry.register(it) }
     System.err.println("Loaded ${dialogueRegistry.size()} dialogues")
 
     // TD-18.6: validate player state refs against loaded content.
