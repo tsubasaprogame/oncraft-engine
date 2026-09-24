@@ -18,6 +18,7 @@ import org.oncraft.ui.cli.command.CommandParser
 import org.oncraft.ui.cli.output.QuestRenderer
 import org.oncraft.system.state.SystemState
 import org.oncraft.system.state.ShipInSpace
+import org.oncraft.ui.cli.handler.CombatHandler
 import org.oncraft.ui.cli.handler.FlightHandler
 import org.oncraft.ui.cli.handler.GalaxyHandler
 import org.oncraft.ui.cli.handler.ensureGalaxyLoaded
@@ -117,6 +118,7 @@ class QuestCli(
     )
 
     private val flightHandler = FlightHandler(ctx) { savePlayerState() }
+    private val combatHandler = CombatHandler(ctx)
     private val galaxyHandler = GalaxyHandler(ctx, ::savePlayerState, ::showMissionHint)
 
     private var gameSaveService: GameSaveService?
@@ -308,6 +310,13 @@ class QuestCli(
             is Command.Tick -> flightHandler.handleTick(command.count)
             is Command.Speed -> flightHandler.handleSpeed(command.scale)
             is Command.EnterSystem -> flightHandler.handleEnterSystem(command.systemId)
+            // Combat debug commands (TD-20.0b-debug)
+            is Command.CombatStart -> println(combatHandler.handleStart(command.enemyShipId))
+            is Command.CombatWaypoint -> println(combatHandler.handleWaypoint(command.x, command.y))
+            is Command.CombatReady -> println(combatHandler.handleReady())
+            is Command.CombatResolve -> println(combatHandler.handleResolve(command.ticks))
+            is Command.CombatStatus -> println(combatHandler.handleStatus())
+            is Command.CombatEnd -> println(combatHandler.handleEnd())
             // Dialogue commands
             is Command.Dialogue -> handleDialogue(command.dialogueId, command.npcId)
             is Command.DialogueSelect -> handleDialogueSelect(command.choiceId)

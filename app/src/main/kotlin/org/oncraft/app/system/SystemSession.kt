@@ -101,6 +101,10 @@ class SystemSession(
         time = time.withScale(scale)
     }
 
+    override fun replaceState(newState: SystemState) {
+        state = newState
+    }
+
     private fun resolveTarget(targetId: String, tick: Long = state.tick): Coordinates? {
         map.findPlanet(targetId)?.let { return it.positionAt(tick) }
         // Find moon by searching through all planets

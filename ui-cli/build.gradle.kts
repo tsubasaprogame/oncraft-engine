@@ -7,6 +7,8 @@ dependencies {
     implementation(project(":system-state"))
     implementation(project(":tick-model"))
     implementation(project(":flight-engine"))
+    implementation(project(":combat-model"))
+    implementation(project(":combat-engine"))
     implementation(project(":engine"))
     implementation(project(":quest-model"))
     implementation(project(":galaxy-engine"))

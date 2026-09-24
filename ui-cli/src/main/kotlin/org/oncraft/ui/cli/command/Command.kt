@@ -62,4 +62,12 @@ sealed interface Command {
     // Dialogue commands
     data class Dialogue(val dialogueId: String, val npcId: String) : Command
     data class DialogueSelect(val choiceId: String) : Command
+
+    // Combat debug commands (TD-20.0b-debug)
+    data class CombatStart(val enemyShipId: String) : Command
+    data class CombatWaypoint(val x: Int, val y: Int) : Command
+    data object CombatReady : Command
+    data class CombatResolve(val ticks: Int) : Command
+    data object CombatStatus : Command
+    data object CombatEnd : Command
 }

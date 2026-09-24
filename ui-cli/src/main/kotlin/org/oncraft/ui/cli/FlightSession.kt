@@ -25,4 +25,10 @@ interface FlightSession {
     fun canLand(targetId: String): Boolean
     fun tick(n: Int): Result<SystemState>
     fun setTimeScale(scale: TimeScale)
+
+    /**
+     * Заменить SystemState целиком. Используется CombatSession write-back.
+     * Не трогает time, map, playerShipId.
+     */
+    fun replaceState(newState: SystemState)
 }

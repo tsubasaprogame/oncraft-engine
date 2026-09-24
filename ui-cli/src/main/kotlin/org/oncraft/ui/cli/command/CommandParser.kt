@@ -140,6 +140,26 @@ object CommandParser {
                 val choiceId = arg ?: return Unknown(line)
                 if (choiceId.isBlank()) Unknown(line) else DialogueSelect(choiceId)
             }
+            // Combat debug commands (TD-20.0b-debug)
+            "combat.start" -> {
+                val enemyId = arg ?: return Unknown(line)
+                if (enemyId.isBlank()) Unknown(line) else CombatStart(enemyId.trim())
+            }
+            "combat.waypoint" -> {
+                val a = arg ?: return Unknown(line)
+                val parts = a.trim().split(TrimmedPattern)
+                if (parts.size != 2) return Unknown(line)
+                val x = parts[0].toIntOrNull() ?: return Unknown(line)
+                val y = parts[1].toIntOrNull() ?: return Unknown(line)
+                CombatWaypoint(x, y)
+            }
+            "combat.ready" -> CombatReady
+            "combat.resolve" -> {
+                val ticks = arg?.toIntOrNull() ?: 90
+                CombatResolve(ticks)
+            }
+            "combat.status" -> CombatStatus
+            "combat.end" -> CombatEnd
             else -> Unknown(line)
         }
     }
