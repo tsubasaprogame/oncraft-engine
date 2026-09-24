@@ -26,13 +26,20 @@ data class ModuleBlueprint @JsonCreator constructor(
     @JsonProperty("hp") val hp: Int = 10,
     @JsonProperty("energyCost") val energyCost: Int = 0,
     @JsonProperty("stats") val stats: Map<String, Int> = emptyMap(),
-    @JsonProperty("image") val image: AssetRef? = null
+    @JsonProperty("image") val image: AssetRef? = null,
+    @JsonProperty("weaponSpec") val weaponSpec: WeaponSpec? = null
 ) {
     init {
         require(id.isNotBlank()) { "ModuleBlueprint id must not be blank" }
         require(tier >= 1) { "ModuleBlueprint tier must be >= 1, got $tier" }
         require(hp >= 0) { "ModuleBlueprint hp must be >= 0, got $hp" }
         require(energyCost >= 0) { "ModuleBlueprint energyCost must be >= 0, got $energyCost" }
+        require(type != SlotType.WEAPON || weaponSpec != null) {
+            "WEAPON module '${id}' must have weaponSpec"
+        }
+        require(type == SlotType.WEAPON || weaponSpec == null) {
+            "Non-WEAPON module '${id}' must not have weaponSpec"
+        }
     }
 
     @get:JsonIgnore
