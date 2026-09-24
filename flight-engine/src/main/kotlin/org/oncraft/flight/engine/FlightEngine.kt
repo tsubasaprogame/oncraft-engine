@@ -155,10 +155,9 @@ class FlightEngine(
 
         val newX = ship.coordinates.x + intDx
         val newY = ship.coordinates.y + intDy
-        val clamped = GridNavigator.clamp(Coordinates(newX, newY), map.width, map.height)
 
         return ship.copy(
-            coordinates = clamped,
+            coordinates = Coordinates(newX, newY),
             fractionalAccum = newFrac
         )
     }

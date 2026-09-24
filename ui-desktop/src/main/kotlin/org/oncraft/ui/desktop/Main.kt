@@ -371,38 +371,68 @@ private fun OnCraftApp(ctx: AppContext) {
                                     prevShips = prevShips,
                                     renderAlpha = renderAlpha,
                                     onBack = { screen = Screen.Galaxy },
-                                    onPlanetClick = { planetId ->
+                                    onWorldClick = { coords ->
                                         scope.launch {
                                             kotlinx.coroutines.delay(50)
                                             val session = ctx.sessionLoader(s.systemId)
                                             if (session == null) {
-                                                System.err.println("[Land] no session for ${s.systemId}")
+                                                System.err.println("[WorldClick] session null")
                                                 return@launch
                                             }
-                                            if (session.canLand(planetId)) {
-                                                // Уже рядом — садимся сразу
-                                                when (val r = ctx.galaxyEngine.land(planetId)) {
-                                                    is Result.Success -> {
-                                                        val sysSession = session as? org.oncraft.app.system.SystemSession
-                                                        sysSession?.clearAutopilot()
-                                                        sysSession?.teleportPlayerTo(planetId)
-                                                        currentPlanetId = planetId
-                                                        playerRefresh++
-                                                        screen = Screen.Planet(planetId)
+                                            val tick = session.state.tick
+
+                                            // 1. Планета в радиусе 20
+                                            val planet = session.map.planets.firstOrNull { p ->
+                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 20.0
+                                            }
+                                            if (planet != null) {
+                                                if (session.canLand(planet.id)) {
+                                                    // Уже рядом — садимся сразу
+                                                    when (val r = ctx.galaxyEngine.land(planet.id)) {
+                                                        is Result.Success -> {
+                                                            val sysSession = session as? org.oncraft.app.system.SystemSession
+                                                            sysSession?.clearAutopilot()
+                                                            sysSession?.teleportPlayerTo(planet.id)
+                                                            currentPlanetId = planet.id
+                                                            playerRefresh++
+                                                            screen = Screen.Planet(planet.id)
+                                                        }
+                                                        is Result.Failure -> {
+                                                            System.err.println("[Land] failed: ${r.error.message}")
+                                                        }
                                                     }
-                                                    is Result.Failure -> {
-                                                        System.err.println("[Land] failed: ${r.error.message}")
+                                                } else {
+                                                    // Далеко — ставим автопилот, ждём приближения
+                                                    val setResult = session.setAutopilotTargetById(planet.id)
+                                                    if (setResult is Result.Success) {
+                                                        pendingLandId = planet.id
+                                                    } else {
+                                                        System.err.println("[Autopilot] failed: ${(setResult as? Result.Failure)?.error?.message}")
                                                     }
                                                 }
-                                            } else {
-                                                // Далеко — ставим автопилот, ждём приближения
-                                                val setResult = session.setAutopilotTargetById(planetId)
+                                                return@launch
+                                            }
+
+                                            // 2. Луна в радиусе 15
+                                            val moon = session.map.planets.firstNotNullOfOrNull { p ->
+                                                p.moons.firstOrNull { m ->
+                                                    org.oncraft.space.model.GridNavigator.distance(
+                                                        coords, p.positionOfMoon(m, tick)
+                                                    ) <= 15.0
+                                                }
+                                            }
+                                            if (moon != null) {
+                                                val setResult = session.setAutopilotTargetById(moon.id)
                                                 if (setResult is Result.Success) {
-                                                    pendingLandId = planetId
+                                                    pendingLandId = moon.id
                                                 } else {
                                                     System.err.println("[Autopilot] failed: ${(setResult as? Result.Failure)?.error?.message}")
                                                 }
+                                                return@launch
                                             }
+
+                                            // 3. Свободный waypoint
+                                            session.setAutopilotTarget(coords)
                                         }
                                     },
                                     messages = messages

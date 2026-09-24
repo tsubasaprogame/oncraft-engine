@@ -2,27 +2,30 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +35,7 @@ import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.i18n.Messages
+import kotlin.math.exp
 
 private fun lerp(a: Int, b: Int, t: Float): Int =
     (a + (b - a) * t).toInt()
@@ -48,6 +52,7 @@ private fun interpolateShip(
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SystemMapView(
     session: FlightSession,
@@ -55,7 +60,7 @@ fun SystemMapView(
     prevShips: Map<String, org.oncraft.entity.model.Coordinates>,
     renderAlpha: Float,
     onBack: () -> Unit,
-    onPlanetClick: (planetId: String) -> Unit,
+    onWorldClick: (org.oncraft.entity.model.Coordinates) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
@@ -70,22 +75,37 @@ fun SystemMapView(
     val playerShipId = session.playerShip()?.shipId
     val tick = session.state.tick
     val density = LocalDensity.current
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var zoom by remember { mutableStateOf(1f) }
+    var cameraCenterX by remember { mutableStateOf(systemMap.width / 2f) }
+    var cameraCenterY by remember { mutableStateOf(systemMap.height / 2f) }
+    var followPlayer by remember { mutableStateOf(true) }
 
     BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
-        val paddingPx = 80f
-        val w = (widthPx - paddingPx * 2).coerceAtLeast(1f)
-        val h = (heightPx - paddingPx * 2).coerceAtLeast(1f)
 
         val mapW = systemMap.width.toDouble().coerceAtLeast(1.0)
         val mapH = systemMap.height.toDouble().coerceAtLeast(1.0)
+        val baseScale = minOf(widthPx / mapW.toFloat(), heightPx / mapH.toFloat())
+        val scale = baseScale * zoom
 
         fun toScreen(x: Int, y: Int): Offset {
-            val sx = paddingPx + (x.toDouble() / mapW).toFloat() * w + panOffset.x
-            val sy = paddingPx + (y.toDouble() / mapH).toFloat() * h + panOffset.y
+            val sx = widthPx / 2f + (x - cameraCenterX) * scale
+            val sy = heightPx / 2f + (y - cameraCenterY) * scale
             return Offset(sx, sy)
+        }
+
+        fun screenToWorld(
+            offset: Offset,
+            widthNow: Float,
+            heightNow: Float,
+            scaleNow: Float,
+            camX: Float,
+            camY: Float
+        ): org.oncraft.entity.model.Coordinates {
+            val wx = ((offset.x - widthNow / 2f) / scaleNow + camX).toInt()
+            val wy = ((offset.y - heightNow / 2f) / scaleNow + camY).toInt()
+            return org.oncraft.entity.model.Coordinates(wx, wy)
         }
 
         fun shipColor(s: org.oncraft.system.state.ShipInSpace): Color {
@@ -98,25 +118,79 @@ fun SystemMapView(
             }
         }
 
+        val playerCoordsForCamera = session.playerShip()?.coordinates
+        if (followPlayer && playerCoordsForCamera != null) {
+            cameraCenterX = playerCoordsForCamera.x.toFloat()
+            cameraCenterY = playerCoordsForCamera.y.toFloat()
+        }
+
         // Слой 1: Canvas — фигуры
+        val currentWidthPx by rememberUpdatedState(widthPx)
+        val currentHeightPx by rememberUpdatedState(heightPx)
+        val currentScale by rememberUpdatedState(scale)
+        val currentCameraX by rememberUpdatedState(cameraCenterX)
+        val currentCameraY by rememberUpdatedState(cameraCenterY)
+        val currentFollow by rememberUpdatedState(followPlayer)
         Canvas(
             Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        panOffset += dragAmount
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var totalDrag = 0f
+                        var lastPos = down.position
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val delta = change.position - lastPos
+                            totalDrag += delta.getDistance()
+                            if (totalDrag > 8f) {
+                                change.consume()
+                                followPlayer = false
+                                cameraCenterX = currentCameraX - delta.x / currentScale
+                                cameraCenterY = currentCameraY - delta.y / currentScale
+                            }
+                            lastPos = change.position
+                        }
                     }
                 }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { offset ->
+                            val world = screenToWorld(
+                                offset, currentWidthPx, currentHeightPx,
+                                currentScale, currentCameraX, currentCameraY
+                            )
+                            val player = session.playerShip()
+                            if (player != null &&
+                                org.oncraft.space.model.GridNavigator.distance(world, player.coordinates) <= 30.0) {
+                                followPlayer = true
+                            }
+                        },
+                        onTap = { offset ->
+                            onWorldClick(screenToWorld(
+                                offset, currentWidthPx, currentHeightPx,
+                                currentScale, currentCameraX, currentCameraY
+                            ))
+                        }
+                    )
+                }
+                .onPointerEvent(PointerEventType.Scroll) { event ->
+                    val delta = event.changes.first().scrollDelta.y
+                    zoom = (zoom * exp(-delta * 0.15f)).coerceIn(0.3f, 30f)
+                }
         ) {
+            val pointScale = zoom.coerceIn(0.5f, 5f)
+
             // Звезда в центре — жёлтый круг
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
-            drawCircle(Color(0xFFFF9800), radius = 16f, center = starPos)
+            drawCircle(Color(0xFFFF9800), radius = 16f * pointScale, center = starPos)
 
             // Jump points — фиолетовые
             systemMap.jumpPoints.forEach { jp ->
                 val pos = toScreen(jp.coordinates.x, jp.coordinates.y)
-                drawCircle(Color(0xFF9C27B0), radius = 8f, center = pos)
+                drawCircle(Color(0xFF9C27B0), radius = 8f * pointScale, center = pos)
             }
 
             // Станции — оранжевые квадраты
@@ -124,15 +198,15 @@ fun SystemMapView(
                 val pos = toScreen(st.positionAt(tick).x, st.positionAt(tick).y)
                 drawRect(
                     color = Color(0xFFFFA726),
-                    topLeft = Offset(pos.x - 8f, pos.y - 8f),
-                    size = Size(16f, 16f)
+                    topLeft = Offset(pos.x - 8f * pointScale, pos.y - 8f * pointScale),
+                    size = Size(16f * pointScale, 16f * pointScale)
                 )
             }
 
             // Планеты — голубые круги
             systemMap.planets.forEach { p ->
                 val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
-                drawCircle(Color(0xFF4FC3F7), radius = 12f, center = pos)
+                drawCircle(Color(0xFF4FC3F7), radius = 12f * pointScale, center = pos)
 
                 // Луны — серые точки поверх планет
                 val planetPos = p.positionAt(tick)
@@ -141,7 +215,7 @@ fun SystemMapView(
                         p.positionOfMoon(m, tick).x,
                         p.positionOfMoon(m, tick).y
                     )
-                    drawCircle(Color(0xFF78909C), radius = 5f, center = mpos)
+                    drawCircle(Color(0xFF78909C), radius = 5f * pointScale, center = mpos)
                 }
             }
 
@@ -151,50 +225,16 @@ fun SystemMapView(
                 val pos = toScreen(interp.x, interp.y)
                 val isPlayer = s.shipId == playerShipId
                 val color = shipColor(s)
-                val radius = if (isPlayer) 9f else 6f
+                val radius = (if (isPlayer) 9f else 6f) * pointScale
                 drawCircle(color = color, radius = radius, center = pos)
                 if (isPlayer) {
                     drawCircle(
                         color = Color(0xFF000000),
-                        radius = radius + 3f,
+                        radius = (radius + 3f) * pointScale,
                         center = pos,
                         style = Stroke(width = 2f)
                     )
                 }
-            }
-        }
-
-        // Слой 2: кликабельные зоны над планетами
-        systemMap.planets.forEach { p ->
-            val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
-            Box(
-                modifier = Modifier
-                    .offset(
-                        x = with(density) { pos.x.toDp() } - 16.dp,
-                        y = with(density) { pos.y.toDp() } - 16.dp
-                    )
-                    .size(32.dp)
-                    .clickable { onPlanetClick(p.id) }
-            )
-        }
-
-        // Слой 2b: кликабельные зоны над лунами
-        systemMap.planets.forEach { p ->
-            val planetPos = p.positionAt(tick)
-            p.moons.forEach { m ->
-                val mpos = toScreen(
-                    p.positionOfMoon(m, tick).x,
-                    p.positionOfMoon(m, tick).y
-                )
-                Box(
-                    modifier = Modifier
-                        .offset(
-                            x = with(density) { mpos.x.toDp() } - 10.dp,
-                            y = with(density) { mpos.y.toDp() } - 10.dp
-                        )
-                        .size(20.dp)
-                        .clickable { onPlanetClick(m.id) }
-                )
             }
         }
 

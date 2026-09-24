@@ -81,29 +81,29 @@ class FlightEngineTickTest {
     }
 
     @Test
-    fun tick_clamps_to_boundaries() {
+    fun tick_allows_ship_beyond_boundaries() {
         val engine = FlightEngine()
         val ship = makeShipInSpace(x = 1000, y = 1000, vx = 10.0, vy = 10.0)
         val state = SystemState(systemId = "sol", ships = mapOf("s1" to ship))
         val map = makeMap(width = 1000, height = 1000)
 
         val newState = engine.tick(state, map)
-        val clampedShip = newState.findShip("s1")!!
-        assertEquals(999, clampedShip.coordinates.x)
-        assertEquals(999, clampedShip.coordinates.y)
+        val movedShip = newState.findShip("s1")!!
+        assertEquals(1010, movedShip.coordinates.x)
+        assertEquals(1010, movedShip.coordinates.y)
     }
 
     @Test
-    fun tick_clamps_negative() {
+    fun tick_allows_negative_coordinates() {
         val engine = FlightEngine()
         val ship = makeShipInSpace(x = -10, y = -10, vx = -5.0, vy = -5.0)
         val state = SystemState(systemId = "sol", ships = mapOf("s1" to ship))
         val map = makeMap(width = 1000, height = 1000)
 
         val newState = engine.tick(state, map)
-        val clampedShip = newState.findShip("s1")!!
-        assertEquals(0, clampedShip.coordinates.x)
-        assertEquals(0, clampedShip.coordinates.y)
+        val movedShip = newState.findShip("s1")!!
+        assertEquals(-15, movedShip.coordinates.x)
+        assertEquals(-15, movedShip.coordinates.y)
     }
 
     @Test
