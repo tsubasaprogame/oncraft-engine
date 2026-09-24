@@ -32,6 +32,7 @@ import org.oncraft.multiplayer.engine.MultiplayerEngine
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withBrokenRefs
+import org.oncraft.player.model.withShip
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.validation.QuestValidator
 import org.oncraft.app.source.FileQuestIndexSource
@@ -365,7 +366,7 @@ private fun applyMissionFixes(
         }
 
         // Ship template ref
-        playerState.ship?.let { ship ->
+        playerState.activeShip?.let { ship ->
             if (ship.templateId !in templateIds) broken += "ship_template:${ship.templateId}"
         }
 
@@ -521,12 +522,9 @@ suspend fun createAppContext(args: Array<String>): AppContext {
 
     // 9. Starter ship
     val playerStateNow = (playerEngine.current() as? Result.Success)?.value
-    if (playerStateNow is PlayerState.Active && playerStateNow.ship == null) {
+    if (playerStateNow is PlayerState.Active && playerStateNow.activeShip == null) {
         val initialShip = createStarterShip(templateRegistry)
-        val updated = playerStateNow.copy(
-            ship = initialShip,
-            version = playerStateNow.version + 1
-        )
+        val updated = playerStateNow.withShip(initialShip)
         playerEngine.restore(updated)
     }
 
@@ -711,7 +709,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
 
     // 14. Player ship ref
     val playerShipRef = (playerEngine.current() as? Result.Success)?.value?.let { s ->
-        if (s is PlayerState.Active) s.ship else null
+        if (s is PlayerState.Active) s.activeShip else null
     } ?: throw IllegalStateException("Player ship not initialized")
 
     val playerShipId = playerShipRef.id
