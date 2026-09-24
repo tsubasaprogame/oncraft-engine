@@ -1,10 +1,10 @@
-# OnCraft — AI Context (2026-09-24, v5.2)
+# OnCraft — AI Context (2026-09-25, v5.3)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-15 (100%), TD-18 L1+L4, TD-4 (95%), :grid-model удалён,
-> 6 систем пересобраны, AI Profile, TD-20 design finalized, слоты универсальные.
-> v5.2: TD-5 отменён (@JsonCreator — правильный), parallel planning, autopilot flag,
-> kill credit MVP, PowerProfile.
+> Обновлён: TD-8 (95%, кроме UI), TD-19, TD-20.0a, TD-20.0b-debug закрыты,
+> TD-18 на 100%. Созданы :combat-model + :combat-engine.
+> v5.3: WeaponSpec, PlayerState hangar (ships/activeShipId), CombatSession,
+> CLI debug-команды combat.*, docs/TD-20-design.md восстановлен.
 
 ## TL;DR
 
@@ -12,19 +12,43 @@
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 45 модулей, 900+ тестов, играбельный CLI + GUI, 6 систем
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ⚪ (Бой — следующий)
-- **Закрыто:** TD-6a, Фаза A, TD-15 (100%), TD-18 L1+L4, TD-4 (95%), TD-27
-- **Отменено:** TD-5 (@JsonCreator — правило было неверным, см. §3).
-- **Следующее:** TD-8 → TD-19 → TD-20 (бой)
+- **Состояние:** 47 модулей, 1000+ тестов, играбельный CLI + GUI, 6 систем, бой (модель)
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 (Бой — модель готова, GUI следующий)
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a, TD-20.0b-debug
+- **Отменено:** TD-5 (@JsonCreator — правило было неверным).
+- **Следующее:** TD-20.0c (GUI overlay) → TD-20.1 (стрельба)
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
-- **Особенность:** GigaCode ошибается → проверять Get-Content.
+- **Особенность:** GigaCode/flash ошибается → проверять Get-Content.
 
 ---
 
 ## 1. ЧТО РАБОТАЕТ
+
+**Корабли и модули (TD-8, TD-19):**
+- `Slot` + `SlotType` в :entity-model (универсальные — корабль, станция, планета).
+- `ShipBlueprint`: maxSlots, slots, baseMass, holdCapacity, image (AssetRef).
+- `ShipInstance`: slots, installedModules, slotAt(index).
+- `ModuleBlueprint`: id, name, type (SlotType), tier, hp, energyCost, stats, image, weaponSpec.
+- `WeaponSpec`: damage, range, fireRate, projectileSpeed, initiative, critSystemBias, autoRetarget, overdriveEffect.
+- `ModuleRegistry` + `FileModuleSource` (content/modules/).
+- `PlayerState.Active`: ships (List<ShipInstance>), activeShipId, legacy ship, computed activeShip.
+- 3 JSON-модуля: laser_mk1, shield_mk1, missile_light.
+
+**Asset-fallback (TD-8.1):**
+- `AssetRef` (custom, standard) + `AssetRegistry` (fallback chain: custom → standard → default[type] → error).
+- `content/blueprints/defaults/*.json` — 5 файлов (ship, module, planet, station, npc).
+
+**Combat (TD-20.0a + TD-20.0b-debug):**
+- `:combat-model`: CombatState, CombatPhase (IDLE/PLANNING/RESOLVING), CombatPlan.
+- `:combat-engine`: CombatSession (жизненный цикл фаз), CombatEngine (tick через FlightEngine).
+- CLI debug-команды: combat.start, combat.waypoint, combat.ready, combat.resolve, combat.status, combat.end.
+- docs/TD-20-design.md — полный combat design.
+
+**Content validation (TD-18 100%):**
+- DialogueValidator (cross-layer refs + internal navigation).
+- Интегрирован в AppContext (skip на ERROR, keep на WARNING).
 
 **Ядро:** квесты (.qm/.qmm), формулы, i18n EN+RU, галактика (6 систем), NPC, blueprint'ы (11), миссии (4), диалоги, player state, save/load (format v1), EventBus (18+ типов).
 
@@ -232,7 +256,7 @@
 ## 4. ТЕХНИЧЕСКИЕ ДОЛГИ
 
 ### ✅ ЗАКРЫТО
-TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29, TD-30, TD-31, save reset v1, **TD-4.1–4.5, 4.7, 4.8**.
+TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29, TD-30, TD-31, save reset v1, **TD-4.1–4.5, 4.7, 4.8**, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-18.5c, TD-4.7c-lite.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило «не @JsonCreator в data-классах» **было неверным**. Признано ошибочным. `@JsonCreator` оставлен везде. См. §3.
@@ -241,37 +265,17 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29,
 
 **TD-4.6:** `Galaxy.systems: Map` → `systemIds: List` (lazy для сети). Отложено. 2-3 ч. Не блокер до TD-35.
 
-**TD-18 (остаток 25%):**
-- 18.5c DialogueValidator (1 диалог, не горит).
-- L2 Pre-generation (Фаза F).
-- L3 Runtime fallback (ContentResolver).
-- 3-4 часа.
+**TD-8.5:** UI слотов + список модулей. Отложен до TD-20.4 (делаем вместе с модульными повреждениями).
 
-### 🔴 КРИТИЧНО ДО БОЯ
+### 🔴 СЛЕДУЮЩЕЕ
 
-**TD-8: Корабли как data-driven система.**
-- `ShipBlueprint`: id, name, **maxSlots: Int**, slots [{type, index, x, y, locked, unlockCost?}], baseHp, baseMass, holdCapacity, image { custom, fallback }.
-- `ModuleBlueprint`: type, tier, stats, slotCompatibility.
-- `Loadout`: save = JSON.
-- **Hangar:** много корпусов, летает на одном (`Player.activeShipId`).
-- **Late-game = большие корпуса.**
-- **UI:** слоты + список модулей **по типу слота**. Только то, что влезает.
-- **Ограничение = UI.** Никаких tier/weight/power на MVP.
-- 3-4 дня, 🟡.
+**TD-20.0c: Combat GUI overlay.** Кнопка «Готов», waypoint по клику, auto-pause каждые 3 сек, force-continue. 1-2 дня, 🟢.
 
-**TD-19: Data-driven оружие.**
-`WeaponBlueprint`: damage, range, fireRate, energyCost (per weapon), projectileSpeed, initiative, critSystemBias, autoRetarget, overdriveEffect.
-1-2 дня, 🟢.
+**TD-20.1: Стрельба.** Орудия, цели, клик-клик. Выстрел по инициативе. Урон в корпус. Auto-retarget: заглушка. 3-4 дня.
 
-**TD-20: Combat engine.**
-Полный design doc: `docs/TD-20-design.md`.
-7 подшагов. MVP: 4-5 недель.
-Ключевое: parallel planning, autopilot flag per-weapon, kill credit MVP, PowerProfile.
-MVP-scope + сетевой контракт (§7.12, §7.13). AiProfile (§7.14).
+**TD-20.2–20.6:** см. §7.15.
 
-**TD-20.1: Combat post-MVP.**
-Инерция, коллизии, регенератор/робот, артефакты, overdrive-эффекты, пресеты.
-2-3 недели, 🟢.
+Остальное (TD-6b, TD-6c, TD-35, TD-36, Save-1..4, физика) — оставить как есть.
 
 ### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
@@ -315,22 +319,26 @@ TD-32 (спрайты планет — сейчас одноцветные), TD-
 ## 5. ПОРЯДОК РАБОТ
 
 **Фазы (порядок):**
-1. ✅ **TD-15** закрыт.
-2. ✅ **TD-18 L1+L4** закрыт.
-3. ✅ **TD-4** (95%) — 4.6 отложено.
-4. ❌ **TD-5** отменён.
-5. **TD-8** (3-4 дня): blueprint-система + слоты + asset-fallback.
-6. **TD-19** (1-2 дня) → **TD-20** (4-5 нед, 🟡) → **TD-20.1** (2-3 нед, 🟢).
-7. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22.
-8. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
-9. **Контент** (месяцы): расширение до 20-30 систем.
-10. **Кооп** (4.5–5.5 нед, 🟡): TD-35.
-11. **Director + LLM** (8-10 нед).
-12. **UI полный** (7-9 нед).
-13. **Network + Platform** (2-3 мес).
+1. ✅ TD-15 закрыт.
+2. ✅ TD-18 (100%) закрыт.
+3. ✅ TD-4 (95%) — 4.6 отложено.
+4. ✅ TD-8 (95%, кроме UI) — TD-8.5 отложен до TD-20.4.
+5. ✅ TD-19 закрыт.
+6. ✅ TD-20.0a закрыт.
+7. ✅ TD-20.0b-debug закрыт.
+8. **TD-20.0c** (1-2 дня, 🟢): GUI overlay.
+9. **TD-20.1** (3-4 дня): стрельба → **первая видимость.**
+10. **TD-20.2–20.6** (2-3 недели): доработка боя.
+11. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22, TD-8.5.
+12. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
+13. **Контент** (месяцы): расширение до 20-30 систем.
+14. **Кооп** (4.5–5.5 нед, 🟡): TD-35.
+15. **Director + LLM** (8-10 нед).
+16. **UI полный** (7-9 нед).
+17. **Network + Platform** (2-3 мес).
 
-**До играбельного боя: 4-6 недель.**
-**До Steam-готов: 4-6 месяцев.**
+**До играбельного боя с GUI: 2-3 недели.**
+**До Steam-готов: 3-5 месяцев.**
 **До 1.0: 12-18 месяцев.**
 
 **Критические зависимости:**
@@ -441,7 +449,7 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 ## 7. COMBAT DESIGN
 
-Полный design doc: `docs/TD-20-design.md`. Здесь — резюме.
+Полный design doc: `docs/TD-20-design.md` (восстановлен в v5.3, 240+ строк).
 
 ### 7.0 Философия
 **Пошаговый, тактический, инженерный.** Три слова: энергия, повреждения, кооп.
@@ -514,6 +522,12 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 - **Отмена:** весь planning одним кликом.
 
 **Валидация перед «Готов»:** все орудия имеют цель, все точки заданы. Warning, не блок.
+
+### Триггеры боя и паузы
+- Начало боя: урон по игроку → принудительная пауза → PLANNING. Не кнопка.
+- TD-20.0: вход через debug-команду combat.start.
+- Пауза для лута: если не отжата пауза, авто-pause после такта.
+- Auto-pause каждые 3 сек в RESOLVING.
 
 **Resolution (3 сек):**
 - Корабли двигаются по траекториям (прямая на MVP).
@@ -759,6 +773,7 @@ oncraft/
 ├── :dialogue-model, :dialogue-engine
 ├── :blueprint-model, :blueprint-engine
 ├── :content-validator           ← TD-18
+├── :combat-model, :combat-engine   ← TD-20.0a (CombatState, CombatSession)
 ├── :system-state, :tick-model, :flight-engine
 ├── :event-model, :event-engine
 ├── :multiplayer-model, :multiplayer-engine (заглушка)
@@ -777,6 +792,14 @@ oncraft/
 │   ├── MissionValidator.kt, BlueprintValidator.kt
 │   ├── FactionValidator.kt, DuplicateIdValidator.kt
 │
+├── entity-model/.../Slot.kt, SlotType.kt           ← TD-8.2
+├── blueprint-model/.../ModuleBlueprint.kt, ModuleRegistry.kt, WeaponSpec.kt, AssetRef.kt
+├── blueprint-engine/.../AssetRegistry.kt           ← TD-8.1
+├── combat-model/.../CombatState.kt, CombatPhase.kt, CombatPlan.kt
+├── combat-engine/.../CombatEngine.kt, CombatSession.kt
+├── ui-cli/.../handler/CombatHandler.kt
+├── app/.../source/FileModuleSource.kt, FileAssetDefaultsSource.kt
+│
 ├── tick-model/src/main/kotlin/org/oncraft/tick/model/
 │   ├── GameTime.kt, TimeScale.kt, TickConfig.kt
 │   ├── PausePolicy.kt, TickAccumulator.kt
@@ -791,7 +814,8 @@ oncraft/
 ├── content/
 │   ├── systems/*.json (6: sol, alpha_centauri, sirius, tau_ceti, ironhold, blackwater)
 │   ├── blueprints/*.json (11)
-│   ├── blueprints/defaults/
+│   ├── blueprints/defaults/ (5: ship, module, planet, station, npc)
+│   ├── modules/ (3: laser_mk1, shield_mk1, missile_light)
 │   ├── missions/*.json (4)
 │   ├── dialogues/*.json (1)
 │   └── factions/*.json (7)
@@ -943,4 +967,4 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-24 v5.2.*
+*Версия: 2026-09-25 v5.3.*
