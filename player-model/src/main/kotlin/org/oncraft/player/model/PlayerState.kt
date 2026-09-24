@@ -1,5 +1,6 @@
 package org.oncraft.player.model
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -37,6 +38,21 @@ sealed interface PlayerState {
         @JsonProperty("version") override val version: Long = 0L,
         @JsonProperty("locale") override val locale: String = "en",
         @JsonProperty("missionLog") override val missionLog: MissionLog = MissionLog.EMPTY,
-        @JsonProperty("brokenRefs") override val brokenRefs: List<String> = emptyList()
-    ) : PlayerState
+        @JsonProperty("brokenRefs") override val brokenRefs: List<String> = emptyList(),
+        @JsonProperty("ships") val ships: List<ShipInstance> = emptyList(),
+        @JsonProperty("activeShipId") val activeShipId: String? = null
+    ) : PlayerState {
+
+        /**
+         * Резолвит активный корабль по цепочке:
+         * 1. ships.firstOrNull { it.id == activeShipId } (save v2)
+         * 2. ship (legacy, save v1)
+         * 3. ships.firstOrNull() (fallback)
+         */
+        @get:JsonIgnore
+        val activeShip: ShipInstance?
+            get() = ships.find { it.id == activeShipId }
+                ?: ship
+                ?: ships.firstOrNull()
+    }
 }

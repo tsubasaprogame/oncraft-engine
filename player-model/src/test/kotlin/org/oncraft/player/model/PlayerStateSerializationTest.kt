@@ -93,8 +93,8 @@ class PlayerStateSerializationTest {
         val restored = mapper.readValue(json, PlayerState::class.java) as PlayerState.Active
 
         assertEquals(original, restored)
-        assertEquals(ship, restored.ship)
-        assertEquals("freighter", restored.ship!!.templateId)
+        assertEquals(ship, restored.activeShip)
+        assertEquals("freighter", restored.activeShip!!.templateId)
     }
 
     @Test
@@ -171,5 +171,35 @@ class PlayerStateSerializationTest {
         val state = mapper.readValue(json, PlayerState::class.java)
         assertTrue(state is PlayerState.Active)
         assertEquals(emptyList<String>(), (state as PlayerState.Active).brokenRefs)
+    }
+
+    @Test
+    fun `deserialize legacy save with only ship field`() {
+        val json = """
+        {
+          "type": "active",
+          "playerId": "p1",
+          "name": "Ranger",
+          "credits": 1000,
+          "inventory": { "slots": {} },
+          "ship": {
+            "id": "s1",
+            "templateId": "cruiser",
+            "name": "Cruiser",
+            "hullHp": 150, "maxHullHp": 150,
+            "shieldHp": 75, "maxShieldHp": 75,
+            "fuel": 30.0, "maxFuel": 30.0,
+            "cargoCapacity": 10, "speed": 5,
+            "stats": {}
+          },
+          "version": 1
+        }
+        """.trimIndent()
+        val state = mapper.readValue(json, PlayerState::class.java) as PlayerState.Active
+
+        assertEquals("s1", state.ship?.id)
+        assertEquals(0, state.ships.size)
+        assertEquals(null, state.activeShipId)
+        assertEquals("s1", state.activeShip?.id)
     }
 }

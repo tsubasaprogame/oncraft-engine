@@ -27,8 +27,33 @@ fun PlayerState.withReputation(factionId: String, value: Int): PlayerState.Activ
 }
 
 fun PlayerState.withShip(ship: ShipInstance?): PlayerState.Active {
-    return (this as? PlayerState.Active)?.copy(ship = ship, version = version + 1)
-        ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
+    return (this as? PlayerState.Active)?.let { state ->
+        if (ship == null) {
+            state.copy(
+                ship = null,
+                ships = emptyList(),
+                activeShipId = null,
+                version = state.version + 1
+            )
+        } else {
+            val existing = state.ships.filter { it.id != ship.id }
+            state.copy(
+                ship = null,
+                ships = existing + ship,
+                activeShipId = ship.id,
+                version = state.version + 1
+            )
+        }
+    } ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
+}
+
+fun PlayerState.withActiveShip(shipId: String?): PlayerState.Active {
+    return (this as? PlayerState.Active)?.let { state ->
+        require(shipId == null || state.ships.any { it.id == shipId }) {
+            "Ship '$shipId' not in hangar"
+        }
+        state.copy(activeShipId = shipId, version = state.version + 1)
+    } ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
 
 fun PlayerState.withLocale(locale: String): PlayerState.Active {
