@@ -27,7 +27,6 @@ fun QuestState.withLocation(id: String): QuestState = when (this) {
         visitedLocationIds = visitedLocationIds,
         reason = reason
     )
-    else -> this
 }
 
 fun QuestState.withParameter(key: String, value: Any): QuestState =
@@ -53,7 +52,6 @@ private fun QuestState.copyParameters(newParams: Map<String, Any>): QuestState =
         visitedLocationIds = visitedLocationIds,
         reason = reason
     )
-    else -> this
 }
 
 fun QuestState.withVisit(locationId: String): QuestState =
@@ -79,7 +77,6 @@ private fun QuestState.copyVisits(newVisits: Set<String>): QuestState = when (th
         visitedLocationIds = newVisits,
         reason = reason
     )
-    else -> this
 }
 
 fun QuestState.toCompleted(): QuestState = when (this) {
@@ -91,7 +88,6 @@ fun QuestState.toCompleted(): QuestState = when (this) {
     )
     is CompletedQuestState -> this
     is FailedQuestState -> this
-    else -> this
 }
 
 fun QuestState.toFailed(reason: String): QuestState = when (this) {
@@ -104,5 +100,4 @@ fun QuestState.toFailed(reason: String): QuestState = when (this) {
     )
     is CompletedQuestState -> this
     is FailedQuestState -> this
-    else -> this
 }
