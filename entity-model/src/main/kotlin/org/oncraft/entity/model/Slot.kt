@@ -1,0 +1,51 @@
+package org.oncraft.entity.model
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+
+/**
+ * Универсальный слот. Используется в корабле, инвентаре, станции, планете.
+ *
+ * В blueprint слот идёт с moduleId = null (пустой).
+ * В save слот идёт с moduleId != null (заполнен).
+ * Один тип — минимум маппинга при serialize/deserialize.
+ *
+ * @param type тип слота (WEAPON, SHIELD, ENGINE, REACTOR, CARGO, SPECIAL)
+ * @param index позиция в сетке слотов
+ * @param x координата для UI
+ * @param y координата для UI
+ * @param locked true = слот заблокирован (открывается на станции за кредиты)
+ * @param unlockCost цена разблокировки, null если locked = false
+ * @param moduleId id установленного модуля, null если слот пуст
+ */
+data class Slot @JsonCreator constructor(
+    @JsonProperty("type") val type: SlotType,
+    @JsonProperty("index") val index: Int,
+    @JsonProperty("x") val x: Int = 0,
+    @JsonProperty("y") val y: Int = 0,
+    @JsonProperty("locked") val locked: Boolean = false,
+    @JsonProperty("unlockCost") val unlockCost: Long? = null,
+    @JsonProperty("moduleId") val moduleId: String? = null
+) {
+    @get:JsonIgnore
+    val isEmpty: Boolean get() = moduleId.isNullOrBlank()
+
+    @get:JsonIgnore
+    val isUsable: Boolean get() = !locked
+
+    /**
+     * Установить модуль в слот. Требует, чтобы слот был не заблокирован.
+     * moduleId заменяется целиком (перезапись без предварительного очищения).
+     */
+    fun withModule(moduleId: String): Slot {
+        require(moduleId.isNotBlank()) { "moduleId must not be blank" }
+        require(!locked) { "Cannot install module into locked slot" }
+        return copy(moduleId = moduleId)
+    }
+
+    /**
+     * Очистить слот. Не трогает locked/unlockCost.
+     */
+    fun cleared(): Slot = copy(moduleId = null)
+}
