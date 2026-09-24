@@ -35,6 +35,8 @@ import org.oncraft.player.model.withBrokenRefs
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.validation.QuestValidator
 import org.oncraft.app.source.FileQuestIndexSource
+import org.oncraft.app.source.FileModuleSource
+import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.QuestCompletedRule
 import org.oncraft.ship.model.ShipInstance
@@ -80,12 +82,14 @@ class AppContext(
     val blueprintSource: FileBlueprintSource,
     val missionSource: FileMissionSource,
     val dialogueSource: FileDialogueSource,
+    val moduleSource: FileModuleSource,
 
     val templateRegistry: TemplateRegistry,
     val factionRegistry: FactionRegistry,
     val blueprintRegistry: BlueprintRegistry,
     val missionRegistry: MissionRegistry,
     val dialogueRegistry: DialogueRegistry,
+    val moduleRegistry: ModuleRegistry,
 
     val eventBus: org.oncraft.event.model.EventBus,
     val eventBusHolder: EventBusHolder,
@@ -553,6 +557,23 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     val instanceRegistry = InstanceRegistry()
     val systemSpawner = SystemSpawner(blueprintRegistry, blueprintSpawner, instanceRegistry)
 
+    // 10.5 Modules
+    val modulesDir = Paths.get(
+        System.getProperty("oncraft.modules.dir") ?: "content/modules"
+    )
+    val moduleSource = FileModuleSource(modulesDir)
+    val moduleRegistry = ModuleRegistry()
+    val loadedModules = when (val loaded = moduleSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
+    }
+    val validModules = filterDuplicates(loadedModules, { it.id }, "module")
+    validModules.forEach { moduleRegistry.register(it) }
+    System.err.println("Loaded ${moduleRegistry.size()} modules")
+
     // 11. Missions
     val missionsDir = Paths.get(
         System.getProperty("oncraft.missions.dir") ?: "content/missions"
@@ -734,11 +755,13 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         blueprintSource = blueprintSource,
         missionSource = missionSource,
         dialogueSource = dialogueSource,
+        moduleSource = moduleSource,
         templateRegistry = templateRegistry,
         factionRegistry = factionRegistry,
         blueprintRegistry = blueprintRegistry,
         missionRegistry = missionRegistry,
         dialogueRegistry = dialogueRegistry,
+        moduleRegistry = moduleRegistry,
         eventBus = eventBus,
         eventBusHolder = eventBusHolder,
         questEngine = questEngine,
