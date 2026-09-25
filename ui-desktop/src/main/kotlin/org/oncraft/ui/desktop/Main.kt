@@ -105,6 +105,7 @@ private fun OnCraftApp(ctx: AppContext) {
     var lastTickTimeNanos by remember { mutableStateOf(0L) }
     var renderAlpha by remember { mutableStateOf(0f) }
     var prevShips by remember { mutableStateOf<Map<String, org.oncraft.entity.model.Coordinates>>(emptyMap()) }
+    var prevCelestial by remember { mutableStateOf<Map<String, org.oncraft.entity.model.Coordinates>>(emptyMap()) }
     // Game speed multiplier (0.5x .. 5x). Tick rate is fixed (TickConfig.LOGIC_HZ).
     var timeScale by remember { mutableStateOf(TimeScale.NORMAL) }
     // TODO (TD-15.3): hard-coded until GameState exists (TD-10).
@@ -174,8 +175,19 @@ private fun OnCraftApp(ctx: AppContext) {
                 val session = ctx.sessionLoader(sysScreen.systemId)
                 // Capture positions BEFORE tick (for interpolation).
                 prevShips = session?.state?.ships?.mapValues { it.value.coordinates } ?: emptyMap()
+                prevCelestial = session?.let { s ->
+                    val t = s.state.tick
+                    val m = mutableMapOf<String, org.oncraft.entity.model.Coordinates>()
+                    s.map.planets.forEach { p ->
+                        m[p.id] = p.positionAt(t)
+                        p.moons.forEach { moon -> m["moon:${moon.id}"] = p.positionOfMoon(moon, t) }
+                    }
+                    s.map.stations.forEach { st -> m["st:${st.stationId}"] = st.positionAt(t) }
+                    m
+                } ?: emptyMap()
                 session?.tick(1)
                 tickCounter++
+                renderAlpha = 0f
 
                 // Auto-land when target reached.
                 val pending = pendingLandId
@@ -369,6 +381,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                     session = session,
                                     tickCounter = tickCounterVal,
                                     prevShips = prevShips,
+                                    prevCelestial = prevCelestial,
                                     renderAlpha = renderAlpha,
                                     onBack = { screen = Screen.Galaxy },
                                     onWorldClick = { coords ->

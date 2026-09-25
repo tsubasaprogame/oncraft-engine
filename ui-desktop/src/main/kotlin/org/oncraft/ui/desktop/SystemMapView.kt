@@ -2,8 +2,6 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -36,7 +34,6 @@ import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.i18n.Messages
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.exp
 
 private fun lerp(a: Int, b: Int, t: Float): Int =
@@ -60,6 +57,7 @@ fun SystemMapView(
     session: FlightSession,
     tickCounter: Int,
     prevShips: Map<String, org.oncraft.entity.model.Coordinates>,
+    prevCelestial: Map<String, org.oncraft.entity.model.Coordinates>,
     renderAlpha: Float,
     onBack: () -> Unit,
     onWorldClick: (org.oncraft.entity.model.Coordinates) -> Unit,
@@ -121,10 +119,28 @@ fun SystemMapView(
             }
         }
 
-        val playerCoordsForCamera = session.playerShip()?.coordinates
-        if (followPlayer && playerCoordsForCamera != null) {
-            cameraCenterX = playerCoordsForCamera.x.toFloat()
-            cameraCenterY = playerCoordsForCamera.y.toFloat()
+        fun celestialPos(
+            id: String,
+            cur: org.oncraft.entity.model.Coordinates
+        ): Offset {
+            val prev = prevCelestial[id]
+            val interp = if (prev != null) {
+                org.oncraft.entity.model.Coordinates(
+                    lerp(prev.x, cur.x, renderAlpha),
+                    lerp(prev.y, cur.y, renderAlpha)
+                )
+            } else cur
+            return toScreen(interp.x, interp.y)
+        }
+
+        val playerForCamera = session.playerShip()
+        if (followPlayer && playerForCamera != null) {
+            val cur = playerForCamera.coordinates
+            val prev = prevShips[playerForCamera.shipId]
+            val interpX = if (prev != null) lerp(prev.x, cur.x, renderAlpha) else cur.x
+            val interpY = if (prev != null) lerp(prev.y, cur.y, renderAlpha) else cur.y
+            cameraCenterX = interpX.toFloat()
+            cameraCenterY = interpY.toFloat()
         }
 
         // Слой 1: Canvas — фигуры
@@ -138,78 +154,87 @@ fun SystemMapView(
             Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val isSecondary = currentEvent.buttons.isSecondaryPressed
-                        val isPrimary = currentEvent.buttons.isPrimaryPressed
+                    awaitPointerEventScope {
+                        var rmbDrag = false
+                        var lastPos: androidx.compose.ui.geometry.Offset? = null
 
-                        // ПКМ (или ЛКМ+ПКМ) — панорама
-                        if (isSecondary) {
-                            var lastPos = down.position
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                val delta = change.position - lastPos
-                                if (delta.getDistance() > 0f) {
-                                    change.consume()
-                                    followPlayer = false
-                                    cameraCenterX = currentCameraX - delta.x / currentScale
-                                    cameraCenterY = currentCameraY - delta.y / currentScale
-                                }
-                                lastPos = change.position
-                            }
-                            return@awaitEachGesture
-                        }
-
-                        // ЛКМ — tap или double-tap
-                        if (!isPrimary) return@awaitEachGesture
-
-                        val downPos = down.position
-                        var totalDrag = 0f
-                        var lastPos = down.position
+                        var lmbDownPos: androidx.compose.ui.geometry.Offset? = null
+                        var lmbDownTime: Long = 0L
+                        var lmbLastClickPos: androidx.compose.ui.geometry.Offset? = null
+                        var lmbLastClickTime: Long = 0L
+                        var lmbDragDistance = 0f
 
                         while (true) {
                             val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val delta = change.position - lastPos
-                            totalDrag += delta.getDistance()
-                            lastPos = change.position
-                        }
+                            val change = event.changes.firstOrNull() ?: continue
+                            val pos = change.position
 
-                        // Если был drag — не клик
-                        if (totalDrag > 8f) return@awaitEachGesture
-
-                        // Клик. Проверяем двойной: ждём до 300 мс второй down
-                        val world = screenToWorld(
-                            downPos, currentWidthPx, currentHeightPx,
-                            currentScale, currentCameraX, currentCameraY
-                        )
-
-                        val secondDown = withTimeoutOrNull(300L) {
-                            awaitFirstDown(requireUnconsumed = false)
-                        }
-
-                        if (secondDown != null) {
-                            // Двойной клик. Считаем его по первой позиции — если второй в 20px от первого
-                            val dx = (secondDown.position.x - downPos.x)
-                            val dy = (secondDown.position.y - downPos.y)
-                            if (dx * dx + dy * dy < 400f) {
-                                // ждём up второго
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull { it.id == secondDown.id } ?: break
-                                    if (!ch.pressed) break
+                            when (event.type) {
+                                androidx.compose.ui.input.pointer.PointerEventType.Press -> {
+                                    if (event.buttons.isSecondaryPressed) {
+                                        rmbDrag = true
+                                        lastPos = pos
+                                        System.err.println("[Pointer] RMB press at $pos")
+                                    } else if (event.buttons.isPrimaryPressed) {
+                                        lmbDownPos = pos
+                                        lmbDownTime = System.currentTimeMillis()
+                                        lmbDragDistance = 0f
+                                        System.err.println("[Pointer] LMB press at $pos")
+                                    }
                                 }
-                                onWorldDoubleClick(world)
-                            } else {
-                                // второй down в другом месте — это одиночный + новый клик
-                                onWorldClick(world)
+
+                                androidx.compose.ui.input.pointer.PointerEventType.Move -> {
+                                    if (rmbDrag && lastPos != null) {
+                                        val delta = pos - lastPos!!
+                                        val panSpeed = 3.0f  // чувствительность (было 1.5, увеличено по фидбэку)
+                                        followPlayer = false
+                                        cameraCenterX = currentCameraX - delta.x / currentScale * panSpeed
+                                        cameraCenterY = currentCameraY - delta.y / currentScale * panSpeed
+                                        lastPos = pos
+                                    } else if (lmbDownPos != null && lastPos != null) {
+                                        lmbDragDistance += (pos - lastPos!!).getDistance()
+                                    }
+                                    lastPos = pos
+                                }
+
+                                androidx.compose.ui.input.pointer.PointerEventType.Release -> {
+                                    if (rmbDrag && !event.buttons.isSecondaryPressed) {
+                                        rmbDrag = false
+                                        lastPos = null
+                                        System.err.println("[Pointer] RMB release")
+                                    }
+                                    if (lmbDownPos != null && !event.buttons.isPrimaryPressed) {
+                                        val now = System.currentTimeMillis()
+                                        val wasDrag = lmbDragDistance > 8f
+                                        val wasShortClick = (now - lmbDownTime) < 300L
+
+                                        if (!wasDrag && wasShortClick) {
+                                            // Клик ЛКМ. Проверяем двойной
+                                            val isDouble = lmbLastClickPos != null
+                                                && (now - lmbLastClickTime) < 350L
+                                                && (pos - lmbLastClickPos!!).getDistance() < 20f
+
+                                            val world = screenToWorld(pos, currentWidthPx, currentHeightPx,
+                                                currentScale, currentCameraX, currentCameraY)
+
+                                            if (isDouble) {
+                                                System.err.println("[Pointer] LMB double-click at $pos")
+                                                onWorldDoubleClick(world)
+                                                lmbLastClickPos = null
+                                                lmbLastClickTime = 0L
+                                            } else {
+                                                System.err.println("[Pointer] LMB single-click at $pos")
+                                                onWorldClick(world)
+                                                lmbLastClickPos = pos
+                                                lmbLastClickTime = now
+                                            }
+                                        }
+                                        lmbDownPos = null
+                                        lmbDragDistance = 0f
+                                    }
+                                    lastPos = null
+                                }
                             }
-                        } else {
-                            // Одиночный клик
-                            onWorldClick(world)
                         }
                     }
                 }
@@ -222,37 +247,33 @@ fun SystemMapView(
 
             // Звезда в центре — жёлтый круг
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
-            drawCircle(Color(0xFFFF9800), radius = 16f * pointScale, center = starPos)
+            drawCircle(Color(0xFFFF9800), radius = 32f * pointScale, center = starPos)
 
             // Jump points — фиолетовые
             systemMap.jumpPoints.forEach { jp ->
                 val pos = toScreen(jp.coordinates.x, jp.coordinates.y)
-                drawCircle(Color(0xFF9C27B0), radius = 8f * pointScale, center = pos)
+                drawCircle(Color(0xFF9C27B0), radius = 10f * pointScale, center = pos)
             }
 
             // Станции — оранжевые квадраты
             systemMap.stations.forEach { st ->
-                val pos = toScreen(st.positionAt(tick).x, st.positionAt(tick).y)
+                val pos = celestialPos("st:${st.stationId}", st.positionAt(tick))
                 drawRect(
                     color = Color(0xFFFFA726),
-                    topLeft = Offset(pos.x - 8f * pointScale, pos.y - 8f * pointScale),
-                    size = Size(16f * pointScale, 16f * pointScale)
+                    topLeft = Offset(pos.x - 10f * pointScale, pos.y - 10f * pointScale),
+                    size = Size(20f * pointScale, 20f * pointScale)
                 )
             }
 
             // Планеты — голубые круги
             systemMap.planets.forEach { p ->
-                val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
-                drawCircle(Color(0xFF4FC3F7), radius = 12f * pointScale, center = pos)
+                val pos = celestialPos(p.id, p.positionAt(tick))
+                drawCircle(Color(0xFF4FC3F7), radius = 26f * pointScale, center = pos)
 
                 // Луны — серые точки поверх планет
-                val planetPos = p.positionAt(tick)
                 p.moons.forEach { m ->
-                    val mpos = toScreen(
-                        p.positionOfMoon(m, tick).x,
-                        p.positionOfMoon(m, tick).y
-                    )
-                    drawCircle(Color(0xFF78909C), radius = 5f * pointScale, center = mpos)
+                    val mpos = celestialPos("moon:${m.id}", p.positionOfMoon(m, tick))
+                    drawCircle(Color(0xFF78909C), radius = 10f * pointScale, center = mpos)
                 }
             }
 
@@ -262,12 +283,12 @@ fun SystemMapView(
                 val pos = toScreen(interp.x, interp.y)
                 val isPlayer = s.shipId == playerShipId
                 val color = shipColor(s)
-                val radius = (if (isPlayer) 9f else 6f) * pointScale
+                val radius = (if (isPlayer) 7f else 5f) * pointScale
                 drawCircle(color = color, radius = radius, center = pos)
                 if (isPlayer) {
                     drawCircle(
                         color = Color(0xFF000000),
-                        radius = (radius + 3f) * pointScale,
+                        radius = (radius + 2f) * pointScale,
                         center = pos,
                         style = Stroke(width = 2f)
                     )
@@ -277,7 +298,7 @@ fun SystemMapView(
 
         // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
-            val pos = toScreen(p.positionAt(tick).x, p.positionAt(tick).y)
+            val pos = celestialPos(p.id, p.positionAt(tick))
             Text(
                 text = p.id,
                 color = Color(0xFFB0C4DE),
@@ -289,7 +310,7 @@ fun SystemMapView(
             )
         }
         systemMap.stations.forEach { st ->
-            val pos = toScreen(st.positionAt(tick).x, st.positionAt(tick).y)
+            val pos = celestialPos("st:${st.stationId}", st.positionAt(tick))
             Text(
                 text = st.stationId,
                 color = Color(0xFFFFCC80),
