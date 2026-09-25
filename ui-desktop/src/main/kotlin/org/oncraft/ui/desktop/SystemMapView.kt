@@ -45,6 +45,26 @@ fun SystemMapView(
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
+    // Явное чтение Compose state — регистрирует зависимости recompose.
+    // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
+    val alphaNow = renderState.alpha
+    val tickCounterNow = renderState.tickCounter
+    val prevShipsNow = renderState.prevShips
+    val prevCelestialNow = renderState.prevCelestial
+    val camFollowNow = cameraState.followPlayer
+    val camZoomNow = cameraState.zoom
+    val camFreeXNow = cameraState.freeCenterX
+    val camFreeYNow = cameraState.freeCenterY
+
+    @Suppress("UNUSED_EXPRESSION") alphaNow
+    @Suppress("UNUSED_EXPRESSION") tickCounterNow
+    @Suppress("UNUSED_EXPRESSION") prevShipsNow
+    @Suppress("UNUSED_EXPRESSION") prevCelestialNow
+    @Suppress("UNUSED_EXPRESSION") camFollowNow
+    @Suppress("UNUSED_EXPRESSION") camZoomNow
+    @Suppress("UNUSED_EXPRESSION") camFreeXNow
+    @Suppress("UNUSED_EXPRESSION") camFreeYNow
+
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
     val playerShipId = session.playerShip()?.shipId
@@ -60,10 +80,13 @@ fun SystemMapView(
             renderState.interpolateShip(it.shipId, it.coordinates)
         }
         val playerInterpUpdated by rememberUpdatedState(playerInterp)
+        val widthPxUpdated by rememberUpdatedState(widthPx)
+        val heightPxUpdated by rememberUpdatedState(heightPx)
 
         val scale = cameraState.currentScale(
             widthPx, heightPx, systemMap.width, systemMap.height
         )
+        val scaleUpdated by rememberUpdatedState(scale)
 
         fun toScreen(x: Int, y: Int): Offset =
             cameraState.worldToScreen(
@@ -72,10 +95,15 @@ fun SystemMapView(
                 playerInterp
             )
 
-        fun screenToWorld(offset: Offset): org.oncraft.entity.model.Coordinates =
+        fun screenToWorld(
+            offset: Offset,
+            widthNow: Float,
+            heightNow: Float,
+            playerNow: org.oncraft.entity.model.Coordinates?
+        ): org.oncraft.entity.model.Coordinates =
             cameraState.screenToWorld(
-                offset, widthPx, heightPx, systemMap.width, systemMap.height,
-                playerInterp
+                offset, widthNow, heightNow, systemMap.width, systemMap.height,
+                playerNow
             )
 
         fun shipColor(s: org.oncraft.system.state.ShipInSpace): Color {
@@ -139,7 +167,7 @@ fun SystemMapView(
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
                                     if (rmbDrag && lastPos != null) {
                                         val delta = pos - lastPos!!
-                                        cameraState.panBy(delta.x, delta.y, scale, playerInterpUpdated)
+                                        cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpUpdated)
                                         lastPos = pos
                                     } else if (lmbDownPos != null && lastPos != null) {
                                         lmbDragDistance += (pos - lastPos!!).getDistance()
@@ -164,7 +192,7 @@ fun SystemMapView(
                                                 && (now - lmbLastClickTime) < 350L
                                                 && (pos - lmbLastClickPos!!).getDistance() < 20f
 
-                                            val world = screenToWorld(pos)
+                                            val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
 
                                             if (isDouble) {
                                                 System.err.println("[Pointer] LMB double-click at $pos")
