@@ -33,14 +33,16 @@ class RenderState {
         private set
 
     // prev-координаты меняются редко — но если их читает рендер, тоже должны быть State
-    var prevShips: Map<String, Coordinates> by mutableStateOf(emptyMap())
+    var prevShips: Map<String, Pair<Float, Float>> by mutableStateOf(emptyMap())
         private set
     var prevCelestial: Map<String, Pair<Float, Float>> by mutableStateOf(emptyMap())
         private set
     private var lastTickNanos: Long = 0L  // не читается рендером — обычный var
 
     fun capturePrev(session: FlightSession) {
-        prevShips = session.state.ships.mapValues { (_, s) -> s.coordinates }
+        prevShips = session.state.ships.mapValues { (_, s) ->
+            Pair(s.coordinates.x.toFloat(), s.coordinates.y.toFloat())
+        }
         val tick = session.state.tick
         val renderTick = tick + LOOK_AHEAD_TICKS
         val celestial = mutableMapOf<String, Pair<Float, Float>>()
@@ -72,11 +74,12 @@ class RenderState {
             .coerceIn(0f, 1f)
     }
 
-    fun interpolateShip(shipId: String, current: Coordinates): Coordinates {
-        val prev = prevShips[shipId] ?: return current
-        return Coordinates(
-            lerp(prev.x, current.x, alpha),
-            lerp(prev.y, current.y, alpha)
+    fun interpolateShip(shipId: String, current: Coordinates): Pair<Float, Float> {
+        val curPair = Pair(current.x.toFloat(), current.y.toFloat())
+        val prev = prevShips[shipId] ?: return curPair
+        return Pair(
+            lerp(prev.first, curPair.first, alpha),
+            lerp(prev.second, curPair.second, alpha)
         )
     }
 

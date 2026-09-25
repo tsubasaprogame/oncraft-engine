@@ -84,7 +84,15 @@ fun SystemMapView(
         val playerInterp = playerShipForCam?.let {
             renderState.interpolateShip(it.shipId, it.coordinates)
         }
-        val playerInterpUpdated by rememberUpdatedState(playerInterp)
+        val playerInterpPair: Pair<Float, Float>? = playerInterp
+        val playerInterpForCamera: org.oncraft.entity.model.Coordinates? =
+            playerInterpPair?.let {
+                org.oncraft.entity.model.Coordinates(
+                    kotlin.math.round(it.first).toInt(),
+                    kotlin.math.round(it.second).toInt()
+                )
+            }
+        val playerInterpForCameraUpdated by rememberUpdatedState(playerInterpForCamera)
         val widthPxUpdated by rememberUpdatedState(widthPx)
         val heightPxUpdated by rememberUpdatedState(heightPx)
 
@@ -97,7 +105,7 @@ fun SystemMapView(
             cameraState.worldToScreen(
                 org.oncraft.entity.model.Coordinates(x, y),
                 widthPx, heightPx, systemMap.width, systemMap.height,
-                playerInterp
+                playerInterpForCamera
             )
 
         fun screenToWorld(
@@ -133,7 +141,7 @@ fun SystemMapView(
                 heightPx,
                 systemMap.width,
                 systemMap.height,
-                playerInterpUpdated
+                playerInterpForCamera
             )
         }
 
@@ -174,7 +182,7 @@ fun SystemMapView(
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
                                     if (rmbDrag && lastPos != null) {
                                         val delta = pos - lastPos!!
-                                        cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpUpdated)
+                                        cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpForCameraUpdated)
                                         lastPos = pos
                                     } else if (lmbDownPos != null && lastPos != null) {
                                         lmbDragDistance += (pos - lastPos!!).getDistance()
@@ -199,7 +207,7 @@ fun SystemMapView(
                                                 && (now - lmbLastClickTime) < 350L
                                                 && (pos - lmbLastClickPos!!).getDistance() < 20f
 
-                                            val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
+                                            val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpForCameraUpdated)
 
                                             if (isDouble) {
                                                 System.err.println("[Pointer] LMB double-click at $pos")
@@ -266,7 +274,11 @@ fun SystemMapView(
             // Корабли — жёлтые/цветные точки
             rawShips.forEach { s ->
                 val interp = renderState.interpolateShip(s.shipId, s.coordinates)
-                val pos = toScreen(interp.x, interp.y)
+                val pos = cameraState.worldToScreenFloat(
+                    interp.first, interp.second,
+                    widthPx, heightPx, systemMap.width, systemMap.height,
+                    playerInterpForCamera
+                )
                 val isPlayer = s.shipId == playerShipId
                 val color = shipColor(s)
                 val radius = (if (isPlayer) 7f else 5f) * pointScale
@@ -324,7 +336,11 @@ fun SystemMapView(
         // Подписи кораблей
         rawShips.forEach { s ->
             val interp = renderState.interpolateShip(s.shipId, s.coordinates)
-            val pos = toScreen(interp.x, interp.y)
+            val pos = cameraState.worldToScreenFloat(
+                interp.first, interp.second,
+                widthPx, heightPx, systemMap.width, systemMap.height,
+                playerInterpForCamera
+            )
             val isPlayer = s.shipId == playerShipId
             val label = if (isPlayer) "YOU"
                         else "${s.faction ?: "?"}: ${s.shipId.takeLast(8)}"
