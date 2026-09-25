@@ -37,8 +37,19 @@ class CameraState {
         zoom = (zoom * kotlin.math.exp(-deltaY * 0.15f)).coerceIn(0.3f, 30f)
     }
 
-    fun panBy(deltaX: Float, deltaY: Float, scale: Float, panSpeed: Float = 3.0f) {
-        followPlayer = false
+    fun panBy(
+        deltaX: Float,
+        deltaY: Float,
+        scale: Float,
+        playerInterp: Coordinates?,
+        panSpeed: Float = 3.0f
+    ) {
+        // При первом pan из режима follow — инициализируем freeCenter позицией игрока.
+        if (followPlayer && playerInterp != null) {
+            freeCenterX = playerInterp.x.toFloat()
+            freeCenterY = playerInterp.y.toFloat()
+            followPlayer = false
+        }
         freeCenterX -= deltaX / scale * panSpeed
         freeCenterY -= deltaY / scale * panSpeed
     }
@@ -52,7 +63,8 @@ class CameraState {
         playerInterp: Coordinates?
     ): Offset {
         val (cx, cy) = resolveCenter(playerInterp)
-        val baseScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val baseScale = fitScale * 1.5f
         val scale = baseScale * zoom
         val sx = widthPx / 2f + (world.x - cx) * scale
         val sy = heightPx / 2f + (world.y - cy) * scale
@@ -68,7 +80,8 @@ class CameraState {
         playerInterp: Coordinates?
     ): Coordinates {
         val (cx, cy) = resolveCenter(playerInterp)
-        val baseScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val baseScale = fitScale * 1.5f
         val scale = baseScale * zoom
         val wx = ((screen.x - widthPx / 2f) / scale + cx).toInt()
         val wy = ((screen.y - heightPx / 2f) / scale + cy).toInt()
@@ -76,7 +89,8 @@ class CameraState {
     }
 
     fun currentScale(widthPx: Float, heightPx: Float, mapWidth: Int, mapHeight: Int): Float {
-        val baseScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val baseScale = fitScale * 1.5f
         return baseScale * zoom
     }
 

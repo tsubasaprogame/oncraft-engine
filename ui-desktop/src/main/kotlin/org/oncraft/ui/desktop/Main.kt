@@ -23,10 +23,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.oncraft.app.AppContext
@@ -71,7 +74,15 @@ private sealed interface PlanetUiState {
 }
 
 fun main() = application {
-    Window(onCloseRequest = ::exitApplication, title = "OnCraft") {
+    val windowState = rememberWindowState(
+        size = DpSize(1400.dp, 900.dp),
+        position = WindowPosition(Alignment.Center)
+    )
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "OnCraft",
+        state = windowState
+    ) {
         MaterialTheme {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
@@ -102,6 +113,7 @@ fun main() = application {
 private fun OnCraftApp(ctx: AppContext) {
     var playerRefresh by remember { mutableStateOf(0) }
     val renderState = remember { org.oncraft.ui.desktop.render.RenderState() }
+    val cameraState = remember { org.oncraft.ui.desktop.render.CameraState() }
     // Game speed multiplier (0.5x .. 5x). Tick rate is fixed (TickConfig.LOGIC_HZ).
     var timeScale by remember { mutableStateOf(TimeScale.NORMAL) }
     // TODO (TD-15.3): hard-coded until GameState exists (TD-10).
@@ -166,13 +178,14 @@ private fun OnCraftApp(ctx: AppContext) {
 
             var landed = false
             var i = 0
+            var didTick = false
             while (i < step.ticksToRun) {
                 i++
                 val session = ctx.sessionLoader(sysScreen.systemId)
                 if (session != null) {
                     renderState.capturePrev(session)
                     session.tick(1)
-                    renderState.markTick(System.nanoTime())
+                    didTick = true
                 }
 
                 // Auto-land when target reached.
@@ -197,6 +210,9 @@ private fun OnCraftApp(ctx: AppContext) {
                     landed = true
                     break
                 }
+            }
+            if (didTick) {
+                renderState.markTick(System.nanoTime())
             }
 
             if (landed) continue
@@ -318,7 +334,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             onSystemClick = { screen = Screen.System(it) }
                         )
                         is Screen.System -> {
-                            val tickCounterVal = renderState.tickCounter
+
                             val session = remember(s.systemId) {
                                 ctx.sessionLoader(s.systemId)
                             }
@@ -362,10 +378,8 @@ private fun OnCraftApp(ctx: AppContext) {
                             if (session != null) {
                                 SystemMapView(
                                     session = session,
-                                    tickCounter = tickCounterVal,
-                                    prevShips = renderState.prevShips,
-                                    prevCelestial = renderState.prevCelestial,
-                                    renderAlpha = renderState.alpha,
+                                    renderState = renderState,
+                                    cameraState = cameraState,
                                     onBack = { screen = Screen.Galaxy },
                                     onWorldClick = { coords ->
                                         // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.

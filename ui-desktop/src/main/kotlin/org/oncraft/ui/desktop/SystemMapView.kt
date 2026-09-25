@@ -10,10 +10,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -30,84 +27,56 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.oncraft.space.model.StarSystem
-import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
+import org.oncraft.ui.desktop.render.RenderState
+import org.oncraft.ui.desktop.render.CameraState
+import org.oncraft.system.state.ShipInSpace
 import org.oncraft.i18n.Messages
-import kotlin.math.exp
-
-private fun lerp(a: Int, b: Int, t: Float): Int =
-    (a + (b - a) * t).toInt()
-
-private fun interpolateShip(
-    current: org.oncraft.entity.model.Coordinates,
-    prev: org.oncraft.entity.model.Coordinates?,
-    alpha: Float
-): org.oncraft.entity.model.Coordinates {
-    if (prev == null) return current
-    return org.oncraft.entity.model.Coordinates(
-        lerp(prev.x, current.x, alpha),
-        lerp(prev.y, current.y, alpha)
-    )
-}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SystemMapView(
     session: FlightSession,
-    tickCounter: Int,
-    prevShips: Map<String, org.oncraft.entity.model.Coordinates>,
-    prevCelestial: Map<String, org.oncraft.entity.model.Coordinates>,
-    renderAlpha: Float,
+    renderState: RenderState,
+    cameraState: CameraState,
     onBack: () -> Unit,
     onWorldClick: (org.oncraft.entity.model.Coordinates) -> Unit,
     onWorldDoubleClick: (org.oncraft.entity.model.Coordinates) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
-    // Регистрируем подписку Compose на tickCounter.
-    // Без этого перерисовки при tick не будет.
-    @Suppress("UNUSED_EXPRESSION")
-    tickCounter
-    @Suppress("UNUSED_EXPRESSION")
-    renderAlpha
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
     val playerShipId = session.playerShip()?.shipId
     val tick = session.state.tick
     val density = LocalDensity.current
-    var zoom by remember { mutableStateOf(1f) }
-    var cameraCenterX by remember { mutableStateOf(systemMap.width / 2f) }
-    var cameraCenterY by remember { mutableStateOf(systemMap.height / 2f) }
-    var followPlayer by remember { mutableStateOf(true) }
 
     BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
 
-        val mapW = systemMap.width.toDouble().coerceAtLeast(1.0)
-        val mapH = systemMap.height.toDouble().coerceAtLeast(1.0)
-        val baseScale = minOf(widthPx / mapW.toFloat(), heightPx / mapH.toFloat())
-        val scale = baseScale * zoom
-
-        fun toScreen(x: Int, y: Int): Offset {
-            val sx = widthPx / 2f + (x - cameraCenterX) * scale
-            val sy = heightPx / 2f + (y - cameraCenterY) * scale
-            return Offset(sx, sy)
+        val playerShipForCam = session.playerShip()
+        val playerInterp = playerShipForCam?.let {
+            renderState.interpolateShip(it.shipId, it.coordinates)
         }
+        val playerInterpUpdated by rememberUpdatedState(playerInterp)
 
-        fun screenToWorld(
-            offset: Offset,
-            widthNow: Float,
-            heightNow: Float,
-            scaleNow: Float,
-            camX: Float,
-            camY: Float
-        ): org.oncraft.entity.model.Coordinates {
-            val wx = ((offset.x - widthNow / 2f) / scaleNow + camX).toInt()
-            val wy = ((offset.y - heightNow / 2f) / scaleNow + camY).toInt()
-            return org.oncraft.entity.model.Coordinates(wx, wy)
-        }
+        val scale = cameraState.currentScale(
+            widthPx, heightPx, systemMap.width, systemMap.height
+        )
+
+        fun toScreen(x: Int, y: Int): Offset =
+            cameraState.worldToScreen(
+                org.oncraft.entity.model.Coordinates(x, y),
+                widthPx, heightPx, systemMap.width, systemMap.height,
+                playerInterp
+            )
+
+        fun screenToWorld(offset: Offset): org.oncraft.entity.model.Coordinates =
+            cameraState.screenToWorld(
+                offset, widthPx, heightPx, systemMap.width, systemMap.height,
+                playerInterp
+            )
 
         fun shipColor(s: org.oncraft.system.state.ShipInSpace): Color {
             val isPlayer = s.shipId == playerShipId
@@ -123,33 +92,17 @@ fun SystemMapView(
             id: String,
             cur: org.oncraft.entity.model.Coordinates
         ): Offset {
-            val prev = prevCelestial[id]
-            val interp = if (prev != null) {
-                org.oncraft.entity.model.Coordinates(
-                    lerp(prev.x, cur.x, renderAlpha),
-                    lerp(prev.y, cur.y, renderAlpha)
-                )
-            } else cur
-            return toScreen(interp.x, interp.y)
-        }
-
-        val playerForCamera = session.playerShip()
-        if (followPlayer && playerForCamera != null) {
-            val cur = playerForCamera.coordinates
-            val prev = prevShips[playerForCamera.shipId]
-            val interpX = if (prev != null) lerp(prev.x, cur.x, renderAlpha) else cur.x
-            val interpY = if (prev != null) lerp(prev.y, cur.y, renderAlpha) else cur.y
-            cameraCenterX = interpX.toFloat()
-            cameraCenterY = interpY.toFloat()
+            val prev = renderState.prevCelestial[id]
+            val a = renderState.alpha
+            val fx = if (prev != null) prev.x + (cur.x - prev.x) * a else cur.x.toFloat()
+            val fy = if (prev != null) prev.y + (cur.y - prev.y) * a else cur.y.toFloat()
+            return toScreen(
+                kotlin.math.round(fx).toInt(),
+                kotlin.math.round(fy).toInt()
+            )
         }
 
         // Слой 1: Canvas — фигуры
-        val currentWidthPx by rememberUpdatedState(widthPx)
-        val currentHeightPx by rememberUpdatedState(heightPx)
-        val currentScale by rememberUpdatedState(scale)
-        val currentCameraX by rememberUpdatedState(cameraCenterX)
-        val currentCameraY by rememberUpdatedState(cameraCenterY)
-        val currentFollow by rememberUpdatedState(followPlayer)
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -186,10 +139,7 @@ fun SystemMapView(
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
                                     if (rmbDrag && lastPos != null) {
                                         val delta = pos - lastPos!!
-                                        val panSpeed = 3.0f  // чувствительность (было 1.5, увеличено по фидбэку)
-                                        followPlayer = false
-                                        cameraCenterX = currentCameraX - delta.x / currentScale * panSpeed
-                                        cameraCenterY = currentCameraY - delta.y / currentScale * panSpeed
+                                        cameraState.panBy(delta.x, delta.y, scale, playerInterpUpdated)
                                         lastPos = pos
                                     } else if (lmbDownPos != null && lastPos != null) {
                                         lmbDragDistance += (pos - lastPos!!).getDistance()
@@ -214,12 +164,12 @@ fun SystemMapView(
                                                 && (now - lmbLastClickTime) < 350L
                                                 && (pos - lmbLastClickPos!!).getDistance() < 20f
 
-                                            val world = screenToWorld(pos, currentWidthPx, currentHeightPx,
-                                                currentScale, currentCameraX, currentCameraY)
+                                            val world = screenToWorld(pos)
 
                                             if (isDouble) {
                                                 System.err.println("[Pointer] LMB double-click at $pos")
                                                 onWorldDoubleClick(world)
+                                                cameraState.followPlayer = true
                                                 lmbLastClickPos = null
                                                 lmbLastClickTime = 0L
                                             } else {
@@ -240,10 +190,10 @@ fun SystemMapView(
                 }
                 .onPointerEvent(PointerEventType.Scroll) { event ->
                     val delta = event.changes.first().scrollDelta.y
-                    zoom = (zoom * exp(-delta * 0.15f)).coerceIn(0.3f, 30f)
+                    cameraState.applyZoom(delta)
                 }
         ) {
-            val pointScale = zoom.coerceIn(0.5f, 5f)
+            val pointScale = cameraState.pointScale()
 
             // Звезда в центре — жёлтый круг
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
@@ -279,7 +229,7 @@ fun SystemMapView(
 
             // Корабли — жёлтые/цветные точки
             rawShips.forEach { s ->
-                val interp = interpolateShip(s.coordinates, prevShips[s.shipId], renderAlpha)
+                val interp = renderState.interpolateShip(s.shipId, s.coordinates)
                 val pos = toScreen(interp.x, interp.y)
                 val isPlayer = s.shipId == playerShipId
                 val color = shipColor(s)
@@ -336,7 +286,7 @@ fun SystemMapView(
 
         // Подписи кораблей
         rawShips.forEach { s ->
-            val interp = interpolateShip(s.coordinates, prevShips[s.shipId], renderAlpha)
+            val interp = renderState.interpolateShip(s.shipId, s.coordinates)
             val pos = toScreen(interp.x, interp.y)
             val isPlayer = s.shipId == playerShipId
             val label = if (isPlayer) "YOU"
