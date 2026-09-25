@@ -1,10 +1,9 @@
-# OnCraft — AI Context (2026-09-25, v5.3)
+# OnCraft — AI Context (2026-09-25, v5.4)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-8 (95%, кроме UI), TD-19, TD-20.0a, TD-20.0b-debug закрыты,
-> TD-18 на 100%. Созданы :combat-model + :combat-engine.
-> v5.3: WeaponSpec, PlayerState hangar (ships/activeShipId), CombatSession,
-> CLI debug-команды combat.*, docs/TD-20-design.md восстановлен.
+> Обновлён: TD-20.0c.1 (GUI UX) закрыт. Мышь/зум/камера/клик-точка.
+> v5.4: SystemMapView UX (camera follow + zoom + click-to-move + без границ),
+> FlightEngine без clamp, rememberUpdatedState для stale-fix.
 
 ## TL;DR
 
@@ -12,15 +11,15 @@
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 47 модулей, 1000+ тестов, играбельный CLI + GUI, 6 систем, бой (модель)
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 (Бой — модель готова, GUI следующий)
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a, TD-20.0b-debug
+- **Состояние:** 47 модулей, 1000+ тестов, играбельный CLI + GUI (камера, зум, клик-точка), 6 систем
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 (Бой — модель + CLI debug + GUI UX готовы; overlay боя следующий)
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-20.0c (GUI overlay) → TD-20.1 (стрельба)
+- **Следующее:** TD-20.0c.2 (overlay боя в GUI) → TD-20.1 (стрельба)
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
-- **Особенность:** GigaCode/flash ошибается → проверять Get-Content.
+- **Особенность:** flash-модель ошибается → проверять Get-Content. UI тестирует ТОЛЬКО пользователь.
 
 ---
 
@@ -45,6 +44,17 @@
 - `:combat-engine`: CombatSession (жизненный цикл фаз), CombatEngine (tick через FlightEngine).
 - CLI debug-команды: combat.start, combat.waypoint, combat.ready, combat.resolve, combat.status, combat.end.
 - docs/TD-20-design.md — полный combat design.
+
+**GUI UX (TD-20.0c.1):**
+- SystemMapView: камера следует за игроком (LaunchedEffect → прямой if).
+- Zoom колесом мыши: 0.3x .. 30x, pointScale отдельно 0.5x .. 5x.
+- Клик по точке — waypoint (onWorldClick → setAutopilotTarget).
+- Клик по планете в радиусе 20 → автоподлёт/посадка (canLand + pendingLandId).
+- Клик по луне в радиусе 15 → подлёт.
+- Drag (левый, >8px threshold) — панорама, follow выключается.
+- Double-tap по кораблю игрока (радиус 30) — follow включается обратно.
+- Нет границ карты: FlightEngine.updatePosition без clamp.
+- Все pointerInput используют rememberUpdatedState для scale/camera/dimensions — фикс stale-state.
 
 **Content validation (TD-18 100%):**
 - DialogueValidator (cross-layer refs + internal navigation).
@@ -256,7 +266,7 @@
 ## 4. ТЕХНИЧЕСКИЕ ДОЛГИ
 
 ### ✅ ЗАКРЫТО
-TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29, TD-30, TD-31, save reset v1, **TD-4.1–4.5, 4.7, 4.8**, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-18.5c, TD-4.7c-lite.
+TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29, TD-30, TD-31, save reset v1, **TD-4.1–4.5, 4.7, 4.8**, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-18.5c, TD-4.7c-lite, TD-20.0c.1.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило «не @JsonCreator в data-классах» **было неверным**. Признано ошибочным. `@JsonCreator` оставлен везде. См. §3.
@@ -269,13 +279,15 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29,
 
 ### 🔴 СЛЕДУЮЩЕЕ
 
-**TD-20.0c: Combat GUI overlay.** Кнопка «Готов», waypoint по клику, auto-pause каждые 3 сек, force-continue. 1-2 дня, 🟢.
+**TD-20.0c.2: Combat GUI overlay.** Кнопка «Готов», фаза (IDLE/PLANNING/RESOLVING), waypoint в бою, auto-pause каждые 3 сек, force-continue. 1-2 дня, 🟢.
+
+**Control scheme redesign (по UX КР2):** ПКМ + drag → панорама. ЛКМ → waypoint. Double-ЛКМ по пустому → отжать паузу, полёт. Одинарный клик по планете → летит, не садится. Двойной клик по планете → автопилот + посадка. 2-3 часа.
+
+**Визуальный пакет (Фаза 3.5):** Спрайты планет/кораблей/станций/солнца/лун, фон звёзд, папка `content/assets/fx/` для эффектов. Инфраструктура готова (AssetRef + AssetRegistry), нужен рендер-слой. 1-2 дня.
 
 **TD-20.1: Стрельба.** Орудия, цели, клик-клик. Выстрел по инициативе. Урон в корпус. Auto-retarget: заглушка. 3-4 дня.
 
-**TD-20.2–20.6:** см. §7.15.
-
-Остальное (TD-6b, TD-6c, TD-35, TD-36, Save-1..4, физика) — оставить как есть.
+Остальное (TD-20.2–20.6, TD-6b, TD-6c, TD-35, TD-36, Save-1..4) — оставить.
 
 ### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
@@ -284,6 +296,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29,
 - **TD-7:** safeSpeed формула. 4 часа.
 - **TD-35:** Co-op. 4.5–5.5 недель, 🟡.
 - **TD-36:** UI Blueprint. 1-2 недели.
+- **TD-8.4a-gui:** В GUI не задан `oncraft.modules.dir` — `Loaded 0 modules`. Не блокер до TD-20.4. 30 мин.
 
 ### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 
@@ -319,25 +332,22 @@ TD-32 (спрайты планет — сейчас одноцветные), TD-
 ## 5. ПОРЯДОК РАБОТ
 
 **Фазы (порядок):**
-1. ✅ TD-15 закрыт.
-2. ✅ TD-18 (100%) закрыт.
-3. ✅ TD-4 (95%) — 4.6 отложено.
-4. ✅ TD-8 (95%, кроме UI) — TD-8.5 отложен до TD-20.4.
-5. ✅ TD-19 закрыт.
-6. ✅ TD-20.0a закрыт.
-7. ✅ TD-20.0b-debug закрыт.
-8. **TD-20.0c** (1-2 дня, 🟢): GUI overlay.
-9. **TD-20.1** (3-4 дня): стрельба → **первая видимость.**
-10. **TD-20.2–20.6** (2-3 недели): доработка боя.
-11. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22, TD-8.5.
-12. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
-13. **Контент** (месяцы): расширение до 20-30 систем.
-14. **Кооп** (4.5–5.5 нед, 🟡): TD-35.
-15. **Director + LLM** (8-10 нед).
-16. **UI полный** (7-9 нед).
-17. **Network + Platform** (2-3 мес).
+1–7. ✅ (TD-15, TD-18, TD-4, TD-8, TD-19, TD-20.0a, TD-20.0b-debug закрыты).
+8. ✅ **TD-20.0c.1** закрыт (GUI UX).
+9. **Control scheme redesign** (2-3 часа): ПКМ pan, ЛКМ waypoint, double-клик посадка/пауза.
+10. **Визуальный пакет** (1-2 дня): спрайты + фон.
+11. **TD-20.0c.2** (1-2 дня): overlay боя.
+12. **TD-20.1** (3-4 дня): стрельба → **первая видимость.**
+13. **TD-20.2–20.6** (2-3 недели): доработка боя.
+14. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22, TD-8.5.
+15. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
+16. **Контент** (месяцы): до 20-30 систем.
+17. **Кооп** (4.5–5.5 нед): TD-35.
+18. **Director + LLM** (8-10 нед).
+19. **UI полный** (7-9 нед): TD-36.
+20. **Network + Platform** (2-3 мес).
 
-**До играбельного боя с GUI: 2-3 недели.**
+**До играбельного боя с GUI: 1-2 недели.**
 **До Steam-готов: 3-5 месяцев.**
 **До 1.0: 12-18 месяцев.**
 
@@ -753,6 +763,19 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 **Усиление:** названия баров (Rust Bucket, The Last Drop, Proxima Bar), описания планет с лором, репутация с последствиями.
 
+**Управление (по UX КР2):**
+- ПКМ + drag — панорама карты (камера отцепляется).
+- ЛКМ по пустому — waypoint.
+- ЛКМ по планете — летит к планете, без посадки.
+- Двойной ЛКМ по пустому — отжимает паузу, корабль летит.
+- Двойной ЛКМ по планете — автопилот + авто-посадка.
+- Двойной ЛКМ по своему кораблю — камера центрируется (follow).
+- Колесо — zoom.
+- Space — пауза (планируется).
+- Enter — «Готов» (планируется).
+
+Цель: мышечная память игрока КР2 работает в OnCraft.
+
 ---
 
 ## 12. КЛЮЧЕВЫЕ ФАЙЛЫ
@@ -799,6 +822,9 @@ oncraft/
 ├── combat-engine/.../CombatEngine.kt, CombatSession.kt
 ├── ui-cli/.../handler/CombatHandler.kt
 ├── app/.../source/FileModuleSource.kt, FileAssetDefaultsSource.kt
+├── ui-desktop/.../SystemMapView.kt                ← TD-20.0c.1 (camera, zoom, клик)
+├── ui-desktop/.../Main.kt                          ← onWorldClick логика
+├── flight-engine/.../FlightEngine.kt               ← без clamp (v5.4)
 │
 ├── tick-model/src/main/kotlin/org/oncraft/tick/model/
 │   ├── GameTime.kt, TimeScale.kt, TickConfig.kt
@@ -916,6 +942,8 @@ Loaded 1 dialogues
 - **Правило можно отменить, если оно неверное** (TD-5).
 - **Знаешь, что хочешь.** Vision-driven development.
 - **Строишь не игру — способ делать игру.**
+- **UI тестирует ТОЛЬКО пользователь.** Модель (Claude/брат) не может оценить визуал. Все UI-правки идут итеративно: код → запуск → фидбэк.
+- **Stale state в pointerInput — классический баг Compose.** Любая лямбда в pointerInput(Unit) захватывает переменные на момент первого запуска. Использовать rememberUpdatedState.
 
 ### Что хочет пользователь
 
@@ -967,4 +995,4 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-25 v5.3.*
+*Версия: 2026-09-25 v5.4.*
