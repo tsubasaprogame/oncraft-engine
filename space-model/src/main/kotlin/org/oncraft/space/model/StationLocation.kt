@@ -11,4 +11,12 @@ data class StationLocation(
 ) {
     /** Позиция на данный tick. Если orbit == null — статичная coordinates. */
     fun positionAt(tick: Long): Coordinates = orbit?.positionAt(tick) ?: coordinates
+
+    /**
+     * Float-версия positionAt. Без округления до Int.
+     * Используется для рендера с интерполяцией.
+     */
+    fun positionAtFloat(tick: Long): Pair<Float, Float> =
+        orbit?.positionAtFloat(tick)
+            ?: Pair(coordinates.x.toFloat(), coordinates.y.toFloat())
 }

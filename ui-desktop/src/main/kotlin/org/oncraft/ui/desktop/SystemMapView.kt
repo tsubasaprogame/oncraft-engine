@@ -82,17 +82,12 @@ fun SystemMapView(
 
         val playerShipForCam = session.playerShip()
         val playerInterp = playerShipForCam?.let {
-            renderState.interpolateShip(it.shipId, it.coordinates)
+            renderState.interpolateShip(
+                it.shipId,
+                RenderState.shipFloatPosition(it)
+            )
         }
-        val playerInterpPair: Pair<Float, Float>? = playerInterp
-        val playerInterpForCamera: org.oncraft.entity.model.Coordinates? =
-            playerInterpPair?.let {
-                org.oncraft.entity.model.Coordinates(
-                    kotlin.math.round(it.first).toInt(),
-                    kotlin.math.round(it.second).toInt()
-                )
-            }
-        val playerInterpForCameraUpdated by rememberUpdatedState(playerInterpForCamera)
+        val playerInterpUpdated by rememberUpdatedState(playerInterp)
         val widthPxUpdated by rememberUpdatedState(widthPx)
         val heightPxUpdated by rememberUpdatedState(heightPx)
 
@@ -105,14 +100,14 @@ fun SystemMapView(
             cameraState.worldToScreen(
                 org.oncraft.entity.model.Coordinates(x, y),
                 widthPx, heightPx, systemMap.width, systemMap.height,
-                playerInterpForCamera
+                playerInterpUpdated
             )
 
         fun screenToWorld(
             offset: Offset,
             widthNow: Float,
             heightNow: Float,
-            playerNow: org.oncraft.entity.model.Coordinates?
+            playerNow: Pair<Float, Float>?
         ): org.oncraft.entity.model.Coordinates =
             cameraState.screenToWorld(
                 offset, widthNow, heightNow, systemMap.width, systemMap.height,
@@ -141,7 +136,7 @@ fun SystemMapView(
                 heightPx,
                 systemMap.width,
                 systemMap.height,
-                playerInterpForCamera
+                playerInterpUpdated
             )
         }
 
@@ -182,7 +177,7 @@ fun SystemMapView(
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
                                     if (rmbDrag && lastPos != null) {
                                         val delta = pos - lastPos!!
-                                        cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpForCameraUpdated)
+                                        cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpUpdated)
                                         lastPos = pos
                                     } else if (lmbDownPos != null && lastPos != null) {
                                         lmbDragDistance += (pos - lastPos!!).getDistance()
@@ -207,7 +202,7 @@ fun SystemMapView(
                                                 && (now - lmbLastClickTime) < 350L
                                                 && (pos - lmbLastClickPos!!).getDistance() < 20f
 
-                                            val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpForCameraUpdated)
+                                            val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
 
                                             if (isDouble) {
                                                 System.err.println("[Pointer] LMB double-click at $pos")
@@ -250,8 +245,7 @@ fun SystemMapView(
 
             // Станции — оранжевые квадраты
             systemMap.stations.forEach { st ->
-                val stPos = st.positionAt(tick + RenderState.LOOK_AHEAD_TICKS)
-                val pos = celestialPos("st:${st.stationId}", Pair(stPos.x.toFloat(), stPos.y.toFloat()))
+                val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
                 drawRect(
                     color = Color(0xFFFFA726),
                     topLeft = Offset(pos.x - 10f * pointScale, pos.y - 10f * pointScale),
@@ -273,11 +267,14 @@ fun SystemMapView(
 
             // Корабли — жёлтые/цветные точки
             rawShips.forEach { s ->
-                val interp = renderState.interpolateShip(s.shipId, s.coordinates)
+                val interp = renderState.interpolateShip(
+                    s.shipId,
+                    RenderState.shipFloatPosition(s)
+                )
                 val pos = cameraState.worldToScreenFloat(
                     interp.first, interp.second,
                     widthPx, heightPx, systemMap.width, systemMap.height,
-                    playerInterpForCamera
+                    playerInterpUpdated
                 )
                 val isPlayer = s.shipId == playerShipId
                 val color = shipColor(s)
@@ -308,8 +305,7 @@ fun SystemMapView(
             )
         }
         systemMap.stations.forEach { st ->
-            val stPos = st.positionAt(tick + RenderState.LOOK_AHEAD_TICKS)
-            val pos = celestialPos("st:${st.stationId}", Pair(stPos.x.toFloat(), stPos.y.toFloat()))
+            val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
             Text(
                 text = st.stationId,
                 color = Color(0xFFFFCC80),
@@ -335,11 +331,14 @@ fun SystemMapView(
 
         // Подписи кораблей
         rawShips.forEach { s ->
-            val interp = renderState.interpolateShip(s.shipId, s.coordinates)
+            val interp = renderState.interpolateShip(
+                s.shipId,
+                RenderState.shipFloatPosition(s)
+            )
             val pos = cameraState.worldToScreenFloat(
                 interp.first, interp.second,
                 widthPx, heightPx, systemMap.width, systemMap.height,
-                playerInterpForCamera
+                playerInterpUpdated
             )
             val isPlayer = s.shipId == playerShipId
             val label = if (isPlayer) "YOU"

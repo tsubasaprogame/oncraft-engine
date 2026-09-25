@@ -26,9 +26,9 @@ class CameraState {
      * Актуальный центр. Если followPlayer — использует playerInterp,
      * иначе — freeCenterX/Y.
      */
-    fun resolveCenter(playerInterp: Coordinates?): Pair<Float, Float> {
+    fun resolveCenter(playerInterp: Pair<Float, Float>?): Pair<Float, Float> {
         if (followPlayer && playerInterp != null) {
-            return playerInterp.x.toFloat() to playerInterp.y.toFloat()
+            return playerInterp
         }
         return freeCenterX to freeCenterY
     }
@@ -41,13 +41,13 @@ class CameraState {
         deltaX: Float,
         deltaY: Float,
         scale: Float,
-        playerInterp: Coordinates?,
+        playerInterp: Pair<Float, Float>?,
         panSpeed: Float = 3.0f
     ) {
         // При первом pan из режима follow — инициализируем freeCenter позицией игрока.
         if (followPlayer && playerInterp != null) {
-            freeCenterX = playerInterp.x.toFloat()
-            freeCenterY = playerInterp.y.toFloat()
+            freeCenterX = playerInterp.first
+            freeCenterY = playerInterp.second
             followPlayer = false
         }
         freeCenterX -= deltaX / scale * panSpeed
@@ -60,14 +60,14 @@ class CameraState {
         heightPx: Float,
         mapWidth: Int,
         mapHeight: Int,
-        playerInterp: Coordinates?
+        playerInterp: Pair<Float, Float>?
     ): Offset {
         val (cx, cy) = resolveCenter(playerInterp)
         val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
         val baseScale = fitScale * 1.5f
         val scale = baseScale * zoom
-        val sx = widthPx / 2f + (world.x - cx) * scale
-        val sy = heightPx / 2f + (world.y - cy) * scale
+        val sx = widthPx / 2f + (world.x.toFloat() - cx) * scale
+        val sy = heightPx / 2f + (world.y.toFloat() - cy) * scale
         return Offset(sx, sy)
     }
 
@@ -82,7 +82,7 @@ class CameraState {
         heightPx: Float,
         mapWidth: Int,
         mapHeight: Int,
-        playerInterp: Coordinates?
+        playerInterp: Pair<Float, Float>?
     ): Offset {
         val (cx, cy) = resolveCenter(playerInterp)
         val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
@@ -99,7 +99,7 @@ class CameraState {
         heightPx: Float,
         mapWidth: Int,
         mapHeight: Int,
-        playerInterp: Coordinates?
+        playerInterp: Pair<Float, Float>?
     ): Coordinates {
         val (cx, cy) = resolveCenter(playerInterp)
         val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())

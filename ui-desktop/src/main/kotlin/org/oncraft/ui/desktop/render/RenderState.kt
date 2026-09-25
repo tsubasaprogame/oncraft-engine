@@ -24,6 +24,15 @@ class RenderState {
 
     companion object {
         const val LOOK_AHEAD_TICKS: Long = 5L
+
+        /**
+         * Float-позиция корабля на текущий момент.
+         */
+        fun shipFloatPosition(ship: org.oncraft.system.state.ShipInSpace): Pair<Float, Float> =
+            Pair(
+                (ship.coordinates.x + ship.fractionalAccum.vx).toFloat(),
+                (ship.coordinates.y + ship.fractionalAccum.vy).toFloat()
+            )
     }
 
     var tickCounter: Int by mutableStateOf(0)
@@ -41,7 +50,10 @@ class RenderState {
 
     fun capturePrev(session: FlightSession) {
         prevShips = session.state.ships.mapValues { (_, s) ->
-            Pair(s.coordinates.x.toFloat(), s.coordinates.y.toFloat())
+            Pair(
+                (s.coordinates.x + s.fractionalAccum.vx).toFloat(),
+                (s.coordinates.y + s.fractionalAccum.vy).toFloat()
+            )
         }
         val tick = session.state.tick
         val renderTick = tick + LOOK_AHEAD_TICKS
@@ -53,10 +65,7 @@ class RenderState {
             }
         }
         session.map.stations.forEach { st ->
-            celestial["st:${st.stationId}"] = Pair(
-                st.positionAt(renderTick).x.toFloat(),
-                st.positionAt(renderTick).y.toFloat()
-            )
+            celestial["st:${st.stationId}"] = st.positionAtFloat(renderTick)
         }
         prevCelestial = celestial
     }
@@ -74,12 +83,15 @@ class RenderState {
             .coerceIn(0f, 1f)
     }
 
-    fun interpolateShip(shipId: String, current: Coordinates): Pair<Float, Float> {
-        val curPair = Pair(current.x.toFloat(), current.y.toFloat())
-        val prev = prevShips[shipId] ?: return curPair
+    /**
+     * Интерполирует позицию корабля. currentFloat — точная Float-позиция корабля
+     * на текущий момент: coordinates + fractionalAccum.
+     */
+    fun interpolateShip(shipId: String, currentFloat: Pair<Float, Float>): Pair<Float, Float> {
+        val prev = prevShips[shipId] ?: return currentFloat
         return Pair(
-            lerp(prev.first, curPair.first, alpha),
-            lerp(prev.second, curPair.second, alpha)
+            lerp(prev.first, currentFloat.first, alpha),
+            lerp(prev.second, currentFloat.second, alpha)
         )
     }
 
