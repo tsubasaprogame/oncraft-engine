@@ -40,7 +40,8 @@ compose.desktop {
             "-Doncraft.systems.dir=../content/systems",
             "-Doncraft.factions.dir=../content/factions",
             "-Doncraft.quests.dir=../quests",
-            "-Doncraft.saves.dir=../saves"
+            "-Doncraft.saves.dir=../saves",
+            "-Doncraft.assets.dir=../content/assets"
         )
     }
 }

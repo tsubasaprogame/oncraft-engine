@@ -16,9 +16,13 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -26,9 +30,12 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.ui.cli.FlightSession
+import org.oncraft.ui.desktop.render.AssetLoader
 import org.oncraft.ui.desktop.render.RenderState
 import org.oncraft.ui.desktop.render.CameraState
 import org.oncraft.system.state.ShipInSpace
@@ -233,6 +240,37 @@ fun SystemMapView(
         ) {
             val pointScale = cameraState.pointScale()
 
+            // Фон галактики — растянуть на весь экран (cover).
+            val galaxyBitmap = AssetLoader.load("backgrounds/galaxy.jpg")
+            if (galaxyBitmap != null) {
+                val imgW = galaxyBitmap.width.toFloat()
+                val imgH = galaxyBitmap.height.toFloat()
+                val scrW = size.width
+                val scrH = size.height
+                // cover: масштаб max, обрезая края
+                val scaleX = scrW / imgW
+                val scaleY = scrH / imgH
+                val coverScale = maxOf(scaleX, scaleY)
+                // Запас 1.8x от cover — чтобы параллакс-смещение не оголяло края.
+                val drawW = imgW * coverScale * 1.8f
+                val drawH = imgH * coverScale * 1.8f
+                // Параллакс: сдвиг от центра карты (mapWidth/2, mapHeight/2), 20%.
+                val mapCenterX = systemMap.width / 2f
+                val mapCenterY = systemMap.height / 2f
+                val parallaxFactor = 0.6f
+                val (camX, camY) = cameraState.resolveCenter(playerInterpUpdated)
+                val parallaxX = -(camX - mapCenterX) * parallaxFactor
+                val parallaxY = -(camY - mapCenterY) * parallaxFactor
+                // Центрируем + параллакс.
+                val offsetX = (scrW - drawW) / 2f + parallaxX
+                val offsetY = (scrH - drawH) / 2f + parallaxY
+                drawImage(
+                    image = galaxyBitmap,
+                    dstOffset = IntOffset(offsetX.toInt(), offsetY.toInt()),
+                    dstSize = IntSize(drawW.toInt(), drawH.toInt())
+                )
+            }
+
             // Звезда в центре — жёлтый круг
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
             drawCircle(Color(0xFFFF9800), radius = 32f * pointScale, center = starPos)
@@ -253,10 +291,50 @@ fun SystemMapView(
                 )
             }
 
-            // Планеты — голубые круги
+            // Планеты — спрайт по типу (fallback — голубой круг)
             systemMap.planets.forEach { p ->
                 val pos = celestialPos(p.id, p.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
-                drawCircle(Color(0xFF4FC3F7), radius = 26f * pointScale, center = pos)
+                val planetRadius = 26f * pointScale
+                val sprite = AssetLoader.loadPlanetSprite(p.type)
+                if (sprite != null) {
+                    drawImage(
+                        image = sprite,
+                        dstOffset = IntOffset(
+                            (pos.x - planetRadius).toInt(),
+                            (pos.y - planetRadius).toInt()
+                        ),
+                        dstSize = IntSize(
+                            (planetRadius * 2f).toInt(),
+                            (planetRadius * 2f).toInt()
+                        )
+                    )
+                } else {
+                    drawCircle(Color(0xFF4FC3F7), radius = planetRadius, center = pos)
+                }
+
+                // Облака поверх планеты, медленное вращение. Только для HABITABLE.
+                val cloudsBitmap = AssetLoader.load("planets/clouds.png")
+                if (cloudsBitmap != null && p.type == org.oncraft.space.model.PlanetType.HABITABLE) {
+                    val planetSize = (planetRadius * 2f).toInt()
+                    // Угол вращения: 0.1 градуса за tick = 3°/сек = 120 сек/оборот.
+                    val angle = (tick * 0.1f) % 360f
+                    clipPath(
+                        path = Path().apply {
+                            addOval(Rect(center = pos, radius = planetRadius))
+                        }
+                    ) {
+                        rotate(angle, pivot = pos) {
+                            drawImage(
+                                image = cloudsBitmap,
+                                dstOffset = IntOffset(
+                                    (pos.x - planetRadius).toInt(),
+                                    (pos.y - planetRadius).toInt()
+                                ),
+                                dstSize = IntSize(planetSize, planetSize)
+                            )
+                        }
+                    }
+                }
 
                 // Луны — серые точки поверх планет
                 p.moons.forEach { m ->
