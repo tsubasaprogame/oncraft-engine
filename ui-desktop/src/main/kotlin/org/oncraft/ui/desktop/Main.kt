@@ -372,6 +372,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                     renderAlpha = renderAlpha,
                                     onBack = { screen = Screen.Galaxy },
                                     onWorldClick = { coords ->
+                                        // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.
                                         scope.launch {
                                             kotlinx.coroutines.delay(50)
                                             val session = ctx.sessionLoader(s.systemId)
@@ -381,13 +382,48 @@ private fun OnCraftApp(ctx: AppContext) {
                                             }
                                             val tick = session.state.tick
 
-                                            // 1. Планета в радиусе 20
+                                            // Планета в радиусе 20 — летим к планете, но НЕ садимся
+                                            val planet = session.map.planets.firstOrNull { p ->
+                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 20.0
+                                            }
+                                            if (planet != null) {
+                                                session.setAutopilotTargetById(planet.id)
+                                                return@launch
+                                            }
+
+                                            // Луна в радиусе 15 — летим, не садимся
+                                            val moon = session.map.planets.firstNotNullOfOrNull { p ->
+                                                p.moons.firstOrNull { m ->
+                                                    org.oncraft.space.model.GridNavigator.distance(
+                                                        coords, p.positionOfMoon(m, tick)
+                                                    ) <= 15.0
+                                                }
+                                            }
+                                            if (moon != null) {
+                                                session.setAutopilotTargetById(moon.id)
+                                                return@launch
+                                            }
+
+                                            // Свободный waypoint
+                                            session.setAutopilotTarget(coords)
+                                        }
+                                    },
+
+                                    onWorldDoubleClick = { coords ->
+                                        // Двойной ЛКМ — снять паузу + авто-посадка если цель рядом, иначе waypoint.
+                                        scope.launch {
+                                            kotlinx.coroutines.delay(50)
+                                            val session = ctx.sessionLoader(s.systemId)
+                                            if (session == null) return@launch
+                                            val tick = session.state.tick
+
+                                            // Планета в радиусе 20
                                             val planet = session.map.planets.firstOrNull { p ->
                                                 org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 20.0
                                             }
                                             if (planet != null) {
                                                 if (session.canLand(planet.id)) {
-                                                    // Уже рядом — садимся сразу
+                                                    // уже рядом — садимся сразу
                                                     when (val r = ctx.galaxyEngine.land(planet.id)) {
                                                         is Result.Success -> {
                                                             val sysSession = session as? org.oncraft.app.system.SystemSession
@@ -397,23 +433,18 @@ private fun OnCraftApp(ctx: AppContext) {
                                                             playerRefresh++
                                                             screen = Screen.Planet(planet.id)
                                                         }
-                                                        is Result.Failure -> {
-                                                            System.err.println("[Land] failed: ${r.error.message}")
-                                                        }
+                                                        is Result.Failure -> System.err.println("[Land] failed: ${r.error.message}")
                                                     }
                                                 } else {
-                                                    // Далеко — ставим автопилот, ждём приближения
+                                                    // далеко — ставим автопилот + pendingLandId, снимаем паузу
                                                     val setResult = session.setAutopilotTargetById(planet.id)
-                                                    if (setResult is Result.Success) {
-                                                        pendingLandId = planet.id
-                                                    } else {
-                                                        System.err.println("[Autopilot] failed: ${(setResult as? Result.Failure)?.error?.message}")
-                                                    }
+                                                    if (setResult is Result.Success) pendingLandId = planet.id
+                                                    paused = false
                                                 }
                                                 return@launch
                                             }
 
-                                            // 2. Луна в радиусе 15
+                                            // Луна в радиусе 15
                                             val moon = session.map.planets.firstNotNullOfOrNull { p ->
                                                 p.moons.firstOrNull { m ->
                                                     org.oncraft.space.model.GridNavigator.distance(
@@ -423,16 +454,14 @@ private fun OnCraftApp(ctx: AppContext) {
                                             }
                                             if (moon != null) {
                                                 val setResult = session.setAutopilotTargetById(moon.id)
-                                                if (setResult is Result.Success) {
-                                                    pendingLandId = moon.id
-                                                } else {
-                                                    System.err.println("[Autopilot] failed: ${(setResult as? Result.Failure)?.error?.message}")
-                                                }
+                                                if (setResult is Result.Success) pendingLandId = moon.id
+                                                paused = false
                                                 return@launch
                                             }
 
-                                            // 3. Свободный waypoint
+                                            // Пустое место — снять паузу + waypoint
                                             session.setAutopilotTarget(coords)
+                                            paused = false
                                         }
                                     },
                                     messages = messages

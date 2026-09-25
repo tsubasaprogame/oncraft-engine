@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -25,6 +24,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +36,7 @@ import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.i18n.Messages
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.exp
 
 private fun lerp(a: Int, b: Int, t: Float): Int =
@@ -61,6 +63,7 @@ fun SystemMapView(
     renderAlpha: Float,
     onBack: () -> Unit,
     onWorldClick: (org.oncraft.entity.model.Coordinates) -> Unit,
+    onWorldDoubleClick: (org.oncraft.entity.model.Coordinates) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
@@ -137,44 +140,78 @@ fun SystemMapView(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val isSecondary = currentEvent.buttons.isSecondaryPressed
+                        val isPrimary = currentEvent.buttons.isPrimaryPressed
+
+                        // ПКМ (или ЛКМ+ПКМ) — панорама
+                        if (isSecondary) {
+                            var lastPos = down.position
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val delta = change.position - lastPos
+                                if (delta.getDistance() > 0f) {
+                                    change.consume()
+                                    followPlayer = false
+                                    cameraCenterX = currentCameraX - delta.x / currentScale
+                                    cameraCenterY = currentCameraY - delta.y / currentScale
+                                }
+                                lastPos = change.position
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        // ЛКМ — tap или double-tap
+                        if (!isPrimary) return@awaitEachGesture
+
+                        val downPos = down.position
                         var totalDrag = 0f
                         var lastPos = down.position
+
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             val delta = change.position - lastPos
                             totalDrag += delta.getDistance()
-                            if (totalDrag > 8f) {
-                                change.consume()
-                                followPlayer = false
-                                cameraCenterX = currentCameraX - delta.x / currentScale
-                                cameraCenterY = currentCameraY - delta.y / currentScale
-                            }
                             lastPos = change.position
                         }
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = { offset ->
-                            val world = screenToWorld(
-                                offset, currentWidthPx, currentHeightPx,
-                                currentScale, currentCameraX, currentCameraY
-                            )
-                            val player = session.playerShip()
-                            if (player != null &&
-                                org.oncraft.space.model.GridNavigator.distance(world, player.coordinates) <= 30.0) {
-                                followPlayer = true
-                            }
-                        },
-                        onTap = { offset ->
-                            onWorldClick(screenToWorld(
-                                offset, currentWidthPx, currentHeightPx,
-                                currentScale, currentCameraX, currentCameraY
-                            ))
+
+                        // Если был drag — не клик
+                        if (totalDrag > 8f) return@awaitEachGesture
+
+                        // Клик. Проверяем двойной: ждём до 300 мс второй down
+                        val world = screenToWorld(
+                            downPos, currentWidthPx, currentHeightPx,
+                            currentScale, currentCameraX, currentCameraY
+                        )
+
+                        val secondDown = withTimeoutOrNull(300L) {
+                            awaitFirstDown(requireUnconsumed = false)
                         }
-                    )
+
+                        if (secondDown != null) {
+                            // Двойной клик. Считаем его по первой позиции — если второй в 20px от первого
+                            val dx = (secondDown.position.x - downPos.x)
+                            val dy = (secondDown.position.y - downPos.y)
+                            if (dx * dx + dy * dy < 400f) {
+                                // ждём up второго
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.id == secondDown.id } ?: break
+                                    if (!ch.pressed) break
+                                }
+                                onWorldDoubleClick(world)
+                            } else {
+                                // второй down в другом месте — это одиночный + новый клик
+                                onWorldClick(world)
+                            }
+                        } else {
+                            // Одиночный клик
+                            onWorldClick(world)
+                        }
+                    }
                 }
                 .onPointerEvent(PointerEventType.Scroll) { event ->
                     val delta = event.changes.first().scrollDelta.y
