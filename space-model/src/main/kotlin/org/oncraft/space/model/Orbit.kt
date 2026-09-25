@@ -42,4 +42,18 @@ data class Orbit(
             (radius * sin(angle)).toInt()
         )
     }
+
+    /**
+     * Float-версия positionAt. Без округления до Int.
+     * Используется для рендера с интерполяцией.
+     */
+    fun positionAtFloat(tick: Long): Pair<Float, Float> {
+        val t = ((tick % periodTicks) + periodTicks) % periodTicks
+        val dir = if (clockwise) -1.0 else 1.0
+        val angle = phase0 + dir * 2.0 * PI * t.toDouble() / periodTicks.toDouble()
+        return Pair(
+            (centerX + radius * cos(angle)).toFloat(),
+            (centerY + radius * sin(angle)).toFloat()
+        )
+    }
 }

@@ -34,4 +34,8 @@ data class Moon @JsonCreator constructor(
      */
     fun positionRelativeToParent(tick: Long): Coordinates =
         orbit?.offsetAt(tick) ?: Coordinates(0, 0)
+
+    fun positionRelativeToParentFloat(tick: Long): Pair<Float, Float> =
+        orbit?.positionAtFloat(tick)
+            ?: Pair(0f, 0f)
 }

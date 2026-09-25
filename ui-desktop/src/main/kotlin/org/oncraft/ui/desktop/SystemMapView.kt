@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -71,7 +72,11 @@ fun SystemMapView(
     val tick = session.state.tick
     val density = LocalDensity.current
 
-    BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+    BoxWithConstraints(
+        modifier.fillMaxSize()
+            .background(Color(0xFF0B1020))
+            .clipToBounds()
+    ) {
         val widthPx = constraints.maxWidth.toFloat()
         val heightPx = constraints.maxHeight.toFloat()
 
@@ -118,15 +123,17 @@ fun SystemMapView(
 
         fun celestialPos(
             id: String,
-            cur: org.oncraft.entity.model.Coordinates
+            curFloat: Pair<Float, Float>
         ): Offset {
-            val prev = renderState.prevCelestial[id]
-            val a = renderState.alpha
-            val fx = if (prev != null) prev.x + (cur.x - prev.x) * a else cur.x.toFloat()
-            val fy = if (prev != null) prev.y + (cur.y - prev.y) * a else cur.y.toFloat()
-            return toScreen(
-                kotlin.math.round(fx).toInt(),
-                kotlin.math.round(fy).toInt()
+            val interp = renderState.interpolateCelestial(id, curFloat)
+            return cameraState.worldToScreenFloat(
+                interp.first,
+                interp.second,
+                widthPx,
+                heightPx,
+                systemMap.width,
+                systemMap.height,
+                playerInterpUpdated
             )
         }
 
@@ -235,7 +242,8 @@ fun SystemMapView(
 
             // Станции — оранжевые квадраты
             systemMap.stations.forEach { st ->
-                val pos = celestialPos("st:${st.stationId}", st.positionAt(tick))
+                val stPos = st.positionAt(tick + RenderState.LOOK_AHEAD_TICKS)
+                val pos = celestialPos("st:${st.stationId}", Pair(stPos.x.toFloat(), stPos.y.toFloat()))
                 drawRect(
                     color = Color(0xFFFFA726),
                     topLeft = Offset(pos.x - 10f * pointScale, pos.y - 10f * pointScale),
@@ -245,12 +253,12 @@ fun SystemMapView(
 
             // Планеты — голубые круги
             systemMap.planets.forEach { p ->
-                val pos = celestialPos(p.id, p.positionAt(tick))
+                val pos = celestialPos(p.id, p.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
                 drawCircle(Color(0xFF4FC3F7), radius = 26f * pointScale, center = pos)
 
                 // Луны — серые точки поверх планет
                 p.moons.forEach { m ->
-                    val mpos = celestialPos("moon:${m.id}", p.positionOfMoon(m, tick))
+                    val mpos = celestialPos("moon:${m.id}", p.positionOfMoonFloat(m, tick + RenderState.LOOK_AHEAD_TICKS))
                     drawCircle(Color(0xFF78909C), radius = 10f * pointScale, center = mpos)
                 }
             }
@@ -276,7 +284,7 @@ fun SystemMapView(
 
         // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
-            val pos = celestialPos(p.id, p.positionAt(tick))
+            val pos = celestialPos(p.id, p.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
             Text(
                 text = p.id,
                 color = Color(0xFFB0C4DE),
@@ -288,7 +296,8 @@ fun SystemMapView(
             )
         }
         systemMap.stations.forEach { st ->
-            val pos = celestialPos("st:${st.stationId}", st.positionAt(tick))
+            val stPos = st.positionAt(tick + RenderState.LOOK_AHEAD_TICKS)
+            val pos = celestialPos("st:${st.stationId}", Pair(stPos.x.toFloat(), stPos.y.toFloat()))
             Text(
                 text = st.stationId,
                 color = Color(0xFFFFCC80),

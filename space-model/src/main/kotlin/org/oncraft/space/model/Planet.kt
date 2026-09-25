@@ -40,6 +40,22 @@ data class Planet @JsonCreator constructor(
         return Coordinates(parent.x + rel.x, parent.y + rel.y)
     }
 
+    /**
+     * Float-версия positionAt.
+     */
+    fun positionAtFloat(tick: Long): Pair<Float, Float> =
+        orbit?.positionAtFloat(tick)
+            ?: Pair(coordinates.x.toFloat(), coordinates.y.toFloat())
+
+    /**
+     * Float-версия positionOfMoon. Без двойного усечения.
+     */
+    fun positionOfMoonFloat(moon: Moon, tick: Long): Pair<Float, Float> {
+        val (px, py) = positionAtFloat(tick)
+        val (rx, ry) = moon.positionRelativeToParentFloat(tick)
+        return Pair(px + rx, py + ry)
+    }
+
     fun findMoon(moonId: String): Moon? = moons.find { it.id == moonId }
 
     fun findFacility(facilityId: String): Facility? = facilities.find { it.id == facilityId }

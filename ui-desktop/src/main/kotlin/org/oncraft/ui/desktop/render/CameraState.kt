@@ -71,6 +71,28 @@ class CameraState {
         return Offset(sx, sy)
     }
 
+    /**
+     * Float-версия worldToScreen. Принимает Float-координаты мира.
+     * Используется для celestial (планеты/луны/станции) с интерполяцией.
+     */
+    fun worldToScreenFloat(
+        worldX: Float,
+        worldY: Float,
+        widthPx: Float,
+        heightPx: Float,
+        mapWidth: Int,
+        mapHeight: Int,
+        playerInterp: Coordinates?
+    ): Offset {
+        val (cx, cy) = resolveCenter(playerInterp)
+        val fitScale = minOf(widthPx / mapWidth.toFloat(), heightPx / mapHeight.toFloat())
+        val baseScale = fitScale * 1.5f
+        val scale = baseScale * zoom
+        val sx = widthPx / 2f + (worldX - cx) * scale
+        val sy = heightPx / 2f + (worldY - cy) * scale
+        return Offset(sx, sy)
+    }
+
     fun screenToWorld(
         screen: Offset,
         widthPx: Float,

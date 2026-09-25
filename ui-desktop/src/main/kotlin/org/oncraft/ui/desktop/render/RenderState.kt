@@ -22,6 +22,10 @@ import org.oncraft.ui.cli.FlightSession
  */
 class RenderState {
 
+    companion object {
+        const val LOOK_AHEAD_TICKS: Long = 5L
+    }
+
     var tickCounter: Int by mutableStateOf(0)
         private set
 
@@ -31,22 +35,26 @@ class RenderState {
     // prev-координаты меняются редко — но если их читает рендер, тоже должны быть State
     var prevShips: Map<String, Coordinates> by mutableStateOf(emptyMap())
         private set
-    var prevCelestial: Map<String, Coordinates> by mutableStateOf(emptyMap())
+    var prevCelestial: Map<String, Pair<Float, Float>> by mutableStateOf(emptyMap())
         private set
     private var lastTickNanos: Long = 0L  // не читается рендером — обычный var
 
     fun capturePrev(session: FlightSession) {
         prevShips = session.state.ships.mapValues { (_, s) -> s.coordinates }
         val tick = session.state.tick
-        val celestial = mutableMapOf<String, Coordinates>()
+        val renderTick = tick + LOOK_AHEAD_TICKS
+        val celestial = mutableMapOf<String, Pair<Float, Float>>()
         session.map.planets.forEach { p ->
-            celestial[p.id] = p.positionAt(tick)
+            celestial[p.id] = p.positionAtFloat(renderTick)
             p.moons.forEach { m ->
-                celestial["moon:${m.id}"] = p.positionOfMoon(m, tick)
+                celestial["moon:${m.id}"] = p.positionOfMoonFloat(m, renderTick)
             }
         }
         session.map.stations.forEach { st ->
-            celestial["st:${st.stationId}"] = st.positionAt(tick)
+            celestial["st:${st.stationId}"] = Pair(
+                st.positionAt(renderTick).x.toFloat(),
+                st.positionAt(renderTick).y.toFloat()
+            )
         }
         prevCelestial = celestial
     }
@@ -72,13 +80,15 @@ class RenderState {
         )
     }
 
-    fun interpolateCelestial(id: String, current: Coordinates): Coordinates {
-        val prev = prevCelestial[id] ?: return current
-        return Coordinates(
-            lerp(prev.x, current.x, alpha),
-            lerp(prev.y, current.y, alpha)
+    fun interpolateCelestial(id: String, currentFloat: Pair<Float, Float>): Pair<Float, Float> {
+        val prev = prevCelestial[id] ?: return currentFloat
+        return Pair(
+            lerp(prev.first, currentFloat.first, alpha),
+            lerp(prev.second, currentFloat.second, alpha)
         )
     }
 
     private fun lerp(a: Int, b: Int, t: Float): Int = (a + (b - a) * t).toInt()
+
+    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 }
