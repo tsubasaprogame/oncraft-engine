@@ -101,11 +101,7 @@ fun main() = application {
 @Composable
 private fun OnCraftApp(ctx: AppContext) {
     var playerRefresh by remember { mutableStateOf(0) }
-    var tickCounter by remember { mutableStateOf(0) }
-    var lastTickTimeNanos by remember { mutableStateOf(0L) }
-    var renderAlpha by remember { mutableStateOf(0f) }
-    var prevShips by remember { mutableStateOf<Map<String, org.oncraft.entity.model.Coordinates>>(emptyMap()) }
-    var prevCelestial by remember { mutableStateOf<Map<String, org.oncraft.entity.model.Coordinates>>(emptyMap()) }
+    val renderState = remember { org.oncraft.ui.desktop.render.RenderState() }
     // Game speed multiplier (0.5x .. 5x). Tick rate is fixed (TickConfig.LOGIC_HZ).
     var timeScale by remember { mutableStateOf(TimeScale.NORMAL) }
     // TODO (TD-15.3): hard-coded until GameState exists (TD-10).
@@ -173,21 +169,11 @@ private fun OnCraftApp(ctx: AppContext) {
             while (i < step.ticksToRun) {
                 i++
                 val session = ctx.sessionLoader(sysScreen.systemId)
-                // Capture positions BEFORE tick (for interpolation).
-                prevShips = session?.state?.ships?.mapValues { it.value.coordinates } ?: emptyMap()
-                prevCelestial = session?.let { s ->
-                    val t = s.state.tick
-                    val m = mutableMapOf<String, org.oncraft.entity.model.Coordinates>()
-                    s.map.planets.forEach { p ->
-                        m[p.id] = p.positionAt(t)
-                        p.moons.forEach { moon -> m["moon:${moon.id}"] = p.positionOfMoon(moon, t) }
-                    }
-                    s.map.stations.forEach { st -> m["st:${st.stationId}"] = st.positionAt(t) }
-                    m
-                } ?: emptyMap()
-                session?.tick(1)
-                tickCounter++
-                renderAlpha = 0f
+                if (session != null) {
+                    renderState.capturePrev(session)
+                    session.tick(1)
+                    renderState.markTick(System.nanoTime())
+                }
 
                 // Auto-land when target reached.
                 val pending = pendingLandId
@@ -213,7 +199,6 @@ private fun OnCraftApp(ctx: AppContext) {
                 }
             }
 
-            lastTickTimeNanos = System.nanoTime()
             if (landed) continue
         }
     }
@@ -224,9 +209,7 @@ private fun OnCraftApp(ctx: AppContext) {
         if (screen !is Screen.System) return@LaunchedEffect
         while (true) {
             androidx.compose.runtime.withFrameNanos { frameTimeNanos ->
-                val sinceTickNanos = frameTimeNanos - lastTickTimeNanos
-                renderAlpha = (sinceTickNanos.toFloat() / TickConfig.LOGIC_INTERVAL_NANOS.toFloat())
-                    .coerceIn(0f, 1f)
+                renderState.onFrame(frameTimeNanos)
             }
         }
     }
@@ -335,7 +318,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             onSystemClick = { screen = Screen.System(it) }
                         )
                         is Screen.System -> {
-                            val tickCounterVal = tickCounter
+                            val tickCounterVal = renderState.tickCounter
                             val session = remember(s.systemId) {
                                 ctx.sessionLoader(s.systemId)
                             }
@@ -380,9 +363,9 @@ private fun OnCraftApp(ctx: AppContext) {
                                 SystemMapView(
                                     session = session,
                                     tickCounter = tickCounterVal,
-                                    prevShips = prevShips,
-                                    prevCelestial = prevCelestial,
-                                    renderAlpha = renderAlpha,
+                                    prevShips = renderState.prevShips,
+                                    prevCelestial = renderState.prevCelestial,
+                                    renderAlpha = renderState.alpha,
                                     onBack = { screen = Screen.Galaxy },
                                     onWorldClick = { coords ->
                                         // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.
