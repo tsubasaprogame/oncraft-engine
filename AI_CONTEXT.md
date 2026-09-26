@@ -1,9 +1,11 @@
-# OnCraft — AI Context (2026-09-25, v5.4)
+# OnCraft — AI Context (2026-09-26, v5.5)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-20.0c.1 (GUI UX) закрыт. Мышь/зум/камера/клик-точка.
-> v5.4: SystemMapView UX (camera follow + zoom + click-to-move + без границ),
-> FlightEngine без clamp, rememberUpdatedState для stale-fix.
+> Обновлён: TD-20.0d.6/d.7, TD-20.0e.2, TD-20.0g закрыты.
+> v5.5: Float-путь везде (камера, корабли, планеты, луны, станции),
+> autopilot с Float-целью + deadzone + overshoot + lead pursuit,
+> спрайты планет/корабля/солнца/лун, облака на HABITABLE, фон с параллаксом,
+> debug-визуализация убрана, луны Марса/Юпитера замедлены.
 
 ## TL;DR
 
@@ -11,11 +13,11 @@
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 47 модулей, 1000+ тестов, играбельный CLI + GUI (камера, зум, клик-точка), 6 систем
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 (Бой — модель + CLI debug + GUI UX готовы; overlay боя следующий)
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1
+- **Состояние:** 47 модулей, 1100+ тестов, играбельный GUI (спрайты, плавность на zoom 30), 6 систем, combat model
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 (Бой — модель + GUI UX готовы, overlay боя следующий)
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1/d/e/g
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-20.0c.2 (overlay боя в GUI) → TD-20.1 (стрельба)
+- **Следующее:** TD-20.0c.2 (overlay боя) → TD-20.1 (стрельба)
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -24,6 +26,32 @@
 ---
 
 ## 1. ЧТО РАБОТАЕТ
+
+**Ядро:** квесты (.qm/.qmm), формулы, i18n EN+RU, галактика (6 систем), NPC, blueprint'ы (11), миссии (4), диалоги, player state, save/load (format v1), EventBus (18+ типов).
+
+**Орбиты и луны:** детерминированы от tick, `positionAt(tick)`, `positionAtFloat(tick)`, landing end-to-end, breadcrumb с луной.
+
+**Flight:** векторный автопилот, lead pursuit (Float), render interpolation, `canLand` + проверка дистанции, `safeSpeed`.
+
+**Tick/FPS (TD-15 ✅):**
+- `TickConfig` (30 Hz logic / 60 FPS render).
+- `TickAccumulator` — чистая функция step(gameSpeed).
+- `PausePolicy` enum в :tick-model.
+- HUD: кнопки скорости + Pause/Resume.
+
+**Content validation (TD-18 100% ✅):**
+- Модуль `:content-validator`.
+- `ContentSnapshot`, `ValidationIssue`, `ValidationReport`, `Severity`, `FixHint`, `FixAction`.
+- Валидаторы: `MissionValidator`, `BlueprintValidator`, `FactionValidator`, `DuplicateIdValidator`, `DialogueValidator`.
+- Интеграция в `AppContext`: fail-safe, skip битого, warning в stderr.
+- `PlayerState.brokenRefs` — save не вайпается, только помечается.
+
+**Единая модель (TD-4 95% ✅):**
+- Модуль `:space-model` — единая модель системы.
+- `StarSystem`, `Planet`, `Moon`, `CelestialBody`, `Orbit`, `GridNavigator`, `JumpPoint`, `StationLocation`, `AsteroidField`, `Facility`, `PlanetType`, `GalaxyCoordinates`.
+- `:grid-model` удалён.
+
+**6 систем пересобраны** (единый JSON): Sol, Alpha Centauri, Sirius, Tau Ceti, Ironhold, Blackwater.
 
 **Корабли и модули (TD-8, TD-19):**
 - `Slot` + `SlotType` в :entity-model (универсальные — корабль, станция, планета).
@@ -39,71 +67,42 @@
 - `AssetRef` (custom, standard) + `AssetRegistry` (fallback chain: custom → standard → default[type] → error).
 - `content/blueprints/defaults/*.json` — 5 файлов (ship, module, planet, station, npc).
 
+**Плавность и Float-путь (TD-20.0d.6/d.7/g):**
+- Float-путь везде: `Planet.positionAtFloat`, `Moon.positionOfMoonFloat`, `Orbit.positionAtFloat`, `StationLocation.positionAtFloat`.
+- `ShipInSpace`: `positionFloat` (coordinates + fractionalAccum), `targetFloatX/Y`.
+- `CameraState`: `resolveCenter(Pair<Float,Float>?)`, `worldToScreenFloat`.
+- `RenderState`: `interpolateShipFloat`, `interpolateCelestial`, `currentAlpha()`.
+- `FlightEngine.autopilotTick`: Float-цель, deadzone 2.0, overshoot detection, maxTurnRate PI/16.
+- `SystemSession`: `resolveTargetFloat`, `leadPositionFloat` (гибрид с прямой целью < 5).
+- Спрайты (PNG + Kenney fallback): drawSpriteAt через `DrawScope.translate` (sub-pixel).
+
 **Combat (TD-20.0a + TD-20.0b-debug):**
 - `:combat-model`: CombatState, CombatPhase (IDLE/PLANNING/RESOLVING), CombatPlan.
 - `:combat-engine`: CombatSession (жизненный цикл фаз), CombatEngine (tick через FlightEngine).
 - CLI debug-команды: combat.start, combat.waypoint, combat.ready, combat.resolve, combat.status, combat.end.
 - docs/TD-20-design.md — полный combat design.
 
-**GUI UX (TD-20.0c.1):**
-- SystemMapView: камера следует за игроком (LaunchedEffect → прямой if).
-- Zoom колесом мыши: 0.3x .. 30x, pointScale отдельно 0.5x .. 5x.
-- Клик по точке — waypoint (onWorldClick → setAutopilotTarget).
-- Клик по планете в радиусе 20 → автоподлёт/посадка (canLand + pendingLandId).
-- Клик по луне в радиусе 15 → подлёт.
-- Drag (левый, >8px threshold) — панорама, follow выключается.
-- Double-tap по кораблю игрока (радиус 30) — follow включается обратно.
-- Нет границ карты: FlightEngine.updatePosition без clamp.
-- Все pointerInput используют rememberUpdatedState для scale/camera/dimensions — фикс stale-state.
+**GUI UX (TD-20.0c.1 / 20.0c.1b / 20.0c.1c):**
+- SystemMapView: камера следует за игроком.
+- Zoom колесом: 0.3x .. 30x, pointScale 0.5x .. 30x.
+- ПКМ + drag — панорама. ЛКМ click — waypoint. Double-ЛКМ — снять паузу + авто-посадка.
+- Клик по планете в радиусе 8 → автоподлёт/посадка. Луна в радиусе 5.
+- Нет границ карты.
+- Все pointerInput используют rememberUpdatedState (stale-state fix).
 
-**Content validation (TD-18 100%):**
-- DialogueValidator (cross-layer refs + internal navigation).
-- Интегрирован в AppContext (skip на ERROR, keep на WARNING).
+**Визуал (TD-20.0e.2):**
+- Спрайты планет: habitable.png, desert.png, lava.png, Kenney planet02/03/05/06/07 fallback.
+- Облака (clouds.png) только у HABITABLE, вращаются.
+- Спрайт корабля игрока: ships/player.png, поворот по velocity (headingDegreesFor).
+- Спрайт солнца: stars/sol.png.
+- Фон: backgrounds/galaxy.jpg с параллаксом 0.6, запас 1.8x.
+- AssetLoader: кэш ImageBitmap, root из oncraft.assets.dir.
+- Sprite rotation: rotate(degrees, pivot) через DrawScope.
 
-**Ядро:** квесты (.qm/.qmm), формулы, i18n EN+RU, галактика (6 систем), NPC, blueprint'ы (11), миссии (4), диалоги, player state, save/load (format v1), EventBus (18+ типов).
-
-**Орбиты и луны:** детерминированы от tick, `positionAt(tick)`, landing end-to-end, breadcrumb с луной.
-
-**Flight:** векторный автопилот, lead pursuit, render interpolation, `canLand` + проверка дистанции, `safeSpeed`.
-
-**Tick/FPS (TD-15 ✅):**
-- `TickConfig` (30 Hz logic / 60 FPS render).
-- `TickAccumulator` — чистая функция step(gameSpeed), персистится в `rememberUpdatedState`.
-- `PausePolicy` enum в :tick-model.
-- HUD: кнопки скорости + Pause/Resume.
-- 10 юнит-тестов на accumulator.
-
-**Content validation (TD-18 L1+L4 ✅):**
-- Модуль `:content-validator`.
-- `ContentSnapshot`, `ValidationIssue`, `ValidationReport`, `Severity`, `FixHint`, `FixAction`.
-- Валидаторы: `MissionValidator`, `BlueprintValidator`, `FactionValidator`, `DuplicateIdValidator`.
-- Интеграция в `AppContext`: fail-safe, skip битого, warning в stderr.
-- `PlayerState.brokenRefs` — save не вайпается, только помечается.
-
-**Единая модель (TD-4 95% ✅):**
-- Модуль `:space-model` — единая модель системы.
-- `StarSystem` (id, name, description, starClass, galaxyCoordinates, width, height, planets, jumpPoints, stations, asteroidFields).
-- `Planet` (id, name, type, description, population, coordinates, radius, orbit, facilities, moons).
-- `Moon` (id, name, type, description, population, radius, orbit, facilities).
-- `CelestialBody` — интерфейс для Planet + Moon.
-- `Orbit`, `GridNavigator`, `JumpPoint`, `StationLocation`, `AsteroidField`.
-- `Facility`, `FacilityType`, `PlanetType` (LAVA, ROCKY, DESERT, ICE, OCEAN, GAS_GIANT, HABITABLE, MOON).
-- `GalaxyCoordinates` (Double) — межсистемные.
-- `StarSystemValidator`.
-
-**6 систем пересобраны** (единый JSON):
-- **Sol** (G) — Earth, Mars, Jupiter. Hab, hub.
-- **Alpha Centauri** (G) — alpha_cen_ii (HABITABLE + moon), alpha_cen_iii (DESERT).
-- **Sirius** (A) — sirius_i (LAVA), sirius_ii (DESERT), sirius_iii (ROCKY). Промзона.
-- **Tau Ceti** (K) — tc1 (OCEAN), tc2 (ROCKY + 2 луны), tc3 (GAS_GIANT). Тихая окраина.
-- **Ironhold** (K) — 3 планеты + moon + outpost. Торговый хаб.
-- **Blackwater** (M) — bw_station, bw_ice, bw_ruin. Заброшенная.
-
-**`:grid-model` удалён.** Всё через `:space-model`.
-
-**GUI:** GalaxyMap, SystemMap, PlanetScreen, FacilityScreen, DialogueScreen, Quest*, MissionScreen. HUD с кнопками скорости + Pause. Auto-approach, session cache.
-
-**CLI:** все команды, только ASCII. `QuestCli.kt: 1480`.
+**Луны Марса/Юпитера (TD-20.0g):**
+- Phobos: radius 20, periodTicks 600. Deimos: 35/1800.
+- Io: 45/900. Europa: 60/1800. Ganymede: 75/3200. Callisto: 90/5400.
+- Reference: Luna (Земля) 50/3240.
 
 **CLI = отладка. GUI = игра.**
 
@@ -115,8 +114,6 @@
 
 **Модульность всего. Редактируемый UI поверх. Собери что хочешь быстро.**
 
-**Три слоя:**
-
 | Слой | Что | Кто меняет |
 |---|---|---|
 | **Алгоритм** | Как работает: pathfinding, target selection, combat math, physics | Только я (код) |
@@ -126,12 +123,9 @@
 **Правило:** поведение — код. Параметры поведения — профиль. Объекты — контент.
 
 **Слоты — универсальный механизм.**
-- Корабль (модули), инвентарь (предметы), станция (постройки), планета (facilities), носитель (дроны).
 - Слот = `{ type, index, position, locked, unlockCost? }`.
 - `maxSlots: Int` в blueprint — сколько показывается.
-- **Любое число слотов любого типа.** Не хардкод «6 орудий».
-- Слоты могут быть `locked: true` (открываются на станции/за кредиты). MVP: все открыты.
-- **Один паттерн, разные контексты.**
+- Любое число слотов любого типа.
 
 **Каждый элемент — blueprint:**
 галактика, системы, планеты, луны, базы, корабли, корпуса,
@@ -147,13 +141,11 @@
 
 ### 2.1 Мини-полигон: Sol + 3-4 системы
 
-**Sol — vertical slice.** Эталон. Reference для мододелов.
+**Sol — vertical slice. Эталон. Reference для мододелов.**
 
 **Мини-полигон (4 системы):** Sol, Alpha Centauri, Sirius, Ironhold.
 
-**Зачем не одна:** топливо, экономика, квесты с перелётами, фракции, мировые события.
-
-**Когда:** Sol полируется параллельно с TD-8/19/20. Расширение — после проверки формул.
+**Когда:** Sol полируется параллельно. Расширение — после проверки формул.
 
 ### 2.x Blueprint taxonomy — три уровня
 
@@ -161,11 +153,7 @@
 2. **Asset blueprint** (`asset.blueprint`) — AssetRef { custom, fallback }.
 3. **UI blueprint** (`ui.blueprint`) — ScreenBlueprint. Fallback → hardcoded Compose.
 
-**Fallback chain per-asset:** `custom → standard → default[type] → crash`.
-
 **Blueprint stateless. Save stateful.** Исключение: миссии — stateful.
-
-**Blueprint — конструктор, не framework.** Проверка UX: добавить корабль за 5 минут.
 
 **Template ≠ instance.**
 
@@ -181,24 +169,20 @@
 
 **Единый JSON на систему.** Никакого дублирования grid/galaxy.
 
-**Что содержит:** StarSystem, Planet, Moon, CelestialBody, Orbit, GridNavigator, JumpPoint, StationLocation, AsteroidField, Facility, FacilityType, PlanetType, GalaxyCoordinates, StarSystemValidator.
-
 **Координаты:**
-- `Coordinates` (Int) — внутрисистемные (из :entity-model).
+- `Coordinates` (Int) — внутрисистемные.
 - `GalaxyCoordinates` (Double) — межсистемные.
 
-**Eager-load:** `FileGalaxySource` подтягивает полные StarSystem из `content/systems/<id>.json` при загрузке. `milky_way.json` содержит только стабы (id, name, galaxyCoordinates, starClass) + routes.
+**Eager-load:** `FileGalaxySource` подтягивает полные StarSystem из `content/systems/<id>.json`.
 
-**Отложено (TD-4.6):** `Galaxy.systems: Map<String, StarSystem>` → `systemIds: List<String>` (lazy для сети).
+**Float-путь:** для интерполяции и плавности — `positionAtFloat`/`positionOfMoonFloat` (Int не интерполируется — квантование).
 
 ---
 
 ## 3. ПРАВИЛА ПРОЕКТА
 
-**Сериализация (обновлено в v5.2):**
+**Сериализация:**
 - **@JsonCreator + @JsonProperty — рекомендованы для всего сериализуемого.**
-  Explicit > implicit. Работает с `private constructor`, obfuscation,
-  не зависит от KotlinModule версии.
 - **Для `private constructor` — обязательны.**
 - **Сетевая совместимость:**
   - Новое поле → **default value обязательно**.
@@ -220,7 +204,7 @@
 - **Recon перед сложными шагами.**
 
 **Инструменты:**
-- НЕ использовать PowerShell для `.properties` / JSON (ломает BOM/encoding).
+- НЕ использовать PowerShell для `.properties` / JSON / `.kt` / `.md` (ломает BOM/encoding).
 - **Быстрый цикл сборки:**
   - Код изменил: `gradlew :app:installDist` (3-10 сек) или `gradlew :ui-desktop:run`.
   - JSON изменил: `gradlew :app:processResources :app:installDist`.
@@ -228,21 +212,21 @@
   - `:app:run` **НЕ работает** для CLI (CWD = app/), только `installDist` + `.bat`.
   - `:ui-desktop:run` работает из корня.
 - Закрыть GUI перед clean.
-- **PowerShell .NET `File::ReadAllBytes` требует `Resolve-Path`.**
-- **GigaCode галлюцинирует** — всегда `Get-Content` из диска.
+- **GigaCode / flash галлюцинируют** — всегда `Get-Content` из диска.
 - **НЕ трогать `core/src/main/resources/messages_*.properties`** (мёртвый store).
 - Не перезаписывать файлы целиком без запроса.
 - Не долбить GigaCode 5+ итераций.
 - **В KDoc/комментариях НЕ использовать последовательность `/*`** — ломает парсер Kotlin.
+- **Логи в hot path (рендер) — только редкие счётчики (раз в 100ms).** Иначе блокируют UI-поток.
 
 **Архитектурные инварианты:**
 - Не хардкодить tick rate — `TickConfig.LOGIC_HZ` единственный источник.
 - **Не путать логику и визуал.**
 - **Не выдумывать механики.**
-- Не делать X/Y/Z распределение — реактор + ползунки per-weapon.
 - Не давать щиту энергию — щит это HP + % блок.
 - **Не blueprint'ить логику** Canvas-экранов — только обёртку.
 - **Ядро — код. Обёртка — blueprint. Поведение — код. Параметры — профиль.**
+- **Float-путь для интерполяции — обязательно.** Int-координаты не интерполируются.
 - Blueprint stateless. Миссии stateful.
 
 **Кооп-инварианты:**
@@ -254,11 +238,10 @@
 
 **Продуктовые:**
 - Не продавать за $5.
-- Не делать DRM. Не воевать с пиратами.
+- Не делать DRM.
 - Не обещать LLM как primary hook.
 - Не ломать tone — «серый космос».
 - Не начинать кооп до боя.
-- Не гнать контент до ядра.
 - Solo-first.
 
 ---
@@ -266,28 +249,26 @@
 ## 4. ТЕХНИЧЕСКИЕ ДОЛГИ
 
 ### ✅ ЗАКРЫТО
-TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 L1+L4, TD-27, TD-29, TD-30, TD-31, save reset v1, **TD-4.1–4.5, 4.7, 4.8**, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-18.5c, TD-4.7c-lite, TD-20.0c.1.
+TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29, TD-30, TD-31, save reset v1, TD-4.1–4.5, 4.7, 4.8, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1, TD-20.0c.1b, TD-20.0c.1c, TD-20.0d.6, TD-20.0d.7, TD-20.0e.2, TD-20.0g, TD-4.7c-lite.
 
 ### ❌ ОТМЕНЕНО
-**TD-5** — правило «не @JsonCreator в data-классах» **было неверным**. Признано ошибочным. `@JsonCreator` оставлен везде. См. §3.
+**TD-5** — правило «не @JsonCreator в data-классах» было неверным.
 
 ### 🟠 В РАБОТЕ / ОСТАТКИ
 
-**TD-4.6:** `Galaxy.systems: Map` → `systemIds: List` (lazy для сети). Отложено. 2-3 ч. Не блокер до TD-35.
+**TD-4.6:** `Galaxy.systems: Map` → `systemIds: List` (lazy для сети). Отложено до TD-35. 2-3 ч.
 
-**TD-8.5:** UI слотов + список модулей. Отложен до TD-20.4 (делаем вместе с модульными повреждениями).
+**TD-18 (остаток 0%, всё закрыто).**
 
 ### 🔴 СЛЕДУЮЩЕЕ
 
 **TD-20.0c.2: Combat GUI overlay.** Кнопка «Готов», фаза (IDLE/PLANNING/RESOLVING), waypoint в бою, auto-pause каждые 3 сек, force-continue. 1-2 дня, 🟢.
 
-**Control scheme redesign (по UX КР2):** ПКМ + drag → панорама. ЛКМ → waypoint. Double-ЛКМ по пустому → отжать паузу, полёт. Одинарный клик по планете → летит, не садится. Двойной клик по планете → автопилот + посадка. 2-3 часа.
-
-**Визуальный пакет (Фаза 3.5):** Спрайты планет/кораблей/станций/солнца/лун, фон звёзд, папка `content/assets/fx/` для эффектов. Инфраструктура готова (AssetRef + AssetRegistry), нужен рендер-слой. 1-2 дня.
-
 **TD-20.1: Стрельба.** Орудия, цели, клик-клик. Выстрел по инициативе. Урон в корпус. Auto-retarget: заглушка. 3-4 дня.
 
-Остальное (TD-20.2–20.6, TD-6b, TD-6c, TD-35, TD-36, Save-1..4) — оставить.
+**Спрайты NPC (опционально, до боя):** использовать Kenney enemies. 1-2 часа.
+
+**Control scheme redesign (по UX КР2):** ПКМ pan, ЛКМ waypoint, double-клик посадка/пауза. Частично сделано в TD-20.0c.1b.
 
 ### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
@@ -311,11 +292,13 @@ TD-9 (game_time save), TD-10 (WorldTick), TD-17 (canLand хрупко), TD-21 (p
 
 ### 🟢 ФИЧИ (после боя)
 
-TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (типы систем, multi-star, пульсары), TD-26 (zoom), TD-28 (moon facilities).
+TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (типы систем), TD-26 (zoom), TD-28 (moon facilities).
 
 ### 🎨 ВИЗУАЛ
 
-TD-32 (спрайты планет — сейчас одноцветные), TD-33 (спрайты кораблей), TD-34 (чёрная дыра/пульсар).
+TD-32 (спрайты планет — ✅ сделано для 3 типов), TD-33 (спрайты кораблей — ✅ игрок, NPC ждут), TD-34 (чёрная дыра/пульсар).
+
+**Остаётся:** спрайты NPC (Kenney enemies), спрайты остальных типов планет (ICE/OCEAN/ROCKY — сейчас Kenney fallback), астероиды, кометы.
 
 ### Открытые (не блокирует)
 
@@ -332,20 +315,21 @@ TD-32 (спрайты планет — сейчас одноцветные), TD-
 ## 5. ПОРЯДОК РАБОТ
 
 **Фазы (порядок):**
-1–7. ✅ (TD-15, TD-18, TD-4, TD-8, TD-19, TD-20.0a, TD-20.0b-debug закрыты).
-8. ✅ **TD-20.0c.1** закрыт (GUI UX).
-9. **Control scheme redesign** (2-3 часа): ПКМ pan, ЛКМ waypoint, double-клик посадка/пауза.
-10. **Визуальный пакет** (1-2 дня): спрайты + фон.
-11. **TD-20.0c.2** (1-2 дня): overlay боя.
-12. **TD-20.1** (3-4 дня): стрельба → **первая видимость.**
-13. **TD-20.2–20.6** (2-3 недели): доработка боя.
-14. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22, TD-8.5.
-15. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
-16. **Контент** (месяцы): до 20-30 систем.
-17. **Кооп** (4.5–5.5 нед): TD-35.
-18. **Director + LLM** (8-10 нед).
-19. **UI полный** (7-9 нед): TD-36.
-20. **Network + Platform** (2-3 мес).
+1–8. ✅ (TD-15, TD-18, TD-4, TD-8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1 закрыты).
+9. ✅ TD-20.0c.1b/1c (control scheme + интерполяция).
+10. ✅ TD-20.0d.6/d.7 (float-путь, плавность).
+11. ✅ TD-20.0e.2 (спрайты, фон, облака).
+12. ✅ TD-20.0g (autopilot float + луны + уборка).
+13. **TD-20.0c.2** (1-2 дня): overlay боя в GUI.
+14. **TD-20.1** (3-4 дня): стрельба → **первая видимость.**
+15. **TD-20.2–20.6** (2-3 недели): доработка боя.
+16. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22, TD-8.5.
+17. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
+18. **Контент** (месяцы): 20-30 систем.
+19. **Кооп** (4.5–5.5 нед, 🟡): TD-35.
+20. **Director + LLM** (8-10 нед).
+21. **UI полный** (7-9 нед): TD-36.
+22. **Network + Platform** (2-3 мес).
 
 **До играбельного боя с GUI: 1-2 недели.**
 **До Steam-готов: 3-5 месяцев.**
@@ -379,30 +363,15 @@ Blueprint'ы у хоста. Клиент рендерит. Lazy (системы 
 
 **Персонажи (PER-PLAYER):** кредиты, инвентарь, корабль, квесты, NpcRelation, stats, флаги.
 
-**Мир — две части:**
-- **Физический** (SHARED): орбиты, станции, экономика.
-- **Сюжетный** (PER-PLAYER): квесты, NPC-состояния, флаги.
-
 ### 6.2 Миссии — личные. Мир — общий. Divinity-style.
 
 A прошёл → у A NPC спасён. B ещё ищет → у B пропал. **Оба видят свои версии.** Никакой сшивки.
 
 **`once_global` УБРАН.** Остаётся: `repeatable`, `once_per_player`.
 
-**Совместное прохождение — только со старта.** Откат — осознанный выбор.
-
 ### 6.3 Save — у каждого свой
 
 Хост вылетел → B продолжает solo.
-
-```json
-{
-  "playerId": "player_a",
-  "personal": { "credits", "quests", "stats", "npcRelations", "inventory" },
-  "worldSnapshot": { "currentSystemId", "factions", "worldEvents" },
-  "history": [ ... append-only events ... ]
-}
-```
 
 ### 6.4 History log
 Append-only + merge по timestamp+eventId.
@@ -410,8 +379,6 @@ Append-only + merge по timestamp+eventId.
 ### 6.5 Quest scope (counter, не флаг)
 
 - **`QuestState.completedCount: Int`** — сколько раз пройдено.
-- Проверка «проходил» = `completedCount >= 1`.
-- Одна цифра вместо массива — проще save.
 
 ### 6.6 LLM-роли
 Нарратор / Директор / Бортовой. Только на хосте. Сшивка миссий убрана.
@@ -459,15 +426,15 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 ## 7. COMBAT DESIGN
 
-Полный design doc: `docs/TD-20-design.md` (восстановлен в v5.3, 240+ строк).
+Полный design doc: `docs/TD-20-design.md` (240+ строк). Здесь — резюме.
 
 ### 7.0 Философия
 **Пошаговый, тактический, инженерный.** Три слова: энергия, повреждения, кооп.
 
 **Кривая сложности:**
-- Ранняя: 1-2 модуля → как КР2.
-- Середина: 3-5 → выбор «что питать».
-- Лейт: 6-10+ → микроменеджмент, пресеты, overdrive.
+- Ранняя: 1-2 модуля — как КР2.
+- Середина: 3-5 — выбор «что питать».
+- Лейт: 6-10+ — микроменеджмент, пресеты, overdrive.
 
 **Проверка fun: после TD-20.0, до TD-20.1. Если скучно — стоп.**
 
@@ -479,35 +446,26 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 - Реактор — модуль с ёмкостью N.
 - **Каждый модуль потребляет M** (per-weapon energyCost).
 - Сломанный (HP=0) — не потребляет.
-- **Ползунок per-weapon.** Не per-ship.
-- **Пресеты: PowerProfile в JSON.** Переключение между 3-4 готовыми.
-- **Overdrive:** параметр профиля. `overdriveTolerance`, `overdriveDecayCurve`. Штраф — вывод модуля из строя пропорционально перекорму. **Не заглушка.**
-- **Early:** один ползунок (профиль). **Mid/late:** per-weapon. Один код, разные профили.
+- **Ползунок per-weapon.**
+- **Пресеты: PowerProfile в JSON.**
+- **Overdrive:** `overdriveTolerance`, `overdriveDecayCurve`. Штраф — вывод модуля.
 
-**Щит:** модуль с HP. Пока HP > 0 — блокирует X%. HP = 0 → off.
-
-**Логика vs визуал:** LogicTick = 30 Hz. Ускорение — только визуальный множитель.
+**Щит:** модуль с HP. Пока HP > 0 — блокирует X%.
 
 ### 7.3 Модульные повреждения + ремонт
 - Попадания бьют в конкретную систему (случайно, с шансом).
 - Модуль 0 HP = не работает.
 - Ремонт в бою — только через модули (TD-20.1).
-- Энергия ремонтом НЕ занимается.
 - Ремонт в доке за кредиты.
 - Auto-retarget при смерти цели — default off, флаг per-weapon.
 
+**Модулебьющие орудия:** `critSystemBias` у WeaponSpec. 0.0 = чисто корпус. 0.5+ = тактика. Не отдельная механика — параметр оружия.
+
 ### 7.4 Корпус и слоты
 
-**Гибкие слоты:**
-- `maxSlots: Int` — сколько показывается.
-- `slots: [{ type, index, x, y, locked, unlockCost? }]`.
-- Любое число слотов любого типа.
-- Locked → открываются на станции.
-- **MVP: все открыты.**
+**Гибкие слоты:** `maxSlots`, `slots: [{type, index, x, y, locked, unlockCost?}]`. Любое число.
 
-**Позже:** идеал-класс = «самый большой корпус» (открытый вопрос).
-
-### 7.5 Модули (черновой)
+### 7.5 Модули
 **Базовые:** двигатель, бензобак, щит, радар, сканер.
 **Боевые:** оружие ×N, реактор, регенератор, робот.
 **Специальные:** захват, артефакты.
@@ -517,66 +475,37 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 **Формат:** такт 3 сек (`COMBAT_TICK_SECONDS`), auto-pause после такта.
 
 **Цикл:**
-
-1. **Planning (пауза).** Все игроки **параллельно** отдают приказы. Не ждут друг друга.
-2. **Все «Готов»** → хост фиксирует входы, AI добивает незаполненное, считает resolution.
-3. **Resolution (3 сек).** Анимация. Логика уже посчитана.
-4. **Конец** → дефолт «ждём продолжения». В лобби можно auto-continue.
+1. **Planning (пауза).** Все игроки параллельно отдают приказы.
+2. **Все «Готов»** → хост фиксирует входы.
+3. **Resolution (3 сек).** Анимация.
+4. **Конец** → auto-pause → PLANNING.
 
 **Planning:**
 - **Манёвр:** клик по точке → превью траектории.
-- **Оружие:** клик-клик. Орудие → цель. Зелёная подсветка.
-- **Флаг автобоя:** per-weapon, toggle. Кнопка «на все» = весь корабль.
-- **AI заполняет пустое:** орудие без цели + без флага → AIPilot даёт цель. Точка манёвра не задана → AI даёт точку.
+- **Оружие:** клик-клик. Флаг автобоя: per-weapon toggle.
+- **AI заполняет пустое.**
 - **Игрок видит результат AI до «Готов» и может править кликом.**
-- **Отмена:** весь planning одним кликом.
 
-**Валидация перед «Готов»:** все орудия имеют цель, все точки заданы. Warning, не блок.
-
-### Триггеры боя и паузы
-- Начало боя: урон по игроку → принудительная пауза → PLANNING. Не кнопка.
-- TD-20.0: вход через debug-команду combat.start.
-- Пауза для лута: если не отжата пауза, авто-pause после такта.
-- Auto-pause каждые 3 сек в RESOLVING.
-
-**Resolution (3 сек):**
-- Корабли двигаются по траекториям (прямая на MVP).
-- Орудия стреляют **в порядке инициативы** (`weapon.initiative`).
-- Инициатива — только от оружия.
-- **Same initiative → одновременное разрешение.** Урон применяется вместе.
-- **Overkill не стреляет.** Орудие не тратит энергию (MVP), не тратит выстрел.
-- **Цель умерла до выстрела:** autoRetarget: false (MVP) → не стреляет. autoRetarget: true → reacquire по тем же tie-break.
+**Resolution:**
+- Орудия стреляют по инициативе (`weapon.initiative`).
+- **Same initiative → одновременное разрешение.**
+- **Overkill не стреляет.**
+- **Цель умерла до выстрела:** autoRetarget: false → не стреляет. true → reacquire.
 - RNG seeded `(turnNumber, actorId, weaponId, targetId)`.
 
-**Kill credit:**
-- Добившее орудие — кредит.
-- Same-init → пропорция по урону.
-- Остаток — seeded RNG.
+**Kill credit:** добившее орудие. Same-init → пропорция.
 
-**Auto-pause** по завершении такта.
-**Manual pause в resolution** = визуальный фриз. Логика уже посчитана.
+### Триггеры боя и паузы
 
-**Опции:**
-- Auto-continue — настройка лобби, дефолт OFF (медленная сторона).
-- `inertia: Boolean` — default FALSE (TD-20.1).
-- `maxTurnRate: Double` — TD-20.1.
+**Начало боя:** урон по игроку. Принудительная пауза → PLANNING. Не кнопка.
+TD-20.0: вход через debug-команду `combat.start`.
 
-**Targeting:** click-click.
-**Попадание:** `hitChance = baseAccuracy + weaponAccuracyMod + targetEvasionMod - distancePenalty`.
-**Без коллизий на MVP.**
+**Пауза для лута:** если не отжата пауза, авто-pause после такта.
 
-**Auto-target tie-break:** distance → ID (deterministic) → seeded RNG.
+**Наведение оружия:** игрок наводит сам, если `autoRetarget = false`. Иначе AI.
 
 ### 7.7 Weapon targeting UI — клик-клик
-1. Клик на орудие → зелёное.
-2. Клик на врага → наведено.
-3. Ещё клик → оба наведены.
-4. «Готов» → такт.
-5. Отмена — весь Planning.
-
-**Флаг автобоя:** per-weapon чекбокс. Кнопка «на все». Надмножество: корабль = все орудия.
-
-Круг дальности только для выбранного орудия. Масштабирование панели.
+1. Клик на орудие → зелёное. 2. Клик на врага → наведено. 3. Ещё клик → оба. 4. «Готов». 5. Отмена — весь Planning.
 
 ### 7.8 Модули-визуал (asset-system)
 `image { custom, fallback }`. Fallback: custom → standard → default[type] → crash.
@@ -591,10 +520,10 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 | Вопрос | Решение |
 |---|---|
-| Такт | 3 сек (тюнинг позже) |
+| Такт | 3 сек |
 | Auto-pause | Да, после такта |
 | Manual pause | Любой игрок, в любой момент. Визуальный фриз |
-| Planning | **Параллельный.** Игроки не ждут |
+| Planning | **Параллельный.** |
 | Start | Все жмут «Готов». Force-continue — кнопка хоста, логируется |
 | Auto-continue | Настройка лобби, дефолт OFF |
 | Инициатива | Только от оружия |
@@ -602,14 +531,14 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 | Kill credit | MVP: добившее. Same-init → пропорция |
 | Overkill | Не стреляет |
 | Auto-target tie | Distance → ID → RNG |
-| Энергия | Per-weapon, ползунок на каждое орудие |
-| PowerProfile | Early = 1 ползунок, late = per-weapon. Один код |
-| Overdrive | Параметры профиля (overdriveTolerance, overdriveDecayCurve) |
+| Энергия | Per-weapon, ползунок |
+| PowerProfile | Early = 1 ползунок, late = per-weapon |
+| Overdrive | Параметры профиля |
 | Перегрев | ❌ Нет |
 | Автонаведение | Флаг per-weapon, default off |
 | Ремонт в бою | Только через модули (TD-20.1) |
 | Сетевой контракт | §7.13 |
-| AI | Один AIPilot для NPC + автобой + бортовой + reacquire |
+| AI | Один AIPilot |
 | RNG seed | `(turnNumber, actorId, weaponId, targetId)` |
 | Инерция | TD-20.1 (fun-риск) |
 
@@ -626,70 +555,38 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 | Ремонт | В доке | Регенератор, робот |
 | Корпуса | Базовые | Большие, locked-слоты |
 | Артефакты | — | Поверх |
-| Auto-retarget | Заглушка (ветка есть) | Реализовано |
+| Auto-retarget | Заглушка | Реализовано |
 | Overdrive | Штраф-вывод | Реальные эффекты |
 | Коллизии | Нет | Есть |
 | AiProfile | aggression, accuracy, retreat | Расширенные |
 
 ### 7.13 Сетевой контракт боя
-1. Хост-авторитет. Резолвит хост, клиенты рендерят.
-2. Seed RNG: `(turnNumber, actorId, weaponId, targetId)`.
-3. Resolve-then-render.
-4. Скорость игры — только хост. Локальная скорость анимации — каждый.
-5. Planning без таймаута. Ждём всех.
-6. Auto-continue — настройка лобби, дефолт OFF.
-7. Manual pause — любой игрок, в любой момент. Визуальный фриз.
-8. Force-continue — только хост, с подтверждением, логируется.
-9. Отмена — только Planning.
-10. Kill credit — по инициативе, same-init → пропорция.
+1. Хост-авторитет. 2. Seed RNG: `(turnNumber, actorId, weaponId, targetId)`. 3. Resolve-then-render. 4. Скорость — только хост. 5. Planning без таймаута. 6. Auto-continue дефолт OFF. 7. Manual pause — любой. 8. Force-continue — только хост. 9. Отмена — только Planning. 10. Kill credit по инициативе.
 
-### 7.14 AI Profile — алгоритм / профиль (как CS botprofile)
+### 7.14 AI Profile — алгоритм / профиль
 
-**Один AIPilot для всего:**
-- NPC-кораблей.
-- Автобоя игрока (флаг).
-- Бортового компьютера (весь корабль).
-- Reacquire (TD-20.x).
+**Один AIPilot для всего:** NPC, автобой, бортовой, reacquire.
 
-**AiProfile (JSON):**
-```json
-{
-  "id": "pirate_aggressive",
-  "aggression": 0.9,
-  "accuracy": 0.6,
-  "reaction_ticks": 2,
-  "retreat_hp_percent": 0.2,
-  "target_priority": { "weakest_first": 0.7, "closest_first": 0.3 },
-  "weapon_preference": "highest_damage"
-}
-```
+**AiProfile (JSON):** aggression, accuracy, reaction_ticks, retreat_hp_percent, target_priority, weapon_preference.
 
-**Что в код (AIPilot):** target selection, retreat threshold, reaction delay.
-**Что в профиль:** параметры (5-8 максимум).
-**Что в контент:** какой NPC — какой профиль.
-
-**Fallback:** нет aiProfile → `default:npc`.
-
-**Правило:** каждый параметр должен использоваться.
+**Что в код:** target selection, retreat threshold, reaction delay.
+**Что в профиль:** параметры (5-8).
+**Fallback:** `default:npc`.
 
 ### 7.15 Порядок реализации TD-20
 
-1. **TD-20.0:** Skeleton. CombatState, CombatPlan, CombatTick. Planning (клик по точке + превью). Кнопка «Готов». Resolution — корабли летят, без оружия. Manual pause. Force-continue. **Проверка fun.** 3-4 дня.
-2. **TD-20.1:** Стрельба. Орудия, цели, клик-клик. Выстрел по инициативе. Урон в корпус. Overkill: не стреляет. Auto-retarget: заглушка. 3-4 дня.
-3. **TD-20.2:** Инициатива. Same-init → одновременное. Kill credit по добившему. Same-init → пропорция. Tie-break. 2-3 дня.
-4. **TD-20.3:** Энергия. Реактор, ползунки per-weapon + PowerProfile. Overdrive: штраф. 3-4 дня.
-5. **TD-20.4:** Повреждения. Попадание в модуль. 0 HP = off. UI. 2-3 дня.
-6. **TD-20.5:** AI. AIPilot, AiProfile, fallback. Флаг автобоя. AI заполняет пустое. Reacquire. 3-4 дня.
-7. **TD-20.6:** Edge cases, баланс, animation. 3-5 дней.
+1. **TD-20.0:** Skeleton. CombatState, CombatPlan, CombatTick. Planning. «Готов». Resolution — корабли летят, без оружия. Manual pause. Force-continue. **Проверка fun.** ✅ Модель + CLI + GUI UX готовы.
+2. **TD-20.0c.2:** GUI overlay (в работе).
+3. **TD-20.1:** Стрельба. Орудия, цели, клик-клик. Выстрел по инициативе. Урон в корпус. Overkill: не стреляет. Auto-retarget: заглушка.
+4. **TD-20.2:** Инициатива. Same-init → одновременное. Kill credit. Tie-break.
+5. **TD-20.3:** Энергия. Реактор, ползунки per-weapon + PowerProfile. Overdrive: штраф.
+6. **TD-20.4:** Повреждения. Попадание в модуль. 0 HP = off. UI.
+7. **TD-20.5:** AI. AIPilot, AiProfile, fallback. Флаг автобоя. AI заполняет пустое. Reacquire.
+8. **TD-20.6:** Edge cases, баланс, animation.
 
 **MVP: ~4-5 недель.**
 
-**Открытые вопросы (не блокируют):**
-- Пресеты: сколько, как переключаются.
-- Overdrive-эффекты кроме штрафа.
-- Лут в кооп.
-- Идеал-класс.
-- Коллизии при пересечении траекторий.
+**Открытые вопросы:** пресеты, overdrive-эффекты, лут в кооп, идеал-класс, коллизии.
 
 ---
 
@@ -699,14 +596,11 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 `ScreenBlueprint` — JSON. Один `BlueprintRenderer`.
 
 ### Что blueprint'ить
-- Меню, списки, формы, диалоги.
-- PlanetScreen, FacilityScreen, MissionScreen, QuestListScreen.
-- **Обёртки Canvas:** SystemMap, GalaxyMap, бой — темы, шкурки, спрайты.
+Меню, списки, формы, диалоги. PlanetScreen, FacilityScreen, MissionScreen, QuestListScreen.
+**Обёртки Canvas:** SystemMap, GalaxyMap, бой — темы, шкурки, спрайты.
 
 ### Что НЕ blueprint'ить
-- **Логика** движка.
-- **Логика** Canvas-экранов.
-- Сам ScreenBlueprint-рендерер.
+**Логика** движка. **Логика** Canvas-экранов. Сам ScreenBlueprint-рендерер.
 
 **Ядро — код. Обёртка — blueprint.**
 
@@ -726,8 +620,6 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 **Что нужно:** Мод-API (Kotlin Script + JSON), редакторы, документация, server tools, Steam Workshop.
 
-**Что НЕ делать:** не закрывать API, не делать DLC, не игнорировать мододелов.
-
 **Фишка blueprint'ов (4 слоя):**
 1. Ты делаешь контент быстро.
 2. Игра не ломается без контента.
@@ -740,8 +632,7 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 ## 10. ПИРАТСТВО + ЦЕНООБРАЗОВАНИЕ
 
-**Философия:** пиратство = free marketing.
-Не DRM. Честная цена. Free demo. Steam Workshop.
+**Философия:** пиратство = free marketing. Не DRM. Честная цена. Free demo. Steam Workshop.
 
 | Сценарий | Цена |
 |---|---|
@@ -749,7 +640,6 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 | 1.0 | $18-22 |
 | Definitive | $25-30 |
 
-**$5 — ошибка.** Steam 30%, tax ~20%.
 **Правило:** цена = сигнал качества.
 
 ---
@@ -764,12 +654,12 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 **Усиление:** названия баров (Rust Bucket, The Last Drop, Proxima Bar), описания планет с лором, репутация с последствиями.
 
 **Управление (по UX КР2):**
-- ПКМ + drag — панорама карты (камера отцепляется).
+- ПКМ + drag — панорама карты.
 - ЛКМ по пустому — waypoint.
-- ЛКМ по планете — летит к планете, без посадки.
-- Двойной ЛКМ по пустому — отжимает паузу, корабль летит.
+- ЛКМ по планете — летит, не садится.
+- Двойной ЛКМ по пустому — отжимает паузу, летит.
 - Двойной ЛКМ по планете — автопилот + авто-посадка.
-- Двойной ЛКМ по своему кораблю — камера центрируется (follow).
+- Двойной ЛКМ по своему кораблю — камера центрируется.
 - Колесо — zoom.
 - Space — пауза (планируется).
 - Enter — «Готов» (планируется).
@@ -786,7 +676,7 @@ oncraft/
 ├── docs/
 │   ├── TD-4-design.md, TD-15-design.md, TD-18-design.md
 │   ├── TD-20-design.md          ← полный combat design
-│   └── combat-design-draft.md   ← старая версия (не использовать)
+│   └── ...
 │
 ├── :core, :entity-model, :template-model, :item-model, :inventory-model
 ├── :quest-model, :formula, :parser-qm, :parser-qmm, :engine
@@ -795,56 +685,48 @@ oncraft/
 ├── :player-model, :player-engine, :mission-model, :mission-engine
 ├── :dialogue-model, :dialogue-engine
 ├── :blueprint-model, :blueprint-engine
+├── :combat-model, :combat-engine   ← TD-20.0a
 ├── :content-validator           ← TD-18
-├── :combat-model, :combat-engine   ← TD-20.0a (CombatState, CombatSession)
 ├── :system-state, :tick-model, :flight-engine
 ├── :event-model, :event-engine
 ├── :multiplayer-model, :multiplayer-engine (заглушка)
 ├── :save-model, :i18n, :ui-cli, :ui-desktop, :app
 │
-├── space-model/src/main/kotlin/org/oncraft/space/model/
-│   ├── StarSystem.kt, Planet.kt, Moon.kt, CelestialBody.kt
-│   ├── Facility.kt, FacilityType.kt, PlanetType.kt
-│   ├── Orbit.kt, GridNavigator.kt, GalaxyCoordinates.kt
-│   ├── JumpPoint.kt, StationLocation.kt, AsteroidField.kt
-│   └── validation/StarSystemValidator.kt
-│
-├── content-validator/src/main/kotlin/org/oncraft/content/validator/
-│   ├── ContentSnapshot.kt, ValidationIssue.kt, ValidationReport.kt
-│   ├── Severity.kt, FixHint.kt, FixAction.kt
-│   ├── MissionValidator.kt, BlueprintValidator.kt
-│   ├── FactionValidator.kt, DuplicateIdValidator.kt
-│
 ├── entity-model/.../Slot.kt, SlotType.kt           ← TD-8.2
+├── system-state/.../ShipInSpace.kt                 ← positionFloat, targetFloatX/Y
+│
 ├── blueprint-model/.../ModuleBlueprint.kt, ModuleRegistry.kt, WeaponSpec.kt, AssetRef.kt
 ├── blueprint-engine/.../AssetRegistry.kt           ← TD-8.1
+│
 ├── combat-model/.../CombatState.kt, CombatPhase.kt, CombatPlan.kt
 ├── combat-engine/.../CombatEngine.kt, CombatSession.kt
-├── ui-cli/.../handler/CombatHandler.kt
+│
+├── ui-cli/.../handler/CombatHandler.kt             ← CLI debug
+├── ui-desktop/.../SystemMapView.kt                 ← TD-20.0c.1/d/e/g
+├── ui-desktop/.../Main.kt                          ← onWorldClick/onWorldDoubleClick
+├── ui-desktop/.../render/RenderState.kt            ← Float-интерполяция
+├── ui-desktop/.../render/CameraState.kt            ← Float-центр
+├── ui-desktop/.../render/AssetLoader.kt            ← TD-20.0e.2
+├── flight-engine/.../FlightEngine.kt               ← Float-autopilot, maxTurnRate PI/16
 ├── app/.../source/FileModuleSource.kt, FileAssetDefaultsSource.kt
-├── ui-desktop/.../SystemMapView.kt                ← TD-20.0c.1 (camera, zoom, клик)
-├── ui-desktop/.../Main.kt                          ← onWorldClick логика
-├── flight-engine/.../FlightEngine.kt               ← без clamp (v5.4)
-│
-├── tick-model/src/main/kotlin/org/oncraft/tick/model/
-│   ├── GameTime.kt, TimeScale.kt, TickConfig.kt
-│   ├── PausePolicy.kt, TickAccumulator.kt
-│
-├── app/src/main/kotlin/org/oncraft/app/
-│   ├── Main.kt, AppContext.kt (~700 строк, god object — TD-6c)
-│   ├── source/ (FileGalaxySource, FileSystemMapSource, ...)
-│   └── system/SystemSession.kt, SystemSpawner.kt
 │
 ├── i18n/src/main/resources/i18n/   ← РЕАЛЬНЫЙ runtime store
 │
 ├── content/
-│   ├── systems/*.json (6: sol, alpha_centauri, sirius, tau_ceti, ironhold, blackwater)
+│   ├── systems/*.json (6)
 │   ├── blueprints/*.json (11)
-│   ├── blueprints/defaults/ (5: ship, module, planet, station, npc)
-│   ├── modules/ (3: laser_mk1, shield_mk1, missile_light)
+│   ├── blueprints/defaults/ (5)
+│   ├── modules/*.json (3)
 │   ├── missions/*.json (4)
 │   ├── dialogues/*.json (1)
-│   └── factions/*.json (7)
+│   ├── factions/*.json (7)
+│   └── assets/
+│       ├── backgrounds/galaxy.jpg
+│       ├── planets/{habitable,desert,lava,clouds}.png
+│       ├── ships/player.png
+│       ├── stars/sol.png
+│       ├── kenney_planets/                      ← fallback
+│       └── kenney_space-shooter-remastered/     ← fallback
 │
 └── app/src/main/resources/galaxy/milky_way.json
 ```
@@ -877,6 +759,7 @@ chcp 65001
 Loaded 5 templates
 Loaded 7 factions
 Loaded 11 blueprints
+Loaded 3 modules
 Loaded 4 missions
 Loaded 1 dialogues
 ```
@@ -894,16 +777,15 @@ Loaded 1 dialogues
 **Часов 20:** кооп, роли emerge, моральный выбор.
 **Часов 100:** большой корпус, 6+ орудий, пресеты, свои истории.
 
-**Кор — цикл: летаешь → решаешь → дерёшься → растёшь.** Впечатление от 30 минут игры.
+**Кор — цикл: летаешь → решаешь → дерёшься → растёшь.**
 
-### Потенциал (честно)
+### Потенциал
 
 - **50k–500k копий** при удаче.
 - Ниша: фанаты KR2 + кооп-RPG + мододелы.
-- Не «мечта о миллионе». Работа, которая окупится.
 
 **Что убьёт:**
-1. Не дойдёшь до релиза (90% инди).
+1. Не дойдёшь до релиза.
 2. Бой скучный.
 3. Кооп не заработает.
 4. Контента не будет.
@@ -921,7 +803,7 @@ Loaded 1 dialogues
 - **Модульность всего.**
 - **Ядро прежде косметики.**
 - **Маленькие шаги.** Один TD = один коммит.
-- **Проверка на диске.** GigaCode врёт.
+- **Проверка на диске.** GigaCode/flash врёт.
 - **Одиночка не может всё.**
 - **КР2-дух.**
 - **Платформа, не игра.**
@@ -933,17 +815,20 @@ Loaded 1 dialogues
 - **Blueprint + fallback.**
 - **Конструктор, не framework.**
 - **Ядро — код. Обёртка — blueprint. Поведение — код. Параметры — профиль.**
-- **Слоты универсальные.** Корабль, инвентарь, станция, планета.
+- **Слоты универсальные.**
 - **Миссии per-player.**
 - **Solo-first.**
 - **MVP прежде всего.**
 - **Sol — эталон, полигон — 4 системы.**
 - **Правило трёх.**
 - **Правило можно отменить, если оно неверное** (TD-5).
+- **UI тестирует ТОЛЬКО пользователь.** Модель не оценивает визуал.
+- **Float-путь для интерполяции — обязательно.** Int → рывок.
+- **Stale state в pointerInput — классический баг Compose.** `rememberUpdatedState`.
+- **Debug-визуализация** (стрелки/крестики) — рисовать для диагностики, убирать после теста.
+- **Логи в hot path — только редкие счётчики (раз в 100ms).**
 - **Знаешь, что хочешь.** Vision-driven development.
 - **Строишь не игру — способ делать игру.**
-- **UI тестирует ТОЛЬКО пользователь.** Модель (Claude/брат) не может оценить визуал. Все UI-правки идут итеративно: код → запуск → фидбэк.
-- **Stale state в pointerInput — классический баг Compose.** Любая лямбда в pointerInput(Unit) захватывает переменные на момент первого запуска. Использовать rememberUpdatedState.
 
 ### Что хочет пользователь
 
@@ -954,8 +839,8 @@ Loaded 1 dialogues
 - Кооп — solo и вместе.
 - LLM — Director (Фаза 11).
 - Тон: серый космос.
-- 20-30 систем (после Sol-эталона).
-- Идеал-класс корабль (открытый вопрос).
+- 20-30 систем.
+- Идеал-класс корабль.
 - Learn-by-doing.
 - Модульная архитектура, data-driven.
 - Платформа для мододелов.
@@ -976,7 +861,7 @@ Loaded 1 dialogues
 
 **Ты** — один человек. Техлид. Оркестрируешь AI.
 **Claude** — архитектор.
-**GigaCode** — исполнитель. Часто ошибается. Ты **проверяешь**.
+**GigaCode / flash** — исполнитель. Часто ошибаются. Ты **проверяешь**.
 
 **Стиль:**
 - Проверяешь каждую гипотезу (Get-Content).
@@ -995,4 +880,4 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-25 v5.4.*
+*Версия: 2026-09-26 v5.5.*
