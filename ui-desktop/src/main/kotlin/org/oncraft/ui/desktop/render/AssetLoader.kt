@@ -50,6 +50,12 @@ object AssetLoader {
     /** Очистить кэш (для теста). */
     fun clearCache() = cache.clear()
 
+    /** Спрайт корабля игрока. */
+    fun loadPlayerShip(): ImageBitmap? = load("ships/player.png")
+
+    /** Спрайт солнца для системы. Пока один на все. */
+    fun loadStar(): ImageBitmap? = load("stars/sol.png")
+
     /**
      * Спрайт планеты по типу. Цепочка fallback:
      * свой PNG -> Kenney planet -> null (вызывающий нарисует кружок).

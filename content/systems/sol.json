@@ -70,7 +70,7 @@
           "description": "Small irregular moon, slowly spiraling inward. Unstable orbit.",
           "population": 0,
           "radius": 8,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 30.0, "periodTicks": 40, "phase0": 0.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 20.0, "periodTicks": 600, "phase0": 0.0, "clockwise": false },
           "facilities": []
         },
         {
@@ -80,7 +80,7 @@
           "description": "Tiny outer moon of Mars. Smooth, dusty surface.",
           "population": 0,
           "radius": 6,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 45.0, "periodTicks": 150, "phase0": 1.5, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 35.0, "periodTicks": 1800, "phase0": 1.5, "clockwise": false },
           "facilities": []
         }
       ]
@@ -106,28 +106,28 @@
           "id": "io", "name": "Io", "type": "MOON",
           "description": "Volcanic moon, constantly reshaped by tidal forces.",
           "population": 0, "radius": 10,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 60.0, "periodTicks": 210, "phase0": 0.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 45.0, "periodTicks": 900, "phase0": 0.0, "clockwise": false },
           "facilities": []
         },
         {
           "id": "europa", "name": "Europa", "type": "MOON",
           "description": "Ice-covered ocean world. Possible microbial life below the crust.",
           "population": 0, "radius": 9,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 80.0, "periodTicks": 425, "phase0": 1.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 60.0, "periodTicks": 1800, "phase0": 1.0, "clockwise": false },
           "facilities": []
         },
         {
           "id": "ganymede", "name": "Ganymede", "type": "MOON",
           "description": "Largest moon in the solar system. Own magnetic field.",
           "population": 0, "radius": 12,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 860, "phase0": 2.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 80.0, "periodTicks": 2400, "phase0": 2.0, "clockwise": false },
           "facilities": []
         },
         {
           "id": "callisto", "name": "Callisto", "type": "MOON",
           "description": "Heavily cratered, geologically dead. Oldest surface known.",
           "population": 0, "radius": 11,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 120.0, "periodTicks": 2000, "phase0": 3.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 100.0, "periodTicks": 4800, "phase0": 3.0, "clockwise": false },
           "facilities": []
         }
       ]

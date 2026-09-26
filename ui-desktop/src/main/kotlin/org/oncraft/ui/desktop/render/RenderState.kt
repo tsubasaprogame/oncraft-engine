@@ -38,15 +38,24 @@ class RenderState {
     var tickCounter: Int by mutableStateOf(0)
         private set
 
-    var alpha: Float by mutableStateOf(0f)
-        private set
-
     // prev-координаты меняются редко — но если их читает рендер, тоже должны быть State
     var prevShips: Map<String, Pair<Float, Float>> by mutableStateOf(emptyMap())
         private set
     var prevCelestial: Map<String, Pair<Float, Float>> by mutableStateOf(emptyMap())
         private set
-    private var lastTickNanos: Long = 0L  // не читается рендером — обычный var
+    private var lastTickNanos: Long = 0L  // используется для currentAlpha()
+
+    /**
+     * alpha в момент вызова. Не хранится — считается от текущего времени.
+     * Вызывается из рендера (60 FPS) — свежее значение каждый кадр.
+     */
+    fun currentAlpha(): Float {
+        if (lastTickNanos == 0L) return 0f
+        val dt = System.nanoTime() - lastTickNanos
+        val maxDt = org.oncraft.tick.model.TickConfig.LOGIC_INTERVAL_NANOS
+        return (dt.toFloat() / maxDt.toFloat()).coerceIn(0f, 1f)
+    }
+
 
     fun capturePrev(session: FlightSession) {
         prevShips = session.state.ships.mapValues { (_, s) ->
@@ -56,16 +65,15 @@ class RenderState {
             )
         }
         val tick = session.state.tick
-        val renderTick = tick + LOOK_AHEAD_TICKS
         val celestial = mutableMapOf<String, Pair<Float, Float>>()
         session.map.planets.forEach { p ->
-            celestial[p.id] = p.positionAtFloat(renderTick)
+            celestial[p.id] = p.positionAtFloat(tick)
             p.moons.forEach { m ->
-                celestial["moon:${m.id}"] = p.positionOfMoonFloat(m, renderTick)
+                celestial["moon:${m.id}"] = p.positionOfMoonFloat(m, tick)
             }
         }
         session.map.stations.forEach { st ->
-            celestial["st:${st.stationId}"] = st.positionAtFloat(renderTick)
+            celestial["st:${st.stationId}"] = st.positionAtFloat(tick)
         }
         prevCelestial = celestial
     }
@@ -73,14 +81,6 @@ class RenderState {
     fun markTick(nowNanos: Long) {
         tickCounter++
         lastTickNanos = nowNanos
-        alpha = 0f
-    }
-
-    fun onFrame(frameNanos: Long) {
-        if (lastTickNanos == 0L) return
-        val since = frameNanos - lastTickNanos
-        alpha = (since.toFloat() / org.oncraft.tick.model.TickConfig.LOGIC_INTERVAL_NANOS.toFloat())
-            .coerceIn(0f, 1f)
     }
 
     /**
@@ -90,20 +90,50 @@ class RenderState {
     fun interpolateShip(shipId: String, currentFloat: Pair<Float, Float>): Pair<Float, Float> {
         val prev = prevShips[shipId] ?: return currentFloat
         return Pair(
-            lerp(prev.first, currentFloat.first, alpha),
-            lerp(prev.second, currentFloat.second, alpha)
+            lerp(prev.first, currentFloat.first, currentAlpha()),
+            lerp(prev.second, currentFloat.second, currentAlpha())
+        )
+    }
+
+    /**
+     * Интерполяция позиции корабля между prev (до tick) и cur (после tick).
+     * Аналогично interpolateCelestial — плавно на границе тиков.
+     */
+    fun interpolateShipFloat(
+        shipId: String,
+        currentPos: Pair<Float, Float>
+    ): Pair<Float, Float> {
+        val prev = prevShips[shipId] ?: return currentPos
+        return Pair(
+            lerp(prev.first, currentPos.first, currentAlpha()),
+            lerp(prev.second, currentPos.second, currentAlpha())
         )
     }
 
     fun interpolateCelestial(id: String, currentFloat: Pair<Float, Float>): Pair<Float, Float> {
         val prev = prevCelestial[id] ?: return currentFloat
         return Pair(
-            lerp(prev.first, currentFloat.first, alpha),
-            lerp(prev.second, currentFloat.second, alpha)
+            lerp(prev.first, currentFloat.first, currentAlpha()),
+            lerp(prev.second, currentFloat.second, currentAlpha())
         )
     }
 
     private fun lerp(a: Int, b: Int, t: Float): Int = (a + (b - a) * t).toInt()
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    private val lastHeadingByShip = mutableMapOf<String, Float>()
+
+    /** Возвращает угол в градусах. Если корабль стоит — последний известный. */
+    fun headingDegreesFor(shipId: String, vx: Double, vy: Double): Float {
+        val speed = kotlin.math.sqrt((vx * vx + vy * vy).toFloat())
+        if (speed > 0.5f) {
+            val deg = Math.toDegrees(
+                kotlin.math.atan2(vy, vx)
+            ).toFloat() + 90f
+            lastHeadingByShip[shipId] = deg
+            return deg
+        }
+        return lastHeadingByShip[shipId] ?: 0f
+    }
 }

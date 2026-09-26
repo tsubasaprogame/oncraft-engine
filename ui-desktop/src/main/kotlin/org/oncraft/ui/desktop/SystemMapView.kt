@@ -10,7 +10,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -19,10 +23,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -41,6 +49,36 @@ import org.oncraft.ui.desktop.render.CameraState
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.i18n.Messages
 
+private fun DrawScope.drawSpriteAt(
+    bitmap: ImageBitmap,
+    centerX: Float,
+    centerY: Float,
+    size: Float
+) {
+    // size — по большей стороне. Меньшая по пропорции.
+    val aspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+    val drawW: Float
+    val drawH: Float
+    if (aspect >= 1f) {
+        drawW = size
+        drawH = size / aspect
+    } else {
+        drawH = size
+        drawW = size * aspect
+    }
+    // translate — Float precision, sub-pixel smoothing.
+    translate(left = centerX - drawW / 2f, top = centerY - drawH / 2f) {
+        drawImage(
+            image = bitmap,
+            srcOffset = IntOffset(0, 0),
+            srcSize = IntSize(bitmap.width, bitmap.height),
+            dstOffset = IntOffset(0, 0),
+            dstSize = IntSize(drawW.toInt(), drawH.toInt()),
+            filterQuality = FilterQuality.High
+        )
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SystemMapView(
@@ -55,7 +93,7 @@ fun SystemMapView(
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
-    val alphaNow = renderState.alpha
+    val alphaNow = renderState.currentAlpha()
     val tickCounterNow = renderState.tickCounter
     val prevShipsNow = renderState.prevShips
     val prevCelestialNow = renderState.prevCelestial
@@ -89,9 +127,10 @@ fun SystemMapView(
 
         val playerShipForCam = session.playerShip()
         val playerInterp = playerShipForCam?.let {
-            renderState.interpolateShip(
+            val curPos = RenderState.shipFloatPosition(it)
+            renderState.interpolateShipFloat(
                 it.shipId,
-                RenderState.shipFloatPosition(it)
+                curPos
             )
         }
         val playerInterpUpdated by rememberUpdatedState(playerInterp)
@@ -172,12 +211,10 @@ fun SystemMapView(
                                     if (event.buttons.isSecondaryPressed) {
                                         rmbDrag = true
                                         lastPos = pos
-                                        System.err.println("[Pointer] RMB press at $pos")
                                     } else if (event.buttons.isPrimaryPressed) {
                                         lmbDownPos = pos
                                         lmbDownTime = System.currentTimeMillis()
                                         lmbDragDistance = 0f
-                                        System.err.println("[Pointer] LMB press at $pos")
                                     }
                                 }
 
@@ -271,9 +308,15 @@ fun SystemMapView(
                 )
             }
 
-            // Звезда в центре — жёлтый круг
+            // Звезда в центре — спрайт (fallback — жёлтый круг)
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
-            drawCircle(Color(0xFFFF9800), radius = 32f * pointScale, center = starPos)
+            val starSprite = AssetLoader.loadStar()
+            val starRadius = 90f * pointScale
+            if (starSprite != null) {
+                drawSpriteAt(starSprite, starPos.x, starPos.y, starRadius * 2f)
+            } else {
+                drawCircle(Color(0xFFFF9800), radius = 32f * pointScale, center = starPos)
+            }
 
             // Jump points — фиолетовые
             systemMap.jumpPoints.forEach { jp ->
@@ -283,7 +326,7 @@ fun SystemMapView(
 
             // Станции — оранжевые квадраты
             systemMap.stations.forEach { st ->
-                val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
+                val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick))
                 drawRect(
                     color = Color(0xFFFFA726),
                     topLeft = Offset(pos.x - 10f * pointScale, pos.y - 10f * pointScale),
@@ -293,21 +336,11 @@ fun SystemMapView(
 
             // Планеты — спрайт по типу (fallback — голубой круг)
             systemMap.planets.forEach { p ->
-                val pos = celestialPos(p.id, p.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
+                val pos = celestialPos(p.id, p.positionAtFloat(tick))
                 val planetRadius = 26f * pointScale
                 val sprite = AssetLoader.loadPlanetSprite(p.type)
                 if (sprite != null) {
-                    drawImage(
-                        image = sprite,
-                        dstOffset = IntOffset(
-                            (pos.x - planetRadius).toInt(),
-                            (pos.y - planetRadius).toInt()
-                        ),
-                        dstSize = IntSize(
-                            (planetRadius * 2f).toInt(),
-                            (planetRadius * 2f).toInt()
-                        )
-                    )
+                    drawSpriteAt(sprite, pos.x, pos.y, planetRadius * 2f)
                 } else {
                     drawCircle(Color(0xFF4FC3F7), radius = planetRadius, center = pos)
                 }
@@ -336,18 +369,25 @@ fun SystemMapView(
                     }
                 }
 
-                // Луны — серые точки поверх планет
+                // Луны — спрайт (fallback — серый кружок)
                 p.moons.forEach { m ->
-                    val mpos = celestialPos("moon:${m.id}", p.positionOfMoonFloat(m, tick + RenderState.LOOK_AHEAD_TICKS))
-                    drawCircle(Color(0xFF78909C), radius = 10f * pointScale, center = mpos)
+                    val mpos = celestialPos("moon:${m.id}", p.positionOfMoonFloat(m, tick))
+                    val moonRadius = 10f * pointScale
+                    val moonSprite = AssetLoader.load("kenney_planets/Planets/planet07.png")
+                    if (moonSprite != null) {
+                        drawSpriteAt(moonSprite, mpos.x, mpos.y, moonRadius * 2f)
+                    } else {
+                        drawCircle(Color(0xFF78909C), radius = moonRadius, center = mpos)
+                    }
                 }
             }
 
             // Корабли — жёлтые/цветные точки
             rawShips.forEach { s ->
-                val interp = renderState.interpolateShip(
+                val curPos = RenderState.shipFloatPosition(s)
+                val interp = renderState.interpolateShipFloat(
                     s.shipId,
-                    RenderState.shipFloatPosition(s)
+                    curPos
                 )
                 val pos = cameraState.worldToScreenFloat(
                     interp.first, interp.second,
@@ -355,23 +395,49 @@ fun SystemMapView(
                     playerInterpUpdated
                 )
                 val isPlayer = s.shipId == playerShipId
-                val color = shipColor(s)
-                val radius = (if (isPlayer) 7f else 5f) * pointScale
-                drawCircle(color = color, radius = radius, center = pos)
+
                 if (isPlayer) {
-                    drawCircle(
-                        color = Color(0xFF000000),
-                        radius = (radius + 2f) * pointScale,
-                        center = pos,
-                        style = Stroke(width = 2f)
-                    )
+                    val sprite = AssetLoader.loadPlayerShip()
+val shipSize = 9f * pointScale
+                    if (sprite != null) {
+                        val headingDegrees = renderState.headingDegreesFor(
+                            s.shipId,
+                            s.velocity.vx,
+                            s.velocity.vy
+                        )
+                        rotate(degrees = headingDegrees, pivot = pos) {
+                            drawImage(
+                                image = sprite,
+                                dstOffset = IntOffset(
+                                    (pos.x - shipSize / 2f).toInt(),
+                                    (pos.y - shipSize / 2f).toInt()
+                                ),
+                                dstSize = IntSize(shipSize.toInt(), shipSize.toInt())
+                            )
+                        }
+                    } else {
+                        val radius = 9f * pointScale
+                        drawCircle(color = Color(0xFFFFEB3B), radius = radius, center = pos)
+                        drawCircle(
+                            color = Color(0xFF000000),
+                            radius = radius + 2f,
+                            center = pos,
+                            style = Stroke(2f)
+                        )
+                    }
+                } else {
+                    val color = shipColor(s)
+                    val radius = 5f * pointScale
+                    drawCircle(color = color, radius = radius, center = pos)
                 }
             }
+
+
         }
 
         // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
-            val pos = celestialPos(p.id, p.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
+            val pos = celestialPos(p.id, p.positionAtFloat(tick))
             Text(
                 text = p.id,
                 color = Color(0xFFB0C4DE),
@@ -383,7 +449,7 @@ fun SystemMapView(
             )
         }
         systemMap.stations.forEach { st ->
-            val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick + RenderState.LOOK_AHEAD_TICKS))
+            val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick))
             Text(
                 text = st.stationId,
                 color = Color(0xFFFFCC80),
@@ -409,9 +475,10 @@ fun SystemMapView(
 
         // Подписи кораблей
         rawShips.forEach { s ->
-            val interp = renderState.interpolateShip(
+            val curPos = RenderState.shipFloatPosition(s)
+            val interp = renderState.interpolateShipFloat(
                 s.shipId,
-                RenderState.shipFloatPosition(s)
+                curPos
             )
             val pos = cameraState.worldToScreenFloat(
                 interp.first, interp.second,
@@ -428,7 +495,7 @@ fun SystemMapView(
                 fontSize = 9.sp,
                 modifier = Modifier.offset(
                     x = with(density) { pos.x.toDp() } + 10.dp,
-                    y = with(density) { pos.y.toDp() } + (if (isPlayer) 14.dp else (-5).dp)
+                    y = with(density) { pos.y.toDp() } + (if (isPlayer) 18.dp else (-5).dp)
                 )
             )
         }
@@ -457,5 +524,7 @@ fun SystemMapView(
             fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
         )
+
+
     }
 }

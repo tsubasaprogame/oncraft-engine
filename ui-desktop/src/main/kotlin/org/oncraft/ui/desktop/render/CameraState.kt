@@ -116,5 +116,5 @@ class CameraState {
         return baseScale * zoom
     }
 
-    fun pointScale(): Float = zoom.coerceIn(0.5f, 5f)
+    fun pointScale(): Float = zoom.coerceIn(0.5f, 30f)
 }

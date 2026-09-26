@@ -21,8 +21,21 @@ data class ShipInSpace(
     @JsonProperty("targetCoordinates") val targetCoordinates: Coordinates? = null,
     @JsonProperty("targetShipId") val targetShipId: String? = null,
     @JsonProperty("targetObjectId") val targetObjectId: String? = null,
-    @JsonProperty("fractionalAccum") val fractionalAccum: Velocity = Velocity.ZERO
+    @JsonProperty("fractionalAccum") val fractionalAccum: Velocity = Velocity.ZERO,
+    @JsonProperty("targetFloatX") val targetFloatX: Float? = null,
+    @JsonProperty("targetFloatY") val targetFloatY: Float? = null
 ) {
+    /**
+     * Float-позиция корабля: coordinates + fractionalAccum.
+     * Точная sub-pixel позиция между тиками.
+     */
+    @get:JsonIgnore
+    val positionFloat: Pair<Float, Float>
+        get() = Pair(
+            (coordinates.x + fractionalAccum.vx).toFloat(),
+            (coordinates.y + fractionalAccum.vy).toFloat()
+        )
+
     @get:JsonIgnore
     val isMoving: Boolean get() = !velocity.isStationary()
 

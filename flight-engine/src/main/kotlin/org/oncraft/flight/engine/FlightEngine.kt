@@ -10,6 +10,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import java.util.Locale
 
 /**
  * Движок полёта в системе.
@@ -21,14 +22,16 @@ import kotlin.math.sin
  * - скорость: units per tick
  * - время: ticks
  * - thrust: доля от maxAccel (1.0 = максимальное ускорение)
- * - turn: доля от maxTurnRate (используем PI/8 за тик)
+ * - turn: доля от maxTurnRate (используем PI/16 за тик)
  */
 class FlightEngine(
-    private val maxTurnRatePerTick: Double = PI / 8,
+    private val maxTurnRatePerTick: Double = PI / 16,
     private val maxSpeed: Double = 1.0,
     private val maxAccel: Double = 0.8,
-    private val autopilotTurnMultiplier: Double = 2.0
+    private val autopilotTurnMultiplier: Double = 1.0
 ) {
+
+    private val maxDecel = 2.0   // тормозит в 2.5x охотнее, чем ускоряется
 
     /**
      * Обновить состояние системы за один тик.
@@ -79,16 +82,40 @@ class FlightEngine(
         ship: ShipInSpace,
         map: StarSystem
     ): ShipInSpace {
-        val target = ship.targetCoordinates ?: return ship
-        val dx = (target.x - ship.coordinates.x).toDouble()
-        val dy = (target.y - ship.coordinates.y).toDouble()
+        // Точные Float-координаты корабля (coordinates + fractionalAccum).
+        val shipF = ship.positionFloat
+        // Цель: приоритет Float (если есть), fallback на Int targetCoordinates.
+        val targetFloatX = ship.targetFloatX ?: ship.targetCoordinates?.x?.toFloat()
+        val targetFloatY = ship.targetFloatY ?: ship.targetCoordinates?.y?.toFloat()
+        if (targetFloatX == null || targetFloatY == null) return ship
+
+        val dx = (targetFloatX - shipF.first).toDouble()
+        val dy = (targetFloatY - shipF.second).toDouble()
         val dist = kotlin.math.sqrt(dx * dx + dy * dy)
 
-        // Зона 1: СТОП (<= 5 units), только если нет tracking цели
-        if (dist <= 5.0 && ship.targetObjectId == null) {
+        // Формула тормозного пути: v² = 2·a·s → v = sqrt(2·a·s).
+        // s = dist (без вычета stoppingDist) — плавнее, без скачка в 0.
+        val safeSpeed = kotlin.math.sqrt(2.0 * maxDecel * dist)
+            .coerceAtMost(maxSpeed)
+
+        // Жёсткий deadzone: остановиться на dist <= 2.0, если скорость невелика,
+        // ИЛИ при overshoot (velocity направлена от цели).
+        val currentSpeed = ship.velocity.magnitude
+        val vxDbg = ship.velocity.vx
+        val vyDbg = ship.velocity.vy
+        val toTargetX = (targetFloatX - shipF.first).toDouble()
+        val toTargetY = (targetFloatY - shipF.second).toDouble()
+        val dot = vxDbg * toTargetX + vyDbg * toTargetY
+        val overshoot = dot < 0 && currentSpeed > 0.1
+
+        if (overshoot || dist <= 2.0) {
             return ship.copy(
                 velocity = Velocity.ZERO,
-                targetCoordinates = null
+                fractionalAccum = Velocity.ZERO,
+                targetCoordinates = null,
+                targetObjectId = null,
+                targetFloatX = null,
+                targetFloatY = null
             )
         }
 
@@ -111,11 +138,7 @@ class FlightEngine(
         // Безопасная скорость для торможения до цели
         // Дискретное торможение: не быстрее чем тормозной путь
         // и не больше оставшейся дистанции (иначе перелетим за tick)
-        val effectiveDist = (dist - 5.0).coerceAtLeast(0.0)
-        val safeSpeed = kotlin.math.min(
-            kotlin.math.sqrt(2.0 * maxAccel * effectiveDist),
-            effectiveDist
-        ).coerceAtMost(maxSpeed)
+        safeSpeed
 
         // Продольная: тянем к safeSpeed шагом до maxAccel
         val newVAlong = when {

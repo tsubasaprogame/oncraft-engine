@@ -60,7 +60,14 @@ class SystemSession(
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")
             )
-        state = state.withShip(ship.withTarget(target))
+        state = state.withShip(
+            ship.copy(
+                targetCoordinates = target,
+                targetObjectId = null,
+                targetFloatX = target.x.toFloat(),
+                targetFloatY = target.y.toFloat()
+            )
+        )
         return OnCraftResult.Success(state)
     }
 
@@ -70,15 +77,38 @@ class SystemSession(
     override fun tick(n: Int): OnCraftResult<SystemState> {
         if (n <= 0) return OnCraftResult.Success(state)
         repeat(n) {
-            // Пересчёт targetCoordinates для движущихся целей (с lead pursuit)
+            // Retarget с lead pursuit: близко (< 5) — прямая цель, иначе — упреждение.
             val retargeted = state.ships.mapValues { (_, ship) ->
                 val objectId = ship.targetObjectId ?: return@mapValues ship
-                if (ship.targetCoordinates == null) {
-                    return@mapValues ship.copy(targetObjectId = null)
+                val currentPosF = resolveTargetFloat(objectId)
+                    ?: return@mapValues ship.copy(
+                        targetCoordinates = null,
+                        targetObjectId = null,
+                        targetFloatX = null,
+                        targetFloatY = null
+                    )
+
+                // Расстояние до цели
+                val dx = (currentPosF.first - ship.positionFloat.first).toDouble()
+                val dy = (currentPosF.second - ship.positionFloat.second).toDouble()
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+
+                // Близко (< 5) — прямая цель, без lead. Иначе — lead pursuit.
+                val finalPosF = if (dist < 5.0) {
+                    currentPosF
+                } else {
+                    val speed = ship.velocity.magnitude
+                    leadPositionFloat(ship.positionFloat, speed, objectId) ?: currentPosF
                 }
-                val newCoords = leadPosition(ship, objectId)
-                if (newCoords != null) ship.copy(targetCoordinates = newCoords)
-                else ship.copy(targetCoordinates = null, targetObjectId = null)
+
+                ship.copy(
+                    targetCoordinates = org.oncraft.entity.model.Coordinates(
+                        finalPosF.first.toInt(),
+                        finalPosF.second.toInt()
+                    ),
+                    targetFloatX = finalPosF.first,
+                    targetFloatY = finalPosF.second
+                )
             }
             state = state.copy(ships = retargeted)
 
@@ -119,6 +149,21 @@ class SystemSession(
         return null
     }
 
+    private fun resolveTargetFloat(targetId: String, tick: Long = state.tick): Pair<Float, Float>? {
+        map.findPlanet(targetId)?.let { return it.positionAtFloat(tick) }
+        map.planets.forEach { planet ->
+            planet.findMoon(targetId)?.let { moon ->
+                return planet.positionOfMoonFloat(moon, tick)
+            }
+        }
+        map.findStation(targetId)?.let {
+            return it.positionAtFloat(tick)
+        }
+        map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }
+            ?.let { return Pair(it.coordinates.x.toFloat(), it.coordinates.y.toFloat()) }
+        return null
+    }
+
     /**
      * Упреждение траектории цели.
      * Итеративно: если цель движется, к моменту прибытия она будет в другой точке.
@@ -136,6 +181,31 @@ class SystemSession(
         return targetPos
     }
 
+    /**
+     * Float версия lead pursuit. Итеративно уточняет точку встречи.
+     * @param shipF текущая Float-позиция корабля
+     * @param shipSpeed текущая скорость корабля (units/tick)
+     * @param targetId id объекта (планета/луна/станция)
+     * @return Float-координаты упреждающей точки или null
+     */
+    private fun leadPositionFloat(
+        shipF: Pair<Float, Float>,
+        shipSpeed: Double,
+        targetId: String
+    ): Pair<Float, Float>? {
+        var targetPos = resolveTargetFloat(targetId) ?: return null
+        val speed = shipSpeed.coerceAtLeast(0.5)
+        repeat(4) {
+            val dx = (targetPos.first - shipF.first).toDouble()
+            val dy = (targetPos.second - shipF.second).toDouble()
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+            val ticksToHit = (dist / speed).toLong()
+            val next = resolveTargetFloat(targetId, state.tick + ticksToHit) ?: return targetPos
+            targetPos = next
+        }
+        return targetPos
+    }
+
     override fun setAutopilotTargetById(targetId: String): OnCraftResult<SystemState> {
         val ship = playerShip()
             ?: return OnCraftResult.Failure(
@@ -145,7 +215,16 @@ class SystemSession(
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Target not found: $targetId")
             )
-        state = state.withShip(ship.withTargetObject(coords, targetId))
+        val coordsF = resolveTargetFloat(targetId)
+            ?: Pair(coords.x.toFloat(), coords.y.toFloat())
+        state = state.withShip(
+            ship.copy(
+                targetCoordinates = coords,
+                targetObjectId = targetId,
+                targetFloatX = coordsF.first,
+                targetFloatY = coordsF.second
+            )
+        )
         return OnCraftResult.Success(state)
     }
 
@@ -182,7 +261,9 @@ class SystemSession(
             )
         state = state.withShip(ship.copy(
             targetCoordinates = null,
-            targetObjectId = null
+            targetObjectId = null,
+            targetFloatX = null,
+            targetFloatY = null
         ))
         return OnCraftResult.Success(state)
     }

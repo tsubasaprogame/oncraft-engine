@@ -219,17 +219,6 @@ private fun OnCraftApp(ctx: AppContext) {
         }
     }
 
-    // TD-15.3: renderAlpha from time since last logic tick (TickConfig interval).
-    // Independent of game speed; keyed only on screen.
-    LaunchedEffect(screen) {
-        if (screen !is Screen.System) return@LaunchedEffect
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { frameTimeNanos ->
-                renderState.onFrame(frameTimeNanos)
-            }
-        }
-    }
-
     val breadcrumb by produceState<String>(initialValue = "", breadcrumbTick) {
         val gs = galaxyState as? GalaxyLoadState.Ready ?: run { value = ""; return@produceState }
         val galaxy = gs.galaxy
@@ -392,21 +381,21 @@ private fun OnCraftApp(ctx: AppContext) {
                                             }
                                             val tick = session.state.tick
 
-                                            // Планета в радиусе 20 — летим к планете, но НЕ садимся
+                                            // Планета в радиусе 8 — летим к планете, но НЕ садимся
                                             val planet = session.map.planets.firstOrNull { p ->
-                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 20.0
+                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 8.0
                                             }
                                             if (planet != null) {
                                                 session.setAutopilotTargetById(planet.id)
                                                 return@launch
                                             }
 
-                                            // Луна в радиусе 15 — летим, не садимся
+                                            // Луна в радиусе 5 — летим, не садимся
                                             val moon = session.map.planets.firstNotNullOfOrNull { p ->
                                                 p.moons.firstOrNull { m ->
                                                     org.oncraft.space.model.GridNavigator.distance(
                                                         coords, p.positionOfMoon(m, tick)
-                                                    ) <= 15.0
+                                                    ) <= 5.0
                                                 }
                                             }
                                             if (moon != null) {
@@ -427,9 +416,9 @@ private fun OnCraftApp(ctx: AppContext) {
                                             if (session == null) return@launch
                                             val tick = session.state.tick
 
-                                            // Планета в радиусе 20
+                                            // Планета в радиусе 8
                                             val planet = session.map.planets.firstOrNull { p ->
-                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 20.0
+                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 8.0
                                             }
                                             if (planet != null) {
                                                 if (session.canLand(planet.id)) {
@@ -454,12 +443,12 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 return@launch
                                             }
 
-                                            // Луна в радиусе 15
+                                            // Луна в радиусе 5
                                             val moon = session.map.planets.firstNotNullOfOrNull { p ->
                                                 p.moons.firstOrNull { m ->
                                                     org.oncraft.space.model.GridNavigator.distance(
                                                         coords, p.positionOfMoon(m, tick)
-                                                    ) <= 15.0
+                                                    ) <= 5.0
                                                 }
                                             }
                                             if (moon != null) {
