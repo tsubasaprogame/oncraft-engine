@@ -70,7 +70,8 @@
           "description": "Small irregular moon, slowly spiraling inward. Unstable orbit.",
           "population": 0,
           "radius": 8,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 20.0, "periodTicks": 600, "phase0": 0.0, "clockwise": false },
+          "image": { "custom": "kenney_space-shooter-remastered/PNG/Meteors/meteorGrey_med1.png" },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 55.0, "periodTicks": 600, "phase0": 0.0, "clockwise": false },
           "facilities": []
         },
         {
@@ -80,7 +81,8 @@
           "description": "Tiny outer moon of Mars. Smooth, dusty surface.",
           "population": 0,
           "radius": 6,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 35.0, "periodTicks": 1800, "phase0": 1.5, "clockwise": false },
+          "image": { "custom": "kenney_space-shooter-remastered/PNG/Meteors/meteorGrey_med2.png" },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 85.0, "periodTicks": 1800, "phase0": 1.5, "clockwise": false },
           "facilities": []
         }
       ]

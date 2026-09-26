@@ -2,6 +2,7 @@ package org.oncraft.space.model
 
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
+import org.oncraft.core.asset.AssetRef
 
 /**
  * StarSystem — one star system.
@@ -27,7 +28,8 @@ data class StarSystem @JsonCreator constructor(
     @JsonProperty("planets") val planets: List<Planet> = emptyList(),
     @JsonProperty("jumpPoints") val jumpPoints: List<JumpPoint> = emptyList(),
     @JsonProperty("stations") val stations: List<StationLocation> = emptyList(),
-    @JsonProperty("asteroidFields") val asteroidFields: List<AsteroidField> = emptyList()
+    @JsonProperty("asteroidFields") val asteroidFields: List<AsteroidField> = emptyList(),
+    @JsonProperty("image") val image: AssetRef? = null
 ) {
     init {
         require(id.isNotBlank()) { "systemId must not be blank" }

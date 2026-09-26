@@ -83,6 +83,7 @@ private fun DrawScope.drawSpriteAt(
 @Composable
 fun SystemMapView(
     session: FlightSession,
+    assetRegistry: org.oncraft.blueprint.engine.AssetRegistry,
     renderState: RenderState,
     cameraState: CameraState,
     onBack: () -> Unit,
@@ -308,9 +309,13 @@ fun SystemMapView(
                 )
             }
 
-            // Звезда в центре — спрайт (fallback — жёлтый круг)
+            // Звезда в центре — спрайт по assetRegistry (fallback — жёлтый круг)
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
-            val starSprite = AssetLoader.loadStar()
+            val starPath = assetRegistry.resolvePath(
+                systemMap.image,
+                "star"
+            )
+            val starSprite = starPath?.let { AssetLoader.load(it) }
             val starRadius = 90f * pointScale
             if (starSprite != null) {
                 drawSpriteAt(starSprite, starPos.x, starPos.y, starRadius * 2f)
@@ -334,11 +339,16 @@ fun SystemMapView(
                 )
             }
 
-            // Планеты — спрайт по типу (fallback — голубой круг)
+            // Планеты — спрайт по assetRegistry (fallback — голубой круг)
             systemMap.planets.forEach { p ->
                 val pos = celestialPos(p.id, p.positionAtFloat(tick))
                 val planetRadius = 26f * pointScale
-                val sprite = AssetLoader.loadPlanetSprite(p.type)
+                val planetPath = assetRegistry.resolvePath(
+                    p.image,
+                    "planet:${p.type.name}",
+                    "planet"
+                )
+                val sprite = planetPath?.let { AssetLoader.load(it) }
                 if (sprite != null) {
                     drawSpriteAt(sprite, pos.x, pos.y, planetRadius * 2f)
                 } else {
@@ -369,11 +379,15 @@ fun SystemMapView(
                     }
                 }
 
-                // Луны — спрайт (fallback — серый кружок)
+                // Луны — спрайт по assetRegistry (fallback — серый кружок)
                 p.moons.forEach { m ->
                     val mpos = celestialPos("moon:${m.id}", p.positionOfMoonFloat(m, tick))
-                    val moonRadius = 10f * pointScale
-                    val moonSprite = AssetLoader.load("kenney_planets/Planets/planet07.png")
+                    val moonRadius = m.radius.toFloat() * 1.2f * pointScale
+                    val moonPath = assetRegistry.resolvePath(
+                        m.image,
+                        "moon"
+                    )
+                    val moonSprite = moonPath?.let { AssetLoader.load(it) }
                     if (moonSprite != null) {
                         drawSpriteAt(moonSprite, mpos.x, mpos.y, moonRadius * 2f)
                     } else {

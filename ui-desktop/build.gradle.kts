@@ -7,6 +7,7 @@ plugins {
 dependencies {
     implementation(project(":core"))
     implementation(project(":app"))
+    implementation(project(":blueprint-engine"))
     implementation(project(":galaxy-model"))
     implementation(project(":space-model"))
     implementation(project(":player-engine"))
@@ -41,7 +42,8 @@ compose.desktop {
             "-Doncraft.factions.dir=../content/factions",
             "-Doncraft.quests.dir=../quests",
             "-Doncraft.saves.dir=../saves",
-            "-Doncraft.assets.dir=../content/assets"
+            "-Doncraft.assets.dir=../content/assets",
+            "-Doncraft.assetDefaults.dir=../content/blueprints/defaults"
         )
     }
 }

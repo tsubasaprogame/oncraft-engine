@@ -367,6 +367,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             if (session != null) {
                                 SystemMapView(
                                     session = session,
+                                    assetRegistry = ctx.assetRegistry,
                                     renderState = renderState,
                                     cameraState = cameraState,
                                     onBack = { screen = Screen.Galaxy },
@@ -390,12 +391,12 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 return@launch
                                             }
 
-                                            // Луна в радиусе 5 — летим, не садимся
+                                            // Луна в радиусе m.radius+2 — летим, не садимся
                                             val moon = session.map.planets.firstNotNullOfOrNull { p ->
                                                 p.moons.firstOrNull { m ->
                                                     org.oncraft.space.model.GridNavigator.distance(
                                                         coords, p.positionOfMoon(m, tick)
-                                                    ) <= 5.0
+                                                    ) <= (m.radius.toDouble() + 2.0)
                                                 }
                                             }
                                             if (moon != null) {
@@ -443,12 +444,12 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 return@launch
                                             }
 
-                                            // Луна в радиусе 5
+                                            // Луна в радиусе m.radius+2
                                             val moon = session.map.planets.firstNotNullOfOrNull { p ->
                                                 p.moons.firstOrNull { m ->
                                                     org.oncraft.space.model.GridNavigator.distance(
                                                         coords, p.positionOfMoon(m, tick)
-                                                    ) <= 5.0
+                                                    ) <= (m.radius.toDouble() + 2.0)
                                                 }
                                             }
                                             if (moon != null) {

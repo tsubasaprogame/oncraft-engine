@@ -1,6 +1,6 @@
 package org.oncraft.blueprint.engine
 
-import org.oncraft.blueprint.model.AssetRef
+import org.oncraft.core.asset.AssetRef
 
 /**
  * Asset registry. Stores defaults: type -> assetPath.
@@ -39,4 +39,21 @@ class AssetRegistry {
     fun size(): Int = defaults.size
 
     fun clear() { defaults.clear() }
+
+    /**
+     * Резолвит asset path. Возвращает null если ничего не найдено —
+     * НЕ бросает. Это для рендера celestial: null означает "рисуем fallback".
+     *
+     * @param ref AssetRef с custom/standard (может быть null)
+     * @param types vararg типов для fallback chain
+     *              (например "planet:HABITABLE", "planet", "celestial")
+     */
+    fun resolvePath(ref: AssetRef?, vararg types: String): String? {
+        ref?.custom?.takeIf { it.isNotBlank() }?.let { return it }
+        ref?.standard?.takeIf { it.isNotBlank() }?.let { return it }
+        for (t in types) {
+            defaults[t]?.let { return it }
+        }
+        return null
+    }
 }

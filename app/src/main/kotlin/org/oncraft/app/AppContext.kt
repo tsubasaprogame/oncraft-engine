@@ -6,6 +6,7 @@ import org.oncraft.app.source.FileFactionSource
 import org.oncraft.app.source.*
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
+import org.oncraft.blueprint.engine.AssetRegistry
 import org.oncraft.blueprint.engine.BlueprintSpawner
 import org.oncraft.blueprint.engine.LootRoller
 import org.oncraft.blueprint.model.BlueprintRegistry
@@ -91,6 +92,8 @@ class AppContext(
     val missionRegistry: MissionRegistry,
     val dialogueRegistry: DialogueRegistry,
     val moduleRegistry: ModuleRegistry,
+    val assetSource: FileAssetDefaultsSource,
+    val assetRegistry: AssetRegistry,
 
     val eventBus: org.oncraft.event.model.EventBus,
     val eventBusHolder: EventBusHolder,
@@ -572,6 +575,25 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     validModules.forEach { moduleRegistry.register(it) }
     System.err.println("Loaded ${moduleRegistry.size()} modules")
 
+    // 10.7 Asset defaults
+    val assetDefaultsDir = Paths.get(
+        System.getProperty("oncraft.assetDefaults.dir")
+            ?: "content/blueprints/defaults"
+    )
+    val assetSource = FileAssetDefaultsSource(assetDefaultsDir)
+    val assetRegistry = AssetRegistry()
+    val loadedAssetDefaults = when (val loaded = assetSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
+    }
+    loadedAssetDefaults.forEach { d ->
+        assetRegistry.register(d.type, d.asset)
+    }
+    System.err.println("Loaded ${assetRegistry.size()} asset defaults")
+
     // 11. Missions
     val missionsDir = Paths.get(
         System.getProperty("oncraft.missions.dir") ?: "content/missions"
@@ -760,6 +782,8 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         missionRegistry = missionRegistry,
         dialogueRegistry = dialogueRegistry,
         moduleRegistry = moduleRegistry,
+        assetSource = assetSource,
+        assetRegistry = assetRegistry,
         eventBus = eventBus,
         eventBusHolder = eventBusHolder,
         questEngine = questEngine,

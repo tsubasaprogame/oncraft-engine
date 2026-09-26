@@ -2,6 +2,7 @@ package org.oncraft.space.model
 
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
+import org.oncraft.core.asset.AssetRef
 import org.oncraft.entity.model.Coordinates
 
 /**
@@ -22,7 +23,8 @@ data class Planet @JsonCreator constructor(
     @JsonProperty("radius") override val radius: Int = 50,
     @JsonProperty("orbit") val orbit: Orbit? = null,
     @JsonProperty("facilities") override val facilities: List<Facility> = emptyList(),
-    @JsonProperty("moons") val moons: List<Moon> = emptyList()
+    @JsonProperty("moons") val moons: List<Moon> = emptyList(),
+    @JsonProperty("image") val image: AssetRef? = null
 ) : CelestialBody {
     init {
         require(id.isNotBlank()) { "planet id must not be blank" }
