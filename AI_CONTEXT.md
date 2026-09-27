@@ -1,25 +1,27 @@
-# OnCraft — AI Context (2026-09-27, v5.8)
+# OnCraft — AI Context (2026-09-27, v5.9)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-20.1 MVP (стрельба) + c.2.1–c.2.13 + время + фоны.
-> v5.8: combat GUI полностью (path preview, HP bar, take-off), стрельба,
-> упреждение на движущиеся цели, игровое время, фоны планет/facility.
-
+> Обновлён: TD-audio (звук), SettingsDialog, MainMenu, crossfade, визуал (glow, trails, popups),
+> TasksScreen (единый UI для missions/quests), shadow_over_jupiter.qmm.
+> v5.9: звук (WAV+MP3 через mp3spi), настройки (громкость + язык), главное меню,
+> crossfade переходов, планеты с атмосферой, ореол, trails, всплывающий урон, взрывы,
+> единый экран задач с тегами (Сюжет/История/Работа), первый большой квест.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 47 модулей, 1100+ тестов, играбельный тактический бой полностью (стрельба, target, waypoint, auto-continue, path preview, HP bar), анимации посадки/взлёта, игровое время, фоны планет/facility.
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 → почти ✅ (бой работает: планирование, стрельба, упреждение).
+- **Состояние:** 48 модулей (:audio-engine добавился), 1100+ тестов, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, ambient, квестами.
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 🟡 (аудио + UI + контент).
 - **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** fun-check → TD-37 (вся игра в тактическом режиме) → апп (TD-6b/6c, 38-49).
+- **Следующее:** fun-check с друзьями → апп (TD-6b/6c, TD-38-49) → TD-21 (единая механика заданий).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
 - **Особенность:** flash-модель ошибается → проверять Get-Content. UI тестирует ТОЛЬКО пользователь.
+- mp3spi ломает WAV — обход через фильтр SPI (AudioEngine.loadStream).
 
 ---
 
@@ -152,6 +154,63 @@
 - `ContentScale.Crop` + затемнение 0x99. Fallback — чёрный 0xFF0B1020.
 
 **CLI = отладка. GUI = игра.**
+
+**Аудио (TD-audio, v5.9):**
+- Модуль `:audio-engine`, `AudioEngine` (object).
+- **Эффекты** — WAV через Clip, пул 6 клипов на звук (наложения не режутся).
+- **Музыка** — MP3 через mp3spi + SourceDataLine (streaming, не в RAM).
+- **WAV-обход** — `loadStream` пропускает mp3spi-провайдеры для .wav (SPI фильтр).
+- Категории: `audio/ui/click.wav`, `audio/combat/{laser,hit,shield_down,explosion}.wav`,
+  `audio/planets/<id>_ambient.wav`, `audio/music/{galaxy,combat}.mp3`.
+- Master/music/sfx громкости, `applyVolumesLive()` — живое применение.
+- Триггеры: UI-клики через SoundButton, выстрел/попадание/взрыв в combat loop, ambient планеты, музыка по экрану.
+
+**Settings (v5.9):**
+- `AppSettings` в `:core` (masterVolume, musicVolume, sfxVolume, language).
+- `SettingsStore` в `:app` — сохранение в `saves/settings.json` (отдельно от player.json).
+- `SettingsDialog` — слайдеры + язык, переиспользуется в меню и в HUD (⚙).
+
+**MainMenu (v5.9):**
+- `MainMenu.kt` — фон галактики с ken-burns (зум+панорама, 30 сек цикл).
+- Кнопки: New Game / Continue (заглушка) / Settings / Exit.
+- HUD скрыт пока `screen == MainMenu`.
+
+**Crossfade переходов (v5.9):**
+- `navigateTo(target)` в Main.kt — двухфазный fade (200 мс затемнение → смена → 400 мс проявление).
+- Все `screen = X` заменены на `navigateTo(X)`.
+- Реализация: `Animatable` + `drawWithContent` на корневом Column.
+
+**SoundButton (v5.9):**
+- Обёртка над material3.Button.
+- Звук клика + hover-эффект (scale 1.04 за 120 мс через graphicsLayer).
+
+**Визуал (v5.9):**
+- **Glow планет/звёзд** — мягкий радиальный ореол 1.3-1.4× от диска, цвет по типу.
+- **Trail корабля** — оранжевый шлейф за игроком при движении, плавное затухание (trailFade 0.06/tick).
+- **Damage popups** — WC3-style: красный/синий текст, прыгает + летит вверх, size от pointScale.
+- **Explosion при смерти цели** — три кольца (оранж/жёлт/красн), 600 мс.
+- **Landing/Takeoff анимации** — fade + shrink (при посадке), grow (при взлёте).
+- **Фоны планет/facility** — `planets/surfaces/<id>.png`, `facilities/<id>.png`.
+- **HP bar цели** — маленькая полоска (Box-based, не fillMaxSize).
+
+**Игровое время (v5.9):**
+- `GameTime.SECONDS_PER_HOUR = 3600L` в companion.
+- Посадка/взлёт/прыжок = 1 час. Бой-ход = 1 час.
+- HUD: `⏱ 1h 2m 30s` + кнопка `+1h` (для отладки).
+- **Известный баг:** в свободном режиме время идёт (не должно — TD-37).
+
+**TasksScreen (v5.9):**
+- Единый экран задач. Разделы: **Сюжет / История / Работа**.
+- **Сюжет** — `.qmm`/`.qm` (текстовые квесты с ветвлениями).
+- **История** — Mission `lore = true` (раскрывает лор).
+- **Работа** — Mission `repeatable = true` (bounty, delivery, patrol).
+- Mission accept/active/turn-in работает как раньше, квесты — пока только чтение.
+- `Mission.lore: Boolean = false` добавлено (backward-compatible).
+
+**Контент (v5.9):**
+- `quests/shadow_over_jupiter.qmm` — большой сюжетный квест, 14 локаций, 3 концовки.
+- Тестовые квесты перенесены в `quests/test/` (не показываются в игре).
+- Удалён `find_brother.json` (заглушка с битой ссылкой).
 
 ---
 
@@ -289,6 +348,16 @@ if (sprite != null) drawSpriteAt(...) else drawCircle(...)
 - **Design note перед сложным TD.**
 - **Recon перед сложным шагом.**
 
+**Аудио:**
+- Эффекты — WAV 16-bit PCM 44100 stereo. Конвертация: `ffmpeg -acodec pcm_s16le -ar 44100 -ac 2`.
+- Музыка — MP3 320kbps. WAV не для музыки (размер ×5).
+- mp3spi регистрируется и перехватывает WAV → **фильтр SPI** в `loadStream`.
+
+**UI:**
+- `SoundButton` вместо `Button` везде, где нужен клик.
+- `navigateTo(...)` вместо `screen = ...` — единый путь для crossfade.
+- i18n ключи: `ui.settings`, `ui.tasks_*`, `ui.tag_story/lore/work`.
+
 **Структурные правки — руками в IDE.** GigaCode ломает `{}` при удалении блоков. Для удалений — только ручная правка по номерам строк.
 
 **Recon перед visual fix.** Не гадать по alpha/interpolation — смотреть RenderState и capturePrev/markTick. Уже наступал на грабли (freezeAlpha сломал паузу).
@@ -335,7 +404,10 @@ if (sprite != null) drawSpriteAt(...) else drawCircle(...)
 ## 4. ТЕХНИЧЕСКИЕ ДОЛГИ
 
 ### ✅ ЗАКРЫТО
-TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29, TD-30, TD-31, save reset v1, TD-4.1–4.5, 4.7, 4.8, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1, TD-20.0c.1b, TD-20.0c.1c, TD-20.0c.2 (+A/B), c.2.1–c.2.13, TD-20.1 (MVP), TD-8.4a-gui, c.3.1–c.3.3, **TD-20.0h**, TD-4.7c-lite.
+TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29, TD-30, TD-31, save reset v1, TD-4.1–4.5, 4.7, 4.8, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1, TD-20.0c.1b, TD-20.0c.1c, TD-20.0c.2 (+A/B), c.2.1–c.2.13, TD-20.1 (MVP), TD-8.4a-gui, c.3.1–c.3.3, **TD-20.0h**, TD-4.7c-lite,
+TD-audio, c.6.1–c.6.3 (glow), c.7.1–c.7.2 (trails), c.8.1–c.8.7 (settings, audio),
+c.9.1–c.9.7 (MainMenu, crossfade, SoundButton hover), c.10.1 (actions для quests),
+c.11.1 (TasksScreen), shadow_over_jupiter.qmm.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -346,10 +418,19 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29
 
 **TD-20.0h.x:** удалить stray `content/assets/ио.png` и `луна.png` (русские имена).
 
+### 🟠 Известные баги (не блокеры)
+1. **Время идёт в свободном режиме.** Time должен идти только в бою (TD-37).
+2. **HUD скрывается в MainMenu через `if` — костыль.** Правильно — разделить layout.
+3. **500 кредитов из tutorial_intro** — награда за диалог, срабатывает при первом Talk.
+4. **Mission accept может не срабатывать из TaskMission screen** — проверить после аппа.
+5. **Шрифт мерцает первые 3 секунды** — Compose Desktop font fallback, фикс через явный FontFamily.
+6. **`contractMissions` фильтр не работает** — показывает все missions в любом facility.
+7. **Tutorial_intro запускается из любого facility** — должен только с earth_spaceport.
+
 ### 🔴 СЛЕДУЮЩЕЕ
-- **fun-check** (2-3 часа, обязательно). Играть как игрок. Записать результат в AI_CONTEXT.
-- **TD-37:** вся игра в тактическом режиме с auto-pause (КР2-стиль). Design note перед стартом. Приоритет высокий.
-- **Апп** — по списку ниже.
+- **Fun-check** с друзьями (2-3 часа).
+- **Апп** (TD-6b, 6c, 38-49) — 2 недели.
+- **TD-21** (единая механика заданий) — 2-3 дня.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -417,16 +498,17 @@ TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (ти�
 
 ## 5. ПОРЯДОК РАБОТ
 
-**Закрыто:** TD-20.1 MVP, combat GUI целиком.
+**Закрыто:** TD-20.1 MVP, TD-audio, визуал (glow, trails, popups, explosions, crossfade),
+MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm.
 
-**До MVP боя с GUI:** ✅.
-**До Steam-ready:** 3-5 месяцев.
+**До демо с друзьями:** ✅ (можно показывать).
 
 **Следующее:**
-1. Fun-check (2-3 часа, до кода).
-2. TD-37 (вся игра в тактическом режиме) — design note.
-3. Апп (2 недели).
-4. Возврат к TD-20.2+ (бой) или контент/кооп.
+1. **Fun-check** (2-3 часа). Играть как игрок.
+2. **TD-21** — design note единой механики (не код, только документ).
+3. **Апп** (TD-6b, 6c, 38-49) — 2 недели.
+4. **TD-21 реализация** — после аппа.
+5. **Возврат к TD-20.2+** (бой) или **контент** — по результатам fun-check.
 
 **Критические зависимости:**
 1. TD-4 → 20+ систем. ✅
@@ -738,9 +820,11 @@ oncraft/
 ├── AI_CONTEXT.md
 ├── docs/
 │   ├── TD-4-design.md, TD-15-design.md, TD-18-design.md
-│   └── TD-20-design.md
+│   ├── TD-20-design.md
+│   ├── TD-21-quests-as-activities.md
+│   └── TD-22-content-cleanup.md
 │
-├── :core ← AssetRef (org.oncraft.core.asset)
+├── :core ← AssetRef (org.oncraft.core.asset), AppSettings.kt
 ├── :entity-model ← Slot, SlotType
 ├── :template-model, :item-model, :inventory-model
 ├── :quest-model, :formula, :parser-qm, :parser-qmm, :engine
@@ -754,7 +838,9 @@ oncraft/
 ├── :combat-model ← Shot, WeaponResolver, ResolvedWeapon, NoOpWeaponResolver
 ├── :combat-engine ← CombatEngine.resolveFire, CombatSession.setTarget/setWaypointObject
 ├── :app/combat/ModuleWeaponResolver.kt ← реализация через ModuleRegistry
+├── :app/settings/SettingsStore.kt
 ├── :content-validator
+├── :audio-engine ← AudioEngine.kt (play, playMusic, applyVolumesLive)
 ├── :system-state ← ShipInSpace (positionFloat, targetFloatX/Y)
 ├── :tick-model, :flight-engine
 ├── :event-model, :event-engine
@@ -771,18 +857,38 @@ oncraft/
 │   ├── missions/*.json (4)
 │   ├── dialogues/*.json (1)
 │   ├── factions/*.json (7)
+│   ├── quests/
+│   │   ├── shadow_over_jupiter.qmm
+│   │   └── test/ (test only, не показывается)
 │   ├── assets/
 │   │   ├── planets/surfaces/*.png
 │   │   ├── facilities/*.png
 │   │   ├── backgrounds/galaxy.jpg
-│       ├── planets/{habitable,desert,lava,clouds}.png
-│       ├── moons/luna.png
-│       ├── ships/player.png
-│       ├── stars/sol.png
-│       ├── kenney_planets/                     ← fallback
-│       └── kenney_space-shooter-remastered/    ← fallback (метеориты, корабли)
+│   │   ├── audio/
+│   │   │   ├── ui/click.wav
+│   │   │   ├── combat/{laser,hit,shield_down,explosion}.wav
+│   │   │   ├── planets/<id>_ambient.wav
+│   │   │   └── music/{galaxy,combat}.mp3
+│   │   ├── planets/{habitable,desert,lava,clouds}.png
+│   │   ├── moons/luna.png
+│   │   ├── ships/player.png
+│   │   ├── stars/sol.png
+│   │   ├── kenney_planets/                     ← fallback
+│   │   └── kenney_space-shooter-remastered/    ← fallback (метеориты, корабли)
+│
+├── i18n/.../messages_en.properties (menu.*, ui.settings.*, ui.tasks_*, ui.tag_*)
+├── i18n/.../messages_ru.properties
+│
+├── ui-desktop/
+│   ├── SoundButton.kt (клик + hover)
+│   ├── SettingsDialog.kt
+│   ├── MainMenu.kt
+│   ├── TasksScreen.kt
+│   └── Main.kt (navigateTo, crossfade, screens)
 │
 └── app/src/main/resources/galaxy/milky_way.json
+
+saves/settings.json (создаётся в runtime, отдельно от player.json)
 ```
 
 ---
@@ -885,6 +991,14 @@ Loaded 1 dialogues
 - **Один ход = 1 час игрового времени.**
 - **Прозрачность, не shrink.**
 - **Фоны по id в assets.**
+- **Звук — часть ядра, не косметика.**
+- **Настройки — в одном месте, используются везде.**
+- **Звук: WAV для эффектов, MP3 для музыки.**
+- **Crossfade через navigateTo, не screen =.**
+- **Tasks в одном экране — три тега (Сюжет/История/Работа).**
+- **Тестовые квесты — в quests/test/.**
+- **saves/settings.json отдельно от player.json.**
+- **Stop-флаг и владение ресурсом — на поток, не на класс.** `@Volatile` поле + `finally { field = null }` — ловушка при перезапуске. Флаг стопа — локальная переменная; освобождение общего поля — identity-check.
 
 ### Что хочет пользователь
 
@@ -917,18 +1031,10 @@ Loaded 1 dialogues
 **GigaCode / flash** — исполнитель. Часто ошибаются. Ты **проверяешь**.
 
 **Стиль (обновлено):**
-- **Recon перед каждым промтом.**
-- **Структурные правки — руками.**
-- **Откатывать быстро, если патч сделал хуже.**
-- **Один промт = одна логическая правка.**
-- **Логи в hot path удалять после отладки.**
-- Проверяешь каждую гипотезу.
-- «Приемлемо» работает.
-- Держишь архитектуру в голове.
-- Дисциплина в приоритетах.
-- **Знаешь, что хочешь.**
-- **Строишь не игру — способ.**
-- **Можешь отменить собственное правило.**
+- **Git после каждой фичи.** `git add . && git commit -m "c.X.Y: ..."`.
+- **Backup в GitHub** (Private repo).
+- **Не рефакторить в момент фичи** — писать TD, делать после.
+- **`saves/` — в .gitignore.** Тестовые save не в репо.
 
 **Цель:** работающее ядро + платформа для модов.
 
@@ -936,4 +1042,16 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-27 v5.8.*
+*Версия: 2026-09-27 v5.9.*
+
+---
+
+## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
+
+**Fun-check.** Играть 2-3 часа как игрок, не тестер. Записать вердикт.
+
+Git коммит если ещё не закоммитил.
+
+saves/*.json untrack если попали в первый коммит.
+
+git remote add origin + push в GitHub (опционально).
