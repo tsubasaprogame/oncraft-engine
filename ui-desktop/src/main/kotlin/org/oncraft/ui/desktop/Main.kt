@@ -235,7 +235,9 @@ private fun OnCraftApp(ctx: AppContext) {
         }
     }
     var currentPlanetId by remember { mutableStateOf<String?>(null) }
+    var currentParentPlanetId by remember { mutableStateOf<String?>(null) }
     var pendingLandId by remember { mutableStateOf<String?>(null) }
+    var pendingLandParentId by remember { mutableStateOf<String?>(null) }
     var landingProgress by remember { mutableStateOf(0f) }  // 0..1
     var landingActive by remember { mutableStateOf(false) }
     var takeoffProgress by remember { mutableStateOf(0f) }
@@ -291,7 +293,15 @@ private fun OnCraftApp(ctx: AppContext) {
             screen is Screen.Missions
 
         val planetId = currentPlanetId
-        val ambientId = if (planetId != null) "audio/planets/${planetId}_ambient.mp3" else null
+        val parentId = currentParentPlanetId
+        val rootFile = java.io.File(root)
+        val ownAmbient = if (planetId != null) "audio/planets/${planetId}_ambient.mp3" else null
+        val parentAmbient = if (parentId != null) "audio/planets/${parentId}_ambient.mp3" else null
+        val ambientId = when {
+            ownAmbient != null && java.io.File(rootFile, ownAmbient).exists() -> ownAmbient
+            parentAmbient != null && java.io.File(rootFile, parentAmbient).exists() -> parentAmbient
+            else -> ownAmbient  // пусть exists-проверка ниже отфильтрует
+        }
 
         val wantId = when {
             inCombat -> "audio/music/combat.mp3"
@@ -489,6 +499,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             combatLastDamageSnapshot = 0
                             pendingAbort = false
                             pendingLandId = null
+                            pendingLandParentId = null
                         }
                     }
 
@@ -542,8 +553,10 @@ private fun OnCraftApp(ctx: AppContext) {
                             sysSession?.clearAutopilot()
                             sysSession?.teleportPlayerTo(pending)
                             currentPlanetId = pending
+                            currentParentPlanetId = pendingLandParentId
                             playerRefresh++
                             pendingLandId = null
+                            pendingLandParentId = null
                             // c.9.5: не сбрасываем landingActive — корабль останется
                             // невидимым (alpha=0) пока идёт затемнение. Сбросит LaunchedEffect(screen).
                             navigateTo(Screen.Planet(pending))
@@ -553,6 +566,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             landingProgress = 0f
                             System.err.println("[AutoLand] failed: ${r.error.message}")
                             pendingLandId = null
+                            pendingLandParentId = null
                         }
                         }
                     }
@@ -750,6 +764,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         System.err.println("[Galaxy] restore failed: ${restored.error.message}")
                                     } else {
                                         currentPlanetId = null
+                                        currentParentPlanetId = null
                                         // Публикуем SystemJumpedEvent, чтобы missionEngine.progress() сработал
                                         val fromSystemId = current?.currentSystemId ?: ""
                                         if (fromSystemId != s.systemId) {
@@ -805,32 +820,44 @@ private fun OnCraftApp(ctx: AppContext) {
                                                     return@launch
                                                 }
 
-                                                // c.2.7: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
+                                                // c.X: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
                                                 val tickNow = sysNow.state.tick
+                                                // c.X: сначала луны — узкий hitbox.
+                                                var moonHitId: String? = null
+                                                var moonHitPos: org.oncraft.entity.model.Coordinates? = null
+                                                var moonHitParentId: String? = null
+                                                for (p in sysNow.map.planets) {
+                                                    for (m in p.moons) {
+                                                        val mPos = p.positionOfMoon(m, tickNow)
+                                                        val hr = (m.radius * 1.2f + 2f).coerceAtLeast(5f)
+                                                        if (org.oncraft.space.model.GridNavigator.distance(coords, mPos) <= hr) {
+                                                            moonHitId = m.id
+                                                            moonHitPos = mPos
+                                                            moonHitParentId = p.id
+                                                            break
+                                                        }
+                                                    }
+                                                    if (moonHitId != null) break
+                                                }
+                                                if (moonHitId != null && moonHitPos != null) {
+                                                    csNow.setWaypointObject(sysNow.playerShipId, moonHitId, moonHitPos)
+                                                    combatWaypointSnapshot = moonHitPos
+                                                    pendingLandId = moonHitId
+                                                    pendingLandParentId = moonHitParentId
+                                                    System.err.println("[Combat] target moon $moonHitId: will land on arrival")
+                                                    return@launch
+                                                }
+                                                // Затем планеты — широкий hitbox.
                                                 val planetHit = sysNow.map.planets.firstOrNull { p ->
-                                                    org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tickNow)) <= 8.0
+                                                    val hr = (p.radius * 0.52f + 2f).coerceAtLeast(8f)
+                                                    org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tickNow)) <= hr
                                                 }
                                                 if (planetHit != null) {
                                                     csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, planetHit.positionAt(tickNow))
                                                     combatWaypointSnapshot = planetHit.positionAt(tickNow)
                                                     pendingLandId = planetHit.id
+                                                    pendingLandParentId = null
                                                     System.err.println("[Combat] target planet ${planetHit.id}: will land on arrival")
-                                                    return@launch
-                                                }
-                                                val moonHit = sysNow.map.planets.firstNotNullOfOrNull { p ->
-                                                    p.moons.firstOrNull { m ->
-                                                        org.oncraft.space.model.GridNavigator.distance(coords, p.positionOfMoon(m, tickNow)) <= (m.radius.toDouble() + 2.0)
-                                                    }
-                                                }
-                                                if (moonHit != null) {
-                                                    val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
-                                                        val mm = p.moons.firstOrNull { it.id == moonHit.id } ?: return@firstNotNullOfOrNull null
-                                                        p.positionOfMoon(mm, tickNow)
-                                                    } ?: coords
-                                                    csNow.setWaypointObject(sysNow.playerShipId, moonHit.id, mPos)
-                                                    combatWaypointSnapshot = mPos
-                                                    pendingLandId = moonHit.id
-                                                    System.err.println("[Combat] target moon ${moonHit.id}: will land on arrival")
                                                     return@launch
                                                 }
 
@@ -926,29 +953,41 @@ private fun OnCraftApp(ctx: AppContext) {
                                             kotlinx.coroutines.delay(50)
                                             val tick = session.state.tick
 
-                                            // Планета в радиусе 8
-                                            val planet = session.map.planets.firstOrNull { p ->
-                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 8.0
+                                            // c.X: сначала луны — узкий hitbox.
+                                            var moonHitId2: String? = null
+                                            var moonHitParentId2: String? = null
+                                            for (p in session.map.planets) {
+                                                for (m in p.moons) {
+                                                    val mPos = p.positionOfMoon(m, tick)
+                                                    val hr = (m.radius * 1.2f + 2f).coerceAtLeast(5f)
+                                                    if (org.oncraft.space.model.GridNavigator.distance(coords, mPos) <= hr) {
+                                                        moonHitId2 = m.id
+                                                        moonHitParentId2 = p.id
+                                                        break
+                                                    }
+                                                }
+                                                if (moonHitId2 != null) break
                                             }
-                                            if (planet != null) {
-                                                // c.2.8: единый путь — через pendingLandId, анимация всегда играется.
-                                                val setResult = session.setAutopilotTargetById(planet.id)
-                                                if (setResult is Result.Success) pendingLandId = planet.id
+                                            if (moonHitId2 != null) {
+                                                val setResult = session.setAutopilotTargetById(moonHitId2)
+                                                if (setResult is Result.Success) {
+                                                    pendingLandId = moonHitId2
+                                                    pendingLandParentId = moonHitParentId2
+                                                }
                                                 paused = false
                                                 return@launch
                                             }
-
-                                            // Луна в радиусе m.radius+2
-                                            val moon = session.map.planets.firstNotNullOfOrNull { p ->
-                                                p.moons.firstOrNull { m ->
-                                                    org.oncraft.space.model.GridNavigator.distance(
-                                                        coords, p.positionOfMoon(m, tick)
-                                                    ) <= (m.radius.toDouble() + 2.0)
-                                                }
+                                            // Затем планеты — широкий hitbox.
+                                            val planet = session.map.planets.firstOrNull { p ->
+                                                val hr = (p.radius * 0.52f + 2f).coerceAtLeast(8f)
+                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= hr
                                             }
-                                            if (moon != null) {
-                                                val setResult = session.setAutopilotTargetById(moon.id)
-                                                if (setResult is Result.Success) pendingLandId = moon.id
+                                            if (planet != null) {
+                                                val setResult = session.setAutopilotTargetById(planet.id)
+                                                if (setResult is Result.Success) {
+                                                    pendingLandId = planet.id
+                                                    pendingLandParentId = null
+                                                }
                                                 paused = false
                                                 return@launch
                                             }
@@ -1062,6 +1101,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 when (val r = ctx.galaxyEngine.takeOff()) {
                                                     is Result.Success -> {
                                                         currentPlanetId = null
+                                                        currentParentPlanetId = null
                                                         currentFacilityId = null
                                                         playerRefresh++
                                                         val sysId = r.value.currentSystemId
