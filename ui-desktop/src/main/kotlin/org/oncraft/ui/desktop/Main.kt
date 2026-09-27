@@ -65,6 +65,13 @@ private sealed interface AppState {
     data class Error(val message: String) : AppState
 }
 
+private data class TasksData(
+    val quests: List<org.oncraft.quest.model.QuestMeta>,
+    val story: List<org.oncraft.mission.model.Mission>,
+    val lore: List<org.oncraft.mission.model.Mission>,
+    val work: List<org.oncraft.mission.model.Mission>
+)
+
 private sealed interface Screen {
     data object MainMenu : Screen
     data object Galaxy : Screen
@@ -74,6 +81,8 @@ private sealed interface Screen {
     data class Dialogue(val dialogueId: String, val npcId: String) : Screen
     data class QuestList(val facilityId: String) : Screen
     data class Quest(val facilityId: String, val fileName: String) : Screen
+    data class TasksList(val facilityId: String) : Screen
+    data class TaskMission(val facilityId: String, val missionId: String) : Screen
     data class Missions(val returnTo: Screen) : Screen
 }
 
@@ -109,7 +118,23 @@ fun main() = application {
             }
             window.addKeyListener(listener)
         }
-        MaterialTheme {
+        MaterialTheme(
+            typography = androidx.compose.material3.Typography(
+                bodyLarge = androidx.compose.ui.text.TextStyle(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                ),
+                bodyMedium = androidx.compose.ui.text.TextStyle(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                ),
+                bodySmall = androidx.compose.ui.text.TextStyle(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                ),
+                titleLarge = androidx.compose.ui.text.TextStyle(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                )
+            )
+        ) {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
                     val ctx = createAppContext(emptyArray())
@@ -214,7 +239,7 @@ private fun OnCraftApp(ctx: AppContext) {
     var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
     var questError by remember { mutableStateOf<String?>(null) }
     var missionTick by remember { mutableStateOf(0) }
-    var currentLanguage by remember { mutableStateOf("en") }
+    var currentLanguage by remember { mutableStateOf(appSettings.language) }
     val messages = remember(currentLanguage) {
         MessagesRegistry.forLocale(currentLanguage)
     }
@@ -234,6 +259,8 @@ private fun OnCraftApp(ctx: AppContext) {
             screen is Screen.Dialogue ||
             screen is Screen.QuestList ||
             screen is Screen.Quest ||
+            screen is Screen.TasksList ||
+            screen is Screen.TaskMission ||
             screen is Screen.Missions
         if (isOnPlanet && landingActive) {
             landingActive = false
@@ -241,7 +268,7 @@ private fun OnCraftApp(ctx: AppContext) {
         }
     }
 
-    // c.8.7: music switching — MP3 через mp3spi, WAV через фильтр.
+    // c.9.7: music switching — MP3 через mp3spi, WAV через фильтр.
     LaunchedEffect(screen, combatPhaseSnapshot, currentPlanetId) {
         val inCombat = combatPhaseSnapshot != null
         val root = System.getProperty("oncraft.assets.dir") ?: "content/assets"
@@ -251,6 +278,8 @@ private fun OnCraftApp(ctx: AppContext) {
             screen is Screen.Dialogue ||
             screen is Screen.QuestList ||
             screen is Screen.Quest ||
+            screen is Screen.TasksList ||
+            screen is Screen.TaskMission ||
             screen is Screen.Missions
 
         val planetId = currentPlanetId
@@ -265,13 +294,6 @@ private fun OnCraftApp(ctx: AppContext) {
         if (java.io.File(root, wantId).exists()) {
             org.oncraft.audio.AudioEngine.playMusic(wantId)
         }
-    }
-
-    // TD-audio: test click.wav on startup.
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(1000)
-        System.err.println("[Audio-TEST] playing click.wav")
-        org.oncraft.audio.AudioEngine.play("audio/ui/click.wav")
     }
 
     // c.2.9: take-off animation loop — независимо от screen.
@@ -604,7 +626,8 @@ private fun OnCraftApp(ctx: AppContext) {
                 }
             }
     ) {
-        player?.let { p ->
+        // c.9.7: HUD не показываем в главном меню.
+        if (screen !is Screen.MainMenu) player?.let { p ->
             PlayerHud(
                 playerState = p,
                 ship = ctx.playerShipRef,
@@ -639,7 +662,7 @@ private fun OnCraftApp(ctx: AppContext) {
                 },
                 gameTime = gameTimeStr
             )
-        }
+        }   // c.9.7: закрывает if (screen !is Screen.MainMenu)
         // c.8.2: диалог настроек — п��верх всего.
         if (showSettings) {
             SettingsDialog(
@@ -1140,24 +1163,14 @@ private fun OnCraftApp(ctx: AppContext) {
                                             body = pr,
                                             readyToTurnIn = readyToTurnIn,
                                             objectiveHere = objectiveHere,
-                                            missionsCount = storyMissions.size,
-                                            contractsCount = contractMissions.size,
-                                            questsCount = availableQuests.size,
+                                            totalTasksCount = storyMissions.size + contractMissions.size + availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
                                                 navigateTo(Screen.Dialogue("tutorial_intro", "local_player"))
                                             },
-                                            onMissions = {
+                                            onTasks = {
                                                 currentFacilityId = s.facilityId
-                                                navigateTo(Screen.Missions(Screen.Facility(s.facilityId)))
-                                            },
-                                            onContracts = {
-                                                currentFacilityId = s.facilityId
-                                                navigateTo(Screen.Missions(Screen.Facility(s.facilityId)))
-                                            },
-                                            onQuests = {
-                                                currentFacilityId = s.facilityId
-                                                navigateTo(Screen.QuestList(s.facilityId))
+                                                navigateTo(Screen.TasksList(s.facilityId))
                                             },
                                             onTurnIn = { missionId ->
                                                 scope.launch {
@@ -1296,6 +1309,88 @@ private fun OnCraftApp(ctx: AppContext) {
                                     }
                                 }
                             }
+                        }
+                        is Screen.TasksList -> {
+                            // c.11.1: suspend-вызовы через produceState.
+                            val tasksData by produceState<TasksData?>(initialValue = null, screen, missionTick, playerRefresh) {
+                                val gs = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                                val allQ = ctx.questIndexSource.scan(currentLanguage)
+                                val qctx = org.oncraft.quest.model.QuestTriggerContext(
+                                    systemId = gs?.currentSystemId,
+                                    planetId = gs?.currentPlanetId,
+                                    facilityId = s.facilityId,
+                                    npcId = null
+                                )
+                                val availQ = allQ.filter { q ->
+                                    q.triggers.isEmpty() || q.triggers.any { it.matches(qctx) }
+                                }
+                                val p = (ctx.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
+                                val prog = org.oncraft.mission.engine.PlayerProgress(
+                                    completedMissionIds = p?.missionLog?.completed?.map { it.mission.id }?.toSet() ?: emptySet()
+                                )
+                                val availM = ctx.missionEngine.availableAt(
+                                    systemId = gs?.currentSystemId ?: "",
+                                    planetId = gs?.currentPlanetId ?: "",
+                                    facilityId = s.facilityId,
+                                    progress = prog
+                                )
+                                value = TasksData(
+                                    quests = availQ,
+                                    story = availM.filter { it.isStory },
+                                    lore = availM.filter { it.isLore },
+                                    work = availM.filter { it.isContract }
+                                )
+                            }
+
+                            val td = tasksData
+                            if (td == null) {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                            } else {
+                            TasksScreen(
+                                quests = td.quests,
+                                storyMissions = td.story,
+                                loreMissions = td.lore,
+                                workMissions = td.work,
+                                onQuestClick = { fileName ->
+                                    navigateTo(Screen.Quest(s.facilityId, fileName))
+                                },
+                                onMissionClick = { missionId ->
+                                    navigateTo(Screen.TaskMission(s.facilityId, missionId))
+                                },
+                                onBack = { navigateTo(Screen.Facility(s.facilityId)) },
+                                messages = messages
+                            )
+                            }
+                        }
+                        is Screen.TaskMission -> {
+                            val mId = s.missionId
+                            val mission = ctx.missionRegistry.get(mId)
+                            MissionScreen(
+                                available = if (mission != null) listOf(mission) else emptyList(),
+                                active = ctx.missionEngine.log().active,
+                                completed = ctx.missionEngine.log().completed,
+                                showAvailable = true,
+                                onAccept = { missionId ->
+                                    scope.launch {
+                                        val p = (ctx.playerEngine.current() as? Result.Success)?.value
+                                        if (p is org.oncraft.player.model.PlayerState.Active) {
+                                            val prog = org.oncraft.mission.engine.PlayerProgress(
+                                                completedMissionIds = p.missionLog.completed.map { it.mission.id }.toSet()
+                                            )
+                                            val r = ctx.missionEngine.accept(missionId, prog)
+                                            if (r is Result.Success) {
+                                                ctx.playerEngine.restore(p.withMissionLog(r.value))
+                                                playerRefresh++
+                                                missionTick++
+                                            } else if (r is Result.Failure) {
+                                                System.err.println("[Mission] accept failed: ${r.error.message}")
+                                            }
+                                        }
+                                    }
+                                },
+                                onBack = { navigateTo(Screen.TasksList(s.facilityId)) },
+                                messages = messages
+                            )
                         }
                         is Screen.QuestList -> {
                             val allQuests = remember(currentLanguage) {
