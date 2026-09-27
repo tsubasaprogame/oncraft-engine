@@ -1,11 +1,13 @@
-# OnCraft — AI Context (2026-09-27, v5.9)
+# OnCraft — AI Context (2026-09-27, v6.0)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-audio (звук), SettingsDialog, MainMenu, crossfade, визуал (glow, trails, popups),
-> TasksScreen (единый UI для missions/quests), shadow_over_jupiter.qmm.
-> v5.9: звук (WAV+MP3 через mp3spi), настройки (громкость + язык), главное меню,
-> crossfade переходов, планеты с атмосферой, ореол, trails, всплывающий урон, взрывы,
-> единый экран задач с тегами (Сюжет/История/Работа), первый большой квест.
+> Обновлён: music race fix, language jump fix, audio volumes (5 категорий),
+> hitbox по радиусу + приоритет луны, ambient fallback луна→родитель,
+> TD-50 design note (Blueprint Composition).
+> v6.0: фиксы audio (per-thread stop flag), settings (язык при старте),
+> разделение громкостей (master/music-space/music-planet/ui/combat),
+> hit-test по радиусу celestial, fallback ambient луна→родитель,
+> TD-50 создан. Fun-check — следующий шаг.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -155,20 +157,30 @@
 
 **CLI = отладка. GUI = игра.**
 
-**Аудио (TD-audio, v5.9):**
+**Аудио (TD-audio, v6.0):**
 - Модуль `:audio-engine`, `AudioEngine` (object).
-- **Эффекты** — WAV через Clip, пул 6 клипов на звук (наложения не режутся).
-- **Музыка** — MP3 через mp3spi + SourceDataLine (streaming, не в RAM).
-- **WAV-обход** — `loadStream` пропускает mp3spi-провайдеры для .wav (SPI фильтр).
-- Категории: `audio/ui/click.wav`, `audio/combat/{laser,hit,shield_down,explosion}.wav`,
-  `audio/planets/<id>_ambient.wav`, `audio/music/{galaxy,combat}.mp3`.
-- Master/music/sfx громкости, `applyVolumesLive()` — живое применение.
-- Триггеры: UI-клики через SoundButton, выстрел/попадание/взрыв в combat loop, ambient планеты, музыка по экрану.
+- **Эффекты** — WAV через Clip, пул 6 клипов на звук.
+- **Музыка** — MP3 через mp3spi + SourceDataLine (streaming).
+- **WAV-обход** — `loadStream` пропускает mp3spi-провайдеры для .wav.
+- **Категории громкости (5):** masterVolume, musicSpaceVolume,
+  musicPlanetVolume, uiVolume, combatVolume.
+- **Category routing** — `categoryVolume(id)` по префиксу пути:
+  audio/ui/* → uiVolume, audio/combat/* → combatVolume,
+  audio/music/* → musicSpaceVolume, audio/planets/* → musicPlanetVolume.
+- **Stop-флаг — per-thread.** `musicStopFlag: AtomicBoolean`, новый поток
+  получает свой флаг; старый не сбрасывается. Освобождение `musicLine`
+  через identity-check в finally.
+- Категории путей: `audio/ui/click.wav`, `audio/combat/{laser,hit,
+  shield_down,explosion}.wav`, `audio/planets/<id>_ambient.mp3`,
+  `audio/music/{galaxy,combat}.mp3`.
+- `applyVolumesLive()` — живое применение ко всем живым клипам и loop'ам.
 
-**Settings (v5.9):**
-- `AppSettings` в `:core` (masterVolume, musicVolume, sfxVolume, language).
-- `SettingsStore` в `:app` — сохранение в `saves/settings.json` (отдельно от player.json).
-- `SettingsDialog` — слайдеры + язык, переиспользуется в меню и в HUD (⚙).
+**Settings (v6.0):**
+- `AppSettings` в `:core` (masterVolume, musicSpaceVolume, musicPlanetVolume,
+  uiVolume, combatVolume, language).
+- `SettingsStore` в `:app` — `saves/settings.json` (отдельно от player.json).
+- `SettingsDialog` — 5 слайдеров + язык.
+- **Язык читается из appSettings.language при старте** (не хардкод "en").
 
 **MainMenu (v5.9):**
 - `MainMenu.kt` — фон галактики с ken-burns (зум+панорама, 30 сек цикл).
@@ -211,6 +223,14 @@
 - `quests/shadow_over_jupiter.qmm` — большой сюжетный квест, 14 локаций, 3 концовки.
 - Тестовые квесты перенесены в `quests/test/` (не показываются в игре).
 - Удалён `find_brother.json` (заглушка с битой ссылкой).
+
+**Hit-test celestial (v6.0):**
+- Радиус попадания — от `radius`, не фиксированный.
+- Планета: `(radius * 0.52f + 2f).coerceAtLeast(8f)`.
+- Луна: `(radius * 1.2f + 2f).coerceAtLeast(5f)`.
+- **Приоритет луна → планета** (луны внутри диска газовых гигантов
+  были недостижимы).
+- **Ambient fallback:** луна → ambient родительской планеты → galaxy.
 
 ---
 
@@ -407,7 +427,11 @@ if (sprite != null) drawSpriteAt(...) else drawCircle(...)
 TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29, TD-30, TD-31, save reset v1, TD-4.1–4.5, 4.7, 4.8, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1, TD-20.0c.1b, TD-20.0c.1c, TD-20.0c.2 (+A/B), c.2.1–c.2.13, TD-20.1 (MVP), TD-8.4a-gui, c.3.1–c.3.3, **TD-20.0h**, TD-4.7c-lite,
 TD-audio, c.6.1–c.6.3 (glow), c.7.1–c.7.2 (trails), c.8.1–c.8.7 (settings, audio),
 c.9.1–c.9.7 (MainMenu, crossfade, SoundButton hover), c.10.1 (actions для quests),
-c.11.1 (TasksScreen), shadow_over_jupiter.qmm.
+c.11.1 (TasksScreen), shadow_over_jupiter.qmm,
+**v6.0:** music race fix (per-thread stop flag), language jump fix
+(appSettings.language при старте), audio volumes split (5 категорий:
+master/music-space/music-planet/ui/combat), hit-test by radius + moon
+priority, ambient fallback луна→родитель, TD-50 design note.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -428,8 +452,11 @@ c.11.1 (TasksScreen), shadow_over_jupiter.qmm.
 7. **Tutorial_intro запускается из любого facility** — должен только с earth_spaceport.
 
 ### 🔴 СЛЕДУЮЩЕЕ
-- **Fun-check** с друзьями (2-3 часа).
-- **Апп** (TD-6b, 6c, 38-49) — 2 недели.
+- **Fun-check** с друзьями (2-3 часа). Играть как игрок, не как тестер.
+  Записать письменный вердикт.
+- **TD-50 (L1)**: переносим хардкод ассетов из Main.kt/SystemMapView
+  в AssetRef + defaults. 1-1.5 дня. Видимый прогресс.
+- **Апп** (TD-6b, 6c, 38-49) — 2 недели. Невидимая работа.
 - **TD-21** (единая механика заданий) — 2-3 дня.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
@@ -461,6 +488,11 @@ c.11.1 (TasksScreen), shadow_over_jupiter.qmm.
 - **TD-35:** Co-op. 4.5–5.5 недель, 🟡.
 - **TD-36:** UI Blueprint. 1-2 недели.
 - **TD-8.4a-gui:** GUI не задаёт `oncraft.modules.dir` — `Loaded 0 modules`. 30 мин.
+- **TD-50:** Blueprint Composition (Celestial + System). Design note:
+  docs/TD-50-blueprint-composition.md. Оценка: L1 — 1-1.5 дня,
+  L2 — 2-3 дня, L3 — 3-5 дней. После fun-check.
+- **TD-51:** Facilities Blueprint (отдельный, не написан).
+  Связано с TD-21 (quests) и TD-50 (ассеты).
 
 ### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 
@@ -1048,10 +1080,17 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Fun-check.** Играть 2-3 часа как игрок, не тестер. Записать вердикт.
+**Fun-check.** Играть 2-3 часа как игрок, не как тестер. Записать вердикт:
+что зацепило / где провисло / где не понял.
 
-Git коммит если ещё не закоммитил.
+**Git tag `fun-check-baseline`** — точка возврата перед рефакторингом.
+Push в GitHub (опционально).
 
-saves/*.json untrack если попали в первый коммит.
+**После fun-check:**
+- TD-50 L1 (Blueprint Composition — AssetRef + defaults).
+- Апп (TD-6b/6c, TD-38-49).
+- TD-21 (единая механика заданий).
 
-git remote add origin + push в GitHub (опционально).
+**Привычки на «невидимую работу»:**
+- Запускать :ui-desktop:run раз в неделю (10 мин), даже во время рефакторинга.
+- Коммит в конце каждого дня, даже WIP.
