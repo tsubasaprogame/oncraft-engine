@@ -1335,7 +1335,12 @@ private fun OnCraftApp(ctx: AppContext) {
                                                                 if (exec.nextNodeId == null) {
                                                                     de.closeSession(sessionId)
                                                                     dialogueSessionId = null
-                                                                    navigateTo(Screen.Planet(currentPlanetId ?: ""))
+                                                                    val fid = currentFacilityId ?: ""
+                                                                    if (fid.isNotBlank()) {
+                                                                        navigateTo(Screen.Facility(fid))
+                                                                    } else {
+                                                                        navigateTo(Screen.Planet(currentPlanetId ?: ""))
+                                                                    }
                                                                 } else {
                                                                     dialogueTick++
                                                                 }
