@@ -2,11 +2,18 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,6 +22,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -22,6 +35,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -42,12 +56,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.combat.model.CombatPhase
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.ui.desktop.render.AssetLoader
 import org.oncraft.ui.desktop.render.RenderState
 import org.oncraft.ui.desktop.render.CameraState
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.i18n.Messages
+import org.oncraft.entity.model.Coordinates
 
 private fun DrawScope.drawSpriteAt(
     bitmap: ImageBitmap,
@@ -90,7 +106,23 @@ fun SystemMapView(
     onWorldClick: (org.oncraft.entity.model.Coordinates) -> Unit,
     onWorldDoubleClick: (org.oncraft.entity.model.Coordinates) -> Unit,
     messages: Messages,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    combatPhase: CombatPhase? = null,
+    combatWaypoint: Coordinates? = null,
+    combatTarget: String? = null,
+    combatShots: List<org.oncraft.combat.model.Shot> = emptyList(),
+    landingProgress: Float = 0f,
+    landingActive: Boolean = false,
+    takeoffProgress: Float = 0f,
+    takeoffActive: Boolean = false,
+    combatLastDamage: Int = 0,
+    damageEventCounter: Int = 0,
+    damagePopupIsShield: Boolean = false,
+    autoContinue: Boolean = false,
+    onToggleAutoContinue: (Boolean) -> Unit = {},
+    onStartCombat: () -> Unit = {},
+    onReady: () -> Unit = {},
+    onEndCombat: () -> Unit = {}
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -111,6 +143,119 @@ fun SystemMapView(
     @Suppress("UNUSED_EXPRESSION") camZoomNow
     @Suppress("UNUSED_EXPRESSION") camFreeXNow
     @Suppress("UNUSED_EXPRESSION") camFreeYNow
+
+    // c.4.1: анимация выстрела — 300 мс на появление + затухание.
+    var shotsAnimProgress by remember {
+        mutableStateOf(1f)
+    }
+    androidx.compose.runtime.LaunchedEffect(combatShots) {
+        if (combatShots.isNotEmpty()) {
+            shotsAnimProgress = 0f
+            val startNs = System.nanoTime()
+            val durationNs = 300_000_000L
+            while (shotsAnimProgress < 1f) {
+                androidx.compose.runtime.withFrameNanos { now ->
+                    shotsAnimProgress = ((now - startNs) / durationNs.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+        } else {
+            shotsAnimProgress = 1f
+        }
+    }
+
+    // c.4.3: вспышка при попадании — 300 мс, расширяющееся кольцо.
+    var hitFlashProgress by remember {
+        mutableStateOf(1f)
+    }
+    androidx.compose.runtime.LaunchedEffect(combatLastDamage) {
+        if (combatLastDamage > 0) {
+            hitFlashProgress = 0f
+            val startNs = System.nanoTime()
+            val durationNs = 300_000_000L
+            while (hitFlashProgress < 1f) {
+                androidx.compose.runtime.withFrameNanos { now ->
+                    hitFlashProgress = ((now - startNs) / durationNs.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+        } else {
+            hitFlashProgress = 1f
+        }
+    }
+
+    // c.4.4: взрыв при смерти цели — 600 мс, расширяющийся круг + fade.
+    // Детект: HP цели упал до 0.
+    var explosionProgress by remember {
+        mutableStateOf(1f)
+    }
+    var explosionPos by remember {
+        mutableStateOf<Pair<Float, Float>?>(null)
+    }
+    val targetShipForExplosion = combatTarget?.let { session.state.findShip(it) }
+    androidx.compose.runtime.LaunchedEffect(targetShipForExplosion?.ship?.hullHp) {
+        val hp = targetShipForExplosion?.ship?.hullHp ?: return@LaunchedEffect
+        if (hp <= 0 && targetShipForExplosion.ship.isAlive == false) {
+            explosionPos = targetShipForExplosion.positionFloat
+            explosionProgress = 0f
+            val startNs = System.nanoTime()
+            val durationNs = 600_000_000L
+            while (explosionProgress < 1f) {
+                androidx.compose.runtime.withFrameNanos { now ->
+                    explosionProgress = ((now - startNs) / durationNs.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+            explosionPos = null
+        }
+    }
+
+    // c.4.5: всплывающие цифры урона.
+    val damagePopupAnim = remember { Animatable(1f) }
+    var damagePopupWorldPos by remember {
+        mutableStateOf<Pair<Float, Float>?>(null)
+    }
+    var damagePopupText by remember {
+        mutableStateOf("")
+    }
+    androidx.compose.runtime.LaunchedEffect(damageEventCounter) {
+        if (damageEventCounter > 0 && combatLastDamage > 0) {
+            val tgt = combatTarget?.let { session.state.findShip(it) }
+            if (tgt != null) {
+                damagePopupWorldPos = tgt.positionFloat
+                damagePopupText = "-$combatLastDamage"
+                damagePopupAnim.snapTo(0f)
+                damagePopupAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 900, easing = LinearEasing)
+                )
+                damagePopupWorldPos = null
+            }
+        }
+    }
+
+    // c.7.2: trail-fade — направление и яркость сохраняются, плавное затухание.
+    var trailDirX by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
+    var trailDirY by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
+    var trailFade by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
+    var trailLen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { _ ->
+                val ps = session.playerShip()
+                if (ps != null) {
+                    val speed = ps.velocity.magnitude.toFloat()
+                    if (speed > 0.15f) {
+                        trailDirX = (ps.velocity.vx / speed).toFloat()
+                        trailDirY = (ps.velocity.vy / speed).toFloat()
+                        trailLen = (speed * 40f).coerceAtMost(35f)
+                        trailFade = 1f
+                    } else {
+                        trailFade = (trailFade - 0.06f).coerceAtLeast(0f)
+                        trailLen *= 0.94f
+                    }
+                }
+            }
+        }
+    }
 
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
@@ -234,7 +379,7 @@ fun SystemMapView(
                                     if (rmbDrag && !event.buttons.isSecondaryPressed) {
                                         rmbDrag = false
                                         lastPos = null
-                                        System.err.println("[Pointer] RMB release")
+
                                     }
                                     if (lmbDownPos != null && !event.buttons.isPrimaryPressed) {
                                         val now = System.currentTimeMillis()
@@ -242,24 +387,45 @@ fun SystemMapView(
                                         val wasShortClick = (now - lmbDownTime) < 300L
 
                                         if (!wasDrag && wasShortClick) {
-                                            // Клик ЛКМ. Проверяем двойной
-                                            val isDouble = lmbLastClickPos != null
-                                                && (now - lmbLastClickTime) < 350L
-                                                && (pos - lmbLastClickPos!!).getDistance() < 20f
+                                            // TD-20.1 fix: в бою (PLANNING) каждый клик = waypoint.
+                                            // Double-click detection отключён, чтобы быстрые клики не терялись.
+                                            val sysNow = session as? org.oncraft.app.system.SystemSession
+                                            val inCombatPlanning = sysNow?.combatSession?.state?.isPlanning == true
 
                                             val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
 
-                                            if (isDouble) {
-                                                System.err.println("[Pointer] LMB double-click at $pos")
-                                                onWorldDoubleClick(world)
-                                                cameraState.followPlayer = true
-                                                lmbLastClickPos = null
-                                                lmbLastClickTime = 0L
+                                            if (inCombatPlanning) {
+                                                // c.2.6: вернуть double-click в бою для посадки на планету.
+                                                val isDouble = lmbLastClickPos != null
+                                                    && (now - lmbLastClickTime) < 350L
+                                                    && (pos - lmbLastClickPos!!).getDistance() < 20f
+                                                if (isDouble) {
+                                                    onWorldDoubleClick(world)
+                                                    lmbLastClickPos = null
+                                                    lmbLastClickTime = 0L
+                                                } else {
+                                                    onWorldClick(world)
+                                                    lmbLastClickPos = pos
+                                                    lmbLastClickTime = now
+                                                }
                                             } else {
-                                                System.err.println("[Pointer] LMB single-click at $pos")
-                                                onWorldClick(world)
-                                                lmbLastClickPos = pos
-                                                lmbLastClickTime = now
+                                                // Клик ЛКМ вне боя. Проверяем двойной.
+                                                val isDouble = lmbLastClickPos != null
+                                                    && (now - lmbLastClickTime) < 350L
+                                                    && (pos - lmbLastClickPos!!).getDistance() < 20f
+
+                                                if (isDouble) {
+
+                                                    onWorldDoubleClick(world)
+                                                    cameraState.followPlayer = true
+                                                    lmbLastClickPos = null
+                                                    lmbLastClickTime = 0L
+                                                } else {
+
+                                                    onWorldClick(world)
+                                                    lmbLastClickPos = pos
+                                                    lmbLastClickTime = now
+                                                }
                                             }
                                         }
                                         lmbDownPos = null
@@ -317,6 +483,18 @@ fun SystemMapView(
             )
             val starSprite = starPath?.let { AssetLoader.load(it) }
             val starRadius = 90f * pointScale
+            // c.6.3: мягкий ореол звезды (был слишком большой — уменьшили).
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to Color(0xFFFFB74D).copy(alpha = 0.45f),
+                    0.35f to Color(0xFFFF9800).copy(alpha = 0.20f),
+                    1f to Color.Transparent,
+                    center = starPos,
+                    radius = starRadius * 1.35f
+                ),
+                radius = starRadius * 1.35f,
+                center = starPos
+            )
             if (starSprite != null) {
                 drawSpriteAt(starSprite, starPos.x, starPos.y, starRadius * 2f)
             } else {
@@ -342,13 +520,35 @@ fun SystemMapView(
             // Планеты — спрайт по assetRegistry (fallback — голубой круг)
             systemMap.planets.forEach { p ->
                 val pos = celestialPos(p.id, p.positionAtFloat(tick))
-                val planetRadius = 26f * pointScale
+                val planetRadius = p.radius.toFloat() * 0.52f * pointScale
                 val planetPath = assetRegistry.resolvePath(
                     p.image,
                     "planet:${p.type.name}",
                     "planet"
                 )
                 val sprite = planetPath?.let { AssetLoader.load(it) }
+                // c.6.3: мягкий ореол планеты (уменьшенный).
+                val glowColor = when (p.type) {
+                    org.oncraft.space.model.PlanetType.HABITABLE -> Color(0xFF64B5F6)
+                    org.oncraft.space.model.PlanetType.DESERT -> Color(0xFFE57373)
+                    org.oncraft.space.model.PlanetType.LAVA -> Color(0xFFFF7043)
+                    org.oncraft.space.model.PlanetType.ICE -> Color(0xFFB3E5FC)
+                    org.oncraft.space.model.PlanetType.OCEAN -> Color(0xFF4FC3F7)
+                    org.oncraft.space.model.PlanetType.ROCKY -> Color(0xFFBCAAA4)
+                    org.oncraft.space.model.PlanetType.GAS_GIANT -> Color(0xFFCE93D8)
+                    org.oncraft.space.model.PlanetType.MOON -> Color(0xFF9E9E9E)
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to glowColor.copy(alpha = 0.30f),
+                        0.45f to glowColor.copy(alpha = 0.12f),
+                        1f to Color.Transparent,
+                        center = pos,
+                        radius = planetRadius * 1.30f
+                    ),
+                    radius = planetRadius * 1.30f,
+                    center = pos
+                )
                 if (sprite != null) {
                     drawSpriteAt(sprite, pos.x, pos.y, planetRadius * 2f)
                 } else {
@@ -388,11 +588,129 @@ fun SystemMapView(
                         "moon"
                     )
                     val moonSprite = moonPath?.let { AssetLoader.load(it) }
+                    // c.6.3: мягкий ореол луны.
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to Color(0xFFCFD8DC).copy(alpha = 0.20f),
+                            0.5f to Color(0xFFCFD8DC).copy(alpha = 0.06f),
+                            1f to Color.Transparent,
+                            center = mpos,
+                            radius = moonRadius * 1.4f
+                        ),
+                        radius = moonRadius * 1.4f,
+                        center = mpos
+                    )
                     if (moonSprite != null) {
                         drawSpriteAt(moonSprite, mpos.x, mpos.y, moonRadius * 2f)
                     } else {
                         drawCircle(Color(0xFF78909C), radius = moonRadius, center = mpos)
                     }
+                }
+            }
+
+            // Combat waypoint preview (c.2.12): линия до флага + точка каждые N тиков.
+            if (combatWaypoint != null) {
+                val playerShip = session.playerShip()
+                if (playerShip != null) {
+                    // N = resolutionTicksTotal из CombatState (не хардкод).
+                    val ticksPerTurn = (session as? org.oncraft.app.system.SystemSession)
+                        ?.combatSession?.state?.resolutionTicksTotal ?: 90
+
+                    // Симуляция автопилота: путь от корабля до флага.
+                    val flightEngine = org.oncraft.flight.engine.FlightEngine()
+                    var simShip = playerShip.copy(
+                        targetCoordinates = combatWaypoint,
+                        targetFloatX = combatWaypoint.x.toFloat(),
+                        targetFloatY = combatWaypoint.y.toFloat()
+                    )
+                    val simPoints = mutableListOf<Pair<Float, Float>>()
+                    simPoints += simShip.positionFloat
+                    // c.2.12: 1200 тиков = 40 ходов — потолок для очень длинных путей.
+                    for (simTick in 0 until 1200) {
+                        simShip = flightEngine.autopilotTick(simShip, systemMap)
+                        simShip = simShip.copy(
+                            coordinates = org.oncraft.entity.model.Coordinates(
+                                simShip.coordinates.x + simShip.velocity.vx.toInt(),
+                                simShip.coordinates.y + simShip.velocity.vy.toInt()
+                            ),
+                            fractionalAccum = org.oncraft.system.state.Velocity(
+                                simShip.fractionalAccum.vx + (simShip.velocity.vx - simShip.velocity.vx.toInt()),
+                                simShip.fractionalAccum.vy + (simShip.velocity.vy - simShip.velocity.vy.toInt())
+                            )
+                        )
+                        simPoints += simShip.positionFloat
+                        if (simShip.targetCoordinates == null) break
+                    }
+
+                    val shipScr = cameraState.worldToScreenFloat(
+                        simPoints[0].first, simPoints[0].second,
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated
+                    )
+                    val flagScr = cameraState.worldToScreenFloat(
+                        combatWaypoint.x.toFloat(), combatWaypoint.y.toFloat(),
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated
+                    )
+
+                    // Линия — этот ход зелёный, дальше красный.
+                    val thisTurnColor = Color(0xFF66BB6A)
+                    val farTurnColor = Color(0xFFEF5350)
+
+                    // Точки каждые ticksPerTurn — определим границы цветов.
+                    val safePath = Path().apply { moveTo(shipScr.x, shipScr.y) }
+                    val farPath = Path()
+                    var farStarted = false
+                    for (i in 1 until simPoints.size) {
+                        val p = cameraState.worldToScreenFloat(
+                            simPoints[i].first, simPoints[i].second,
+                            widthPx, heightPx, systemMap.width, systemMap.height,
+                            playerInterpUpdated
+                        )
+                        if (i <= ticksPerTurn) {
+                            safePath.lineTo(p.x, p.y)
+                        } else {
+                            if (!farStarted) {
+                                val prev = cameraState.worldToScreenFloat(
+                                    simPoints[ticksPerTurn].first, simPoints[ticksPerTurn].second,
+                                    widthPx, heightPx, systemMap.width, systemMap.height,
+                                    playerInterpUpdated
+                                )
+                                farPath.moveTo(prev.x, prev.y)
+                                farStarted = true
+                            }
+                            farPath.lineTo(p.x, p.y)
+                        }
+                    }
+                    drawPath(safePath, thisTurnColor, style = Stroke(width = 1.5f))
+                    if (farStarted) {
+                        drawPath(farPath, farTurnColor, style = Stroke(width = 1.5f))
+                    }
+
+                    // Точка каждые ticksPerTurn.
+                    var t = ticksPerTurn
+                    while (t < simPoints.size) {
+                        val p = cameraState.worldToScreenFloat(
+                            simPoints[t].first, simPoints[t].second,
+                            widthPx, heightPx, systemMap.width, systemMap.height,
+                            playerInterpUpdated
+                        )
+                        drawCircle(
+                            color = if (t <= ticksPerTurn) thisTurnColor else farTurnColor,
+                            radius = 4f,
+                            center = p,
+                            style = Stroke(width = 1.5f)
+                        )
+                        t += ticksPerTurn
+                    }
+
+                    // Флаг.
+                    drawCircle(
+                        color = thisTurnColor,
+                        radius = 6f,
+                        center = flagScr,
+                        style = Stroke(width = 2f)
+                    )
                 }
             }
 
@@ -410,23 +728,110 @@ fun SystemMapView(
                 )
                 val isPlayer = s.shipId == playerShipId
 
+            // TD-20.1: подсветка цели
+            if (s.shipId == combatTarget) {
+                drawCircle(
+                    color = Color(0xFFFF5252),
+                    radius = 14f * pointScale,
+                    center = pos,
+                    style = Stroke(width = 2f)
+                )
+            }
+
+            // c.4.1: луч выстрела с анимацией (растёт + затухает за 300 мс).
+            if (combatShots.isNotEmpty() && shotsAnimProgress < 1f) {
+                combatShots.filter { it.shooterId == s.shipId }.forEach { shot ->
+                    val fromScr = cameraState.worldToScreenFloat(
+                        shot.fromX, shot.fromY,
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated
+                    )
+                    val toScr = cameraState.worldToScreenFloat(
+                        shot.toX, shot.toY,
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated
+                    )
+
+                    // progress 0..0.5: луч растёт, alpha=1.
+                    // progress 0.5..1: луч затухает, alpha падает.
+                    val p = shotsAnimProgress
+                    val growP = (p * 2f).coerceAtMost(1f)
+                    val fadeP = ((p - 0.5f) * 2f).coerceAtLeast(0f)
+                    val alpha = (1f - fadeP).coerceIn(0f, 1f)
+
+                    val endX = fromScr.x + (toScr.x - fromScr.x) * growP
+                    val endY = fromScr.y + (toScr.y - fromScr.y) * growP
+
+                    // Основной луч — жёлтый.
+                    drawLine(
+                        color = Color(0xFFFFEB3B).copy(alpha = alpha),
+                        start = fromScr,
+                        end = androidx.compose.ui.geometry.Offset(endX, endY),
+                        strokeWidth = 2.5f
+                    )
+                    // Дополнительная тонкая обводка — эффект свечения.
+                    drawLine(
+                        color = Color(0xFFFFF59D).copy(alpha = alpha * 0.6f),
+                        start = fromScr,
+                        end = androidx.compose.ui.geometry.Offset(endX, endY),
+                        strokeWidth = 1f
+                    )
+                }
+            }
+
                 if (isPlayer) {
                     val sprite = AssetLoader.loadPlayerShip()
-val shipSize = 9f * pointScale
+                    // c.2.8: при посадке ship сжимается, при take-off растёт из 0.
+                    // c.2.9: только прозрачность, без shrink.
+                    val shipSize = 11f * pointScale
+                    // c.7.2: trails с плавным затуханием.
+                    if (trailFade > 0.01f && (trailDirX != 0f || trailDirY != 0f)) {
+                        val steps = 6
+                        for (i in 1..steps) {
+                            val f = i.toFloat() / steps
+                            val tx = pos.x - trailDirX * trailLen * f * pointScale
+                            val ty = pos.y - trailDirY * trailLen * f * pointScale
+                            val tr = (5f - i * 0.7f) * pointScale
+                            val ta = ((1f - f) * 0.55f * trailFade)
+                            if (ta > 0.01f) {
+                                drawCircle(
+                                    color = Color(0xFFFFB74D).copy(alpha = ta),
+                                    radius = tr.coerceAtLeast(1f),
+                                    center = androidx.compose.ui.geometry.Offset(tx, ty)
+                                )
+                                // Яркое ядро.
+                                drawCircle(
+                                    color = Color(0xFFFFF59D).copy(alpha = ta * 0.7f),
+                                    radius = (tr * 0.5f).coerceAtLeast(0.5f),
+                                    center = androidx.compose.ui.geometry.Offset(tx, ty)
+                                )
+                            }
+                        }
+                    }
                     if (sprite != null) {
                         val headingDegrees = renderState.headingDegreesFor(
                             s.shipId,
                             s.velocity.vx,
                             s.velocity.vy
                         )
+                        val alpha = when {
+                            landingActive -> 1f - landingProgress
+                            takeoffActive -> takeoffProgress
+                            else -> 1f
+                        }
+                        // c.2.9 fix: сохраняем пропорции спрайта (98x75), не растягиваем в квадрат.
+                        val aspect = sprite.width.toFloat() / sprite.height.toFloat()
+                        val drawW = if (aspect >= 1f) shipSize else shipSize * aspect
+                        val drawH = if (aspect >= 1f) shipSize / aspect else shipSize
                         rotate(degrees = headingDegrees, pivot = pos) {
                             drawImage(
                                 image = sprite,
                                 dstOffset = IntOffset(
-                                    (pos.x - shipSize / 2f).toInt(),
-                                    (pos.y - shipSize / 2f).toInt()
+                                    (pos.x - drawW / 2f).toInt(),
+                                    (pos.y - drawH / 2f).toInt()
                                 ),
-                                dstSize = IntSize(shipSize.toInt(), shipSize.toInt())
+                                dstSize = IntSize(drawW.toInt(), drawH.toInt()),
+                                alpha = alpha
                             )
                         }
                     } else {
@@ -444,6 +849,76 @@ val shipSize = 9f * pointScale
                     val radius = 5f * pointScale
                     drawCircle(color = color, radius = radius, center = pos)
                 }
+            }
+
+            // c.4.3: вспышка попадания в точке цели.
+            if (combatTarget != null && hitFlashProgress < 1f) {
+                val targetShip = session.state.findShip(combatTarget)
+                if (targetShip != null) {
+                    val tp = cameraState.worldToScreenFloat(
+                        targetShip.positionFloat.first,
+                        targetShip.positionFloat.second,
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated
+                    )
+                    val p = hitFlashProgress
+                    val r = 8f + p * 24f
+                    val alpha = (1f - p).coerceIn(0f, 1f)
+                    // Цвет: синий если щит ещё жив, красный если hull.
+                    val ringColor = if (targetShip.ship.shieldHp > 0)
+                        Color(0xFF42A5F5).copy(alpha = alpha)
+                    else
+                        Color(0xFFFF5252).copy(alpha = alpha)
+                    drawCircle(
+                        color = ringColor,
+                        radius = r,
+                        center = tp,
+                        style = Stroke(width = 2.5f)
+                    )
+                    // Доп. внутреннее кольцо — «удар».
+                    drawCircle(
+                        color = ringColor.copy(alpha = alpha * 0.6f),
+                        radius = r * 0.6f,
+                        center = tp,
+                        style = Stroke(width = 1f)
+                    )
+                }
+            }
+
+            // c.4.4: взрыв смерти.
+            if (explosionProgress < 1f && explosionPos != null) {
+                val ep = cameraState.worldToScreenFloat(
+                    explosionPos!!.first,
+                    explosionPos!!.second,
+                    widthPx, heightPx, systemMap.width, systemMap.height,
+                    playerInterpUpdated
+                )
+                val p = explosionProgress
+                // Радиус 6 -> 60. Alpha 1 -> 0.
+                val r = 6f + p * 54f
+                val alpha = (1f - p).coerceIn(0f, 1f)
+
+                // Внешний круг — оранжевый.
+                drawCircle(
+                    color = Color(0xFFFF6D00).copy(alpha = alpha * 0.9f),
+                    radius = r,
+                    center = ep,
+                    style = Stroke(width = 3f)
+                )
+                // Внутренний круг — жёлтый, меньше.
+                drawCircle(
+                    color = Color(0xFFFFEB3B).copy(alpha = alpha * 0.7f),
+                    radius = r * 0.7f,
+                    center = ep,
+                    style = Stroke(width = 2f)
+                )
+                // Ядро — красное, полупрозрачное, сужается к центру.
+                drawCircle(
+                    color = Color(0xFFFF1744).copy(alpha = alpha * 0.5f),
+                    radius = r * 0.4f,
+                    center = ep,
+                    style = androidx.compose.ui.graphics.drawscope.Fill
+                )
             }
 
 
@@ -514,8 +989,180 @@ val shipSize = 9f * pointScale
             )
         }
 
+        // Combat waypoint label (дистанция в ходах). Только в PLANNING.
+        // c.2.2 fix: используем Text + offset вместо drawText (Compose Desktop 1.7.3 bug).
+        if (combatWaypoint != null && combatPhase == CombatPhase.PLANNING) {
+            val playerShip = session.playerShip()
+            if (playerShip != null) {
+                // c.2.12: подписи ходов — этот ход зелёный, дальше красный.
+                val flightEngine = org.oncraft.flight.engine.FlightEngine()
+                val ticksPerTurnLabel = (session as? org.oncraft.app.system.SystemSession)
+                    ?.combatSession?.state?.resolutionTicksTotal ?: 90
+                var simShip = playerShip.copy(
+                    targetCoordinates = combatWaypoint,
+                    targetFloatX = combatWaypoint.x.toFloat(),
+                    targetFloatY = combatWaypoint.y.toFloat()
+                )
+                val markerPoints = mutableListOf<Pair<Float, Float>>()
+                val markerTurns = mutableListOf<Int>()
+                for (simTick in 0 until 1200) {
+                    simShip = flightEngine.autopilotTick(simShip, systemMap)
+                    simShip = simShip.copy(
+                        coordinates = org.oncraft.entity.model.Coordinates(
+                            simShip.coordinates.x + simShip.velocity.vx.toInt(),
+                            simShip.coordinates.y + simShip.velocity.vy.toInt()
+                        ),
+                        fractionalAccum = org.oncraft.system.state.Velocity(
+                            simShip.fractionalAccum.vx + (simShip.velocity.vx - simShip.velocity.vx.toInt()),
+                            simShip.fractionalAccum.vy + (simShip.velocity.vy - simShip.velocity.vy.toInt())
+                        )
+                    )
+                    if ((simTick + 1) % ticksPerTurnLabel == 0) {
+                        markerPoints += simShip.positionFloat
+                        markerTurns += (simTick + 1) / ticksPerTurnLabel
+                    }
+                    if (simShip.targetCoordinates == null) break
+                }
+                markerPoints.forEachIndexed { idx, mp ->
+                    val mpScr = cameraState.worldToScreenFloat(
+                        mp.first, mp.second,
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated
+                    )
+                    Text(
+                        text = "${markerTurns[idx]}t",
+                        color = if (markerTurns[idx] == 1) Color(0xFF66BB6A) else Color(0xFFEF5350),
+                        fontSize = 10.sp,
+                        modifier = Modifier.offset(
+                            x = with(density) { mpScr.x.toDp() } + 6.dp,
+                            y = with(density) { mpScr.y.toDp() } - 12.dp
+                        )
+                    )
+                }
+
+                val toPos = cameraState.worldToScreenFloat(
+                    combatWaypoint.x.toFloat(),
+                    combatWaypoint.y.toFloat(),
+                    widthPx, heightPx, systemMap.width, systemMap.height,
+                    playerInterpUpdated
+                )
+                val dx = (combatWaypoint.x - playerShip.positionFloat.first).toDouble()
+                val dy = (combatWaypoint.y - playerShip.positionFloat.second).toDouble()
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                // Прогноз: если корабль стоит (PLANNING), берём крейсерскую скорость автопилота.
+                // TODO (TD-7): заменить на safeSpeed / ship.blueprint.maxSpeed.
+                val cruiseSpeed = 1.0
+                val realSpeed = playerShip.velocity.magnitude
+                val speed = if (realSpeed < 0.1) cruiseSpeed else realSpeed
+                val ticksPerTurn = 90.0
+                val turns = kotlin.math.ceil(dist / (speed * ticksPerTurn)).toInt().coerceAtLeast(1)
+                val label = "${turns}t"
+                Text(
+                    text = label,
+                    color = Color(0xFFFFC107),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.offset(
+                        x = with(density) { toPos.x.toDp() } + 12.dp,
+                        y = with(density) { toPos.y.toDp() } - 20.dp
+                    )
+                )
+            }
+        }
+
+        // c.4.6: WC3-style crit popup — летит вверх, растёт в начале, тухнет.
+        if (damagePopupWorldPos != null) {
+            val p = damagePopupAnim.value
+            if (p < 1f) {
+                val dpScr = cameraState.worldToScreenFloat(
+                    damagePopupWorldPos!!.first,
+                    damagePopupWorldPos!!.second,
+                    widthPx, heightPx, systemMap.width, systemMap.height,
+                    playerInterpUpdated
+                )
+                // Вверх на 60dp.
+                val offsetY = -p * 60f
+                // Alpha: держится до 60%, потом быстро тухнет.
+                val alpha = if (p < 0.6f) 1f else ((1f - p) / 0.4f).coerceIn(0f, 1f)
+                // Scale: 1.0 → 1.6 (первые 15%), → 1.2 (до 30%), → 1.0 (остальное).
+                val scale = when {
+                    p < 0.15f -> 1f + (p / 0.15f) * 0.6f
+                    p < 0.30f -> 1.6f - ((p - 0.15f) / 0.15f) * 0.4f
+                    else -> 1.2f - ((p - 0.30f) / 0.70f) * 0.2f
+                }
+                // c.4.6: масштаб зависит от zoom, чтобы не терялся при отдалении.
+                val ps = cameraState.pointScale()
+                val fontSp = (14f + ps * 0.6f).coerceIn(12f, 36f)
+                val shiftRight = 22f
+                val shiftUp = 6f
+                val popupColor = if (damagePopupIsShield) Color(0xFF42A5F5) else Color(0xFFFF5252)
+                Text(
+                    text = damagePopupText,
+                    style = TextStyle(
+                        color = popupColor.copy(alpha = alpha),
+                        fontSize = fontSp.sp,
+                        fontWeight = FontWeight.Bold,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = alpha * 0.9f),
+                            offset = Offset(2f, 2f),
+                            blurRadius = 4f
+                        )
+                    ),
+                    modifier = Modifier
+                        .offset(
+                            x = with(density) { (dpScr.x + shiftRight).toDp() },
+                            y = with(density) { (dpScr.y + offsetY - shiftUp).toDp() }
+                        )
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                )
+            }
+        }
+
+        // TD-20.1: HP bar над целью (Box-based, работает вне Canvas)
+        if (combatTarget != null) {
+            val targetShip = session.state.findShip(combatTarget)
+            if (targetShip != null) {
+                val tPos = cameraState.worldToScreenFloat(
+                    targetShip.positionFloat.first,
+                    targetShip.positionFloat.second,
+                    widthPx, heightPx, systemMap.width, systemMap.height,
+                    playerInterpUpdated
+                )
+                val barW = 60.dp
+                val barH = 5.dp
+                val hullFrac = if (targetShip.ship.maxHullHp > 0)
+                    targetShip.ship.hullHp.toFloat() / targetShip.ship.maxHullHp else 0f
+                val shieldFrac = if (targetShip.ship.maxShieldHp > 0)
+                    targetShip.ship.shieldHp.toFloat() / targetShip.ship.maxShieldHp else 0f
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = with(density) { tPos.x.toDp() } - 30.dp,
+                            y = with(density) { tPos.y.toDp() } - 32.dp
+                        )
+                        .size(width = barW, height = barH * 2 + 2.dp)
+                        .background(Color(0x88000000))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = barW * shieldFrac, height = barH)
+                            .background(Color(0xFF42A5F5))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .offset(y = barH + 2.dp)
+                            .size(width = barW * hullFrac, height = barH)
+                            .background(Color(0xFF66BB6A))
+                    )
+                }
+            }
+        }
+
         // Кнопка "Back"
-        Button(
+        SoundButton(
             onClick = onBack,
             modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
         ) {
@@ -539,6 +1186,127 @@ val shipSize = 9f * pointScale
             modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
         )
 
+        CombatOverlay(
+            combatPhase = combatPhase,
+            onStartCombat = onStartCombat,
+            onReady = onReady,
+            onEndCombat = onEndCombat,
+            session = session,
+            combatTarget = combatTarget,
+            combatLastDamage = combatLastDamage,
+            landingProgress = landingProgress,
+            landingActive = landingActive,
+            autoContinue = autoContinue,
+            onToggleAutoContinue = onToggleAutoContinue
+        )
+
+
+    }
+}
+
+@Composable
+private fun CombatOverlay(
+    combatPhase: CombatPhase?,
+    onStartCombat: () -> Unit,
+    onReady: () -> Unit,
+    onEndCombat: () -> Unit,
+    session: FlightSession,
+    combatTarget: String?,
+    combatLastDamage: Int = 0,
+    landingProgress: Float = 0f,
+    landingActive: Boolean = false,
+    autoContinue: Boolean = false,
+    onToggleAutoContinue: (Boolean) -> Unit = {}
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (combatPhase == null) {
+            SoundButton(
+                onClick = onStartCombat,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            ) {
+                Text("Start Combat")
+            }
+        } else {
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            ) {
+                val (label, color) = when (combatPhase) {
+                    CombatPhase.IDLE -> "COMBAT: IDLE" to Color(0xFF757575)
+                    CombatPhase.PLANNING -> "COMBAT: PLANNING" to Color(0xFFFFC107)
+                    CombatPhase.RESOLVING -> "COMBAT: RESOLVING" to Color(0xFFF44336)
+                }
+                Box(
+                    modifier = Modifier
+                        .background(color, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(label, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // TD-20.1: цель
+                if (combatTarget != null) {
+                    val targetShip = session.state.findShip(combatTarget)
+                    if (targetShip != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Target: ${targetShip.ship.name}",
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                        val playerShip = session.playerShip()
+                        val dist = if (playerShip != null) {
+                            val dx = (targetShip.positionFloat.first - playerShip.positionFloat.first).toDouble()
+                            val dy = (targetShip.positionFloat.second - playerShip.positionFloat.second).toDouble()
+                            kotlin.math.sqrt(dx * dx + dy * dy).toInt()
+                        } else 0
+                        Text(
+                            text = "Hull ${targetShip.ship.hullHp}/${targetShip.ship.maxHullHp}  Shield ${targetShip.ship.shieldHp}/${targetShip.ship.maxShieldHp}",
+                            color = Color(0xFFFFCC80),
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "Dist: $dist",
+                            color = if (dist <= 200) Color(0xFF81C784) else Color(0xFFE57373),
+                            fontSize = 11.sp
+                        )
+                        if (combatLastDamage > 0) {
+                            Text(
+                                text = "Last hit: -$combatLastDamage",
+                                color = Color(0xFFFF8A80),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                if (combatPhase == CombatPhase.PLANNING) {
+                    SoundButton(onClick = onReady) {
+                        Text("READY")
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+
+                SoundButton(
+                    onClick = onEndCombat,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = if (combatPhase == CombatPhase.RESOLVING)
+                            Color(0xFFB71C1C) else Color(0xFFD32F2F)
+                    )
+                ) {
+                    Text(
+                        text = if (combatPhase == CombatPhase.RESOLVING)
+                            "STOP (after turn)" else "STOP COMBAT",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
 
     }
 }

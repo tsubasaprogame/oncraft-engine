@@ -73,7 +73,7 @@ fun showSystemState(ctx: CliContext, session: FlightSession) {
             val distStr = String.format(java.util.Locale.US, "%.0f", dist)
             val faction = npc.faction?.padEnd(12) ?: "-".padEnd(12)
             val shipName = npc.ship.name.padEnd(20)
-            println("    $faction $shipName (${npc.coordinates.x}, ${npc.coordinates.y})  dist $distStr")
+            println("    $faction $shipName  id=${npc.shipId}  (${npc.coordinates.x}, ${npc.coordinates.y})  dist $distStr")
         }
         println()
     }
@@ -87,5 +87,5 @@ fun showSystemState(ctx: CliContext, session: FlightSession) {
     }
     println()
     val timeScaleVal = session.gameTime.timeScale.value
-    println("  Tick ${state.tick}  Scale ${timeScaleVal}x  Commands: thrust, turn, autopilot, tick, speed, land, help")
+    println("  Tick ${state.tick}  Scale ${timeScaleVal}x  Commands: thrust, turn, autopilot, tick, speed, land, combat, help")
 }

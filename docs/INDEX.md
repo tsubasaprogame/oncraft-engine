@@ -11,6 +11,8 @@
 | [GALAXY.md](GALAXY.md) | Creating galaxies |
 | [CLI.md](CLI.md) | CLI commands reference |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
+| [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
+| [TD-20.1-design.md](TD-20.1-design.md) | Combat MVP: fire resolution, weapons, targeting |
 | [AI_CONTEXT.md](../AI_CONTEXT.md) | AI assistant context (most current) |
 
 ## Getting Started
@@ -21,7 +23,8 @@
 4. **[QUESTS.md](QUESTS.md)** — create your first quest
 5. **[GALAXY.md](GALAXY.md)** — create a galaxy
 6. **[CLI.md](CLI.md)** — CLI commands reference
-7. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
+7. **[TD-20-design.md](TD-20-design.md)** — combat system design
+8. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
 
 ## For Contributors
 
@@ -44,3 +47,8 @@
 - **Reputation** — faction (global) + personal (per-NPC) rep
 - **Blueprints** — JSON templates for ships, NPCs, inventory, loot
 - **Data-driven** — content in JSON (content/, quests/, galaxy/)
+- **Combat** — turn-based tactical (TD-20), planning → resolution → auto-pause
+- **Combat GUI** — HUD overlay, phase badge, target selection, waypoint, auto-continue
+- **WeaponResolver** — per-weapon fire resolution, initiative sorting, deterministic hit
+- **AssetRef** — universal asset reference in :core, fallback chain for sprites
+- **Float-path** — interpolation for smooth rendering (positionAtFloat, leadPositionFloat)

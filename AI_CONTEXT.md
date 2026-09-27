@@ -1,10 +1,9 @@
-# OnCraft — AI Context (2026-09-26, v5.6)
+# OnCraft — AI Context (2026-09-27, v5.8)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-20.0h (Asset Blueprint для celestial) закрыт.
-> v5.6: AssetRef в :core, image: AssetRef? на Planet/Moon/StarSystem/AsteroidField,
-> AssetRegistry подключён в AppContext, defaults расширены (16 ключей),
-> per-celestial спрайты через JSON (Phobos/Deimos — метеориты Kenney).
+> Обновлён: TD-20.1 MVP (стрельба) + c.2.1–c.2.13 + время + фоны.
+> v5.8: combat GUI полностью (path preview, HP bar, take-off), стрельба,
+> упреждение на движущиеся цели, игровое время, фоны планет/facility.
 
 ## TL;DR
 
@@ -12,11 +11,11 @@
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 47 модулей, 1100+ тестов, играбельный GUI (спрайты, плавность на zoom 30), 6 систем, combat model
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 (Бой — модель + GUI UX + визуал celestial готовы)
+- **Состояние:** 47 модулей, 1100+ тестов, играбельный тактический бой полностью (стрельба, target, waypoint, auto-continue, path preview, HP bar), анимации посадки/взлёта, игровое время, фоны планет/facility.
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 🟡 → почти ✅ (бой работает: планирование, стрельба, упреждение).
 - **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** визуальная настройка (размеры/орбиты) → TD-20.0c.2 (overlay боя) → TD-20.1 (стрельба)
+- **Следующее:** fun-check → TD-37 (вся игра в тактическом режиме) → апп (TD-6b/6c, 38-49).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -108,6 +107,49 @@
 - Deimos: orbit.radius 85, period 1800, image meteors/med2.
 - Io: 45/900. Europa: 60/1800. Ganymede: 75/3200. Callisto: 90/5400.
 - Reference: Luna 50/3240.
+
+**Combat GUI (c.2.1–c.2.13):**
+- `SystemSession.combatSession: CombatSession?` — сессия в системе.
+- HUD overlay: badge фазы (IDLE/PLANNING/RESOLVING), Start Combat, READY, STOP, Auto-continue.
+- `CombatPhase?` как Compose snapshot — рекомпозиция по смене фазы.
+- **Space-abort:** AWT KeyListener → `spaceAbortSignal`. В RESOLVING — отложенный abort.
+- **Target:** клик по врагу (hit-test radius 25) → `setTarget`, красная обводка.
+- **Waypoint:** клик по пустому → `setWaypoint`; двойной клик по планете/луне → `setWaypointObject` + `pendingLandId`.
+- **Path preview (c.2.12):** симуляция автопилота 1200 тиков, маркеры ходов, двухцветный (этот ход зелёный, дальше красный). Показывается только в PLANNING.
+- **HP bar цели:** маленький Box над врагом (44×4dp ×2), не fillMaxSize.
+- **Auto-continue:** глобальный чекбокс в PlayerHud. Продолжает только если цель жива или есть активный путь (КР2-стиль).
+- Панель Target: имя, Hull A/B, Shield C/D, Dist, Last hit.
+
+**Стрельба TD-20.1 (MVP):**
+- `WeaponResolver` в :combat-model, `ModuleWeaponResolver` в :app через ModuleRegistry.
+- `CombatEngine.resolveFire` — на первом тике RESOLVING.
+- Сортировка по `initiative desc, shooterId`. Всегда hit.
+- `CombatPlan.target` + `weaponTargets` (заглушка). `cleared()` сохраняет target между ходами.
+- `Shot` в :combat-model (transient).
+- `createStarterShip` ставит `laser_mk1` в WEAPON-слот.
+- 1 боевой ход = 1 час игрового времени.
+
+**Упреждение движущихся целей (c.2.7):**
+- `StarSystemResolver.kt` в :space-model: `resolveObjectFloat`, `leadPositionFloat`.
+- `CombatEngine.tick()` ретаргетит каждый тик.
+- `CombatPlan.waypointObjectId`.
+- `canLand` использует визуальный радиус (radius*0.52+2 / radius*1.2+2).
+
+**Анимации:**
+- `landingProgress/landingActive`, `takeoffProgress/takeoffActive`.
+- Только прозрачность, без shrink (по фидбеку). `shipSize = 11f * pointScale`.
+- Спрайт с aspect ratio (98×75).
+- Take-off: отдельный `LaunchedEffect(Unit)` с 33 мс тиком.
+
+**Игровое время (c.3.2–c.3.3):**
+- `GameTime.SECONDS_PER_HOUR = 3600L`.
+- Посадка, взлёт, прыжок = 1 час. Бой-ход = 1 час.
+- HUD: `⏱ 1h 2m 30s` + кнопка `+1h` на всех экранах.
+
+**Фоны (c.3.1):**
+- `content/assets/planets/surfaces/<planetId>.png`
+- `content/assets/facilities/<facilityId>.png`
+- `ContentScale.Crop` + затемнение 0x99. Fallback — чёрный 0xFF0B1020.
 
 **CLI = отладка. GUI = игра.**
 
@@ -247,6 +289,10 @@ if (sprite != null) drawSpriteAt(...) else drawCircle(...)
 - **Design note перед сложным TD.**
 - **Recon перед сложным шагом.**
 
+**Структурные правки — руками в IDE.** GigaCode ломает `{}` при удалении блоков. Для удалений — только ручная правка по номерам строк.
+
+**Recon перед visual fix.** Не гадать по alpha/interpolation — смотреть RenderState и capturePrev/markTick. Уже наступал на грабли (freezeAlpha сломал паузу).
+
 **Инструменты:**
 - НЕ использовать PowerShell для `.properties` / JSON / `.kt` / `.md`.
 - **Быстрый цикл:**
@@ -289,7 +335,7 @@ if (sprite != null) drawSpriteAt(...) else drawCircle(...)
 ## 4. ТЕХНИЧЕСКИЕ ДОЛГИ
 
 ### ✅ ЗАКРЫТО
-TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29, TD-30, TD-31, save reset v1, TD-4.1–4.5, 4.7, 4.8, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1, TD-20.0c.1b, TD-20.0c.1c, TD-20.0d.6, TD-20.0d.7, TD-20.0e.2, TD-20.0g, **TD-20.0h**, TD-4.7c-lite.
+TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29, TD-30, TD-31, save reset v1, TD-4.1–4.5, 4.7, 4.8, TD-8.1–8.4c, TD-8.6, TD-8.8, TD-19, TD-20.0a, TD-20.0b-debug, TD-20.0c.1, TD-20.0c.1b, TD-20.0c.1c, TD-20.0c.2 (+A/B), c.2.1–c.2.13, TD-20.1 (MVP), TD-8.4a-gui, c.3.1–c.3.3, **TD-20.0h**, TD-4.7c-lite.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -301,14 +347,30 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-15 (100%), TD-16, TD-18 (100%), TD-27, TD-29
 **TD-20.0h.x:** удалить stray `content/assets/ио.png` и `луна.png` (русские имена).
 
 ### 🔴 СЛЕДУЮЩЕЕ
+- **fun-check** (2-3 часа, обязательно). Играть как игрок. Записать результат в AI_CONTEXT.
+- **TD-37:** вся игра в тактическом режиме с auto-pause (КР2-стиль). Design note перед стартом. Приоритет высокий.
+- **Апп** — по списку ниже.
 
-**Визуальная настройка (30 мин):** размеры/орбиты лун (множитель pointScale, `moon.radius`), размеры планет, цвет/размер станций, прыжковых точек.
+### 🟠 АПП-СПИСОК (порядок по приоритету)
+**P0 (сутки-полтора):**
+- TD-6c — AppContext → builder/slices.
+- TD-6b — QuestCli refactor.
+- TD-42 — Debug log cleanup.
+- TD-38 — RenderConfig / GameConfig.
 
-**TD-20.0c.2: Combat GUI overlay.** Кнопка «Готов», фаза (IDLE/PLANNING/RESOLVING), waypoint в бою, auto-pause 3 сек, force-continue. 1-2 дня.
+**P1 (2-3 дня):**
+- TD-41 — Unified GameClock.
+- TD-43 — DTO/Extension dedup (resolveObjectFloat vs leadPositionFloat).
+- TD-39 — Content directory consolidation.
+- TD-46 — Save system hardening.
+- TD-40 — Gradle dependency graph tooling.
 
-**TD-20.1: Стрельба.** Орудия, цели, клик-клик. 3-4 дня.
-
-**Спрайты NPC (опционально):** Kenney enemies. 1-2 часа.
+**P2 (3-5 дней):**
+- TD-44 — Input handling unification.
+- TD-45 — AssetLoader bounding box.
+- TD-47 — Test coverage sweep.
+- TD-48 — i18n audit.
+- TD-49 — EventBus reliability.
 
 ### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
@@ -335,6 +397,14 @@ TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (ти�
 
 **Остаётся:** спрайты NPC, астероиды (рендер), станции, прыжковые точки, остальные типы планет, анимация, VFX боя.
 
+### 🟡 ИДЕИ (не блокирует)
+
+**TD-37:** Вся игра в пошаговом режиме (как КР2). После стабилизации боя — design note.
+
+**Кэш симуляции path:** если лагает при 1200 тиках.
+
+**`secondsPerTick`:** уменьшить если игровое время слишком быстрое (сейчас 2 мин реала = 1 час).
+
 ### Открытые (не блокирует)
 
 - TD-8.x: идеал-класс.
@@ -347,23 +417,16 @@ TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (ти�
 
 ## 5. ПОРЯДОК РАБОТ
 
-**Фазы (порядок):**
-1–12. ✅ (TD-15, TD-18, TD-4, TD-8, TD-19, TD-20.0a/b, TD-20.0c.1/d/e/g/h закрыты).
-13. **Визуальная настройка** (30 мин): размеры, орбиты.
-14. **TD-20.0c.2** (1-2 дня): overlay боя в GUI.
-15. **TD-20.1** (3-4 дня): стрельба → **первая видимость.**
-16. **TD-20.2–20.6** (2-3 недели): доработка боя.
-17. **После боя** (4-6 нед): TD-6b, TD-6c, TD-36, TD-22, TD-8.5.
-18. **Живой мир** (4-6 нед): TD-23, TD-24, TD-21, TD-25, TD-26, TD-28.
-19. **Контент** (месяцы): 20-30 систем.
-20. **Кооп** (4.5–5.5 нед): TD-35.
-21. **Director + LLM** (8-10 нед).
-22. **UI полный** (7-9 нед): TD-36.
-23. **Network + Platform** (2-3 мес).
+**Закрыто:** TD-20.1 MVP, combat GUI целиком.
 
-**До играбельного боя с GUI: 1-2 недели.**
-**До Steam-готов: 3-5 месяцев.**
-**До 1.0: 12-18 месяцев.**
+**До MVP боя с GUI:** ✅.
+**До Steam-ready:** 3-5 месяцев.
+
+**Следующее:**
+1. Fun-check (2-3 часа, до кода).
+2. TD-37 (вся игра в тактическом режиме) — design note.
+3. Апп (2 недели).
+4. Возврат к TD-20.2+ (бой) или контент/кооп.
 
 **Критические зависимости:**
 1. TD-4 → 20+ систем. ✅
@@ -682,12 +745,15 @@ oncraft/
 ├── :template-model, :item-model, :inventory-model
 ├── :quest-model, :formula, :parser-qm, :parser-qmm, :engine
 ├── :galaxy-model, :galaxy-engine
-├── :space-model ← Planet/Moon/StarSystem/AsteroidField (+image)
+├── :space-model ← StarSystemResolver.kt
+├── Planet/Moon/StarSystem/AsteroidField (+image)
 ├── :player-model, :player-engine, :mission-model, :mission-engine
 ├── :dialogue-model, :dialogue-engine
 ├── :blueprint-model ← typealias AssetRef → core
 ├── :blueprint-engine ← AssetRegistry (resolve + resolvePath)
-├── :combat-model, :combat-engine
+├── :combat-model ← Shot, WeaponResolver, ResolvedWeapon, NoOpWeaponResolver
+├── :combat-engine ← CombatEngine.resolveFire, CombatSession.setTarget/setWaypointObject
+├── :app/combat/ModuleWeaponResolver.kt ← реализация через ModuleRegistry
 ├── :content-validator
 ├── :system-state ← ShipInSpace (positionFloat, targetFloatX/Y)
 ├── :tick-model, :flight-engine
@@ -705,8 +771,10 @@ oncraft/
 │   ├── missions/*.json (4)
 │   ├── dialogues/*.json (1)
 │   ├── factions/*.json (7)
-│   └── assets/
-│       ├── backgrounds/galaxy.jpg
+│   ├── assets/
+│   │   ├── planets/surfaces/*.png
+│   │   ├── facilities/*.png
+│   │   ├── backgrounds/galaxy.jpg
 │       ├── planets/{habitable,desert,lava,clouds}.png
 │       ├── moons/luna.png
 │       ├── ships/player.png
@@ -748,6 +816,15 @@ Loaded 3 modules
 Loaded 16 asset defaults
 Loaded 4 missions
 Loaded 1 dialogues
+```
+
+**CLI debug (бой):**
+```
+> enter sol
+> combat.start <realShipId>     (shipId берётся из Contacts: id=courier--9345b41)
+> combat.ready
+> combat.resolve 5
+> combat.status
 ```
 
 ---
@@ -803,6 +880,11 @@ Loaded 1 dialogues
 - **Логи в hot path — редкие.**
 - **Знаешь, что хочешь.** Vision-driven.
 - **Строишь не игру — способ делать игру.**
+- **Recon перед visual fix.**
+- **Структурные правки — руками в IDE, не промтом.**
+- **Один ход = 1 час игрового времени.**
+- **Прозрачность, не shrink.**
+- **Фоны по id в assets.**
 
 ### Что хочет пользователь
 
@@ -834,7 +916,12 @@ Loaded 1 dialogues
 **Claude** — архитектор.
 **GigaCode / flash** — исполнитель. Часто ошибаются. Ты **проверяешь**.
 
-**Стиль:**
+**Стиль (обновлено):**
+- **Recon перед каждым промтом.**
+- **Структурные правки — руками.**
+- **Откатывать быстро, если патч сделал хуже.**
+- **Один промт = одна логическая правка.**
+- **Логи в hot path удалять после отладки.**
 - Проверяешь каждую гипотезу.
 - «Приемлемо» работает.
 - Держишь архитектуру в голове.
@@ -849,4 +936,4 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-26 v5.6.*
+*Версия: 2026-09-27 v5.8.*

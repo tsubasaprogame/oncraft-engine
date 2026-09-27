@@ -37,7 +37,14 @@ data class ShipInstance constructor(
         val remaining = amount - absorbed
         val newShield = shieldHp - absorbed
         val newHull = (hullHp - remaining).coerceAtLeast(0)
-        return copy(shieldHp = newShield, hullHp = newHull)
+        val syncedMaxHull = maxOf(maxHullHp, hullHp)
+        val syncedMaxShield = maxOf(maxShieldHp, shieldHp)
+        return copy(
+            shieldHp = newShield,
+            hullHp = newHull,
+            maxHullHp = syncedMaxHull,
+            maxShieldHp = syncedMaxShield
+        )
     }
 
     fun repairHull(amount: Int): ShipInstance {

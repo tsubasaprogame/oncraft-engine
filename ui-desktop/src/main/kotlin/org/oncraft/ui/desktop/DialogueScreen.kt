@@ -46,7 +46,7 @@ fun DialogueScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Top
         ) {
-            Button(
+            SoundButton(
                 onClick = onClose,
                 modifier = Modifier.align(Alignment.Start)
             ) {
@@ -82,7 +82,7 @@ fun DialogueScreen(
                     fontSize = 12.sp
                 )
                 Spacer(Modifier.height(8.dp))
-                Button(
+                SoundButton(
                     onClick = onClose,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -90,7 +90,7 @@ fun DialogueScreen(
                 }
             } else {
                 availableChoices.forEach { choice ->
-                    Button(
+                    SoundButton(
                         onClick = { onChoiceClick(choice.id) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {

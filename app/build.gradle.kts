@@ -33,6 +33,8 @@ dependencies {
     implementation(project(":reputation-engine"))
     implementation(project(":faction-model"))
     implementation(project(":content-validator"))
+    implementation(project(":audio-engine"))
+    implementation(project(":combat-engine"))
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)

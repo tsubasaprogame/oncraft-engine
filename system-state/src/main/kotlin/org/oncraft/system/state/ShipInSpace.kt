@@ -55,7 +55,12 @@ data class ShipInSpace(
         copy(heading = newHeading)
 
     fun withTarget(coords: Coordinates?): ShipInSpace =
-        copy(targetCoordinates = coords, targetObjectId = null)
+        copy(
+            targetCoordinates = coords,
+            targetObjectId = null,
+            targetFloatX = coords?.x?.toFloat(),
+            targetFloatY = coords?.y?.toFloat()
+        )
 
     fun withTargetObject(coords: Coordinates?, objectId: String?): ShipInSpace =
         copy(targetCoordinates = coords, targetObjectId = objectId)

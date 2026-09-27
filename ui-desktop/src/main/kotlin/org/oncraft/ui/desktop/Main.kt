@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -30,7 +37,6 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.oncraft.app.AppContext
 import org.oncraft.app.createAppContext
@@ -49,6 +55,9 @@ import org.oncraft.space.model.CelestialBody
 import androidx.compose.runtime.rememberUpdatedState
 import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
+import org.oncraft.audio.AudioEngine
+
+private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
 
 private sealed interface AppState {
     data object Loading : AppState
@@ -57,6 +66,7 @@ private sealed interface AppState {
 }
 
 private sealed interface Screen {
+    data object MainMenu : Screen
     data object Galaxy : Screen
     data class System(val systemId: String) : Screen
     data class Planet(val planetId: String) : Screen
@@ -73,6 +83,12 @@ private sealed interface PlanetUiState {
     data class Error(val message: String) : PlanetUiState
 }
 
+private sealed interface GalaxyLoadState {
+    data object Loading : GalaxyLoadState
+    data class Ready(val galaxy: org.oncraft.galaxy.model.Galaxy) : GalaxyLoadState
+    data class Error(val message: String) : GalaxyLoadState
+}
+
 fun main() = application {
     val windowState = rememberWindowState(
         size = DpSize(1400.dp, 900.dp),
@@ -83,6 +99,16 @@ fun main() = application {
         title = "OnCraft",
         state = windowState
     ) {
+        LaunchedEffect(window) {
+            val listener = object : java.awt.event.KeyAdapter() {
+                override fun keyPressed(e: java.awt.event.KeyEvent) {
+                    if (e.keyCode == java.awt.event.KeyEvent.VK_SPACE) {
+                        spaceAbortSignal.value = spaceAbortSignal.value + 1
+                    }
+                }
+            }
+            window.addKeyListener(listener)
+        }
         MaterialTheme {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
@@ -120,12 +146,67 @@ private fun OnCraftApp(ctx: AppContext) {
     // Then move to GameState.pausePolicy.
     val pausePolicy = PausePolicy.IN_GAME_ONLY
     var paused by remember { mutableStateOf(false) }
+    var combatPhaseSnapshot by remember { mutableStateOf<org.oncraft.combat.model.CombatPhase?>(null) }
+    var combatWaypointSnapshot by remember { mutableStateOf<org.oncraft.entity.model.Coordinates?>(null) }
+    var combatTargetSnapshot by remember { mutableStateOf<String?>(null) }
+    var combatShotsSnapshot by remember { mutableStateOf<List<org.oncraft.combat.model.Shot>>(emptyList()) }
+    var combatLastDamageSnapshot by remember { mutableStateOf(0) }
+    var damageEventCounter by remember { mutableStateOf(0) }
+    var damagePopupIsShield by remember { mutableStateOf(false) }
+    var combatShotsPlayedCount by remember { mutableStateOf(0) }
+    var combatTargetHpSnapshot by remember { mutableStateOf<Pair<Int, Int>?>(null) }  // (hull, shield)
+    var autoContinue by remember { mutableStateOf(false) }
+    var pendingAbort by remember { mutableStateOf(false) }
     val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
         value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
-    var screen by remember { mutableStateOf<Screen>(Screen.Galaxy) }
+    // c.9.4: crossfade через хелпер navigateTo.
+    var screen by remember { mutableStateOf<Screen>(Screen.MainMenu) }
+    val screenFade = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    // c.9.4: все переходы через navigateTo — двухфазный crossfade.
+    val navigateTo: (Screen) -> Unit = { target ->
+        if (target != screen) {
+            scope.launch {
+                // Фаза 1: затемнение на старом экране.
+                screenFade.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 200, easing = LinearEasing)
+                )
+                screen = target
+                kotlinx.coroutines.delay(40)
+                // Фаза 2: проявление нового.
+                screenFade.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+    // c.8.2: настройки.
+    val settingsStore = remember { org.oncraft.app.settings.SettingsStore(java.io.File(System.getProperty("oncraft.saves.dir") ?: "saves")) }
+    var appSettings by remember { mutableStateOf(settingsStore.load()) }
+    var showSettings by remember { mutableStateOf(false) }
+    // c.3.3: gameTime через produceState — galaxyEngine.current() suspend.
+    val gameTimeStr by produceState<String?>(
+        initialValue = null,
+        screen, playerRefresh
+    ) {
+        value = try {
+            val gs = (ctx.galaxyEngine.current() as? Result.Success)?.value
+            val sysId = gs?.currentSystemId
+            val sys = sysId?.let { ctx.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
+            sys?.time?.formatted()
+        } catch (e: Exception) {
+            null
+        }
+    }
     var currentPlanetId by remember { mutableStateOf<String?>(null) }
     var pendingLandId by remember { mutableStateOf<String?>(null) }
+    var landingProgress by remember { mutableStateOf(0f) }  // 0..1
+    var landingActive by remember { mutableStateOf(false) }
+    var takeoffProgress by remember { mutableStateOf(0f) }
+    var takeoffActive by remember { mutableStateOf(false) }
     var currentFacilityId by remember { mutableStateOf<String?>(null) }
     var dialogueSessionId by remember { mutableStateOf<String?>(null) }
     var dialogueTick by remember { mutableStateOf(0) }
@@ -145,7 +226,92 @@ private fun OnCraftApp(ctx: AppContext) {
         }
     }
 
-    val scope = rememberCoroutineScope()
+    // c.9.5: сбрасываем анимацию landing когда screen РЕАЛЬНО сменился на планету.
+    // До этого момента корабль должен оставаться невидимым.
+    LaunchedEffect(screen) {
+        val isOnPlanet = screen is Screen.Planet ||
+            screen is Screen.Facility ||
+            screen is Screen.Dialogue ||
+            screen is Screen.QuestList ||
+            screen is Screen.Quest ||
+            screen is Screen.Missions
+        if (isOnPlanet && landingActive) {
+            landingActive = false
+            landingProgress = 0f
+        }
+    }
+
+    // c.8.7: music switching — MP3 через mp3spi, WAV через фильтр.
+    LaunchedEffect(screen, combatPhaseSnapshot, currentPlanetId) {
+        val inCombat = combatPhaseSnapshot != null
+        val root = System.getProperty("oncraft.assets.dir") ?: "content/assets"
+
+        val onPlanetOrFacility = screen is Screen.Planet ||
+            screen is Screen.Facility ||
+            screen is Screen.Dialogue ||
+            screen is Screen.QuestList ||
+            screen is Screen.Quest ||
+            screen is Screen.Missions
+
+        val planetId = currentPlanetId
+        val ambientId = if (planetId != null) "audio/planets/${planetId}_ambient.mp3" else null
+
+        val wantId = when {
+            inCombat -> "audio/music/combat.mp3"
+            onPlanetOrFacility && ambientId != null -> ambientId
+            else -> "audio/music/galaxy.mp3"
+        }
+        // Молча пропускаем, если файла нет — не спамим в stderr.
+        if (java.io.File(root, wantId).exists()) {
+            org.oncraft.audio.AudioEngine.playMusic(wantId)
+        }
+    }
+
+    // TD-audio: test click.wav on startup.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1000)
+        System.err.println("[Audio-TEST] playing click.wav")
+        org.oncraft.audio.AudioEngine.play("audio/ui/click.wav")
+    }
+
+    // c.2.9: take-off animation loop — независимо от screen.
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(33L)
+            if (takeoffActive) {
+                takeoffProgress = (takeoffProgress + 0.05f).coerceAtMost(1f)
+                if (takeoffProgress >= 1f) {
+                    takeoffActive = false
+                    takeoffProgress = 1f   // оставить 1, пока следующий кадр не покажет ship в полный размер
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        spaceAbortSignal.collect { v ->
+            if (v == 0) return@collect
+            val sysScreen = screen as? Screen.System ?: return@collect
+            val sys = ctx.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
+                ?: return@collect
+            val cs = sys.combatSession ?: return@collect
+            if (cs.state.isResolving) {
+                pendingAbort = true
+            } else {
+                when (sys.endCombat()) {
+                    is Result.Success -> {
+                        combatPhaseSnapshot = null
+                        combatWaypointSnapshot = null
+                        combatTargetSnapshot = null
+                        combatShotsSnapshot = emptyList()
+                        combatLastDamageSnapshot = 0
+                        autoContinue = false
+                    }
+                    else -> {}
+                }
+            }
+        }
+    }
 
     val galaxyState by produceState<GalaxyLoadState>(initialValue = GalaxyLoadState.Loading) {
         value = when (val r = ctx.galaxySource.load()) {
@@ -171,7 +337,18 @@ private fun OnCraftApp(ctx: AppContext) {
         var accumulator = TickAccumulator()
         while (true) {
             kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
-            if (currentPaused) continue
+            // c.2.3: в бою пауза определяется фазой (PLANNING = paused), не UI-флагом.
+            val sysForPause = screen as? Screen.System
+            val sessionForPause = sysForPause?.let { ctx.sessionLoader(it.systemId) }
+            val combatForPause = (sessionForPause as? org.oncraft.app.system.SystemSession)?.combatSession
+            val inCombat = combatForPause != null
+            val combatPhaseNow = combatForPause?.state?.phase
+            val pausedNow = if (inCombat) {
+                combatPhaseNow == org.oncraft.combat.model.CombatPhase.PLANNING
+            } else {
+                currentPaused
+            }
+            if (pausedNow) continue
 
             val step = accumulator.step(currentTimeScale.value)
             accumulator = step.next
@@ -186,12 +363,150 @@ private fun OnCraftApp(ctx: AppContext) {
                     renderState.capturePrev(session)
                     session.tick(1)
                     didTick = true
+                    val sysSnap = session as? org.oncraft.app.system.SystemSession
+                    val cs = sysSnap?.combatSession
+                    val snap = cs?.state?.phase
+                    if (snap != combatPhaseSnapshot) {
+                        combatPhaseSnapshot = snap
+                    }
+                    val wp = sysSnap?.let { sys ->
+                        if (sys.combatSession == null) {
+                            // c.2.7 fix: небоевой режим — тоже показываем флажок по target корабля.
+                            sys.playerShip()?.targetCoordinates
+                        } else {
+                            val planWp = sys.combatSession?.state?.plans?.get(sys.playerShipId)?.firstWaypoint
+                            planWp ?: sys.playerShip()?.targetCoordinates
+                        }
+                    }
+                    if (wp != combatWaypointSnapshot) {
+                        combatWaypointSnapshot = wp
+                    }
+                    val tgt = sysSnap?.combatSession?.state?.plans?.get(sysSnap.playerShipId)?.target
+                    if (tgt != combatTargetSnapshot) {
+                        combatTargetSnapshot = tgt
+                    }
+                    val shots = sysSnap?.combatSession?.state?.lastShots ?: emptyList()
+                    if (shots != combatShotsSnapshot) {
+                        combatShotsSnapshot = shots
+                        val targetId = sysSnap?.combatSession?.state?.plans?.get(sysSnap.playerShipId)?.target
+                        val newDmg = if (targetId != null) {
+                            shots.filter { it.targetId == targetId }.sumOf { it.damage }
+                        } else 0
+                        if (newDmg > 0) {
+                            combatLastDamageSnapshot = newDmg
+                            // Тип урона: если hull упал — красный, если только shield — синий.
+                            val targetShip = targetId?.let { sysSnap.state.findShip(it) }
+                            val prevHp = combatTargetHpSnapshot
+                            val hullLost = targetShip != null && prevHp != null &&
+                                targetShip.ship.hullHp < prevHp.first
+                            damagePopupIsShield = !hullLost
+                            damageEventCounter++
+                        } else {
+                            combatLastDamageSnapshot = 0
+                        }
+
+                        // c.3.4: звук выстрела — на каждый новый shot игрока.
+                        val playerShots = shots.count { it.shooterId == sysSnap?.playerShipId }
+                        if (playerShots > combatShotsPlayedCount) {
+                            repeat(playerShots - combatShotsPlayedCount) {
+                                AudioEngine.play("audio/combat/laser.wav")
+                            }
+                        }
+                        combatShotsPlayedCount = playerShots
+
+                        // c.3.4: звук попадания/взрыва по цели.
+                        if (targetId != null) {
+                            val targetShip = sysSnap.state.findShip(targetId)
+                            if (targetShip != null) {
+                                val currentHp = targetShip.ship.hullHp to targetShip.ship.shieldHp
+                                val prevHp = combatTargetHpSnapshot
+                                if (prevHp != null && prevHp != currentHp) {
+                                    val hpLost = (prevHp.first - currentHp.first) + (prevHp.second - currentHp.second)
+                                    if (hpLost > 0) {
+                                        // c.3.5: shield_down — только на переход >0 → 0, не на каждый удар.
+                                        val justDied = prevHp.first > 0 && currentHp.first <= 0
+                                        val shieldJustBroke = prevHp.second > 0 && currentHp.second <= 0
+                                        when {
+                                            justDied -> AudioEngine.play("audio/combat/explosion.wav")
+                                            shieldJustBroke -> AudioEngine.play("audio/combat/shield_down.wav")
+                                            currentHp.first < prevHp.first -> AudioEngine.play("audio/combat/hit.wav")
+                                            else -> { /* щит поглотил — тихо */ }
+                                        }
+                                    }
+                                }
+                                combatTargetHpSnapshot = currentHp
+                            } else {
+                                combatTargetHpSnapshot = null
+                            }
+                        } else {
+                            combatTargetHpSnapshot = null
+                        }
+
+                        // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
+                        if (!sysSnap?.combatSession?.state?.isResolving!!) {
+                            combatShotsPlayedCount = 0
+                        }
+                    }
+                    // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
+                    if (pendingAbort && sysSnap != null) {
+                        val cs = sysSnap.combatSession
+                        if (cs != null && cs.state.isPlanning) {
+                            sysSnap.endCombat()
+                            combatPhaseSnapshot = null
+                            combatWaypointSnapshot = null
+                            combatTargetSnapshot = null
+                            combatShotsSnapshot = emptyList()
+                            combatLastDamageSnapshot = 0
+                            pendingAbort = false
+                            pendingLandId = null
+                        }
+                    }
+
+                    // c.2.4: auto-continue с ранней остановкой (КР2-стиль).
+                    // Продолжаем только если есть активное действие: живая цель или незавершённый путь.
+                    if (autoContinue && sysSnap != null) {
+                        val cs = sysSnap.combatSession
+                        if (cs != null && cs.state.isPlanning) {
+                            val plan = cs.state.plans[sysSnap.playerShipId]
+                            val targetAlive = plan?.target?.let { tid ->
+                                sysSnap.state.findShip(tid)?.ship?.isAlive == true
+                            } ?: false
+                            val stillFlying = sysSnap.playerShip()?.targetCoordinates != null
+                            val hasAction = targetAlive || stillFlying
+                            if (hasAction) {
+                                cs.setReady(sysSnap.playerShipId, true)
+                                cs.startResolution()
+                                combatPhaseSnapshot = cs.state.phase
+                            }
+                            // Действий нет — оставляем PLANNING (пауза для игрока).
+                        }
+                    }
                 }
 
                 // Auto-land when target reached.
                 val pending = pendingLandId
                 if (pending != null && session != null && session.canLand(pending)) {
-                    when (val r = ctx.galaxyEngine.land(pending)) {
+                    // c.2.8: анимация посадки — fade + shrink за 30 тиков.
+                    if (!landingActive) {
+                        landingActive = true
+                        landingProgress = 0f
+                    }
+                    landingProgress = (landingProgress + 0.033f).coerceAtMost(1f)
+
+                    if (landingProgress >= 1f) {
+                        // Анимация закончилась — реальная посадка.
+                        (session as? org.oncraft.app.system.SystemSession)?.let { sysS ->
+                            if (sysS.combatSession != null) {
+                                sysS.endCombat()
+                                combatPhaseSnapshot = null
+                                combatWaypointSnapshot = null
+                                combatTargetSnapshot = null
+                                combatShotsSnapshot = emptyList()
+                                combatLastDamageSnapshot = 0
+                            }
+                            sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                        }
+                        when (val r = ctx.galaxyEngine.land(pending)) {
                         is Result.Success -> {
                             val sysSession = session as? org.oncraft.app.system.SystemSession
                             sysSession?.clearAutopilot()
@@ -199,12 +514,16 @@ private fun OnCraftApp(ctx: AppContext) {
                             currentPlanetId = pending
                             playerRefresh++
                             pendingLandId = null
-                            // screen changes -> LaunchedEffect restarts
-                            screen = Screen.Planet(pending)
+                            // c.9.5: не сбрасываем landingActive — корабль останется
+                            // невидимым (alpha=0) пока идёт затемнение. Сбросит LaunchedEffect(screen).
+                            navigateTo(Screen.Planet(pending))
                         }
                         is Result.Failure -> {
+                            landingActive = false
+                            landingProgress = 0f
                             System.err.println("[AutoLand] failed: ${r.error.message}")
                             pendingLandId = null
+                        }
                         }
                     }
                     landed = true
@@ -273,7 +592,18 @@ private fun OnCraftApp(ctx: AppContext) {
         markers
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                drawContent()
+                // c.9.3: чёрный overlay поверх всего контента.
+                val a = screenFade.value
+                if (a > 0.005f) {
+                    drawRect(Color.Black.copy(alpha = a))
+                }
+            }
+    ) {
         player?.let { p ->
             PlayerHud(
                 playerState = p,
@@ -286,15 +616,57 @@ private fun OnCraftApp(ctx: AppContext) {
                 breadcrumb = breadcrumb,
                 activeMissions = activeMissions,
                 onMissionsClick = if (screen !is Screen.Missions) {
-                    { screen = Screen.Missions(screen) }
+                    { navigateTo(Screen.Missions(screen)) }
                 } else null,
                 messages = messages,
                 timeScale = if (screen is Screen.System) timeScale else null,
                 paused = paused,
                 onTimeScaleChange = { ts -> timeScale = ts; paused = false },
-                onTogglePause = { paused = !paused }
+                onTogglePause = { paused = !paused },
+                autoContinue = autoContinue,
+                onToggleAutoContinue = { autoContinue = !autoContinue },
+                onSettingsClick = { showSettings = true },
+                onSkipHour = {
+                    scope.launch {
+                        val gs = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                        val sysId = gs?.currentSystemId
+                        val sys = sysId?.let { ctx.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
+                        sys?.let { s ->
+                            s.time = s.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                        }
+                        playerRefresh++
+                    }
+                },
+                gameTime = gameTimeStr
             )
         }
+        // c.8.2: диалог настроек — п��верх всего.
+        if (showSettings) {
+            SettingsDialog(
+                settings = appSettings,
+                currentLanguage = currentLanguage,
+                messages = messages,
+                onSettingsChange = { newSettings ->
+                    appSettings = newSettings
+                    settingsStore.save(newSettings)
+                    currentLanguage = newSettings.language
+                    ctx.questSource.language = newSettings.language
+                },
+                onClose = { showSettings = false }
+            )
+        }
+        if (screen is Screen.MainMenu) {
+            MainMenu(
+                messages = messages,
+                hasSave = false,
+                onPlay = { navigateTo(Screen.Galaxy) },
+                onContinue = { navigateTo(Screen.Galaxy) },
+                onSettings = { showSettings = true },
+                onExit = { kotlin.system.exitProcess(0) }
+            )
+            return
+        }
+
         Box(Modifier.fillMaxSize()) {
             when (val gs = galaxyState) {
                 is GalaxyLoadState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -316,11 +688,12 @@ private fun OnCraftApp(ctx: AppContext) {
                     }
 
                     when (val s = screen) {
+                        is Screen.MainMenu -> { /* обработано выше, до Box */ }
                         is Screen.Galaxy -> GalaxyMapView(
                             galaxy = gs.galaxy,
                             currentSystemId = gs.galaxy.startSystemId,
                             markers = missionMarkers,
-                            onSystemClick = { screen = Screen.System(it) }
+                            onSystemClick = { navigateTo(Screen.System(it)) }
                         )
                         is Screen.System -> {
 
@@ -349,6 +722,10 @@ private fun OnCraftApp(ctx: AppContext) {
                                         // Публикуем SystemJumpedEvent, чтобы missionEngine.progress() сработал
                                         val fromSystemId = current?.currentSystemId ?: ""
                                         if (fromSystemId != s.systemId) {
+                                            // c.2.6: 1 час игрового времени за прыжок.
+                                            (ctx.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
+                                                target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                                            }
                                             ctx.eventBus.publish(
                                                 org.oncraft.event.model.SystemJumpedEvent(
                                                     eventId = java.util.UUID.randomUUID().toString(),
@@ -370,10 +747,73 @@ private fun OnCraftApp(ctx: AppContext) {
                                     assetRegistry = ctx.assetRegistry,
                                     renderState = renderState,
                                     cameraState = cameraState,
-                                    onBack = { screen = Screen.Galaxy },
+                                    onBack = { navigateTo(Screen.Galaxy) },
                                     onWorldClick = { coords ->
                                         // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.
                                         scope.launch {
+                                            val sysNow = session as? org.oncraft.app.system.SystemSession
+                                            val csNow = sysNow?.combatSession
+                                            if (sysNow != null && csNow != null && csNow.state.isPlanning) {
+                                                // TD-20.1: сначала hit-test по врагам, потом waypoint.
+                                                val hitRadius = 25f
+                                                val clickedShip = sysNow.state.ships.values.firstOrNull { s ->
+                                                    if (s.shipId == sysNow.playerShipId) return@firstOrNull false
+                                                    val dx = (s.positionFloat.first - coords.x).toDouble()
+                                                    val dy = (s.positionFloat.second - coords.y).toDouble()
+                                                    kotlin.math.sqrt(dx * dx + dy * dy) <= hitRadius
+                                                }
+                                                if (clickedShip != null) {
+                                                    when (val r = csNow.setTarget(sysNow.playerShipId, clickedShip.shipId)) {
+                                                        is Result.Success -> {
+                                                            combatTargetSnapshot = clickedShip.shipId
+                                                        }
+                                                        is Result.Failure -> {
+                                                            System.err.println("[Combat] setTarget failed: ${r.error.message}")
+                                                        }
+                                                    }
+                                                    return@launch
+                                                }
+
+                                                // c.2.7: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
+                                                val tickNow = sysNow.state.tick
+                                                val planetHit = sysNow.map.planets.firstOrNull { p ->
+                                                    org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tickNow)) <= 8.0
+                                                }
+                                                if (planetHit != null) {
+                                                    csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, planetHit.positionAt(tickNow))
+                                                    combatWaypointSnapshot = planetHit.positionAt(tickNow)
+                                                    pendingLandId = planetHit.id
+                                                    System.err.println("[Combat] target planet ${planetHit.id}: will land on arrival")
+                                                    return@launch
+                                                }
+                                                val moonHit = sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                    p.moons.firstOrNull { m ->
+                                                        org.oncraft.space.model.GridNavigator.distance(coords, p.positionOfMoon(m, tickNow)) <= (m.radius.toDouble() + 2.0)
+                                                    }
+                                                }
+                                                if (moonHit != null) {
+                                                    val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                        val mm = p.moons.firstOrNull { it.id == moonHit.id } ?: return@firstNotNullOfOrNull null
+                                                        p.positionOfMoon(mm, tickNow)
+                                                    } ?: coords
+                                                    csNow.setWaypointObject(sysNow.playerShipId, moonHit.id, mPos)
+                                                    combatWaypointSnapshot = mPos
+                                                    pendingLandId = moonHit.id
+                                                    System.err.println("[Combat] target moon ${moonHit.id}: will land on arrival")
+                                                    return@launch
+                                                }
+
+                                                // Иначе — waypoint.
+                                                when (val r = csNow.setWaypoint(sysNow.playerShipId, coords)) {
+                                                    is Result.Success -> {
+                                                        combatWaypointSnapshot = coords
+                                                    }
+                                                    is Result.Failure -> {
+                                                        System.err.println("[Combat] setWaypoint failed: ${r.error.message}")
+                                                    }
+                                                }
+                                                return@launch
+                                            }
                                             kotlinx.coroutines.delay(50)
                                             val session = ctx.sessionLoader(s.systemId)
                                             if (session == null) {
@@ -410,11 +850,49 @@ private fun OnCraftApp(ctx: AppContext) {
                                     },
 
                                     onWorldDoubleClick = { coords ->
-                                        // Двойной ЛКМ — снять паузу + авто-посадка если цель рядом, иначе waypoint.
                                         scope.launch {
-                                            kotlinx.coroutines.delay(50)
                                             val session = ctx.sessionLoader(s.systemId)
                                             if (session == null) return@launch
+
+                                            // c.2.6: в бою double-click по планете/луне → waypoint + pendingLandId.
+                                            val sysNow = session as? org.oncraft.app.system.SystemSession
+                                            val csNow = sysNow?.combatSession
+                                            if (sysNow != null && csNow != null && csNow.state.isPlanning) {
+                                                val tickNow = sysNow.state.tick
+                                                val planetHit = sysNow.map.planets.firstOrNull { p ->
+                                                    org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tickNow)) <= 8.0
+                                                }
+                                                if (planetHit != null) {
+                                                    val pp = planetHit.positionAt(tickNow)
+                                                    csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, pp)
+                                                    combatWaypointSnapshot = pp
+                                                    pendingLandId = planetHit.id
+                                                    return@launch
+                                                }
+                                                val moonHit = sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                    p.moons.firstOrNull { m ->
+                                                        org.oncraft.space.model.GridNavigator.distance(coords, p.positionOfMoon(m, tickNow)) <= (m.radius.toDouble() + 2.0)
+                                                    }
+                                                }
+                                                if (moonHit != null) {
+                                                    val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                        val mm = p.moons.firstOrNull { it.id == moonHit.id } ?: return@firstNotNullOfOrNull null
+                                                        p.positionOfMoon(mm, tickNow)
+                                                    } ?: coords
+                                                    csNow.setWaypointObject(sysNow.playerShipId, moonHit.id, mPos)
+                                                    combatWaypointSnapshot = mPos
+                                                    pendingLandId = moonHit.id
+                                                    System.err.println("[Combat] dbl-click moon ${moonHit.id}: auto-land on arrival")
+                                                    return@launch
+                                                }
+                                                // Пустое место — waypoint.
+                                                csNow.setWaypoint(sysNow.playerShipId, coords)
+                                                combatWaypointSnapshot = coords
+                                                return@launch
+                                            }
+
+                                            // Non-combat путь.
+                                            kotlinx.coroutines.delay(50)
                                             val tick = session.state.tick
 
                                             // Планета в радиусе 8
@@ -422,25 +900,10 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 8.0
                                             }
                                             if (planet != null) {
-                                                if (session.canLand(planet.id)) {
-                                                    // уже рядом — садимся сразу
-                                                    when (val r = ctx.galaxyEngine.land(planet.id)) {
-                                                        is Result.Success -> {
-                                                            val sysSession = session as? org.oncraft.app.system.SystemSession
-                                                            sysSession?.clearAutopilot()
-                                                            sysSession?.teleportPlayerTo(planet.id)
-                                                            currentPlanetId = planet.id
-                                                            playerRefresh++
-                                                            screen = Screen.Planet(planet.id)
-                                                        }
-                                                        is Result.Failure -> System.err.println("[Land] failed: ${r.error.message}")
-                                                    }
-                                                } else {
-                                                    // далеко — ставим автопилот + pendingLandId, снимаем паузу
-                                                    val setResult = session.setAutopilotTargetById(planet.id)
-                                                    if (setResult is Result.Success) pendingLandId = planet.id
-                                                    paused = false
-                                                }
+                                                // c.2.8: единый путь — через pendingLandId, анимация всегда играется.
+                                                val setResult = session.setAutopilotTargetById(planet.id)
+                                                if (setResult is Result.Success) pendingLandId = planet.id
+                                                paused = false
                                                 return@launch
                                             }
 
@@ -464,7 +927,78 @@ private fun OnCraftApp(ctx: AppContext) {
                                             paused = false
                                         }
                                     },
-                                    messages = messages
+                                    messages = messages,
+                                    combatPhase = combatPhaseSnapshot,
+                                    combatWaypoint = combatWaypointSnapshot,
+                                    combatTarget = combatTargetSnapshot,
+                                    combatShots = combatShotsSnapshot,
+                                    landingProgress = landingProgress,
+                                    landingActive = landingActive,
+                                    takeoffProgress = takeoffProgress,
+                                    takeoffActive = takeoffActive,
+                                    combatLastDamage = combatLastDamageSnapshot,
+    damageEventCounter = damageEventCounter,
+    damagePopupIsShield = damagePopupIsShield,
+                                    autoContinue = autoContinue,
+                                    onToggleAutoContinue = { autoContinue = it },
+                                    onStartCombat = {
+                                        val sys = session as? org.oncraft.app.system.SystemSession
+                                        if (sys == null) {
+                                            // no session
+                                        } else {
+                                            val enemyId = sys.state.ships.keys.firstOrNull { it != sys.playerShipId }
+                                            if (enemyId != null) {
+                                                when (val r = sys.startCombat(enemyId)) {
+                                                    is Result.Success -> println("[Combat] started vs $enemyId")
+                                                    is Result.Failure -> System.err.println("[Combat] start failed: ${r.error.message}")
+                                                }
+                                                combatPhaseSnapshot = sys.combatSession?.state?.phase
+                                                combatWaypointSnapshot = null
+                                                combatTargetSnapshot = null
+                                                combatShotsSnapshot = emptyList()
+                                                combatShotsPlayedCount = 0
+                                                combatTargetHpSnapshot = null
+                                                combatLastDamageSnapshot = 0
+                                            }
+                                        }
+                                    },
+                                    onReady = {
+                                        val sys = session as? org.oncraft.app.system.SystemSession
+                                        val cs = sys?.combatSession
+                                        if (sys != null && cs != null) {
+                                            cs.setReady(sys.playerShipId, true)
+                                            val r = cs.startResolution()
+                                            if (r is Result.Failure) {
+                                                System.err.println("[Combat] startResolution failed: ${r.error.message}")
+                                            }
+                                            combatPhaseSnapshot = cs.state.phase
+                                        }
+                                    },
+                                    onEndCombat = {
+                                        val sys = session as? org.oncraft.app.system.SystemSession
+                                        val cs = sys?.combatSession
+                                        if (cs != null && cs.state.isResolving) {
+                                            pendingAbort = true
+                                        } else {
+                                            when (val r = sys?.endCombat()) {
+                                                null -> { /* no session */ }
+                                                is Result.Success -> {
+                                                    combatPhaseSnapshot = null
+                                                    combatWaypointSnapshot = null
+                                                    combatTargetSnapshot = null
+                                                    combatShotsSnapshot = emptyList()
+                                                    combatShotsPlayedCount = 0
+                                                    combatTargetHpSnapshot = null
+                                                    combatLastDamageSnapshot = 0
+                                                    autoContinue = false
+                                                    pendingAbort = false
+                                                }
+                                                is Result.Failure -> {
+                                                    System.err.println("[Combat] endCombat rejected: ${r.error.message}")
+                                                }
+                                            }
+                                        }
+                                    },
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -496,16 +1030,22 @@ private fun OnCraftApp(ctx: AppContext) {
                                             scope.launch {
                                                 when (val r = ctx.galaxyEngine.takeOff()) {
                                                     is Result.Success -> {
-                                                    currentPlanetId = null
-                                                    currentFacilityId = null
-                                                    playerRefresh++
-                                                    val sysId = r.value.currentSystemId
-                                                    if (sysId.isNotBlank()) {
-                                                        screen = Screen.System(sysId)
-                                                    } else {
-                                                        System.err.println("[TakeOff] currentSystemId is blank, fallback to Galaxy")
-                                                        screen = Screen.Galaxy
-                                                    }
+                                                        currentPlanetId = null
+                                                        currentFacilityId = null
+                                                        playerRefresh++
+                                                        val sysId = r.value.currentSystemId
+                                                        // c.3.2: 1 час за взлёт (симметрично посадке).
+                                                        if (sysId.isNotBlank()) {
+                                                            (ctx.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
+                                                                sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                                                            }
+                                                            takeoffProgress = 0f
+                                                            takeoffActive = true
+                                                            navigateTo(Screen.System(sysId))
+                                                        } else {
+                                                            System.err.println("[TakeOff] currentSystemId is blank, fallback to Galaxy")
+                                                            navigateTo(Screen.Galaxy)
+                                                        }
                                                     }
                                                     is Result.Failure -> {
                                                         System.err.println("[TakeOff] failed: ${r.error.message}")
@@ -518,7 +1058,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 val r = ctx.galaxyEngine.enterFacility(facilityId)
                                                 when (r) {
                                                     is Result.Success -> {
-                                                        screen = Screen.Facility(facilityId)
+                                                        navigateTo(Screen.Facility(facilityId))
                                                     }
                                                     is Result.Failure -> {
                                                         System.err.println("[Facility] enter failed: ${r.error.message}")
@@ -605,19 +1145,19 @@ private fun OnCraftApp(ctx: AppContext) {
                                             questsCount = availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
-                                                screen = Screen.Dialogue("tutorial_intro", "local_player")
+                                                navigateTo(Screen.Dialogue("tutorial_intro", "local_player"))
                                             },
                                             onMissions = {
                                                 currentFacilityId = s.facilityId
-                                                screen = Screen.Missions(Screen.Facility(s.facilityId))
+                                                navigateTo(Screen.Missions(Screen.Facility(s.facilityId)))
                                             },
                                             onContracts = {
                                                 currentFacilityId = s.facilityId
-                                                screen = Screen.Missions(Screen.Facility(s.facilityId))
+                                                navigateTo(Screen.Missions(Screen.Facility(s.facilityId)))
                                             },
                                             onQuests = {
                                                 currentFacilityId = s.facilityId
-                                                screen = Screen.QuestList(s.facilityId)
+                                                navigateTo(Screen.QuestList(s.facilityId))
                                             },
                                             onTurnIn = { missionId ->
                                                 scope.launch {
@@ -664,8 +1204,8 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 scope.launch {
                                                     ctx.galaxyEngine.exitFacility()
                                                     currentFacilityId = null
-                                                    if (planetId != null) screen = Screen.Planet(planetId)
-                                                    else screen = Screen.Galaxy
+                                                    if (planetId != null) navigateTo(Screen.Planet(planetId))
+                                                    else navigateTo(Screen.Galaxy)
                                                 }
                                             },
                                             messages = messages
@@ -734,7 +1274,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                                 if (exec.nextNodeId == null) {
                                                                     de.closeSession(sessionId)
                                                                     dialogueSessionId = null
-                                                                    screen = Screen.Planet(currentPlanetId ?: "")
+                                                                    navigateTo(Screen.Planet(currentPlanetId ?: ""))
                                                                 } else {
                                                                     dialogueTick++
                                                                 }
@@ -747,7 +1287,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                         de.closeSession(sessionId)
                                                         dialogueSessionId = null
                                                         val fid = currentFacilityId ?: ""
-                                                        screen = Screen.Facility(fid)
+                                                        navigateTo(Screen.Facility(fid))
                                                     },
                                                     messages = messages
                                                 )
@@ -777,9 +1317,9 @@ private fun OnCraftApp(ctx: AppContext) {
                             QuestListScreen(
                                 quests = filtered,
                                 onQuestClick = { fileName ->
-                                    screen = Screen.Quest(s.facilityId, fileName)
+                                    navigateTo(Screen.Quest(s.facilityId, fileName))
                                 },
-                                onBack = { screen = Screen.Facility(s.facilityId) },
+                                onBack = { navigateTo(Screen.Facility(s.facilityId)) },
                                 messages = messages
                             )
                         }
@@ -821,10 +1361,10 @@ private fun OnCraftApp(ctx: AppContext) {
                                         Spacer(Modifier.height(8.dp))
                                         Text(questError!!, color = Color.Red, fontSize = 12.sp)
                                         Spacer(Modifier.height(16.dp))
-                                        Button(onClick = { 
+                                        SoundButton(onClick = { 
                                             questError = null
                                             questLoadedQuestId = null
-                                            screen = Screen.Facility(facilityId)
+                                            navigateTo(Screen.Facility(facilityId))
                                         }) {
                                             Text("← Back")
                                         }
@@ -865,7 +1405,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         },
                                         onClose = {
                                             questLoadedQuestId = null
-                                            screen = Screen.Facility(currentFacilityId ?: "")
+                                            navigateTo(Screen.Facility(currentFacilityId ?: ""))
                                         },
                                         messages = messages
                                     )
@@ -944,7 +1484,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         }
                                     }
                                 },
-                                onBack = { screen = s.returnTo },
+                                onBack = { navigateTo(s.returnTo) },
                                 messages = messages
                             )
                         }
@@ -953,12 +1493,6 @@ private fun OnCraftApp(ctx: AppContext) {
             }
         }
     }
-}
-
-private sealed interface GalaxyLoadState {
-    data object Loading : GalaxyLoadState
-    data class Ready(val galaxy: org.oncraft.galaxy.model.Galaxy) : GalaxyLoadState
-    data class Error(val message: String) : GalaxyLoadState
 }
 
 private fun computeMissionDestination(

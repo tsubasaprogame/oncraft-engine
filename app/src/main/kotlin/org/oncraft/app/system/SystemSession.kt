@@ -2,6 +2,8 @@ package org.oncraft.app.system
 
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result as OnCraftResult
+import org.oncraft.combat.engine.CombatSession
+import org.oncraft.combat.model.CombatState
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.FlightEngine
 import org.oncraft.flight.engine.ShipCommand
@@ -36,6 +38,16 @@ class SystemSession(
         private set
 
     private val flightEngine = FlightEngine()
+
+    var combatSession: CombatSession? = null
+        private set
+
+    /**
+     * TD-20.1: резолвер оружия. Прокидывается из :app.
+     * Default — NoOp (нет выстрелов), пока :app не установит настоящий.
+     */
+    var weaponResolver: org.oncraft.combat.model.WeaponResolver =
+        org.oncraft.combat.model.NoOpWeaponResolver
 
     override fun playerShip(): ShipInSpace? = state.findShip(playerShipId)
 
@@ -76,6 +88,32 @@ class SystemSession(
      */
     override fun tick(n: Int): OnCraftResult<SystemState> {
         if (n <= 0) return OnCraftResult.Success(state)
+
+        // TD-20.0c.2.A: combat mode — тикаем CombatSession, не flightEngine.
+        val combat = combatSession
+        if (combat != null) {
+            repeat(n) {
+                if (combat.state.isResolving) {
+                    val beforeResolving = combat.state.isResolving
+                    when (combat.tick()) {
+                        is OnCraftResult.Failure -> return@repeat
+                        is OnCraftResult.Success -> {
+                            replaceState(combat.state.systemState)
+                            time = time.advance()
+                            // c.2.6: 1 боевой ход = 1 час игрового времени.
+                            // За такт уже прошло resolutionTicksTotal секунд, добавляем остаток часа.
+                            if (beforeResolving && combat.state.isPlanning) {
+                                val alreadyAdvanced = combat.state.resolutionTicksTotal.toLong()
+                                val extra = (3600L - alreadyAdvanced).coerceAtLeast(0L)
+                                time = time.advance(extra)
+                            }
+                        }
+                    }
+                }
+            }
+            return OnCraftResult.Success(state)
+        }
+
         repeat(n) {
             // Retarget с lead pursuit: близко (< 5) — прямая цель, иначе — упреждение.
             val retargeted = state.ships.mapValues { (_, ship) ->
@@ -129,6 +167,51 @@ class SystemSession(
 
     override fun setTimeScale(scale: TimeScale) {
         time = time.withScale(scale)
+    }
+
+    /**
+     * TD-20.0c.2.A: debug entry. В будущем — триггер "урон по игроку".
+     * MVP: playerId == shipId (см. CombatSession.applyWaypoints).
+     */
+    fun startCombat(enemyShipId: String): OnCraftResult<CombatState> {
+        if (combatSession != null) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Combat already active")
+            )
+        }
+        if (state.findShip(enemyShipId) == null) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Enemy '$enemyShipId' not found")
+            )
+        }
+        val initial = CombatState(systemState = state)
+        val combat = CombatSession(
+            systemId = map.id,
+            map = map,
+            initialState = initial,
+            playerIds = setOf(playerShipId),
+            weaponResolver = weaponResolver
+        )
+        when (val r = combat.startCombat()) {
+            is OnCraftResult.Failure -> return r
+            is OnCraftResult.Success -> { /* ok */ }
+        }
+        combatSession = combat
+        return OnCraftResult.Success(combat.state)
+    }
+
+    fun endCombat(): OnCraftResult<CombatState> {
+        val combat = combatSession
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("No active combat")
+            )
+        when (val r = combat.endCombat()) {
+            is OnCraftResult.Failure -> return r
+            is OnCraftResult.Success -> { /* ok */ }
+        }
+        replaceState(combat.state.systemState)
+        combatSession = null
+        return OnCraftResult.Success(combat.state)
     }
 
     override fun replaceState(newState: SystemState) {
@@ -235,16 +318,20 @@ class SystemSession(
         val ship = playerShip() ?: return false
         val tick = state.tick
 
+        // c.2.7: порог посадки = визуальный радиус на экране.
+        // Планеты рендерятся как radius * 0.52 (см. SystemMapView).
+        // Луны рендерятся как radius * 1.2.
         map.findPlanet(targetId)?.let { planet ->
             val pos = planet.positionAt(tick)
-            return GridNavigator.distance(ship.coordinates, pos) <= 5.0
+            val visualRadius = (planet.radius * 0.52f + 2f).coerceAtLeast(8f)
+            return GridNavigator.distance(ship.coordinates, pos) <= visualRadius
         }
 
-        // Find moon by searching through all planets
         map.planets.forEach { planet ->
             planet.findMoon(targetId)?.let { moon ->
                 val moonPos = planet.positionOfMoon(moon, tick)
-                return GridNavigator.distance(ship.coordinates, moonPos) <= 5.0
+                val visualRadius = (moon.radius * 1.2f + 2f).coerceAtLeast(5f)
+                return GridNavigator.distance(ship.coordinates, moonPos) <= visualRadius
             }
         }
 

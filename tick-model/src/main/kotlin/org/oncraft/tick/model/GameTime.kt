@@ -35,6 +35,11 @@ data class GameTime(
 
     fun advance(): GameTime = copy(tick = tick + 1)
 
+    companion object {
+        /** c.3.2: 1 час в секундах. Используется для посадки, взлёта, прыжка (бой — 1 ход = 1 час). */
+        const val SECONDS_PER_HOUR: Long = 3600L
+    }
+
     fun advance(n: Long): GameTime {
         require(n >= 0) { "Cannot advance by negative: $n" }
         return copy(tick = tick + n)

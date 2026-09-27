@@ -1,9 +1,11 @@
 package org.oncraft.ui.desktop
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import org.oncraft.ui.desktop.render.AssetLoader
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,12 +49,23 @@ fun FacilityScreen(
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+        // c.3.1: фон facility по id — если файла нет, остаётся тёмный.
+        val bg = AssetLoader.load("facilities/${facility.id}.png")
+        if (bg != null) {
+            Image(
+                bitmap = bg,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)))
+        }
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),
             verticalArrangement = Arrangement.Top
         ) {
             // 1. Back button
-            Button(
+            SoundButton(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.Start)
             ) {
@@ -125,7 +139,7 @@ fun FacilityScreen(
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
-                            Button(onClick = { onTurnIn(active.mission.id) }) {
+                            SoundButton(onClick = { onTurnIn(active.mission.id) }) {
                                 Text(messages.get("ui.turn_in"))
                             }
                         }
@@ -187,22 +201,22 @@ fun FacilityScreen(
             // 4. Buttons
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onTalk != null) {
-                    Button(onClick = onTalk) {
+                    SoundButton(onClick = onTalk) {
                         Text(messages.get("ui.talk"))
                     }
                 }
                 if (onMissions != null && missionsCount > 0) {
-                    Button(onClick = onMissions) {
+                    SoundButton(onClick = onMissions) {
                         Text(messages.get("ui.missions_here", missionsCount))
                     }
                 }
                 if (onContracts != null && contractsCount > 0) {
-                    Button(onClick = onContracts) {
+                    SoundButton(onClick = onContracts) {
                         Text(messages.get("ui.contracts_here", contractsCount))
                     }
                 }
                 if (onQuests != null && questsCount > 0) {
-                    Button(onClick = onQuests) {
+                    SoundButton(onClick = onQuests) {
                         Text(messages.get("ui.quests_here", questsCount))
                     }
                 }

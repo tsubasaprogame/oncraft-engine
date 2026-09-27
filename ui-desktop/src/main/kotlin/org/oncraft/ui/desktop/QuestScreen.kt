@@ -48,7 +48,7 @@ fun QuestScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Top
         ) {
-            Button(
+            SoundButton(
                 onClick = onClose,
                 modifier = Modifier.align(Alignment.Start)
             ) {
@@ -110,7 +110,7 @@ fun QuestScreen(
                     fontSize = 13.sp
                 )
                 Spacer(Modifier.height(8.dp))
-                Button(
+                SoundButton(
                     onClick = onClose,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -118,7 +118,7 @@ fun QuestScreen(
                 }
             } else {
                 availableTransitions.forEachIndexed { idx, t ->
-                    Button(
+                    SoundButton(
                         onClick = { onTransitionClick(t.id) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {

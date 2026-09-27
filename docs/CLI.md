@@ -39,6 +39,19 @@
 | `load <slot>` | Загрузить игру |
 | `list` | Показать сохранённые слоты |
 
+### Бой (debug)
+
+| Команда | Описание |
+|---------|----------|
+| `combat.start <shipId>` | Начать бой с кораблём (shipId из Contacts) |
+| `combat.waypoint <x> <y>` | Задаить waypoint в бою |
+| `combat.setTarget <shipId>` | Выбрать цель |
+| `combat.setWaypointObject <objectId>` | Waypoint с привязкой к планете/луне |
+| `combat.ready` | Отметить готовность |
+| `combat.resolve <ticks>` | Резолвить N тактов |
+| `combat.status` | Показать статус боя (фаза, target, shots) |
+| `combat.end` | Завершить бой |
+
 ### Примеры
 
 ```
@@ -56,6 +69,17 @@
 > save game1
 > load game1
 > exit
+```
+
+### Бой (debug)
+
+```
+> enter sol
+> combat.start <realShipId>     (shipId берётся из Contacts: id=courier--9345b41)
+> combat.ready
+> combat.resolve 5
+> combat.status
+> combat.end
 ```
 
 ## Вывод

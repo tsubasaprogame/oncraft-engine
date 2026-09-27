@@ -600,6 +600,14 @@ class QuestCli(
         println(messages.get("cli.help.autopilot"))
         println(messages.get("cli.help.tick"))
         println(messages.get("cli.help.speed"))
+        println()
+        println(messages.get("cli.help.combat_header"))
+        println(messages.get("cli.help.combat_start"))
+        println(messages.get("cli.help.combat_waypoint"))
+        println(messages.get("cli.help.combat_ready"))
+        println(messages.get("cli.help.combat_resolve"))
+        println(messages.get("cli.help.combat_status"))
+        println(messages.get("cli.help.combat_end"))
     }
 
     private suspend fun handlePlayerInfo() {

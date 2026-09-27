@@ -104,6 +104,9 @@ class RenderState {
         currentPos: Pair<Float, Float>
     ): Pair<Float, Float> {
         val prev = prevShips[shipId] ?: return currentPos
+        val ageMs = (System.nanoTime() - lastTickNanos) / 1_000_000L
+        val maxAgeMs = (org.oncraft.tick.model.TickConfig.LOGIC_INTERVAL_MS * 2L)
+        if (lastTickNanos == 0L || ageMs > maxAgeMs) return currentPos
         return Pair(
             lerp(prev.first, currentPos.first, currentAlpha()),
             lerp(prev.second, currentPos.second, currentAlpha())
@@ -112,6 +115,12 @@ class RenderState {
 
     fun interpolateCelestial(id: String, currentFloat: Pair<Float, Float>): Pair<Float, Float> {
         val prev = prevCelestial[id] ?: return currentFloat
+        // c.2.8 fix: если тик был давно (>2 * LOGIC_INTERVAL_MS) — пауза,
+        // не интерполировать. Иначе клик в паузе перерисовывает планету
+        // между prev и cur → визуальный сдвиг.
+        val ageMs = (System.nanoTime() - lastTickNanos) / 1_000_000L
+        val maxAgeMs = (org.oncraft.tick.model.TickConfig.LOGIC_INTERVAL_MS * 2L)
+        if (lastTickNanos == 0L || ageMs > maxAgeMs) return currentFloat
         return Pair(
             lerp(prev.first, currentFloat.first, currentAlpha()),
             lerp(prev.second, currentFloat.second, currentAlpha())

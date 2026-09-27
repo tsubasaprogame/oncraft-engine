@@ -106,12 +106,16 @@ class FlightEngine(
         val toTargetX = (targetFloatX - shipF.first).toDouble()
         val toTargetY = (targetFloatY - shipF.second).toDouble()
         val dot = vxDbg * toTargetX + vyDbg * toTargetY
-        val overshoot = dot < 0 && currentSpeed > 0.1
+        // Overshoot = промах: корабль движется ПРОТИВ цели И уже рядом с ней.
+        // Без проверки dist корабль не сможет развернуться на новую цель,
+        // если его старая velocity направлена не туда (см. combat waypoint 2).
+        val overshoot = dot < 0 && currentSpeed > 0.1 && dist <= 5.0
 
         if (overshoot || dist <= 2.0) {
+            // TD-20.1 fix: не обнулять fractionalAccum — иначе корабль "снапится" к int-позиции.
+            // Остаток sub-pixel сохраняется, чтобы рендер остался там же, где корабль визуально остановился.
             return ship.copy(
                 velocity = Velocity.ZERO,
-                fractionalAccum = Velocity.ZERO,
                 targetCoordinates = null,
                 targetObjectId = null,
                 targetFloatX = null,

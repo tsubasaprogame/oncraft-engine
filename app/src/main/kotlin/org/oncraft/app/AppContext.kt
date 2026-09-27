@@ -6,6 +6,7 @@ import org.oncraft.app.source.FileFactionSource
 import org.oncraft.app.source.*
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
+import org.oncraft.app.combat.ModuleWeaponResolver
 import org.oncraft.blueprint.engine.AssetRegistry
 import org.oncraft.blueprint.engine.BlueprintSpawner
 import org.oncraft.blueprint.engine.LootRoller
@@ -738,6 +739,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
 
     // 15. Session cache
     val sessionCache = mutableMapOf<String, SystemSession>()
+    val moduleWeaponResolver = ModuleWeaponResolver(moduleRegistry)
 
     // 16. Session loader
     val sessionLoader: (String) -> FlightSession? = { systemId: String ->
@@ -753,6 +755,7 @@ suspend fun createAppContext(args: Array<String>): AppContext {
                         seed = systemSeed
                     )
                     val session = SystemSession(r.value, playerShipId, populated, initial.time)
+                    session.weaponResolver = moduleWeaponResolver
                     sessionCache[systemId] = session
                     session as FlightSession
                 }

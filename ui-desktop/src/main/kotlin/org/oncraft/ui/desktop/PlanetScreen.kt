@@ -1,9 +1,11 @@
 package org.oncraft.ui.desktop
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import org.oncraft.ui.desktop.render.AssetLoader
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,11 +37,23 @@ fun PlanetScreen(
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+        // c.3.1: фон планеты по id — если файла нет, остаётся тёмный.
+        val bg = AssetLoader.load("planets/surfaces/${body.id}.png")
+        if (bg != null) {
+            Image(
+                bitmap = bg,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            // Затемнение для читаемости текста.
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)))
+        }
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),
             verticalArrangement = Arrangement.Top
         ) {
-            Button(
+            SoundButton(
                 onClick = onTakeOff,
                 modifier = Modifier.align(Alignment.Start)
             ) {
@@ -77,7 +92,7 @@ fun PlanetScreen(
                 Text(messages.get("ui.none"), color = Color(0xFF9E9E9E), fontSize = 12.sp)
             } else {
                 body.facilities.forEach { f ->
-                    Button(
+                    SoundButton(
                         onClick = { onFacilityClick(f.id) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                     ) {

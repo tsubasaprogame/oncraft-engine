@@ -1,0 +1,28 @@
+package org.oncraft.combat.model
+
+import org.oncraft.ship.model.ShipInstance
+
+/**
+ * TD-20.1: источник оружия корабля.
+ *
+ * :combat-engine не знает про :blueprint-engine / ModuleRegistry.
+ * Реализация — в :app.
+ *
+ * MVP: возвращает список установленного оружия.
+ * Post-MVP: учитывает сломанные слоты, энергопотребление, overdrive.
+ */
+interface WeaponResolver {
+    fun weaponsFor(ship: ShipInstance): List<ResolvedWeapon>
+}
+
+/**
+ * Плоский DTO — отвязан от WeaponSpec (blueprint-model).
+ * Поля — минимально нужные для fire resolution.
+ */
+data class ResolvedWeapon(
+    val slotIndex: Int,
+    val moduleId: String,
+    val damage: Int,
+    val range: Int,
+    val initiative: Int = 0
+)

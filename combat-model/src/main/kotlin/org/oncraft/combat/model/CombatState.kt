@@ -17,7 +17,8 @@ data class CombatState(
     @JsonProperty("turnNumber") val turnNumber: Int = 0,
     @JsonProperty("combatTickSeconds") val combatTickSeconds: Double = 3.0,
     @JsonProperty("tickRemaining") val tickRemaining: Int = 0,
-    @JsonProperty("plans") val plans: Map<String, CombatPlan> = emptyMap()
+    @JsonProperty("plans") val plans: Map<String, CombatPlan> = emptyMap(),
+    @JsonProperty("lastShots") val lastShots: List<Shot> = emptyList()
 ) {
     init {
         require(combatTickSeconds > 0.0) {
@@ -53,4 +54,10 @@ data class CombatState(
 
     fun withSystemState(newState: SystemState): CombatState =
         copy(systemState = newState)
+
+    fun withLastShots(shots: List<Shot>): CombatState =
+        copy(lastShots = shots)
+
+    fun clearShots(): CombatState =
+        copy(lastShots = emptyList())
 }

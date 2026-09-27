@@ -347,6 +347,52 @@ Formula.evaluate("hp - 10", context, random)
 
 **Зависимости:** `:core`, `:multiplayer-model`
 
+---
+
+## Combat Layer
+
+### :combat-model
+
+**Пакет:** `org.oncraft.combat.model`
+
+**Назначение:** Модели боевой системы.
+
+**Классы:**
+- `CombatState` — sealed interface, `CombatPhase` (IDLE/PLANNING/RESOLVING)
+- `CombatPlan` — `playerId`, `waypoints`, `target`, `waypointObjectId`, `weaponTargets`, `ready`
+- `Shot` — `shooterId`, `targetId`, `damage`, `initiative`, `hit`, `crit`, `fromX/Y`, `toX/Y` (transient, not saved)
+- `ResolvedWeapon` — `slotIndex`, `spec`, `moduleId`
+
+**Интерфейсы:**
+- `WeaponResolver` — `weaponsFor(ship): List<ResolvedWeapon>`
+- `NoOpWeaponResolver` — заглушка для тестов
+
+**Зависимости:** `:core`, `:entity-model`, `:ship-model`
+
+### :combat-engine
+
+**Пакет:** `org.oncraft.combat.engine`
+
+**Назначение:** Логика боевой системы.
+
+**Классы:**
+- `CombatSession` — `setTarget(targetId)`, `setWaypointObject(objectId)`, `tick(n)`, `startCombat()`, `endCombat()`
+- `CombatEngine` — `resolveFire`, `resolveManeuver`, `calculateInitiative`
+
+**Методы CombatEngine:**
+- `resolveFire` — на первом тике RESOLVING: собрать выстрелы, отсортировать по `initiative desc, shooterId`, применить damage
+- `tick` — ретаргетинг цели каждый тик, leadPositionFloat для упреждения
+
+**Зависимости:** `:core`, `:combat-model`, `:space-model`, `:entity-model`
+
+### :app/combat/ModuleWeaponResolver.kt
+
+**Назначение:** Реализация WeaponResolver через ModuleRegistry.
+
+**Метод:** `weaponsFor(ship): List<ResolvedWeapon>` — фильтрует слоты типа WEAPON, резолвит модули.
+
+**Зависимости:** `:core`, `:combat-model`, `:blueprint-engine`
+
 ### :world-model
 
 **Пакет:** `org.oncraft.world.model`
@@ -502,6 +548,8 @@ core
   +-> world-model -> world-engine --------------------------------------------------------+|||||
   |                                                                                        ||||||
   +-> reputation-model -> reputation-engine ----------------------------------------------+|||||
+  |                                                                                        |||||||
+  +-> combat-model -> combat-engine -> app -----------------------------------------------+||||||
 ```
 
 **Запрещённые зависимости:**

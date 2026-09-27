@@ -25,6 +25,9 @@ dependencies {
     implementation(project(":event-model"))
     implementation(project(":i18n"))
     implementation(project(":tick-model"))
+    implementation(project(":combat-engine"))
+    implementation(project(":combat-model"))
+    implementation(project(":audio-engine"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }
@@ -43,7 +46,8 @@ compose.desktop {
             "-Doncraft.quests.dir=../quests",
             "-Doncraft.saves.dir=../saves",
             "-Doncraft.assets.dir=../content/assets",
-            "-Doncraft.assetDefaults.dir=../content/blueprints/defaults"
+            "-Doncraft.assetDefaults.dir=../content/blueprints/defaults",
+            "-Doncraft.modules.dir=../content/modules"
         )
     }
 }

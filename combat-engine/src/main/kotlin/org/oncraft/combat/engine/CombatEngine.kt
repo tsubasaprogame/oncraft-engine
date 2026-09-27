@@ -1,7 +1,13 @@
 package org.oncraft.combat.engine
 
+import org.oncraft.combat.model.CombatPlan
+import org.oncraft.combat.model.Shot
+import org.oncraft.combat.model.WeaponResolver
+import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.FlightEngine
 import org.oncraft.space.model.StarSystem
+import org.oncraft.space.model.leadPositionFloat
+import org.oncraft.space.model.resolveObjectFloat
 import org.oncraft.system.state.SystemState
 
 /**
@@ -14,15 +20,101 @@ class CombatEngine(
     private val flightEngine: FlightEngine = FlightEngine()
 ) {
     fun tick(systemState: SystemState, map: StarSystem): SystemState {
-        // 1. Автопилот для кораблей с targetCoordinates
-        val withAutopilot = systemState.copy(
-            ships = systemState.ships.mapValues { (_, ship) ->
+        // 0. c.2.7: retarget каждый тик для движущихся целей (планеты/луны).
+        // Без этого корабль летит в фиксированную точку, а луна уходит.
+        val retargeted = systemState.ships.mapValues { (_, ship) ->
+            val objectId = ship.targetObjectId ?: return@mapValues ship
+            val currentPosF = map.resolveObjectFloat(objectId, systemState.tick)
+                ?: return@mapValues ship.copy(
+                    targetCoordinates = null,
+                    targetObjectId = null,
+                    targetFloatX = null,
+                    targetFloatY = null
+                )
+            val dx = (currentPosF.first - ship.positionFloat.first).toDouble()
+            val dy = (currentPosF.second - ship.positionFloat.second).toDouble()
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+            val finalPosF = if (dist < 5.0) {
+                currentPosF
+            } else {
+                val speed = ship.velocity.magnitude
+                map.leadPositionFloat(ship.positionFloat, speed, objectId, systemState.tick)
+                    ?: currentPosF
+            }
+            ship.copy(
+                targetCoordinates = Coordinates(finalPosF.first.toInt(), finalPosF.second.toInt()),
+                targetFloatX = finalPosF.first,
+                targetFloatY = finalPosF.second
+            )
+        }
+        val retargetedState = systemState.copy(ships = retargeted)
+
+        // 1. Автопилот
+        val withAutopilot = retargetedState.copy(
+            ships = retargetedState.ships.mapValues { (_, ship) ->
                 if (ship.targetCoordinates != null) {
                     flightEngine.autopilotTick(ship, map)
                 } else ship
             }
         )
-        // 2. Глобальный tick (движение по velocity)
+        // 2. Глобальный tick
         return flightEngine.tick(withAutopilot, map)
+    }
+
+    /**
+     * TD-20.1: разрешение выстрелов за такт.
+     *
+     * MVP: все выстрелы на первом тике RESOLVING. Всегда hit.
+     * Post-MVP: per-tick, initiative, RNG.
+     *
+     * @return Pair(новое состояние системы с уроном, список выстрелов для визуала)
+     */
+    fun resolveFire(
+        systemState: SystemState,
+        plans: Map<String, CombatPlan>,
+        weaponResolver: WeaponResolver,
+        map: StarSystem
+    ): Pair<SystemState, List<Shot>> {
+        val rawShots = mutableListOf<Shot>()
+
+        for ((shooterId, plan) in plans) {
+            val targetId = plan.target ?: continue
+            val shooter = systemState.findShip(shooterId) ?: continue
+            val target = systemState.findShip(targetId) ?: continue
+            if (!target.ship.isAlive) continue
+
+            val dx = (target.positionFloat.first - shooter.positionFloat.first).toDouble()
+            val dy = (target.positionFloat.second - shooter.positionFloat.second).toDouble()
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+
+            val weapons = weaponResolver.weaponsFor(shooter.ship)
+            for (w in weapons) {
+                if (dist > w.range) continue
+                rawShots += Shot(
+                    shooterId = shooterId,
+                    targetId = targetId,
+                    damage = w.damage,
+                    fromX = shooter.positionFloat.first,
+                    fromY = shooter.positionFloat.second,
+                    toX = target.positionFloat.first,
+                    toY = target.positionFloat.second,
+                    initiative = w.initiative
+                )
+            }
+        }
+
+        val sorted = rawShots.sortedWith(
+            compareByDescending<Shot> { it.initiative }.thenBy { it.shooterId }
+        )
+
+        var newState = systemState
+        for (s in sorted) {
+            val target = newState.findShip(s.targetId) ?: continue
+            if (!target.ship.isAlive) continue
+            val damaged = target.withShip(target.ship.takeDamage(s.damage))
+            newState = newState.withShip(damaged)
+        }
+
+        return newState to sorted
     }
 }

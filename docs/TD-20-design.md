@@ -234,17 +234,95 @@ Fallback: нет aiProfile — default:npc.
 
 Правило: каждый параметр должен использоваться.
 
-## 20.15 Порядок реализации TD-20
+## 20.15 Combat GUI (TD-20.0c.2 + TD-20.1)
 
-1. TD-20.0: Skeleton. CombatState, CombatPlan, CombatTick. Planning (клик по точке + превью). Кнопка «Готов». Resolution — корабли летят, без оружия. Manual pause. Force-continue. Проверка fun. 3-4 дня.
-2. TD-20.1: Стрельба. Орудия, цели, клик-клик. Выстрел по инициативе. Урон в корпус. Overkill: не стреляет. Auto-retarget: заглушка. 3-4 дня.
-3. TD-20.2: Инициатива. Same-init — одновременное. Kill credit по добившему. Same-init — пропорция. Tie-break. 2-3 дня.
-4. TD-20.3: Энергия. Реактор, ползунки per-weapon + PowerProfile. Overdrive: штраф. 3-4 дня.
-5. TD-20.4: Повреждения. Попадание в модуль. 0 HP = off. UI. 2-3 дня.
-6. TD-20.5: AI. AIPilot, AiProfile, fallback. Флаг автобоя. AI заполняет пустое. Reacquire. 3-4 дня.
-7. TD-20.6: Edge cases, баланс, animation. 3-5 дней.
+**SystemSession.combatSession: CombatSession?** — единая сессия на систему (не в AppContext).
+
+**Методы:**
+- `startCombat(enemyId)` — начать бой.
+- `endCombat()` — завершить бой.
+- `tick(n)` — combat-ветка внутри tick.
+
+**HUD overlay:**
+- Badge фазы (IDLE/PLANNING/RESOLVING).
+- Кнопки: Start Combat, READY, STOP, Auto-continue.
+- `CombatPhase?` как Compose snapshot — рекомпозиция по смене фазы (не по ссылке на CombatSession).
+
+**Space-abort:** AWT KeyListener на Window → `spaceAbortSignal`. В RESOLVING — отложенный abort после такта.
+
+**Target:** одиночный клик по врагу (hit-test radius 25) → `setTarget`. Красная обводка цели.
+
+**Waypoint:** клик по пустому → `setWaypoint`; двойной клик по планете/луне → `setWaypointObject` + `pendingLandId`.
+
+**Превью:** жёлтая линия от интерполированной позиции корабля + точка + дистанция в ходах (`Nt`).
+
+**Auto-continue:** глобальный чекбокс в PlayerHud; продолжает ход только если цель жива или есть активный путь.
+
+**Панель Target:** имя, Hull A/B, Shield C/D, Dist, Last hit.
+
+## 20.16 Стрельба (TD-20.1 MVP)
+
+**WeaponResolver** в :combat-model, `ModuleWeaponResolver` в :app через ModuleRegistry.
+
+**CombatEngine.resolveFire** — на первом тике RESOLVING:
+1. Собрать выстрелы для каждого `plan.target != null`.
+2. Отсортировать по `initiative desc, shooterId`.
+3. Применить damage.
+
+**Всегда hit, MVP** — без RNG, без per-weapon target.
+
+**CombatPlan.target** + `weaponTargets` (заглушка), `cleared()` сохраняет target между ходами.
+
+**Shot** в `:combat-model` (transient, not saved).
+
+**Лазер у игрока** (`createStarterShip` ставит `laser_mk1` в WEAPON-слот).
+
+**1 боевой ход = 1 час игрового времени;** 1 посадка и 1 прыжок = 1 час.
+
+## 20.17 Упреждение на движущиеся цели (c.2.7)
+
+**StarSystemResolver.kt** в :space-model: `resolveObjectFloat(objectId, tick)`, `leadPositionFloat(...)`.
+
+**CombatEngine.tick()** ретаргетит цель **каждый тик** (как SystemSession в свободном режиме).
+
+**CombatPlan.waypointObjectId** — связь waypoint с планетой/луной.
+
+**canLand** использует **визуальный радиус** (planet.radius*0.52+2 / moon.radius*1.2+2), не сырой.
+
+## 20.18 Анимация landing/takeoff (c.2.8–c.2.9)
+
+**landingProgress/landingActive**, **takeoffProgress/takeoffActive** — стейт в OnCraftApp.
+
+Только прозрачность, без shrink (по фидбеку).
+
+Take-off — отдельный `LaunchedEffect(Unit)` с 33 мс тиком; `screen` переключается мгновенно.
+
+Спрайт корабля: aspect ratio сохранён (98×75), `shipSize = 11f * pointScale`.
+
+## 20.19 Визуал celestial (обновлено)
+
+- Планеты используют `p.radius * 0.52f` (не хардкод).
+- Sol-орбиты раздвинуты: Earth 240, Mars 400, Jupiter 620.
+- Jupiter radius 80 → 130, луны Юпитера 75/95/120/145.
+- Luna radius 15 → 10, Phobos/Deimos 30/45 (radius 5/4).
+
+## 20.20 Порядок реализации TD-20
+
+1. TD-20.0 ✅ (модель + CLI + GUI UX).
+2. TD-20.0c.2 ✅ (GUI overlay: phase badge, Start Combat, READY, Auto-continue, Space-abort).
+3. TD-20.1 ✅ (MVP: fire resolution, WeaponResolver, deterministic hit, target per ship).
+4. c.2.2–c.2.9 ✅ (waypoint, setWaypointObject, leadPositionFloat, landing/takeoff animation).
+5. TD-20.2: Инициатива per-tick (сейчас все выстрелы на первом тике). 1 день.
+6. TD-20.3: Энергия + PowerProfile. 2-3 дня.
+7. TD-20.4: Повреждения модулей. 3 дня.
+8. TD-20.5: AI. 2 дня.
+9. c.2.10: визуал path автопилота (от точки до точки, не завязано на heading). 30 мин.
+10. HP bar цели (Box-based, аккуратно). 30 мин.
 
 MVP: ~4-5 недель.
+
+**Закрыто:** TD-20.0c.2, TD-20.1 (MVP), c.2.2–c.2.9.
+**Следующее:** c.2.10 → TD-20.2 → TD-20.3 → TD-20.4 → TD-20.5.
 
 Открытые вопросы (не блокируют):
 - Пресеты: сколько, как переключаются.

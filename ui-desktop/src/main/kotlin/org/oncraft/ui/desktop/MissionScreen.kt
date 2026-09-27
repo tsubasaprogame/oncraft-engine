@@ -57,7 +57,7 @@ fun MissionScreen(
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp).verticalScroll(rememberScrollState())
         ) {
-            Button(onClick = onBack, modifier = Modifier.align(Alignment.Start)) {
+            SoundButton(onClick = onBack, modifier = Modifier.align(Alignment.Start)) {
                 Text("← ${messages.get("ui.back")}")
             }
             Spacer(Modifier.height(16.dp))
@@ -73,7 +73,7 @@ fun MissionScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 tabs.forEachIndexed { idx, (key, count) ->
                     val isSelected = tab == idx
-                    Button(
+                    SoundButton(
                         onClick = { tab = idx },
                         colors = if (isSelected) ButtonDefaults.buttonColors()
                                  else ButtonDefaults.outlinedButtonColors(),
@@ -226,7 +226,7 @@ private fun MissionCard(
         }
         if (onAction != null && actionLabel != null) {
             Spacer(Modifier.height(8.dp))
-            Button(onClick = onAction) {
+            SoundButton(onClick = onAction) {
                 Text(actionLabel, fontSize = 12.sp)
             }
         }

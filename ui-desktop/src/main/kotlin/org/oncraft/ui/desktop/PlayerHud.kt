@@ -1,9 +1,12 @@
 package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import org.oncraft.player.model.PlayerState
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.tick.model.TimeScale
@@ -40,6 +45,11 @@ fun PlayerHud(
     paused: Boolean = false,
     onTimeScaleChange: ((TimeScale) -> Unit)? = null,
     onTogglePause: (() -> Unit)? = null,
+    autoContinue: Boolean = false,
+    onToggleAutoContinue: (() -> Unit)? = null,
+    gameTime: String? = null,
+    onSkipHour: (() -> Unit)? = null,
+    onSettingsClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -65,7 +75,7 @@ fun PlayerHud(
             )
             Spacer(Modifier.width(8.dp))
             if (onMissionsClick != null) {
-                Button(
+                SoundButton(
                     onClick = onMissionsClick,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
@@ -73,14 +83,7 @@ fun PlayerHud(
                 }
                 Spacer(Modifier.width(8.dp))
             }
-            Button(
-                onClick = {
-                    onLanguageChange(if (currentLanguage == "en") "ru" else "en")
-                },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(currentLanguage.uppercase(), fontSize = 11.sp)
-            }
+            // c.8.3: EN-кнопка убрана — язык в Settings (⚙).
         }
         if (timeScale != null && onTimeScaleChange != null && onTogglePause != null) {
             Spacer(Modifier.height(4.dp))
@@ -93,7 +96,7 @@ fun PlayerHud(
                 Spacer(Modifier.width(8.dp))
                 listOf(TimeScale.SLOW, TimeScale.NORMAL, TimeScale.FAST, TimeScale.VERY_FAST).forEach { scale ->
                     val selected = scale.value == timeScale.value
-                    Button(
+                    SoundButton(
                         onClick = { onTimeScaleChange(scale) },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
@@ -105,7 +108,7 @@ fun PlayerHud(
                     }
                     Spacer(Modifier.width(4.dp))
                 }
-                Button(
+                SoundButton(
                     onClick = onTogglePause,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
@@ -113,6 +116,66 @@ fun PlayerHud(
                         text = if (paused) messages.get("ui.resume") else messages.get("ui.pause"),
                         fontSize = 10.sp
                     )
+                }
+                if (onToggleAutoContinue != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .background(
+                                if (autoContinue) Color(0xFF6A5AE0) else Color(0x33FFFFFF),
+                                androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+                            )
+                            .pointerInput(Unit) {
+                                detectTapGestures { onToggleAutoContinue() }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (autoContinue) {
+                            Text("✓", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Auto",
+                        color = Color(0xFFB0C4DE),
+                        fontSize = 12.sp,
+                        modifier = Modifier.pointerInput(Unit) {
+                            detectTapGestures { onToggleAutoContinue() }
+                        }
+                    )
+                }
+            }
+        }
+        // c.3.2: игровое время.
+        if (gameTime != null) {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.foundation.layout.Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "⏱ $gameTime",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (onSkipHour != null) {
+                    Spacer(Modifier.width(8.dp))
+                    SoundButton(
+                        onClick = onSkipHour,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("+1h", fontSize = 10.sp)
+                    }
+                }
+                if (onSettingsClick != null) {
+                    Spacer(Modifier.width(8.dp))
+                    SoundButton(
+                        onClick = onSettingsClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("\u2699", fontSize = 12.sp)
+                    }
                 }
             }
         }

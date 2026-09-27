@@ -84,9 +84,10 @@ class BlueprintSpawner(
     ): org.oncraft.ship.model.ShipInstance {
         if (overrides.isEmpty()) return ship
         val hullHp = overrides["hullHp"] ?: ship.hullHp
-        val maxHullHp = overrides["maxHullHp"] ?: ship.maxHullHp
+        // TD-20.1 fix: если hullHp переопределён, а maxHullHp нет — max подтягиваем к hullHp.
+        val maxHullHp = overrides["maxHullHp"] ?: maxOf(ship.maxHullHp, hullHp)
         val shieldHp = overrides["shieldHp"] ?: ship.shieldHp
-        val maxShieldHp = overrides["maxShieldHp"] ?: ship.maxShieldHp
+        val maxShieldHp = overrides["maxShieldHp"] ?: maxOf(ship.maxShieldHp, shieldHp)
         val speed = overrides["speed"] ?: ship.speed
         return ship.copy(
             hullHp = hullHp,

@@ -5,6 +5,8 @@ import org.oncraft.app.ai.StubQuestGenerator
 import org.oncraft.quest.model.QuestGenerator
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.ship.model.ShipInstance
+import org.oncraft.entity.model.Slot
+import org.oncraft.entity.model.SlotType
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
@@ -19,6 +21,10 @@ import org.oncraft.app.save.sections.GalaxySaveSection
 import org.oncraft.app.save.sections.RngSaveSection
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
 import org.oncraft.ui.cli.QuestCli
+import org.oncraft.app.settings.SettingsStore
+import org.oncraft.core.settings.AppSettings
+import org.oncraft.audio.AudioEngine
+import java.io.File
 import java.io.PrintStream
 
 /**
@@ -36,7 +42,7 @@ internal fun createStarterShip(
 ): ShipInstance {
     val template = templateRegistry.get("starter_ship")
         as? org.oncraft.template.model.ShipTemplate
-    return if (template != null) {
+    val base = if (template != null) {
         org.oncraft.ship.model.ShipFactory.create(
             template, customName = "Scout Mk I"
         )
@@ -52,6 +58,15 @@ internal fun createStarterShip(
             stats = emptyMap()
         )
     }
+    // TD-20.1: стартовое оружие. Пока хардкод — потом через blueprint starter_ship.
+    return if (base.slots.isEmpty()) {
+        base.copy(
+            slots = listOf(
+                Slot(type = SlotType.WEAPON, index = 0, moduleId = "laser_mk1"),
+                Slot(type = SlotType.ENGINE, index = 1)
+            )
+        )
+    } else base
 }
 
 fun main(args: Array<String>) {
@@ -60,6 +75,14 @@ fun main(args: Array<String>) {
     System.setErr(PrintStream(System.err, true, "UTF-8"))
 
     runBlocking {
+        // c.8.1: загрузить settings до инициализации UI.
+        val savesDir = File(System.getProperty("oncraft.saves.dir") ?: "saves")
+        val settingsStore = SettingsStore(savesDir)
+        val initialSettings = settingsStore.load()
+        org.oncraft.audio.AudioEngine.masterVolume = initialSettings.masterVolume
+        org.oncraft.audio.AudioEngine.musicVolume = initialSettings.musicVolume
+        org.oncraft.audio.AudioEngine.sfxVolume = initialSettings.sfxVolume
+
         val ctx = createAppContext(args)
 
         val dialogueActionApplier = PlayerDialogueActionApplier(

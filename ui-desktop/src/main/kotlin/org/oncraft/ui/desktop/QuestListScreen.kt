@@ -38,7 +38,7 @@ fun QuestListScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Top
         ) {
-            Button(
+            SoundButton(
                 onClick = onBack,
                 modifier = Modifier.align(Alignment.Start)
             ) {
@@ -57,7 +57,7 @@ fun QuestListScreen(
             } else {
                 quests.forEach { q ->
                     val faction = q.factionId
-                    Button(
+                    SoundButton(
                         onClick = { onQuestClick(q.fileName) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {

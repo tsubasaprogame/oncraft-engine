@@ -3,6 +3,8 @@ package org.oncraft.combat.engine
 import org.oncraft.combat.model.CombatPhase
 import org.oncraft.combat.model.CombatPlan
 import org.oncraft.combat.model.CombatState
+import org.oncraft.combat.model.NoOpWeaponResolver
+import org.oncraft.combat.model.WeaponResolver
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates
@@ -28,7 +30,8 @@ class CombatSession(
     private val map: StarSystem,
     initialState: CombatState,
     private val playerIds: Set<String>,
-    private val engine: CombatEngine = CombatEngine()
+    private val engine: CombatEngine = CombatEngine(),
+    private val weaponResolver: WeaponResolver = NoOpWeaponResolver
 ) {
     init {
         require(systemId.isNotBlank()) { "systemId must not be blank" }
@@ -67,12 +70,33 @@ class CombatSession(
         return Result.Success(state)
     }
 
+    /**
+     * c.2.7: waypoint с привязкой к движущемуся объекту.
+     * Дальше SystemSession.tick() сам посчитает упреждение через resolveTargetFloat.
+     */
+    fun setWaypointObject(playerId: String, objectId: String, coords: Coordinates): Result<CombatState> {
+        if (!state.isPlanning) {
+            return Result.Failure(
+                OnCraftError.EngineError("Cannot set waypoint in phase=${state.phase}")
+            )
+        }
+        if (playerId !in playerIds) {
+            return Result.Failure(
+                OnCraftError.EngineError("Unknown player: $playerId")
+            )
+        }
+        val plan = state.planFor(playerId).withWaypointObject(objectId, coords)
+        state = state.withPlan(plan)
+        return Result.Success(state)
+    }
+
     fun setReady(playerId: String, ready: Boolean): Result<CombatState> {
         if (!state.isPlanning) {
             return Result.Failure(
                 OnCraftError.EngineError("Cannot set ready in phase=${state.phase}")
             )
         }
+
         if (playerId !in playerIds) {
             return Result.Failure(
                 OnCraftError.EngineError("Unknown player: $playerId")
@@ -83,7 +107,33 @@ class CombatSession(
         return Result.Success(state)
     }
 
+    /**
+     * TD-20.1: выбор цели. MVP — один target на корабль.
+     * null — снять цель.
+     */
+    fun setTarget(playerId: String, targetShipId: String?): Result<CombatState> {
+        if (!state.isPlanning) {
+            return Result.Failure(
+                OnCraftError.EngineError("Cannot set target in phase=${state.phase}")
+            )
+        }
+        if (playerId !in playerIds) {
+            return Result.Failure(
+                OnCraftError.EngineError("Unknown player: $playerId")
+            )
+        }
+        if (targetShipId != null && state.systemState.findShip(targetShipId) == null) {
+            return Result.Failure(
+                OnCraftError.EngineError("Target ship not found: $targetShipId")
+            )
+        }
+        val plan = state.planFor(playerId).withTarget(targetShipId)
+        state = state.withPlan(plan)
+        return Result.Success(state)
+    }
+
     fun startResolution(): Result<CombatState> {
+
         if (!state.isPlanning) {
             return Result.Failure(
                 OnCraftError.EngineError("Cannot start resolution in phase=${state.phase}")
@@ -109,18 +159,46 @@ class CombatSession(
                 OnCraftError.EngineError("Cannot tick in phase=${state.phase}")
             )
         }
-        val newSystemState = engine.tick(state.systemState, map)
+        if (state.tickRemaining == state.resolutionTicksTotal) {
+            System.err.println("[Combat] turn ${state.turnNumber} RESOLVING starts")
+        }
+        else if (state.tickRemaining % 30 == 0) {
+            System.err.println("[Combat] tick remaining=${state.tickRemaining}")
+        }
+
+        // TD-20.1: fire resolution — только на ПЕРВОМ тике RESOLVING.
+        val isFirstTick = state.tickRemaining == state.resolutionTicksTotal
+        val afterFireState: SystemState
+        val shots: List<org.oncraft.combat.model.Shot>
+        if (isFirstTick) {
+            val (s, sh) = engine.resolveFire(
+                systemState = state.systemState,
+                plans = state.plans,
+                weaponResolver = weaponResolver,
+                map = map
+            )
+            afterFireState = s
+            shots = sh
+            System.err.println("[Combat] turn ${state.turnNumber} fired ${sh.size} shots")
+        } else {
+            afterFireState = state.systemState
+            shots = state.lastShots
+        }
+
+        val newSystemState = engine.tick(afterFireState, map)
         val newTickRemaining = (state.tickRemaining - 1).coerceAtLeast(0)
         state = state.copy(
             systemState = newSystemState,
-            tickRemaining = newTickRemaining
+            tickRemaining = newTickRemaining,
+            lastShots = shots
         )
         if (newTickRemaining == 0) {
             val clearedPlans = state.plans.mapValues { (_, p) -> p.cleared() }
             state = state.copy(
                 phase = CombatPhase.PLANNING,
                 turnNumber = state.turnNumber + 1,
-                plans = clearedPlans
+                plans = clearedPlans,
+                lastShots = emptyList()
             )
         }
         return Result.Success(state)
@@ -130,6 +208,12 @@ class CombatSession(
         if (state.isIdle) {
             return Result.Failure(
                 OnCraftError.EngineError("Combat is not active")
+            )
+        }
+        // TD-20.0c.2 fix: нельзя прервать RESOLVING. Сетевой контракт §7.13 #9: отмена — только Planning.
+        if (state.isResolving) {
+            return Result.Failure(
+                OnCraftError.EngineError("Cannot end combat during resolution")
             )
         }
         state = state.copy(
@@ -143,11 +227,34 @@ class CombatSession(
     private fun applyWaypoints(systemState: SystemState): SystemState {
         var result = systemState
         for ((playerId, plan) in state.plans) {
-            val waypoint = plan.firstWaypoint ?: continue
+            // c.2.7: если waypoint привязан к объекту — используем withTargetObject,
+            // иначе SystemSession.tick() не применит упреждение.
+            val objId = plan.waypointObjectId
+            val waypoint = if (objId != null) {
+                val currentPos = resolveObjectPosition(objId, systemState) ?: plan.firstWaypoint
+                currentPos ?: continue
+            } else {
+                plan.firstWaypoint ?: continue
+            }
             val shipId = playerId  // MVP: playerId == shipId (может измениться в TD-20.x)
             val ship = result.findShip(shipId) ?: continue
-            result = result.withShip(ship.withTarget(waypoint))
+            result = if (objId != null) {
+                result.withShip(ship.withTargetObject(waypoint, objId))
+            } else {
+                result.withShip(ship.withTarget(waypoint))
+            }
         }
         return result
+    }
+
+    /** c.2.7: текущая позиция объекта по id (планета/луна/станция/прыжок). */
+    private fun resolveObjectPosition(objectId: String, systemState: SystemState): Coordinates? {
+        val tick = systemState.tick
+        map.findPlanet(objectId)?.let { return it.positionAt(tick) }
+        map.planets.forEach { p ->
+            p.findMoon(objectId)?.let { return p.positionOfMoon(it, tick) }
+        }
+        map.findStation(objectId)?.let { return it.positionAt(tick) }
+        return null
     }
 }
