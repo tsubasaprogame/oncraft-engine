@@ -32,7 +32,6 @@ object AudioEngine {
 
     fun play(id: String) {
         try {
-            System.err.println("[Audio.play] id=$id master=$masterVolume sfx=$sfxVolume")
             val clips = getOrLoadPool(id) ?: return
             // Ищем свободный clip.
             val free = clips.firstOrNull { it != null && !it.isRunning }
@@ -41,15 +40,10 @@ object AudioEngine {
             } else {
                 clips.firstOrNull { it != null }
             }
-            if (clip == null) {
-                System.err.println("[Audio.play] $id: no clip available")
-                return
-            }
+            if (clip == null) return
             clip.stop()
             clip.framePosition = 0
-            val vol = masterVolume * sfxVolume
-            applyVolume(clip, vol)
-            System.err.println("[Audio.play] $id started, vol=$vol, clipFrames=${clip.frameLength}, isOpen=${clip.isOpen}")
+            applyVolume(clip, masterVolume * sfxVolume)
             clip.start()
         } catch (e: Exception) {
             System.err.println("[Audio] play '$id' failed: ${e.message}")
@@ -61,14 +55,8 @@ object AudioEngine {
      * Первый load — читает файл и создаёт POOL_SIZE копий через клонирование данных.
      */
     private fun getOrLoadPool(id: String): List<Clip?>? {
-        if (loadFailed.contains(id)) {
-            System.err.println("[Audio.pool] $id FAILED-cached")
-            return null
-        }
-        pool[id]?.let {
-            System.err.println("[Audio.pool] $id from cache, ${it.count { c -> c != null }}/$POOL_SIZE clips")
-            return it
-        }
+        if (loadFailed.contains(id)) return null
+        pool[id]?.let { return it }
 
         val result = try {
             val file = File(rootPath, id)
@@ -106,7 +94,6 @@ object AudioEngine {
             loadFailed += id
             return null
         }
-        System.err.println("[Audio.pool] $id loaded: ${result.count { it != null }}/$POOL_SIZE clips")
         pool[id] = result
         return result
     }
@@ -177,7 +164,7 @@ object AudioEngine {
 
     private var musicThread: Thread? = null
     private var musicLine: javax.sound.sampled.SourceDataLine? = null
-    @Volatile private var musicStopFlag = false
+    @Volatile private var musicStopFlag = java.util.concurrent.atomic.AtomicBoolean(true)
     private var currentMusicId: String? = null
 
     /**
@@ -188,9 +175,13 @@ object AudioEngine {
         if (currentMusicId == id && musicThread?.isAlive == true) return
         stopMusic()
         currentMusicId = id
-        musicStopFlag = false
 
-        musicThread = Thread {
+        // Каждый поток получает СВОЙ флаг. Старый больше никто не сбросит.
+        val myFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        musicStopFlag = myFlag
+
+        val t = Thread {
+            var myLine: javax.sound.sampled.SourceDataLine? = null
             try {
                 val file = File(rootPath, id)
                 if (!file.exists()) {
@@ -215,13 +206,13 @@ object AudioEngine {
                 )
                 val line = AudioSystem.getLine(info) as javax.sound.sampled.SourceDataLine
                 line.open(stream.format, 16384)
+                myLine = line
                 musicLine = line
                 line.start()
-                // Fade in за 500 мс.
                 fadeInLine(line, masterVolume * musicVolume, 500)
 
                 val buffer = ByteArray(4096)
-                while (!musicStopFlag) {
+                while (!myFlag.get()) {
                     val n = stream.read(buffer, 0, buffer.size)
                     if (n == -1) break
                     line.write(buffer, 0, n)
@@ -234,20 +225,25 @@ object AudioEngine {
             } catch (e: Exception) {
                 System.err.println("[Audio] music '$id' failed: ${e.message}")
             } finally {
-                musicLine = null
+                // Не затирать musicLine нового потока.
+                if (musicLine === myLine) musicLine = null
             }
-        }.apply { isDaemon = true }
-        musicThread?.start()
+        }
+        t.isDaemon = true
+        musicThread = t
+        t.start()
     }
 
     fun stopMusic() {
-        musicStopFlag = true
-        try { musicLine?.stop() } catch (_: Exception) {}
-        try { musicLine?.flush() } catch (_: Exception) {}
+        val line = musicLine
+        val t = musicThread
         musicLine = null
-        musicThread?.interrupt()
         musicThread = null
         currentMusicId = null
+        musicStopFlag.set(true)
+        try { line?.stop() } catch (_: Exception) {}
+        try { line?.flush() } catch (_: Exception) {}
+        t?.interrupt()
     }
 
     fun isMusicPlaying(): Boolean = currentMusicId != null
