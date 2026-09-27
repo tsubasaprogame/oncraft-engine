@@ -387,7 +387,7 @@
         "title": "$give_title",
         "text": "$give_text",
         "transitions": [
-          { "id": "t1", "targetLocationId": "victory_end", "text": "$give_t_end", "conditions": [], "actions": ["give_credits_800"] }
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$give_t_end", "conditions": [], "actions": [] }
         ],
         "onEnterActions": [],
         "terminal": false,
@@ -398,7 +398,7 @@
         "title": "$truth_title",
         "text": "$truth_text",
         "transitions": [
-          { "id": "t1", "targetLocationId": "victory_end", "text": "$truth_t_end", "conditions": [], "actions": ["give_credits_1200", "set_told_truth"] }
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$truth_t_end", "conditions": [], "actions": ["set_told_truth"] }
         ],
         "onEnterActions": [],
         "terminal": false,
@@ -409,7 +409,7 @@
         "title": "$sell_title",
         "text": "$sell_text",
         "transitions": [
-          { "id": "t1", "targetLocationId": "victory_end", "text": "$sell_t_end", "conditions": [], "actions": ["give_credits_2500"] }
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$sell_t_end", "conditions": [], "actions": [] }
         ],
         "onEnterActions": [],
         "terminal": false,
