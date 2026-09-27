@@ -211,6 +211,14 @@ private fun OnCraftApp(ctx: AppContext) {
     // c.8.2: настройки.
     val settingsStore = remember { org.oncraft.app.settings.SettingsStore(java.io.File(System.getProperty("oncraft.saves.dir") ?: "saves")) }
     var appSettings by remember { mutableStateOf(settingsStore.load()) }
+
+    LaunchedEffect(Unit) {
+        org.oncraft.audio.AudioEngine.masterVolume = appSettings.masterVolume
+        org.oncraft.audio.AudioEngine.musicSpaceVolume = appSettings.musicSpaceVolume
+        org.oncraft.audio.AudioEngine.musicPlanetVolume = appSettings.musicPlanetVolume
+        org.oncraft.audio.AudioEngine.uiVolume = appSettings.uiVolume
+        org.oncraft.audio.AudioEngine.combatVolume = appSettings.combatVolume
+    }
     var showSettings by remember { mutableStateOf(false) }
     // c.3.3: gameTime через produceState — galaxyEngine.current() suspend.
     val gameTimeStr by produceState<String?>(

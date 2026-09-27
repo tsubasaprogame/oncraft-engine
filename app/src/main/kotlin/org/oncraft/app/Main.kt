@@ -80,8 +80,10 @@ fun main(args: Array<String>) {
         val settingsStore = SettingsStore(savesDir)
         val initialSettings = settingsStore.load()
         org.oncraft.audio.AudioEngine.masterVolume = initialSettings.masterVolume
-        org.oncraft.audio.AudioEngine.musicVolume = initialSettings.musicVolume
-        org.oncraft.audio.AudioEngine.sfxVolume = initialSettings.sfxVolume
+        org.oncraft.audio.AudioEngine.musicSpaceVolume = initialSettings.musicSpaceVolume
+        org.oncraft.audio.AudioEngine.musicPlanetVolume = initialSettings.musicPlanetVolume
+        org.oncraft.audio.AudioEngine.uiVolume = initialSettings.uiVolume
+        org.oncraft.audio.AudioEngine.combatVolume = initialSettings.combatVolume
 
         val ctx = createAppContext(args)
 

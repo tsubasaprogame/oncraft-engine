@@ -78,14 +78,14 @@ fun SettingsDialog(
             )
             Spacer(Modifier.height(14.dp))
 
-            // Music
+            // Music (space)
             VolumeSlider(
-                label = messages.get("ui.volume_music"),
-                value = settings.musicVolume,
+                label = messages.get("ui.volume_music_space"),
+                value = settings.musicSpaceVolume,
                 onValueChange = { v ->
-                    AudioEngine.musicVolume = v
+                    AudioEngine.musicSpaceVolume = v
                     AudioEngine.applyVolumesLive()
-                    onSettingsChange(settings.copy(musicVolume = v))
+                    onSettingsChange(settings.copy(musicSpaceVolume = v))
                 },
                 onValueChangeFinished = {
                     AudioEngine.play("audio/ui/click.wav")
@@ -93,14 +93,44 @@ fun SettingsDialog(
             )
             Spacer(Modifier.height(14.dp))
 
-            // SFX
+            // Music (planets)
             VolumeSlider(
-                label = messages.get("ui.volume_sfx"),
-                value = settings.sfxVolume,
+                label = messages.get("ui.volume_music_planet"),
+                value = settings.musicPlanetVolume,
                 onValueChange = { v ->
-                    AudioEngine.sfxVolume = v
+                    AudioEngine.musicPlanetVolume = v
                     AudioEngine.applyVolumesLive()
-                    onSettingsChange(settings.copy(sfxVolume = v))
+                    onSettingsChange(settings.copy(musicPlanetVolume = v))
+                },
+                onValueChangeFinished = {
+                    AudioEngine.play("audio/ui/click.wav")
+                }
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // Interface
+            VolumeSlider(
+                label = messages.get("ui.volume_ui"),
+                value = settings.uiVolume,
+                onValueChange = { v ->
+                    AudioEngine.uiVolume = v
+                    AudioEngine.applyVolumesLive()
+                    onSettingsChange(settings.copy(uiVolume = v))
+                },
+                onValueChangeFinished = {
+                    AudioEngine.play("audio/ui/click.wav")
+                }
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // Combat
+            VolumeSlider(
+                label = messages.get("ui.volume_combat"),
+                value = settings.combatVolume,
+                onValueChange = { v ->
+                    AudioEngine.combatVolume = v
+                    AudioEngine.applyVolumesLive()
+                    onSettingsChange(settings.copy(combatVolume = v))
                 },
                 onValueChangeFinished = {
                     AudioEngine.play("audio/ui/click.wav")

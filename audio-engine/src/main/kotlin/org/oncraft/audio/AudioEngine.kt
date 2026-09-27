@@ -27,8 +27,18 @@ object AudioEngine {
 
     // c.8.1: раздельные громкости. Эффективная = master * category.
     var masterVolume: Float = 0.7f
-    var musicVolume: Float = 0.6f
-    var sfxVolume: Float = 0.8f
+    var musicSpaceVolume: Float = 0.6f
+    var musicPlanetVolume: Float = 0.6f
+    var uiVolume: Float = 0.8f
+    var combatVolume: Float = 0.8f
+
+    private fun categoryVolume(id: String): Float = when {
+        id.startsWith("audio/ui/") -> uiVolume
+        id.startsWith("audio/combat/") -> combatVolume
+        id.startsWith("audio/music/") -> musicSpaceVolume
+        id.startsWith("audio/planets/") -> musicPlanetVolume
+        else -> 1f
+    }
 
     fun play(id: String) {
         try {
@@ -43,7 +53,7 @@ object AudioEngine {
             if (clip == null) return
             clip.stop()
             clip.framePosition = 0
-            applyVolume(clip, masterVolume * sfxVolume)
+            applyVolume(clip, masterVolume * categoryVolume(id))
             clip.start()
         } catch (e: Exception) {
             System.err.println("[Audio] play '$id' failed: ${e.message}")
@@ -209,7 +219,7 @@ object AudioEngine {
                 myLine = line
                 musicLine = line
                 line.start()
-                fadeInLine(line, masterVolume * musicVolume, 500)
+                fadeInLine(line, masterVolume * categoryVolume(id), 500)
 
                 val buffer = ByteArray(4096)
                 while (!myFlag.get()) {
@@ -253,13 +263,14 @@ object AudioEngine {
      * Вызывается при смене слайдеров в настройках.
      */
     fun applyVolumesLive() {
-        // Music line
+        // Music line — категория по currentMusicId
         try {
             val line = musicLine
             if (line != null && line.isOpen) {
                 val ctrl = line.getControl(FloatControl.Type.MASTER_GAIN) as? FloatControl
                 if (ctrl != null) {
-                    val v = (masterVolume * musicVolume).coerceIn(0f, 1f)
+                    val id = currentMusicId ?: ""
+                    val v = (masterVolume * categoryVolume(id)).coerceIn(0f, 1f)
                     val db = if (v <= 0.001f) -80f
                              else (20.0 * kotlin.math.log10(v.toDouble())).toFloat().coerceIn(-80f, 6f)
                     ctrl.value = db
@@ -269,17 +280,17 @@ object AudioEngine {
             System.err.println("[Audio] applyVolumesLive music failed: ${e.message}")
         }
 
-        // Sfx clips
+        // Sfx clips — категория по id записи в pool
         try {
-            pool.values.forEach { clips ->
+            pool.forEach { (id, clips) ->
                 clips.forEach { clip ->
                     if (clip != null && clip.isRunning) {
-                        applyVolume(clip, masterVolume * sfxVolume)
+                        applyVolume(clip, masterVolume * categoryVolume(id))
                     }
                 }
             }
-            activeLoops.values.forEach { clip ->
-                if (clip.isRunning) applyVolume(clip, masterVolume * sfxVolume)
+            activeLoops.forEach { (id, clip) ->
+                if (clip.isRunning) applyVolume(clip, masterVolume * categoryVolume(id))
             }
         } catch (e: Exception) {
             System.err.println("[Audio] applyVolumesLive sfx failed: ${e.message}")
@@ -302,7 +313,7 @@ object AudioEngine {
             clip.stop()
             clip.framePosition = 0
             clip.loop(Clip.LOOP_CONTINUOUSLY)
-            applyVolume(clip, masterVolume)
+            applyVolume(clip, masterVolume * categoryVolume(id))
             activeLoops[id] = clip
         } catch (e: Exception) {
             System.err.println("[Audio] playLoop '$id' failed: ${e.message}")
