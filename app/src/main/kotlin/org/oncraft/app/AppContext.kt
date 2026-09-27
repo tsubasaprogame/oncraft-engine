@@ -419,6 +419,11 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         reg.register(SetParameterAction("set_pirate_friendly", "pirate_friendly", "true", formulaFacade))
         reg.register(SetParameterAction("set_marcus_angry", "marcus_angry", "true", formulaFacade))
         reg.register(SetParameterAction("set_colony_saved", "colony_saved", "true", formulaFacade))
+        // c.10.1: actions для shadow_over_jupiter.qmm
+        reg.register(SetParameterAction("dec_hp_15", "hp", "hp - 15", formulaFacade))
+        reg.register(SetParameterAction("set_trust", "trust_crass", "true", formulaFacade))
+        reg.register(SetParameterAction("set_has_capsules", "has_capsules", "true", formulaFacade))
+        reg.register(SetParameterAction("set_told_truth", "told_truth", "true", formulaFacade))
     }
 
     // 2. Sources

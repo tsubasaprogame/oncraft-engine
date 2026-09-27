@@ -36,14 +36,10 @@ fun FacilityScreen(
     body: CelestialBody,
     readyToTurnIn: List<MissionState.Active> = emptyList(),
     objectiveHere: List<MissionState.Active> = emptyList(),
-    missionsCount: Int = 0,
-    contractsCount: Int = 0,
-    questsCount: Int = 0,
+    totalTasksCount: Int = 0,
     onBack: () -> Unit,
     onTalk: (() -> Unit)? = null,
-    onMissions: (() -> Unit)? = null,
-    onContracts: (() -> Unit)? = null,
-    onQuests: (() -> Unit)? = null,
+    onTasks: (() -> Unit)? = null,
     onTurnIn: (missionId: String) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
@@ -205,19 +201,9 @@ fun FacilityScreen(
                         Text(messages.get("ui.talk"))
                     }
                 }
-                if (onMissions != null && missionsCount > 0) {
-                    SoundButton(onClick = onMissions) {
-                        Text(messages.get("ui.missions_here", missionsCount))
-                    }
-                }
-                if (onContracts != null && contractsCount > 0) {
-                    SoundButton(onClick = onContracts) {
-                        Text(messages.get("ui.contracts_here", contractsCount))
-                    }
-                }
-                if (onQuests != null && questsCount > 0) {
-                    SoundButton(onClick = onQuests) {
-                        Text(messages.get("ui.quests_here", questsCount))
+                if (onTasks != null && totalTasksCount > 0) {
+                    SoundButton(onClick = onTasks) {
+                        Text(messages.get("ui.work_here", totalTasksCount))
                     }
                 }
             }

@@ -19,6 +19,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import org.oncraft.i18n.Messages
 import org.oncraft.ui.desktop.render.AssetLoader
 
@@ -37,13 +43,31 @@ fun MainMenu(
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
-        // Фон — галактика.
+        // Фон — галактика с ken-burns (медленное зум + панорама).
         val bg = AssetLoader.load("backgrounds/galaxy.jpg")
         if (bg != null) {
+            val kb = remember { Animatable(0f) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    kb.animateTo(1f, tween(durationMillis = 30000, easing = LinearEasing))
+                    kb.animateTo(0f, tween(durationMillis = 30000, easing = LinearEasing))
+                }
+            }
+            val p = kb.value
             Image(
                 bitmap = bg,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // scale 1.0 → 1.10
+                        val s = 1f + p * 0.10f
+                        scaleX = s
+                        scaleY = s
+                        // панорама: сдвиг на 3% от размера
+                        translationX = -p * 40f
+                        translationY = -p * 20f
+                    },
                 contentScale = ContentScale.Crop
             )
             Box(Modifier.fillMaxSize().background(Color(0x99000000)))

@@ -20,7 +20,8 @@ data class Mission(
     @JsonProperty("objectives") val objectives: List<MissionObjective>,
     @JsonProperty("reward") val reward: MissionReward = MissionReward(),
     @JsonProperty("returnToGiver") val returnToGiver: Boolean = true,
-    @JsonProperty("repeatable") val repeatable: Boolean = false
+    @JsonProperty("repeatable") val repeatable: Boolean = false,
+    @JsonProperty("lore") val lore: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "id must not be blank" }
@@ -31,8 +32,13 @@ data class Mission(
     @get:JsonIgnore
     val isContract: Boolean get() = repeatable
 
+    /** c.11.1: лор-миссии — раскрывают историю мира, но не двигают сюжет. */
     @get:JsonIgnore
-    val isStory: Boolean get() = !repeatable
+    val isLore: Boolean get() = lore && !repeatable
+
+    /** c.11.1: сюжетные миссии — двигают мир, не repeatable, не lore. */
+    @get:JsonIgnore
+    val isStory: Boolean get() = !repeatable && !lore
 
     @get:JsonIgnore
     val objectiveCount: Int get() = objectives.size
