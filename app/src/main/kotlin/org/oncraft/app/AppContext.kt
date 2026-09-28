@@ -564,10 +564,6 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     validatedBlueprints.forEach { blueprintRegistry.register(it) }
     System.err.println("Loaded ${blueprintRegistry.size()} blueprints")
 
-    val blueprintSpawner = BlueprintSpawner(templateRegistry, LootRoller())
-    val instanceRegistry = InstanceRegistry()
-    val systemSpawner = SystemSpawner(blueprintRegistry, blueprintSpawner, instanceRegistry)
-
     // 10.5 Modules
     val modulesDir = Paths.get(
         System.getProperty("oncraft.modules.dir") ?: "content/modules"
@@ -584,6 +580,10 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     val validModules = filterDuplicates(loadedModules, { it.id }, "module")
     validModules.forEach { moduleRegistry.register(it) }
     System.err.println("Loaded ${moduleRegistry.size()} modules")
+
+    val blueprintSpawner = BlueprintSpawner(templateRegistry, moduleRegistry, LootRoller())
+    val instanceRegistry = InstanceRegistry()
+    val systemSpawner = SystemSpawner(blueprintRegistry, blueprintSpawner, instanceRegistry)
 
         // 10.6 AiProfiles (TD-20.5)
     val aiProfilesDir = Paths.get(

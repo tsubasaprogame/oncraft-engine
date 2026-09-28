@@ -178,7 +178,8 @@ class CombatSession(
                 isHostile = isHostile,
                 width = map.width,
                 height = map.height,
-                lastAttackers = state.lastAttackers
+                lastAttackers = state.lastAttackers,
+                jumpPoints = map.jumpPoints
             )
             if (aiPlan != null) {
                 newPlans = newPlans + (aiPlan.playerId to aiPlan)

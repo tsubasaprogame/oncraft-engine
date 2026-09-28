@@ -164,6 +164,40 @@ class SystemSession(
             replaceState(s)
         }
 
+        // TD-20.8e: NPC достиг jump point — уходит в transit.
+        val atJump = state.ships.values.filter { ship ->
+            ship.shipId != playerShipId &&
+            map.jumpPoints.any { jp ->
+                GridNavigator.distance(
+                    ship.coordinates, jp.coordinates
+                ) <= jp.radius.toDouble()
+            }
+        }
+        if (atJump.isNotEmpty() && instanceRegistry != null) {
+            var s = state
+            atJump.forEach { ship ->
+                val jp = map.jumpPoints.first { jp ->
+                    GridNavigator.distance(
+                        ship.coordinates, jp.coordinates
+                    ) <= jp.radius.toDouble()
+                }
+                val existing = instanceRegistry.byId(ship.shipId)
+                if (existing != null) {
+                    instanceRegistry.update(existing.copy(
+                        location = InstanceLocation.InTransit(
+                            fromSystemId = map.id,
+                            toSystemId = jp.targetSystemId,
+                            arrivalTick = state.tick + 900L
+                        ),
+                        state = InstanceState.FLED
+                    ))
+                    System.err.println("[System] ${ship.shipId} escaped via jump point → ${jp.targetSystemId}")
+                }
+                s = s.withoutShip(ship.shipId)
+            }
+            replaceState(s)
+        }
+
         repeat(n) {
             // Retarget с lead pursuit: близко (< 5) — прямая цель, иначе — упреждение.
             val retargeted = state.ships.mapValues { (_, ship) ->

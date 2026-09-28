@@ -2,6 +2,7 @@ package org.oncraft.combat.model
 
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.space.model.GridNavigator
+import org.oncraft.space.model.JumpPoint
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
 import kotlin.math.sqrt
@@ -10,7 +11,7 @@ import kotlin.math.sqrt
  * TD-20.5 MVP: заполняет боевой план AI-корабля.
  *
  * Поведение зависит от aggression:
- *   - aggression < 0.3  — EVADE (убегает от ближайшего врага).
+ *   - aggression < 0.3  — EVADE (убегает от ближайшего врага или идёт к jump point).
  *   - aggression >= 0.3 — ENGAGE (выбирает цель, атакует, retreat при низком HP).
  *
  * Все waypoints клампятся к границам системы (width, height).
@@ -28,7 +29,8 @@ object AIPilot {
         isHostile: (String?, String?) -> Boolean = { _, _ -> false },
         width: Int = 1000,
         height: Int = 1000,
-        lastAttackers: Map<String, String> = emptyMap()
+        lastAttackers: Map<String, String> = emptyMap(),
+        jumpPoints: List<JumpPoint> = emptyList()
     ): CombatPlan? {
         val self = state.findShip(shipId) ?: return null
         if (!self.isAlive) return null
@@ -40,8 +42,15 @@ object AIPilot {
         }
         if (enemies.isEmpty()) return null
 
-        // Пассивный профиль — убегаем от ближайшего врага.
+        // Пассивный профиль — уходим к jump point или убегаем от ближайшего врага.
         if (profile.aggression < EVADE_THRESHOLD) {
+            // Если есть jump point — уходим туда (мечта выжить).
+            val jp = jumpPoints.minByOrNull { distanceSq(self.positionFloat, Pair(it.coordinates.x.toFloat(), it.coordinates.y.toFloat())) }
+            if (jp != null) {
+                val wp = Coordinates(jp.coordinates.x, jp.coordinates.y)
+                return CombatPlan(playerId = shipId, waypoints = listOf(wp))
+            }
+            // Fallback: бежим от ближайшего врага.
             val threat = enemies.minByOrNull { distanceSq(self.positionFloat, it.positionFloat) }
                 ?: return null
             val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f, width, height)
@@ -53,6 +62,12 @@ object AIPilot {
         if (hpFrac < profile.retreatHpThreshold &&
             profile.lowHpBehavior != LowHpBehavior.HOLD_POSITION
         ) {
+            // Если есть jump point — уходим туда.
+            val jp = jumpPoints.minByOrNull { distanceSq(self.positionFloat, Pair(it.coordinates.x.toFloat(), it.coordinates.y.toFloat())) }
+            if (jp != null) {
+                val wp = Coordinates(jp.coordinates.x, jp.coordinates.y)
+                return CombatPlan(playerId = shipId, waypoints = listOf(wp))
+            }
             val threat = enemies.minByOrNull { distanceSq(self.positionFloat, it.positionFloat) }
                 ?: return null
             val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f, width, height)
