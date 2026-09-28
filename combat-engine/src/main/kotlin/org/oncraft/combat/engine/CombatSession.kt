@@ -177,7 +177,8 @@ class CombatSession(
                 weaponResolver = weaponResolver,
                 isHostile = isHostile,
                 width = map.width,
-                height = map.height
+                height = map.height,
+                lastAttackers = state.lastAttackers
             )
             if (aiPlan != null) {
                 newPlans = newPlans + (aiPlan.playerId to aiPlan)
@@ -220,11 +221,16 @@ class CombatSession(
 
         val newSystemState = engine.tick(afterFireState, map)
         val newTickRemaining = (state.tickRemaining - 1).coerceAtLeast(0)
-        state = state.copy(
+        // TD-20.8d: обновить lastAttackers из выстрелов.
+        var updatedState = state.copy(
             systemState = newSystemState,
             tickRemaining = newTickRemaining,
             lastShots = shots
         )
+        for (s in shots) {
+            updatedState = updatedState.withLastAttacker(s.targetId, s.shooterId)
+        }
+        state = updatedState
         if (newTickRemaining == 0) {
             val clearedPlans = state.plans.mapValues { (_, p) -> p.cleared() }
             state = state.copy(

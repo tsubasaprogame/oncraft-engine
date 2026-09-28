@@ -27,7 +27,8 @@ object AIPilot {
         weaponResolver: WeaponResolver,
         isHostile: (String?, String?) -> Boolean = { _, _ -> false },
         width: Int = 1000,
-        height: Int = 1000
+        height: Int = 1000,
+        lastAttackers: Map<String, String> = emptyMap()
     ): CombatPlan? {
         val self = state.findShip(shipId) ?: return null
         if (!self.isAlive) return null
@@ -59,17 +60,31 @@ object AIPilot {
         }
 
         // Бой.
-        val target = selectTarget(self, enemies, profile.targetStrategy)
+        // TD-20.8d: retaliation — если по мне попали, бью в ответ.
+        val retaliateTargetId = lastAttackers[shipId]
+        val target = if (retaliateTargetId != null) {
+            enemies.firstOrNull { it.shipId == retaliateTargetId }
+                ?: selectTarget(self, enemies, profile.targetStrategy)
+        } else {
+            selectTarget(self, enemies, profile.targetStrategy)
+        }
         val weapons = weaponResolver.weaponsFor(self.ship)
         val maxRange = weapons.maxOfOrNull { it.range } ?: 0
-        val dist = distance(self.positionFloat, target.positionFloat)
 
-        return if (maxRange > 0 && dist <= maxRange.toFloat()) {
+        // Реальная дистанция — для проверки стрельбы.
+        val realDist = distance(self.positionFloat, target.positionFloat)
+
+        // Предсказанная — для движения (наперерез).
+        val predictedTarget = predictPosition(self, target, realDist, maxRange)
+        val moveDist = distance(self.positionFloat, predictedTarget)
+
+        // Стреляем если РЕАЛЬНО близко (по текущей позиции цели).
+        return if (maxRange > 0 && realDist <= maxRange.toFloat()) {
             CombatPlan(playerId = shipId, target = target.shipId)
         } else {
             val approach = if (maxRange > 0) maxRange.toFloat() * 0.8f else 5f
-            val step = (dist - approach).coerceAtLeast(1f)
-            val wp = pointToward(self.positionFloat, target.positionFloat, step, width, height)
+            val step = (moveDist - approach).coerceAtLeast(1f)
+            val wp = pointToward(self.positionFloat, predictedTarget, step, width, height)
             CombatPlan(playerId = shipId, waypoints = listOf(wp), target = target.shipId)
         }
     }
@@ -141,5 +156,45 @@ object AIPilot {
             (self.second + ny * distance).toInt()
         )
         return GridNavigator.clamp(raw, width, height)
+    }
+
+    /**
+     * TD-20.8c: предсказать позицию цели с упреждением.
+     *
+     * Итеративно: за сколько тиков мы догоним цель? На каждом шаге
+     * цель двигается по своему velocity, мы — по направлению к ней.
+     * 3 итерации достаточно для сходимости.
+     *
+     * Если у цели нет velocity — вернуть текущую позицию.
+     */
+    private fun predictPosition(
+        self: ShipInSpace,
+        target: ShipInSpace,
+        initialDist: Float,
+        maxRange: Int
+    ): Pair<Float, Float> {
+        val tv = target.velocity
+        val sv = self.velocity
+        val targetSpeed = sqrt((tv.vx * tv.vx + tv.vy * tv.vy).toDouble()).toFloat()
+        val selfSpeed = sqrt((sv.vx * sv.vx + sv.vy * sv.vy).toDouble()).toFloat()
+
+        // Если цели неподвижны или скорости нет — ничего не предсказываем.
+        if (targetSpeed < 0.01f && selfSpeed < 0.01f) {
+            return target.positionFloat
+        }
+
+        val ourSpeed = selfSpeed.coerceAtLeast(0.5f)
+        var px = target.positionFloat.first
+        var py = target.positionFloat.second
+
+        repeat(3) {
+            val dx = px - self.positionFloat.first
+            val dy = py - self.positionFloat.second
+            val d = sqrt((dx * dx + dy * dy).toDouble()).toFloat().coerceAtLeast(0.001f)
+            val t = d / ourSpeed
+            px = (target.positionFloat.first + tv.vx * t).toFloat()
+            py = (target.positionFloat.second + tv.vy * t).toFloat()
+        }
+        return Pair(px, py)
     }
 }

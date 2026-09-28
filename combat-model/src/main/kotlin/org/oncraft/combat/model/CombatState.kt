@@ -9,7 +9,7 @@ import org.oncraft.tick.model.TickConfig
  * Состояние боя.
  *
  * Combat надстраивается над SystemState — та же симуляция.
- * Фаза RESOLVING длится combatTickSeconds × TickConfig.LOGIC_HZ тиков.
+ * Фаза RESOLVING длится combatTickSeconds x TickConfig.LOGIC_HZ тиков.
  */
 data class CombatState(
     @JsonProperty("systemState") val systemState: SystemState,
@@ -18,7 +18,8 @@ data class CombatState(
     @JsonProperty("combatTickSeconds") val combatTickSeconds: Double = 3.0,
     @JsonProperty("tickRemaining") val tickRemaining: Int = 0,
     @JsonProperty("plans") val plans: Map<String, CombatPlan> = emptyMap(),
-    @JsonProperty("lastShots") val lastShots: List<Shot> = emptyList()
+    @JsonProperty("lastShots") val lastShots: List<Shot> = emptyList(),
+    @JsonProperty("lastAttackers") val lastAttackers: Map<String, String> = emptyMap()
 ) {
     init {
         require(combatTickSeconds > 0.0) {
@@ -60,4 +61,7 @@ data class CombatState(
 
     fun clearShots(): CombatState =
         copy(lastShots = emptyList())
+
+    fun withLastAttacker(targetId: String, attackerId: String): CombatState =
+        copy(lastAttackers = lastAttackers + (targetId to attackerId))
 }
