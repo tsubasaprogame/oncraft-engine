@@ -33,7 +33,25 @@ class SystemSpawner(
         val player = currentState.findShip(playerShipId)
             ?: return currentState
 
-        // 1. Проверить реестр — есть ли уже instances в этой системе
+        // 1. Прилетевшие NPC (InTransit → toSystemId == map.id) — конвертируем в InSystem.
+        val arrived = instances.all().filter { inst ->
+            inst.isAlive &&
+            inst.location is InstanceLocation.InTransit &&
+            (inst.location as InstanceLocation.InTransit).toSystemId == map.id
+        }
+        arrived.forEach { inst ->
+            val jp = map.jumpPoints.randomOrNull()
+            val arrivalPos = jp?.coordinates ?: Coordinates(
+                map.width / 2, map.height / 2
+            )
+            instances.update(inst.copy(
+                location = InstanceLocation.InSystem(map.id, arrivalPos),
+                state = InstanceState.ALIVE
+            ))
+            System.err.println("[System] ${inst.instanceId} arrived from transit")
+        }
+
+        // 2. Проверить реестр — есть ли уже instances в этой системе
         val existing = instances.all().filter { inst ->
             inst.isAlive &&
             inst.location is InstanceLocation.InSystem &&

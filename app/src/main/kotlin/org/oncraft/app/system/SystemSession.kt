@@ -18,6 +18,9 @@ import org.oncraft.system.state.Velocity
 import org.oncraft.tick.model.GameTime
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.ui.cli.FlightSession
+import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.world.model.InstanceLocation
+import org.oncraft.world.model.InstanceState
 
 /**
  * Сессия полёта в системе.
@@ -29,7 +32,8 @@ class SystemSession(
     override val map: StarSystem,
     val playerShipId: String,
     initialState: SystemState,
-    var time: GameTime = GameTime()
+    var time: GameTime = GameTime(),
+    val instanceRegistry: InstanceRegistry? = null
 ) : FlightSession {
 
     override val gameTime: GameTime get() = time
@@ -53,6 +57,11 @@ class SystemSession(
      * Default — { null }, AI отключён. :app устанавливает рабочий резолвер.
      */
     var aiProfileResolver: (String?) -> org.oncraft.combat.model.AiProfile? = { null }
+
+    /**
+     * TD-20.5: проверка враждебности фракций. :app устанавливает из FactionRegistry.
+     */
+    var isHostile: (String?, String?) -> Boolean = { _, _ -> false }
 
     override fun playerShip(): ShipInSpace? = state.findShip(playerShipId)
 
@@ -117,6 +126,42 @@ class SystemSession(
                 }
             }
             return OnCraftResult.Success(state)
+        }
+
+        // TD-20.5: NPC за пределами системы — уходят в transit через jump point.
+        // Игрок никогда не уходит в transit этим путём.
+        val marginX = map.width / 5
+        val marginY = map.height / 5
+        val outOfBounds = state.ships.values.filter { ship ->
+            ship.shipId != playerShipId &&
+            (ship.coordinates.x < -marginX || ship.coordinates.x > map.width + marginX ||
+             ship.coordinates.y < -marginY || ship.coordinates.y > map.height + marginY)
+        }
+        if (outOfBounds.isNotEmpty()) {
+            var s = state
+            val jp = map.jumpPoints.randomOrNull()
+            outOfBounds.forEach { ship ->
+                if (jp != null && instanceRegistry != null) {
+                    val existing = instanceRegistry.byId(ship.shipId)
+                    if (existing != null) {
+                        instanceRegistry.update(existing.copy(
+                            location = InstanceLocation.InTransit(
+                                fromSystemId = map.id,
+                                toSystemId = jp.targetSystemId,
+                                arrivalTick = state.tick + 900L
+                            ),
+                            state = InstanceState.FLED
+                        ))
+                        System.err.println("[System] ${ship.shipId} → transit to ${jp.targetSystemId}")
+                    } else {
+                        System.err.println("[System] ${ship.shipId} despawned (no instance)")
+                    }
+                } else {
+                    System.err.println("[System] ${ship.shipId} despawned (no jump point)")
+                }
+                s = s.withoutShip(ship.shipId)
+            }
+            replaceState(s)
         }
 
         repeat(n) {
@@ -196,7 +241,8 @@ class SystemSession(
             initialState = initial,
             playerIds = setOf(playerShipId),
             weaponResolver = weaponResolver,
-            aiProfileResolver = aiProfileResolver
+            aiProfileResolver = aiProfileResolver,
+            isHostile = isHostile
         )
         when (val r = combat.startCombat()) {
             is OnCraftResult.Failure -> return r

@@ -780,13 +780,14 @@ suspend fun createAppContext(args: Array<String>): AppContext {
                         currentState = initial.state,
                         seed = systemSeed
                     )
-                    val session = SystemSession(r.value, playerShipId, populated, initial.time)
+                    val session = SystemSession(r.value, playerShipId, populated, initial.time, instanceRegistry)
                     session.weaponResolver = moduleWeaponResolver
                     session.aiProfileResolver = { factionId ->
                         factionId
                             ?.let { factionRegistry.get(it)?.aiProfile }
                             ?.let { aiProfileRegistry.get(it) }
                     }
+                    session.isHostile = { a, b -> factionRegistry.isHostile(a, b) }
                     sessionCache[systemId] = session
                     session as FlightSession
                 }
