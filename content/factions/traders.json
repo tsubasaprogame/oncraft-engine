@@ -4,5 +4,6 @@
   "description": "Independent traders. Neutral to most, protective of routes.",
   "startingReputation": 0,
   "hostileTo": ["pirates"],
-  "alliedTo": []
+  "alliedTo": [],
+  "aiProfile": "trader_cautious"
 }
