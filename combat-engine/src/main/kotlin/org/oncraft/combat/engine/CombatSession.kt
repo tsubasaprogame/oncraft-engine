@@ -5,6 +5,8 @@ import org.oncraft.combat.model.CombatPlan
 import org.oncraft.combat.model.CombatState
 import org.oncraft.combat.model.NoOpWeaponResolver
 import org.oncraft.combat.model.WeaponResolver
+import org.oncraft.combat.model.AIPilot
+import org.oncraft.combat.model.AiProfile
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates
@@ -31,7 +33,8 @@ class CombatSession(
     initialState: CombatState,
     private val playerIds: Set<String>,
     private val engine: CombatEngine = CombatEngine(),
-    private val weaponResolver: WeaponResolver = NoOpWeaponResolver
+    private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
+    private val aiProfileResolver: (String?) -> AiProfile? = { null }
 ) {
     init {
         require(systemId.isNotBlank()) { "systemId must not be blank" }
@@ -144,6 +147,8 @@ class CombatSession(
                 OnCraftError.EngineError("Not all players ready")
             )
         }
+        // TD-20.5: заполнить AI-планы для NPC перед резолюцией.
+        fillAiPlans()
         val withTargets = applyWaypoints(state.systemState)
         state = state.copy(
             systemState = withTargets,
@@ -151,6 +156,30 @@ class CombatSession(
             tickRemaining = state.resolutionTicksTotal
         )
         return Result.Success(state)
+    }
+
+    /**
+     * TD-20.5: для каждого NPC в бою вызвать AIPilot.fillPlan
+     * и добавить план в state.plans. Игроки (playerIds) пропускаются.
+     */
+    private fun fillAiPlans() {
+        var newPlans = state.plans
+        for (ship in state.systemState.ships.values) {
+            if (ship.shipId in playerIds) continue
+            if (!ship.isAlive) continue
+            val profile = aiProfileResolver(ship.faction) ?: continue
+            val aiPlan = AIPilot.fillPlan(
+                state = state.systemState,
+                shipId = ship.shipId,
+                profile = profile,
+                playerIds = playerIds,
+                weaponResolver = weaponResolver
+            )
+            if (aiPlan != null) {
+                newPlans = newPlans + (aiPlan.playerId to aiPlan)
+            }
+        }
+        state = state.copy(plans = newPlans)
     }
 
     fun tick(): Result<CombatState> {

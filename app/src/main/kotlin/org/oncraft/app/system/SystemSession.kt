@@ -48,6 +48,11 @@ class SystemSession(
      */
     var weaponResolver: org.oncraft.combat.model.WeaponResolver =
         org.oncraft.combat.model.NoOpWeaponResolver
+     /**
+     * TD-20.5: резолвер AI-профиля по id фракции.
+     * Default — { null }, AI отключён. :app устанавливает рабочий резолвер.
+     */
+    var aiProfileResolver: (String?) -> org.oncraft.combat.model.AiProfile? = { null }
 
     override fun playerShip(): ShipInSpace? = state.findShip(playerShipId)
 
@@ -190,7 +195,8 @@ class SystemSession(
             map = map,
             initialState = initial,
             playerIds = setOf(playerShipId),
-            weaponResolver = weaponResolver
+            weaponResolver = weaponResolver,
+            aiProfileResolver = aiProfileResolver
         )
         when (val r = combat.startCombat()) {
             is OnCraftResult.Failure -> return r

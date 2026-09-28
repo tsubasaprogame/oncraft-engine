@@ -8,133 +8,122 @@ import kotlin.math.sqrt
 /**
  * TD-20.5 MVP: заполняет боевой план AI-корабля.
  *
- * Stateless-объект. Вызывается из CombatSession.startResolution()
- * для каждого NPC-корабля в бою. Возвращает CombatPlan или null,
- * если действовать не нужно (нет врагов, корабль мёртв).
+ * Поведение зависит от aggression:
+ *   - aggression < 0.3  — EVADE (убегает от ближайшего врага).
+ *   - aggression >= 0.3 — ENGAGE (выбирает цель, атакует, retreat при низком HP).
  */
 object AIPilot {
 
-    /**
-     * Заполнить план для одного AI-корабля.
-     *
-     * @param state         текущее состояние системы
-     * @param shipId        id AI-корабля, для которого строим план
-     * @param profile       AI-профиль (агрессия, стратегия, retreat)
-     * @param playerIds     id игроков (исключаются из списка врагов)
-     * @param weaponResolver резолвер оружия из ShipInstance
-     * @return CombatPlan или null
-     */
+    private const val EVADE_THRESHOLD = 0.3
+
     fun fillPlan(
         state: SystemState,
         shipId: String,
         profile: AiProfile,
-        playerIds: Set<String>,
+        @Suppress("UNUSED_PARAMETER") playerIds: Set<String>,
         weaponResolver: WeaponResolver
     ): CombatPlan? {
         val self = state.findShip(shipId) ?: return null
         if (!self.isAlive) return null
 
-        // Враги = все живые корабли, кроме себя и кроме игроков.
-        val enemies = state.ships.values.filter { other ->
-            other.shipId != shipId &&
-                other.isAlive &&
-                other.shipId !in playerIds
-        }
+        val enemies = state.ships.values.filter { it.shipId != shipId && it.isAlive }
         if (enemies.isEmpty()) return null
 
-        val target = selectTarget(self, enemies, profile)
-        val dist = distance(self.positionFloat, target.positionFloat)
-
-        // Проверка retreat: HP ниже порога и профиль не HOLD_POSITION.
-        val hpFraction = self.ship.hullHp.toDouble() / self.ship.maxHullHp.coerceAtLeast(1)
-        val wantsRetreat = hpFraction < profile.retreatHpThreshold &&
-            profile.lowHpBehavior != LowHpBehavior.HOLD_POSITION
-
-        if (wantsRetreat) {
-            return retreatPlan(self, target)
+        // Пассивный профиль — убегаем от ближайшего врага.
+        if (profile.aggression < EVADE_THRESHOLD) {
+            val threat = enemies.minByOrNull { distanceSq(self.positionFloat, it.positionFloat) }
+                ?: return null
+            val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f)
+            return CombatPlan(playerId = shipId, waypoints = listOf(escape))
         }
 
-        // Бой: стоим и стреляем, если цель в радиусе. Иначе летим к ней.
-        val weapons = weaponResolver.weaponsFor(self.ship)
-        val maxRange = weapons.maxOfOrNull { it.range }?.toFloat() ?: 0f
+        // Retreat при низком HP (если профиль не HOLD_POSITION).
+        val hpFrac = self.ship.hullHp.toDouble() / self.ship.maxHullHp.coerceAtLeast(1)
+        if (hpFrac < profile.retreatHpThreshold &&
+            profile.lowHpBehavior != LowHpBehavior.HOLD_POSITION
+        ) {
+            val threat = enemies.minByOrNull { distanceSq(self.positionFloat, it.positionFloat) }
+                ?: return null
+            val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f)
+            return CombatPlan(playerId = shipId, waypoints = listOf(escape))
+        }
 
-        return if (maxRange > 0f && dist <= maxRange) {
+        // Бой.
+        val target = selectTarget(self, enemies, profile.targetStrategy)
+        val weapons = weaponResolver.weaponsFor(self.ship)
+        val maxRange = weapons.maxOfOrNull { it.range } ?: 0
+        val dist = distance(self.positionFloat, target.positionFloat)
+
+        return if (maxRange > 0 && dist <= maxRange.toFloat()) {
             CombatPlan(playerId = shipId, target = target.shipId)
         } else {
-            val approachDist = if (maxRange > 0f) {
-                (maxRange * (1.0f - profile.distanceWeight.toFloat() * 0.5f))
-                    .coerceAtLeast(1f)
-            } else {
-                0f // нет оружия — вплотную
-            }
-            val step = (dist - approachDist).coerceAtLeast(0f)
-            val wp = pointToward(self, target, step)
-            CombatPlan(
-                playerId = shipId,
-                waypoints = listOf(wp),
-                target = target.shipId
-            )
+            val approach = if (maxRange > 0) maxRange.toFloat() * 0.8f else 5f
+            val step = (dist - approach).coerceAtLeast(1f)
+            val wp = pointToward(self.positionFloat, target.positionFloat, step)
+            CombatPlan(playerId = shipId, waypoints = listOf(wp), target = target.shipId)
         }
     }
 
     private fun selectTarget(
         self: ShipInSpace,
         enemies: List<ShipInSpace>,
-        profile: AiProfile
+        strategy: TargetStrategy
     ): ShipInSpace {
-        return when (profile.targetStrategy) {
+        return when (strategy) {
             TargetStrategy.WEAKEST -> enemies.minByOrNull { it.ship.hullHp } ?: enemies.first()
             TargetStrategy.STRONGEST -> enemies.maxByOrNull { it.ship.hullHp } ?: enemies.first()
             TargetStrategy.CLOSEST -> enemies.minByOrNull {
-                distance(self.positionFloat, it.positionFloat)
+                distanceSq(self.positionFloat, it.positionFloat)
             } ?: enemies.first()
             TargetStrategy.FARTHEST -> enemies.maxByOrNull {
-                distance(self.positionFloat, it.positionFloat)
+                distanceSq(self.positionFloat, it.positionFloat)
             } ?: enemies.first()
             TargetStrategy.RANDOM -> enemies.random()
-            // MVP: HIGHEST_DPS → бьём слабого (нет данных об уроне врага без резолвера).
             TargetStrategy.HIGHEST_DPS -> enemies.minByOrNull { it.ship.hullHp } ?: enemies.first()
         }
     }
 
-    /**
-     * Retreat: waypoint в сторону ОТ угрозы на 100 единиц.
-     * MVP: RETREAT, SURRENDER и LAND пока ведут себя одинаково.
-     */
-    private fun retreatPlan(self: ShipInSpace, threat: ShipInSpace): CombatPlan {
-        val dx = self.positionFloat.first - threat.positionFloat.first
-        val dy = self.positionFloat.second - threat.positionFloat.second
-        val mag = sqrt((dx * dx + dy * dy).toDouble()).toFloat().coerceAtLeast(0.001f)
-        val nx = dx / mag
-        val ny = dy / mag
-        val wp = Coordinates(
-            (self.positionFloat.first + nx * 100f).toInt(),
-            (self.positionFloat.second + ny * 100f).toInt()
-        )
-        return CombatPlan(playerId = self.shipId, waypoints = listOf(wp))
+    private fun distanceSq(a: Pair<Float, Float>, b: Pair<Float, Float>): Float {
+        val dx = a.first - b.first
+        val dy = a.second - b.second
+        return dx * dx + dy * dy
     }
 
     private fun distance(a: Pair<Float, Float>, b: Pair<Float, Float>): Float {
-        val dx = a.first - b.first
-        val dy = a.second - b.second
-        return sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+        return sqrt(distanceSq(a, b).toDouble()).toFloat()
     }
 
-    private fun pointToward(
-        self: ShipInSpace,
-        target: ShipInSpace,
+    /** Точка на distance от self в направлении ОТ врага. */
+    private fun pointAwayFrom(
+        self: Pair<Float, Float>,
+        threat: Pair<Float, Float>,
         distance: Float
     ): Coordinates {
-        val selfPos = self.positionFloat
-        val tgtPos = target.positionFloat
-        val dx = tgtPos.first - selfPos.first
-        val dy = tgtPos.second - selfPos.second
+        val dx = self.first - threat.first
+        val dy = self.second - threat.second
         val mag = sqrt((dx * dx + dy * dy).toDouble()).toFloat().coerceAtLeast(0.001f)
         val nx = dx / mag
         val ny = dy / mag
         return Coordinates(
-            (selfPos.first + nx * distance).toInt(),
-            (selfPos.second + ny * distance).toInt()
+            (self.first + nx * distance).toInt(),
+            (self.second + ny * distance).toInt()
+        )
+    }
+
+    /** Точка на distance от self в направлении К цели. */
+    private fun pointToward(
+        self: Pair<Float, Float>,
+        target: Pair<Float, Float>,
+        distance: Float
+    ): Coordinates {
+        val dx = target.first - self.first
+        val dy = target.second - self.second
+        val mag = sqrt((dx * dx + dy * dy).toDouble()).toFloat().coerceAtLeast(0.001f)
+        val nx = dx / mag
+        val ny = dy / mag
+        return Coordinates(
+            (self.first + nx * distance).toInt(),
+            (self.second + ny * distance).toInt()
         )
     }
 }
