@@ -1,6 +1,7 @@
 package org.oncraft.combat.model
 
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.space.model.GridNavigator
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
 import kotlin.math.sqrt
@@ -11,6 +12,8 @@ import kotlin.math.sqrt
  * Поведение зависит от aggression:
  *   - aggression < 0.3  — EVADE (убегает от ближайшего врага).
  *   - aggression >= 0.3 — ENGAGE (выбирает цель, атакует, retreat при низком HP).
+ *
+ * Все waypoints клампятся к границам системы (width, height).
  */
 object AIPilot {
 
@@ -20,20 +23,27 @@ object AIPilot {
         state: SystemState,
         shipId: String,
         profile: AiProfile,
-        @Suppress("UNUSED_PARAMETER") playerIds: Set<String>,
-        weaponResolver: WeaponResolver
+        playerIds: Set<String>,
+        weaponResolver: WeaponResolver,
+        isHostile: (String?, String?) -> Boolean = { _, _ -> false },
+        width: Int = 1000,
+        height: Int = 1000
     ): CombatPlan? {
         val self = state.findShip(shipId) ?: return null
         if (!self.isAlive) return null
 
-        val enemies = state.ships.values.filter { it.shipId != shipId && it.isAlive }
+        val enemies = state.ships.values.filter { other ->
+            other.shipId != shipId &&
+                other.isAlive &&
+                isHostile(self.faction, other.faction)
+        }
         if (enemies.isEmpty()) return null
 
         // Пассивный профиль — убегаем от ближайшего врага.
         if (profile.aggression < EVADE_THRESHOLD) {
             val threat = enemies.minByOrNull { distanceSq(self.positionFloat, it.positionFloat) }
                 ?: return null
-            val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f)
+            val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f, width, height)
             return CombatPlan(playerId = shipId, waypoints = listOf(escape))
         }
 
@@ -44,7 +54,7 @@ object AIPilot {
         ) {
             val threat = enemies.minByOrNull { distanceSq(self.positionFloat, it.positionFloat) }
                 ?: return null
-            val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f)
+            val escape = pointAwayFrom(self.positionFloat, threat.positionFloat, 100f, width, height)
             return CombatPlan(playerId = shipId, waypoints = listOf(escape))
         }
 
@@ -59,7 +69,7 @@ object AIPilot {
         } else {
             val approach = if (maxRange > 0) maxRange.toFloat() * 0.8f else 5f
             val step = (dist - approach).coerceAtLeast(1f)
-            val wp = pointToward(self.positionFloat, target.positionFloat, step)
+            val wp = pointToward(self.positionFloat, target.positionFloat, step, width, height)
             CombatPlan(playerId = shipId, waypoints = listOf(wp), target = target.shipId)
         }
     }
@@ -93,37 +103,43 @@ object AIPilot {
         return sqrt(distanceSq(a, b).toDouble()).toFloat()
     }
 
-    /** Точка на distance от self в направлении ОТ врага. */
+    /** Точка на distance от self в направлении ОТ врага, заклампенная к карте. */
     private fun pointAwayFrom(
         self: Pair<Float, Float>,
         threat: Pair<Float, Float>,
-        distance: Float
+        distance: Float,
+        width: Int,
+        height: Int
     ): Coordinates {
         val dx = self.first - threat.first
         val dy = self.second - threat.second
         val mag = sqrt((dx * dx + dy * dy).toDouble()).toFloat().coerceAtLeast(0.001f)
         val nx = dx / mag
         val ny = dy / mag
-        return Coordinates(
+        val raw = Coordinates(
             (self.first + nx * distance).toInt(),
             (self.second + ny * distance).toInt()
         )
+        return GridNavigator.clamp(raw, width, height)
     }
 
-    /** Точка на distance от self в направлении К цели. */
+    /** Точка на distance от self в направлении К цели, заклампенная к карте. */
     private fun pointToward(
         self: Pair<Float, Float>,
         target: Pair<Float, Float>,
-        distance: Float
+        distance: Float,
+        width: Int,
+        height: Int
     ): Coordinates {
         val dx = target.first - self.first
         val dy = target.second - self.second
         val mag = sqrt((dx * dx + dy * dy).toDouble()).toFloat().coerceAtLeast(0.001f)
         val nx = dx / mag
         val ny = dy / mag
-        return Coordinates(
+        val raw = Coordinates(
             (self.first + nx * distance).toInt(),
             (self.second + ny * distance).toInt()
         )
+        return GridNavigator.clamp(raw, width, height)
     }
 }

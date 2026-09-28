@@ -34,7 +34,8 @@ class CombatSession(
     private val playerIds: Set<String>,
     private val engine: CombatEngine = CombatEngine(),
     private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
-    private val aiProfileResolver: (String?) -> AiProfile? = { null }
+    private val aiProfileResolver: (String?) -> AiProfile? = { null },
+    private val isHostile: (String?, String?) -> Boolean = { _, _ -> false }
 ) {
     init {
         require(systemId.isNotBlank()) { "systemId must not be blank" }
@@ -173,7 +174,10 @@ class CombatSession(
                 shipId = ship.shipId,
                 profile = profile,
                 playerIds = playerIds,
-                weaponResolver = weaponResolver
+                weaponResolver = weaponResolver,
+                isHostile = isHostile,
+                width = map.width,
+                height = map.height
             )
             if (aiPlan != null) {
                 newPlans = newPlans + (aiPlan.playerId to aiPlan)
