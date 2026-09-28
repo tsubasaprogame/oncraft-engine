@@ -14,6 +14,10 @@ import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestIndexSource
 import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileTemplateSource
+import org.oncraft.engine.action.QuestActionRegistry
+import org.oncraft.formula.FormulaContext
+import org.oncraft.formula.Value
+import org.oncraft.quest.model.validation.QuestValidator
 import java.nio.file.Paths
 
 /**
@@ -38,6 +42,8 @@ data class ContentSlices(
     val questSource: FileQuestSource,
     val questIndexSource: FileQuestIndexSource,
     val galaxySource: FileGalaxySource,
+    val actionRegistry: QuestActionRegistry,
+    val formulaFacade: (String, FormulaContext) -> Value,
 ) {
     companion object {
         fun load(config: AppConfig, core: CoreSlices): ContentSlices {
@@ -74,6 +80,9 @@ data class ContentSlices(
                 System.getProperty("oncraft.systems.dir") ?: "content/systems"
             )
 
+            val formulaFacade = QuestActions.buildFormulaFacade(config.gameSeed)
+            val actionRegistry = QuestActions.buildRegistry(formulaFacade)
+
             return ContentSlices(
                 templateSource = FileTemplateSource(templatesDir),
                 factionSource = FileFactionSource(factionsDir),
@@ -84,9 +93,16 @@ data class ContentSlices(
                 missionSource = FileMissionSource(missionsDir),
                 dialogueSource = FileDialogueSource(dialoguesDir),
                 playerSource = FilePlayerSource(config.saveDir),
-                questSource = FileQuestSource(config.baseDir),
+                questSource = FileQuestSource(
+                    baseDir = config.baseDir,
+                    language = "en",
+                    validator = QuestValidator(),
+                    registeredActionIds = actionRegistry.allIds(),
+                ),
                 questIndexSource = FileQuestIndexSource(config.baseDir),
                 galaxySource = FileGalaxySource(galaxyDir, systemsDir),
+                actionRegistry = actionRegistry,
+                formulaFacade = formulaFacade,
             )
         }
     }

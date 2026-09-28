@@ -36,7 +36,13 @@ data class RootSlices(
             )
             val content = ContentSlices.load(config, core)
             val registry = RegistrySlices.load(config, core, content)
-            val domain = DomainSlices.load(config, core, registry)
+            val domain = DomainSlices.load(
+                config = config,
+                core = core,
+                registry = registry,
+                actionRegistry = content.actionRegistry,
+                formulaFacade = content.formulaFacade,
+            )
             val player = PlayerSlices.load(config, core, registry, domain)
             val session = SessionSlices.load(
                 config, core, content, registry, domain, player,

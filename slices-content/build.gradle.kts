@@ -18,6 +18,8 @@ dependencies {
     api(project(":quest-model"))
     api(project(":space-model"))
     api(project(":ui-cli"))  // ← LoadableQuestSource
+    api(project(":engine"))
+    api(project(":formula"))
     implementation(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.slf4j.api)

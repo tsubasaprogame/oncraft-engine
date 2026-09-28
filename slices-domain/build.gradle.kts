@@ -17,6 +17,8 @@ dependencies {
     api(project(":item-model"))
     api(project(":blueprint-engine"))
     api(project(":faction-model"))
+    api(project(":engine"))
+    api(project(":quest-model"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
