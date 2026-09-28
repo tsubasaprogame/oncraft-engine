@@ -2,7 +2,9 @@ package org.oncraft.app.slices.session
 
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.combat.ModuleWeaponResolver
+import org.oncraft.app.createStarterShip
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
+import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.app.slices.core.AppConfig
 import org.oncraft.app.slices.core.CoreSlices
 import org.oncraft.app.slices.content.ContentSlices
@@ -11,7 +13,11 @@ import org.oncraft.app.slices.player.PlayerSlices
 import org.oncraft.app.slices.registry.RegistrySlices
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
+import org.oncraft.core.errors.Result
 import org.oncraft.player.engine.PlayerEngine
+import org.oncraft.player.model.PlayerState
+import org.oncraft.player.model.withShip
+import org.oncraft.ship.model.ShipInstance
 import org.oncraft.ui.cli.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
 
@@ -19,7 +25,6 @@ import org.oncraft.world.engine.InstanceRegistry
  * TD-6c: SessionSlices — runtime сессии.
  *
  * MVP:
- *  - sessionLoader — заглушка { null }. Реальная реализация — 4e-2.
  *  - AggregateTicker.NOOP, SystemRuntimeFactory.ROUND_TRIP_NOOP — заглушки.
  *
  * Правило: SessionSlices владеет runtime-инстансами, но НЕ PlayerState.
@@ -30,6 +35,8 @@ data class SessionSlices(
     val systemSpawner: SystemSpawner,
     val moduleWeaponResolver: ModuleWeaponResolver,
     val playerEngine: PlayerEngine,
+    val playerShipRef: ShipInstance,
+    val playerShipId: String,
     val dialogueActionApplier: PlayerDialogueActionApplier,
     val sessionCache: MutableMap<String, SystemSession>,
     val sessionLoader: (String) -> FlightSession?,
@@ -48,13 +55,23 @@ data class SessionSlices(
             // 1. Загрузить PlayerState (suspend через runBlocking — временно)
             val loadResult = runBlocking { content.playerSource.load() }
             val initialPlayer = when (loadResult) {
-                is org.oncraft.core.errors.Result.Success -> loadResult.value
-                is org.oncraft.core.errors.Result.Failure ->
+                is Result.Success -> loadResult.value
+                is Result.Failure ->
                     error("Failed to load player: ${loadResult.error.message}")
             }
 
             // 2. PlayerEngine через фабрику (НЕ хранит в PlayerSlices)
             val playerEngine = player.playerFactory("local_player", initialPlayer)
+
+            // 2a. Гарантировать наличие корабля у игрока.
+            // Если ship == null — создать стартовый.
+            val playerShipRef = initialPlayer.ship ?: run {
+                val starter = createStarterShip(registry.template)
+                val updated = initialPlayer.withShip(starter)
+                runBlocking { playerEngine.restore(updated) }
+                starter
+            }
+            val playerShipId = playerShipRef.id
 
             // 3. dialogueActionApplier через фабрику
             val dialogueActionApplier = player.dialogueActionApplierFactory(
@@ -71,9 +88,37 @@ data class SessionSlices(
             )
             val moduleWeaponResolver = ModuleWeaponResolver(registry.module)
 
-            // 5. sessionLoader — заглушка. Реальная реализация — 4e-2.
+            // 5. sessionLoader — реальный lazy-load систем.
+            val systemsDir = config.systemsDir
             val sessionCache = mutableMapOf<String, SystemSession>()
-            val sessionLoader: (String) -> FlightSession? = { null }
+            val sessionLoader: (String) -> FlightSession? = { systemId: String ->
+                sessionCache[systemId] ?: run {
+                    when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
+                        is Result.Success -> {
+                            val initial = SystemSession.start(r.value, playerShipRef)
+                            val systemSeed = config.gameSeed.xor(systemId.hashCode().toLong())
+                            val populated = systemSpawner.populate(
+                                map = r.value,
+                                playerShipId = playerShipId,
+                                currentState = initial.state,
+                                seed = systemSeed,
+                            )
+                            val session = SystemSession(
+                                r.value, playerShipId, populated, initial.time, instanceRegistry,
+                            )
+                            session.weaponResolver = moduleWeaponResolver
+                            session.aiProfileResolver = { factionId ->
+                                factionId?.let { registry.faction.get(it)?.aiProfile }
+                                    ?.let { registry.aiProfile.get(it) }
+                            }
+                            session.isHostile = { a, b -> registry.faction.isHostile(a, b) }
+                            sessionCache[systemId] = session
+                            session as FlightSession
+                        }
+                        is Result.Failure -> null
+                    }
+                }
+            }
 
             // 6. Заглушки
             val aggregateTicker = AggregateTicker.NOOP
@@ -84,6 +129,8 @@ data class SessionSlices(
                 systemSpawner = systemSpawner,
                 moduleWeaponResolver = moduleWeaponResolver,
                 playerEngine = playerEngine,
+                playerShipRef = playerShipRef,
+                playerShipId = playerShipId,
                 dialogueActionApplier = dialogueActionApplier,
                 sessionCache = sessionCache,
                 sessionLoader = sessionLoader,

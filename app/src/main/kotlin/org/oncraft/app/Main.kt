@@ -37,7 +37,7 @@ import java.io.PrintStream
  *   StubQuestGenerator -> QuestGenerator (TODO: replace with real AI)
  */
 
-internal fun createStarterShip(
+fun createStarterShip(
     templateRegistry: TemplateRegistry
 ): ShipInstance {
     val template = templateRegistry.get("starter_ship")
