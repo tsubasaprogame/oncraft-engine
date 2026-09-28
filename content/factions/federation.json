@@ -4,5 +4,6 @@
   "description": "Central galactic government. Promotes order and trade.",
   "startingReputation": 0,
   "hostileTo": ["pirates", "corsairs"],
-  "alliedTo": []
+  "alliedTo": [],
+  "aiProfile": "federation_elite"
 }

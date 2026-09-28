@@ -4,5 +4,6 @@
   "description": "Local system patrol. Understaffed, underpaid, but trying. Not Federation, but not against them either.",
   "startingReputation": 0,
   "hostileTo": ["pirates", "corsairs"],
-  "alliedTo": []
+  "alliedTo": [],
+  "aiProfile": "patrol_disciplined"
 }
