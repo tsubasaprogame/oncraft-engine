@@ -44,3 +44,12 @@ include(":ui-desktop")
 include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
+
+// TD-6c: slices
+include(":slices-core")
+include(":slices-content")
+include(":slices-registry")
+include(":slices-domain")
+include(":slices-player")
+include(":slices-session")
+include(":slices-root")
