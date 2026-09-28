@@ -10,6 +10,7 @@ import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.event.engine.EventBusHolder
 import org.oncraft.event.model.EventBus
 import org.oncraft.faction.model.FactionRegistry
+import org.oncraft.engine.QuestEngine
 import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.item.model.ItemResolver
 import org.oncraft.mission.engine.MissionEngine
@@ -66,3 +67,9 @@ val RootSlices.playerShipId: String get() = session.playerShipId
 val RootSlices.sessionLoader: (String) -> FlightSession? get() = session.sessionLoader
 val RootSlices.sessionCache: MutableMap<String, SystemSession> get() = session.sessionCache
 val RootSlices.gameSeed: Long get() = config.gameSeed
+
+// Domain — questEngine
+val RootSlices.questEngine: QuestEngine get() = domain.questEngine
+
+// Config — saveDir
+val RootSlices.saveDir: java.nio.file.Path get() = config.saveDir

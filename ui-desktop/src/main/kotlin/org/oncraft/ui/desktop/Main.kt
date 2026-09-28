@@ -38,8 +38,8 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.launch
-import org.oncraft.app.AppContext
-import org.oncraft.app.createAppContext
+import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.app.slices.root.*
 import org.oncraft.core.errors.Result
 import org.oncraft.core.errors.Result.Failure
 import org.oncraft.core.errors.Result.Success
@@ -61,7 +61,7 @@ private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
 
 private sealed interface AppState {
     data object Loading : AppState
-    data class Ready(val ctx: AppContext) : AppState
+    data class Ready(val root: RootSlices) : AppState
     data class Error(val message: String) : AppState
 }
 
@@ -137,8 +137,8 @@ fun main() = application {
         ) {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
-                    val ctx = createAppContext(emptyArray())
-                    AppState.Ready(ctx)
+                    val root = RootSlices.bootstrap(emptyArray())
+                    AppState.Ready(root)
                 } catch (e: Exception) {
                     AppState.Error("Init failed: ${e.message}")
                 }
@@ -154,14 +154,14 @@ fun main() = application {
                 ) {
                     Text(st.message, color = Color.Red)
                 }
-                is AppState.Ready -> OnCraftApp(st.ctx)
+                is AppState.Ready -> OnCraftApp(st.root)
             }
         }
     }
 }
 
 @Composable
-private fun OnCraftApp(ctx: AppContext) {
+private fun OnCraftApp(root: RootSlices) {
     var playerRefresh by remember { mutableStateOf(0) }
     val renderState = remember { org.oncraft.ui.desktop.render.RenderState() }
     val cameraState = remember { org.oncraft.ui.desktop.render.CameraState() }
@@ -183,7 +183,7 @@ private fun OnCraftApp(ctx: AppContext) {
     var autoContinue by remember { mutableStateOf(false) }
     var pendingAbort by remember { mutableStateOf(false) }
     val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
-        value = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
+        value = (root.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
     // c.9.4: crossfade через хелпер navigateTo.
     var screen by remember { mutableStateOf<Screen>(Screen.MainMenu) }
@@ -226,9 +226,9 @@ private fun OnCraftApp(ctx: AppContext) {
         screen, playerRefresh
     ) {
         value = try {
-            val gs = (ctx.galaxyEngine.current() as? Result.Success)?.value
+            val gs = (root.galaxyEngine.current() as? Result.Success)?.value
             val sysId = gs?.currentSystemId
-            val sys = sysId?.let { ctx.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
+            val sys = sysId?.let { root.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
             sys?.time?.formatted()
         } catch (e: Exception) {
             null
@@ -255,7 +255,7 @@ private fun OnCraftApp(ctx: AppContext) {
     }
 
     LaunchedEffect(Unit) {
-        val r = ctx.galaxyEngine.current()
+        val r = root.galaxyEngine.current()
         if (r is Result.Success) {
             currentPlanetId = r.value.currentPlanetId
         }
@@ -332,7 +332,7 @@ private fun OnCraftApp(ctx: AppContext) {
         spaceAbortSignal.collect { v ->
             if (v == 0) return@collect
             val sysScreen = screen as? Screen.System ?: return@collect
-            val sys = ctx.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
+            val sys = root.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
                 ?: return@collect
             val cs = sys.combatSession ?: return@collect
             if (cs.state.isResolving) {
@@ -354,7 +354,7 @@ private fun OnCraftApp(ctx: AppContext) {
     }
 
     val galaxyState by produceState<GalaxyLoadState>(initialValue = GalaxyLoadState.Loading) {
-        value = when (val r = ctx.galaxySource.load()) {
+        value = when (val r = root.galaxySource.load()) {
             is Result.Success -> GalaxyLoadState.Ready(r.value)
             is Result.Failure -> GalaxyLoadState.Error(r.error.message ?: "galaxy load failed")
         }
@@ -379,7 +379,7 @@ private fun OnCraftApp(ctx: AppContext) {
             kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
             // c.2.3: в бою пауза определяется фазой (PLANNING = paused), не UI-флагом.
             val sysForPause = screen as? Screen.System
-            val sessionForPause = sysForPause?.let { ctx.sessionLoader(it.systemId) }
+            val sessionForPause = sysForPause?.let { root.sessionLoader(it.systemId) }
             val combatForPause = (sessionForPause as? org.oncraft.app.system.SystemSession)?.combatSession
             val inCombat = combatForPause != null
             val combatPhaseNow = combatForPause?.state?.phase
@@ -398,7 +398,7 @@ private fun OnCraftApp(ctx: AppContext) {
             var didTick = false
             while (i < step.ticksToRun) {
                 i++
-                val session = ctx.sessionLoader(sysScreen.systemId)
+                val session = root.sessionLoader(sysScreen.systemId)
                 if (session != null) {
                     renderState.capturePrev(session)
                     session.tick(1)
@@ -547,7 +547,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
                             sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                         }
-                        when (val r = ctx.galaxyEngine.land(pending)) {
+                        when (val r = root.galaxyEngine.land(pending)) {
                         is Result.Success -> {
                             val sysSession = session as? org.oncraft.app.system.SystemSession
                             sysSession?.clearAutopilot()
@@ -585,7 +585,7 @@ private fun OnCraftApp(ctx: AppContext) {
     val breadcrumb by produceState<String>(initialValue = "", breadcrumbTick) {
         val gs = galaxyState as? GalaxyLoadState.Ready ?: run { value = ""; return@produceState }
         val galaxy = gs.galaxy
-        val state = (ctx.galaxyEngine.current() as? Result.Success)?.value
+        val state = (root.galaxyEngine.current() as? Result.Success)?.value
             ?: run { value = ""; return@produceState }
         val currentScreen = screen
 
@@ -615,7 +615,7 @@ private fun OnCraftApp(ctx: AppContext) {
 
     val activeMissions = remember(breadcrumbTick, missionTick, galaxyState) {
         val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy
-        ctx.missionEngine.log().active.map { active ->
+        root.missionEngine.log().active.map { active ->
             val dest = computeMissionDestination(active, galaxy)
             val line = "📋 ${active.mission.title} (${active.progressPercent}%)"
             if (dest != null) "$line — $dest" else line
@@ -624,7 +624,7 @@ private fun OnCraftApp(ctx: AppContext) {
 
     val missionMarkers = remember(breadcrumbTick, missionTick, galaxyState) {
         val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy ?: return@remember emptyMap<String, Int>()
-        val log = ctx.missionEngine.log()
+        val log = root.missionEngine.log()
 
         val markers = mutableMapOf<String, Int>()
         log.active.forEach { active ->
@@ -652,11 +652,11 @@ private fun OnCraftApp(ctx: AppContext) {
         if (screen !is Screen.MainMenu) player?.let { p ->
             PlayerHud(
                 playerState = p,
-                ship = ctx.playerShipRef,
+                ship = root.playerShipRef,
                 currentLanguage = currentLanguage,
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
-                    ctx.questSource.language = newLang
+                    root.questSource.language = newLang
                 },
                 breadcrumb = breadcrumb,
                 activeMissions = activeMissions,
@@ -673,9 +673,9 @@ private fun OnCraftApp(ctx: AppContext) {
                 onSettingsClick = { showSettings = true },
                 onSkipHour = {
                     scope.launch {
-                        val gs = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                        val gs = (root.galaxyEngine.current() as? Result.Success)?.value
                         val sysId = gs?.currentSystemId
-                        val sys = sysId?.let { ctx.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
+                        val sys = sysId?.let { root.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
                         sys?.let { s ->
                             s.time = s.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                         }
@@ -695,7 +695,7 @@ private fun OnCraftApp(ctx: AppContext) {
                     appSettings = newSettings
                     settingsStore.save(newSettings)
                     currentLanguage = newSettings.language
-                    ctx.questSource.language = newSettings.language
+                    root.questSource.language = newSettings.language
                 },
                 onClose = { showSettings = false }
             )
@@ -723,9 +723,9 @@ private fun OnCraftApp(ctx: AppContext) {
                 is GalaxyLoadState.Ready -> {
                     // Запустить galaxyEngine ОДИН раз при загрузке галактики
                     LaunchedEffect(gs) {
-                        val current = ctx.galaxyEngine.current()
+                        val current = root.galaxyEngine.current()
                         if (current is Result.Failure) {
-                            val started = ctx.galaxyEngine.start(gs.galaxy)
+                            val started = root.galaxyEngine.start(gs.galaxy)
                             if (started is Result.Failure) {
                                 System.err.println("[Galaxy] start failed: ${started.error.message}")
                             }
@@ -743,14 +743,14 @@ private fun OnCraftApp(ctx: AppContext) {
                         is Screen.System -> {
 
                             val session = remember(s.systemId) {
-                                ctx.sessionLoader(s.systemId)
+                                root.sessionLoader(s.systemId)
                             }
 
                             // Синхронизировать galaxyEngine с этой системой
                             LaunchedEffect(s.systemId) {
                                 val readyGalaxy = galaxyState as? GalaxyLoadState.Ready
                                 if (readyGalaxy != null) {
-                                    val current = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                                    val current = (root.galaxyEngine.current() as? Result.Success)?.value
                                     val newState = org.oncraft.galaxy.model.GalaxyState.Active(
                                         galaxyId = readyGalaxy.galaxy.id,
                                         currentSystemId = s.systemId,
@@ -759,7 +759,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         fuel = current?.fuel ?: readyGalaxy.galaxy.startFuel,
                                         visitedSystemIds = (current?.visitedSystemIds ?: emptySet()) + s.systemId
                                     )
-                                    val restored = ctx.galaxyEngine.restore(readyGalaxy.galaxy, newState)
+                                    val restored = root.galaxyEngine.restore(readyGalaxy.galaxy, newState)
                                     if (restored is Result.Failure) {
                                         System.err.println("[Galaxy] restore failed: ${restored.error.message}")
                                     } else {
@@ -769,10 +769,10 @@ private fun OnCraftApp(ctx: AppContext) {
                                         val fromSystemId = current?.currentSystemId ?: ""
                                         if (fromSystemId != s.systemId) {
                                             // c.2.6: 1 час игрового времени за прыжок.
-                                            (ctx.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
+                                            (root.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
                                                 target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                                             }
-                                            ctx.eventBus.publish(
+                                            root.eventBus.publish(
                                                 org.oncraft.event.model.SystemJumpedEvent(
                                                     eventId = java.util.UUID.randomUUID().toString(),
                                                     timestampMs = System.currentTimeMillis(),
@@ -790,7 +790,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             if (session != null) {
                                 SystemMapView(
                                     session = session,
-                                    assetRegistry = ctx.assetRegistry,
+                                    assetRegistry = root.assetRegistry,
                                     renderState = renderState,
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },
@@ -873,7 +873,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                 return@launch
                                             }
                                             kotlinx.coroutines.delay(50)
-                                            val session = ctx.sessionLoader(s.systemId)
+                                            val session = root.sessionLoader(s.systemId)
                                             if (session == null) {
                                                 System.err.println("[WorldClick] session null")
                                                 return@launch
@@ -909,7 +909,7 @@ private fun OnCraftApp(ctx: AppContext) {
 
                                     onWorldDoubleClick = { coords ->
                                         scope.launch {
-                                            val session = ctx.sessionLoader(s.systemId)
+                                            val session = root.sessionLoader(s.systemId)
                                             if (session == null) return@launch
 
                                             // c.2.6: в бою double-click по планете/луне → waypoint + pendingLandId.
@@ -1078,7 +1078,7 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
                         is Screen.Planet -> {
                             val planetState by produceState<PlanetUiState>(initialValue = PlanetUiState.Loading) {
-                                value = when (val r = ctx.galaxyEngine.currentCelestialBody()) {
+                                value = when (val r = root.galaxyEngine.currentCelestialBody()) {
                                     is Result.Success -> when (val p = r.value) {
                                         null -> PlanetUiState.Error("Not on any planet")
                                         else -> PlanetUiState.Ready(p)
@@ -1098,7 +1098,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         body = ps.planet,
                                         onTakeOff = {
                                             scope.launch {
-                                                when (val r = ctx.galaxyEngine.takeOff()) {
+                                                when (val r = root.galaxyEngine.takeOff()) {
                                                     is Result.Success -> {
                                                         currentPlanetId = null
                                                         currentParentPlanetId = null
@@ -1107,7 +1107,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                         val sysId = r.value.currentSystemId
                                                         // c.3.2: 1 час за взлёт (симметрично посадке).
                                                         if (sysId.isNotBlank()) {
-                                                            (ctx.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
+                                                            (root.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                                                                 sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                                                             }
                                                             takeoffProgress = 0f
@@ -1126,7 +1126,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         },
                                         onFacilityClick = { facilityId ->
                                             scope.launch {
-                                                val r = ctx.galaxyEngine.enterFacility(facilityId)
+                                                val r = root.galaxyEngine.enterFacility(facilityId)
                                                 when (r) {
                                                     is Result.Success -> {
                                                         navigateTo(Screen.Facility(facilityId))
@@ -1144,13 +1144,13 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
                         is Screen.Facility -> {
                             val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
-                                value = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                                value = (root.galaxyEngine.current() as? Result.Success)?.value
                             }
                             val planetId = galaxyState?.currentPlanetId
                             val systemId = galaxyState?.currentSystemId
 
                             val planetResult by produceState<CelestialBody?>(initialValue = null) {
-                                value = when (val r = ctx.galaxyEngine.currentCelestialBody()) {
+                                value = when (val r = root.galaxyEngine.currentCelestialBody()) {
                                     is Result.Success -> r.value
                                     is Result.Failure -> null
                                 }
@@ -1164,7 +1164,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                 else -> {
                                     val facility = pr.facilities.find { it.id == s.facilityId }
                                     if (facility != null) {
-                                        val log = ctx.missionEngine.log()
+                                        val log = root.missionEngine.log()
                                         val readyToTurnIn = log.active.filter { a ->
                                             a.allObjectivesDone && a.mission.returnToGiver
                                                 && a.mission.giverFacilityId == facility.id
@@ -1185,7 +1185,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                             completedMissionIds = (player as? org.oncraft.player.model.PlayerState.Active)
                                                 ?.missionLog?.completed?.map { it.mission.id }?.toSet() ?: emptySet()
                                         )
-                                        val availableMissions = ctx.missionEngine.availableAt(
+                                        val availableMissions = root.missionEngine.availableAt(
                                             systemId = systemId ?: "",
                                             planetId = planetId ?: "",
                                             facilityId = facility.id,
@@ -1195,7 +1195,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         val contractMissions = availableMissions.filter { it.isContract }
 
                                         // Available quests here
-                                        val allQuests = ctx.questIndexSource.scan(currentLanguage)
+                                        val allQuests = root.questIndexSource.scan(currentLanguage)
                                         val context = org.oncraft.quest.model.QuestTriggerContext(
                                             systemId = systemId,
                                             planetId = planetId,
@@ -1223,29 +1223,29 @@ private fun OnCraftApp(ctx: AppContext) {
                                             onTurnIn = { missionId ->
                                                 scope.launch {
                                                     // ВАЖНО: найти активную миссию ДО complete — она удалится
-                                                    val activeBefore = ctx.missionEngine.log().findActive(missionId)
+                                                    val activeBefore = root.missionEngine.log().findActive(missionId)
                                                     val missionToComplete = activeBefore?.mission
 
-                                                    val completeResult = ctx.missionEngine.complete(missionId)
+                                                    val completeResult = root.missionEngine.complete(missionId)
                                                     when (completeResult) {
                                                         is Result.Success -> {
-                                                            val ps = (ctx.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
+                                                            val ps = (root.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
                                                             if (ps != null) {
-                                                                ctx.playerEngine.restore(ps.withMissionLog(completeResult.value))
+                                                                root.playerEngine.restore(ps.withMissionLog(completeResult.value))
 
                                                                 if (missionToComplete != null) {
                                                                     val reward = missionToComplete.reward
                                                                     System.err.println("[Mission] turn in '$missionId': reward=${reward.credits}cr, items=${reward.items.size}, rep=${reward.reputation.size}")
                                                                     if (reward.credits > 0) {
-                                                                        val cr = ctx.playerEngine.addCredits(reward.credits)
+                                                                        val cr = root.playerEngine.addCredits(reward.credits)
                                                                         if (cr is Result.Failure) System.err.println("[Mission] addCredits failed: ${cr.error.message}")
                                                                     }
                                                                     reward.reputation.forEach { (f, d) ->
-                                                                        val rr = ctx.playerEngine.addReputation(f, d)
+                                                                        val rr = root.playerEngine.addReputation(f, d)
                                                                         if (rr is Result.Failure) System.err.println("[Mission] addReputation failed: ${rr.error.message}")
                                                                     }
                                                                     reward.items.forEach { item ->
-                                                                        val ri = ctx.playerEngine.addItem(item, 1)
+                                                                        val ri = root.playerEngine.addItem(item, 1)
                                                                         if (ri is Result.Failure) System.err.println("[Mission] addItem failed: ${ri.error.message}")
                                                                     }
                                                                 } else {
@@ -1263,7 +1263,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                             },
                                             onBack = {
                                                 scope.launch {
-                                                    ctx.galaxyEngine.exitFacility()
+                                                    root.galaxyEngine.exitFacility()
                                                     currentFacilityId = null
                                                     if (planetId != null) navigateTo(Screen.Planet(planetId))
                                                     else navigateTo(Screen.Galaxy)
@@ -1281,8 +1281,8 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
                         }
                         is Screen.Dialogue -> {
-                            val de = ctx.dialogueEngine
-                            val registry = ctx.dialogueRegistry
+                            val de = root.dialogueEngine
+                            val registry = root.dialogueRegistry
                             val dialogue = registry.get(s.dialogueId)
                             
                             if (dialogue == null) {
@@ -1326,7 +1326,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                                                 
                                                                 // Применить все actions последовательно
                                                                 exec.executedActions.forEach { action ->
-                                                                    val applyResult = ctx.dialogueActionApplier.apply(action)
+                                                                    val applyResult = root.dialogueActionApplier.apply(action)
                                                                     if (applyResult is Result.Failure) {
                                                                         System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
                                                                     }
@@ -1366,8 +1366,8 @@ private fun OnCraftApp(ctx: AppContext) {
                         is Screen.TasksList -> {
                             // c.11.1: suspend-вызовы через produceState.
                             val tasksData by produceState<TasksData?>(initialValue = null, screen, missionTick, playerRefresh) {
-                                val gs = (ctx.galaxyEngine.current() as? Result.Success)?.value
-                                val allQ = ctx.questIndexSource.scan(currentLanguage)
+                                val gs = (root.galaxyEngine.current() as? Result.Success)?.value
+                                val allQ = root.questIndexSource.scan(currentLanguage)
                                 val qctx = org.oncraft.quest.model.QuestTriggerContext(
                                     systemId = gs?.currentSystemId,
                                     planetId = gs?.currentPlanetId,
@@ -1377,11 +1377,11 @@ private fun OnCraftApp(ctx: AppContext) {
                                 val availQ = allQ.filter { q ->
                                     q.triggers.isEmpty() || q.triggers.any { it.matches(qctx) }
                                 }
-                                val p = (ctx.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
+                                val p = (root.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
                                 val prog = org.oncraft.mission.engine.PlayerProgress(
                                     completedMissionIds = p?.missionLog?.completed?.map { it.mission.id }?.toSet() ?: emptySet()
                                 )
-                                val availM = ctx.missionEngine.availableAt(
+                                val availM = root.missionEngine.availableAt(
                                     systemId = gs?.currentSystemId ?: "",
                                     planetId = gs?.currentPlanetId ?: "",
                                     facilityId = s.facilityId,
@@ -1417,22 +1417,22 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
                         is Screen.TaskMission -> {
                             val mId = s.missionId
-                            val mission = ctx.missionRegistry.get(mId)
+                            val mission = root.missionRegistry.get(mId)
                             MissionScreen(
                                 available = if (mission != null) listOf(mission) else emptyList(),
-                                active = ctx.missionEngine.log().active,
-                                completed = ctx.missionEngine.log().completed,
+                                active = root.missionEngine.log().active,
+                                completed = root.missionEngine.log().completed,
                                 showAvailable = true,
                                 onAccept = { missionId ->
                                     scope.launch {
-                                        val p = (ctx.playerEngine.current() as? Result.Success)?.value
+                                        val p = (root.playerEngine.current() as? Result.Success)?.value
                                         if (p is org.oncraft.player.model.PlayerState.Active) {
                                             val prog = org.oncraft.mission.engine.PlayerProgress(
                                                 completedMissionIds = p.missionLog.completed.map { it.mission.id }.toSet()
                                             )
-                                            val r = ctx.missionEngine.accept(missionId, prog)
+                                            val r = root.missionEngine.accept(missionId, prog)
                                             if (r is Result.Success) {
-                                                ctx.playerEngine.restore(p.withMissionLog(r.value))
+                                                root.playerEngine.restore(p.withMissionLog(r.value))
                                                 playerRefresh++
                                                 missionTick++
                                             } else if (r is Result.Failure) {
@@ -1447,10 +1447,10 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
                         is Screen.QuestList -> {
                             val allQuests = remember(currentLanguage) {
-                                ctx.questIndexSource.scan(currentLanguage)
+                                root.questIndexSource.scan(currentLanguage)
                             }
                             val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
-                                value = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                                value = (root.galaxyEngine.current() as? Result.Success)?.value
                             }
                             val context = QuestTriggerContext(
                                 systemId = galaxyState?.currentSystemId,
@@ -1478,9 +1478,9 @@ private fun OnCraftApp(ctx: AppContext) {
                                 // При смене языка — сбросить и перезагрузить
                                 questLoadedQuestId = null
                                 questError = null
-                                val loadResult = ctx.questSource.load(s.fileName)
+                                val loadResult = root.questSource.load(s.fileName)
                                 if (loadResult is Success) {
-                                    val startResult = ctx.questEngine.start(loadResult.value)
+                                    val startResult = root.questEngine.start(loadResult.value)
                                     if (startResult is Success) {
                                         questLoadedQuestId = startResult.value.questId
                                         questTick++
@@ -1493,14 +1493,14 @@ private fun OnCraftApp(ctx: AppContext) {
                             }
 
                             val questState by produceState<org.oncraft.quest.model.QuestState?>(initialValue = null, questTick) {
-                                val r = ctx.questEngine.current()
+                                val r = root.questEngine.current()
                                 value = if (r is Success) r.value else null
                             }
                             val transitions by produceState<List<org.oncraft.quest.model.Transition>>(initialValue = emptyList(), questTick) {
-                                val r = ctx.questEngine.availableTransitions()
+                                val r = root.questEngine.availableTransitions()
                                 value = if (r is Success) r.value ?: emptyList() else emptyList()
                             }
-                            val currentQuest = ctx.questEngine.currentQuestSync()
+                            val currentQuest = root.questEngine.currentQuestSync()
 
                             if (questError != null) {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -1543,7 +1543,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                         questStatus = status,
                                         onTransitionClick = { transitionId ->
                                             scope.launch {
-                                                val r = ctx.questEngine.choose(transitionId)
+                                                val r = root.questEngine.choose(transitionId)
                                                 if (r is Success) {
                                                     questTick++
                                                 } else if (r is Failure) {
@@ -1564,13 +1564,13 @@ private fun OnCraftApp(ctx: AppContext) {
                             val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(
                                 initialValue = null, missionTick
                             ) {
-                                value = (ctx.galaxyEngine.current() as? Result.Success)?.value
+                                value = (root.galaxyEngine.current() as? Result.Success)?.value
                             }
 
                             val progress by produceState<org.oncraft.mission.engine.PlayerProgress>(
                                 initialValue = org.oncraft.mission.engine.PlayerProgress.EMPTY
                             ) {
-                                val ps = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState
+                                val ps = (root.playerEngine.current() as? Result.Success)?.value as? PlayerState
                                 if (ps == null || ps !is PlayerState.Active) {
                                     value = org.oncraft.mission.engine.PlayerProgress.EMPTY
                                 } else {
@@ -1596,7 +1596,7 @@ private fun OnCraftApp(ctx: AppContext) {
                                     val sid = gs.currentSystemId ?: ""
                                     val pid = gs.currentPlanetId ?: ""
                                     val fid = gs.currentFacilityId ?: ""
-                                    val result = ctx.missionEngine.availableAt(
+                                    val result = root.missionEngine.availableAt(
                                         systemId = sid,
                                         planetId = pid,
                                         facilityId = fid,
@@ -1609,7 +1609,7 @@ private fun OnCraftApp(ctx: AppContext) {
                             val log by produceState<org.oncraft.mission.model.MissionLog>(
                                 initialValue = org.oncraft.mission.model.MissionLog.EMPTY, missionTick
                             ) {
-                                value = ctx.missionEngine.log()
+                                value = root.missionEngine.log()
                             }
 
                             val showAvailable = s.returnTo is Screen.Facility
@@ -1622,12 +1622,12 @@ private fun OnCraftApp(ctx: AppContext) {
                                 onAccept = { missionId ->
                                     scope.launch {
                                         val prog = progress
-                                        val r = ctx.missionEngine.accept(missionId, prog)
+                                        val r = root.missionEngine.accept(missionId, prog)
                                         if (r is Success) {
-                                            val updatedPlayer = (ctx.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
+                                            val updatedPlayer = (root.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
                                                 ?: return@launch
                                             val updated = updatedPlayer.withMissionLog(r.value)
-                                            ctx.playerEngine.restore(updated)
+                                            root.playerEngine.restore(updated)
                                             missionTick++
                                         }
                                     }
