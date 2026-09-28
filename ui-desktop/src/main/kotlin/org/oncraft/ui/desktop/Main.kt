@@ -483,7 +483,7 @@ private fun OnCraftApp(ctx: AppContext) {
                         }
 
                         // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
-                        if (!sysSnap?.combatSession?.state?.isResolving!!) {
+                        if (sysSnap?.combatSession?.state?.isResolving != true) {
                             combatShotsPlayedCount = 0
                         }
                     }

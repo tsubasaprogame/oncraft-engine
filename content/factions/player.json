@@ -1,0 +1,9 @@
+{
+  "id": "player",
+  "name": "Player",
+  "description": "The player character.",
+  "startingReputation": 0,
+  "hostileTo": [],
+  "alliedTo": [],
+  "aiProfile": "default"
+}
