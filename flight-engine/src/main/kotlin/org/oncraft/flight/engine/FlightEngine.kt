@@ -34,6 +34,20 @@ class FlightEngine(
     private val maxDecel = 2.0   // тормозит в 2.5x охотнее, чем ускоряется
 
     /**
+     * TD-20.8: скорость корабля масштабируется от ShipInstance.speed.
+     * Базовая скорость 5 = maxSpeed как есть. speed 10 = 2x, speed 4 = 0.8x.
+     */
+    private fun effectiveMaxSpeed(ship: ShipInSpace): Double {
+        val s = ship.ship.speed.coerceAtLeast(1)
+        return maxSpeed * (s.toDouble() / 5.0)
+    }
+
+    private fun effectiveMaxAccel(ship: ShipInSpace): Double {
+        val s = ship.ship.speed.coerceAtLeast(1)
+        return maxAccel * (s.toDouble() / 5.0)
+    }
+
+    /**
      * Обновить состояние системы за один тик.
      *
      * Для каждого корабля:
@@ -57,7 +71,7 @@ class FlightEngine(
         map: StarSystem
     ): ShipInSpace {
         val newHeading = ship.heading + command.turn * maxTurnRatePerTick
-        val acceleration = command.thrust * maxAccel
+        val acceleration = command.thrust * effectiveMaxAccel(ship)
         val newVx = ship.velocity.vx + acceleration * cos(newHeading)
         val newVy = ship.velocity.vy + acceleration * sin(newHeading)
 
@@ -96,7 +110,7 @@ class FlightEngine(
         // Формула тормозного пути: v² = 2·a·s → v = sqrt(2·a·s).
         // s = dist (без вычета stoppingDist) — плавнее, без скачка в 0.
         val safeSpeed = kotlin.math.sqrt(2.0 * maxDecel * dist)
-            .coerceAtMost(maxSpeed)
+            .coerceAtMost(effectiveMaxSpeed(ship))
 
         // Жёсткий deadzone: остановиться на dist <= 2.0, если скорость невелика,
         // ИЛИ при overshoot (velocity направлена от цели).
@@ -145,9 +159,10 @@ class FlightEngine(
         safeSpeed
 
         // Продольная: тянем к safeSpeed шагом до maxAccel
+        val accel = effectiveMaxAccel(ship)
         val newVAlong = when {
-            vAlong < safeSpeed -> (vAlong + maxAccel).coerceAtMost(safeSpeed)
-            vAlong > safeSpeed -> (vAlong - maxAccel).coerceAtLeast(safeSpeed)
+            vAlong < safeSpeed -> (vAlong + accel).coerceAtMost(safeSpeed)
+            vAlong > safeSpeed -> (vAlong - accel).coerceAtLeast(safeSpeed)
             else -> vAlong
         }
 
