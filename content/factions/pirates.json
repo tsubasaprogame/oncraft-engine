@@ -3,7 +3,7 @@
   "name": "Pirate Clans",
   "description": "Loose alliance of raiders. Hostile to Federation.",
   "startingReputation": -10,
-  "hostileTo": ["federation", "traders"],
+  "hostileTo": ["federation", "traders", "player"],
   "alliedTo": [],
   "aiProfile": "pirate_aggressive"
 }
