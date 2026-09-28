@@ -40,6 +40,8 @@ import org.oncraft.quest.model.validation.QuestValidator
 import org.oncraft.app.source.FileQuestIndexSource
 import org.oncraft.app.source.FileModuleSource
 import org.oncraft.blueprint.model.ModuleRegistry
+import org.oncraft.app.source.FileAiProfileSource
+import org.oncraft.combat.model.AiProfileRegistry
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.QuestCompletedRule
 import org.oncraft.ship.model.ShipInstance
@@ -86,6 +88,7 @@ class AppContext(
     val missionSource: FileMissionSource,
     val dialogueSource: FileDialogueSource,
     val moduleSource: FileModuleSource,
+    val aiProfileSource: FileAiProfileSource,
 
     val templateRegistry: TemplateRegistry,
     val factionRegistry: FactionRegistry,
@@ -93,6 +96,7 @@ class AppContext(
     val missionRegistry: MissionRegistry,
     val dialogueRegistry: DialogueRegistry,
     val moduleRegistry: ModuleRegistry,
+    val aiProfileRegistry: AiProfileRegistry,
     val assetSource: FileAssetDefaultsSource,
     val assetRegistry: AssetRegistry,
 
@@ -581,6 +585,23 @@ suspend fun createAppContext(args: Array<String>): AppContext {
     validModules.forEach { moduleRegistry.register(it) }
     System.err.println("Loaded ${moduleRegistry.size()} modules")
 
+        // 10.6 AiProfiles (TD-20.5)
+    val aiProfilesDir = Paths.get(
+        System.getProperty("oncraft.aiProfiles.dir") ?: "content/ai_profiles"
+    )
+    val aiProfileSource = FileAiProfileSource(aiProfilesDir)
+    val aiProfileRegistry = AiProfileRegistry()
+    val loadedAiProfiles = when (val loaded = aiProfileSource.load()) {
+        is Result.Success -> loaded.value
+        is Result.Failure -> {
+            System.err.println("Warning: ${loaded.error.message}")
+            emptyList()
+        }
+    }
+    val validAiProfiles = filterDuplicates(loadedAiProfiles, { it.id }, "ai_profile")
+    validAiProfiles.forEach { aiProfileRegistry.register(it) }
+    System.err.println("Loaded ${aiProfileRegistry.size()} ai profiles")
+
     // 10.7 Asset defaults
     val assetDefaultsDir = Paths.get(
         System.getProperty("oncraft.assetDefaults.dir")
@@ -784,12 +805,14 @@ suspend fun createAppContext(args: Array<String>): AppContext {
         missionSource = missionSource,
         dialogueSource = dialogueSource,
         moduleSource = moduleSource,
+        aiProfileSource = aiProfileSource,
         templateRegistry = templateRegistry,
         factionRegistry = factionRegistry,
         blueprintRegistry = blueprintRegistry,
         missionRegistry = missionRegistry,
         dialogueRegistry = dialogueRegistry,
         moduleRegistry = moduleRegistry,
+        aiProfileRegistry = aiProfileRegistry,
         assetSource = assetSource,
         assetRegistry = assetRegistry,
         eventBus = eventBus,
