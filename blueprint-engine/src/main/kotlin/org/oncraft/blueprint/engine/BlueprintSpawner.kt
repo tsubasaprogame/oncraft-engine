@@ -30,7 +30,7 @@ class BlueprintSpawner(
         rng: Random = Random.Default
     ): SpawnedEntity {
 
-        val ship = blueprint.ship?.let { spawnShip(it, coordinates, rng) }
+        val ship = blueprint.ship?.let { spawnShip(it, blueprint.inventory, coordinates, rng) }
         val pilot = blueprint.pilot?.let { spawnPilot(it) }
         val inventory = spawnInventory(blueprint)
         val loot = lootRoller.roll(blueprint.loot, rng)
@@ -51,6 +51,7 @@ class BlueprintSpawner(
 
     private fun spawnShip(
         blueprint: org.oncraft.blueprint.model.ShipBlueprint,
+        entityInventory: List<org.oncraft.blueprint.model.ItemRef>,
         coordinates: Coordinates,
         rng: Random
     ): org.oncraft.ship.model.ShipInstance {
@@ -74,8 +75,10 @@ class BlueprintSpawner(
 
         // Применить override stats из blueprint
         val withStats = applyShipStats(base, blueprint.stats)
-        return if (blueprint.slots.isEmpty()) withStats
-               else withStats.copy(slots = blueprint.slots)
+        val withSlots = if (blueprint.slots.isEmpty()) withStats
+                        else withStats.copy(slots = blueprint.slots)
+        // TD-20.8b: установить equipped-модули из inventory в пустые слоты
+        return installEquippedModules(withSlots, entityInventory)
     }
 
     private fun applyShipStats(
@@ -136,5 +139,32 @@ class BlueprintSpawner(
             inv = inv.add(item)
         }
         return inv
+    }
+
+    /**
+     * TD-20.8b: проходит по inventory, для каждого equipped=true —
+     * устанавливает moduleId в первый подходящий по типу пустой слот.
+     */
+    private fun installEquippedModules(
+        ship: org.oncraft.ship.model.ShipInstance,
+        inventory: List<org.oncraft.blueprint.model.ItemRef>
+    ): org.oncraft.ship.model.ShipInstance {
+        if (inventory.isEmpty()) return ship
+        val equipped = inventory.filter { it.equipped }
+        if (equipped.isEmpty()) return ship
+
+        var slots = ship.slots
+        for (item in equipped) {
+            // Найти первый пустой WEAPON-слот (MVP: все equipped — оружие).
+            val idx = slots.indexOfFirst { slot ->
+                slot.type == org.oncraft.entity.model.SlotType.WEAPON &&
+                    slot.isEmpty
+            }
+            if (idx < 0) continue
+            slots = slots.toMutableList().also { list ->
+                list[idx] = list[idx].copy(moduleId = item.templateId)
+            }
+        }
+        return ship.copy(slots = slots)
     }
 }
