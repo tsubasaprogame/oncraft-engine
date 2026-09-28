@@ -1,0 +1,14 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+dependencies {
+    api(project(":core"))
+    api(project(":slices-core"))
+    api(project(":slices-content"))
+    api(project(":slices-registry"))
+    api(project(":slices-domain"))
+    testImplementation(libs.kotlin.test)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
+}
