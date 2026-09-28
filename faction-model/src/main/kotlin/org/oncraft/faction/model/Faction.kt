@@ -12,7 +12,8 @@ data class Faction(
     @JsonProperty("description") val description: String = "",
     @JsonProperty("startingReputation") val startingReputation: Int = 0,
     @JsonProperty("hostileTo") val hostileTo: List<String> = emptyList(),
-    @JsonProperty("alliedTo") val alliedTo: List<String> = emptyList()
+    @JsonProperty("alliedTo") val alliedTo: List<String> = emptyList(),
+    @JsonProperty("aiProfile") val aiProfile: String = "default"
 ) {
     init {
         require(id.isNotBlank()) { "faction id must not be blank" }

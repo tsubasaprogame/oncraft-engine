@@ -1,0 +1,14 @@
+{
+  "id": "default",
+  "name": "Default",
+  "description": "Baseline profile: keeps distance, returns fire, retreats at critical damage.",
+  "aggression": 0.5,
+  "targetStrategy": "CLOSEST",
+  "lowHpBehavior": "RETREAT",
+  "evasionWeight": 0.3,
+  "focusFireWeight": 0.5,
+  "distanceWeight": 0.5,
+  "retreatHpThreshold": 0.2,
+  "priorityModules": [],
+  "protectModules": []
+}

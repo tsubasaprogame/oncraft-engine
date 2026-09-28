@@ -4,5 +4,6 @@
   "description": "Unaligned civilians. Bar owners, merchants, bystanders. No agenda, no weapons - just living.",
   "startingReputation": 0,
   "hostileTo": [],
-  "alliedTo": []
+  "alliedTo": [],
+  "aiProfile": "trader_cautious"
 }

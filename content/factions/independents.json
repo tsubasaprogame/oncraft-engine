@@ -4,5 +4,6 @@
   "description": "Free systems. No central allegiance.",
   "startingReputation": 0,
   "hostileTo": [],
-  "alliedTo": []
+  "alliedTo": [],
+  "aiProfile": "trader_cautious"
 }

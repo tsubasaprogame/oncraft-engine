@@ -1,0 +1,14 @@
+{
+  "id": "patrol_disciplined",
+  "name": "Patrol Doctrine",
+  "description": "Patrol AI: follows strict engagement rules. Focuses on threats, maintains formation.",
+  "aggression": 0.5,
+  "targetStrategy": "STRONGEST",
+  "lowHpBehavior": "RETREAT",
+  "evasionWeight": 0.6,
+  "focusFireWeight": 0.9,
+  "distanceWeight": 0.7,
+  "retreatHpThreshold": 0.3,
+  "priorityModules": ["WEAPON", "SHIELD"],
+  "protectModules": ["ENGINE", "REACTOR"]
+}

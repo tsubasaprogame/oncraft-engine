@@ -1,0 +1,14 @@
+{
+  "id": "pirate_aggressive",
+  "name": "Raiding Frenzy",
+  "description": "Pirate AI: rushes in, focuses fire, ignores retreat. Classic bandit tactics.",
+  "aggression": 0.9,
+  "targetStrategy": "WEAKEST",
+  "lowHpBehavior": "HOLD_POSITION",
+  "evasionWeight": 0.1,
+  "focusFireWeight": 0.8,
+  "distanceWeight": 0.2,
+  "retreatHpThreshold": 0.05,
+  "priorityModules": ["ENGINE", "REACTOR"],
+  "protectModules": ["SHIELD"]
+}
