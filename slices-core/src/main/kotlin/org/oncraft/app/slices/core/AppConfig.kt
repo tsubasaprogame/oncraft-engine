@@ -30,5 +30,31 @@ data class AppConfig(
                 systemsDir = systemsDir,
             )
         }
+
+        /**
+         * TD-6c: из args CLI/UI. args[0] — путь к quests-dir (опционально).
+         * Если пусто — берётся из system property.
+         */
+        fun fromArgs(args: Array<String>): AppConfig {
+            val baseDir = try {
+                val argPath = args.getOrElse(0) { "" }
+                if (argPath.isNotBlank()) Paths.get(argPath)
+                else Paths.get(System.getProperty("oncraft.quests.dir") ?: "quests")
+            } catch (e: Exception) {
+                Paths.get("quests")
+            }
+            val saveDir = Paths.get(
+                System.getProperty("oncraft.saves.dir") ?: "saves"
+            )
+            val systemsDir = Paths.get(
+                System.getProperty("oncraft.systems.dir") ?: "content/systems"
+            )
+            return AppConfig(
+                baseDir = baseDir,
+                saveDir = saveDir,
+                gameSeed = System.currentTimeMillis(),
+                systemsDir = systemsDir,
+            )
+        }
     }
 }
