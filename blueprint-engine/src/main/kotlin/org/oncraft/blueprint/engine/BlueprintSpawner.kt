@@ -21,6 +21,7 @@ import kotlin.random.Random
  */
 class BlueprintSpawner(
     private val templates: TemplateRegistry,
+    private val moduleRegistry: org.oncraft.blueprint.model.ModuleRegistry,
     private val lootRoller: LootRoller = LootRoller()
 ) {
 
@@ -155,10 +156,10 @@ class BlueprintSpawner(
 
         var slots = ship.slots
         for (item in equipped) {
-            // Найти первый пустой WEAPON-слот (MVP: все equipped — оружие).
+            // Проверить что модуль подходит слоту по типу.
+            val moduleBp = moduleRegistry.get(item.templateId) ?: continue
             val idx = slots.indexOfFirst { slot ->
-                slot.type == org.oncraft.entity.model.SlotType.WEAPON &&
-                    slot.isEmpty
+                slot.type == moduleBp.type && slot.isEmpty
             }
             if (idx < 0) continue
             slots = slots.toMutableList().also { list ->
