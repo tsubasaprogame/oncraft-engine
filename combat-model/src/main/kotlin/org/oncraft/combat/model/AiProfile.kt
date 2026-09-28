@@ -128,36 +128,36 @@ data class AiProfile @JsonCreator constructor(
 /**
  * Стратегия выбора целей ИИ.
  */
-sealed interface TargetStrategy {
+enum class TargetStrategy {
     /** Бить самую слабую цель (минимальный HP). */
-    data object WEAKEST : TargetStrategy
+    WEAKEST,
 
     /** Бить ближайшую цель. */
-    data object CLOSEST : TargetStrategy
+    CLOSEST,
 
     /** Бить самую далёкую цель. */
-    data object FARTHEST : TargetStrategy
+    FARTHEST,
 
     /** Бить цель с наибольшим HP (танк). */
-    data object STRONGEST : TargetStrategy
+    STRONGEST,
 
     /** Бить случайную цель. */
-    data object RANDOM : TargetStrategy
+    RANDOM,
 
     /** Бить цель, наносящую больше всего урона. */
-    data object HIGHEST_DPS : TargetStrategy
+    HIGHEST_DPS
 }
 
 /**
  * Поведение ИИ при низком HP (≤30% hull).
  */
-sealed interface LowHpBehavior {
+enum class LowHpBehavior {
     /** Стоять и драться до конца. */
-    data object HOLD_POSITION : LowHpBehavior
+    HOLD_POSITION,
 
     /** Пытаться отступить. */
-    data object RETREAT : LowHpBehavior
+    RETREAT,
 
     /** Пытаться скрыться (если есть модуль stealth). */
-    data object SURRENDER : LowHpBehavior
+    SURRENDER
 }
