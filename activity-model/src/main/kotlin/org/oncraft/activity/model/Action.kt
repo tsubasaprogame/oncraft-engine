@@ -1,0 +1,31 @@
+package org.oncraft.activity.model
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonProperty
+
+/**
+ * TD-21: действие при завершении Step.
+ *
+ * Все поля опциональны — используются в зависимости от type.
+ */
+data class Action @JsonCreator constructor(
+    @JsonProperty("type") val type: ActionType,
+    // GIVE_CREDITS
+    @JsonProperty("amount") val amount: Long = 0,
+    // GIVE_ITEM
+    @JsonProperty("itemId") val itemId: String? = null,
+    @JsonProperty("count") val count: Int = 1,
+    // ADD_REPUTATION
+    @JsonProperty("factionId") val factionId: String? = null,
+    @JsonProperty("delta") val delta: Int = 0,
+    // UNLOCK_ACTIVITY
+    @JsonProperty("activityId") val activityId: String? = null,
+    // UNLOCK_FACILITY
+    @JsonProperty("facilityId") val facilityId: String? = null,
+    // SET_FLAG
+    @JsonProperty("key") val key: String? = null,
+    @JsonProperty("value") val value: String? = null,
+    // PUBLISH_EVENT
+    @JsonProperty("eventType") val eventType: String? = null,
+    @JsonProperty("payload") val payload: Map<String, String> = emptyMap(),
+)
