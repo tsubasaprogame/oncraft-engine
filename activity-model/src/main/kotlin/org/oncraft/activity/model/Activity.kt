@@ -1,0 +1,77 @@
+package org.oncraft.activity.model
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+
+/**
+ * TD-21: единая модель задания.
+ *
+ * Заменяет Mission + Quest (.qm/.qmm) + Dialogue-ветку.
+ * Immutable. Один JSON = одна Activity.
+ * Может генерироваться моддером или LLM.
+ */
+data class Activity @JsonCreator constructor(
+    @JsonProperty("id") val id: String,
+    @JsonProperty("kind") val kind: ActivityKind,
+    @JsonProperty("title") val title: String,
+    @JsonProperty("description") val description: String = "",
+    @JsonProperty("steps") val steps: List<Step>,
+    @JsonProperty("reward") val reward: Reward = Reward.EMPTY,
+    @JsonProperty("source") val source: ActivitySource,
+    @JsonProperty("repeatable") val repeatable: Boolean = false,
+    @JsonProperty("version") val version: Int = 1,
+    @JsonProperty("tags") val tags: List<String> = emptyList(),
+) {
+    init {
+        require(id.isNotBlank()) { "Activity.id must not be blank" }
+        require(title.isNotBlank()) { "Activity.title must not be blank" }
+        require(steps.isNotEmpty()) { "Activity.steps must not be empty" }
+        require(version >= 1) { "Activity.version must be >= 1" }
+    }
+
+    @get:JsonIgnore
+    val firstStep: Step get() = steps.first()
+
+    @get:JsonIgnore
+    val isLore: Boolean get() = kind == ActivityKind.LORE
+
+    @get:JsonIgnore
+    val isWork: Boolean get() = kind == ActivityKind.WORK
+
+    @get:JsonIgnore
+    val isStory: Boolean get() = kind == ActivityKind.STORY
+
+    /**
+     * Найти Step по id.
+     */
+    fun stepById(stepId: String): Step? = steps.find { it.id == stepId }
+
+    /**
+     * Вернуть все достижимые nextStepId (для валидации).
+     */
+    @get:JsonIgnore
+    val reachableStepIds: Set<String>
+        get() {
+            val result = mutableSetOf<String>()
+            steps.forEach { s ->
+                s.nextStepId?.let { result += it }
+                s.choices.forEach { c -> c.nextStepId?.let { result += it } }
+            }
+            return result
+        }
+
+    /**
+     * Есть ли шаги, которые никто не указывает как next — их можно
+     * достичь только как firstStep.
+     */
+    @get:JsonIgnore
+    val orphanStepIds: Set<String>
+        get() {
+            val reachable = reachableStepIds
+            return steps.map { it.id }
+                .filter { it != firstStep.id }
+                .filter { it !in reachable }
+                .toSet()
+        }
+}
