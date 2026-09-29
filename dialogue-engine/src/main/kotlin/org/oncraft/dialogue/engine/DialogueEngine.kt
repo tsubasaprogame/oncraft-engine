@@ -37,7 +37,11 @@ class DialogueEngine(
 
     private val sessions = mutableMapOf<String, DialogueSession>()
 
-    override fun start(dialogueId: String, npcId: String, playerId: String): Result<DialogueSession> {
+    override fun start(
+        dialogueId: String,
+        npcId: String,
+        playerId: String,
+    ): Result<DialogueSession> {
         val dialogue = registry.get(dialogueId)
             ?: return Result.Failure(OnCraftError.DialogueNotFound("Dialogue not found: $dialogueId"))
 
