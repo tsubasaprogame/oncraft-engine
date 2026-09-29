@@ -14,7 +14,8 @@ import org.oncraft.player.model.*
 class PlayerEngine(
     override val playerId: String,
     initialState: PlayerState,
-    private val eventBus: EventBus? = null
+    private val eventBus: EventBus? = null,
+    private val playerSource: org.oncraft.player.model.PlayerSource? = null
 ) : PlayerEngineAPI {
 
     init {
@@ -180,11 +181,16 @@ class PlayerEngine(
 
     override suspend fun restore(state: PlayerState): Result<PlayerState> {
         if (state.playerId != this.playerId) {
-            return Result.Failure(OnCraftError.PlayerNotFound(
-                "State player ${state.playerId} != engine player $playerId"
+            return Result.Failure(OnCraftError.EngineError(
+                "playerId mismatch: ${state.playerId} != $playerId"
             ))
         }
         currentState = state
+        try {
+            playerSource?.save(state)
+        } catch (e: Exception) {
+            System.err.println("[PlayerEngine] save failed: ${e.message}")
+        }
         return Result.Success(state)
     }
 }

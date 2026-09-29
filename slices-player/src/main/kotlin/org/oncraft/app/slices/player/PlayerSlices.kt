@@ -2,6 +2,7 @@ package org.oncraft.app.slices.player
 
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
 import org.oncraft.app.settings.SettingsStore
+import org.oncraft.app.slices.content.ContentSlices
 import org.oncraft.app.slices.core.AppConfig
 import org.oncraft.app.slices.core.CoreSlices
 import org.oncraft.app.slices.domain.DomainSlices
@@ -27,13 +28,14 @@ data class PlayerSlices(
         fun load(
             config: AppConfig,
             core: CoreSlices,
+            content: ContentSlices,
             registry: RegistrySlices,
             domain: DomainSlices,
         ): PlayerSlices {
             val settingsStore = SettingsStore(config.saveDir.toFile())
 
             val playerFactory: (String, PlayerState) -> PlayerEngine =
-                { playerId, initial -> PlayerEngine(playerId, initial, eventBus = core.eventBus) }
+                { playerId, initial -> PlayerEngine(playerId, initial, eventBus = core.eventBus, playerSource = content.playerSource) }
 
             val dialogueActionApplierFactory: (PlayerEngine, MissionEngine) -> PlayerDialogueActionApplier =
                 { playerEngine, missionEngine -> PlayerDialogueActionApplier(playerEngine, missionEngine) }

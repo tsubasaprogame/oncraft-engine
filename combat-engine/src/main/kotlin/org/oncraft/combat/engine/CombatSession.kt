@@ -32,7 +32,8 @@ class CombatSession(
     private val map: StarSystem,
     initialState: CombatState,
     private val playerIds: Set<String>,
-    private val engine: CombatEngine = CombatEngine(),
+    private val eventBus: org.oncraft.event.model.EventBus? = null,
+    private val engine: CombatEngine = CombatEngine(eventBus = eventBus),
     private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
     private val aiProfileResolver: (String?) -> AiProfile? = { null },
     private val isHostile: (String?, String?) -> Boolean = { _, _ -> false }

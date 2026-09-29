@@ -767,23 +767,9 @@ private fun OnCraftApp(root: RootSlices) {
                                     } else {
                                         currentPlanetId = null
                                         currentParentPlanetId = null
-                                        // Публикуем SystemJumpedEvent, чтобы missionEngine.progress() сработал
-                                        val fromSystemId = current?.currentSystemId ?: ""
-                                        if (fromSystemId != s.systemId) {
-                                            // c.2.6: 1 час игрового времени за прыжок.
-                                            (root.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
-                                                target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
-                                            }
-                                            root.eventBus.publish(
-                                                org.oncraft.event.model.SystemJumpedEvent(
-                                                    eventId = java.util.UUID.randomUUID().toString(),
-                                                    timestampMs = System.currentTimeMillis(),
-                                                    fromSystemId = fromSystemId,
-                                                    toSystemId = s.systemId,
-                                                    fuelCost = 0,
-                                                    fuelLeft = newState.fuel
-                                                )
-                                            )
+                                        // c.2.6: 1 час игрового времени за прыжок.
+                                        (root.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
+                                            target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                                         }
                                     }
                                 }

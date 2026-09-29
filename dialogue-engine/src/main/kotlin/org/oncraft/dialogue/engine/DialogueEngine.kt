@@ -30,7 +30,8 @@ data class DialogueSession(
  * внутреннюю сессию и возвращает новый DialogueState.
  */
 class DialogueEngine(
-    private val registry: DialogueRegistry
+    private val registry: DialogueRegistry,
+    private val eventBus: org.oncraft.event.model.EventBus? = null
 ) : DialogueEngineAPI {
 
     private val sessions = mutableMapOf<String, DialogueSession>()
@@ -124,6 +125,18 @@ class DialogueEngine(
     }
 
     override fun closeSession(sessionId: String): Boolean {
+        val session = sessions[sessionId]
+        if (session != null && eventBus != null) {
+            eventBus.publish(
+                org.oncraft.event.model.DialogueCompletedEvent(
+                    eventId = org.oncraft.event.model.EventFactory.nextId(),
+                    timestampMs = org.oncraft.event.model.EventFactory.now(),
+                    playerId = session.npcId,
+                    npcId = session.npcId,
+                    dialogueId = session.dialogueId,
+                )
+            )
+        }
         return sessions.remove(sessionId) != null
     }
 

@@ -17,7 +17,8 @@ import org.oncraft.system.state.SystemState
  * Никакой стрельбы в TD-20.0.
  */
 class CombatEngine(
-    private val flightEngine: FlightEngine = FlightEngine()
+    private val flightEngine: FlightEngine = FlightEngine(),
+    private val eventBus: org.oncraft.event.model.EventBus? = null
 ) {
     fun tick(systemState: SystemState, map: StarSystem): SystemState {
         // 0. c.2.7: retarget каждый тик для движущихся целей (планеты/луны).
@@ -111,8 +112,22 @@ class CombatEngine(
         for (s in sorted) {
             val target = newState.findShip(s.targetId) ?: continue
             if (!target.ship.isAlive) continue
+            val wasAlive = target.ship.isAlive
             val damaged = target.withShip(target.ship.takeDamage(s.damage))
             newState = newState.withShip(damaged)
+            // TD-21: публикация ShipKilledEvent при уничтожении.
+            if (wasAlive && !damaged.ship.isAlive) {
+                eventBus?.publish(
+                    org.oncraft.event.model.ShipKilledEvent(
+                        eventId = org.oncraft.event.model.EventFactory.nextId(),
+                        timestampMs = org.oncraft.event.model.EventFactory.now(),
+                        shooterId = s.shooterId,
+                        targetId = s.targetId,
+                        targetFaction = damaged.faction,
+                        systemId = systemState.systemId,
+                    )
+                )
+            }
         }
 
         return newState to sorted

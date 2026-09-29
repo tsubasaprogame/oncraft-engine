@@ -94,11 +94,20 @@ class ActivitySlices(
      * Возвращает true если Activity была добавлена.
      */
     suspend fun accept(activityId: String): Boolean {
+        System.err.println("[Activity] accept called: $activityId")
         return mutex.withLock {
             val currentState = readPlayerState() ?: return@withLock false
-            if (currentState.activities.isActive(activityId)) return@withLock false
-            val activity = registry.get(activityId) ?: return@withLock false
+            if (currentState.activities.isActive(activityId)) {
+                System.err.println("[Activity] $activityId already active — skip")
+                return@withLock false
+            }
+            val activity = registry.get(activityId)
+            if (activity == null) {
+                System.err.println("[Activity] $activityId not found in registry")
+                return@withLock false
+            }
             if (!activity.repeatable && currentState.activities.isCompleted(activityId)) {
+                System.err.println("[Activity] $activityId completed (non-repeatable) — skip")
                 return@withLock false
             }
             val newActivitiesState = engine.start(
@@ -106,7 +115,10 @@ class ActivitySlices(
                 currentState = currentState.activities,
                 currentTick = currentTick,
             )
-            if (newActivitiesState == currentState.activities) return@withLock false
+            if (newActivitiesState == currentState.activities) {
+                System.err.println("[Activity] $activityId no state change — skip")
+                return@withLock false
+            }
             val updated = currentState.copy(activities = newActivitiesState)
             playerEngine.restore(updated)
             eventBus.publish(
@@ -115,6 +127,7 @@ class ActivitySlices(
                     activity = activity,
                 )
             )
+            System.err.println("[Activity] $activityId accepted (state saved)")
             true
         }
     }
@@ -142,6 +155,7 @@ class ActivitySlices(
     // === Приватная логика ===
 
     private suspend fun processEvent(event: GameEvent) {
+        System.err.println("[Activity] processEvent: ${event::class.simpleName}")
         val currentState = readPlayerState() ?: return
         val result = engine.progress(
             event = event,

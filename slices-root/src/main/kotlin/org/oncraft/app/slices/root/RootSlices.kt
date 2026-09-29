@@ -43,7 +43,7 @@ data class RootSlices(
                 actionRegistry = content.actionRegistry,
                 formulaFacade = content.formulaFacade,
             )
-            val player = PlayerSlices.load(config, core, registry, domain)
+            val player = PlayerSlices.load(config, core, content, registry, domain)
             val session = SessionSlices.load(
                 config, core, content, registry, domain, player,
             )

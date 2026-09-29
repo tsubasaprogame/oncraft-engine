@@ -33,7 +33,8 @@ class SystemSession(
     val playerShipId: String,
     initialState: SystemState,
     var time: GameTime = GameTime(),
-    val instanceRegistry: InstanceRegistry? = null
+    val instanceRegistry: InstanceRegistry? = null,
+    private val eventBus: org.oncraft.event.model.EventBus? = null
 ) : FlightSession {
 
     override val gameTime: GameTime get() = time
@@ -276,7 +277,8 @@ class SystemSession(
             playerIds = setOf(playerShipId),
             weaponResolver = weaponResolver,
             aiProfileResolver = aiProfileResolver,
-            isHostile = isHostile
+            isHostile = isHostile,
+            eventBus = eventBus
         )
         when (val r = combat.startCombat()) {
             is OnCraftResult.Failure -> return r
@@ -471,7 +473,8 @@ class SystemSession(
         fun start(
             map: StarSystem,
             playerShip: org.oncraft.ship.model.ShipInstance,
-            extraShips: List<ShipInSpace> = emptyList()
+            extraShips: List<ShipInSpace> = emptyList(),
+            eventBus: org.oncraft.event.model.EventBus? = null
         ): SystemSession {
             val startCoords = map.jumpPoints.firstOrNull()?.coordinates
                 ?: Coordinates(map.width / 2, map.height / 2)
@@ -498,7 +501,7 @@ class SystemSession(
                 paused = true
             )
 
-            return SystemSession(map, playerShip.id, systemState)
+            return SystemSession(map, playerShip.id, systemState, eventBus = eventBus)
         }
     }
 }

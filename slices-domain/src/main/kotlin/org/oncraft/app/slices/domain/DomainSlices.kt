@@ -44,7 +44,7 @@ data class DomainSlices(
             formulaFacade: (String, FormulaContext) -> Value,
         ): DomainSlices {
             val missionEngine = MissionEngine(registry.mission)
-            val dialogueEngine = DialogueEngine(registry.dialogue)
+            val dialogueEngine = DialogueEngine(registry.dialogue, eventBus = core.eventBus)
             val galaxyEngine = GalaxyEngine(eventBus = core.eventBus)
             val reputationEngine = ReputationEngine()
             val itemResolver = ItemResolver(registry.template)

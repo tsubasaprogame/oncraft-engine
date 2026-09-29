@@ -49,6 +49,22 @@ data class SessionSlices(
     val activitySlices: ActivitySlices,
 ) {
     companion object {
+        private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
+            return org.oncraft.player.model.PlayerState.Active(
+                playerId = "local_player",
+                name = "Ranger",
+                credits = 1000L,
+                inventory = org.oncraft.inventory.model.Inventory.EMPTY,
+                reputation = emptyMap(),
+                ship = null,
+                version = 0L,
+                locale = "en",
+                missionLog = org.oncraft.mission.model.MissionLog.EMPTY,
+                brokenRefs = emptyList(),
+                activities = org.oncraft.activity.model.ActivityState.EMPTY,
+            )
+        }
+
         fun load(
             config: AppConfig,
             core: CoreSlices,
@@ -61,8 +77,10 @@ data class SessionSlices(
             val loadResult = runBlocking { content.playerSource.load() }
             val initialPlayer = when (loadResult) {
                 is Result.Success -> loadResult.value
-                is Result.Failure ->
-                    error("Failed to load player: ${loadResult.error.message}")
+                is Result.Failure -> {
+                    System.err.println("[Session] No save found, creating new player: ${loadResult.error.message}")
+                    createNewPlayer()
+                }
             }
 
             // 2. PlayerEngine через фабрику (НЕ хранит в PlayerSlices)
@@ -115,7 +133,7 @@ data class SessionSlices(
                 sessionCache[systemId] ?: run {
                     when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
                         is Result.Success -> {
-                            val initial = SystemSession.start(r.value, playerShipRef)
+                            val initial = SystemSession.start(r.value, playerShipRef, eventBus = core.eventBus)
                             val systemSeed = config.gameSeed.xor(systemId.hashCode().toLong())
                             val populated = systemSpawner.populate(
                                 map = r.value,
@@ -124,7 +142,7 @@ data class SessionSlices(
                                 seed = systemSeed,
                             )
                             val session = SystemSession(
-                                r.value, playerShipId, populated, initial.time, instanceRegistry,
+                                r.value, playerShipId, populated, initial.time, instanceRegistry, eventBus = core.eventBus,
                             )
                             session.weaponResolver = moduleWeaponResolver
                             session.aiProfileResolver = { factionId ->
