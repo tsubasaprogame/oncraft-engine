@@ -6,7 +6,6 @@ dependencies {
     api(project(":core"))
     api(project(":slices-core"))
     api(project(":slices-content"))
-    api(project(":app"))  // ← ВРЕМЕННО, FileXxxSource из :app
     api(project(":template-model"))
     api(project(":faction-model"))
     api(project(":blueprint-model"))

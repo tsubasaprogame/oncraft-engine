@@ -7,7 +7,6 @@ dependencies {
     api(project(":slices-core"))
     api(project(":slices-content"))
     api(project(":slices-registry"))
-    api(project(":app"))  // ← ВРЕМЕННО
     api(project(":combat-engine"))
     api(project(":mission-engine"))
     api(project(":dialogue-engine"))

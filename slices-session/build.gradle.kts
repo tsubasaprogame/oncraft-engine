@@ -9,7 +9,6 @@ dependencies {
     api(project(":slices-registry"))
     api(project(":slices-domain"))
     api(project(":slices-player"))
-    api(project(":app"))  // ← ВРЕМЕННО, PlayerEngine, SettingsStore
     api(project(":world-engine"))
     api(project(":world-model"))
     api(project(":session-api"))
