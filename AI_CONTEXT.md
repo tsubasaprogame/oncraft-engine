@@ -1,22 +1,25 @@
-# OnCraft — AI Context (2026-09-28, v6.1)
+# OnCraft — AI Context (2026-09-30, v8.0)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-20.5 AI (AiProfile, AIPilot, retaliation, lead pursuit, transit),
-> TD-20.8 (per-ship speed, equipped modules, weapons для NPC), fun-check v1.
-> v6.1: живой бой — AI профили, retaliation, стрельба, транзит через jump point.
-> Fun-check вердикт: нужен живой мир вне боя, стрельба по инициативе
-> в такте, инерция кораблей. Следующее: TD-20.2 + инерция → TD-20.7.
+> Обновлён: TD-6c (AppContext → 7 slices + :session-api) закрыт полностью,
+> TD-21 (Activities MVP) работает end-to-end, +73 события в :event-model,
+> регрессия ContentValidator + filterDuplicates возвращена, три проверки
+> (бой, save/load, битый контент) зелёные.
+> v8.0: god object удалён. Activities pipeline от accept до reward.
+> Все 6 condition-types работают: TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE.
+> Source STATION + DIALOGUE работают. Осталось: HUD tracking, Sources
+> PLANET/EVENT, cleanup legacy.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 48 модулей (:audio-engine добавился), 1100+ тестов, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, ambient, квестами.
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 🟡 (аудио + UI + контент).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**.
+- **Состояние:** 59 модулей, 91 событие, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP.
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities MVP E2E).
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-6b (QuestCli) → TD-6d (Validators) → TD-21 (Activities design note).
+- **Следующее:** TD-21.1 (HUD tracking) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -43,9 +46,9 @@
 - Модуль `:content-validator`.
 - `ContentSnapshot`, `ValidationIssue`, `ValidationReport`, `Severity`, `FixHint`, `FixAction`.
 - Валидаторы: `MissionValidator`, `BlueprintValidator`, `FactionValidator`, `DuplicateIdValidator`, `DialogueValidator`.
-- Интеграция в `AppContext`: fail-safe, skip битого, warning в stderr.
+- Интеграция в `:slices-registry` (buildContentSnapshot + runValidators): fail-safe, skip битого, ERROR-only + top-20 warnings в stderr.
 - `PlayerState.brokenRefs` — save не вайпается, только помечается.
-- **TODO (TD-6d):** ContentValidator / filterDuplicates / applyBlueprintFixes перенесены в отдельный TD.
+- `ContentDeduplication.kt` — public filterDuplicates в :content-validator.
 
 **Единая модель (TD-4 95% ✅):**
 - Модуль `:space-model` — единая модель системы.
@@ -89,6 +92,74 @@
 - `:combat-engine`: CombatSession, CombatEngine.
 - CLI debug-команды: combat.start/waypoint/ready/resolve/status/end.
 - docs/TD-20-design.md.
+
+**Slices architecture (TD-6c, v8.0):**
+- 7 slices: :slices-core, :slices-content, :slices-registry,
+  :slices-domain, :slices-player, :slices-session, :slices-root.
+- :session-api — тонкий модуль контрактов (FlightSession). Вынесен из :ui-cli.
+- RootSlices.bootstrap(args) — единственная точка входа.
+- RootSlicesFacade.kt — 25+ extension-свойств (root.playerEngine,
+  root.activityRegistry, root.sessionLoader и т.д.) — временный API-слой
+  для UI. Удалять партиями по 5 свойств.
+- AppContext.kt (874 строки) — УДАЛЁН.
+- Main.kt (ui-desktop + app) → RootSlices.bootstrap.
+- Цикл :slices-session → :app разорван.
+- LayerRulesTest (в :core/test) — 5 тестов:
+  - slices-domain/session/registry/content не импортируют UI.
+  - combat-engine/model/flight-engine не используют Math.sin/cos/atan2,
+    HashMap, System.nanoTime, parallelStream.
+- Регрессия TD-6c закрыта: ContentValidator + filterDuplicates возвращены.
+  Все 8-9 sources обёрнуты в try/catch, битый файл → warning, не краш.
+  ContentDeduplication.kt — public fun в :content-validator.
+  buildContentSnapshot собирает реальные systemIds/planetIds/facilityIds
+  из Galaxy. runValidators: ERROR-only + top-20 warnings в stderr.
+
+**Activities (TD-21 MVP, v8.0):**
+- :activity-model — Activity, Step, Condition, Action, Choice, Reward,
+  ItemReward, ActivityState, ActiveActivity, ActivityMeta, ActivityRegistry.
+- :activity-engine — ActivityEngine (stateless) + ActivityEventFactory +
+  ItemChecker (fun interface) + ProgressResult.
+- :slices-content — FileActivitySource (content/activities/*.json).
+- :slices-registry — ActivityRegistry.
+- :slices-session — ActivitySlices (актор: Channel UNLIMITED + Mutex +
+  dedicated coroutine) + PlayerItemChecker.
+- 4 activity JSON: smoke_test_1, bounty_pirate, delivery_run, patrol_sol.
+- TasksScreen (единый экран): секции Сюжет / История / Работа / AVAILABLE.
+  Активные и доступные Activities рядом с legacy Mission/Quest.
+- ActivityDetailScreen: steps ○/◉/✓, reward, кнопки Принять/Отменить/Назад.
+- Навигация: returnTo: Screen в data class Screen.Quest и Screen.ActivityDetail.
+- **Все 6 condition-types работают:**
+  - TALK_TO (DialogueCompletedEvent) ✅
+  - KILL (ShipKilledEvent) ✅
+  - VISIT (SystemJumpedEvent, FacilityEnteredEvent, LandingCompletedEvent) ✅
+  - WAIT (TimeHourPassedEvent, упрощённо) ✅
+  - DELIVER (FacilityEnteredEvent + ItemChecker) ✅
+  - CHOICE (chooseStep через UI) ✅
+- **Sources:** STATION ✅ (доска в facility), DIALOGUE ✅
+  (barkeeper_greeting.json + routing BAR → barkeeper).
+- E2E проверено: accept → progress → complete → reward → save.
+- Save persist: activities в player.json.
+
+**Events (v8.0: +73 события, всего ~91):**
+- Activity (6): offered, started, step_completed, completed, failed, abandoned.
+- UI (5): button_clicked, screen_opened, screen_closed, selection_changed, hovered.
+- Movement (9): area_entered/exited, ship_approached/stopped,
+  planet_approached, landing started/completed, takeoff started/completed.
+- Combat (10): combat started/ended, weapon_fired, projectile_hit,
+  shield_broken, hull_low, ship_killed, module_destroyed, energy_low,
+  overdrive_activated.
+- Market (5): opened, price_viewed, item_bought/sold, price_changed.
+- Ship (5): fuel_low, fuel_purchased, repaired, upgraded, module_installed.
+- Inventory (1): full.
+- Dialogue (4): started, choice_made, completed, relation_changed.
+- NPC (3): spawned, despawned, greeted_player.
+- World (5): time_hour_passed, time_day_passed, faction_control_changed,
+  system_discovered, event_occurred.
+- EventType enum: + ACTIVITY, UI, MOVEMENT, DIALOGUE, WORLD.
+- Публикуются в production: SystemJumpedEvent, PlanetLanded/TookOffEvent,
+  FacilityEntered/LeftEvent (GalaxyEngine); ShipKilledEvent (CombatEngine);
+  DialogueCompletedEvent (DialogueEngine); Activity*Event (ActivitySlices);
+  SystemJumpedEvent (Main.kt — UI-прыжок).
 
 **Combat AI (TD-20.5 + TD-20.8):**
 - `AiProfile` в :combat-model — id, aggression, targetStrategy, lowHpBehavior,
@@ -231,13 +302,15 @@
 - HUD: `⏱ 1h 2m 30s` + кнопка `+1h` (для отладки).
 - **Известный баг:** в свободном режиме время идёт (не должно — TD-37).
 
-**TasksScreen (v5.9):**
-- Единый экран задач. Разделы: **Сюжет / История / Работа**.
+**TasksScreen (v5.9 → v8.0):**
+- Единый экран задач. Разделы: **Сюжет / История / Работа / AVAILABLE**.
 - **Сюжет** — `.qmm`/`.qm` (текстовые квесты с ветвлениями).
 - **История** — Mission `lore = true` (раскрывает лор).
 - **Работа** — Mission `repeatable = true` (bounty, delivery, patrol).
+- **AVAILABLE** — доступные Activities (STATION/DIALOGUE sources).
 - Mission accept/active/turn-in работает как раньше, квесты — пока только чтение.
 - `Mission.lore: Boolean = false` добавлено (backward-compatible).
+- ActivityDetailScreen: steps ○/◉/✓, reward, кнопки Принять/Отменить/Назад.
 
 **Контент (v5.9):**
 - `quests/shadow_over_jupiter.qmm` — большой сюжетный квест, 14 локаций, 3 концовки.
@@ -463,6 +536,23 @@ AppContext.kt (874 строки) удалён.
 Main.kt → RootSlices.bootstrap.
 :app компилируется, GUI и CLI стартуют.
 
+**v7.0 (2026-09-29):**
+- TD-6c: AppContext → 7 slices + :session-api. 874 строки удалены.
+- TD-21 MVP: Activity + Engine + Slices + TasksScreen + DetailScreen.
+- +73 события в :event-model.
+- Миграция 3 missions → Activities.
+- Fix navigation (returnTo: Screen).
+- Fix save persistence (PlayerSource.save в restore).
+- Fix fallback при отсутствии player.json.
+- LayerRulesTest (замена detekt).
+
+**v8.0 (2026-09-30):**
+- Регрессия ContentValidator + filterDuplicates возвращена.
+- ShipKilledEvent + DialogueCompletedEvent publish (E2E KILL + TALK_TO).
+- barkeeper_greeting.json + routing BAR → barkeeper.
+- Три проверки зелёные: бой, save/load, битый контент.
+- Все 6 condition-types Activities работают.
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -471,10 +561,7 @@ Main.kt → RootSlices.bootstrap.
 **TD-4.6:** `Galaxy.systems: Map` → `systemIds: List`. Отложено до TD-35.
 
 **TD-6c-follow-up:**
-- Detekt-правила слоёв и детерминизма (27.5.x). 1-2 часа.
 - QuestEngine: QuestLoader реальный (сейчас заглушка). TD-21.
-- Validators (ContentValidator, filterDuplicates, applyBlueprintFixes)
-  не перенесены. Отдельный TD — TD-6d.
 - Save-логика (SaveRegistry, SaveGameService) не тестирована после
   рефакторинга.
 - brokenRefs / validatePlayerRefs — не перенесены.
@@ -491,18 +578,47 @@ Main.kt → RootSlices.bootstrap.
 7. **Tutorial_intro запускается из любого facility** — должен только с earth_spaceport.
 
 ### 🔴 СЛЕДУЮЩЕЕ
-- **Fun-check вердикт v1 (28.09.2026):**
-  - Мир должен жить без игрока — NPC торгуют, патрулируют, воюют сами.
-  - Бой: стрельба распределена по такту (инициатива = fireTick), не всё
-    в первый тик.
-  - Корабли с инерцией — масса, тяжёлый разгон, долгое торможение.
 
-  **Порядок работ:**
-  1. **TD-20.2** — стрельба по инициативе (fireTick внутри такта). 2-3 ч.
-  2. **Инерция** — maxAccel ниже, масса влияет. 1-2 ч.
-  3. **TD-20.7** — Living World (вне боя NPC живут). 2-3 дня.
-  4. **TD-20.8f** — priority targets в AiProfile. 2-3 ч.
-  5. **TD-20.9** — NPC sprites + rotation + trail. 4-6 ч.
+**Ближайшие дни:**
+
+1. **P0 фасада** — зафиксировать число ext в RootSlicesFacade.kt.
+   Удалять партиями по 5 свойств с явным grep call sites перед
+   каждой партией. Каждая партия — отдельный коммит
+   refactor(td-6c-facade): P<N> — remove 5 ext, migrate M call sites.
+
+2. **TD-21.1 — HUD tracking (Skyrim-style).** 2-3 часа.
+   - ActiveActivity.tracked: Boolean = false.
+   - ActivityState.toggleTracked(activityId).
+   - TasksScreen: кнопка "Отслеживать" на active Activity.
+   - PlayerHud: секция tracked (справа/слева сверху).
+   - Формат: [tag] title — X/Y steps. Клик → ActivityDetail.
+   - Сортировка: tracked первыми, потом по startedAtTick.
+
+3. **TD-21.2 — Sources PLANET + EVENT.** По 1 часу.
+   - PLANET: LandingCompletedEvent → матч Activities source=PLANET.
+   - EVENT: WorldEventOccurredEvent → матч Activities source=EVENT.
+   - Уведомления "Новое задание доступно" (простые).
+
+4. **TD-21.3 — Actions.** 2-3 часа.
+   - UNLOCK_ACTIVITY (авто-старт следующей Activity).
+   - UNLOCK_FACILITY (доступ к facility).
+   - SET_FLAG (playerFlags в PlayerState).
+   - PUBLISH_EVENT (маппинг eventType → GameEvent).
+   - Reward.unlocks и Reward.nextActivities — применить.
+
+5. **Design note** `docs/TD-21-activities-design.md` — на основе
+   карты `docs/TD-21-activities-map.md` (если создана).
+
+6. **Cleanup:** удалить MissionScreen.kt, Screen.Missions,
+   Screen.TaskMission; удалить content/missions/* (мигрированы);
+   удалить :parser-qm (legacy).
+
+**Затем:**
+
+7. **Экономика (TD-22/23)** — core loop: купил → поставил →
+   подрался → продал.
+8. **Мод-система** (Paradise-style, после core loop).
+9. **Kotlin Script DSL** (.kts → Activity JSON, отдельный TD).
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -527,7 +643,7 @@ Main.kt → RootSlices.bootstrap.
 ### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
 - **TD-6b:** QuestCli refactor. После боя.
-- **TD-6d:** ContentValidator / filterDuplicates / applyBlueprintFixes (перенос из :app).
+- **TD-6d:** ~~ContentValidator / filterDuplicates / applyBlueprintFixes~~ — **закрыто v8.0**.
 - **TD-7:** safeSpeed. 4 часа.
 - **TD-35:** Co-op. 4.5–5.5 недель, 🟡.
 - **TD-36:** UI Blueprint. 1-2 недели.
@@ -544,6 +660,33 @@ Main.kt → RootSlices.bootstrap.
 - **TD-20.9 — NPC sprites + rotation + trail.** Спрайты по фракциям,
   поворот по heading, шлейф. 4-6 ч.
 - **TD-20.10 — Репутация при атаке мирных.** Post-MVP.
+
+    - **TD-6c-facade:** RootSlicesFacade (25+ ext). AppContext v2 по API.
+      Удалять ПАРТИЯМИ по 5 свойств, не «постепенно». Перед каждой
+      партией — grep call sites. Каждая партия — отдельный коммит.
+
+    - **TD-6c-player-slice:** PlayerSlices.load(content) → playerSource
+      одним полем. Player не должен знать про FileXxxSource.
+
+    - **TD-6c-content-ui-cli:** LoadableQuestSource в :ui-cli. Content
+      (низ) зависит от UI (верх). Расщепить — интерфейс в :quest-model
+      или :slices-content.
+
+    - **TD-6c-session-cache:** MutableMap в data class SessionSlices.
+      Антипаттерн. Вынести в SessionCacheStore (class) или явно
+      пометить «mutable edge».
+
+    - **TD-6c-layer-test:** LayerRulesTest не проверяет .gradle.kts —
+      транзитивные зависимости не ловятся. Расширить.
+
+    - **TD-6c-suspend-unify:** FileFactionSource.load() и
+      FileGalaxySource.load() — suspend. Остальные 11 — sync. TODO в коде.
+      Унифицировать либо документировать исключение.
+
+    - **TD-21-dialogue-playerId:** DialogueSession не хранит playerId.
+      closeSession публикует DialogueCompletedEvent с playerId = npcId.
+      Не блокирует TALK_TO, но ломает кооп. Добавить playerId в
+      DialogueSession + DialogueEngine.start + все вызовы.
 
 ### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 
@@ -582,18 +725,18 @@ TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (ти�
 ## 5. ПОРЯДОК РАБОТ
 
 **Закрыто:** TD-20.1 MVP, TD-audio, визуал (glow, trails, popups, explosions, crossfade),
-MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm, **TD-6c (AppContext → slices)**.
+MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm, **TD-6c (AppContext → slices)**,
+**TD-21 MVP (Activities E2E, 6 condition-types, ContentValidator regression)**.
 
 **До демо с друзьями:** ✅ (можно показывать).
 
 **Следующее:**
-1. **Fun-check** (2-3 часа). Играть как игрок.
-2. **TD-6b** — QuestCli refactor.
-3. **TD-6d** — Validators migration.
-4. **TD-21** — design note единой механики (не код, только документ).
-5. **Апп** (TD-38-49) — 2 недели.
-6. **TD-21 реализация** — после аппа.
-7. **Возврат к TD-20.2+** (бой) или **контент** — по результатам fun-check.
+1. **TD-21.1** — HUD tracking (Skyrim-style). 2-3 ч.
+2. **TD-21.2** — Sources PLANET + EVENT. По 1 ч.
+3. **TD-21.3** — Actions (UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT). 2-3 ч.
+4. **Cleanup** — MissionScreen, Screen.Missions, :parser-qm.
+5. **Экономика (TD-22/23)** — core loop.
+6. **Возврат к TD-20.2+** (бой) или **контент** — по результатам.
 
 **Критические зависимости:**
 1. TD-4 → 20+ систем. ✅
@@ -900,87 +1043,85 @@ Fallback: `default:npc`.
 
 ## 12. КЛЮЧЕВЫЕ ФАЙЛЫ
 
-```
-oncraft/
-├── AI_CONTEXT.md
-├── docs/
-│   ├── TD-4-design.md, TD-15-design.md, TD-18-design.md
-│   ├── TD-20-design.md
-│   ├── TD-21-quests-as-activities.md
-│   └── TD-22-content-cleanup.md
-│
-├── :core ← AssetRef (org.oncraft.core.asset), AppSettings.kt
-├── :entity-model ← Slot, SlotType
-├── :template-model, :item-model, :inventory-model
-├── :quest-model, :formula, :parser-qm, :parser-qmm, :engine
-├── :galaxy-model, :galaxy-engine
-├── :space-model ← StarSystemResolver.kt
-├── Planet/Moon/StarSystem/AsteroidField (+image)
-├── :player-model, :player-engine, :mission-model, :mission-engine
-├── :dialogue-model, :dialogue-engine
-├── :blueprint-model ← typealias AssetRef → core
-├── :blueprint-engine ← AssetRegistry (resolve + resolvePath)
-├── :combat-model ← Shot, WeaponResolver, ResolvedWeapon, NoOpWeaponResolver
-├── :combat-engine ← CombatEngine.resolveFire, CombatSession.setTarget/setWaypointObject
-├── :slices-core ← WorldClock, CoreSlices, AppConfig
-├── :slices-content ← 12 FileXxxSource
-├── :slices-registry ← 8 registries
-├── :slices-domain ← 7 engines
-├── :slices-player ← factories (settingsStore, playerFactory, dialogueActionApplier)
-├── :slices-session ← SessionSlices, AggregateTicker, SystemSession, SystemSpawner, ModuleWeaponResolver, ShipFactory
-├── :slices-root ← RootSlices.bootstrap + facade (25+ полей)
-├── :session-api ← FlightSession interface
-├── :content-validator
-├── :audio-engine ← AudioEngine.kt (play, playMusic, applyVolumesLive)
-├── :system-state ← ShipInSpace (positionFloat, targetFloatX/Y)
-├── :tick-model, :flight-engine
-├── :event-model, :event-engine
-├── :multiplayer-model, :multiplayer-engine
-├── :save-model, :i18n, :ui-cli, :ui-desktop, :app
-│
-├── app/.../source/FileAssetDefaultsSource.kt
-│
-├── content/
-│   ├── systems/*.json (6)
-│   ├── blueprints/*.json (11)
-│   ├── blueprints/defaults/*.json (16)
-│   ├── modules/*.json (3)
-│   ├── missions/*.json (4)
-│   ├── dialogues/*.json (1)
-│   ├── factions/*.json (7)
-│   ├── quests/
-│   │   ├── shadow_over_jupiter.qmm
-│   │   └── test/ (test only, не показывается)
-│   ├── assets/
-│   │   ├── planets/surfaces/*.png
-│   │   ├── facilities/*.png
-│   │   ├── backgrounds/galaxy.jpg
-│   │   ├── audio/
-│   │   │   ├── ui/click.wav
-│   │   │   ├── combat/{laser,hit,shield_down,explosion}.wav
-│   │   │   ├── planets/<id>_ambient.wav
-│   │   │   └── music/{galaxy,combat}.mp3
-│   │   ├── planets/{habitable,desert,lava,clouds}.png
-│   │   ├── moons/luna.png
-│   │   ├── ships/player.png
-│   │   ├── stars/sol.png
-│   │   ├── kenney_planets/                     ← fallback
-│   │   └── kenney_space-shooter-remastered/    ← fallback (метеориты, корабли)
-│
-├── i18n/.../messages_en.properties (menu.*, ui.settings.*, ui.tasks_*, ui.tag_*)
-├── i18n/.../messages_ru.properties
-│
-├── ui-desktop/
-│   ├── SoundButton.kt (клик + hover)
-│   ├── SettingsDialog.kt
-│   ├── MainMenu.kt
-│   ├── TasksScreen.kt
-│   └── Main.kt (navigateTo, crossfade, screens)
-│
-└── app/src/main/resources/galaxy/milky_way.json
-
-saves/settings.json (создаётся в runtime, отдельно от player.json)
-```
+    oncraft/
+    ├── AI_CONTEXT.md
+    ├── AGENTS.md
+    ├── docs/
+    │   ├── TD-4-design.md, TD-15-design.md, TD-18-design.md
+    │   ├── TD-20-design.md
+    │   ├── TD-21-quests-as-activities.md (legacy, до v8.0)
+    │   ├── TD-21-activities-map.md (создать)
+    │   ├── TD-21-activities-design.md (создать)
+    │   └── TD-50-blueprint-composition.md
+    │
+    ├── :slices-core ← CoreSlices, WorldClock, AppConfig
+    ├── :slices-content ← 13 FileXxxSource, FileActivitySource,
+    │                      QuestActions, ContentProvider
+    ├── :slices-registry ← 9 registry + filterDuplicates + buildContentSnapshot
+    ├── :slices-domain ← engines (mission, dialogue, galaxy, quest,
+    │                     reputation, combat, multiplayer)
+    ├── :slices-player ← PlayerStateFactory, SettingsStore,
+    │                     PlayerDialogueActionApplier
+    ├── :slices-session ← SystemSession, SystemSpawner,
+    │                      ModuleWeaponResolver, ActivitySlices,
+    │                      PlayerItemChecker, ShipFactory
+    ├── :slices-root ← RootSlices, RootSlicesFacade
+    ├── :session-api ← FlightSession
+    │
+    ├── :activity-model ← Activity, Step, Condition, Action, Choice, Reward
+    ├── :activity-engine ← ActivityEngine, ActivityEventFactory, ItemChecker
+    │
+    ├── :content-validator ← ContentSnapshot, ValidationIssue, ValidationReport,
+    │                        Severity, FixHint, FixAction, validators,
+    │                        ContentDeduplication
+    │
+    ├── :core ← AssetRef (org.oncraft.core.asset), AppSettings, Result, errors
+    ├── :entity-model, :template-model, :item-model, :inventory-model
+    ├── :quest-model, :formula, :parser-qm (legacy), :parser-qmm, :engine
+    ├── :galaxy-model, :galaxy-engine, :space-model ← StarSystemResolver
+    ├── :player-model, :player-engine, :mission-model, :mission-engine
+    ├── :dialogue-model, :dialogue-engine
+    ├── :blueprint-model, :blueprint-engine
+    ├── :combat-model ← Shot, WeaponResolver, AiProfile, AIPilot
+    ├── :combat-engine ← CombatEngine, CombatSession
+    ├── :flight-engine, :system-state ← ShipInSpace (positionFloat)
+    ├── :tick-model, :event-model (91 событие), :event-engine
+    ├── :multiplayer-model, :multiplayer-engine
+    ├── :save-model, :i18n, :ui-cli, :ui-desktop, :app
+    │
+    ├── content/
+    │   ├── systems/*.json (6)
+    │   ├── blueprints/*.json (11)
+    │   ├── blueprints/defaults/*.json (16)
+    │   ├── modules/*.json (3)
+    │   ├── missions/*.json (3, legacy)
+    │   ├── dialogues/*.json (2: tutorial_intro, barkeeper_greeting)
+    │   ├── factions/*.json (8)
+    │   ├── activities/*.json (4: smoke_test_1, bounty_pirate,
+    │   │                     delivery_run, patrol_sol)
+    │   ├── quests/ (legacy .qm/.qmm)
+    │   ├── ai_profiles/ (6)
+    │   └── assets/
+    │       ├── planets/surfaces/*.png
+    │       ├── facilities/*.png
+    │       ├── backgrounds/galaxy.jpg
+    │       ├── audio/{ui,combat,planets,music}/
+    │       ├── planets/{habitable,desert,lava,clouds}.png
+    │       ├── moons/luna.png
+    │       ├── ships/player.png
+    │       └── stars/sol.png
+    │
+    ├── i18n/.../messages_{en,ru}.properties
+    │
+    ├── ui-desktop/
+    │   ├── SoundButton.kt
+    │   ├── SettingsDialog.kt
+    │   ├── MainMenu.kt
+    │   ├── TasksScreen.kt ← единый экран заданий
+    │   ├── ActivityDetailScreen.kt
+    │   └── Main.kt (navigateTo, crossfade, screens)
+    │
+    └── saves/settings.json, saves/player.json (в .gitignore)
 
 ---
 
@@ -1096,6 +1237,28 @@ Loaded 1 dialogues
 - **Stop-флаг и владение ресурсом — на поток, не на класс.** `@Volatile` поле + `finally { field = null }` — ловушка при перезапуске. Флаг стопа — локальная переменная; освобождение общего поля — identity-check.
 - **Retaliation > targetStrategy.** Атакованный AI переключается на агрессора. Профиль выбирает цель, но не отменяет ответ на удар.
 
+    - **Актор для async-event → suspend-mutation.** EventBus sync +
+      PlayerEngine suspend — актор (Channel UNLIMITED + Mutex + coroutine).
+      Не runBlocking в listener.
+    - **Detekt не нужен — свой LayerRulesTest.** 80 строк vs 3 часа setup.
+    - **returnTo: Screen в data class.** Не использовать currentFacilityId
+      для back-навигации — из HUD он пустой.
+    - **ActivityEngine — stateless.** Pending actions/rewards возвращает
+      наружу. Slices применяет через PlayerEngine.
+    - **Facade — партиями по 5, с датами.** Не «постепенно». Перед каждой
+      партией — grep call sites.
+    - **Content — только на bootstrap.** Runtime работает через registry.
+      Исключение: lazy-load систем в sessionLoader.
+    - **Не копировать файлы — git mv.** GigaCode при «расширить» копирует.
+      Писать явно: НЕ копировать, только редактировать.
+    - **Jackson: enum class, не sealed interface.** Правило проекта.
+      Data class + enum работает без custom deserializer.
+    - **Java 17 strictfp — default.** Арифметика + - * / exact. Опасность
+      только в Math.sin/cos/atan2 (не strictfp). Решение — таблицы.
+    - **Stop-флаг и владение ресурсом — на поток.** @Volatile + finally
+      { field = null } — ловушка. Флаг стопа локальный, освобождение
+      через identity-check.
+
 ### Что хочет пользователь
 
 - Космический симулятор в стиле КР2.
@@ -1138,22 +1301,79 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-29 v6.2 (TD-6c closed, slices architecture).*
+*Версия: 2026-09-30 v8.0 (TD-6c closed, Activities MVP E2E, +73 events, ContentValidator regression fixed).*
 
 ---
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**TD-6c закрыт.** Что дальше — по приоритету:
-1. Smoke-тест: GUI (полёт, бой), CLI (enter sol, combat).
-   Если что-то сломалось — фикс.
-2. Push в GitHub (2 коммита + main).
-3. Detekt-правила (30 мин) — защита от регрессий слоёв.
-4. TD-21 design note — Activities. Следующая большая веха.
+**Следующая сессия:**
 
-НЕ начинать TD-21 без design note. НЕ ломать работающий core.
+1. **P0 фасада** (5 мин).
+   Посчитать ext:
+       (Get-Content slices-root/.../RootSlicesFacade.kt |
+         Select-String "^val RootSlices").Count
+   Зафиксировать число в AI_CONTEXT §4 (долг TD-6c-facade).
+
+2. **TD-21.1 — HUD tracking (Skyrim-style).** 2-3 часа.
+   Модель: ActiveActivity.tracked + ActivityState.toggleTracked.
+   UI: TasksScreen "Отслеживать" + PlayerHud секция.
+
+3. **TD-21.2 — Sources PLANET + EVENT.** По 1 часу.
+
+4. **Design note** `docs/TD-21-activities-design.md`.
+
+5. **Cleanup:** MissionScreen, Screen.Missions, :parser-qm.
+
+**Затем:** экономика (TD-22/23) — core loop.
 
 **Привычки:**
-- :ui-desktop:run раз в сессию.
-- Коммит после каждого TD.
-- Не рефакторить в момент фичи.
+- Push в GitHub после каждого блока.
+- git status → проверка staged перед коммитом.
+- Не коммитить AGENTS.md/AI_CONTEXT.md чаще чем раз в блок.
+- AI-цикл даёт 3-5x скорость. Старые оценки делить на 3.
+- Перед сложным шагом — design note.
+- GigaCode копирует при «расширить» — писать «НЕ копировать».
+
+**Осторожно:**
+- KDoc с кириллицей в PowerShell — кракозябры. Это норма.
+- runBlocking в slices — временное, для suspend-источников.
+- LayerRulesTest не проверяет .gradle.kts — транзитивные
+  зависимости вручную.
+
+### 17.14 Activity UX — Skyrim-style
+
+- **Source:** NPC / планета / триггер / доска выдаёт Activity.
+  STATION ✅, DIALOGUE ✅, PLANET ❌, EVENT ❌.
+- **HUD:** tracked activities с прогрессом.
+- **Отмена:** abandon ✅.
+- **Tracking:** ActiveActivity.tracked (несколько одновременно).
+- **Приоритет:** сортировка tracked первыми, потом по startedAtTick.
+- **Вдохновение:** Skyrim (журнал + HUD-компас).
+- **Отличие:** можно отменить, track несколько.
+
+### 17.15 Состояние на 2026-09-30 (v8.0)
+
+**Модулей:** 59 (было 48 в v6.1).
+**Событий:** 91 (было 18).
+**AppContext.kt:** 0 строк (было 874).
+**Activities JSON:** 4.
+**Коммитов сессии:** ~30.
+**Тег:** td-6c-complete.
+**Push:** GitHub, ~30 коммитов.
+
+**Что работает end-to-end:**
+- Activities: accept → progress → complete → reward → save.
+- Все 6 condition-types.
+- Source STATION + DIALOGUE.
+- Единый TasksScreen + ActivityDetailScreen.
+- Slices, facade, LayerRulesTest.
+- ContentValidator + filterDuplicates (регрессия закрыта).
+
+**Что не сделано (см. §4):**
+- HUD tracking.
+- Sources PLANET/EVENT.
+- Actions UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT.
+- Design note.
+- Cleanup MissionScreen, :parser-qm.
+- Экономика (core loop).
