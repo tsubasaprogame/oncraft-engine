@@ -1,0 +1,35 @@
+{
+  "id": "barkeeper_greeting",
+  "title": "The Drunken Pilot",
+  "source": "NPC",
+  "startNodeId": "n1",
+  "nodes": {
+    "n1": {
+      "id": "n1",
+      "speaker": "Barkeeper",
+      "text": "Привет, пилот. Что будешь?",
+      "choices": [
+        {
+          "id": "c1",
+          "text": "Просто зашёл поздороваться.",
+          "nextNodeId": "n2"
+        },
+        {
+          "id": "c2",
+          "text": "Уходи.",
+          "nextNodeId": null
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false
+    },
+    "n2": {
+      "id": "n2",
+      "speaker": "Barkeeper",
+      "text": "Ну, заходи ещё. Всегда рад.",
+      "choices": [],
+      "onEnterActions": [],
+      "terminal": true
+    }
+  }
+}

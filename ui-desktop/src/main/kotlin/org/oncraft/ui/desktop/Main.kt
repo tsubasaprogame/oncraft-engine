@@ -1225,7 +1225,12 @@ private fun OnCraftApp(root: RootSlices) {
                                             totalTasksCount = storyMissions.size + contractMissions.size + availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
-                                                navigateTo(Screen.Dialogue("tutorial_intro", "local_player"))
+                                                // TD-21: BAR → barkeeper, остальные → ship computer tutorial.
+                                                if (s.facilityId.contains("bar", ignoreCase = true)) {
+                                                    navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
+                                                } else {
+                                                    navigateTo(Screen.Dialogue("tutorial_intro", "local_player"))
+                                                }
                                             },
                                             onTasks = {
                                                 currentFacilityId = s.facilityId
