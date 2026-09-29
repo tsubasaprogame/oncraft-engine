@@ -71,7 +71,37 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = ShipKilledEvent::class, name = "combat.ship_killed"),
     JsonSubTypes.Type(value = ModuleDestroyedEvent::class, name = "combat.module_destroyed"),
     JsonSubTypes.Type(value = EnergyLowEvent::class, name = "combat.energy_low"),
-    JsonSubTypes.Type(value = OverdriveActivatedEvent::class, name = "combat.overdrive_activated")
+    JsonSubTypes.Type(value = OverdriveActivatedEvent::class, name = "combat.overdrive_activated"),
+    // Market (TD-21)
+    JsonSubTypes.Type(value = MarketOpenedEvent::class, name = "market.opened"),
+    JsonSubTypes.Type(value = PriceViewedEvent::class, name = "market.price_viewed"),
+    JsonSubTypes.Type(value = ItemBoughtEvent::class, name = "market.item_bought"),
+    JsonSubTypes.Type(value = ItemSoldEvent::class, name = "market.item_sold"),
+    JsonSubTypes.Type(value = MarketPriceChangedEvent::class, name = "market.price_changed"),
+    // Ship (TD-21)
+    JsonSubTypes.Type(value = FuelLowEvent::class, name = "ship.fuel_low"),
+    JsonSubTypes.Type(value = FuelPurchasedEvent::class, name = "ship.fuel_purchased"),
+    JsonSubTypes.Type(value = ShipRepairedEvent::class, name = "ship.repaired"),
+    JsonSubTypes.Type(value = ShipUpgradedEvent::class, name = "ship.upgraded"),
+    JsonSubTypes.Type(value = ModuleInstalledEvent::class, name = "ship.module_installed"),
+    JsonSubTypes.Type(value = ModuleRemovedEvent::class, name = "ship.module_removed"),
+    // Inventory (TD-21)
+    JsonSubTypes.Type(value = InventoryFullEvent::class, name = "inventory.full"),
+    // Dialogue (TD-21)
+    JsonSubTypes.Type(value = DialogueStartedEvent::class, name = "dialogue.started"),
+    JsonSubTypes.Type(value = DialogueChoiceMadeEvent::class, name = "dialogue.choice_made"),
+    JsonSubTypes.Type(value = DialogueCompletedEvent::class, name = "dialogue.completed"),
+    JsonSubTypes.Type(value = NpcRelationChangedEvent::class, name = "dialogue.relation_changed"),
+    // NPC (TD-21)
+    JsonSubTypes.Type(value = NpcSpawnedEvent::class, name = "npc.spawned"),
+    JsonSubTypes.Type(value = NpcDespawnedEvent::class, name = "npc.despawned"),
+    JsonSubTypes.Type(value = NpcGreetedPlayerEvent::class, name = "npc.greeted_player"),
+    // World (TD-21)
+    JsonSubTypes.Type(value = TimeHourPassedEvent::class, name = "world.time_hour_passed"),
+    JsonSubTypes.Type(value = TimeDayPassedEvent::class, name = "world.time_day_passed"),
+    JsonSubTypes.Type(value = FactionControlChangedEvent::class, name = "world.faction_control_changed"),
+    JsonSubTypes.Type(value = SystemDiscoveredEvent::class, name = "world.system_discovered"),
+    JsonSubTypes.Type(value = WorldEventOccurredEvent::class, name = "world.event_occurred")
 )
 sealed interface GameEvent {
     val eventId: String

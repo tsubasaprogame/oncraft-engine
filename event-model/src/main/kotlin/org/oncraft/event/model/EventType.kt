@@ -11,6 +11,8 @@ enum class EventType {
     ACTIVITY,
     UI,
     MOVEMENT,
+    DIALOGUE,
+    WORLD,
     SYSTEM,
     CUSTOM
 }
