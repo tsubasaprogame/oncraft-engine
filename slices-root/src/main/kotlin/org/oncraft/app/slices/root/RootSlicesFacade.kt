@@ -68,6 +68,7 @@ val RootSlices.playerShipId: String get() = session.playerShipId
 // Session
 val RootSlices.sessionLoader: (String) -> FlightSession? get() = session.sessionLoader
 val RootSlices.sessionCache: MutableMap<String, SystemSession> get() = session.sessionCache
+val RootSlices.activitySlices get() = session.activitySlices
 val RootSlices.gameSeed: Long get() = config.gameSeed
 
 // Domain — questEngine

@@ -71,6 +71,7 @@ private data class TasksData(
     val lore: List<org.oncraft.mission.model.Mission>,
     val work: List<org.oncraft.mission.model.Mission>,
     val activeActivities: List<org.oncraft.activity.model.ActivityMeta>,
+    val availableActivities: List<org.oncraft.activity.model.Activity>,
 )
 
 private sealed interface Screen {
@@ -1396,12 +1397,23 @@ private fun OnCraftApp(root: RootSlices) {
                                     val activity = root.activityRegistry.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
+                                // TD-21: доступные Activities в текущем facility
+                                val facilityId = s.facilityId
+                                val availableActivities = if (facilityId.isNotBlank()) {
+                                    root.activityRegistry.all().filter { a ->
+                                        a.source == org.oncraft.activity.model.ActivitySource.STATION &&
+                                        a.giverFacilityId == facilityId &&
+                                        !activitiesState.isActive(a.id) &&
+                                        (a.repeatable || !activitiesState.isCompleted(a.id))
+                                    }
+                                } else emptyList()
                                 value = TasksData(
                                     quests = availQ,
                                     story = availM.filter { it.isStory },
                                     lore = availM.filter { it.isLore },
                                     work = availM.filter { it.isContract },
                                     activeActivities = activeActivities,
+                                    availableActivities = availableActivities,
                                 )
                             }
 
@@ -1415,6 +1427,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 loreMissions = td.lore,
                                 workMissions = td.work,
                                 activeActivities = td.activeActivities,
+                                availableActivities = td.availableActivities,
                                 onQuestClick = { fileName ->
                                     navigateTo(Screen.Quest(s.facilityId, fileName))
                                 },
@@ -1422,8 +1435,18 @@ private fun OnCraftApp(root: RootSlices) {
                                     navigateTo(Screen.TaskMission(s.facilityId, missionId))
                                 },
                                 onActivityClick = { activityId ->
-                                    // MVP: пока ничего. Полный ActivityScreen — шаг 5e.
+                                    // MVP: пока ничего. Полный ActivityScreen — шаг 5e-3.
                                     System.err.println("[Tasks] activity clicked: $activityId")
+                                },
+                                onActivityAccept = { activityId ->
+                                    scope.launch {
+                                        try {
+                                            root.session.activitySlices.accept(activityId)
+                                            playerRefresh++
+                                        } catch (e: Exception) {
+                                            System.err.println("[Tasks] accept failed: ${e.message}")
+                                        }
+                                    }
                                 },
                                 onBack = { navigateTo(Screen.Facility(s.facilityId)) },
                                 messages = messages

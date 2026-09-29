@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.oncraft.activity.engine.ActivityEngine
+import org.oncraft.activity.engine.ActivityEventFactory
 import org.oncraft.activity.engine.ItemChecker
 import org.oncraft.activity.model.Action
 import org.oncraft.activity.model.ActionType
@@ -86,6 +87,56 @@ class ActivitySlices(
     fun close() {
         channel.close()
         scope.cancel()
+    }
+
+    /**
+     * Принять Activity. Идемпотентно: повторный accept — noop.
+     * Возвращает true если Activity была добавлена.
+     */
+    suspend fun accept(activityId: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            if (currentState.activities.isActive(activityId)) return@withLock false
+            val activity = registry.get(activityId) ?: return@withLock false
+            if (!activity.repeatable && currentState.activities.isCompleted(activityId)) {
+                return@withLock false
+            }
+            val newActivitiesState = engine.start(
+                activityId = activityId,
+                currentState = currentState.activities,
+                currentTick = currentTick,
+            )
+            if (newActivitiesState == currentState.activities) return@withLock false
+            val updated = currentState.copy(activities = newActivitiesState)
+            playerEngine.restore(updated)
+            eventBus.publish(
+                ActivityEventFactory.started(
+                    playerId = playerId,
+                    activity = activity,
+                )
+            )
+            true
+        }
+    }
+
+    /**
+     * Отменить Activity.
+     */
+    suspend fun abandon(activityId: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            if (!currentState.activities.isActive(activityId)) return@withLock false
+            val newActivitiesState = engine.abandon(activityId, currentState.activities)
+            val updated = currentState.copy(activities = newActivitiesState)
+            playerEngine.restore(updated)
+            eventBus.publish(
+                ActivityEventFactory.abandoned(
+                    playerId = playerId,
+                    activityId = activityId,
+                )
+            )
+            true
+        }
     }
 
     // === Приватная логика ===
