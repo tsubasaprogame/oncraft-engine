@@ -18,6 +18,7 @@ dependencies {
     api(project(":galaxy-model"))
     api(project(":player-model"))
     api(project(":quest-model"))
+    api(project(":activity-model"))
     api(project(":space-model"))
     api(project(":ui-cli"))  // ← LoadableQuestSource
     api(project(":engine"))
