@@ -80,3 +80,10 @@ fun PlayerState.withBrokenRefs(refs: List<String>): PlayerState.Active {
         version = version + 1
     ) ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
 }
+
+fun PlayerState.withActivities(activities: org.oncraft.activity.model.ActivityState): PlayerState.Active {
+    return (this as? PlayerState.Active)?.copy(
+        activities = activities,
+        version = version + 1
+    ) ?: throw IllegalStateException("Cannot mutate non-Active PlayerState")
+}

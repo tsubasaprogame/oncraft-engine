@@ -26,6 +26,7 @@ sealed interface PlayerState {
     val version: Long
     val locale: String
     val missionLog: MissionLog
+    val activities: org.oncraft.activity.model.ActivityState
     val brokenRefs: List<String>
 
     data class Active constructor(
@@ -39,6 +40,9 @@ sealed interface PlayerState {
         @JsonProperty("locale") override val locale: String = "en",
         @JsonProperty("missionLog") override val missionLog: MissionLog = MissionLog.EMPTY,
         @JsonProperty("brokenRefs") override val brokenRefs: List<String> = emptyList(),
+        @JsonProperty("activities")
+        override val activities: org.oncraft.activity.model.ActivityState =
+            org.oncraft.activity.model.ActivityState.EMPTY,
         @JsonProperty("ships") val ships: List<ShipInstance> = emptyList(),
         @JsonProperty("activeShipId") val activeShipId: String? = null
     ) : PlayerState {

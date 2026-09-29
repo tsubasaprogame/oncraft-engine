@@ -5,6 +5,7 @@ dependencies {
     api(project(":inventory-model"))
     api(project(":ship-model"))
     api(project(":mission-model"))
+    api(project(":activity-model"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
 
