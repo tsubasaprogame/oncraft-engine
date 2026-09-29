@@ -62,18 +62,18 @@ class ActivityEngineTest {
             shooterId = "player", targetId = "pirate1",
             targetFaction = "pirates", systemId = "sol",
         )
-        var result = engine.progress(killEvent, state, 1L)
+        var result = engine.progress(killEvent, state, 1L, playerId = "player")
         state = result.newState
         assertEquals(1, state.findActive("bounty_1")?.progress)
         assertTrue(state.isActive("bounty_1"))
 
         // Убийство 2
-        result = engine.progress(killEvent.copy(eventId = "e2", targetId = "pirate2"), state, 2L)
+        result = engine.progress(killEvent.copy(eventId = "e2", targetId = "pirate2"), state, 2L, playerId = "player")
         state = result.newState
         assertEquals(2, state.findActive("bounty_1")?.progress)
 
         // Убийство 3 — завершение
-        result = engine.progress(killEvent.copy(eventId = "e3", targetId = "pirate3"), state, 3L)
+        result = engine.progress(killEvent.copy(eventId = "e3", targetId = "pirate3"), state, 3L, playerId = "player")
         state = result.newState
         assertFalse(state.isActive("bounty_1"))
         assertTrue(state.isCompleted("bounty_1"))
@@ -97,7 +97,7 @@ class ActivityEngineTest {
             eventId = "e1", timestampMs = 0L,
             playerId = "player", npcId = "barkeeper", dialogueId = "tut_1",
         )
-        val result = engine.progress(dlg, state, 1L)
+        val result = engine.progress(dlg, state, 1L, playerId = "player")
         state = result.newState
         assertTrue(state.isCompleted("tutorial"))
     }
@@ -120,7 +120,7 @@ class ActivityEngineTest {
             eventId = "e1", timestampMs = 0L,
             playerId = "player", npcId = "other", dialogueId = "x",
         )
-        val result = engine.progress(dlg, state, 1L)
+        val result = engine.progress(dlg, state, 1L, playerId = "player")
         assertFalse(result.advanced)
         assertTrue(result.newState.isActive("tutorial"))
     }
@@ -148,7 +148,7 @@ class ActivityEngineTest {
             shooterId = "p", targetId = "x",
             targetFaction = null, systemId = "sol",
         )
-        state = engine.progress(kill, state, 1L).newState
+        state = engine.progress(kill, state, 1L, playerId = "p").newState
         assertEquals("s2", state.findActive("chain")?.currentStepId)
         assertFalse(state.isCompleted("chain"))
 
@@ -156,7 +156,7 @@ class ActivityEngineTest {
             eventId = "e2", timestampMs = 0L,
             playerId = "p", npcId = "barkeeper", dialogueId = "y",
         )
-        state = engine.progress(dlg, state, 2L).newState
+        state = engine.progress(dlg, state, 2L, playerId = "p").newState
         assertTrue(state.isCompleted("chain"))
     }
 
@@ -173,5 +173,229 @@ class ActivityEngineTest {
         var state = engine.start("bounty_1", ActivityState.EMPTY, 0L)
         state = engine.abandon("bounty_1", state)
         assertFalse(state.isActive("bounty_1"))
+    }
+
+    @Test
+    fun `terminal step emits completed event and reward`() {
+        val activity = Activity(
+            id = "bounty_1",
+            kind = ActivityKind.WORK,
+            title = "Bounty",
+            steps = listOf(
+                Step(id = "s1", condition = Condition(type = ConditionType.KILL, count = 1)),
+            ),
+            reward = Reward(credits = 500),
+            source = ActivitySource.STATION,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("bounty_1", ActivityState.EMPTY, 0L)
+
+        val kill = ShipKilledEvent(
+            eventId = "e1", timestampMs = 0L,
+            shooterId = "player", targetId = "x",
+            targetFaction = null, systemId = "sol",
+        )
+        val result = engine.progress(kill, state, 1L, playerId = "player")
+
+        assertEquals(1, result.pendingRewards.size)
+        assertEquals(500L, result.pendingRewards[0].credits)
+        assertEquals(1, result.publishedEvents.size)
+        assertTrue(result.publishedEvents[0] is ActivityCompletedEvent)
+    }
+
+    @Test
+    fun `step with onComplete emits actions`() {
+        val activity = Activity(
+            id = "tutorial",
+            kind = ActivityKind.STORY,
+            title = "Tutorial",
+            steps = listOf(
+                Step(
+                    id = "s1",
+                    condition = Condition(type = ConditionType.TALK_TO, npcId = "npc1"),
+                    onComplete = listOf(
+                        Action(type = ActionType.GIVE_CREDITS, amount = 100),
+                    ),
+                ),
+            ),
+            source = ActivitySource.DIALOGUE,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        val state = engine.start("tutorial", ActivityState.EMPTY, 0L)
+
+        val dlg = DialogueCompletedEvent(
+            eventId = "e1", timestampMs = 0L,
+            playerId = "player", npcId = "npc1", dialogueId = "x",
+        )
+        val result = engine.progress(dlg, state, 1L, playerId = "player")
+
+        assertEquals(1, result.pendingActions.size)
+        assertEquals(ActionType.GIVE_CREDITS, result.pendingActions[0].type)
+        assertEquals(100L, result.pendingActions[0].amount)
+    }
+
+    @Test
+    fun `two_step_activity emits stepCompleted events per step`() {
+        val activity = Activity(
+            id = "chain",
+            kind = ActivityKind.STORY,
+            title = "Chain",
+            steps = listOf(
+                Step(id = "s1",
+                    condition = Condition(type = ConditionType.KILL, count = 1),
+                    nextStepId = "s2"),
+                Step(id = "s2",
+                    condition = Condition(type = ConditionType.TALK_TO, npcId = "npc1")),
+            ),
+            reward = Reward(credits = 1000),
+            source = ActivitySource.STATION,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("chain", ActivityState.EMPTY, 0L)
+
+        val kill = ShipKilledEvent(
+            eventId = "e1", timestampMs = 0L,
+            shooterId = "player", targetId = "x",
+            targetFaction = null, systemId = "sol",
+        )
+        var result = engine.progress(kill, state, 1L, playerId = "player")
+        state = result.newState
+        assertEquals(1, result.publishedEvents.size)
+        assertTrue(result.publishedEvents[0] is ActivityStepCompletedEvent)
+        assertTrue(result.pendingRewards.isEmpty())
+
+        val dlg = DialogueCompletedEvent(
+            eventId = "e2", timestampMs = 0L,
+            playerId = "player", npcId = "npc1", dialogueId = "y",
+        )
+        result = engine.progress(dlg, state, 2L, playerId = "player")
+        assertEquals(1, result.publishedEvents.size)
+        assertTrue(result.publishedEvents[0] is ActivityCompletedEvent)
+        assertEquals(1, result.pendingRewards.size)
+    }
+
+    @Test
+    fun `choose step advances on valid choice`() {
+        val activity = Activity(
+            id = "branch",
+            kind = ActivityKind.STORY,
+            title = "Branch",
+            steps = listOf(
+                Step(
+                    id = "start",
+                    condition = Condition(type = ConditionType.TALK_TO, npcId = "npc1"),
+                    choices = listOf(
+                        Choice(id = "c1", text = "Yes", nextStepId = "yes_step"),
+                        Choice(id = "c2", text = "No", nextStepId = null),
+                    ),
+                ),
+                Step(id = "yes_step",
+                    condition = Condition(type = ConditionType.WAIT, ticks = 0)),
+            ),
+            source = ActivitySource.DIALOGUE,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("branch", ActivityState.EMPTY, 0L)
+
+        val result = engine.chooseStep("branch", "c1", state, 1L, "player")
+        state = result.newState
+
+        assertTrue(result.advanced)
+        assertEquals("yes_step", state.findActive("branch")?.currentStepId)
+    }
+
+    @Test
+    fun `choose step with null next completes activity`() {
+        val activity = Activity(
+            id = "branch",
+            kind = ActivityKind.STORY,
+            title = "Branch",
+            steps = listOf(
+                Step(
+                    id = "start",
+                    condition = Condition(type = ConditionType.TALK_TO, npcId = "npc1"),
+                    choices = listOf(
+                        Choice(id = "c1", text = "End", nextStepId = null),
+                    ),
+                ),
+            ),
+            reward = Reward(credits = 100),
+            source = ActivitySource.DIALOGUE,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        val state = engine.start("branch", ActivityState.EMPTY, 0L)
+
+        val result = engine.chooseStep("branch", "c1", state, 1L, "player")
+
+        assertTrue(result.newState.isCompleted("branch"))
+        assertEquals(1, result.pendingRewards.size)
+    }
+
+    @Test
+    fun `choose step with unknown choice is noop`() {
+        val activity = Activity(
+            id = "branch",
+            kind = ActivityKind.STORY,
+            title = "Branch",
+            steps = listOf(
+                Step(
+                    id = "start",
+                    condition = Condition(type = ConditionType.TALK_TO, npcId = "npc1"),
+                    choices = listOf(Choice(id = "c1", text = "Yes", nextStepId = null)),
+                ),
+            ),
+            source = ActivitySource.DIALOGUE,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        val state = engine.start("branch", ActivityState.EMPTY, 0L)
+
+        val result = engine.chooseStep("branch", "unknown", state, 1L, "player")
+
+        assertFalse(result.advanced)
+        assertTrue(result.newState.isActive("branch"))
+    }
+
+    @Test
+    fun `deliver completes only if item present`() {
+        val activity = Activity(
+            id = "delivery",
+            kind = ActivityKind.WORK,
+            title = "Delivery",
+            steps = listOf(
+                Step(
+                    id = "s1",
+                    condition = Condition(
+                        type = ConditionType.DELIVER,
+                        itemId = "package",
+                        count = 1,
+                        facilityId = "earth_market",
+                    ),
+                ),
+            ),
+            source = ActivitySource.STATION,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("delivery", ActivityState.EMPTY, 0L)
+
+        val event = FacilityEnteredEvent(
+            eventId = "e1", timestampMs = 0L,
+            planetId = "earth", facilityId = "earth_market", facilityType = "MARKET",
+        )
+
+        // Нет предмета — не продвигается.
+        var result = engine.progress(
+            event, state, 1L, "player",
+            itemChecker = ItemChecker { _, _ -> false },
+        )
+        assertFalse(result.advanced)
+        state = result.newState
+
+        // С предметом — продвигается.
+        result = engine.progress(
+            event, state, 2L, "player",
+            itemChecker = ItemChecker { id, cnt -> id == "package" && cnt <= 1 },
+        )
+        assertTrue(result.advanced)
+        assertTrue(result.newState.isCompleted("delivery"))
     }
 }

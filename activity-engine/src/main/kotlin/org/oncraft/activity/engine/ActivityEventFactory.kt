@@ -1,0 +1,65 @@
+package org.oncraft.activity.engine
+
+import org.oncraft.activity.model.Activity
+import org.oncraft.activity.model.Reward
+import org.oncraft.event.model.ActivityAbandonedEvent
+import org.oncraft.event.model.ActivityCompletedEvent
+import org.oncraft.event.model.ActivityStartedEvent
+import org.oncraft.event.model.ActivityStepCompletedEvent
+import org.oncraft.event.model.EventFactory
+
+/**
+ * TD-21: фабрика Activity-событий.
+ *
+ * Pure factory — без side effects. ActivityEngine использует
+ * для формирования publishedEvents.
+ */
+object ActivityEventFactory {
+
+    fun started(
+        playerId: String,
+        activity: Activity,
+    ): ActivityStartedEvent = ActivityStartedEvent(
+        eventId = EventFactory.nextId(),
+        timestampMs = EventFactory.now(),
+        playerId = playerId,
+        activityId = activity.id,
+        title = activity.title,
+    )
+
+    fun stepCompleted(
+        playerId: String,
+        activityId: String,
+        stepId: String,
+        nextStepId: String?,
+    ): ActivityStepCompletedEvent = ActivityStepCompletedEvent(
+        eventId = EventFactory.nextId(),
+        timestampMs = EventFactory.now(),
+        playerId = playerId,
+        activityId = activityId,
+        stepId = stepId,
+        nextStepId = nextStepId,
+    )
+
+    fun completed(
+        playerId: String,
+        activity: Activity,
+        reward: Reward,
+    ): ActivityCompletedEvent = ActivityCompletedEvent(
+        eventId = EventFactory.nextId(),
+        timestampMs = EventFactory.now(),
+        playerId = playerId,
+        activityId = activity.id,
+        creditsReward = reward.credits,
+    )
+
+    fun abandoned(
+        playerId: String,
+        activityId: String,
+    ): ActivityAbandonedEvent = ActivityAbandonedEvent(
+        eventId = EventFactory.nextId(),
+        timestampMs = EventFactory.now(),
+        playerId = playerId,
+        activityId = activityId,
+    )
+}

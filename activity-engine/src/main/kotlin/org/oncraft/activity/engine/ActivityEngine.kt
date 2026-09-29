@@ -1,11 +1,13 @@
 package org.oncraft.activity.engine
 
+import org.oncraft.activity.model.Action
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.activity.model.ActivityState
 import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
+import org.oncraft.activity.model.Reward
 import org.oncraft.event.model.GameEvent
 
 /**
@@ -59,6 +61,66 @@ class ActivityEngine(
     ): ActivityState = currentState.withoutActive(activityId)
 
     /**
+     * Игрок выбрал choice в активном step.
+     *
+     * Найти активную Activity, её currentStep, Choice по choiceId.
+     * Перевести на choice.nextStepId (или завершить, если null).
+     */
+    fun chooseStep(
+        activityId: String,
+        choiceId: String,
+        currentState: ActivityState,
+        currentTick: Long,
+        playerId: String,
+    ): ProgressResult {
+        val active = currentState.findActive(activityId)
+            ?: return ProgressResult.noChange(currentState)
+        val activity = registry.get(activityId)
+            ?: return ProgressResult.noChange(currentState)
+        val step = activity.stepById(active.currentStepId)
+            ?: return ProgressResult.noChange(currentState)
+        if (!step.hasChoices) return ProgressResult.noChange(currentState)
+        val choice = step.choiceById(choiceId)
+            ?: return ProgressResult.noChange(currentState)
+
+        val events = mutableListOf<GameEvent>()
+        val actions = mutableListOf<Action>()
+        val rewards = mutableListOf<Reward>()
+
+        actions += step.onComplete
+        events += ActivityEventFactory.stepCompleted(
+            playerId = playerId,
+            activityId = activityId,
+            stepId = step.id,
+            nextStepId = choice.nextStepId,
+        )
+
+        val state = if (choice.nextStepId == null) {
+            // Терминальный выбор — завершение.
+            rewards += activity.reward
+            events += ActivityEventFactory.completed(
+                playerId = playerId,
+                activity = activity,
+                reward = activity.reward,
+            )
+            currentState.withCompleted(activityId)
+        } else {
+            currentState.withActive(active.copy(
+                currentStepId = choice.nextStepId!!,
+                progress = 0,
+            ))
+        }
+
+        return ProgressResult(
+            newState = state,
+            publishedEvents = events,
+            pendingActions = actions,
+            pendingRewards = rewards,
+            advanced = true,
+        )
+    }
+
+    /**
      * Обработать событие. Продвинуть все активные Activity, чьи
      * текущие шаги матчатся на событие.
      */
@@ -66,9 +128,15 @@ class ActivityEngine(
         event: GameEvent,
         currentState: ActivityState,
         currentTick: Long,
+        playerId: String,
+        itemChecker: ItemChecker = ItemChecker.NONE,
     ): ProgressResult {
         var state = currentState
         var advanced = false
+
+        val allActions = mutableListOf<Action>()
+        val allRewards = mutableListOf<Reward>()
+        val allEvents = mutableListOf<GameEvent>()
 
         // Пройти по всем активным Activity. Снимок map — на случай
         // мутации внутри.
@@ -76,7 +144,7 @@ class ActivityEngine(
         for ((activityId, active) in activeSnapshot) {
             val activity = registry.get(activityId) ?: continue
             val step = activity.stepById(active.currentStepId) ?: continue
-            val matched = matchCondition(step.condition, event)
+            val matched = matchCondition(step.condition, event, itemChecker)
             if (!matched) continue
 
             // Прогресс: для KILL — инкремент, для остальных — сразу.
@@ -94,21 +162,39 @@ class ActivityEngine(
             }
 
             if (newProgress >= requiredCount) {
-                // Шаг завершён.
+                // Шаг завершён. Собрать onComplete.
+                val stepActions = step.onComplete
                 val nextStepId = step.nextStepId
                 state = if (nextStepId == null) {
                     // Терминальный шаг — Activity завершена.
-                    // MVP: без rewards. Шаг 3c.
                     state.withCompleted(activityId)
                 } else {
-                    // Переход к следующему шагу.
                     state.withActive(active.copy(
                         currentStepId = nextStepId,
                         progress = 0,
                     ))
                 }
+                allActions += stepActions
+                // stepCompleted — только если есть следующий шаг.
+                // Для терминального — только completed.
+                if (nextStepId != null) {
+                    allEvents += ActivityEventFactory.stepCompleted(
+                        playerId = playerId,
+                        activityId = activityId,
+                        stepId = step.id,
+                        nextStepId = nextStepId,
+                    )
+                }
+                if (nextStepId == null) {
+                    // Полное завершение Activity — reward.
+                    allRewards += activity.reward
+                    allEvents += ActivityEventFactory.completed(
+                        playerId = playerId,
+                        activity = activity,
+                        reward = activity.reward,
+                    )
+                }
             } else {
-                // Прогресс без завершения (KILL 2/3).
                 state = state.withActive(active.copy(progress = newProgress))
             }
             advanced = true
@@ -116,24 +202,30 @@ class ActivityEngine(
 
         return ProgressResult(
             newState = state,
-            publishedEvents = emptyList(), // события публикует Slices
+            publishedEvents = allEvents,
+            pendingActions = allActions,
+            pendingRewards = allRewards,
             advanced = advanced,
         )
     }
 
     /**
      * Матчит ли condition на событие.
-     * MVP: TALK_TO, KILL, VISIT, WAIT.
-     * CHOICE, DELIVER — следующие шаги.
+     * MVP: TALK_TO, KILL, VISIT, WAIT, DELIVER.
+     * CHOICE — через chooseStep().
      */
-    private fun matchCondition(condition: Condition, event: GameEvent): Boolean {
+    private fun matchCondition(
+        condition: Condition,
+        event: GameEvent,
+        itemChecker: ItemChecker,
+    ): Boolean {
         return when (condition.type) {
             ConditionType.TALK_TO -> matchTalkTo(condition, event)
             ConditionType.KILL -> matchKill(condition, event)
             ConditionType.VISIT -> matchVisit(condition, event)
             ConditionType.WAIT -> matchWait(condition, event)
-            ConditionType.DELIVER -> false // TODO шаг 3d
-            ConditionType.CHOICE -> false  // CHOICE не через события
+            ConditionType.DELIVER -> matchDeliver(condition, event, itemChecker)
+            ConditionType.CHOICE -> false  // CHOICE продвигается через chooseStep()
         }
     }
 
@@ -185,5 +277,21 @@ class ActivityEngine(
         // Но engine stateless — не знает startedAtTick здесь.
         // См. Progress для WAIT в шаге 3d.
         return event is org.oncraft.event.model.TimeHourPassedEvent
+    }
+
+    private fun matchDeliver(
+        condition: Condition,
+        event: GameEvent,
+        itemChecker: ItemChecker,
+    ): Boolean {
+        // DELIVER — игрок доставил предмет в facility.
+        // Триггер: FacilityEnteredEvent.
+        if (event !is org.oncraft.event.model.FacilityEnteredEvent) return false
+        if (condition.facilityId != null && condition.facilityId != event.facilityId) {
+            return false
+        }
+        val itemId = condition.itemId ?: return false
+        val count = condition.count.coerceAtLeast(1)
+        return itemChecker.hasItem(itemId, count)
     }
 }
