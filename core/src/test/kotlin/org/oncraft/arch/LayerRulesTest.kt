@@ -1,0 +1,143 @@
+package org.oncraft.arch
+
+import org.junit.jupiter.api.Test
+import java.io.File
+import kotlin.test.assertTrue
+
+/**
+ * TD-6c: правила слоёв и детерминизма.
+ * Проверяет исходники через текстовый анализ — быстрая замена detekt.
+ */
+class LayerRulesTest {
+
+    private val projectRoot: File = File(".").canonicalFile
+        .let { root ->
+            // Если запускаем из :core, поднимаемся на уровень вверх
+            val candidate = root.parentFile
+            if (File(candidate, "settings.gradle.kts").exists()) candidate else root
+        }
+
+    @Test
+    fun `slices-domain must not import UI`() {
+        checkNoImports(
+            moduleDir = "slices-domain",
+            forbidden = listOf(
+                "org.oncraft.ui.",
+                "androidx.compose.",
+            ),
+            reason = "Domain не знает про UI (правило 2 TD-6c)",
+        )
+    }
+
+    @Test
+    fun `slices-session must not import UI`() {
+        checkNoImports(
+            moduleDir = "slices-session",
+            forbidden = listOf(
+                "org.oncraft.ui.",
+                "androidx.compose.",
+            ),
+            reason = "Session не знает про UI",
+        )
+    }
+
+    @Test
+    fun `slices-registry must not import UI`() {
+        checkNoImports(
+            moduleDir = "slices-registry",
+            forbidden = listOf("org.oncraft.ui.", "androidx.compose."),
+            reason = "Registry не знает про UI",
+        )
+    }
+
+    @Test
+    fun `slices-content must not import UI`() {
+        checkNoImports(
+            moduleDir = "slices-content",
+            forbidden = listOf("org.oncraft.ui."),
+            reason = "Content не знает про UI",
+            allowed = listOf(
+                // TD-6c: slices-content зависит от ui-cli для LoadableQuestSource
+                "org.oncraft.ui.cli.LoadableQuestSource",
+            ),
+        )
+    }
+
+    @Test
+    fun `combat-ai-flight must not use non-deterministic math`() {
+        val modules = listOf("combat-engine", "combat-model", "flight-engine")
+        val forbidden = listOf(
+            "Math.sin", "Math.cos", "Math.tan", "Math.atan2",
+            "Math.exp", "Math.log", "Math.pow",
+            "System.nanoTime", "System.currentTimeMillis",
+            "Instant.now",
+            "HashMap(", "HashSet(",
+            "parallelStream",
+        )
+        for (m in modules) {
+            checkNoOccurrences(
+                moduleDir = m,
+                forbidden = forbidden,
+                reason = "Правило 27.5: детерминизм в combat/AI/flight",
+            )
+        }
+    }
+
+    // === helpers ===
+
+    private fun checkNoImports(
+        moduleDir: String,
+        forbidden: List<String>,
+        reason: String,
+        allowed: List<String> = emptyList(),
+    ) {
+        val srcDir = File(projectRoot, "$moduleDir/src/main/kotlin")
+        if (!srcDir.exists()) return
+        val violations = mutableListOf<String>()
+        srcDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { i, line ->
+                    if (!line.startsWith("import ")) return@forEachIndexed
+                    // Проверяем allowed-импорты — пропускаем
+                    if (allowed.any { line.trim().endsWith(it) }) return@forEachIndexed
+                    forbidden.forEach { f ->
+                        if (line.contains(f)) {
+                            violations += "${file.relativeTo(projectRoot)}:${i + 1}: $line"
+                        }
+                    }
+                }
+            }
+        assertTrue(
+            violations.isEmpty(),
+            "Нарушено: $reason\n${violations.joinToString("\n")}",
+        )
+    }
+
+    private fun checkNoOccurrences(
+        moduleDir: String,
+        forbidden: List<String>,
+        reason: String,
+    ) {
+        val srcDir = File(projectRoot, "$moduleDir/src/main/kotlin")
+        if (!srcDir.exists()) return
+        val violations = mutableListOf<String>()
+        srcDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { i, line ->
+                    if (line.trimStart().startsWith("//") ||
+                        line.trimStart().startsWith("*")) return@forEachIndexed
+                    forbidden.forEach { f ->
+                        if (line.contains(f)) {
+                            violations += "${file.relativeTo(projectRoot)}:${i + 1}: $line"
+                        }
+                    }
+                }
+            }
+        assertTrue(
+            violations.isEmpty(),
+            "Нарушено: $reason\n${violations.joinToString("\n")}",
+        )
+    }
+}
