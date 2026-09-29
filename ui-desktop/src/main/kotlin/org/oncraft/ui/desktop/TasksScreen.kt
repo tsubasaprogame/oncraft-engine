@@ -70,7 +70,8 @@ fun TasksScreen(
             Spacer(Modifier.height(20.dp))
 
             // === СЮЖЕТ ===
-            if (quests.isNotEmpty() || storyMissions.isNotEmpty()) {
+            val activeStory = activeActivities.filter { it.kind == ActivityKind.STORY || it.kind == ActivityKind.EVENT }
+            if (quests.isNotEmpty() || storyMissions.isNotEmpty() || activeStory.isNotEmpty()) {
                 SectionHeader(messages.get("ui.tag_story"), Color(0xFFFFC107))
                 quests.forEach { q ->
                     TaskRow(
@@ -91,9 +92,7 @@ fun TasksScreen(
                     )
                 }
                 // TD-21: Activities — STORY/EVENT в СЮЖЕТ
-                activeActivities
-                    .filter { it.kind == ActivityKind.STORY || it.kind == ActivityKind.EVENT }
-                    .forEach { meta ->
+                activeStory.forEach { meta ->
                         TaskRow(
                             tag = messages.get("ui.tag_story"),
                             tagColor = Color(0xFFFFA000),
@@ -106,7 +105,8 @@ fun TasksScreen(
             }
 
             // === ИСТОРИЯ ===
-            if (loreMissions.isNotEmpty()) {
+            val activeLore = activeActivities.filter { it.kind == ActivityKind.LORE }
+            if (loreMissions.isNotEmpty() || activeLore.isNotEmpty()) {
                 SectionHeader(messages.get("ui.tag_lore"), Color(0xFF80CBC4))
                 loreMissions.forEach { m ->
                     TaskRow(
@@ -133,7 +133,8 @@ fun TasksScreen(
             }
 
             // === РАБОТА ===
-            if (workMissions.isNotEmpty()) {
+            val activeWork = activeActivities.filter { it.kind == ActivityKind.WORK }
+            if (workMissions.isNotEmpty() || activeWork.isNotEmpty()) {
                 SectionHeader(messages.get("ui.tag_work"), Color(0xFFB0BEC5))
                 workMissions.forEach { m ->
                     TaskRow(
@@ -145,9 +146,7 @@ fun TasksScreen(
                     )
                 }
                 // TD-21: Activities — WORK в РАБОТА
-                activeActivities
-                    .filter { it.kind == ActivityKind.WORK }
-                    .forEach { meta ->
+                activeWork.forEach { meta ->
                         TaskRow(
                             tag = messages.get("ui.tag_work"),
                             tagColor = Color(0xFF90A4AE),

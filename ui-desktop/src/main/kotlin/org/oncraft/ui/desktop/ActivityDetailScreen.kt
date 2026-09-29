@@ -1,0 +1,214 @@
+package org.oncraft.ui.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.oncraft.activity.model.Activity
+import org.oncraft.activity.model.ActiveActivity
+import org.oncraft.activity.model.ConditionType
+import org.oncraft.i18n.Messages
+
+/**
+ * TD-21: детальный экран Activity.
+ * Показывает title, description, steps с прогрессом, reward, кнопки accept/abandon.
+ */
+@Composable
+fun ActivityDetailScreen(
+    activity: Activity?,
+    active: ActiveActivity?,
+    onAccept: () -> Unit,
+    onAbandon: () -> Unit,
+    onBack: () -> Unit,
+    messages: Messages,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.Top
+        ) {
+            SoundButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.Start)
+            ) {
+                Text("\u2190 ${messages.get("ui.back")}")
+            }
+            Spacer(Modifier.height(24.dp))
+
+            if (activity == null) {
+                Text("Activity not found", color = Color.Red)
+                return@Column
+            }
+
+            // Title
+            Text(
+                text = activity.title,
+                color = Color(0xFFFFD54F),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = activity.kind.name,
+                color = Color(0xFFB0C4DE),
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(16.dp))
+
+            // Description
+            if (activity.description.isNotBlank()) {
+                Text(
+                    text = activity.description,
+                    color = Color(0xFFE0E0E0),
+                    fontSize = 14.sp
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+
+            // Steps
+            Text(
+                text = "Steps",
+                color = Color(0xFFFFD54F),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+
+            val currentStepId = active?.currentStepId
+            val isActive = active != null
+            activity.steps.forEachIndexed { idx, step ->
+                val isDone = isStepDone(activity, step.id, currentStepId, isActive)
+                val isCurrent = step.id == currentStepId
+                val mark = when {
+                    isDone -> "✓"
+                    isCurrent -> "◉"
+                    else -> "○"
+                }
+                val color = when {
+                    isDone -> Color(0xFF4CAF50)
+                    isCurrent -> Color(0xFF4FC3F7)
+                    else -> Color(0xFF9E9E9E)
+                }
+                Text(
+                    text = "  $mark ${describeCondition(step.condition)}",
+                    color = color,
+                    fontSize = 13.sp
+                )
+                if (step.id == currentStepId && active != null && active.progress > 0) {
+                    Text(
+                        text = "       Progress: ${active.progress}",
+                        color = Color(0xFFB0BEC5),
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // Reward
+            if (!activity.reward.isEmpty) {
+                Text(
+                    text = "Reward",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                if (activity.reward.credits > 0) {
+                    Text(
+                        text = "${activity.reward.credits} cr",
+                        color = Color(0xFFFFD54F),
+                        fontSize = 13.sp
+                    )
+                }
+                activity.reward.items.forEach { item ->
+                    Text(
+                        text = "${item.itemId} x${item.count}",
+                        color = Color(0xFFE0E0E0),
+                        fontSize = 13.sp
+                    )
+                }
+                activity.reward.reputation.forEach { (fid, delta) ->
+                    Text(
+                        text = "$fid ${if (delta > 0) "+" else ""}$delta",
+                        color = Color(0xFFCE93D8),
+                        fontSize = 13.sp
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+
+            // Buttons
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (active == null) {
+                    SoundButton(onClick = onAccept) {
+                        Text("Принять")
+                    }
+                } else {
+                    SoundButton(onClick = onAbandon) {
+                        Text("Отменить")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Проверяет, завершён ли шаг.
+ * Если activity не активна — ни один шаг не выполнен.
+ * Если активна, но currentStepId null — activity завершена.
+ */
+private fun isStepDone(
+    activity: Activity,
+    stepId: String,
+    currentStepId: String?,
+    isActive: Boolean,
+): Boolean {
+    if (!isActive) return false
+    if (currentStepId == null) return true
+    val curIdx = activity.steps.indexOfFirst { it.id == currentStepId }
+    val stepIdx = activity.steps.indexOfFirst { it.id == stepId }
+    return stepIdx >= 0 && curIdx >= 0 && stepIdx < curIdx
+}
+
+/**
+ * Описывает условие шага текстом для UI.
+ */
+private fun describeCondition(condition: org.oncraft.activity.model.Condition): String {
+    return when (condition.type) {
+        ConditionType.TALK_TO -> "Talk to ${condition.npcId ?: "NPC"}"
+        ConditionType.KILL -> "Kill ${condition.count} ${condition.factionId ?: "enemies"}"
+        ConditionType.VISIT -> when {
+            condition.facilityId != null -> "Visit ${condition.facilityId}"
+            condition.planetId != null -> "Visit ${condition.planetId}"
+            condition.systemId != null -> "Visit ${condition.systemId}"
+            else -> "Visit"
+        }
+
+        ConditionType.DELIVER -> "Deliver ${condition.itemId} x${condition.count}"
+        ConditionType.WAIT -> "Wait ${condition.ticks} ticks"
+        ConditionType.CHOICE -> "Make a choice"
+    }
+}

@@ -82,9 +82,18 @@ private sealed interface Screen {
     data class Facility(val facilityId: String) : Screen
     data class Dialogue(val dialogueId: String, val npcId: String) : Screen
     data class QuestList(val facilityId: String) : Screen
-    data class Quest(val facilityId: String, val fileName: String) : Screen
+    data class Quest(
+        val facilityId: String,
+        val fileName: String,
+        val returnTo: Screen = Galaxy,
+    ) : Screen
     data class TasksList(val facilityId: String) : Screen
     data class TaskMission(val facilityId: String, val missionId: String) : Screen
+    data class ActivityDetail(
+        val facilityId: String,
+        val activityId: String,
+        val returnTo: Screen = Galaxy,
+    ) : Screen
     data class Missions(val returnTo: Screen) : Screen
 }
 
@@ -753,6 +762,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 val readyGalaxy = galaxyState as? GalaxyLoadState.Ready
                                 if (readyGalaxy != null) {
                                     val current = (root.galaxyEngine.current() as? Result.Success)?.value
+                                    val fromSystemId = current?.currentSystemId ?: ""
                                     val newState = org.oncraft.galaxy.model.GalaxyState.Active(
                                         galaxyId = readyGalaxy.galaxy.id,
                                         currentSystemId = s.systemId,
@@ -765,6 +775,19 @@ private fun OnCraftApp(root: RootSlices) {
                                     if (restored is Result.Failure) {
                                         System.err.println("[Galaxy] restore failed: ${restored.error.message}")
                                     } else {
+                                        // TD-21: публикация SystemJumpedEvent для Activity progress.
+                                        if (fromSystemId.isNotBlank() && fromSystemId != s.systemId) {
+                                            root.eventBus.publish(
+                                                org.oncraft.event.model.SystemJumpedEvent(
+                                                    eventId = org.oncraft.event.model.EventFactory.nextId(),
+                                                    timestampMs = org.oncraft.event.model.EventFactory.now(),
+                                                    fromSystemId = fromSystemId,
+                                                    toSystemId = s.systemId,
+                                                    fuelCost = 0,
+                                                    fuelLeft = newState.fuel
+                                                )
+                                            )
+                                        }
                                         currentPlanetId = null
                                         currentParentPlanetId = null
                                         // c.2.6: 1 час игрового времени за прыжок.
@@ -1425,24 +1448,16 @@ private fun OnCraftApp(root: RootSlices) {
                                 activeActivities = td.activeActivities,
                                 availableActivities = td.availableActivities,
                                 onQuestClick = { fileName ->
-                                    navigateTo(Screen.Quest(s.facilityId, fileName))
+                                    navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
                                 },
                                 onMissionClick = { missionId ->
                                     navigateTo(Screen.TaskMission(s.facilityId, missionId))
                                 },
                                 onActivityClick = { activityId ->
-                                    // MVP: пока ничего. Полный ActivityScreen — шаг 5e-3.
-                                    System.err.println("[Tasks] activity clicked: $activityId")
+                                    navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
                                 },
                                 onActivityAccept = { activityId ->
-                                    scope.launch {
-                                        try {
-                                            root.session.activitySlices.accept(activityId)
-                                            playerRefresh++
-                                        } catch (e: Exception) {
-                                            System.err.println("[Tasks] accept failed: ${e.message}")
-                                        }
-                                    }
+                                    navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
                                 },
                                 onBack = {
                                     if (s.facilityId.isNotBlank()) {
@@ -1494,6 +1509,36 @@ private fun OnCraftApp(root: RootSlices) {
                                 messages = messages
                             )
                         }
+                        is Screen.ActivityDetail -> {
+                            val activityId = s.activityId
+                            val facilityId = s.facilityId
+
+                            // TD-21: используем existing produceState `player` (line ~188).
+                            // Он уже триггерится на playerRefresh.
+                            val activity = root.activityRegistry.get(activityId)
+                            val activeActivity = player?.activities?.active?.get(activityId)
+
+                            ActivityDetailScreen(
+                                activity = activity,
+                                active = activeActivity,
+                                onAccept = {
+                                    scope.launch {
+                                        root.session.activitySlices.accept(activityId)
+                                        playerRefresh++
+                                        navigateTo(s.returnTo)
+                                    }
+                                },
+                                onAbandon = {
+                                    scope.launch {
+                                        root.session.activitySlices.abandon(activityId)
+                                        playerRefresh++
+                                        navigateTo(s.returnTo)
+                                    }
+                                },
+                                onBack = { navigateTo(s.returnTo) },
+                                messages = messages,
+                            )
+                        }
                         is Screen.QuestList -> {
                             val allQuests = remember(currentLanguage) {
                                 root.questIndexSource.scan(currentLanguage)
@@ -1514,7 +1559,7 @@ private fun OnCraftApp(root: RootSlices) {
                             QuestListScreen(
                                 quests = filtered,
                                 onQuestClick = { fileName ->
-                                    navigateTo(Screen.Quest(s.facilityId, fileName))
+                                    navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
                                 },
                                 onBack = { navigateTo(Screen.Facility(s.facilityId)) },
                                 messages = messages
@@ -1549,7 +1594,12 @@ private fun OnCraftApp(root: RootSlices) {
                                 val r = root.questEngine.availableTransitions()
                                 value = if (r is Success) r.value ?: emptyList() else emptyList()
                             }
-                            val currentQuest = root.questEngine.currentQuestSync()
+                            // TD-21 fix: currentQuest reactive, иначе спиннер зависает
+                            val currentQuest by produceState<org.oncraft.quest.model.Quest?>(
+                                initialValue = null, questTick
+                            ) {
+                                value = root.questEngine.currentQuestSync()
+                            }
 
                             if (questError != null) {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -1572,7 +1622,7 @@ private fun OnCraftApp(root: RootSlices) {
                                     CircularProgressIndicator()
                                 }
                             } else {
-                                val location = currentQuest.locations[questState!!.currentLocationId]
+                                val location = currentQuest!!.locations[questState!!.currentLocationId]
                                 if (location == null) {
                                     Box(Modifier.fillMaxSize(), Alignment.Center) {
                                         Text("Location not found: ${questState!!.currentLocationId}", color = Color.Red)
@@ -1585,7 +1635,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         else -> "UNKNOWN"
                                     }
                                     QuestScreen(
-                                        questTitle = currentQuest.title,
+                                        questTitle = currentQuest!!.title,
                                         location = location,
                                         availableTransitions = transitions,
                                         parameters = questState!!.parameters,
@@ -1602,7 +1652,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         },
                                         onClose = {
                                             questLoadedQuestId = null
-                                            navigateTo(Screen.Facility(currentFacilityId ?: ""))
+                                            navigateTo(s.returnTo)
                                         },
                                         messages = messages
                                     )
