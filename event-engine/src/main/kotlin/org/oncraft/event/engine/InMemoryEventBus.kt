@@ -75,5 +75,13 @@ class InMemoryEventBus(
         is org.oncraft.event.model.GameLoadedEvent -> "system.game_loaded"
         is org.oncraft.event.model.LanguageChangedEvent -> "system.language_changed"
         is org.oncraft.event.model.GameModeChangedEvent -> "system.game_mode_changed"
+        // Activity (TD-21)
+        is org.oncraft.event.model.ActivityOfferedEvent -> "activity.offered"
+        is org.oncraft.event.model.ActivityStartedEvent -> "activity.started"
+        is org.oncraft.event.model.ActivityStepCompletedEvent -> "activity.step_completed"
+        is org.oncraft.event.model.ActivityCompletedEvent -> "activity.completed"
+        is org.oncraft.event.model.ActivityFailedEvent -> "activity.failed"
+        is org.oncraft.event.model.ActivityAbandonedEvent -> "activity.abandoned"
+        else -> "unknown"
     }
 }

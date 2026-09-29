@@ -8,6 +8,7 @@ enum class EventType {
     PLAYER,
     GALAXY,
     COMBAT,
+    ACTIVITY,
     SYSTEM,
     CUSTOM
 }

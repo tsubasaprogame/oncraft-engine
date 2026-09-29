@@ -36,7 +36,14 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = GameSavedEvent::class, name = "system.game_saved"),
     JsonSubTypes.Type(value = GameLoadedEvent::class, name = "system.game_loaded"),
     JsonSubTypes.Type(value = LanguageChangedEvent::class, name = "system.language_changed"),
-    JsonSubTypes.Type(value = GameModeChangedEvent::class, name = "system.game_mode_changed")
+    JsonSubTypes.Type(value = GameModeChangedEvent::class, name = "system.game_mode_changed"),
+    // Activity (TD-21)
+    JsonSubTypes.Type(value = ActivityOfferedEvent::class, name = "activity.offered"),
+    JsonSubTypes.Type(value = ActivityStartedEvent::class, name = "activity.started"),
+    JsonSubTypes.Type(value = ActivityStepCompletedEvent::class, name = "activity.step_completed"),
+    JsonSubTypes.Type(value = ActivityCompletedEvent::class, name = "activity.completed"),
+    JsonSubTypes.Type(value = ActivityFailedEvent::class, name = "activity.failed"),
+    JsonSubTypes.Type(value = ActivityAbandonedEvent::class, name = "activity.abandoned")
 )
 sealed interface GameEvent {
     val eventId: String
