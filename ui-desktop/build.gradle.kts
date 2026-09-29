@@ -43,6 +43,7 @@ compose.desktop {
             "-Doncraft.blueprints.dir=../content/blueprints",
             "-Doncraft.missions.dir=../content/missions",
             "-Doncraft.dialogues.dir=../content/dialogues",
+            "-Doncraft.activities.dir=../content/activities",
             "-Doncraft.systems.dir=../content/systems",
             "-Doncraft.factions.dir=../content/factions",
             "-Doncraft.quests.dir=../quests",
