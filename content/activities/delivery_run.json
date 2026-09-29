@@ -38,6 +38,7 @@
     }
   },
   "source": "STATION",
+  "giverFacilityId": "earth_market",
   "repeatable": false,
   "version": 1,
   "tags": ["delivery", "diplomatic"]

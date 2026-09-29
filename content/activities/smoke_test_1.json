@@ -32,6 +32,7 @@
     "reputation": { "traders": 5 }
   },
   "source": "STATION",
+  "giverFacilityId": "earth_bar",
   "repeatable": true,
   "version": 1,
   "tags": ["smoke", "test"]

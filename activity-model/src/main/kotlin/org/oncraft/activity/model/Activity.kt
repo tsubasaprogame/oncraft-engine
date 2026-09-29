@@ -21,6 +21,7 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("source") val source: ActivitySource,
     @JsonProperty("repeatable") val repeatable: Boolean = false,
     @JsonProperty("version") val version: Int = 1,
+    @JsonProperty("giverFacilityId") val giverFacilityId: String? = null,
     @JsonProperty("tags") val tags: List<String> = emptyList(),
 ) {
     init {
@@ -41,6 +42,10 @@ data class Activity @JsonCreator constructor(
 
     @get:JsonIgnore
     val isStory: Boolean get() = kind == ActivityKind.STORY
+
+    @get:JsonIgnore
+    val isAvailableAtStation: Boolean
+        get() = source == ActivitySource.STATION && giverFacilityId != null
 
     /**
      * Найти Step по id.

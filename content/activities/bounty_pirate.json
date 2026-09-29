@@ -35,6 +35,7 @@
     }
   },
   "source": "STATION",
+  "giverFacilityId": "earth_government",
   "repeatable": false,
   "version": 1,
   "tags": ["bounty", "patrol"]
