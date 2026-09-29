@@ -1389,6 +1389,9 @@ private fun OnCraftApp(root: RootSlices) {
                                     facilityId = s.facilityId,
                                     progress = prog
                                 )
+                                // TD-21: не показывать missions, у которых уже есть Activity с тем же id.
+                                val activityIds = root.activityRegistry.ids()
+                                val availMFiltered = availM.filter { it.id !in activityIds }
                                 // TD-21: активные Activities
                                 val p2 = (root.playerEngine.current() as? Result.Success)
                                     ?.value as? org.oncraft.player.model.PlayerState.Active
@@ -1409,9 +1412,9 @@ private fun OnCraftApp(root: RootSlices) {
                                 } else emptyList()
                                 value = TasksData(
                                     quests = availQ,
-                                    story = availM.filter { it.isStory },
-                                    lore = availM.filter { it.isLore },
-                                    work = availM.filter { it.isContract },
+                                    story = availMFiltered.filter { it.isStory },
+                                    lore = availMFiltered.filter { it.isLore },
+                                    work = availMFiltered.filter { it.isContract },
                                     activeActivities = activeActivities,
                                     availableActivities = availableActivities,
                                 )

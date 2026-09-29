@@ -160,50 +160,24 @@ fun TasksScreen(
             }
 
             // === ДОСТУПНО ===
-            val availableWork = availableActivities.filter { it.kind == ActivityKind.WORK }
-            val availableStory = availableActivities.filter { it.kind == ActivityKind.STORY || it.kind == ActivityKind.EVENT }
-            val availableLore = availableActivities.filter { it.kind == ActivityKind.LORE }
-            if (availableWork.isNotEmpty() || availableStory.isNotEmpty() || availableLore.isNotEmpty()) {
-                if (availableStory.isNotEmpty()) {
-                    SectionHeader("AVAILABLE", Color(0xFF66BB6A))
-                    availableStory.forEach { activity ->
-                        TaskRow(
-                            tag = "AVAILABLE",
-                            tagColor = Color(0xFF66BB6A),
-                            title = activity.title,
-                            subtitle = "Reward: ${activity.reward.credits} cr",
-                            onClick = { onActivityAccept(activity.id) }
-                        )
+            if (availableActivities.isNotEmpty()) {
+                SectionHeader("AVAILABLE", Color(0xFF66BB6A))
+                availableActivities.forEach { activity ->
+                    val rewardText = if (activity.reward.credits > 0) {
+                        "Reward: ${activity.reward.credits} cr"
+                    } else {
+                        activity.description.take(40)
                     }
-                    Spacer(Modifier.height(20.dp))
-                }
-                if (availableLore.isNotEmpty()) {
-                    SectionHeader("AVAILABLE", Color(0xFF4DB6AC))
-                    availableLore.forEach { activity ->
-                        TaskRow(
-                            tag = "AVAILABLE",
-                            tagColor = Color(0xFF4DB6AC),
-                            title = activity.title,
-                            subtitle = "Reward: ${activity.reward.credits} cr",
-                            onClick = { onActivityAccept(activity.id) }
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
-                }
-                if (availableWork.isNotEmpty()) {
-                    SectionHeader("AVAILABLE", Color(0xFF81C784))
-                    availableWork.forEach { activity ->
-                        TaskRow(
-                            tag = "AVAILABLE",
-                            tagColor = Color(0xFF81C784),
-                            title = activity.title,
-                            subtitle = "Reward: ${activity.reward.credits} cr",
-                            onClick = { onActivityAccept(activity.id) }
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
+                    TaskRow(
+                        tag = "AVAILABLE",
+                        tagColor = Color(0xFF66BB6A),
+                        title = activity.title,
+                        subtitle = rewardText,
+                        onClick = { onActivityAccept(activity.id) },
+                    )
                 }
             }
+            Spacer(Modifier.height(20.dp))
 
             if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty() && activeActivities.isEmpty() && availableActivities.isEmpty()) {
                 Text(
