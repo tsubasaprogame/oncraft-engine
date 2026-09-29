@@ -15,6 +15,7 @@ data class DialogueSession(
     val sessionId: String,
     val dialogueId: String,
     val npcId: String,
+    val playerId: String,
     val dialogue: org.oncraft.dialogue.model.Dialogue,
     val state: DialogueState
 )
@@ -36,7 +37,7 @@ class DialogueEngine(
 
     private val sessions = mutableMapOf<String, DialogueSession>()
 
-    override fun start(dialogueId: String, npcId: String): Result<DialogueSession> {
+    override fun start(dialogueId: String, npcId: String, playerId: String): Result<DialogueSession> {
         val dialogue = registry.get(dialogueId)
             ?: return Result.Failure(OnCraftError.DialogueNotFound("Dialogue not found: $dialogueId"))
 
@@ -48,6 +49,7 @@ class DialogueEngine(
             sessionId = sessionId,
             dialogueId = dialogueId,
             npcId = npcId,
+            playerId = playerId,
             dialogue = dialogue,
             state = state
         )
@@ -131,7 +133,7 @@ class DialogueEngine(
                 org.oncraft.event.model.DialogueCompletedEvent(
                     eventId = org.oncraft.event.model.EventFactory.nextId(),
                     timestampMs = org.oncraft.event.model.EventFactory.now(),
-                    playerId = session.npcId,
+                    playerId = session.playerId,
                     npcId = session.npcId,
                     dialogueId = session.dialogueId,
                 )

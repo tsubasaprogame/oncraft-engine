@@ -1307,7 +1307,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 }
                             } else {
                                 LaunchedEffect(s.dialogueId) {
-                                    val r = de.start(s.dialogueId, s.npcId)
+                                    val r = de.start(s.dialogueId, s.npcId, "local_player")
                                     if (r is Result.Success) {
                                         dialogueSessionId = r.value.sessionId
                                     }

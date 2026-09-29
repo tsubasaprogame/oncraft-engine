@@ -14,7 +14,7 @@ interface DialogueEngineAPI {
      * Начать диалог с NPC.
      * @return Result<DialogueState> с сессией у startNodeId
      */
-    fun start(dialogueId: String, npcId: String): Result<DialogueSession>
+    fun start(dialogueId: String, npcId: String, playerId: String): Result<DialogueSession>
 
     /**
      * Получить сессию диалога по ID.
