@@ -16,7 +16,8 @@ import org.oncraft.app.save.sections.MultiplayerSaveSection
 import org.oncraft.app.save.sections.QuestSaveSection
 import org.oncraft.app.save.sections.GalaxySaveSection
 import org.oncraft.app.save.sections.RngSaveSection
-import org.oncraft.app.dialogue.PlayerDialogueActionApplier
+import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.app.slices.root.*
 import org.oncraft.ui.cli.QuestCli
 import org.oncraft.app.settings.SettingsStore
 import org.oncraft.core.settings.AppSettings
@@ -50,33 +51,28 @@ fun main(args: Array<String>) {
         org.oncraft.audio.AudioEngine.uiVolume = initialSettings.uiVolume
         org.oncraft.audio.AudioEngine.combatVolume = initialSettings.combatVolume
 
-        val ctx = createAppContext(args)
-
-        val dialogueActionApplier = PlayerDialogueActionApplier(
-            playerEngine = ctx.playerEngine,
-            missionEngine = ctx.missionEngine
-        )
+        val root = RootSlices.bootstrap(args)
 
         val cli = QuestCli(
-            engine = ctx.questEngine,
-            questSource = ctx.questSource,
-            galaxyEngine = ctx.galaxyEngine,
-            galaxySource = ctx.galaxySource,
-            playerEngine = ctx.playerEngine,
-            multiplayerEngine = ctx.multiplayerEngine,
-            templateRegistry = ctx.templateRegistry,
-            itemResolver = ctx.itemResolver,
-            eventBusHolder = ctx.eventBusHolder,
-            blueprintRegistry = ctx.blueprintRegistry,
-            blueprintSpawner = ctx.blueprintSpawner,
-            missionEngine = ctx.missionEngine,
-            missionRegistry = ctx.missionRegistry,
-            dialogueEngine = ctx.dialogueEngine,
-            dialogueRegistry = ctx.dialogueRegistry,
-            dialogueActionApplier = dialogueActionApplier,
-            playerSource = ctx.playerSource,
-            factionRegistry = ctx.factionRegistry,
-            sessionLoader = ctx.sessionLoader
+            engine = root.questEngine,
+            questSource = root.questSource,
+            galaxyEngine = root.galaxyEngine,
+            galaxySource = root.galaxySource,
+            playerEngine = root.playerEngine,
+            multiplayerEngine = root.multiplayerEngine,
+            templateRegistry = root.templateRegistry,
+            itemResolver = root.itemResolver,
+            eventBusHolder = root.eventBusHolder,
+            blueprintRegistry = root.blueprintRegistry,
+            blueprintSpawner = root.blueprintSpawner,
+            missionEngine = root.missionEngine,
+            missionRegistry = root.missionRegistry,
+            dialogueEngine = root.dialogueEngine,
+            dialogueRegistry = root.dialogueRegistry,
+            dialogueActionApplier = root.dialogueActionApplier,
+            playerSource = root.playerSource,
+            factionRegistry = root.factionRegistry,
+            sessionLoader = root.sessionLoader
         )
 
         val migrationMapper = ObjectMapper()
@@ -89,15 +85,15 @@ fun main(args: Array<String>) {
         )
 
         val saveRegistry = SaveRegistry().apply {
-            register(PlayerSaveSection(ctx.playerEngine))
-            register(QuestSaveSection(ctx.questEngine) { cli.currentQuestFile })
-            register(GalaxySaveSection(ctx.galaxyEngine) { cli.currentGalaxyFile })
-            register(RngSaveSection { ctx.gameSeed })
-            register(MultiplayerSaveSection(ctx.multiplayerEngine))
+            register(PlayerSaveSection(root.playerEngine))
+            register(QuestSaveSection(root.questEngine) { cli.currentQuestFile })
+            register(GalaxySaveSection(root.galaxyEngine) { cli.currentGalaxyFile })
+            register(RngSaveSection { root.gameSeed })
+            register(MultiplayerSaveSection(root.multiplayerEngine))
         }
 
         val gameSaveService = GameSaveService(
-            saveDir = ctx.saveDir,
+            saveDir = root.saveDir,
             registry = saveRegistry,
             playerNameProvider = { "Ranger" },
             migrator = saveMigrator

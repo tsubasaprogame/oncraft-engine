@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    api(project(":slices-root"))
     api(project(":slices-content"))
     api(project(":session-api"))
     implementation(project(":core"))
