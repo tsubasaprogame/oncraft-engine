@@ -58,7 +58,20 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = LandingStartedEvent::class, name = "movement.landing_started"),
     JsonSubTypes.Type(value = LandingCompletedEvent::class, name = "movement.landing_completed"),
     JsonSubTypes.Type(value = TakeoffStartedEvent::class, name = "movement.takeoff_started"),
-    JsonSubTypes.Type(value = TakeoffCompletedEvent::class, name = "movement.takeoff_completed")
+    JsonSubTypes.Type(value = TakeoffCompletedEvent::class, name = "movement.takeoff_completed"),
+    // UI hover (TD-21)
+    JsonSubTypes.Type(value = UiHoveredEvent::class, name = "ui.hovered"),
+    // Combat (TD-21)
+    JsonSubTypes.Type(value = CombatStartedEvent::class, name = "combat.started"),
+    JsonSubTypes.Type(value = CombatEndedEvent::class, name = "combat.ended"),
+    JsonSubTypes.Type(value = WeaponFiredEvent::class, name = "combat.weapon_fired"),
+    JsonSubTypes.Type(value = ProjectileHitEvent::class, name = "combat.projectile_hit"),
+    JsonSubTypes.Type(value = ShieldBrokenEvent::class, name = "combat.shield_broken"),
+    JsonSubTypes.Type(value = HullLowEvent::class, name = "combat.hull_low"),
+    JsonSubTypes.Type(value = ShipKilledEvent::class, name = "combat.ship_killed"),
+    JsonSubTypes.Type(value = ModuleDestroyedEvent::class, name = "combat.module_destroyed"),
+    JsonSubTypes.Type(value = EnergyLowEvent::class, name = "combat.energy_low"),
+    JsonSubTypes.Type(value = OverdriveActivatedEvent::class, name = "combat.overdrive_activated")
 )
 sealed interface GameEvent {
     val eventId: String
