@@ -662,8 +662,8 @@ private fun OnCraftApp(root: RootSlices) {
                 },
                 breadcrumb = breadcrumb,
                 activeMissions = activeMissions,
-                onMissionsClick = if (screen !is Screen.Missions) {
-                    { navigateTo(Screen.Missions(screen)) }
+                onMissionsClick = if (screen !is Screen.TasksList) {
+                    { navigateTo(Screen.TasksList("")) }
                 } else null,
                 messages = messages,
                 timeScale = if (screen is Screen.System) timeScale else null,
@@ -1389,13 +1389,20 @@ private fun OnCraftApp(root: RootSlices) {
                                 // TD-21: доступные Activities в текущем facility
                                 val facilityId = s.facilityId
                                 val availableActivities = if (facilityId.isNotBlank()) {
+                                    // В facility: только STATION-доски этого facility.
                                     root.activityRegistry.all().filter { a ->
                                         a.source == org.oncraft.activity.model.ActivitySource.STATION &&
                                         a.giverFacilityId == facilityId &&
                                         !activitiesState.isActive(a.id) &&
                                         (a.repeatable || !activitiesState.isCompleted(a.id))
                                     }
-                                } else emptyList()
+                                } else {
+                                    // Из HUD (facilityId пустой): все доступные откуда угодно.
+                                    root.activityRegistry.all().filter { a ->
+                                        !activitiesState.isActive(a.id) &&
+                                        (a.repeatable || !activitiesState.isCompleted(a.id))
+                                    }
+                                }
                                 value = TasksData(
                                     quests = availQ,
                                     story = availMFiltered.filter { it.isStory },
@@ -1437,7 +1444,22 @@ private fun OnCraftApp(root: RootSlices) {
                                         }
                                     }
                                 },
-                                onBack = { navigateTo(Screen.Facility(s.facilityId)) },
+                                onBack = {
+                                    if (s.facilityId.isNotBlank()) {
+                                        navigateTo(Screen.Facility(s.facilityId))
+                                    } else {
+                                        // Из HUD — возврат в космос.
+                                        scope.launch {
+                                            val gs = (root.galaxyEngine.current() as? Result.Success)?.value
+                                            val sysId = gs?.currentSystemId
+                                            if (sysId != null) {
+                                                navigateTo(Screen.System(sysId))
+                                            } else {
+                                                navigateTo(Screen.Galaxy)
+                                            }
+                                        }
+                                    }
+                                },
                                 messages = messages
                             )
                             }
