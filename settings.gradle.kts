@@ -56,3 +56,7 @@ include(":slices-domain")
 include(":slices-player")
 include(":slices-session")
 include(":slices-root")
+
+// TD-21: Activities
+include(":activity-model")
+include(":activity-engine")
