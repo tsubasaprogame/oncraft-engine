@@ -1,13 +1,11 @@
-# OnCraft — AI Context (2026-09-27, v6.0)
+# OnCraft — AI Context (2026-09-28, v6.1)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: music race fix, language jump fix, audio volumes (5 категорий),
-> hitbox по радиусу + приоритет луны, ambient fallback луна→родитель,
-> TD-50 design note (Blueprint Composition).
-> v6.0: фиксы audio (per-thread stop flag), settings (язык при старте),
-> разделение громкостей (master/music-space/music-planet/ui/combat),
-> hit-test по радиусу celestial, fallback ambient луна→родитель,
-> TD-50 создан. Fun-check — следующий шаг.
+> Обновлён: TD-20.5 AI (AiProfile, AIPilot, retaliation, lead pursuit, transit),
+> TD-20.8 (per-ship speed, equipped modules, weapons для NPC), fun-check v1.
+> v6.1: живой бой — AI профили, retaliation, стрельба, транзит через jump point.
+> Fun-check вердикт: нужен живой мир вне боя, стрельба по инициативе
+> в такте, инерция кораблей. Следующее: TD-20.2 + инерция → TD-20.7.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -90,6 +88,27 @@
 - `:combat-engine`: CombatSession, CombatEngine.
 - CLI debug-команды: combat.start/waypoint/ready/resolve/status/end.
 - docs/TD-20-design.md.
+
+**Combat AI (TD-20.5 + TD-20.8):**
+- `AiProfile` в :combat-model — id, aggression, targetStrategy, lowHpBehavior,
+  evasionWeight, focusFireWeight, distanceWeight, retreatHpThreshold.
+- `AiProfileRegistry` + `FileAiProfileSource` — 6 профилей
+  (default, player, peaceful, pirate, military, corsair).
+- Faction.aiProfile → профиль. Фракции: traders → trader_cautious,
+  pirates → pirate_aggressive, federation → federation_elite,
+  corsairs → corsair_calculated, patrol → patrol_disciplined.
+- `FactionRegistry.isHostile(a, b)` — двусторонняя проверка hostileTo.
+- `AIPilot.fillPlan` — aggression < 0.3 = evade, иначе engage.
+  Lead pursuit (predictPosition), retaliation (lastAttackers).
+- `CombatState.lastAttackers: Map<String, String>` — targetId → attackerId.
+- `CombatSession.fillAiPlans()` — вызывается в startResolution().
+- Per-ship speed: `FlightEngine.effectiveMaxSpeed(ship)` — масштаб от
+  ShipInstance.speed (база 5 = 1x).
+- `BlueprintSpawner.installEquippedModules` — equipped=true из inventory
+  ставится в подходящие слоты при спавне.
+- **Транзит NPC:** out-of-bounds или достиг jump point → InTransit
+  в InstanceRegistry, состояние FLED. При заходе игрока в целевую
+  систему — снова в InSystem у jump point.
 
 **GUI UX (TD-20.0c.1 / 20.0c.1b / 20.0c.1c):**
 - SystemMapView: камера следует за игроком.
@@ -432,6 +451,9 @@ c.11.1 (TasksScreen), shadow_over_jupiter.qmm,
 (appSettings.language при старте), audio volumes split (5 категорий:
 master/music-space/music-planet/ui/combat), hit-test by radius + moon
 priority, ambient fallback луна→родитель, TD-50 design note.
+**v6.1:** TD-20.5 (AiProfile + AIPilot + retaliation + lead pursuit +
+jump transit), TD-20.8 (per-ship speed, equipped modules, оружие NPC),
+player faction + NPE fix, живой бой NPC vs NPC.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -452,12 +474,18 @@ priority, ambient fallback луна→родитель, TD-50 design note.
 7. **Tutorial_intro запускается из любого facility** — должен только с earth_spaceport.
 
 ### 🔴 СЛЕДУЮЩЕЕ
-- **Fun-check** с друзьями (2-3 часа). Играть как игрок, не как тестер.
-  Записать письменный вердикт.
-- **TD-50 (L1)**: переносим хардкод ассетов из Main.kt/SystemMapView
-  в AssetRef + defaults. 1-1.5 дня. Видимый прогресс.
-- **Апп** (TD-6b, 6c, 38-49) — 2 недели. Невидимая работа.
-- **TD-21** (единая механика заданий) — 2-3 дня.
+- **Fun-check вердикт v1 (28.09.2026):**
+  - Мир должен жить без игрока — NPC торгуют, патрулируют, воюют сами.
+  - Бой: стрельба распределена по такту (инициатива = fireTick), не всё
+    в первый тик.
+  - Корабли с инерцией — масса, тяжёлый разгон, долгое торможение.
+
+  **Порядок работ:**
+  1. **TD-20.2** — стрельба по инициативе (fireTick внутри такта). 2-3 ч.
+  2. **Инерция** — maxAccel ниже, масса влияет. 1-2 ч.
+  3. **TD-20.7** — Living World (вне боя NPC живут). 2-3 дня.
+  4. **TD-20.8f** — priority targets в AiProfile. 2-3 ч.
+  5. **TD-20.9** — NPC sprites + rotation + trail. 4-6 ч.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -493,6 +521,13 @@ priority, ambient fallback луна→родитель, TD-50 design note.
   L2 — 2-3 дня, L3 — 3-5 дней. После fun-check.
 - **TD-51:** Facilities Blueprint (отдельный, не написан).
   Связано с TD-21 (quests) и TD-50 (ассеты).
+- **TD-20.7 — Living World.** World tick вне боя, автономные стычки NPC,
+  маршруты. 2-3 дня. После TD-20.2 + инерции.
+- **TD-20.8f — Priority targets в AiProfile.** Список фракций-целей.
+  2-3 ч. После TD-20.7.
+- **TD-20.9 — NPC sprites + rotation + trail.** Спрайты по фракциям,
+  поворот по heading, шлейф. 4-6 ч.
+- **TD-20.10 — Репутация при атаке мирных.** Post-MVP.
 
 ### 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 
@@ -1030,7 +1065,12 @@ Loaded 1 dialogues
 - **Tasks в одном экране — три тега (Сюжет/История/Работа).**
 - **Тестовые квесты — в quests/test/.**
 - **saves/settings.json отдельно от player.json.**
+- **Crossfade через navigateTo, не screen =.**
+- **Tasks в одном экране — три тега (Сюжет/История/Работа).**
+- **Тестовые квесты — в quests/test/.**
+- **saves/settings.json отдельно от player.json.**
 - **Stop-флаг и владение ресурсом — на поток, не на класс.** `@Volatile` поле + `finally { field = null }` — ловушка при перезапуске. Флаг стопа — локальная переменная; освобождение общего поля — identity-check.
+- **Retaliation > targetStrategy.** Атакованный AI переключается на агрессора. Профиль выбирает цель, но не отменяет ответ на удар.
 
 ### Что хочет пользователь
 
@@ -1080,17 +1120,20 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Fun-check.** Играть 2-3 часа как игрок, не как тестер. Записать вердикт:
-что зацепило / где провисло / где не понял.
+**Следующая сессия — TD-20.2.**
+- Recon: CombatSession.tick, CombatEngine.resolveFire, Shot.
+- План: Shot получает fireTick. resolveFire планирует, не применяет.
+  tick() применяет выстрелы когда state.tickRemaining == fireTick.
+- Initiative → fireTick: fireTick = (10 - initiative) * 9 (макс 90).
 
-**Git tag `fun-check-baseline`** — точка возврата перед рефакторингом.
-Push в GitHub (опционально).
+**После TD-20.2 — инерция.**
+- maxAccel снизить с 0.8 до 0.2-0.3.
+- Масса из blueprint влияет: mass / 40 → multiplier.
 
-**После fun-check:**
-- TD-50 L1 (Blueprint Composition — AssetRef + defaults).
-- Апп (TD-6b/6c, TD-38-49).
-- TD-21 (единая механика заданий).
+**Затем — TD-20.7 (Living World).**
+- Design note сначала. Потом код.
 
-**Привычки на «невидимую работу»:**
-- Запускать :ui-desktop:run раз в неделю (10 мин), даже во время рефакторинга.
-- Коммит в конце каждого дня, даже WIP.
+**Привычки:**
+- :ui-desktop:run раз в сессию.
+- Коммит после каждого TD.
+- Не рефакторить в момент фичи.

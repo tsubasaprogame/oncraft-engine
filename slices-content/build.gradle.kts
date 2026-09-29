@@ -9,7 +9,9 @@ dependencies {
     api(project(":faction-model"))
     api(project(":blueprint-model"))
     api(project(":blueprint-engine"))
-    api(project(":app"))  // ← ВРЕМЕННО, FileXxxSource из :app
+    api(project(":world-engine"))
+    api(project(":parser-qm"))
+    api(project(":parser-qmm"))
     api(project(":mission-model"))
     api(project(":dialogue-model"))
     api(project(":combat-model"))
