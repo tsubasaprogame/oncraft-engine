@@ -1,0 +1,41 @@
+{
+  "id": "patrol_sol",
+  "kind": "WORK",
+  "title": "Patrol the Trade Routes",
+  "description": "Federation patrol of Sol–Sirius corridor.",
+  "steps": [
+    {
+      "id": "s1_visit_sirius",
+      "condition": {
+        "type": "VISIT",
+        "systemId": "sirius"
+      },
+      "nextStepId": "s2_visit_sol"
+    },
+    {
+      "id": "s2_visit_sol",
+      "condition": {
+        "type": "VISIT",
+        "systemId": "sol"
+      },
+      "nextStepId": "s3_report"
+    },
+    {
+      "id": "s3_report",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "earth_spaceport"
+      }
+    }
+  ],
+  "reward": {
+    "credits": 800,
+    "reputation": {
+      "federation": 10
+    }
+  },
+  "source": "STATION",
+  "repeatable": true,
+  "version": 1,
+  "tags": ["patrol", "contract"]
+}

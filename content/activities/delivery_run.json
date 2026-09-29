@@ -1,0 +1,44 @@
+{
+  "id": "delivery_run",
+  "kind": "WORK",
+  "title": "Diplomatic Delivery",
+  "description": "Council delivery to Ironhold drydock.",
+  "steps": [
+    {
+      "id": "s1_visit_system",
+      "condition": {
+        "type": "VISIT",
+        "systemId": "ironhold"
+      },
+      "nextStepId": "s2_visit_facility"
+    },
+    {
+      "id": "s2_visit_facility",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "ih_shipyard"
+      },
+      "nextStepId": "s3_report"
+    },
+    {
+      "id": "s3_report",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "earth_government"
+      }
+    }
+  ],
+  "reward": {
+    "credits": 2500,
+    "items": [
+      { "itemId": "laser_mk1", "count": 1 }
+    ],
+    "reputation": {
+      "federation": 20
+    }
+  },
+  "source": "STATION",
+  "repeatable": false,
+  "version": 1,
+  "tags": ["delivery", "diplomatic"]
+}
