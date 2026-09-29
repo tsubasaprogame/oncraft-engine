@@ -43,7 +43,22 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = ActivityStepCompletedEvent::class, name = "activity.step_completed"),
     JsonSubTypes.Type(value = ActivityCompletedEvent::class, name = "activity.completed"),
     JsonSubTypes.Type(value = ActivityFailedEvent::class, name = "activity.failed"),
-    JsonSubTypes.Type(value = ActivityAbandonedEvent::class, name = "activity.abandoned")
+    JsonSubTypes.Type(value = ActivityAbandonedEvent::class, name = "activity.abandoned"),
+    // UI (TD-21)
+    JsonSubTypes.Type(value = UiButtonClickedEvent::class, name = "ui.button_clicked"),
+    JsonSubTypes.Type(value = UiScreenOpenedEvent::class, name = "ui.screen_opened"),
+    JsonSubTypes.Type(value = UiScreenClosedEvent::class, name = "ui.screen_closed"),
+    JsonSubTypes.Type(value = UiSelectionChangedEvent::class, name = "ui.selection_changed"),
+    // Movement (TD-21)
+    JsonSubTypes.Type(value = AreaEnteredEvent::class, name = "movement.area_entered"),
+    JsonSubTypes.Type(value = AreaExitedEvent::class, name = "movement.area_exited"),
+    JsonSubTypes.Type(value = ShipApproachedEvent::class, name = "movement.ship_approached"),
+    JsonSubTypes.Type(value = ShipStoppedNearEvent::class, name = "movement.ship_stopped_near"),
+    JsonSubTypes.Type(value = PlanetApproachedEvent::class, name = "movement.planet_approached"),
+    JsonSubTypes.Type(value = LandingStartedEvent::class, name = "movement.landing_started"),
+    JsonSubTypes.Type(value = LandingCompletedEvent::class, name = "movement.landing_completed"),
+    JsonSubTypes.Type(value = TakeoffStartedEvent::class, name = "movement.takeoff_started"),
+    JsonSubTypes.Type(value = TakeoffCompletedEvent::class, name = "movement.takeoff_completed")
 )
 sealed interface GameEvent {
     val eventId: String
