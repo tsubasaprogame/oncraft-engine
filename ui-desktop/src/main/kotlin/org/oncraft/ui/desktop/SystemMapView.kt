@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.combat.model.CombatPhase
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 import org.oncraft.ui.desktop.render.AssetLoader
 import org.oncraft.ui.desktop.render.RenderState
 import org.oncraft.ui.desktop.render.CameraState

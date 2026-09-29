@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":combat-engine"))
     implementation(project(":combat-model"))
     implementation(project(":audio-engine"))
+    implementation(project(":session-api"))
     implementation(project(":slices-root"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)

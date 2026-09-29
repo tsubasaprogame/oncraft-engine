@@ -17,7 +17,7 @@ import org.oncraft.system.state.SystemState
 import org.oncraft.system.state.Velocity
 import org.oncraft.tick.model.GameTime
 import org.oncraft.tick.model.TimeScale
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState

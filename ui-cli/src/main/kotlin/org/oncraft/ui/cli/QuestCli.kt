@@ -64,6 +64,7 @@ import org.jline.reader.UserInterruptException
 import org.jline.terminal.Terminal
 import org.jline.terminal.TerminalBuilder
 import org.jline.terminal.Terminal.TYPE_DUMB
+import org.oncraft.session.api.FlightSession
 
 /**
  * Main CLI loop for the quest game.

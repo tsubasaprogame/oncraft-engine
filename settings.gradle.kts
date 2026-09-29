@@ -45,6 +45,9 @@ include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
 
+// TD-6c: session API
+include(":session-api")
+
 // TD-6c: slices
 include(":slices-core")
 include(":slices-content")

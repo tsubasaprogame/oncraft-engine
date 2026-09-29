@@ -1,7 +1,7 @@
 package org.oncraft.ui.cli.render
 
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 
 object SystemMapRenderer {
 

@@ -11,7 +11,7 @@ dependencies {
     api(project(":slices-player"))
     api(project(":app"))  // ← ВРЕМЕННО, SystemSpawner, ModuleWeaponResolver, PlayerDialogueActionApplier, SystemSession
     api(project(":world-engine"))
-    api(project(":ui-cli"))
+    api(project(":session-api"))
     api(project(":player-engine"))
     api(project(":dialogue-engine"))
     implementation(libs.kotlin.coroutines.core)

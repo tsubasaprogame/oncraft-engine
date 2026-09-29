@@ -6,7 +6,7 @@ import org.oncraft.flight.engine.ShipCommand
 import org.oncraft.galaxy.model.GalaxyState
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.ui.cli.CliContext
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 import org.oncraft.ui.cli.render.AnsiRenderer
 import org.oncraft.ui.cli.render.StyledText
 

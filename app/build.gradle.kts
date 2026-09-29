@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":slices-content"))
+    api(project(":session-api"))
     implementation(project(":core"))
     implementation(project(":space-model"))
     implementation(project(":system-state"))

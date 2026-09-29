@@ -10,6 +10,7 @@ dependencies {
     api(project(":slices-domain"))
     api(project(":slices-player"))
     api(project(":slices-session"))
+    api(project(":session-api"))
     implementation(libs.kotlin.coroutines.core)
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

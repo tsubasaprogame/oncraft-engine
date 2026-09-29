@@ -27,6 +27,7 @@ import org.oncraft.quest.model.Transition
 import org.oncraft.save.model.GameSaveService
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.ui.cli.output.QuestRenderer
+import org.oncraft.session.api.FlightSession
 
 /**
  * Общий контекст CLI. Все handlers получают доступ к зависимостям и state

@@ -20,7 +20,7 @@ import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.template.model.TemplateRegistry
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 
 /**
  * TD-6c: facade на RootSlices. Заменяет ctx.xxx из AppContext.

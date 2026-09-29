@@ -1,4 +1,4 @@
-package org.oncraft.ui.cli
+package org.oncraft.session.api
 
 import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates

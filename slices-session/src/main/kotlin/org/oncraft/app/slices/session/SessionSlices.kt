@@ -18,7 +18,7 @@ import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withShip
 import org.oncraft.ship.model.ShipInstance
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
 
 /**

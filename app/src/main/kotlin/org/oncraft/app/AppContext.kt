@@ -46,7 +46,7 @@ import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.QuestCompletedRule
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.template.model.TemplateRegistry
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.blueprint.model.EntityBlueprint
 import org.oncraft.content.validator.BlueprintValidator

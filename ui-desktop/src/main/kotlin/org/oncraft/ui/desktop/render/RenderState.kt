@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.ui.cli.FlightSession
+import org.oncraft.session.api.FlightSession
 
 /**
  * Централизованное состояние рендера: интерполяция между тиками.
