@@ -69,7 +69,8 @@ private data class TasksData(
     val quests: List<org.oncraft.quest.model.QuestMeta>,
     val story: List<org.oncraft.mission.model.Mission>,
     val lore: List<org.oncraft.mission.model.Mission>,
-    val work: List<org.oncraft.mission.model.Mission>
+    val work: List<org.oncraft.mission.model.Mission>,
+    val activeActivities: List<org.oncraft.activity.model.ActivityMeta>,
 )
 
 private sealed interface Screen {
@@ -1387,11 +1388,20 @@ private fun OnCraftApp(root: RootSlices) {
                                     facilityId = s.facilityId,
                                     progress = prog
                                 )
+                                // TD-21: активные Activities
+                                val p2 = (root.playerEngine.current() as? Result.Success)
+                                    ?.value as? org.oncraft.player.model.PlayerState.Active
+                                val activitiesState = p2?.activities ?: org.oncraft.activity.model.ActivityState.EMPTY
+                                val activeActivities = activitiesState.active.values.mapNotNull { active ->
+                                    val activity = root.activityRegistry.get(active.activityId) ?: return@mapNotNull null
+                                    org.oncraft.activity.model.ActivityMeta(activity, active)
+                                }
                                 value = TasksData(
                                     quests = availQ,
                                     story = availM.filter { it.isStory },
                                     lore = availM.filter { it.isLore },
-                                    work = availM.filter { it.isContract }
+                                    work = availM.filter { it.isContract },
+                                    activeActivities = activeActivities,
                                 )
                             }
 
@@ -1404,11 +1414,16 @@ private fun OnCraftApp(root: RootSlices) {
                                 storyMissions = td.story,
                                 loreMissions = td.lore,
                                 workMissions = td.work,
+                                activeActivities = td.activeActivities,
                                 onQuestClick = { fileName ->
                                     navigateTo(Screen.Quest(s.facilityId, fileName))
                                 },
                                 onMissionClick = { missionId ->
                                     navigateTo(Screen.TaskMission(s.facilityId, missionId))
+                                },
+                                onActivityClick = { activityId ->
+                                    // MVP: пока ничего. Полный ActivityScreen — шаг 5e.
+                                    System.err.println("[Tasks] activity clicked: $activityId")
                                 },
                                 onBack = { navigateTo(Screen.Facility(s.facilityId)) },
                                 messages = messages

@@ -13,6 +13,7 @@ import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.engine.QuestEngine
 import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.item.model.ItemResolver
+import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.multiplayer.engine.MultiplayerEngine
@@ -47,6 +48,7 @@ val RootSlices.missionRegistry: MissionRegistry get() = registry.mission
 val RootSlices.dialogueRegistry: DialogueRegistry get() = registry.dialogue
 val RootSlices.moduleRegistry: ModuleRegistry get() = registry.module
 val RootSlices.assetRegistry: AssetRegistry get() = registry.asset
+val RootSlices.activityRegistry: ActivityRegistry get() = registry.activity
 
 // Domain
 val RootSlices.missionEngine: MissionEngine get() = domain.missionEngine

@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.activity.model.ActivityKind
+import org.oncraft.activity.model.ActivityMeta
 import org.oncraft.i18n.Messages
 import org.oncraft.mission.model.Mission
 import org.oncraft.quest.model.QuestMeta
@@ -33,8 +35,10 @@ fun TasksScreen(
     storyMissions: List<Mission>,
     loreMissions: List<Mission>,
     workMissions: List<Mission>,
+    activeActivities: List<ActivityMeta>,
     onQuestClick: (fileName: String) -> Unit,
     onMissionClick: (missionId: String) -> Unit,
+    onActivityClick: (activityId: String) -> Unit,
     onBack: () -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
@@ -55,7 +59,7 @@ fun TasksScreen(
             }
             Spacer(Modifier.height(24.dp))
             Text(
-                text = messages.get("ui.tasks_title", quests.size + storyMissions.size + loreMissions.size + workMissions.size),
+                text = messages.get("ui.tasks_title", quests.size + storyMissions.size + loreMissions.size + workMissions.size + activeActivities.size),
                 color = Color(0xFFFFD54F),
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
@@ -83,6 +87,18 @@ fun TasksScreen(
                         onClick = { onMissionClick(m.id) }
                     )
                 }
+                // TD-21: Activities — STORY/EVENT в СЮЖЕТ
+                activeActivities
+                    .filter { it.kind == ActivityKind.STORY || it.kind == ActivityKind.EVENT }
+                    .forEach { meta ->
+                        TaskRow(
+                            tag = messages.get("ui.tag_story"),
+                            tagColor = Color(0xFFFFA000),
+                            title = meta.title,
+                            subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
+                            onClick = { onActivityClick(meta.id) }
+                        )
+                    }
                 Spacer(Modifier.height(20.dp))
             }
 
@@ -98,6 +114,18 @@ fun TasksScreen(
                         onClick = { onMissionClick(m.id) }
                     )
                 }
+                // TD-21: Activities — LORE в ИСТОРИЯ
+                activeActivities
+                    .filter { it.kind == ActivityKind.LORE }
+                    .forEach { meta ->
+                        TaskRow(
+                            tag = messages.get("ui.tag_lore"),
+                            tagColor = Color(0xFF4DB6AC),
+                            title = meta.title,
+                            subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
+                            onClick = { onActivityClick(meta.id) }
+                        )
+                    }
                 Spacer(Modifier.height(20.dp))
             }
 
@@ -113,10 +141,22 @@ fun TasksScreen(
                         onClick = { onMissionClick(m.id) }
                     )
                 }
+                // TD-21: Activities — WORK в РАБОТА
+                activeActivities
+                    .filter { it.kind == ActivityKind.WORK }
+                    .forEach { meta ->
+                        TaskRow(
+                            tag = messages.get("ui.tag_work"),
+                            tagColor = Color(0xFF90A4AE),
+                            title = meta.title,
+                            subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
+                            onClick = { onActivityClick(meta.id) }
+                        )
+                    }
                 Spacer(Modifier.height(20.dp))
             }
 
-            if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty()) {
+            if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty() && activeActivities.isEmpty()) {
                 Text(
                     messages.get("ui.tasks_empty"),
                     color = Color(0xFF9E9E9E),
