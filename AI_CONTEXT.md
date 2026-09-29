@@ -14,9 +14,9 @@
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
 - **Состояние:** 48 модулей (:audio-engine добавился), 1100+ тестов, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, ambient, квестами.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 🟡 (аудио + UI + контент).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** fun-check с друзьями → апп (TD-6b/6c, TD-38-49) → TD-21 (единая механика заданий).
+- **Следующее:** TD-6b (QuestCli) → TD-6d (Validators) → TD-21 (Activities design note).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -45,6 +45,7 @@
 - Валидаторы: `MissionValidator`, `BlueprintValidator`, `FactionValidator`, `DuplicateIdValidator`, `DialogueValidator`.
 - Интеграция в `AppContext`: fail-safe, skip битого, warning в stderr.
 - `PlayerState.brokenRefs` — save не вайпается, только помечается.
+- **TODO (TD-6d):** ContentValidator / filterDuplicates / applyBlueprintFixes перенесены в отдельный TD.
 
 **Единая модель (TD-4 95% ✅):**
 - Модуль `:space-model` — единая модель системы.
@@ -144,7 +145,7 @@
 - Панель Target: имя, Hull A/B, Shield C/D, Dist, Last hit.
 
 **Стрельба TD-20.1 (MVP):**
-- `WeaponResolver` в :combat-model, `ModuleWeaponResolver` в :app через ModuleRegistry.
+- `WeaponResolver` в :combat-model, `ModuleWeaponResolver` в :slices-session через ModuleRegistry.
 - `CombatEngine.resolveFire` — на первом тике RESOLVING.
 - Сортировка по `initiative desc, shooterId`. Всегда hit.
 - `CombatPlan.target` + `weaponTargets` (заглушка). `cleared()` сохраняет target между ходами.
@@ -197,7 +198,7 @@
 **Settings (v6.0):**
 - `AppSettings` в `:core` (masterVolume, musicSpaceVolume, musicPlanetVolume,
   uiVolume, combatVolume, language).
-- `SettingsStore` в `:app` — `saves/settings.json` (отдельно от player.json).
+- `SettingsStore` в `:slices-player` — `saves/settings.json` (отдельно от player.json).
 - `SettingsDialog` — 5 слайдеров + язык.
 - **Язык читается из appSettings.language при старте** (не хардкод "en").
 
@@ -453,7 +454,14 @@ master/music-space/music-planet/ui/combat), hit-test by radius + moon
 priority, ambient fallback луна→родитель, TD-50 design note.
 **v6.1:** TD-20.5 (AiProfile + AIPilot + retaliation + lead pursuit +
 jump transit), TD-20.8 (per-ship speed, equipped modules, оружие NPC),
-player faction + NPE fix, живой бой NPC vs NPC.
+player faction + NPE fix, живой бой NPC vs NPC,
+**TD-6c (AppContext → 7 slices) — ЗАКРЫТ 2026-09-29.**
+Создано: :slices-core, :slices-content, :slices-registry, :slices-domain,
+:slices-player, :slices-session, :slices-root, :session-api.
+RootSlices.bootstrap + facade (25+ полей).
+AppContext.kt (874 строки) удалён.
+Main.kt → RootSlices.bootstrap.
+:app компилируется, GUI и CLI стартуют.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -461,6 +469,15 @@ player faction + NPE fix, живой бой NPC vs NPC.
 ### 🟠 В РАБОТЕ / ОСТАТКИ
 
 **TD-4.6:** `Galaxy.systems: Map` → `systemIds: List`. Отложено до TD-35.
+
+**TD-6c-follow-up:**
+- Detekt-правила слоёв и детерминизма (27.5.x). 1-2 часа.
+- QuestEngine: QuestLoader реальный (сейчас заглушка). TD-21.
+- Validators (ContentValidator, filterDuplicates, applyBlueprintFixes)
+  не перенесены. Отдельный TD — TD-6d.
+- Save-логика (SaveRegistry, SaveGameService) не тестирована после
+  рефакторинга.
+- brokenRefs / validatePlayerRefs — не перенесены.
 
 **TD-20.0h.x:** удалить stray `content/assets/ио.png` и `луна.png` (русские имена).
 
@@ -489,7 +506,6 @@ player faction + NPE fix, живой бой NPC vs NPC.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
-- TD-6c — AppContext → builder/slices.
 - TD-6b — QuestCli refactor.
 - TD-42 — Debug log cleanup.
 - TD-38 — RenderConfig / GameConfig.
@@ -511,7 +527,7 @@ player faction + NPE fix, живой бой NPC vs NPC.
 ### 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 
 - **TD-6b:** QuestCli refactor. После боя.
-- **TD-6c:** AppContext → builder. После боя.
+- **TD-6d:** ContentValidator / filterDuplicates / applyBlueprintFixes (перенос из :app).
 - **TD-7:** safeSpeed. 4 часа.
 - **TD-35:** Co-op. 4.5–5.5 недель, 🟡.
 - **TD-36:** UI Blueprint. 1-2 недели.
@@ -566,16 +582,18 @@ TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (ти�
 ## 5. ПОРЯДОК РАБОТ
 
 **Закрыто:** TD-20.1 MVP, TD-audio, визуал (glow, trails, popups, explosions, crossfade),
-MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm.
+MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm, **TD-6c (AppContext → slices)**.
 
 **До демо с друзьями:** ✅ (можно показывать).
 
 **Следующее:**
 1. **Fun-check** (2-3 часа). Играть как игрок.
-2. **TD-21** — design note единой механики (не код, только документ).
-3. **Апп** (TD-6b, 6c, 38-49) — 2 недели.
-4. **TD-21 реализация** — после аппа.
-5. **Возврат к TD-20.2+** (бой) или **контент** — по результатам fun-check.
+2. **TD-6b** — QuestCli refactor.
+3. **TD-6d** — Validators migration.
+4. **TD-21** — design note единой механики (не код, только документ).
+5. **Апп** (TD-38-49) — 2 недели.
+6. **TD-21 реализация** — после аппа.
+7. **Возврат к TD-20.2+** (бой) или **контент** — по результатам fun-check.
 
 **Критические зависимости:**
 1. TD-4 → 20+ систем. ✅
@@ -904,8 +922,14 @@ oncraft/
 ├── :blueprint-engine ← AssetRegistry (resolve + resolvePath)
 ├── :combat-model ← Shot, WeaponResolver, ResolvedWeapon, NoOpWeaponResolver
 ├── :combat-engine ← CombatEngine.resolveFire, CombatSession.setTarget/setWaypointObject
-├── :app/combat/ModuleWeaponResolver.kt ← реализация через ModuleRegistry
-├── :app/settings/SettingsStore.kt
+├── :slices-core ← WorldClock, CoreSlices, AppConfig
+├── :slices-content ← 12 FileXxxSource
+├── :slices-registry ← 8 registries
+├── :slices-domain ← 7 engines
+├── :slices-player ← factories (settingsStore, playerFactory, dialogueActionApplier)
+├── :slices-session ← SessionSlices, AggregateTicker, SystemSession, SystemSpawner, ModuleWeaponResolver, ShipFactory
+├── :slices-root ← RootSlices.bootstrap + facade (25+ полей)
+├── :session-api ← FlightSession interface
 ├── :content-validator
 ├── :audio-engine ← AudioEngine.kt (play, playMusic, applyVolumesLive)
 ├── :system-state ← ShipInSpace (positionFloat, targetFloatX/Y)
@@ -1114,24 +1138,20 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-27 v5.9.*
+*Версия: 2026-09-29 v6.2 (TD-6c closed, slices architecture).*
 
 ---
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия — TD-20.2.**
-- Recon: CombatSession.tick, CombatEngine.resolveFire, Shot.
-- План: Shot получает fireTick. resolveFire планирует, не применяет.
-  tick() применяет выстрелы когда state.tickRemaining == fireTick.
-- Initiative → fireTick: fireTick = (10 - initiative) * 9 (макс 90).
+**TD-6c закрыт.** Что дальше — по приоритету:
+1. Smoke-тест: GUI (полёт, бой), CLI (enter sol, combat).
+   Если что-то сломалось — фикс.
+2. Push в GitHub (2 коммита + main).
+3. Detekt-правила (30 мин) — защита от регрессий слоёв.
+4. TD-21 design note — Activities. Следующая большая веха.
 
-**После TD-20.2 — инерция.**
-- maxAccel снизить с 0.8 до 0.2-0.3.
-- Масса из blueprint влияет: mass / 40 → multiplier.
-
-**Затем — TD-20.7 (Living World).**
-- Design note сначала. Потом код.
+НЕ начинать TD-21 без design note. НЕ ломать работающий core.
 
 **Привычки:**
 - :ui-desktop:run раз в сессию.
