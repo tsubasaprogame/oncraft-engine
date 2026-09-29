@@ -1643,7 +1643,9 @@ private fun OnCraftApp(root: RootSlices) {
                                         facilityId = fid,
                                         progress = prog
                                     )
-                                    value = result
+                                    // TD-21: не показывать missions, у которых уже есть Activity с тем же id.
+                                    val activityIds = root.activityRegistry.ids()
+                                    value = result.filter { it.id !in activityIds }
                                 }
                             }
 
