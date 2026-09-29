@@ -2,7 +2,7 @@ package org.oncraft.app.slices.session
 
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.combat.ModuleWeaponResolver
-import org.oncraft.app.createStarterShip
+import org.oncraft.app.ship.createStarterShip
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
 import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.app.slices.core.AppConfig

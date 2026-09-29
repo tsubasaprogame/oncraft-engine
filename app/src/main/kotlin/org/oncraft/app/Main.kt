@@ -4,9 +4,6 @@ import kotlinx.coroutines.runBlocking
 import org.oncraft.app.ai.StubQuestGenerator
 import org.oncraft.quest.model.QuestGenerator
 import org.oncraft.template.model.TemplateRegistry
-import org.oncraft.ship.model.ShipInstance
-import org.oncraft.entity.model.Slot
-import org.oncraft.entity.model.SlotType
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
@@ -36,38 +33,6 @@ import java.io.PrintStream
  *   SaveRegistry + GameSaveService -> save system
  *   StubQuestGenerator -> QuestGenerator (TODO: replace with real AI)
  */
-
-fun createStarterShip(
-    templateRegistry: TemplateRegistry
-): ShipInstance {
-    val template = templateRegistry.get("starter_ship")
-        as? org.oncraft.template.model.ShipTemplate
-    val base = if (template != null) {
-        org.oncraft.ship.model.ShipFactory.create(
-            template, customName = "Scout Mk I"
-        )
-    } else {
-        ShipInstance(
-            id = org.oncraft.ship.model.ShipFactory.newId(),
-            templateId = "starter_ship",
-            name = "Scout Mk I",
-            hullHp = 100, maxHullHp = 100,
-            shieldHp = 50, maxShieldHp = 50,
-            fuel = 20.0, maxFuel = 20.0,
-            cargoCapacity = 10, speed = 5,
-            stats = emptyMap()
-        )
-    }
-    // TD-20.1: стартовое оружие. Пока хардкод — потом через blueprint starter_ship.
-    return if (base.slots.isEmpty()) {
-        base.copy(
-            slots = listOf(
-                Slot(type = SlotType.WEAPON, index = 0, moduleId = "laser_mk1"),
-                Slot(type = SlotType.ENGINE, index = 1)
-            )
-        )
-    } else base
-}
 
 fun main(args: Array<String>) {
     // Force UTF-8 for Windows console to avoid mojibake in PowerShell
