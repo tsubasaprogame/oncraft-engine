@@ -14,6 +14,10 @@ import org.oncraft.app.slices.registry.RegistrySlices
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
 import org.oncraft.core.errors.Result
+import org.oncraft.activity.engine.ActivityEngine
+import org.oncraft.app.slices.session.activity.ActivitySlices
+import org.oncraft.app.slices.session.activity.PlayerItemChecker
+import org.oncraft.event.model.EventListener
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withShip
@@ -42,6 +46,7 @@ data class SessionSlices(
     val sessionLoader: (String) -> FlightSession?,
     val aggregateTicker: AggregateTicker,
     val runtimeFactory: SystemRuntimeFactory,
+    val activitySlices: ActivitySlices,
 ) {
     companion object {
         fun load(
@@ -62,6 +67,21 @@ data class SessionSlices(
 
             // 2. PlayerEngine через фабрику (НЕ хранит в PlayerSlices)
             val playerEngine = player.playerFactory("local_player", initialPlayer)
+
+            // 4b: Activity actor + subscribe
+            val activityEngine = ActivityEngine(registry.activity)
+            val itemChecker = PlayerItemChecker(playerEngine)
+            val activitySlices = ActivitySlices(
+                engine = activityEngine,
+                registry = registry.activity,
+                playerEngine = playerEngine,
+                eventBus = core.eventBus,
+                playerId = "local_player",
+                itemChecker = itemChecker,
+            )
+            core.eventBus.subscribe(EventListener { event ->
+                activitySlices.enqueue(event)
+            })
 
             // 2a. Гарантировать наличие корабля у игрока.
             // Если ship == null — создать стартовый.
@@ -136,6 +156,7 @@ data class SessionSlices(
                 sessionLoader = sessionLoader,
                 aggregateTicker = aggregateTicker,
                 runtimeFactory = runtimeFactory,
+                activitySlices = activitySlices,
             )
         }
     }

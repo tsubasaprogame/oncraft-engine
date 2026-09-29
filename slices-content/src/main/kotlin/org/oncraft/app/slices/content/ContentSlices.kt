@@ -14,6 +14,7 @@ import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestIndexSource
 import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileTemplateSource
+import org.oncraft.app.source.FileActivitySource
 import org.oncraft.engine.action.QuestActionRegistry
 import org.oncraft.formula.FormulaContext
 import org.oncraft.formula.Value
@@ -42,6 +43,7 @@ data class ContentSlices(
     val questSource: FileQuestSource,
     val questIndexSource: FileQuestIndexSource,
     val galaxySource: FileGalaxySource,
+    val activitySource: FileActivitySource,
     val actionRegistry: QuestActionRegistry,
     val formulaFacade: (String, FormulaContext) -> Value,
 ) {
@@ -79,6 +81,9 @@ data class ContentSlices(
             val systemsDir = Paths.get(
                 System.getProperty("oncraft.systems.dir") ?: "content/systems"
             )
+            val activitiesDir = Paths.get(
+                System.getProperty("oncraft.activities.dir") ?: "content/activities"
+            )
 
             val formulaFacade = QuestActions.buildFormulaFacade(config.gameSeed)
             val actionRegistry = QuestActions.buildRegistry(formulaFacade)
@@ -101,6 +106,7 @@ data class ContentSlices(
                 ),
                 questIndexSource = FileQuestIndexSource(config.baseDir),
                 galaxySource = FileGalaxySource(galaxyDir, systemsDir),
+                activitySource = FileActivitySource(activitiesDir),
                 actionRegistry = actionRegistry,
                 formulaFacade = formulaFacade,
             )

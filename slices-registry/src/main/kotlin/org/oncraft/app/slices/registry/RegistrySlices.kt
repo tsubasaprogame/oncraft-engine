@@ -12,6 +12,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.mission.engine.MissionRegistry
+import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.template.model.TemplateRegistry
 
 /**
@@ -32,6 +33,7 @@ data class RegistrySlices(
     val module: ModuleRegistry,
     val aiProfile: AiProfileRegistry,
     val asset: AssetRegistry,
+    val activity: ActivityRegistry,
 ) {
     companion object {
         fun load(
@@ -47,6 +49,7 @@ data class RegistrySlices(
             val module = ModuleRegistry()
             val aiProfile = AiProfileRegistry()
             val asset = AssetRegistry()
+            val activity = ActivityRegistry()
 
             (content.templateSource.load() as? Result.Success)?.value?.forEach {
                 template.register(it)
@@ -72,6 +75,9 @@ data class RegistrySlices(
             (content.dialogueSource.load() as? Result.Success)?.value?.forEach {
                 dialogue.register(it)
             }
+            (content.activitySource.load() as? Result.Success)?.value?.forEach {
+                activity.register(it)
+            }
 
             System.err.println("Loaded ${template.size()} templates")
             System.err.println("Loaded ${faction.size()} factions")
@@ -81,6 +87,7 @@ data class RegistrySlices(
             System.err.println("Loaded ${asset.size()} asset defaults")
             System.err.println("Loaded ${mission.size()} missions")
             System.err.println("Loaded ${dialogue.size()} dialogues")
+            System.err.println("Loaded ${activity.size()} activities")
 
             return RegistrySlices(
                 template = template,
@@ -91,6 +98,7 @@ data class RegistrySlices(
                 module = module,
                 aiProfile = aiProfile,
                 asset = asset,
+                activity = activity,
             )
         }
     }
