@@ -14,6 +14,12 @@ import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.template.model.TemplateRegistry
+import org.oncraft.validator.filterDuplicates
+import org.oncraft.content.validator.BlueprintValidator
+import org.oncraft.content.validator.MissionValidator
+import org.oncraft.content.validator.ContentSnapshot
+import org.oncraft.content.validator.Severity
+import org.oncraft.galaxy.model.Galaxy
 
 /**
  * TD-6c: RegistrySlices — индексы по blueprint'ам.
@@ -51,32 +57,67 @@ data class RegistrySlices(
             val asset = AssetRegistry()
             val activity = ActivityRegistry()
 
-            (content.templateSource.load() as? Result.Success)?.value?.forEach {
-                template.register(it)
+            try {
+                (content.templateSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { t -> t.id }, "template") }
+                    ?.forEach { template.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load templates: ${e.message}")
             }
-            (runBlocking { content.factionSource.load() } as? Result.Success)?.value?.forEach {
-                faction.register(it)
+            try {
+                (runBlocking { content.factionSource.load() } as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { f -> f.id }, "faction") }
+                    ?.forEach { faction.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load factions: ${e.message}")
             }
-            (content.blueprintSource.load() as? Result.Success)?.value?.forEach {
-                blueprint.register(it)
+            try {
+                (content.blueprintSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { b -> b.id }, "blueprint") }
+                    ?.forEach { blueprint.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load blueprints: ${e.message}")
             }
-            (content.moduleSource.load() as? Result.Success)?.value?.forEach {
-                module.register(it)
+            try {
+                (content.moduleSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { m -> m.id }, "module") }
+                    ?.forEach { module.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load modules: ${e.message}")
             }
-            (content.aiProfileSource.load() as? Result.Success)?.value?.forEach {
-                aiProfile.register(it)
+            try {
+                (content.aiProfileSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { p -> p.id }, "aiProfile") }
+                    ?.forEach { aiProfile.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load ai profiles: ${e.message}")
             }
-            (content.assetSource.load() as? Result.Success)?.value?.forEach { entry ->
-                asset.register(entry.type, entry.asset)
+            try {
+                (content.assetSource.load() as? Result.Success)?.value
+                    ?.forEach { entry -> asset.register(entry.type, entry.asset) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load asset defaults: ${e.message}")
             }
-            (content.missionSource.load() as? Result.Success)?.value?.forEach {
-                mission.register(it)
+            try {
+                (content.missionSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { m -> m.id }, "mission") }
+                    ?.forEach { mission.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load missions: ${e.message}")
             }
-            (content.dialogueSource.load() as? Result.Success)?.value?.forEach {
-                dialogue.register(it)
+            try {
+                (content.dialogueSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { d -> d.id }, "dialogue") }
+                    ?.forEach { dialogue.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load dialogues: ${e.message}")
             }
-            (content.activitySource.load() as? Result.Success)?.value?.forEach {
-                activity.register(it)
+            try {
+                (content.activitySource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { a -> a.id }, "activity") }
+                    ?.forEach { activity.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load activities: ${e.message}")
             }
 
             System.err.println("Loaded ${template.size()} templates")
@@ -89,6 +130,16 @@ data class RegistrySlices(
             System.err.println("Loaded ${dialogue.size()} dialogues")
             System.err.println("Loaded ${activity.size()} activities")
 
+            // TD-6c: buildContentSnapshot + валидация контента.
+            // Skip битого, warning в stderr (ERROR-only + top warnings).
+            try {
+                val snapshot = buildContentSnapshot(content, core, faction, mission,
+                    blueprint, dialogue)
+                runValidators(blueprint, mission, snapshot)
+            } catch (e: Exception) {
+                System.err.println("Warning: content validation failed: ${e.message}")
+            }
+
             return RegistrySlices(
                 template = template,
                 faction = faction,
@@ -100,6 +151,102 @@ data class RegistrySlices(
                 asset = asset,
                 activity = activity,
             )
+        }
+
+        /**
+         * TD-6c: собрать ContentSnapshot из реальных данных.
+         *
+         * systemIds/planetIds/facilityIds — из galaxy (runBlocking, т.к. suspend).
+         * Если galaxy не загрузилась — EMPTY (валидаторы spatial пропустят).
+         */
+        private fun buildContentSnapshot(
+            content: ContentSlices,
+            core: CoreSlices,
+            faction: FactionRegistry,
+            mission: MissionRegistry,
+            blueprint: BlueprintRegistry,
+            dialogue: DialogueRegistry,
+        ): ContentSnapshot {
+            var systemIds: Set<String> = emptySet()
+            var planetIds: Set<String> = emptySet()
+            var facilityIds: Set<String> = emptySet()
+
+            try {
+                val galaxyResult = kotlinx.coroutines.runBlocking {
+                    content.galaxySource.load()
+                }
+                if (galaxyResult is Result.Success) {
+                    val galaxy = galaxyResult.value
+                    systemIds = galaxy.systems.keys
+                    planetIds = galaxy.systems.values
+                        .flatMap { it.planets }
+                        .map { it.id }
+                        .toSet()
+                    facilityIds = galaxy.systems.values
+                        .flatMap { it.planets }
+                        .flatMap { it.facilities }
+                        .map { it.id }
+                        .toSet()
+                }
+            } catch (e: Exception) {
+                System.err.println("Warning: galaxy load for snapshot failed: ${e.message}")
+            }
+
+            return ContentSnapshot(
+                systemIds = systemIds,
+                planetIds = planetIds,
+                facilityIds = facilityIds,
+                factionIds = faction.ids(),
+                missionIds = mission.all().map { it.id }.toSet(),
+                blueprintIds = blueprint.all().map { it.id }.toSet(),
+                dialogueIds = dialogue.all().map { it.id }.toSet(),
+            )
+        }
+
+        /**
+         * TD-6c: валидация контента. ERROR-only в stderr (по правилу
+         * «не спамить, но не крашить»). WARNING — top-20 суммарно.
+         */
+        private fun runValidators(
+            blueprint: BlueprintRegistry,
+            mission: MissionRegistry,
+            snapshot: ContentSnapshot,
+        ) {
+            val allIssues = mutableListOf<org.oncraft.content.validator.ValidationIssue>()
+
+            try {
+                val bpReport = BlueprintValidator().validate(blueprint.all(), snapshot)
+                allIssues += bpReport.issues
+            } catch (e: Exception) {
+                System.err.println("Warning: BlueprintValidator failed: ${e.message}")
+            }
+
+            try {
+                val misReport = MissionValidator().validate(mission.all(), snapshot)
+                allIssues += misReport.issues
+            } catch (e: Exception) {
+                System.err.println("Warning: MissionValidator failed: ${e.message}")
+            }
+
+            val errors = allIssues.filter { it.severity == Severity.ERROR }
+            val warnings = allIssues.filter { it.severity == Severity.WARNING }
+
+            errors.forEach { issue ->
+                System.err.println("[ContentValidator] ERROR ${issue.source}: ${issue.message}")
+            }
+            if (errors.isNotEmpty()) {
+                System.err.println("[ContentValidator] ${errors.size} ERROR(s) found")
+            }
+
+            val limit = 20
+            warnings.take(limit).forEach { issue ->
+                System.err.println("[ContentValidator] WARNING ${issue.source}: ${issue.message}")
+            }
+            if (warnings.size > limit) {
+                System.err.println(
+                    "[ContentValidator] ... and ${warnings.size - limit} more warnings"
+                )
+            }
         }
     }
 }

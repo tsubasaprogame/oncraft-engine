@@ -13,6 +13,8 @@ dependencies {
     api(project(":combat-model"))
     api(project(":mission-engine"))
     api(project(":dialogue-engine"))
+    api(project(":content-validator"))
+    api(project(":galaxy-model"))
     implementation(libs.kotlin.coroutines.core)
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

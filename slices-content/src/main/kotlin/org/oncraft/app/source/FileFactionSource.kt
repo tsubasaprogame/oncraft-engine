@@ -25,6 +25,9 @@ class FileFactionSource(
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     override suspend fun load(): Result<List<Faction>> {
+        // TODO(TD-XX): unify suspend — FileFactionSource единственный suspend
+        // источник. Унифицировать сигнатуру с остальными либо оставить
+        // как единственное исключение с явной причиной.
         if (!Files.exists(baseDir)) {
             return Result.Success(emptyList())
         }
