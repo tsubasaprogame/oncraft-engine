@@ -97,6 +97,133 @@ unlocks, nextActivities — 🟡 модель есть, логика не сде
 | PLANET   | При посадке на планету                       | 🟡 модель |
 | EVENT    | Из мира (WorldEventOccurred)                 | 🟡 модель |
 
+### 3.1 Условия доступности (availability)
+
+**Отличие от progress:**
+- **Progress conditions** — что делать ВНУТРИ квеста (KILL, VISIT, TALK_TO).
+- **Availability conditions** — при каких обстоятельствах квест ВИДЕН игроку.
+
+**Три уровня доступности:**
+
+1. **Где** (location): система / планета / facility / тип facility.
+2. **Когда** (trigger): диалог / landing / facility entered / world event / арест.
+3. **При каких условиях** (guard): репутация, флаги, параметры, HP.
+
+**Модель:**
+
+```kotlin
+data class Activity(
+    // ... существующие поля
+    val availability: Availability? = null,
+)
+
+data class Availability(
+    // Где
+    val systems: List<String> = emptyList(),        // ["sol"] или ["*"] = любой
+    val planets: List<String> = emptyList(),
+    val facilities: List<String> = emptyList(),     // точные id
+    val facilityTypes: List<String> = emptyList(),  // SPACEPORT, BAR, GOVERNMENT
+
+    // Когда
+    val trigger: AvailabilityTrigger = AvailabilityTrigger.ON_ENTER,
+)
+
+enum class AvailabilityTrigger {
+    ON_ENTER,      // при входе в facility / посадке на планету
+    ON_DIALOGUE,   // в диалоге с NPC
+    ON_WORLD_EVENT,// при WorldEventOccurred
+    ON_CHECK,      // периодически (например, каждый игровой час)
+    MANUAL,        // модер сам активирует через Action
+}
+```
+
+**Пример — доступность по типу facility:**
+
+```json
+{
+  "id": "pirate_intel",
+  "source": "STATION",
+  "availability": {
+    "facilityTypes": ["BAR", "GOVERNMENT"],
+    "trigger": "ON_ENTER"
+  },
+  "steps": [ ... ]
+}
+```
+
+**Пример — доступность по системе:**
+
+```json
+{
+  "id": "deep_space_rescue",
+  "source": "PLANET",
+  "availability": {
+    "systems": ["deep_space_7"],
+    "trigger": "ON_ENTER"
+  }
+}
+```
+
+**Пример — доступность по репутации:**
+
+```json
+{
+  "id": "elite_mission",
+  "source": "STATION",
+  "availability": {
+    "facilityTypes": ["GOVERNMENT"],
+    "trigger": "ON_CHECK",
+    "guards": [
+      { "type": "REPUTATION_GTE", "factionId": "earth_gov", "value": 50 }
+    ]
+  }
+}
+```
+
+**Модель guard-условий:**
+
+```kotlin
+sealed interface AvailabilityGuard {
+    data class ReputationGTE(val factionId: String, val value: Int) : AvailabilityGuard
+    data class ParamGTE(val paramId: String, val value: Number) : AvailabilityGuard
+    data class ParamExists(val paramId: String) : AvailabilityGuard
+    data class FlagSet(val flagId: String) : AvailabilityGuard
+}
+```
+
+**Проверка доступности:**
+
+```kotlin
+fun Availability.matches(
+    currentSystem: String,
+    currentPlanet: String?,
+    currentFacility: Facility?,
+    playerState: PlayerState,
+    activityState: ActivityState,
+): Boolean {
+    // 1. Location check
+    if (systems.isNotEmpty() && systems != listOf("*") && systems.none { it == currentSystem })
+        return false
+    if (planets.isNotEmpty() && planets.none { it == currentPlanet })
+        return false
+    if (facilities.isNotEmpty() && currentFacility?.id !in facilities)
+        return false
+    if (facilityTypes.isNotEmpty() && currentFacility?.type !in facilityTypes)
+        return false
+
+    // 2. Guard check
+    // (реализация TD-21.4 — через параметры и PlayerState)
+    return true
+}
+```
+
+**Интеграция с ActivitySlices:**
+
+- При входе в facility / систему — `ActivitySlices.checkAvailability()`.
+- При `ON_CHECK` — ticker (каждый игровой час) вызывает `checkAvailability()`.
+- При `ON_WORLD_EVENT` — listener в Actor обрабатывает событие.
+- При `ON_DIALOGUE` — routing в dialogue engine (как barkeeper_greeting).
+
 DIALOGUE routing: BAR → barkeeper, остальное → tutorial_intro.
 
 ---
