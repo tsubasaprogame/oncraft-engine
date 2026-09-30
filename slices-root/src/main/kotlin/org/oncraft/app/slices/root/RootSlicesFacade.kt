@@ -1,12 +1,8 @@
 package org.oncraft.app.slices.root
 
-import org.oncraft.dialogue.engine.DialogueEngine
-import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.engine.QuestEngine
 import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.mission.engine.MissionEngine
-import org.oncraft.mission.engine.MissionRegistry
-import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.session.api.FlightSession
 
@@ -20,14 +16,8 @@ import org.oncraft.session.api.FlightSession
  * Осталось 7.
  */
 
-// Registry
-val RootSlices.missionRegistry: MissionRegistry get() = registry.mission
-val RootSlices.dialogueRegistry: DialogueRegistry get() = registry.dialogue
-val RootSlices.moduleRegistry: ModuleRegistry get() = registry.module
-
 // Domain
 val RootSlices.missionEngine: MissionEngine get() = domain.missionEngine
-val RootSlices.dialogueEngine: DialogueEngine get() = domain.dialogueEngine
 val RootSlices.galaxyEngine: GalaxyEngine get() = domain.galaxyEngine
 val RootSlices.questEngine: QuestEngine get() = domain.questEngine
 
