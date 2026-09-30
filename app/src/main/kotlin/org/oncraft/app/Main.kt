@@ -54,25 +54,25 @@ fun main(args: Array<String>) {
         val root = RootSlices.bootstrap(args)
 
         val cli = QuestCli(
-            engine = root.questEngine,
+            engine = root.domain.questEngine,
             questSource = root.content.questSource,
-            galaxyEngine = root.galaxyEngine,
+            galaxyEngine = root.domain.galaxyEngine,
             galaxySource = root.content.galaxySource,
-            playerEngine = root.playerEngine,
+            playerEngine = root.session.playerEngine,
             multiplayerEngine = root.domain.multiplayerEngine,
             templateRegistry = root.registry.template,
             itemResolver = root.domain.itemResolver,
             eventBusHolder = root.core.eventBusHolder,
             blueprintRegistry = root.registry.blueprint,
             blueprintSpawner = root.domain.blueprintSpawner,
-            missionEngine = root.missionEngine,
+            missionEngine = root.domain.missionEngine,
             missionRegistry = root.registry.mission,
             dialogueEngine = root.domain.dialogueEngine,
             dialogueRegistry = root.registry.dialogue,
             dialogueActionApplier = root.session.dialogueActionApplier,
             playerSource = root.content.playerSource,
             factionRegistry = root.registry.faction,
-            sessionLoader = root.sessionLoader
+            sessionLoader = root.session.sessionLoader
         )
 
         val migrationMapper = ObjectMapper()
@@ -85,9 +85,9 @@ fun main(args: Array<String>) {
         )
 
         val saveRegistry = SaveRegistry().apply {
-            register(PlayerSaveSection(root.playerEngine))
-            register(QuestSaveSection(root.questEngine) { cli.currentQuestFile })
-            register(GalaxySaveSection(root.galaxyEngine) { cli.currentGalaxyFile })
+            register(PlayerSaveSection(root.session.playerEngine))
+            register(QuestSaveSection(root.domain.questEngine) { cli.currentQuestFile })
+            register(GalaxySaveSection(root.domain.galaxyEngine) { cli.currentGalaxyFile })
             register(RngSaveSection { root.config.gameSeed })
             register(MultiplayerSaveSection(root.domain.multiplayerEngine))
         }
@@ -101,5 +101,5 @@ fun main(args: Array<String>) {
 
         cli.attachSaveService(gameSaveService)
         cli.run()
-    }
+}
 }
