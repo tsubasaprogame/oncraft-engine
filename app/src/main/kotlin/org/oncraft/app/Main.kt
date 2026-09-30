@@ -59,19 +59,19 @@ fun main(args: Array<String>) {
             galaxyEngine = root.galaxyEngine,
             galaxySource = root.galaxySource,
             playerEngine = root.playerEngine,
-            multiplayerEngine = root.multiplayerEngine,
-            templateRegistry = root.templateRegistry,
-            itemResolver = root.itemResolver,
-            eventBusHolder = root.eventBusHolder,
-            blueprintRegistry = root.blueprintRegistry,
-            blueprintSpawner = root.blueprintSpawner,
+            multiplayerEngine = root.domain.multiplayerEngine,
+            templateRegistry = root.registry.template,
+            itemResolver = root.domain.itemResolver,
+            eventBusHolder = root.core.eventBusHolder,
+            blueprintRegistry = root.registry.blueprint,
+            blueprintSpawner = root.domain.blueprintSpawner,
             missionEngine = root.missionEngine,
             missionRegistry = root.missionRegistry,
             dialogueEngine = root.dialogueEngine,
             dialogueRegistry = root.dialogueRegistry,
             dialogueActionApplier = root.dialogueActionApplier,
-            playerSource = root.playerSource,
-            factionRegistry = root.factionRegistry,
+            playerSource = root.content.playerSource,
+            factionRegistry = root.registry.faction,
             sessionLoader = root.sessionLoader
         )
 
@@ -88,12 +88,12 @@ fun main(args: Array<String>) {
             register(PlayerSaveSection(root.playerEngine))
             register(QuestSaveSection(root.questEngine) { cli.currentQuestFile })
             register(GalaxySaveSection(root.galaxyEngine) { cli.currentGalaxyFile })
-            register(RngSaveSection { root.gameSeed })
-            register(MultiplayerSaveSection(root.multiplayerEngine))
+            register(RngSaveSection { root.config.gameSeed })
+            register(MultiplayerSaveSection(root.domain.multiplayerEngine))
         }
 
         val gameSaveService = GameSaveService(
-            saveDir = root.saveDir,
+            saveDir = root.config.saveDir,
             registry = saveRegistry,
             playerNameProvider = { "Ranger" },
             migrator = saveMigrator

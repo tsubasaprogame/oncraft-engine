@@ -663,7 +663,7 @@ private fun OnCraftApp(root: RootSlices) {
         if (screen !is Screen.MainMenu) player?.let { p ->
             PlayerHud(
                 playerState = p,
-                ship = root.playerShipRef,
+                ship = root.session.playerShipRef,
                 currentLanguage = currentLanguage,
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
@@ -777,7 +777,7 @@ private fun OnCraftApp(root: RootSlices) {
                                     } else {
                                         // TD-21: публикация SystemJumpedEvent для Activity progress.
                                         if (fromSystemId.isNotBlank() && fromSystemId != s.systemId) {
-                                            root.eventBus.publish(
+                                            root.core.eventBus.publish(
                                                 org.oncraft.event.model.SystemJumpedEvent(
                                                     eventId = org.oncraft.event.model.EventFactory.nextId(),
                                                     timestampMs = org.oncraft.event.model.EventFactory.now(),
@@ -801,7 +801,7 @@ private fun OnCraftApp(root: RootSlices) {
                             if (session != null) {
                                 SystemMapView(
                                     session = session,
-                                    assetRegistry = root.assetRegistry,
+                                    assetRegistry = root.registry.asset,
                                     renderState = renderState,
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },
