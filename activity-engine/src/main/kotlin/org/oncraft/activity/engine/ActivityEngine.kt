@@ -96,14 +96,18 @@ class ActivityEngine(
         )
 
         val state = if (choice.nextStepId == null) {
-            // Терминальный выбор — завершение.
-            rewards += activity.reward
-            events += ActivityEventFactory.completed(
-                playerId = playerId,
-                activity = activity,
-                reward = activity.reward,
-            )
-            currentState.withCompleted(activityId)
+            // TD-21.6: терминальный выбор.
+            if (activity.returnToGiver) {
+                currentState.markReadyToTurnIn(activityId)
+            } else {
+                rewards += activity.reward
+                events += ActivityEventFactory.completed(
+                    playerId = playerId,
+                    activity = activity,
+                    reward = activity.reward,
+                )
+                currentState.withCompleted(activityId)
+            }
         } else {
             currentState.withActive(active.copy(
                 currentStepId = choice.nextStepId!!,
@@ -166,8 +170,12 @@ class ActivityEngine(
                 val stepActions = step.onComplete
                 val nextStepId = step.nextStepId
                 state = if (nextStepId == null) {
-                    // Терминальный шаг — Activity завершена.
-                    state.withCompleted(activityId)
+                    // TD-21.6: терминальный шаг.
+                    if (activity.returnToGiver) {
+                        state.markReadyToTurnIn(activityId)
+                    } else {
+                        state.withCompleted(activityId)
+                    }
                 } else {
                     state.withActive(active.copy(
                         currentStepId = nextStepId,
@@ -176,7 +184,7 @@ class ActivityEngine(
                 }
                 allActions += stepActions
                 // stepCompleted — только если есть следующий шаг.
-                // Для терминального — только completed.
+                // Для терминального — только completed/readyToTurnIn.
                 if (nextStepId != null) {
                     allEvents += ActivityEventFactory.stepCompleted(
                         playerId = playerId,
@@ -186,13 +194,23 @@ class ActivityEngine(
                     )
                 }
                 if (nextStepId == null) {
-                    // Полное завершение Activity — reward.
-                    allRewards += activity.reward
-                    allEvents += ActivityEventFactory.completed(
-                        playerId = playerId,
-                        activity = activity,
-                        reward = activity.reward,
-                    )
+                    if (activity.returnToGiver) {
+                        // TD-21.6: событие "готово к сдаче", без reward.
+                        allEvents += ActivityEventFactory.readyToTurnIn(
+                            playerId = playerId,
+                            activityId = activityId,
+                            giverId = activity.turnInFacilityId
+                                ?: activity.turnInDialogueId,
+                        )
+                    } else {
+                        // Auto-complete (как было).
+                        allRewards += activity.reward
+                        allEvents += ActivityEventFactory.completed(
+                            playerId = playerId,
+                            activity = activity,
+                            reward = activity.reward,
+                        )
+                    }
                 }
             } else {
                 state = state.withActive(active.copy(progress = newProgress))
@@ -206,6 +224,47 @@ class ActivityEngine(
             pendingActions = allActions,
             pendingRewards = allRewards,
             advanced = advanced,
+        )
+    }
+
+    /**
+     * TD-21.6: сдать Activity выдающему.
+     *
+     * Проверяет, что Activity активна и готова к сдаче.
+     * Применяет reward, завершает Activity, публикует completed.
+     *
+     * Возвращает ProgressResult с:
+     *  - newState: с withCompleted
+     *  - pendingRewards: reward этой Activity
+     *  - publishedEvents: ActivityCompletedEvent
+     *  - advanced: true если сдача прошла
+     */
+    fun turnIn(
+        activityId: String,
+        currentState: ActivityState,
+        playerId: String,
+    ): ProgressResult {
+        val active = currentState.findActive(activityId)
+            ?: return ProgressResult.noChange(currentState)
+        if (!active.readyToTurnIn) {
+            return ProgressResult.noChange(currentState)
+        }
+        val activity = registry.get(activityId)
+            ?: return ProgressResult.noChange(currentState)
+
+        val newState = currentState.withCompleted(activityId)
+        val event = ActivityEventFactory.completed(
+            playerId = playerId,
+            activity = activity,
+            reward = activity.reward,
+        )
+
+        return ProgressResult(
+            newState = newState,
+            publishedEvents = listOf(event),
+            pendingActions = emptyList(),
+            pendingRewards = listOf(activity.reward),
+            advanced = true,
         )
     }
 

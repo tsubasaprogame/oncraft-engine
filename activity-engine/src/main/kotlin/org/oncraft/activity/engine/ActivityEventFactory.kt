@@ -4,6 +4,7 @@ import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.Reward
 import org.oncraft.event.model.ActivityAbandonedEvent
 import org.oncraft.event.model.ActivityCompletedEvent
+import org.oncraft.event.model.ActivityReadyToTurnInEvent
 import org.oncraft.event.model.ActivityStartedEvent
 import org.oncraft.event.model.ActivityStepCompletedEvent
 import org.oncraft.event.model.EventFactory
@@ -61,5 +62,17 @@ object ActivityEventFactory {
         timestampMs = EventFactory.now(),
         playerId = playerId,
         activityId = activityId,
+    )
+
+    fun readyToTurnIn(
+        playerId: String,
+        activityId: String,
+        giverId: String?,
+    ): ActivityReadyToTurnInEvent = ActivityReadyToTurnInEvent(
+        eventId = EventFactory.nextId(),
+        timestampMs = EventFactory.now(),
+        playerId = playerId,
+        activityId = activityId,
+        giverId = giverId,
     )
 }
