@@ -20,7 +20,6 @@ dependencies {
     api(project(":quest-model"))
     api(project(":activity-model"))
     api(project(":space-model"))
-    api(project(":ui-cli"))  // ← LoadableQuestSource
     api(project(":engine"))
     api(project(":formula"))
     implementation(libs.jackson.databind)

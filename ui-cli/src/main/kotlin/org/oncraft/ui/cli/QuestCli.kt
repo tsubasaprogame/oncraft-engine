@@ -8,6 +8,7 @@ import org.oncraft.galaxy.model.GalaxySource
 import org.oncraft.galaxy.model.GalaxyState
 import org.oncraft.galaxy.model.Planet
 import org.oncraft.galaxy.model.Route
+import org.oncraft.quest.model.LoadableQuestSource
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.QuestEngineAPI
 import org.oncraft.quest.model.QuestSource

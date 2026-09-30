@@ -7,7 +7,7 @@ import org.oncraft.parser.qmm.QmmParser
 import org.oncraft.quest.model.Quest
 import org.oncraft.quest.model.QuestSource
 import org.oncraft.quest.model.validation.QuestValidator
-import org.oncraft.ui.cli.LoadableQuestSource
+import org.oncraft.quest.model.LoadableQuestSource
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
