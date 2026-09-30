@@ -5,7 +5,6 @@ plugins {
 dependencies {
     api(project(":core"))
     api(project(":slices-core"))
-    api(project(":slices-content"))
     api(project(":slices-registry"))
     api(project(":slices-domain"))
     api(project(":player-engine"))
