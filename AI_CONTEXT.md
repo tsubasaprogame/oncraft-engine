@@ -661,7 +661,10 @@ Main.kt → RootSlices.bootstrap.
   поворот по heading, шлейф. 4-6 ч.
 - **TD-20.10 — Репутация при атаке мирных.** Post-MVP.
 
-    - **TD-6c-facade:** RootSlicesFacade (25+ ext). AppContext v2 по API.
+    - **TD-6c-facade:** RootSlicesFacade (30 ext на 2026-09-30).
+      AppContext v2 по API. Удалять партиями по ~5 свойств, каждая —
+      отдельный коммит. P0 зафиксировано число, P1..P4 — удаление.
+      P1: P4+P3 (16 ext, 0-1 вызов). P2: 8 ext (2-4). P3: 6 ext (5+).
       Удалять ПАРТИЯМИ по 5 свойств, не «постепенно». Перед каждой
       партией — grep call sites. Каждая партия — отдельный коммит.
 
