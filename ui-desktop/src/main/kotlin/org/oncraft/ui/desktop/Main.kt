@@ -59,7 +59,6 @@ import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.PlayerStateChangedEvent
-import androidx.compose.runtime.snapshots.Snapshot
 
 private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
 
@@ -197,8 +196,9 @@ private fun OnCraftApp(root: RootSlices) {
     var combatTargetHpSnapshot by remember { mutableStateOf<Pair<Int, Int>?>(null) }  // (hull, shield)
     var autoContinue by remember { mutableStateOf(false) }
     var pendingAbort by remember { mutableStateOf(false) }
-    val player by produceState<PlayerState.Active?>(initialValue = null, playerRefresh) {
-        value = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
+    var player by remember { mutableStateOf<PlayerState.Active?>(null) }
+    LaunchedEffect(Unit) {
+        player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
     // c.9.4: crossfade через хелпер navigateTo.
     var screen by remember { mutableStateOf<Screen>(Screen.MainMenu) }
@@ -234,20 +234,16 @@ private fun OnCraftApp(root: RootSlices) {
         org.oncraft.audio.AudioEngine.uiVolume = appSettings.uiVolume
         org.oncraft.audio.AudioEngine.combatVolume = appSettings.combatVolume
     }
-    // TD-21.6-d: live PlayerState updates — UI перечитывает player
-    // при любом restore() в PlayerEngine (accept/progress/turnIn/toggleTracked).
+    // TD-21.6-d: live PlayerState updates.
+    // Обновляем player напрямую через scope.launch (Main dispatcher),
+    // чтобы Compose гарантированно видел изменение.
     DisposableEffect(Unit) {
         val unsub = root.core.eventBus.subscribe(EventListener { event ->
             if (event is PlayerStateChangedEvent) {
-                // TD-21.6-d: EventBus.publish вызывается из
-                // DefaultDispatcher-worker-1 (не composition thread).
-                // withMutableSnapshot гарантирует, что запись
-                // видна Compose; sendApplyNotifications будит
-                // composition thread немедленно.
-                Snapshot.withMutableSnapshot {
+                scope.launch {
+                    player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
                     playerRefresh++
                 }
-                Snapshot.sendApplyNotifications()
             }
         })
         onDispose { unsub() }
@@ -656,7 +652,7 @@ private fun OnCraftApp(root: RootSlices) {
     }
 
     // TD-21.1: tracked Activities для HUD.
-    val trackedActivities = remember(playerRefresh, breadcrumbTick) {
+    val trackedActivities = remember(player, breadcrumbTick) {
         val p = player ?: return@remember emptyList<String>()
         val ids = p.activities.trackedIds
         ids.mapNotNull { id ->
