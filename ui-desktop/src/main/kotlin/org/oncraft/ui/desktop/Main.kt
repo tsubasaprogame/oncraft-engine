@@ -59,6 +59,7 @@ import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.PlayerStateChangedEvent
+import androidx.compose.runtime.snapshots.Snapshot
 
 private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
 
@@ -238,7 +239,15 @@ private fun OnCraftApp(root: RootSlices) {
     DisposableEffect(Unit) {
         val unsub = root.core.eventBus.subscribe(EventListener { event ->
             if (event is PlayerStateChangedEvent) {
-                playerRefresh++
+                // TD-21.6-d: EventBus.publish вызывается из
+                // DefaultDispatcher-worker-1 (не composition thread).
+                // withMutableSnapshot гарантирует, что запись
+                // видна Compose; sendApplyNotifications будит
+                // composition thread немедленно.
+                Snapshot.withMutableSnapshot {
+                    playerRefresh++
+                }
+                Snapshot.sendApplyNotifications()
             }
         })
         onDispose { unsub() }
@@ -1493,7 +1502,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 onActivityTrackToggle = { activityId ->
                                     scope.launch {
                                         root.session.activitySlices.toggleTracked(activityId)
-                                        playerRefresh++
+                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
                                     }
                                 },
                                 onBack = {
