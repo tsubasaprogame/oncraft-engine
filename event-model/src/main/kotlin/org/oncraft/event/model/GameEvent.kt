@@ -26,6 +26,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = ItemAddedEvent::class, name = "player.item_added"),
     JsonSubTypes.Type(value = ItemRemovedEvent::class, name = "player.item_removed"),
     JsonSubTypes.Type(value = ReputationChangedEvent::class, name = "player.reputation_changed"),
+    JsonSubTypes.Type(value = PlayerStateChangedEvent::class, name = "player.state_changed"),
     // Galaxy
     JsonSubTypes.Type(value = SystemJumpedEvent::class, name = "galaxy.system_jumped"),
     JsonSubTypes.Type(value = PlanetLandedEvent::class, name = "galaxy.planet_landed"),

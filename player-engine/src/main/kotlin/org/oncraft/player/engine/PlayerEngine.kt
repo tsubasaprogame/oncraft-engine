@@ -7,6 +7,7 @@ import org.oncraft.event.model.EventBus
 import org.oncraft.event.model.EventFactory
 import org.oncraft.event.model.ItemAddedEvent
 import org.oncraft.event.model.ItemRemovedEvent
+import org.oncraft.event.model.PlayerStateChangedEvent
 import org.oncraft.event.model.ReputationChangedEvent
 import org.oncraft.item.model.ItemFactory
 import org.oncraft.player.model.*
@@ -191,6 +192,13 @@ class PlayerEngine(
         } catch (e: Exception) {
             System.err.println("[PlayerEngine] save failed: ${e.message}")
         }
+        eventBus?.publish(
+            PlayerStateChangedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+            )
+        )
         return Result.Success(state)
     }
 }
