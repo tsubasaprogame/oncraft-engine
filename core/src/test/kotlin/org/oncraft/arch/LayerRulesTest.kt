@@ -56,10 +56,32 @@ class LayerRulesTest {
             moduleDir = "slices-content",
             forbidden = listOf("org.oncraft.ui."),
             reason = "Content не знает про UI",
-            allowed = listOf(
-                // TD-6c: slices-content зависит от ui-cli для LoadableQuestSource
-                "org.oncraft.ui.cli.LoadableQuestSource",
-            ),
+        )
+    }
+
+    @Test
+    fun `slices must not depend on ui modules in gradle`() {
+        val checkMap = mapOf(
+            "slices-content" to listOf(":ui-cli", ":ui-desktop", ":app"),
+            "slices-registry" to listOf(":ui-cli", ":ui-desktop", ":app"),
+            "slices-domain" to listOf(":ui-cli", ":ui-desktop", ":app"),
+            "slices-player" to listOf(":ui-cli", ":ui-desktop"),
+            "slices-session" to listOf(":ui-cli", ":ui-desktop"),
+        )
+        val violations = mutableListOf<String>()
+        checkMap.forEach { (module, forbidden) ->
+            val gradleFile = File(projectRoot, "$module/build.gradle.kts")
+            if (!gradleFile.exists()) return@forEach
+            val content = gradleFile.readText()
+            forbidden.forEach { f ->
+                if (content.contains("project(\"$f\")")) {
+                    violations += "$module depends on $f"
+                }
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "Слои нарушены в .gradle.kts:\n${violations.joinToString("\n")}",
         )
     }
 

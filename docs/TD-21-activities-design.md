@@ -179,6 +179,57 @@ Per-player Activities, shared world.
 - Диалог инициируется каждым игроком, не глобально.
 - `once_global` убран. Есть `repeatable`, `once_per_player` (= non-repeatable).
 
+### 6.1 Видимость квестов друг друга
+
+**Требование:** игрок видит Activities других игроков в партии —
+как в ATS / Divinity OS 2. Комфортно играть в коопе, быстро брать
+чужие задания или присоединяться.
+
+**Уровни видимости:**
+
+| Уровень | Что | Кому |
+|---|---|---|
+| **Свой** | Полный журнал, steps, прогресс | Владелец |
+| **Партия** | Заголовок + kind + текущий step (без деталей) | Остальные в партии |
+| **Публичный** | Только заголовок (broadcast через EventBus) | Мир/система |
+
+**Что видно в TasksScreen:**
+
+- Секция **«Партия»** — activities других игроков в той же системе.
+- Формат строки: `[PLAYER] [tag] title — X/Y steps`.
+- Кнопка **«Помочь»** (если step = KILL/VISIT/DELIVER).
+  - Помощь = **shared progress** через EventBus: событие идёт всем, но
+    матчится на Activity владельца. Кооперативный Kill 3 pirates —
+    3 пирата убиты **командой**, идёт в счёт владельцу.
+
+**Что видно на карте:**
+
+- **Маркер tracked Activity каждого игрока** — своя иконка/цвет.
+- **Маркер в системе** — точка на mini-map.
+
+**Что видно в диалоге:**
+
+- Если игрок А в диалоге с NPC, игрок Б **не видит диалог** (private).
+- Но видит событие `DialogueCompletedEvent` в HUD-нотификации.
+
+**Модель данных (задел):**
+
+```kotlin
+data class PlayerActivityVisibility(
+    val playerId: String,
+    val activityId: String,
+    val stepId: String,
+    val kind: ActivityKind,
+    val visibleTo: VisibilityLevel,
+)
+
+enum class VisibilityLevel {
+    PRIVATE,    // только владелец
+    PARTY,      // партия (по умолчанию)
+    PUBLIC,     // все в системе
+}
+```
+
 Модель готова — PlayerState уже per-player, EventBus уже работает. Реализация — TD-35 (кооп).
 
 ---
