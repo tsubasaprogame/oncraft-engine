@@ -1,4 +1,4 @@
-# OnCraft — AI Context (2026-09-30, v8.0)
+# OnCraft — AI Context (2026-09-30, v8.1)
 
 > Скидывать первым сообщением в новой сессии.
 > Обновлён: TD-6c (AppContext → 7 slices + :session-api) закрыт полностью,
@@ -114,31 +114,40 @@
   buildContentSnapshot собирает реальные systemIds/planetIds/facilityIds
   из Galaxy. runValidators: ERROR-only + top-20 warnings в stderr.
 
-**Activities (TD-21 MVP, v8.0):**
+**Activities (TD-21, v8.1):**
 - :activity-model — Activity, Step, Condition, Action, Choice, Reward,
-  ItemReward, ActivityState, ActiveActivity, ActivityMeta, ActivityRegistry.
-- :activity-engine — ActivityEngine (stateless) + ActivityEventFactory +
-  ItemChecker (fun interface) + ProgressResult.
-- :slices-content — FileActivitySource (content/activities/*.json).
+  ActivityState, ActiveActivity (+tracked, +readyToTurnIn), ActivityMeta.
+- :activity-engine — ActivityEngine (stateless), ActivityEventFactory,
+  ItemChecker, ProgressResult.
+- :slices-content — FileActivitySource.
 - :slices-registry — ActivityRegistry.
-- :slices-session — ActivitySlices (актор: Channel UNLIMITED + Mutex +
-  dedicated coroutine) + PlayerItemChecker.
+- :slices-session — ActivitySlices (актор: Channel + Mutex + coroutine).
 - 4 activity JSON: smoke_test_1, bounty_pirate, delivery_run, patrol_sol.
-- TasksScreen (единый экран): секции Сюжет / История / Работа / AVAILABLE.
-  Активные и доступные Activities рядом с legacy Mission/Quest.
-- ActivityDetailScreen: steps ○/◉/✓, reward, кнопки Принять/Отменить/Назад.
-- Навигация: returnTo: Screen в data class Screen.Quest и Screen.ActivityDetail.
+- TasksScreen: секции Сюжет / История / Работа / AVAILABLE.
+- ActivityDetailScreen: steps ○/◉/✓, reward, кнопки.
 - **Все 6 condition-types работают:**
-  - TALK_TO (DialogueCompletedEvent) ✅
-  - KILL (ShipKilledEvent) ✅
-  - VISIT (SystemJumpedEvent, FacilityEnteredEvent, LandingCompletedEvent) ✅
-  - WAIT (TimeHourPassedEvent, упрощённо) ✅
-  - DELIVER (FacilityEnteredEvent + ItemChecker) ✅
-  - CHOICE (chooseStep через UI) ✅
-- **Sources:** STATION ✅ (доска в facility), DIALOGUE ✅
-  (barkeeper_greeting.json + routing BAR → barkeeper).
-- E2E проверено: accept → progress → complete → reward → save.
-- Save persist: activities в player.json.
+  TALK_TO (DialogueCompletedEvent), KILL (ShipKilledEvent),
+  VISIT (SystemJumpedEvent, FacilityEnteredEvent, LandingCompletedEvent),
+  WAIT (TimeHourPassedEvent), DELIVER (FacilityEnteredEvent + ItemChecker),
+  CHOICE (chooseStep через UI).
+- Sources: STATION ✅, DIALOGUE ✅ (barkeeper_greeting.json + BAR routing).
+- **TD-21.1 (HUD tracking):** ✅
+  - ActiveActivity.tracked: Boolean = false.
+  - ActivityState.toggleTracked + trackedIds (sorted by startedAtTick).
+  - ActivitySlices.toggleTracked(activityId).
+  - PlayerHud: секция trackedActivities с ◉.
+  - ActivityDetail: кнопка ◉ Снять / ○ Отслеживать.
+  - TasksScreen: ◉/○ prefix.
+- **TD-21.6 (turn-in flow):** 🟡 модель+engine+slices, UI/dialog pending.
+  - Activity.returnToGiver / turnInDialogueId / turnInFacilityId.
+  - ActiveActivity.readyToTurnIn: Boolean = false.
+  - ActivityState.markReadyToTurnIn + readyToTurnInIds.
+  - ActivityReadyToTurnInEvent.
+  - ActivityEngine.turnIn() — применяет reward, завершает.
+  - ActivitySlices.completeTurnIn(activityId).
+  - ⏳ UI: плашка «Готово к сдаче» + кнопка «Сдать».
+  - ⏳ Dialog: `completeActivity` action.
+- E2E: accept → progress → complete → reward → save.
 
 **Events (v8.0: +73 события, всего ~91):**
 - Activity (6): offered, started, step_completed, completed, failed, abandoned.
@@ -577,48 +586,42 @@ Main.kt → RootSlices.bootstrap.
 6. **`contractMissions` фильтр не работает** — показывает все missions в любом facility.
 7. **Tutorial_intro запускается из любого facility** — должен только с earth_spaceport.
 
-### 🔴 СЛЕДУЮЩЕЕ
+### 🔴 СЛЕДУЩЕЕ
 
-**Ближайшие дни:**
+**Следующая сессия:**
 
-1. **P0 фасада** — зафиксировать число ext в RootSlicesFacade.kt.
-   Удалять партиями по 5 свойств с явным grep call sites перед
-   каждой партией. Каждая партия — отдельный коммит
-   refactor(td-6c-facade): P<N> — remove 5 ext, migrate M call sites.
+1. **TD-21.6-d (UI turn-in):**
+   - TasksScreen: плашка «◉ Готово к сдаче» (amber).
+   - ActivityDetailScreen: кнопка «Сдать» вместо «Отслеживать»,
+     если readyToTurnIn.
+   - onTurnIn callback → activitySlices.completeTurnIn(activityId).
+   - Сортировка: readyToTurnIn первыми в секции.
 
-2. **TD-21.1 — HUD tracking (Skyrim-style).** 2-3 часа.
-   - ActiveActivity.tracked: Boolean = false.
-   - ActivityState.toggleTracked(activityId).
-   - TasksScreen: кнопка "Отслеживать" на active Activity.
-   - PlayerHud: секция tracked (справа/слева сверху).
-   - Формат: [tag] title — X/Y steps. Клик → ActivityDetail.
-   - Сортировка: tracked первыми, потом по startedAtTick.
+2. **TD-21.6-e (Dialog turn-in):**
+   - DialogueAction.completeActivity(activityId).
+   - Диалог сдачи: `patrol_sol_turnin` для patrol_sol.
+   - DialogueActionApplier: вызвать activitySlices.completeTurnIn.
 
-3. **TD-21.2 — Sources PLANET + EVENT.** По 1 часу.
+3. **TD-21.7 (цепочки):**
+   - Reward.nextActivities: auto-start следующей Activity.
+   - Диалог-цепочка: «спасибо, вот ещё работёнка».
+
+4. **TD-21.2 (Sources PLANET + EVENT):**
    - PLANET: LandingCompletedEvent → матч Activities source=PLANET.
-   - EVENT: WorldEventOccurredEvent → матч Activities source=EVENT.
-   - Уведомления "Новое задание доступно" (простые).
+   - EVENT: WorldEventOccurredEvent → матч source=EVENT.
 
-4. **TD-21.3 — Actions.** 2-3 часа.
-   - UNLOCK_ACTIVITY (авто-старт следующей Activity).
-   - UNLOCK_FACILITY (доступ к facility).
-   - SET_FLAG (playerFlags в PlayerState).
-   - PUBLISH_EVENT (маппинг eventType → GameEvent).
-   - Reward.unlocks и Reward.nextActivities — применить.
+5. **TD-21.5 (Availability conditions):**
+   - Модель Availability + AvailabilityTrigger.
+   - Guard через Formula.
 
-5. **Design note** `docs/TD-21-activities-design.md` — на основе
-   карты `docs/TD-21-activities-map.md` (если создана).
+6. **TD-21.4 (параметры):**
+   - ConditionType.EXPRESSION, ActionType.SET_PARAM.
+   - ActiveActivity.parameters.
+   - Formula integration.
 
-6. **Cleanup:** удалить MissionScreen.kt, Screen.Missions,
-   Screen.TaskMission; удалить content/missions/* (мигрированы);
-   удалить :parser-qm (legacy).
+7. **Cleanup:** MissionScreen, :parser-qm, content/missions.
 
-**Затем:**
-
-7. **Экономика (TD-22/23)** — core loop: купил → поставил →
-   подрался → продал.
-8. **Мод-система** (Paradise-style, после core loop).
-9. **Kotlin Script DSL** (.kts → Activity JSON, отдельный TD).
+8. **Экономика (TD-22/23)** — core loop.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -1304,36 +1307,30 @@ Loaded 1 dialogues
 
 *Обновлять при значительных изменениях.*
 *Скидывать первым сообщением в новой сессии.*
-*Версия: 2026-09-30 v8.0 (TD-6c closed, Activities MVP E2E, +73 events, ContentValidator regression fixed).*
+*Версия: 2026-09-30 v8.1 (facade deleted, PlayerSlices/SessionCache/LoadableQuestSource fixed, TD-21.1 HUD tracking, TD-21.6 turn-in model/engine/slices).*
 
 ---
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия:**
+**Следующая сессия: TD-21.6-d (UI turn-in).**
 
-1. **P0 фасада** (5 мин).
-   Посчитать ext:
-       (Get-Content slices-root/.../RootSlicesFacade.kt |
-         Select-String "^val RootSlices").Count
-   Зафиксировать число в AI_CONTEXT §4 (долг TD-6c-facade).
+1. TasksScreen: плашка «◉ Готово к сдаче».
+2. ActivityDetailScreen: кнопка «Сдать» при readyToTurnIn.
+3. Callback: activitySlices.completeTurnIn(activityId).
 
-2. **TD-21.1 — HUD tracking (Skyrim-style).** 2-3 часа.
-   Модель: ActiveActivity.tracked + ActivityState.toggleTracked.
-   UI: TasksScreen "Отслеживать" + PlayerHud секция.
-
-3. **TD-21.2 — Sources PLANET + EVENT.** По 1 часу.
-
-4. **Design note** `docs/TD-21-activities-design.md`.
-
-5. **Cleanup:** MissionScreen, Screen.Missions, :parser-qm.
-
-**Затем:** экономика (TD-22/23) — core loop.
+**Потом: TD-21.6-e (диалог сдачи).**
 
 **Привычки:**
-- Push в GitHub после каждого блока.
-- git status → проверка staged перед коммитом.
-- Не коммитить AGENTS.md/AI_CONTEXT.md чаще чем раз в блок.
+- Push после каждого TD.
+- git status перед коммитом.
+- Не коммитить AI_CONTEXT чаще чем раз в блок.
+- GigaCode копирует при «расширить» — писать «НЕ копировать».
+- LayerRulesTest — защита от регрессий слоёв.
+
+**Осторожно:**
+- KDoc кириллица в PowerShell — кракозябры. Норм.
+- runBlocking в slices — временно.
 - AI-цикл даёт 3-5x скорость. Старые оценки делить на 3.
 - Перед сложным шагом — design note.
 - GigaCode копирует при «расширить» — писать «НЕ копировать».
@@ -1355,28 +1352,6 @@ Loaded 1 dialogues
 - **Вдохновение:** Skyrim (журнал + HUD-компас).
 - **Отличие:** можно отменить, track несколько.
 
-### 17.15 Состояние на 2026-09-30 (v8.0)
+### 17.15 Состояние на 2026-09-30 (v8.1)
 
-**Модулей:** 59 (было 48 в v6.1).
-**Событий:** 91 (было 18).
-**AppContext.kt:** 0 строк (было 874).
-**Activities JSON:** 4.
-**Коммитов сессии:** ~30.
-**Тег:** td-6c-complete.
-**Push:** GitHub, ~30 коммитов.
-
-**Что работает end-to-end:**
-- Activities: accept → progress → complete → reward → save.
-- Все 6 condition-types.
-- Source STATION + DIALOGUE.
-- Единый TasksScreen + ActivityDetailScreen.
-- Slices, facade, LayerRulesTest.
-- ContentValidator + filterDuplicates (регрессия закрыта).
-
-**Что не сделано (см. §4):**
-- HUD tracking.
-- Sources PLANET/EVENT.
-- Actions UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT.
-- Design note.
-- Cleanup MissionScreen, :parser-qm.
-- Экономика (core loop).
+**Модулей:** 
