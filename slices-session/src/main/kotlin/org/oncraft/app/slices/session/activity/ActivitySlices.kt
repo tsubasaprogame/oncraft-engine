@@ -168,6 +168,40 @@ class ActivitySlices(
         }
     }
 
+    /**
+     * TD-21.6: сдать Activity выдающему.
+     *
+     * Вызывается из UI (кнопка "Сдать" в ActivityDetail) или из
+     * диалога (DialogueAction.completeActivity).
+     *
+     * Проверяет readyToTurnIn, применяет reward, публикует completed.
+     */
+    suspend fun completeTurnIn(activityId: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            val active = currentState.activities.findActive(activityId)
+                ?: return@withLock false
+            if (!active.readyToTurnIn) return@withLock false
+
+            val result = engine.turnIn(
+                activityId = activityId,
+                currentState = currentState.activities,
+                playerId = playerId,
+            )
+            if (!result.advanced) return@withLock false
+
+            applyRewards(result.pendingRewards)
+            applyActions(result.pendingActions)
+
+            val updated = currentState.copy(activities = result.newState)
+            playerEngine.restore(updated)
+
+            result.publishedEvents.forEach { eventBus.publish(it) }
+
+            true
+        }
+    }
+
     // === Приватная логика ===
 
     private suspend fun processEvent(event: GameEvent) {
