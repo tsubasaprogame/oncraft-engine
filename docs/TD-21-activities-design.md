@@ -252,6 +252,153 @@ LLM генерирует Activity JSON:
 
 ---
 
+## 7.5 Параметры квестов (TD-21.4)
+
+**Требование:** сложные сюжетные квесты в стиле КР2 требуют
+state между steps: `hp`, `trust_marcus`, `has_container`,
+`colony_saved`. Плюс ветвления по формулам:
+`if (hp < 50 || !has_container) → плохая концовка`.
+
+**Где это есть сейчас:**
+- Legacy `.qmm` — умеет. `parameters[]`, `condition.expression`,
+  `actions` с формулами, `:formula` + `Formula.evaluate`.
+- Activity JSON — **не умеет**. Condition = enum, Action = enum.
+
+**Решение — расширить Activity (TD-21.4):**
+
+```json
+{
+  "parameters": [
+    { "id": "hp", "type": "NUMBER", "initialValue": 100 },
+    { "id": "trust_marcus", "type": "BOOLEAN", "initialValue": false }
+  ],
+  "steps": [
+    {
+      "condition": { "type": "EXPRESSION", "expression": "hp > 50" },
+      "onComplete": [
+        { "type": "SET_PARAM", "key": "hp", "formula": "hp - 15" }
+      ]
+    }
+  ]
+}
+```
+
+**Модель данных:**
+
+```kotlin
+data class ActivityParameter(
+    val id: String,
+    val type: ParamType,    // NUMBER, BOOLEAN, STRING
+    val initialValue: Any,
+)
+
+enum class ParamType { NUMBER, BOOLEAN, STRING }
+```
+
+**Condition расширения:**
+
+| Type        | Поля                    | Источник     |
+|-------------|-------------------------|--------------|
+| EXPRESSION  | expression (строка)     | Formula      |
+| PARAM_GT    | paramId, value          | param > value|
+| PARAM_LT    | paramId, value          | param < value|
+| PARAM_EQ    | paramId, value          | param == value|
+| PARAM_NEQ   | paramId, value          | param != value|
+| PARAM_EXISTS| paramId                 | param != null|
+
+**Action расширения:**
+
+| Type        | Поля                    | Реализация |
+|-------------|-------------------------|------------|
+| SET_PARAM   | key, formula            | 🟡 заглушка |
+| GIVE_CREDITS| —                       | ✅         |
+| GIVE_ITEM   | —                       | ✅         |
+| ADD_REPUTATION| —                     | ✅         |
+
+**Реализация:**
+
+1. `Activity.parameters: List<ActivityParameter>` — новое поле.
+2. `ActivityState.paramValues: Map<String, Any>` — runtime state.
+3. `Formula.evaluate(params, expression)` — уже есть в `:formula`.
+4. `ActivityEngine.progress()` — читает `paramValues` для EXPRESSION-conditions, применяет SET_PARAM actions.
+5. Сохранение: `paramValues` сериализуется в `ActivityState` через Jackson.
+
+**Пример — «Спасение колонии» (КР2):**
+
+```json
+{
+  "id": "rescue_colony",
+  "kind": "STORY",
+  "parameters": [
+    { "id": "hp", "type": "NUMBER", "initialValue": 100 },
+    { "id": "has_container", "type": "BOOLEAN", "initialValue": false },
+    { "id": "colony_saved", "type": "BOOLEAN", "initialValue": false }
+  ],
+  "steps": [
+    {
+      "id": "s1",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper", "dialogueId": "barkeeper_greeting" },
+      "onComplete": [
+        { "type": "GIVE_CREDITS", "amount": 50 }
+      ]
+    },
+    {
+      "id": "s2",
+      "condition": { "type": "KILL", "factionId": "pirates", "count": 3 },
+      "onComplete": [
+        { "type": "SET_PARAM", "key": "hp", "formula": "hp - 15" }
+      ]
+    },
+    {
+      "id": "s3",
+      "condition": { "type": "VISIT", "facilityId": "medical_bay" },
+      "onComplete": [
+        { "type": "SET_PARAM", "key": "has_container", "formula": "true" }
+      ]
+    },
+    {
+      "id": "s4",
+      "condition": {
+        "type": "EXPRESSION",
+        "expression": "hp > 50 && has_container"
+      },
+      "onComplete": [
+        { "type": "SET_PARAM", "key": "colony_saved", "formula": "true" },
+        { "type": "GIVE_CREDITS", "amount": 500 }
+      ]
+    },
+    {
+      "id": "s5",
+      "condition": {
+        "type": "EXPRESSION",
+        "expression": "hp <= 50 || !has_container"
+      },
+      "onComplete": [
+        { "type": "PUBLISH_EVENT", "eventType": "COLONY_LOST" }
+      ]
+    }
+  ]
+}
+```
+
+**Правила:**
+
+- Параметры живут в `ActivityState`, не в `PlayerState`.
+- Каждый игрок — свои параметры для своей Activity.
+- Формулы: `:formula` уже умеет `+`, `-`, `*`, `/`, `&&`, `||`, `!`, сравнения.
+- Валидация: `ActivityValidator` проверяет resolvability параметров (id в steps ↔ parameters).
+
+**Порядок работ:**
+
+1. Добавить `ActivityParameter` в model.
+2. Добавить `paramValues` в `ActivityState`.
+3. Расширить `Condition` и `Action` (sealed interface).
+4. Реализовать EXPRESSION condition + SET_PARAM action.
+5. Интеграция с `:formula`.
+6. Валидация в `QuestValidator` / `ActivityValidator`.
+
+---
+
 ## 8. Версионирование (заложено, не реализовано)
 
 - `Activity.version: Int = 1`.
