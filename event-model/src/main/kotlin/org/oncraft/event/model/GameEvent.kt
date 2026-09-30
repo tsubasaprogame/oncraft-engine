@@ -44,6 +44,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = ActivityCompletedEvent::class, name = "activity.completed"),
     JsonSubTypes.Type(value = ActivityFailedEvent::class, name = "activity.failed"),
     JsonSubTypes.Type(value = ActivityAbandonedEvent::class, name = "activity.abandoned"),
+    JsonSubTypes.Type(value = ActivityReadyToTurnInEvent::class, name = "activity.ready_to_turn_in"),
     // UI (TD-21)
     JsonSubTypes.Type(value = UiButtonClickedEvent::class, name = "ui.button_clicked"),
     JsonSubTypes.Type(value = UiScreenOpenedEvent::class, name = "ui.screen_opened"),

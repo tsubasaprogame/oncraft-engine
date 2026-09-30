@@ -54,6 +54,21 @@ data class ActivityState @JsonCreator constructor(
             .sortedBy { it.startedAtTick }
             .map { it.activityId }
 
+    /**
+     * TD-21.6: пометить Activity как готовую к сдаче.
+     * Используется на последнем step, если returnToGiver = true.
+     */
+    fun markReadyToTurnIn(activityId: String): ActivityState {
+        val a = active[activityId] ?: return this
+        return copy(active = active + (activityId to a.copy(readyToTurnIn = true)))
+    }
+
+    @get:JsonIgnore
+    val readyToTurnInIds: List<String>
+        get() = active.values
+            .filter { it.readyToTurnIn }
+            .map { it.activityId }
+
     companion object {
         val EMPTY = ActivityState()
     }
