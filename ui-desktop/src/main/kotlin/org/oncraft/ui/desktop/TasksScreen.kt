@@ -49,6 +49,7 @@ fun TasksScreen(
     onActivityClick: (activityId: String) -> Unit,
     onActivityAccept: (activityId: String) -> Unit,
     onActivityTrackToggle: (activityId: String) -> Unit,
+    onActivityView: (activityId: String) -> Unit,
     onBack: () -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
@@ -211,7 +212,7 @@ fun TasksScreen(
                         .padding(vertical = 8.dp, horizontal = 4.dp)
                 ) {
                     Text(
-                        text = "COMPLETED (${completedActivities.size})",
+                        text = "Завершённые (${completedActivities.size})",
                         color = Color(0xFF78909C),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -225,7 +226,7 @@ fun TasksScreen(
                             tagColor = Color(0xFF78909C),
                             title = "✓ ${meta.title}",
                             subtitle = "Завершено",
-                            onClick = {}
+                            onClick = { onActivityView(meta.id) }
                         )
                     }
                 }

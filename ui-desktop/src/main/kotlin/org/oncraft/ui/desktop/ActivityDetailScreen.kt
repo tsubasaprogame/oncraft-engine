@@ -40,6 +40,7 @@ fun ActivityDetailScreen(
     onCompleteTurnIn: () -> Unit,
     onBack: () -> Unit,
     messages: Messages,
+    readOnly: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -100,11 +101,11 @@ fun ActivityDetailScreen(
             val currentStepId = active?.currentStepId
             val isActive = active != null
             activity.steps.forEachIndexed { idx, step ->
-                val isDone = isStepDone(
+                val isDone = if (readOnly) true else isStepDone(
                     activity, step.id, currentStepId, isActive,
                     readyToTurnIn = active?.readyToTurnIn == true,
                 )
-                val isCurrent = step.id == currentStepId
+                val isCurrent = !readOnly && step.id == currentStepId
                 val mark = when {
                     isDone -> "✓"
                     isCurrent -> "◉"
@@ -166,28 +167,30 @@ fun ActivityDetailScreen(
             }
 
             // Buttons
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (active == null) {
-                    SoundButton(onClick = onAccept) {
-                        Text("Принять")
-                    }
-                } else if (active.readyToTurnIn) {
-                    SoundButton(
-                        onClick = onCompleteTurnIn,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2E7D32),
-                            contentColor = Color.White,
-                        ),
-                    ) { Text("★ Сдать") }
-                    SoundButton(onClick = onToggleTracked) {
-                        Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
-                    }
-                } else {
-                    SoundButton(onClick = onAbandon) {
-                        Text("Отменить")
-                    }
-                    SoundButton(onClick = onToggleTracked) {
-                        Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
+            if (!readOnly) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (active == null) {
+                        SoundButton(onClick = onAccept) {
+                            Text("Принять")
+                        }
+                    } else if (active.readyToTurnIn) {
+                        SoundButton(
+                            onClick = onCompleteTurnIn,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF2E7D32),
+                                contentColor = Color.White,
+                            ),
+                        ) { Text("★ Сдать") }
+                        SoundButton(onClick = onToggleTracked) {
+                            Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
+                        }
+                    } else {
+                        SoundButton(onClick = onAbandon) {
+                            Text("Отменить")
+                        }
+                        SoundButton(onClick = onToggleTracked) {
+                            Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
+                        }
                     }
                 }
             }

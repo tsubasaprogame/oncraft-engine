@@ -1512,6 +1512,9 @@ private fun OnCraftApp(root: RootSlices) {
                                         // TD-21.6-d: UI обновится через PlayerStateChangedEvent
                                     }
                                 },
+                                onActivityView = { activityId ->
+                                    navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
+                                },
                                 onBack = {
                                     if (s.facilityId.isNotBlank()) {
                                         navigateTo(Screen.Facility(s.facilityId))
@@ -1574,6 +1577,7 @@ private fun OnCraftApp(root: RootSlices) {
                             ActivityDetailScreen(
                                 activity = activity,
                                 active = activeActivity,
+                                readOnly = activeActivity == null,
                                 onAccept = {
                                     scope.launch {
                                         root.session.activitySlices.accept(activityId)
