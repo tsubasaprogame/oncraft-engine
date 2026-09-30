@@ -1450,10 +1450,12 @@ private fun OnCraftApp(root: RootSlices) {
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
                                 // TD-21.6-d: завершённые Activities
-                                val completedActivities = activitiesState.completed.mapNotNull { completedId ->
-                                    val activity = root.registry.activity.get(completedId) ?: return@mapNotNull null
-                                    org.oncraft.activity.model.ActivityMeta(activity, null)
-                                }
+                                val completedActivities = activitiesState.completed
+                                    .filter { it !in activitiesState.active.keys }
+                                    .mapNotNull { completedId ->
+                                        val activity = root.registry.activity.get(completedId) ?: return@mapNotNull null
+                                        org.oncraft.activity.model.ActivityMeta(activity, null)
+                                    }
                                 // TD-21: доступные Activities в текущем facility
                                 val facilityId = s.facilityId
                                 val availableActivities = if (facilityId.isNotBlank()) {
