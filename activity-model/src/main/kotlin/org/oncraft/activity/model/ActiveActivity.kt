@@ -13,6 +13,7 @@ data class ActiveActivity @JsonCreator constructor(
     @JsonProperty("progress") val progress: Int = 0,
     @JsonProperty("startedAtTick") val startedAtTick: Long = 0L,
     @JsonProperty("registryVersion") val registryVersion: Int = 1,
+    @JsonProperty("tracked") val tracked: Boolean = false,
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }

@@ -34,6 +34,26 @@ data class ActivityState @JsonCreator constructor(
             completed = completed + activityId,
         )
 
+    /**
+     * TD-21.1: переключить track у активной Activity.
+     * Если activity не активна — noop.
+     */
+    fun toggleTracked(activityId: String): ActivityState {
+        val a = active[activityId] ?: return this
+        return copy(active = active + (activityId to a.copy(tracked = !a.tracked)))
+    }
+
+    /**
+     * TD-21.1: список tracked Activities, отсортированный по startedAtTick
+     * (старые первыми — как в Скайриме).
+     */
+    @get:JsonIgnore
+    val trackedIds: List<String>
+        get() = active.values
+            .filter { it.tracked }
+            .sortedBy { it.startedAtTick }
+            .map { it.activityId }
+
     companion object {
         val EMPTY = ActivityState()
     }

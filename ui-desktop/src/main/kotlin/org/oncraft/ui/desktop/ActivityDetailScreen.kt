@@ -35,6 +35,7 @@ fun ActivityDetailScreen(
     active: ActiveActivity?,
     onAccept: () -> Unit,
     onAbandon: () -> Unit,
+    onToggleTracked: () -> Unit,
     onBack: () -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier,
@@ -168,6 +169,9 @@ fun ActivityDetailScreen(
                 } else {
                     SoundButton(onClick = onAbandon) {
                         Text("Отменить")
+                    }
+                    SoundButton(onClick = onToggleTracked) {
+                        Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
                     }
                 }
             }

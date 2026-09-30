@@ -152,6 +152,22 @@ class ActivitySlices(
         }
     }
 
+    /**
+     * TD-21.1: переключить track у активной Activity.
+     * true если activity была active и track изменился.
+     */
+    suspend fun toggleTracked(activityId: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            if (!currentState.activities.isActive(activityId)) return@withLock false
+            val newActivitiesState = currentState.activities.toggleTracked(activityId)
+            if (newActivitiesState == currentState.activities) return@withLock false
+            val updated = currentState.copy(activities = newActivitiesState)
+            playerEngine.restore(updated)
+            true
+        }
+    }
+
     // === Приватная логика ===
 
     private suspend fun processEvent(event: GameEvent) {

@@ -633,6 +633,18 @@ private fun OnCraftApp(root: RootSlices) {
         }
     }
 
+    // TD-21.1: tracked Activities для HUD.
+    val trackedActivities = remember(playerRefresh, breadcrumbTick) {
+        val p = player ?: return@remember emptyList<String>()
+        val ids = p.activities.trackedIds
+        ids.mapNotNull { id ->
+            val activity = root.registry.activity.get(id) ?: return@mapNotNull null
+            val active = p.activities.findActive(id) ?: return@mapNotNull null
+            val meta = org.oncraft.activity.model.ActivityMeta(activity, active)
+            "${activity.title} — ${meta.completedSteps}/${meta.totalSteps}"
+        }
+    }
+
     val missionMarkers = remember(breadcrumbTick, missionTick, galaxyState) {
         val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy ?: return@remember emptyMap<String, Int>()
         val log = root.domain.missionEngine.log()
@@ -671,6 +683,7 @@ private fun OnCraftApp(root: RootSlices) {
                 },
                 breadcrumb = breadcrumb,
                 activeMissions = activeMissions,
+                trackedActivities = trackedActivities,
                 onMissionsClick = if (screen !is Screen.TasksList) {
                     { navigateTo(Screen.TasksList("")) }
                 } else null,
@@ -1464,6 +1477,12 @@ private fun OnCraftApp(root: RootSlices) {
                                 onActivityAccept = { activityId ->
                                     navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
                                 },
+                                onActivityTrackToggle = { activityId ->
+                                    scope.launch {
+                                        root.session.activitySlices.toggleTracked(activityId)
+                                        playerRefresh++
+                                    }
+                                },
                                 onBack = {
                                     if (s.facilityId.isNotBlank()) {
                                         navigateTo(Screen.Facility(s.facilityId))
@@ -1538,6 +1557,12 @@ private fun OnCraftApp(root: RootSlices) {
                                         root.session.activitySlices.abandon(activityId)
                                         playerRefresh++
                                         navigateTo(s.returnTo)
+                                    }
+                                },
+                                onToggleTracked = {
+                                    scope.launch {
+                                        root.session.activitySlices.toggleTracked(activityId)
+                                        playerRefresh++
                                     }
                                 },
                                 onBack = { navigateTo(s.returnTo) },

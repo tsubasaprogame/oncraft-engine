@@ -40,6 +40,7 @@ fun PlayerHud(
     messages: org.oncraft.i18n.Messages,
     breadcrumb: String,
     activeMissions: List<String>,
+    trackedActivities: List<String> = emptyList(),
     onMissionsClick: (() -> Unit)? = null,
     timeScale: TimeScale? = null,
     paused: Boolean = false,
@@ -203,6 +204,18 @@ fun PlayerHud(
                     text = "... +${activeMissions.size - 3}",
                     color = Color(0xFF616161),
                     fontSize = 10.sp
+                )
+            }
+        }
+        // TD-21.1: tracked Activities (Skyrim-style HUD).
+        if (trackedActivities.isNotEmpty()) {
+            Spacer(Modifier.height(2.dp))
+            trackedActivities.forEach { line ->
+                Text(
+                    text = "◉ $line",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal
                 )
             }
         }

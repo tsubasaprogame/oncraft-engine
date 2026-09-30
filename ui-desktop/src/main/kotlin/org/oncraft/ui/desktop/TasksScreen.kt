@@ -42,6 +42,7 @@ fun TasksScreen(
     onMissionClick: (missionId: String) -> Unit,
     onActivityClick: (activityId: String) -> Unit,
     onActivityAccept: (activityId: String) -> Unit,
+    onActivityTrackToggle: (activityId: String) -> Unit,
     onBack: () -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
@@ -93,14 +94,15 @@ fun TasksScreen(
                 }
                 // TD-21: Activities — STORY/EVENT в СЮЖЕТ
                 activeStory.forEach { meta ->
-                        TaskRow(
-                            tag = messages.get("ui.tag_story"),
-                            tagColor = Color(0xFFFFA000),
-                            title = meta.title,
-                            subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
-                            onClick = { onActivityClick(meta.id) }
-                        )
-                    }
+                    val prefix = if (meta.active?.tracked == true) "◉" else "○"
+                    TaskRow(
+                        tag = messages.get("ui.tag_story"),
+                        tagColor = Color(0xFFFFA000),
+                        title = "$prefix ${meta.title}",
+                        subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
+                        onClick = { onActivityClick(meta.id) }
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
             }
 
