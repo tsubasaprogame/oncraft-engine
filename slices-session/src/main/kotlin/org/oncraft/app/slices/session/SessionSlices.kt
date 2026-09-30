@@ -42,7 +42,7 @@ data class SessionSlices(
     val playerShipRef: ShipInstance,
     val playerShipId: String,
     val dialogueActionApplier: PlayerDialogueActionApplier,
-    val sessionCache: MutableMap<String, SystemSession>,
+    val sessionCache: SessionCacheStore,
     val sessionLoader: (String) -> FlightSession?,
     val aggregateTicker: AggregateTicker,
     val runtimeFactory: SystemRuntimeFactory,
@@ -128,9 +128,9 @@ data class SessionSlices(
 
             // 5. sessionLoader — реальный lazy-load систем.
             val systemsDir = config.systemsDir
-            val sessionCache = mutableMapOf<String, SystemSession>()
+            val sessionCache = SessionCacheStore()
             val sessionLoader: (String) -> FlightSession? = { systemId: String ->
-                sessionCache[systemId] ?: run {
+                sessionCache.get(systemId) ?: run {
                     when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
                         is Result.Success -> {
                             val initial = SystemSession.start(r.value, playerShipRef, eventBus = core.eventBus)
@@ -150,7 +150,7 @@ data class SessionSlices(
                                     ?.let { registry.aiProfile.get(it) }
                             }
                             session.isHostile = { a, b -> registry.faction.isHostile(a, b) }
-                            sessionCache[systemId] = session
+                            sessionCache.put(systemId, session)
                             session as FlightSession
                         }
                         is Result.Failure -> null
@@ -175,7 +175,7 @@ data class SessionSlices(
                 aggregateTicker = aggregateTicker,
                 runtimeFactory = runtimeFactory,
                 activitySlices = activitySlices,
-            )
-        }
-    }
+)
+}
+}
 }
