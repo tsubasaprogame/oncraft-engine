@@ -365,7 +365,7 @@ private fun OnCraftApp(root: RootSlices) {
     }
 
     val galaxyState by produceState<GalaxyLoadState>(initialValue = GalaxyLoadState.Loading) {
-        value = when (val r = root.galaxySource.load()) {
+        value = when (val r = root.content.galaxySource.load()) {
             is Result.Success -> GalaxyLoadState.Ready(r.value)
             is Result.Failure -> GalaxyLoadState.Error(r.error.message ?: "galaxy load failed")
         }
@@ -667,7 +667,7 @@ private fun OnCraftApp(root: RootSlices) {
                 currentLanguage = currentLanguage,
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
-                    root.questSource.language = newLang
+                    root.content.questSource.language = newLang
                 },
                 breadcrumb = breadcrumb,
                 activeMissions = activeMissions,
@@ -706,7 +706,7 @@ private fun OnCraftApp(root: RootSlices) {
                     appSettings = newSettings
                     settingsStore.save(newSettings)
                     currentLanguage = newSettings.language
-                    root.questSource.language = newSettings.language
+                    root.content.questSource.language = newSettings.language
                 },
                 onClose = { showSettings = false }
             )
@@ -1206,7 +1206,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         val contractMissions = availableMissions.filter { it.isContract }
 
                                         // Available quests here
-                                        val allQuests = root.questIndexSource.scan(currentLanguage)
+                                        val allQuests = root.content.questIndexSource.scan(currentLanguage)
                                         val context = org.oncraft.quest.model.QuestTriggerContext(
                                             systemId = systemId,
                                             planetId = planetId,
@@ -1297,8 +1297,8 @@ private fun OnCraftApp(root: RootSlices) {
                             }
                         }
                         is Screen.Dialogue -> {
-                            val de = root.dialogueEngine
-                            val registry = root.dialogueRegistry
+                            val de = root.domain.dialogueEngine
+                            val registry = root.registry.dialogue
                             val dialogue = registry.get(s.dialogueId)
                             
                             if (dialogue == null) {
@@ -1342,7 +1342,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                                 
                                                                 // Применить все actions последовательно
                                                                 exec.executedActions.forEach { action ->
-                                                                    val applyResult = root.dialogueActionApplier.apply(action)
+                                                                    val applyResult = root.session.dialogueActionApplier.apply(action)
                                                                     if (applyResult is Result.Failure) {
                                                                         System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
                                                                     }
@@ -1383,7 +1383,7 @@ private fun OnCraftApp(root: RootSlices) {
                             // c.11.1: suspend-вызовы через produceState.
                             val tasksData by produceState<TasksData?>(initialValue = null, screen, missionTick, playerRefresh) {
                                 val gs = (root.galaxyEngine.current() as? Result.Success)?.value
-                                val allQ = root.questIndexSource.scan(currentLanguage)
+                                val allQ = root.content.questIndexSource.scan(currentLanguage)
                                 val qctx = org.oncraft.quest.model.QuestTriggerContext(
                                     systemId = gs?.currentSystemId,
                                     planetId = gs?.currentPlanetId,
@@ -1404,21 +1404,21 @@ private fun OnCraftApp(root: RootSlices) {
                                     progress = prog
                                 )
                                 // TD-21: не показывать missions, у которых уже есть Activity с тем же id.
-                                val activityIds = root.activityRegistry.ids()
+                                val activityIds = root.registry.activity.ids()
                                 val availMFiltered = availM.filter { it.id !in activityIds }
                                 // TD-21: активные Activities
                                 val p2 = (root.playerEngine.current() as? Result.Success)
                                     ?.value as? org.oncraft.player.model.PlayerState.Active
                                 val activitiesState = p2?.activities ?: org.oncraft.activity.model.ActivityState.EMPTY
                                 val activeActivities = activitiesState.active.values.mapNotNull { active ->
-                                    val activity = root.activityRegistry.get(active.activityId) ?: return@mapNotNull null
+                                    val activity = root.registry.activity.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
                                 // TD-21: доступные Activities в текущем facility
                                 val facilityId = s.facilityId
                                 val availableActivities = if (facilityId.isNotBlank()) {
                                     // В facility: только STATION-доски этого facility.
-                                    root.activityRegistry.all().filter { a ->
+                                    root.registry.activity.all().filter { a ->
                                         a.source == org.oncraft.activity.model.ActivitySource.STATION &&
                                         a.giverFacilityId == facilityId &&
                                         !activitiesState.isActive(a.id) &&
@@ -1426,7 +1426,7 @@ private fun OnCraftApp(root: RootSlices) {
                                     }
                                 } else {
                                     // Из HUD (facilityId пустой): все доступные откуда угодно.
-                                    root.activityRegistry.all().filter { a ->
+                                    root.registry.activity.all().filter { a ->
                                         !activitiesState.isActive(a.id) &&
                                         (a.repeatable || !activitiesState.isCompleted(a.id))
                                     }
@@ -1486,7 +1486,7 @@ private fun OnCraftApp(root: RootSlices) {
                         }
                         is Screen.TaskMission -> {
                             val mId = s.missionId
-                            val mission = root.missionRegistry.get(mId)
+                            val mission = root.registry.mission.get(mId)
                             MissionScreen(
                                 available = if (mission != null) listOf(mission) else emptyList(),
                                 active = root.missionEngine.log().active,
@@ -1520,7 +1520,7 @@ private fun OnCraftApp(root: RootSlices) {
 
                             // TD-21: используем existing produceState `player` (line ~188).
                             // Он уже триггерится на playerRefresh.
-                            val activity = root.activityRegistry.get(activityId)
+                            val activity = root.registry.activity.get(activityId)
                             val activeActivity = player?.activities?.active?.get(activityId)
 
                             ActivityDetailScreen(
@@ -1546,7 +1546,7 @@ private fun OnCraftApp(root: RootSlices) {
                         }
                         is Screen.QuestList -> {
                             val allQuests = remember(currentLanguage) {
-                                root.questIndexSource.scan(currentLanguage)
+                                root.content.questIndexSource.scan(currentLanguage)
                             }
                             val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
                                 value = (root.galaxyEngine.current() as? Result.Success)?.value
@@ -1577,7 +1577,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 // При смене языка — сбросить и перезагрузить
                                 questLoadedQuestId = null
                                 questError = null
-                                val loadResult = root.questSource.load(s.fileName)
+                                val loadResult = root.content.questSource.load(s.fileName)
                                 if (loadResult is Success) {
                                     val startResult = root.questEngine.start(loadResult.value)
                                     if (startResult is Success) {
@@ -1707,7 +1707,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         progress = prog
                                     )
                                     // TD-21: не показывать missions, у которых уже есть Activity с тем же id.
-                                    val activityIds = root.activityRegistry.ids()
+                                    val activityIds = root.registry.activity.ids()
                                     value = result.filter { it.id !in activityIds }
                                 }
                             }

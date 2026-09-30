@@ -55,9 +55,9 @@ fun main(args: Array<String>) {
 
         val cli = QuestCli(
             engine = root.questEngine,
-            questSource = root.questSource,
+            questSource = root.content.questSource,
             galaxyEngine = root.galaxyEngine,
-            galaxySource = root.galaxySource,
+            galaxySource = root.content.galaxySource,
             playerEngine = root.playerEngine,
             multiplayerEngine = root.domain.multiplayerEngine,
             templateRegistry = root.registry.template,
@@ -66,10 +66,10 @@ fun main(args: Array<String>) {
             blueprintRegistry = root.registry.blueprint,
             blueprintSpawner = root.domain.blueprintSpawner,
             missionEngine = root.missionEngine,
-            missionRegistry = root.missionRegistry,
-            dialogueEngine = root.dialogueEngine,
-            dialogueRegistry = root.dialogueRegistry,
-            dialogueActionApplier = root.dialogueActionApplier,
+            missionRegistry = root.registry.mission,
+            dialogueEngine = root.domain.dialogueEngine,
+            dialogueRegistry = root.registry.dialogue,
+            dialogueActionApplier = root.session.dialogueActionApplier,
             playerSource = root.content.playerSource,
             factionRegistry = root.registry.faction,
             sessionLoader = root.sessionLoader
@@ -103,4 +103,3 @@ fun main(args: Array<String>) {
         cli.run()
     }
 }
-
