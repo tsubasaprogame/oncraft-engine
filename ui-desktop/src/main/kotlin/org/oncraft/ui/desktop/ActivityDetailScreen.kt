@@ -36,6 +36,7 @@ fun ActivityDetailScreen(
     onAccept: () -> Unit,
     onAbandon: () -> Unit,
     onToggleTracked: () -> Unit,
+    onCompleteTurnIn: () -> Unit,
     onBack: () -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier,
@@ -165,6 +166,13 @@ fun ActivityDetailScreen(
                 if (active == null) {
                     SoundButton(onClick = onAccept) {
                         Text("Принять")
+                    }
+                } else if (active.readyToTurnIn) {
+                    SoundButton(onClick = onCompleteTurnIn) {
+                        Text("★ Сдать")
+                    }
+                    SoundButton(onClick = onToggleTracked) {
+                        Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
                     }
                 } else {
                     SoundButton(onClick = onAbandon) {

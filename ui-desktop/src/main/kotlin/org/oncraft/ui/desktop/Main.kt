@@ -20,6 +20,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -56,6 +57,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
+import org.oncraft.event.model.EventListener
+import org.oncraft.event.model.PlayerStateChangedEvent
 
 private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
 
@@ -229,6 +232,16 @@ private fun OnCraftApp(root: RootSlices) {
         org.oncraft.audio.AudioEngine.musicPlanetVolume = appSettings.musicPlanetVolume
         org.oncraft.audio.AudioEngine.uiVolume = appSettings.uiVolume
         org.oncraft.audio.AudioEngine.combatVolume = appSettings.combatVolume
+    }
+    // TD-21.6-d: live PlayerState updates — UI перечитывает player
+    // при любом restore() в PlayerEngine (accept/progress/turnIn/toggleTracked).
+    DisposableEffect(Unit) {
+        val unsub = root.core.eventBus.subscribe(EventListener { event ->
+            if (event is PlayerStateChangedEvent) {
+                playerRefresh++
+            }
+        })
+        onDispose { unsub() }
     }
     var showSettings by remember { mutableStateOf(false) }
     // c.3.3: gameTime через produceState — galaxyEngine.current() suspend.
@@ -1548,21 +1561,29 @@ private fun OnCraftApp(root: RootSlices) {
                                 onAccept = {
                                     scope.launch {
                                         root.session.activitySlices.accept(activityId)
-                                        playerRefresh++
-                                        navigateTo(s.returnTo)
+                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                        // TD-21.6-d Bug #1: не навигируем — остаёмся на Detail,
+                                        // activity уже tracked, игрок видит её в HUD.
                                     }
                                 },
                                 onAbandon = {
                                     scope.launch {
                                         root.session.activitySlices.abandon(activityId)
-                                        playerRefresh++
+                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
                                         navigateTo(s.returnTo)
                                     }
                                 },
                                 onToggleTracked = {
                                     scope.launch {
                                         root.session.activitySlices.toggleTracked(activityId)
-                                        playerRefresh++
+                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                    }
+                                },
+                                onCompleteTurnIn = {
+                                    scope.launch {
+                                        root.session.activitySlices.completeTurnIn(activityId)
+                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                        navigateTo(s.returnTo)
                                     }
                                 },
                                 onBack = { navigateTo(s.returnTo) },

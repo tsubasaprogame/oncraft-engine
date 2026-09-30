@@ -94,12 +94,22 @@ fun TasksScreen(
                 }
                 // TD-21: Activities — STORY/EVENT в СЮЖЕТ
                 activeStory.forEach { meta ->
-                    val prefix = if (meta.active?.tracked == true) "◉" else "○"
+                    val isReadyToTurnIn = meta.active?.readyToTurnIn == true
+                    val prefix = when {
+                        isReadyToTurnIn -> "★"
+                        meta.active?.tracked == true -> "◉"
+                        else -> "○"
+                    }
+                    val subtitle = if (isReadyToTurnIn) {
+                        "Готово к сдаче — вернитесь к выдающему"
+                    } else {
+                        "${meta.completedSteps}/${meta.totalSteps} steps"
+                    }
                     TaskRow(
                         tag = messages.get("ui.tag_story"),
                         tagColor = Color(0xFFFFA000),
                         title = "$prefix ${meta.title}",
-                        subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
+                        subtitle = subtitle,
                         onClick = { onActivityClick(meta.id) }
                     )
                 }
@@ -123,11 +133,22 @@ fun TasksScreen(
                 activeActivities
                     .filter { it.kind == ActivityKind.LORE }
                     .forEach { meta ->
+                        val isReadyToTurnIn = meta.active?.readyToTurnIn == true
+                        val prefix = when {
+                            isReadyToTurnIn -> "★"
+                            meta.active?.tracked == true -> "◉"
+                            else -> "○"
+                        }
+                        val subtitle = if (isReadyToTurnIn) {
+                            "Готово к сдаче — вернитесь к выдающему"
+                        } else {
+                            "${meta.completedSteps}/${meta.totalSteps} steps"
+                        }
                         TaskRow(
                             tag = messages.get("ui.tag_lore"),
                             tagColor = Color(0xFF4DB6AC),
-                            title = meta.title,
-                            subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
+                            title = "$prefix ${meta.title}",
+                            subtitle = subtitle,
                             onClick = { onActivityClick(meta.id) }
                         )
                     }
@@ -149,14 +170,25 @@ fun TasksScreen(
                 }
                 // TD-21: Activities — WORK в РАБОТА
                 activeWork.forEach { meta ->
-                        TaskRow(
-                            tag = messages.get("ui.tag_work"),
-                            tagColor = Color(0xFF90A4AE),
-                            title = meta.title,
-                            subtitle = "${meta.completedSteps}/${meta.totalSteps} steps",
-                            onClick = { onActivityClick(meta.id) }
-                        )
+                    val isReadyToTurnIn = meta.active?.readyToTurnIn == true
+                    val prefix = when {
+                        isReadyToTurnIn -> "★"
+                        meta.active?.tracked == true -> "◉"
+                        else -> "○"
                     }
+                    val subtitle = if (isReadyToTurnIn) {
+                        "Готово к сдаче — вернитесь к выдающему"
+                    } else {
+                        "${meta.completedSteps}/${meta.totalSteps} steps"
+                    }
+                    TaskRow(
+                        tag = messages.get("ui.tag_work"),
+                        tagColor = Color(0xFF90A4AE),
+                        title = "$prefix ${meta.title}",
+                        subtitle = subtitle,
+                        onClick = { onActivityClick(meta.id) }
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
             }
 

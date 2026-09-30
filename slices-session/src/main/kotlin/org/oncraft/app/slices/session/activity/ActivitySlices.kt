@@ -119,7 +119,13 @@ class ActivitySlices(
                 System.err.println("[Activity] $activityId no state change — skip")
                 return@withLock false
             }
-            val updated = currentState.copy(activities = newActivitiesState)
+            // TD-21.6-d: auto-track новая Activity, чтобы игрок видел её в HUD.
+            val trackedState = if (newActivitiesState.trackedIds.contains(activityId)) {
+                newActivitiesState
+            } else {
+                newActivitiesState.toggleTracked(activityId)
+            }
+            val updated = currentState.copy(activities = trackedState)
             playerEngine.restore(updated)
             eventBus.publish(
                 ActivityEventFactory.started(
