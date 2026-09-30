@@ -238,8 +238,11 @@ private fun OnCraftApp(root: RootSlices) {
     // Обновляем player напрямую через scope.launch (Main dispatcher),
     // чтобы Compose гарантированно видел изменение.
     DisposableEffect(Unit) {
+        val localPlayerId = root.session.playerEngine.playerId
         val unsub = root.core.eventBus.subscribe(EventListener { event ->
-            if (event is PlayerStateChangedEvent) {
+            // TD-21.6-d / TD-35 prep: реагируем только на локального игрока.
+            // В коопе события удалённых игроков игнорируются.
+            if (event is PlayerStateChangedEvent && event.playerId == localPlayerId) {
                 scope.launch {
                     player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
                     playerRefresh++

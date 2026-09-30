@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -171,9 +172,13 @@ fun ActivityDetailScreen(
                         Text("Принять")
                     }
                 } else if (active.readyToTurnIn) {
-                    SoundButton(onClick = onCompleteTurnIn) {
-                        Text("★ Сдать")
-                    }
+                    SoundButton(
+                        onClick = onCompleteTurnIn,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2E7D32),
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("★ Сдать") }
                     SoundButton(onClick = onToggleTracked) {
                         Text(if (active.tracked) "◉ Снять" else "○ Отслеживать")
                     }
@@ -224,9 +229,8 @@ private fun describeCondition(condition: org.oncraft.activity.model.Condition): 
             condition.systemId != null -> "Visit ${condition.systemId}"
             else -> "Visit"
         }
-
-        ConditionType.DELIVER -> "Deliver ${condition.itemId} x${condition.count}"
-        ConditionType.WAIT -> "Wait ${condition.ticks} ticks"
-        ConditionType.CHOICE -> "Make a choice"
+        ConditionType.DELIVER -> "Deliver ${condition.itemId}"
+        ConditionType.WAIT -> "Wait"
+        ConditionType.CHOICE -> "Choice"
     }
 }
