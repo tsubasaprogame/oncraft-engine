@@ -75,6 +75,7 @@ private data class TasksData(
     val work: List<org.oncraft.mission.model.Mission>,
     val activeActivities: List<org.oncraft.activity.model.ActivityMeta>,
     val availableActivities: List<org.oncraft.activity.model.Activity>,
+    val completedActivities: List<org.oncraft.activity.model.ActivityMeta>,
 )
 
 private sealed interface Screen {
@@ -1448,6 +1449,11 @@ private fun OnCraftApp(root: RootSlices) {
                                     val activity = root.registry.activity.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
+                                // TD-21.6-d: завершённые Activities
+                                val completedActivities = activitiesState.completed.mapNotNull { completedId ->
+                                    val activity = root.registry.activity.get(completedId) ?: return@mapNotNull null
+                                    org.oncraft.activity.model.ActivityMeta(activity, null)
+                                }
                                 // TD-21: доступные Activities в текущем facility
                                 val facilityId = s.facilityId
                                 val availableActivities = if (facilityId.isNotBlank()) {
@@ -1472,6 +1478,7 @@ private fun OnCraftApp(root: RootSlices) {
                                     work = availMFiltered.filter { it.isContract },
                                     activeActivities = activeActivities,
                                     availableActivities = availableActivities,
+                                    completedActivities = completedActivities,
                                 )
                             }
 
@@ -1486,6 +1493,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 workMissions = td.work,
                                 activeActivities = td.activeActivities,
                                 availableActivities = td.availableActivities,
+                                completedActivities = td.completedActivities,
                                 onQuestClick = { fileName ->
                                     navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
                                 },

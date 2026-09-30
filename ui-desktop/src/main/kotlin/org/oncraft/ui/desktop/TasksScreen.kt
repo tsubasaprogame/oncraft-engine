@@ -1,6 +1,7 @@
 package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,7 +32,7 @@ import org.oncraft.mission.model.Mission
 import org.oncraft.quest.model.QuestMeta
 
 /**
- * c.11.1: единый экран задач. Три секции — Сюжет / История / Работа.
+ * c.11.1: единый экран задач. Секции — Сюжет / История / Работа / Завершённые / Доступно.
  * Сюжет — quests (.qmm) + missions(isStory). История — missions(isLore). Работа — missions(isContract).
  */
 @Composable
@@ -38,6 +43,7 @@ fun TasksScreen(
     workMissions: List<Mission>,
     activeActivities: List<ActivityMeta>,
     availableActivities: List<Activity>,
+    completedActivities: List<ActivityMeta>,
     onQuestClick: (fileName: String) -> Unit,
     onMissionClick: (missionId: String) -> Unit,
     onActivityClick: (activityId: String) -> Unit,
@@ -192,6 +198,40 @@ fun TasksScreen(
                 Spacer(Modifier.height(20.dp))
             }
 
+            // === ЗАВЕРШЁННЫЕ ===
+            if (completedActivities.isNotEmpty()) {
+                var completedExpanded by remember { mutableStateOf(false) }
+                // TD-21.6-d: Box+clickable вместо SoundButton — надёжнее для toggle.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            completedExpanded = !completedExpanded
+                        }
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                ) {
+                    Text(
+                        text = "COMPLETED (${completedActivities.size})",
+                        color = Color(0xFF78909C),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                if (completedExpanded) {
+                    completedActivities.forEach { meta ->
+                        TaskRow(
+                            tag = "COMPLETED",
+                            tagColor = Color(0xFF78909C),
+                            title = "✓ ${meta.title}",
+                            subtitle = "Завершено",
+                            onClick = {}
+                        )
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+
             // === ДОСТУПНО ===
             if (availableActivities.isNotEmpty()) {
                 SectionHeader("AVAILABLE", Color(0xFF66BB6A))
@@ -224,13 +264,27 @@ fun TasksScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, color: Color) {
-    Text(
-        text = title,
-        color = color,
-        fontSize = 15.sp,
-        fontWeight = FontWeight.Bold
-    )
+private fun SectionHeader(title: String, color: Color, onClick: (() -> Unit)? = null) {
+    if (onClick != null) {
+        SoundButton(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        ) {
+            Text(
+                text = title,
+                color = color,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    } else {
+        Text(
+            text = title,
+            color = color,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
     Spacer(Modifier.height(8.dp))
 }
 
