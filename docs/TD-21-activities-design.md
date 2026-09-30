@@ -526,6 +526,275 @@ enum class ParamType { NUMBER, BOOLEAN, STRING }
 
 ---
 
+## 7.6 Turn-in flow (TD-21.6)
+
+**Проблема:** reward применяется автоматически на последнем step.
+Нет состояния «готово к сдаче». Нет диалога благодарности.
+Патруль закончился — деньги прилетели сами.
+
+**КР2/Skyrim-модель:**
+1. Взял → выполняешь objectives.
+2. **Готово к сдаче** — все steps ✓, летишь к выдающему.
+3. **Диалог сдачи** — NPC благодарит, выдаёт reward.
+4. Может сразу дать следующий квест (цепочка).
+
+**Модель:**
+
+```kotlin
+data class Activity(
+    // ...
+    val returnToGiver: Boolean = false,        // true = turn-in
+    val turnInDialogueId: String? = null,      // диалог сдачи
+    val turnInFacilityId: String? = null,      // либо facility (STATION)
+)
+
+data class ActiveActivity(
+    // ...
+    val readyToTurnIn: Boolean = false,        // флаг завершён
+)
+```
+
+**Логика:**
+
+```kotlin
+fun ActivityEngine.completeStep(
+    activityId: String,
+    currentState: ActivityState,
+): ProgressResult {
+    val newState = advanceToNextStep(currentState)
+    val allDone = newState.currentStepId == null // terminal step
+
+    if (allDone) {
+        // НЕ применяем reward автоматически
+        // Ставим флаг readyToTurnIn
+        return ProgressResult(
+            newState = newState.withReadyToTurnIn(),
+            pendingRewards = emptyList(), // reward отложен
+            pendingActions = emptyList(),
+        )
+    }
+
+    // Обычный случай — применяем rewards текущего step
+    return ProgressResult(
+        newState = newState,
+        pendingRewards = computeRewards(newState),
+        pendingActions = computeActions(newState),
+    )
+}
+```
+
+**Turn-in action (вызывается из UI):**
+
+```kotlin
+fun ActivityEngine.turnIn(
+    activityId: String,
+    currentState: ActivityState,
+): ProgressResult {
+    val a = currentState.findActive(activityId) ?: return ProgressResult(currentState)
+    if (!a.readyToTurnIn) return ProgressResult(currentState)
+
+    val activity = registry.get(activityId) ?: return ProgressResult(currentState)
+    val completed = currentState.withCompleted(activityId)
+
+    return ProgressResult(
+        newState = completed,
+        pendingRewards = activity.reward.toList(), // применяем reward
+        pendingActions = activity.steps.lastOrNull()?.onComplete ?: emptyList(),
+    )
+}
+```
+
+**UI-поток:**
+
+1. На TasksScreen: если `readyToTurnIn` — Activity подсвечивается amber.
+2. Клик → ActivityDetailScreen: кнопка **Сдать** вместо **Отменить**.
+3. Кнопка **Сдать** → `turnIn(activityId)` → reward применяется → Activity в completed.
+4. Если `returnToGiver == true` — HUD показывает направление к facility.
+
+**Диагностика:**
+
+```json
+{
+  "id": "patrol_routine",
+  "kind": "WORK",
+  "source": "STATION",
+  "returnToGiver": false,
+  "steps": [
+    {
+      "id": "s1",
+      "condition": { "type": "KILL", "factionId": "pirates", "count": 3 },
+      "onComplete": [] // без reward — reward в Activity.reward
+    }
+  ],
+  "reward": { "credits": 200 }
+}
+```
+
+**Что НЕ сделано:**
+- UI-кнопка «Сдать» в ActivityDetailScreen.
+- Диалог благодарности (turnInDialogueId).
+- Подсказка на HUD: «Готово к сдаче — летите к [facility]».
+
+---
+
+## 7.7 Цепочки Activities (TD-21.7)
+
+**Проблема:** Activity независимы. Нет «цепочки»:
+«Взял патруль → сдал → NPC даёт «Доставить груз».
+Сейчас это делается вручную через quest triggers (qmm).
+
+**КР2-модель:**
+1. Activity A завершена.
+2. `nextActivities` → авто-старт Activity B.
+3. Или `unlocks` → Activity B становится доступной.
+
+**Модель:**
+
+```kotlin
+data class Activity(
+    // ...
+    val nextActivities: List<NextActivity> = emptyList(),
+    val unlocks: List<Unlock> = emptyList(),
+)
+
+data class NextActivity(
+    val activityId: String,           // ID следующей Activity
+    val condition: NextCondition? = null, // optional guard
+    val dialogueId: String? = null,   // диалог перехода
+)
+
+data class NextCondition(
+    val paramEq: Map<String, Any>? = null,  // param == value
+    val reputationGte: Map<String, Int>? = null, // rep >= value
+    val flags: List<String>? = null,         // все флаги установлены
+)
+
+data class Unlock(
+    val facilityId: String? = null,
+    val activityId: String? = null,
+)
+```
+
+**Пример цепочки (КР2 «Спасение колонии»):**
+
+```json
+{
+  "id": "rescue_colony",
+  "kind": "STORY",
+  "steps": [
+    { "id": "s1", "condition": { "type": "TALK_TO", "npcId": "barkeeper" }, "onComplete": [] },
+    { "id": "s2", "condition": { "type": "KILL", "factionId": "pirates", "count": 3 }, "onComplete": [] },
+    { "id": "s3", "condition": { "type": "VISIT", "facilityId": "medical_bay" }, "onComplete": [] },
+    { "id": "s4", "condition": { "type": "EXPRESSION", "expression": "hp > 50 && has_container" }, "onComplete": [] }
+  ],
+  "reward": { "credits": 500 },
+  "nextActivities": [
+    {
+      "activityId": "colony_rebuild",
+      "condition": { "paramEq": { "colony_saved": true } }
+    }
+  ]
+}
+```
+
+**Логика turnIn → chain:**
+
+```kotlin
+fun ActivityEngine.turnIn(
+    activityId: String,
+    currentState: ActivityState,
+): ProgressResult {
+    // 1. Завершить Activity
+    val completed = currentState.withCompleted(activityId)
+
+    // 2. Применить reward
+    val activity = registry.get(activityId)!!
+    val rewards = computeRewards(activity)
+
+    // 3. Проверить nextActivities
+    val nextActivities = activity.nextActivities.filter { nc ->
+        nc.condition == null || nc.condition.matches(completed, registry)
+    }
+
+    // 4. Авто-старт следующей (если нет dialogueId)
+    val startedIds = mutableListOf<String>()
+    for (next in nextActivities) {
+        if (next.dialogueId != null) {
+            // Ждём диалог — Activity становится доступной
+            // UI покажет «Новое задание доступно»
+            continue
+        }
+        // Авто-старт
+        val newActive = engine.start(next.activityId, completed, currentTick)
+        if (newActive != completed) {
+            startedIds.add(next.activityId)
+            // Обновляем state
+            val activityMeta = registry.get(next.activityId)
+            if (activityMeta != null) {
+                val activeMeta = ActiveActivity(next.activityId, activityMeta.steps.firstOrNull()?.id ?: "", 0, currentTick)
+                completed = completed.withActive(activeMeta)
+            }
+        }
+    }
+
+    return ProgressResult(
+        newState = completed,
+        pendingRewards = rewards,
+        pendingActions = listOf(Action(ActionType.PUBLISH_EVENT, eventType = "ACTIVITY_COMPLETED")),
+        startedNextActivities = startedIds,
+    )
+}
+```
+
+**UI-поток цепочки:**
+
+1. Activity A завершена → turnIn.
+2. Если `nextActivities` есть и `dialogueId == null` → авто-старт B.
+3. Если `dialogueId != null` → показать диалог → после диалога → старт B.
+4. Если `unlocks` → Activity B становится доступной в TasksScreen → AVAILABLE секция.
+
+**Пример: «Доставка → Патруль → Расследование» (3-шаговая цепочка):**
+
+```json
+{
+  "id": "delivery_mission",
+  "nextActivities": [
+    { "activityId": "patrol_routine" }
+  ]
+}
+
+{
+  "id": "patrol_routine",
+  "nextActivities": [
+    { "activityId": "investigation", "dialogueId": "officer_briefing" }
+  ]
+}
+
+{
+  "id": "investigation",
+  "nextActivities": [
+    { "activityId": "final_battle" }
+  ]
+}
+```
+
+**Правила:**
+
+- Цепочки не цикличны (validate: no cycles in nextActivities graph).
+- `nextActivities` — список (можно разветвление).
+- `condition` на nextActivity — guard (paramEq, reputationGte, flags).
+- `dialogueId` — если указан, авто-старт откладывается до диалога.
+- `unlocks` — Activity становится доступной (AVAILABLE), не авто-старт.
+
+**Что НЕ сделано:**
+- `nextActivities` в Activity model.
+- `NextCondition` + `matches()`.
+- Авто-старт в `turnIn()`.
+- Валидация на циклы.
+- UI-уведомление: «Новое задание доступно — [title]».
+
+---
+
 ## 8. Версионирование (заложено, не реализовано)
 
 - `Activity.version: Int = 1`.
