@@ -99,7 +99,10 @@ fun ActivityDetailScreen(
             val currentStepId = active?.currentStepId
             val isActive = active != null
             activity.steps.forEachIndexed { idx, step ->
-                val isDone = isStepDone(activity, step.id, currentStepId, isActive)
+                val isDone = isStepDone(
+                    activity, step.id, currentStepId, isActive,
+                    readyToTurnIn = active?.readyToTurnIn == true,
+                )
                 val isCurrent = step.id == currentStepId
                 val mark = when {
                     isDone -> "✓"
@@ -197,8 +200,11 @@ private fun isStepDone(
     stepId: String,
     currentStepId: String?,
     isActive: Boolean,
+    readyToTurnIn: Boolean = false,
 ): Boolean {
     if (!isActive) return false
+    // TD-21.6-d: готова к сдаче — все шаги отмечены выполненными.
+    if (readyToTurnIn) return true
     if (currentStepId == null) return true
     val curIdx = activity.steps.indexOfFirst { it.id == currentStepId }
     val stepIdx = activity.steps.indexOfFirst { it.id == stepId }

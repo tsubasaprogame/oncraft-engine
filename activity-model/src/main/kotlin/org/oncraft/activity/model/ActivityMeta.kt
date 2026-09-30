@@ -31,6 +31,9 @@ data class ActivityMeta(
     val completedSteps: Int
         get() {
             val a = active ?: return 0
+            // TD-21.6-d: на терминальном шаге с returnToGiver=true
+            // currentStepId не двигается, но все шаги уже выполнены.
+            if (a.readyToTurnIn) return totalSteps
             val idx = activity.steps.indexOfFirst { it.id == a.currentStepId }
             return if (idx < 0) 0 else idx
         }
