@@ -24,6 +24,8 @@ data class Slot @JsonCreator constructor(
     @JsonProperty("index") val index: Int,
     @JsonProperty("x") val x: Int = 0,
     @JsonProperty("y") val y: Int = 0,
+    // TD-52: множитель размера гекса (0.7..2.0). 1.0 — стандартный.
+    @JsonProperty("size") val size: Float = 1.0f,
     @JsonProperty("locked") val locked: Boolean = false,
     @JsonProperty("unlockCost") val unlockCost: Long? = null,
     @JsonProperty("moduleId") val moduleId: String? = null
