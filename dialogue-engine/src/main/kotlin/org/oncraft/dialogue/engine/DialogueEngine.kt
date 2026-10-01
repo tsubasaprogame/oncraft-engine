@@ -15,7 +15,7 @@ data class DialogueSession(
     val sessionId: String,
     val dialogueId: String,
     val npcId: String,
-    val playerId: String,
+    val playerId: String = "local_player",
     val dialogue: org.oncraft.dialogue.model.Dialogue,
     val state: DialogueState
 )

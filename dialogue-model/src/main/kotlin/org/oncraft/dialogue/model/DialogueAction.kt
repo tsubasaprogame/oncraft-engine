@@ -19,7 +19,9 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = DialogueAction.TriggerEvent::class, name = "trigger_event"),
     JsonSubTypes.Type(value = DialogueAction.ModifyShipStat::class, name = "modify_ship_stat"),
     JsonSubTypes.Type(value = DialogueAction.AddSkill::class, name = "add_skill"),
-    JsonSubTypes.Type(value = DialogueAction.UnlockSystem::class, name = "unlock_system")
+    JsonSubTypes.Type(value = DialogueAction.UnlockSystem::class, name = "unlock_system"),
+    JsonSubTypes.Type(value = DialogueAction.StartActivity::class, name = "start_activity"),
+    JsonSubTypes.Type(value = DialogueAction.CompleteActivity::class, name = "complete_activity")
 )
 sealed interface DialogueAction {
     data class GiveCredits @JsonCreator constructor(
@@ -79,5 +81,14 @@ sealed interface DialogueAction {
 
     data class UnlockSystem @JsonCreator constructor(
         @JsonProperty("systemId") val systemId: String
+    ) : DialogueAction
+
+    // TD-21.6-e: запуск/завершение Activity из диалога.
+    data class StartActivity @JsonCreator constructor(
+        @JsonProperty("activityId") val activityId: String
+    ) : DialogueAction
+
+    data class CompleteActivity @JsonCreator constructor(
+        @JsonProperty("activityId") val activityId: String
     ) : DialogueAction
 }

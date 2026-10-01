@@ -1469,6 +1469,16 @@ class QuestCli(
                     "    [skill] Learned: ${action.skillId}"
                 )))
             }
+            is DialogueAction.StartActivity -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    "    [activity] Started: ${action.activityId}"
+                )))
+            }
+            is DialogueAction.CompleteActivity -> {
+                println(AnsiRenderer.render(StyledText.success(
+                    "    [activity] Completed: ${action.activityId}"
+                )))
+            }
         }
     }
 }
