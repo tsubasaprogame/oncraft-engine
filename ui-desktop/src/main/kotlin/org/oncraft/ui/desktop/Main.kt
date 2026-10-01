@@ -98,6 +98,7 @@ private sealed interface Screen {
         val returnTo: Screen = Galaxy,
     ) : Screen
     data class Missions(val returnTo: Screen) : Screen
+    data class Ship(val returnTo: Screen = Galaxy) : Screen
 }
 
 private sealed interface PlanetUiState {
@@ -725,6 +726,7 @@ private fun OnCraftApp(root: RootSlices) {
                 onMissionsClick = if (screen !is Screen.TasksList) {
                     { navigateTo(Screen.TasksList("")) }
                 } else null,
+                onShipClick = { navigateTo(Screen.Ship(returnTo = screen)) },
                 messages = messages,
                 timeScale = if (screen is Screen.System) timeScale else null,
                 paused = paused,
@@ -1847,6 +1849,15 @@ private fun OnCraftApp(root: RootSlices) {
                                 },
                                 onBack = { navigateTo(s.returnTo) },
                                 messages = messages
+                            )
+                        }
+                        is Screen.Ship -> {
+                            val ship = root.session.playerShipRef
+                            val modules = root.registry.module.all().associateBy { it.id }
+                            ShipScreen(
+                                ship = ship,
+                                modules = modules,
+                                onBack = { navigateTo(s.returnTo) },
                             )
                         }
                     }

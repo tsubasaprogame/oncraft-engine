@@ -42,6 +42,7 @@ fun PlayerHud(
     activeMissions: List<String>,
     trackedActivities: List<String> = emptyList(),
     onMissionsClick: (() -> Unit)? = null,
+    onShipClick: (() -> Unit)? = null,
     timeScale: TimeScale? = null,
     paused: Boolean = false,
     onTimeScaleChange: ((TimeScale) -> Unit)? = null,
@@ -81,6 +82,15 @@ fun PlayerHud(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text("📋", fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            if (onShipClick != null) {
+                SoundButton(
+                    onClick = onShipClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("🛸", fontSize = 12.sp)
                 }
                 Spacer(Modifier.width(8.dp))
             }
