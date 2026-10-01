@@ -207,20 +207,27 @@ private fun OnCraftApp(root: RootSlices) {
     val scope = rememberCoroutineScope()
     // c.9.4: все переходы через navigateTo — двухфазный crossfade.
     val navigateTo: (Screen) -> Unit = { target ->
+        println("[NAV] called: target=$target, screen=$screen, equal=${target == screen}")
         if (target != screen) {
             scope.launch {
-                // Фаза 1: затемнение на старом экране.
-                screenFade.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 200, easing = LinearEasing)
-                )
-                screen = target
-                kotlinx.coroutines.delay(40)
-                // Фаза 2: проявление нового.
-                screenFade.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
-                )
+                try {
+                    println("[NAV] coroutine start: -> $target")
+                    screenFade.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 200, easing = LinearEasing)
+                    )
+                    println("[NAV] fade-in done, setting screen=$target")
+                    screen = target
+                    kotlinx.coroutines.delay(40)
+                    screenFade.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
+                    )
+                    println("[NAV] done: $target")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    println("[NAV] CANCELLED: $target")
+                    throw e
+                }
             }
         }
     }
@@ -299,6 +306,7 @@ private fun OnCraftApp(root: RootSlices) {
     // c.9.5: сбрасываем анимацию landing когда screen РЕАЛЬНО сменился на планету.
     // До этого момента корабль должен оставаться невидимым.
     LaunchedEffect(screen) {
+        println("[HUB-GUARD] screen changed: $screen, lastHubFacilityId=$lastHubFacilityId")
         val isOnPlanet = screen is Screen.Planet ||
             screen is Screen.Facility ||
             screen is Screen.Dialogue ||
@@ -310,6 +318,13 @@ private fun OnCraftApp(root: RootSlices) {
         if (isOnPlanet && landingActive) {
             landingActive = false
             landingProgress = 0f
+        }
+        // TD-21.6-e: сброс hub-guard при выходе из Facility.
+        // Facility → Dialogue → Facility: не сбрасываем (защита от зацикливания).
+        // Facility → Planet/TasksList/System/... → Facility: сброс, hub откроется снова.
+        when (screen) {
+            is Screen.Facility, is Screen.Dialogue -> { /* keep */ }
+            else -> lastHubFacilityId = null
         }
     }
 
@@ -1215,10 +1230,16 @@ private fun OnCraftApp(root: RootSlices) {
                                         // TD-21.6-e: auto-open hub-диалога при первом входе.
                                         val hubDialogueId = facility.hubDialogueId
                                         val hubNpcId = facility.hubNpcId
-                                        LaunchedEffect(s.facilityId, lastHubFacilityId) {
+                                        LaunchedEffect(s.facilityId) {
+                                            // TD-21.6-e: lastHubFacilityId НЕ в ключах — иначе LaunchedEffect
+                                            // отменяется при его изменении и navigateTo не завершается.
                                             if (hubDialogueId != null && lastHubFacilityId != s.facilityId) {
                                                 lastHubFacilityId = s.facilityId
                                                 currentFacilityId = s.facilityId
+                                                // TD-21.6-e: ждём завершения crossfade (Planet→Facility ~640ms).
+                                                // TD-21.6-f (TODO): заменить на inline-рендер DialogueScreen внутри
+                                                // FacilityScreen — убрать delay и race с screenFade.Animatable.
+                                                kotlinx.coroutines.delay(700)
                                                 navigateTo(Screen.Dialogue(
                                                     dialogueId = hubDialogueId,
                                                     npcId = hubNpcId ?: "dispatcher",
@@ -1275,10 +1296,20 @@ private fun OnCraftApp(root: RootSlices) {
                                             totalTasksCount = storyMissions.size + contractMissions.size + availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
-                                                // TD-21: BAR → barkeeper, остальные → ship computer tutorial.
-                                                if (s.facilityId.contains("bar", ignoreCase = true)) {
+                                                // TD-21.6-e: приоритет — hub-диалог facility.
+                                                val hubDialogueId = facility.hubDialogueId
+                                                val hubNpcId = facility.hubNpcId
+                                                if (hubDialogueId != null) {
+                                                    lastHubFacilityId = null  // разрешаем авто-открытие снова
+                                                    navigateTo(Screen.Dialogue(
+                                                        dialogueId = hubDialogueId,
+                                                        npcId = hubNpcId ?: "dispatcher",
+                                                    ))
+                                                } else if (s.facilityId.contains("bar", ignoreCase = true)) {
+                                                    // TD-21: BAR → barkeeper.
                                                     navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
                                                 } else {
+                                                    // TD-21: остальные → ship computer tutorial.
                                                     navigateTo(Screen.Dialogue("tutorial_intro", "local_player"))
                                                 }
                                             },
