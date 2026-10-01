@@ -47,6 +47,7 @@ import org.oncraft.core.errors.Result.Success
 import org.oncraft.i18n.MessagesRegistry
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withMissionLog
+import org.oncraft.dialogue.model.DialogueAction
 import org.oncraft.quest.model.QuestTriggerContext
 import org.oncraft.quest.model.matches
 import org.oncraft.mission.model.MissionObjective
@@ -1376,7 +1377,20 @@ private fun OnCraftApp(root: RootSlices) {
                                                                 
                                                                 // Применить все actions последовательно
                                                                 exec.executedActions.forEach { action ->
-                                                                    val applyResult = root.session.dialogueActionApplier.apply(action)
+                                                                    val applyResult = when (action) {
+                                                                        // TD-21.6-e: Activity через dialogue — склеиваем здесь,
+                                                                        // т.к. Applier (:slices-player) не должен зависеть
+                                                                        // от ActivitySlices (:slices-session).
+                                                                        is DialogueAction.StartActivity -> {
+                                                                            root.session.activitySlices.accept(action.activityId)
+                                                                            Result.Success(Unit)
+                                                                        }
+                                                                        is DialogueAction.CompleteActivity -> {
+                                                                            root.session.activitySlices.completeTurnIn(action.activityId)
+                                                                            Result.Success(Unit)
+                                                                        }
+                                                                        else -> root.session.dialogueActionApplier.apply(action)
+                                                                    }
                                                                     if (applyResult is Result.Failure) {
                                                                         System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
                                                                     }
