@@ -21,7 +21,7 @@
         "phase0": 0.0, "clockwise": false
       },
       "facilities": [
-        { "id": "earth_spaceport",  "name": "Earth Spaceport",   "type": "SPACEPORT",  "description": "", "available": true },
+        { "id": "earth_spaceport",  "name": "Earth Spaceport",   "type": "SPACEPORT",  "description": "", "available": true, "hubDialogueId": "earth_spaceport_hub", "hubNpcId": "dispatcher" },
         { "id": "earth_market",     "name": "Grand Bazaar",      "type": "MARKET",     "description": "", "available": true },
         { "id": "earth_government", "name": "Earth Council",     "type": "GOVERNMENT", "description": "", "available": true },
         { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR",        "description": "", "available": true },

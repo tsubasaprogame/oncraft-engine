@@ -277,6 +277,8 @@ private fun OnCraftApp(root: RootSlices) {
     var takeoffActive by remember { mutableStateOf(false) }
     var currentFacilityId by remember { mutableStateOf<String?>(null) }
     var dialogueSessionId by remember { mutableStateOf<String?>(null) }
+    // TD-21.6-e: guard от повторного открытия hub-диалога.
+    var lastHubFacilityId by remember { mutableStateOf<String?>(null) }
     var dialogueTick by remember { mutableStateOf(0) }
     var questTick by remember { mutableStateOf(0) }
     var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
@@ -1210,6 +1212,19 @@ private fun OnCraftApp(root: RootSlices) {
                                 else -> {
                                     val facility = pr.facilities.find { it.id == s.facilityId }
                                     if (facility != null) {
+                                        // TD-21.6-e: auto-open hub-диалога при первом входе.
+                                        val hubDialogueId = facility.hubDialogueId
+                                        val hubNpcId = facility.hubNpcId
+                                        LaunchedEffect(s.facilityId, lastHubFacilityId) {
+                                            if (hubDialogueId != null && lastHubFacilityId != s.facilityId) {
+                                                lastHubFacilityId = s.facilityId
+                                                currentFacilityId = s.facilityId
+                                                navigateTo(Screen.Dialogue(
+                                                    dialogueId = hubDialogueId,
+                                                    npcId = hubNpcId ?: "dispatcher",
+                                                ))
+                                            }
+                                        }
                                         val log = root.domain.missionEngine.log()
                                         val readyToTurnIn = log.active.filter { a ->
                                             a.allObjectivesDone && a.mission.returnToGiver
