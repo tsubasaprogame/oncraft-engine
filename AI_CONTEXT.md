@@ -1,29 +1,29 @@
-# OnCraft — AI Context (2026-09-30, v8.1)
+# OnCraft — AI Context (2026-10-01, v8.2)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-6c (AppContext → 7 slices + :session-api) закрыт полностью,
-> TD-21 (Activities MVP) работает end-to-end, +73 события в :event-model,
-> регрессия ContentValidator + filterDuplicates возвращена, три проверки
-> (бой, save/load, битый контент) зелёные.
-> v8.0: god object удалён. Activities pipeline от accept до reward.
+> Обновлён: TD-21.6-e (hub-диалоги + turn-in) закрыт полностью,
+> Activities работают end-to-end через диалог, LayerRulesTest зелёный.
+> v8.2: hubDialogueId в Facility, DialogueAction.StartActivity/CompleteActivity,
+> DialogueContext с activity conditions, negation (!) в isConditionMet,
+> auto-open hub при входе. Техдолг TD-21.6-f (delay → inline-рендер).
+> v8.1: god object удалён. Activities pipeline от accept до reward.
 > Все 6 condition-types работают: TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE.
-> Source STATION + DIALOGUE работают. Осталось: HUD tracking, Sources
-> PLANET/EVENT, cleanup legacy.
+> Source STATION + DIALOGUE работают.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 59 модулей, 91 событие, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP.
-- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities MVP E2E).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**.
+- **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги.
+- **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-21.1 (HUD tracking) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
+- **Следующее:** TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
-- **Особенность:** flash-модель ошибается → проверять Get-Content. UI тестирует ТОЛЬКО пользователь.
+- **Особенность:** flash-модель ошибается → проверять Get-Content. UI тестирует ТОЛЬКО пользователь. **GigaCode ломает структуру при Write tool — использовать Edit для multi-file правок.**
 - mp3spi ломает WAV — обход через фильтр SPI (AudioEngine.loadStream).
 
 ---
@@ -148,6 +148,16 @@
   - ⏳ UI: плашка «Готово к сдаче» + кнопка «Сдать».
   - ⏳ Dialog: `completeActivity` action.
 - E2E: accept → progress → complete → reward → save.
+- **TD-21.6-e (hub-диалоги + auto-open, v8.2):** ✅
+  - `Facility.hubDialogueId: String?` / `hubNpcId: String?` — hub-диалог здания.
+  - `DialogueAction.StartActivity(activityId)` / `CompleteActivity(activityId)`.
+  - `DialogueContext.activeActivityIds / readyToTurnInActivityIds: Set<String>`.
+  - `isConditionMet` — поддержка `activity.active.X`, `activity.ready.X`, negation `!`.
+  - Auto-open hub при входе в Facility (`LaunchedEffect(s.facilityId)` + guard).
+  - Handler в Main.kt: `StartActivity → activitySlices.accept`, `CompleteActivity → completeTurnIn`.
+  - `earth_spaceport_hub.json` — hub с динамическими choices (взять/сдать).
+  - Слои: `:dialogue-model`, `:dialogue-engine`, `:activity-model`, `:slices-session`, UI.
+  - ⚠️ TD-21.6-f: `delay(700)` в auto-open — fragile, заменить на inline-рендер.
 
 **Events (v8.0: +73 события, всего ~91):**
 - Activity (6): offered, started, step_completed, completed, failed, abandoned.
@@ -562,6 +572,13 @@ Main.kt → RootSlices.bootstrap.
 - Три проверки зелёные: бой, save/load, битый контент.
 - Все 6 condition-types Activities работают.
 
+**v8.2 (2026-10-01):**
+- TD-21.6-e: hub-диалоги + auto-open в Facility.
+- DialogueAction.StartActivity/CompleteActivity.
+- DialogueContext.activity conditions + negation (!).
+- hubDialogueId/hubNpcId в Facility model.
+- Слой 6: убрана секция AVAILABLE из TasksScreen.
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -586,42 +603,18 @@ Main.kt → RootSlices.bootstrap.
 6. **`contractMissions` фильтр не работает** — показывает все missions в любом facility.
 7. **Tutorial_intro запускается из любого facility** — должен только с earth_spaceport.
 
-### 🔴 СЛЕДУЩЕЕ
+### 🔴 СЛЕДУЮЩЕЕ
 
 **Следующая сессия:**
 
-1. **TD-21.6-d (UI turn-in):**
-   - TasksScreen: плашка «◉ Готово к сдаче» (amber).
-   - ActivityDetailScreen: кнопка «Сдать» вместо «Отслеживать»,
-     если readyToTurnIn.
-   - onTurnIn callback → activitySlices.completeTurnIn(activityId).
-   - Сортировка: readyToTurnIn первыми в секции.
-
-2. **TD-21.6-e (Dialog turn-in):**
-   - DialogueAction.completeActivity(activityId).
-   - Диалог сдачи: `patrol_sol_turnin` для patrol_sol.
-   - DialogueActionApplier: вызвать activitySlices.completeTurnIn.
-
-3. **TD-21.7 (цепочки):**
-   - Reward.nextActivities: auto-start следующей Activity.
-   - Диалог-цепочка: «спасибо, вот ещё работёнка».
-
-4. **TD-21.2 (Sources PLANET + EVENT):**
-   - PLANET: LandingCompletedEvent → матч Activities source=PLANET.
-   - EVENT: WorldEventOccurredEvent → матч source=EVENT.
-
-5. **TD-21.5 (Availability conditions):**
-   - Модель Availability + AvailabilityTrigger.
-   - Guard через Formula.
-
-6. **TD-21.4 (параметры):**
-   - ConditionType.EXPRESSION, ActionType.SET_PARAM.
-   - ActiveActivity.parameters.
-   - Formula integration.
-
-7. **Cleanup:** MissionScreen, :parser-qm, content/missions.
-
-8. **Экономика (TD-22/23)** — core loop.
+1. **TD-21.6-f (техдолг):** заменить `delay(700)` в auto-open hub на
+   inline-рендер DialogueScreen внутри FacilityScreen. Убирает race с
+   `screenFade.Animatable`.
+2. **TD-21.2 (Sources PLANET + EVENT):** LandingCompletedEvent → PLANET,
+   WorldEventOccurredEvent → EVENT.
+3. **TD-21.3 (Actions):** UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT.
+4. **Cleanup:** MissionScreen, :parser-qm, content/missions.
+5. **Экономика (TD-22/23)** — core loop.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -1313,33 +1306,30 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия: TD-21.6-d (UI turn-in).**
-
-1. TasksScreen: плашка «◉ Готово к сдаче».
-2. ActivityDetailScreen: кнопка «Сдать» при readyToTurnIn.
-3. Callback: activitySlices.completeTurnIn(activityId).
-
-**Потом: TD-21.6-e (диалог сдачи).**
+**Следующая сессия: TD-21.6-f (inline-рендер диалога) или TD-21.2.**
 
 **Привычки:**
 - Push после каждого TD.
 - git status перед коммитом.
 - Не коммитить AI_CONTEXT чаще чем раз в блок.
-- GigaCode копирует при «расширить» — писать «НЕ копировать».
+- **GigaCode ломает структуру при Write tool** — для multi-file правок
+  ТОЛЬКО Edit, одна правка = один diff + СТОП.
+- **1 UX-флоу = 1 заход.** Не дробить на баг-фиксы. Урок TD-21.6-d.
 - LayerRulesTest — защита от регрессий слоёв.
-
-**Осторожно:**
-- KDoc кириллица в PowerShell — кракозябры. Норм.
-- runBlocking в slices — временно.
-- AI-цикл даёт 3-5x скорость. Старые оценки делить на 3.
 - Перед сложным шагом — design note.
-- GigaCode копирует при «расширить» — писать «НЕ копировать».
 
 **Осторожно:**
-- KDoc с кириллицей в PowerShell — кракозябры. Это норма.
+- KDoc с кириллицей в PowerShell — кракозябры. Норм.
 - runBlocking в slices — временное, для suspend-источников.
 - LayerRulesTest не проверяет .gradle.kts — транзитивные
   зависимости вручную.
+
+**TD-21.6-f (техдолг):**
+- Файл: `ui-desktop/.../Main.kt`, `is Screen.Facility` блок.
+- Строка: `kotlinx.coroutines.delay(700)` перед auto-open hub.
+- Заменить на: inline-рендер DialogueScreen внутри FacilityScreen
+  (убирает `navigateTo` + race с `screenFade.Animatable`).
+- Оценка: 30-40 минут.
 
 ### 17.14 Activity UX — Skyrim-style
 
