@@ -1360,7 +1360,15 @@ private fun OnCraftApp(root: RootSlices) {
                                             Text("Session lost", color = Color.Red)
                                         }
                                     } else {
-                                        val context = org.oncraft.dialogue.engine.DialogueContext.EMPTY
+                                        // TD-21.6-e: activity conditions — фильтруем choices в hub-диалогах
+                                        // по состоянию активных Activity (без импорта :activity-model).
+                                        val context = org.oncraft.dialogue.engine.DialogueContext(
+                                            activeActivityIds = player?.activities?.active?.keys?.toSet() ?: emptySet(),
+                                            readyToTurnInActivityIds = player?.activities?.active?.values
+                                                ?.filter { it.readyToTurnIn }
+                                                ?.map { it.activityId }
+                                                ?.toSet() ?: emptySet(),
+                                        )
                                         val choices = de.getActiveChoices(sessionId, context)
                                         val node = session.dialogue.findNode(session.state.currentNodeId)
                                         if (node != null) {
