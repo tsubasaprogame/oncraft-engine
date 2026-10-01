@@ -36,6 +36,10 @@
   },
   "source": "STATION",
   "giverFacilityId": "earth_spaceport",
+  "giverNpcId": "barkeeper",
+  "returnToGiver": true,
+  "turnInFacilityId": "earth_spaceport",
+  "turnInNpcId": "barkeeper",
   "repeatable": true,
   "version": 1,
   "tags": ["patrol", "contract"]

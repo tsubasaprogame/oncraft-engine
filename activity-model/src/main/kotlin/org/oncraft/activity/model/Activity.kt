@@ -22,9 +22,11 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("repeatable") val repeatable: Boolean = false,
     @JsonProperty("version") val version: Int = 1,
     @JsonProperty("giverFacilityId") val giverFacilityId: String? = null,
+    @JsonProperty("giverNpcId") val giverNpcId: String? = null,
     @JsonProperty("returnToGiver") val returnToGiver: Boolean = false,
     @JsonProperty("turnInDialogueId") val turnInDialogueId: String? = null,
     @JsonProperty("turnInFacilityId") val turnInFacilityId: String? = null,
+    @JsonProperty("turnInNpcId") val turnInNpcId: String? = null,
     @JsonProperty("tags") val tags: List<String> = emptyList(),
 ) {
     init {
