@@ -75,7 +75,6 @@ private data class TasksData(
     val work: List<org.oncraft.mission.model.Mission>,
     val activeActivities: List<org.oncraft.activity.model.ActivityMeta>,
     val availableActivities: List<org.oncraft.activity.model.Activity>,
-    val completedActivities: List<org.oncraft.activity.model.ActivityMeta>,
 )
 
 private sealed interface Screen {
@@ -1449,13 +1448,6 @@ private fun OnCraftApp(root: RootSlices) {
                                     val activity = root.registry.activity.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
-                                // TD-21.6-d: завершённые Activities
-                                val completedActivities = activitiesState.completed
-                                    .filter { it !in activitiesState.active.keys }
-                                    .mapNotNull { completedId ->
-                                        val activity = root.registry.activity.get(completedId) ?: return@mapNotNull null
-                                        org.oncraft.activity.model.ActivityMeta(activity, null)
-                                    }
                                 // TD-21: доступные Activities в текущем facility
                                 val facilityId = s.facilityId
                                 val availableActivities = if (facilityId.isNotBlank()) {
@@ -1480,7 +1472,6 @@ private fun OnCraftApp(root: RootSlices) {
                                     work = availMFiltered.filter { it.isContract },
                                     activeActivities = activeActivities,
                                     availableActivities = availableActivities,
-                                    completedActivities = completedActivities,
                                 )
                             }
 
@@ -1495,7 +1486,6 @@ private fun OnCraftApp(root: RootSlices) {
                                 workMissions = td.work,
                                 activeActivities = td.activeActivities,
                                 availableActivities = td.availableActivities,
-                                completedActivities = td.completedActivities,
                                 onQuestClick = { fileName ->
                                     navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
                                 },
@@ -1579,7 +1569,11 @@ private fun OnCraftApp(root: RootSlices) {
                             ActivityDetailScreen(
                                 activity = activity,
                                 active = activeActivity,
-                                readOnly = activeActivity == null,
+                                // TD-21.6-d: readOnly только для non-repeatable completed.
+                                // AVAILABLE (repeatable completed) → НЕ readOnly → кнопка "Принять" доступна.
+                                readOnly = player?.activities?.isActive(activityId) != true &&
+                                           player?.activities?.isCompleted(activityId) == true &&
+                                           activity?.repeatable != true,
                                 onAccept = {
                                     scope.launch {
                                         root.session.activitySlices.accept(activityId)
