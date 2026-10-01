@@ -164,15 +164,25 @@ class DialogueEngine(
         return conditions.all { condition ->
             val expr = condition.expression.trim()
 
-            if (expr.startsWith("flag.")) {
-                val flagId = expr.removePrefix("flag.").trim()
-                context.flags[flagId] == true
-            } else if (expr.startsWith("dialogue.")) {
-                val dialogueId = expr.removePrefix("dialogue.").trim()
-                dialogueId in context.completedDialogueIds
-            } else {
-                // Сложная формула — делегируем app-слою
-                true
+            when {
+                expr.startsWith("flag.") -> {
+                    val flagId = expr.removePrefix("flag.").trim()
+                    context.flags[flagId] == true
+                }
+                expr.startsWith("dialogue.") -> {
+                    val dialogueId = expr.removePrefix("dialogue.").trim()
+                    dialogueId in context.completedDialogueIds
+                }
+                // TD-21.6-e: activity-based conditions.
+                expr.startsWith("activity.active.") -> {
+                    val id = expr.removePrefix("activity.active.").trim()
+                    id in context.activeActivityIds
+                }
+                expr.startsWith("activity.ready.") -> {
+                    val id = expr.removePrefix("activity.ready.").trim()
+                    id in context.readyToTurnInActivityIds
+                }
+                else -> true
             }
         }
     }

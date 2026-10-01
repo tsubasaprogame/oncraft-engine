@@ -10,7 +10,10 @@ data class DialogueContext(
     val reputation: Map<String, Int> = emptyMap(),
     val completedDialogueIds: Set<String> = emptySet(),
     val flags: Map<String, Boolean> = emptyMap(),
-    val systemsUnlocked: Set<String> = emptySet()
+    val systemsUnlocked: Set<String> = emptySet(),
+    // TD-21.6-e: activity conditions без зависимости от :activity-model.
+    val activeActivityIds: Set<String> = emptySet(),
+    val readyToTurnInActivityIds: Set<String> = emptySet(),
 ) {
     companion object {
         val EMPTY = DialogueContext()
