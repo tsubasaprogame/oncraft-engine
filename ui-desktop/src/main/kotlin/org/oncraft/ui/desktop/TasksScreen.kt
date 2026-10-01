@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityKind
 import org.oncraft.activity.model.ActivityMeta
 import org.oncraft.i18n.Messages
@@ -37,11 +36,9 @@ fun TasksScreen(
     loreMissions: List<Mission>,
     workMissions: List<Mission>,
     activeActivities: List<ActivityMeta>,
-    availableActivities: List<Activity>,
     onQuestClick: (fileName: String) -> Unit,
     onMissionClick: (missionId: String) -> Unit,
     onActivityClick: (activityId: String) -> Unit,
-    onActivityAccept: (activityId: String) -> Unit,
     onActivityTrackToggle: (activityId: String) -> Unit,
     onActivityView: (activityId: String) -> Unit,
     onBack: () -> Unit,
@@ -64,7 +61,7 @@ fun TasksScreen(
             }
             Spacer(Modifier.height(24.dp))
             Text(
-                text = messages.get("ui.tasks_title", quests.size + storyMissions.size + loreMissions.size + workMissions.size + activeActivities.size + availableActivities.size),
+                text = messages.get("ui.tasks_title", quests.size + storyMissions.size + loreMissions.size + workMissions.size + activeActivities.size),
                 color = Color(0xFFFFD54F),
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
@@ -193,27 +190,7 @@ fun TasksScreen(
                 Spacer(Modifier.height(20.dp))
             }
 
-            // === ДОСТУПНО ===
-            if (availableActivities.isNotEmpty()) {
-                SectionHeader("AVAILABLE", Color(0xFF66BB6A))
-                availableActivities.forEach { activity ->
-                    val rewardText = if (activity.reward.credits > 0) {
-                        "Reward: ${activity.reward.credits} cr"
-                    } else {
-                        activity.description.take(40)
-                    }
-                    TaskRow(
-                        tag = "AVAILABLE",
-                        tagColor = Color(0xFF66BB6A),
-                        title = activity.title,
-                        subtitle = rewardText,
-                        onClick = { onActivityAccept(activity.id) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-
-            if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty() && activeActivities.isEmpty() && availableActivities.isEmpty()) {
+            if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty() && activeActivities.isEmpty()) {
                 Text(
                     messages.get("ui.tasks_empty"),
                     color = Color(0xFF9E9E9E),

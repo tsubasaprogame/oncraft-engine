@@ -75,7 +75,6 @@ private data class TasksData(
     val lore: List<org.oncraft.mission.model.Mission>,
     val work: List<org.oncraft.mission.model.Mission>,
     val activeActivities: List<org.oncraft.activity.model.ActivityMeta>,
-    val availableActivities: List<org.oncraft.activity.model.Activity>,
 )
 
 private sealed interface Screen {
@@ -1516,31 +1515,13 @@ private fun OnCraftApp(root: RootSlices) {
                                     val activity = root.registry.activity.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
-                                // TD-21: доступные Activities в текущем facility
-                                val facilityId = s.facilityId
-                                val availableActivities = if (facilityId.isNotBlank()) {
-                                    // В facility: только STATION-доски этого facility.
-                                    root.registry.activity.all().filter { a ->
-                                        a.source == org.oncraft.activity.model.ActivitySource.STATION &&
-                                        a.giverFacilityId == facilityId &&
-                                        !activitiesState.isActive(a.id) &&
-                                        (a.repeatable || !activitiesState.isCompleted(a.id))
-                                    }
-                                } else {
-                                    // Из HUD (facilityId пустой): все доступные откуда угодно.
-                                    root.registry.activity.all().filter { a ->
-                                        !activitiesState.isActive(a.id) &&
-                                        (a.repeatable || !activitiesState.isCompleted(a.id))
-                                    }
-                                }
                                 value = TasksData(
                                     quests = availQ,
                                     story = availMFiltered.filter { it.isStory },
                                     lore = availMFiltered.filter { it.isLore },
                                     work = availMFiltered.filter { it.isContract },
-                                    activeActivities = activeActivities,
-                                    availableActivities = availableActivities,
-                                )
+                                     activeActivities = activeActivities,
+                                 )
                             }
 
                             val td = tasksData
@@ -1553,7 +1534,6 @@ private fun OnCraftApp(root: RootSlices) {
                                 loreMissions = td.lore,
                                 workMissions = td.work,
                                 activeActivities = td.activeActivities,
-                                availableActivities = td.availableActivities,
                                 onQuestClick = { fileName ->
                                     navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
                                 },
@@ -1561,9 +1541,6 @@ private fun OnCraftApp(root: RootSlices) {
                                     navigateTo(Screen.TaskMission(s.facilityId, missionId))
                                 },
                                 onActivityClick = { activityId ->
-                                    navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
-                                },
-                                onActivityAccept = { activityId ->
                                     navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
                                 },
                                 onActivityTrackToggle = { activityId ->
