@@ -523,6 +523,169 @@ Formula.evaluate("hp - 10", context, random)
 
 ---
 
+---
+
+## Slices Layer (TD-6c, v8.0+)
+
+Модульный bootstrap, заменяющий монолитный `:app`. 7 slice-модулей + :session-api.
+
+### :slices-root
+
+**Назначение:** Корневой фасад. Точка входа приложения.
+
+**Классы:**
+- `RootSlices` — data class, содержит все 6 child slices + config
+- `RootSlices.bootstrap(args)` — suspend fun, sequential bootstrap chain
+
+**Bootstrap chain:**
+```
+AppConfig.fromArgs → CoreSlices.load → ContentSlices.load →
+RegistrySlices.load → DomainSlices.load → PlayerSlices.load →
+SessionSlices.load → RootSlices
+```
+
+**Зависимости:** :core, :slices-core, :slices-content, :slices-registry,
+:slices-domain, :slices-player, :slices-session, :session-api
+
+### :slices-core
+
+**Назначение:** Фундаментальный слой. EventBus, WorldClock, RNG, TickConfig.
+
+**Классы:**
+- `CoreSlices` — eventBus, eventBusHolder, worldClock, rng, tickConfig
+- `AppConfig` — baseDir, saveDir, gameSeed, systemsDir
+- `DefaultWorldClock` — monotonic tick counter с pause/resume
+
+**Зависимости:** :core, :tick-model, :event-model, :event-engine
+
+### :slices-content
+
+**Назначение:** Загрузка контента из JSON. 14 FileXxxSource.
+
+**Классы:**
+- `ContentSlices` — 12 FileXxxSource + actionRegistry + formulaFacade
+- `QuestActions` — formula facade + QuestActionRegistry (13 SetParameterAction)
+- `FileTemplateSource`, `FileFactionSource`, `FileBlueprintSource`, `FileModuleSource`
+- `FileAiProfileSource`, `FileAssetDefaultsSource`, `FileMissionSource`
+- `FileDialogueSource`, `FilePlayerSource`, `FileQuestSource`, `FileQuestIndexSource`
+- `FileGalaxySource` (eager load), `FileSystemMapSource` (lazy load)
+- `FileActivitySource` (robust: broken JSON skipped)
+
+**Зависимости:** :core, :slices-core, :template-model, :faction-model,
+:blueprint-model, :blueprint-engine, :world-engine, :parser-qm, :parser-qmm,
+:mission-model, :dialogue-model, :combat-model, :galaxy-model,
+:player-model, :quest-model, :activity-model, :space-model, :engine, :formula
+
+### :slices-registry
+
+**Назначение:** Index/registry layer. Конвертирует контент в typed registries.
+
+**Классы:**
+- `RegistrySlices` — 8 registries: template, faction, blueprint, mission,
+  dialogue, module, aiProfile, asset, activity
+- `buildContentSnapshot()` — extract system/planet/facility IDs from galaxy
+- `runValidators()` — BlueprintValidator, MissionValidator (fail-safe)
+- ContentDeduplication — filterDuplicates
+
+**Зависимости:** :core, :slices-core, :slices-content, :template-model,
+:faction-model, :blueprint-model, :blueprint-engine, :combat-model,
+:mission-engine, :dialogue-engine, :content-validator, :galaxy-model
+
+### :slices-domain
+
+**Назначение:** Engine layer. Game engines без UI-зависимостей.
+
+**Классы:**
+- `DomainSlices` — 8 полей: missionEngine, dialogueEngine, galaxyEngine,
+  reputationEngine, itemResolver, blueprintSpawner, multiplayerEngine, questEngine
+- `QuestEngine` — stub QuestLoader (TODO TD-21)
+- `MultiplayerEngine` — localPlayerId = "local_player"
+
+**Зависимости:** :core, :slices-core, :slices-content, :slices-registry,
+:combat-engine, :mission-engine, :dialogue-engine, :galaxy-engine,
+:multiplayer-engine, :reputation-engine, :item-model, :blueprint-engine,
+:faction-model, :engine, :quest-model
+
+### :slices-player
+
+**Назначение:** Player factories. Не владеет состоянием — только фабрики.
+
+**Классы:**
+- `PlayerSlices` — settingsStore, playerFactory, dialogueActionApplierFactory
+- `SettingsStore` — loads/saves settings.json
+- `PlayerDialogueActionApplier` — 13 dialogue action types
+
+**Зависимости:** :core, :slices-core, :slices-registry, :slices-domain,
+:player-engine, :player-model, :mission-engine, :dialogue-engine, :combat-model
+
+### :slices-session (самый сложный)
+
+**Назначение:** Runtime session management.
+
+**Классы:**
+- `SessionSlices` — 12 полей: instanceRegistry, systemSpawner, moduleWeaponResolver,
+  playerEngine, playerShipRef, playerShipId, dialogueActionApplier,
+  sessionCache, sessionLoader, aggregateTicker, runtimeFactory, activitySlices
+- `ActivitySlices` — actor-based (Channel + Mutex + coroutine)
+  - enqueue(event), accept(activityId), abandon(activityId),
+    toggleTracked(activityId), completeTurnIn(activityId)
+- `SystemSession` — core flight session (507 lines)
+  - applyCommand(), tick(), setAutopilotTarget(), canLand(),
+    startCombat(), endCombat(), replaceState()
+- `SystemSpawner` — spawns NPC ships (populate, InTransit restore)
+- `ModuleWeaponResolver` — weapons from ship slots via ModuleRegistry
+- `ShipFactory` — createStarterShip("Scout Mk I" + laser_mk1)
+- `SessionCacheStore` — mutable Map<String, SystemSession> (TD-6c mutable edge)
+- `AggregateTicker` — MVP stub (NOOP)
+- `SystemRuntimeFactory` — expand/compress (ROUND_TRIP_NOOP)
+
+**Зависимости:** :core, :slices-core, :slices-content, :slices-registry,
+:slices-domain, :slices-player, :world-engine, :world-model, :session-api,
+:player-engine, :dialogue-engine, :combat-engine, :combat-model,
+:flight-engine, :ship-model, :space-model, :system-state, :tick-model,
+:blueprint-engine, :blueprint-model, :activity-model, :activity-engine,
+:event-model, :event-engine
+
+### :session-api
+
+**Назначение:** Interface layer между UI и session.
+
+**Классы:**
+- `FlightSession` — interface: map, state, gameTime, playerShip(),
+  applyCommand(), setAutopilotTarget(), canLand(), tick(), setTimeScale(),
+  replaceState()
+
+**Зависимости:** :core, :entity-model, :system-state, :space-model, :tick-model,
+:flight-engine
+
+### Зависимости между slice-модулями
+
+```
+:slices-root
+  ├── :slices-core (leaf)
+  │     └── :core, :tick-model, :event-model, :event-engine
+  │
+  ├── :slices-content
+  │     └── :slices-core + 17 model modules
+  │
+  ├── :slices-registry
+  │     └── :slices-content + :content-validator
+  │
+  ├── :slices-domain
+  │     └── :slices-registry + 8 engine modules
+  │
+  ├── :slices-player
+  │     └── :slices-domain + :player-engine, :player-model
+  │
+  ├── :slices-session
+  │     └── :slices-player + runtime modules + :session-api
+  │
+  └── :session-api
+        └── :core, :entity-model, :system-state, :space-model, :tick-model, :flight-engine
+```
+
+---
+
 ## Зависимости между модулями
 
 ```

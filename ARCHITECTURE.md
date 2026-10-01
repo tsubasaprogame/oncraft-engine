@@ -2,23 +2,45 @@
 
 ## Обзор
 
-OnCraft — модульный Kotlin-проект для создания текстовых RPG-квестов с элементами Space Rangers.
+OnCraft — модульный Kotlin-проект для создания космической RPG в духе Space Rangers 2.
+
+### Слайсы (TD-6c ✅, v8.0+)
+
+Проект использует **slices-архитектуру** — модульный bootstrap, заменяющий монолитный `:app`.
+
+**Bootstrap:** `RootSlices.bootstrap(args)` → `RootSlices` data class.
+**Цепочка:** AppConfig → CoreSlices → ContentSlices → RegistrySlices → DomainSlices → PlayerSlices → SessionSlices → RootSlices
+
+**8 slice-модулей:**
+| Модуль | Назначение |
+|---|---|
+| :slices-core | EventBus, WorldClock, RNG, TickConfig |
+| :slices-content | 14 FileXxxSource (JSON loading) |
+| :slices-registry | Index/registry layer, content validation |
+| :slices-domain | Game engines (mission, dialogue, galaxy, etc.) |
+| :slices-player | Player factories, settings |
+| :slices-session | Runtime session, flight, combat, activities |
+| :slices-root | Root facade |
+| :session-api | Interface for UI (FlightSession) |
+
+Подробности: `docs/MODULES.md#Slices-Layer`, `AGENTS.md#Architecture`
 
 ### Ключевые принципы
 
 1. **Строгая модульность** — каждый модуль зависит только от нижестоящих
 2. **Модель-драйвен** — данные отделены от логики
 3. **Event-driven** — модули общаются через EventBus
-4. **Immutable** — инвентарь, PlayerState, Inventory — immutable
-5. **Migration-first** — save-файлы мигрируют автоматически
-6. **Test-driven** — 200+ тестов покрывают ядро
+4. **Immutable** — Inventory, PlayerState, Inventory — immutable
+5. **Slices** — модульный bootstrap, нет монолитного AppContext
+6. **Migration-first** — save-файлы мигрируют автоматически
+7. **Test-driven** — 200+ тестов покрывают ядро
 
 ## Зависимости модулей
 
 ```
-core (OnCraftError, Result<T>)
+core (OnCraftError, Result<T>, AssetRef)
   |
-  +-> entity-model (Entity, LivingEntity, Ship, Character)
+  +-> entity-model (Entity, LivingEntity, Ship, Character, Slot)
   |     |
   |     +-> template-model (Template, CharacterTemplate, ShipTemplate, ItemTemplate)
   |     |     |
@@ -46,7 +68,7 @@ core (OnCraftError, Result<T>)
   |     |
   |     +-> galaxy-engine (GalaxyEngine)
   |
-  +-> event-model (GameEvent, 18 подтипов)
+  +-> event-model (GameEvent ~91 подтипов, EventType)
   |     |
   |     +-> event-engine (InMemoryEventBus, EventStore)
   |
@@ -55,15 +77,46 @@ core (OnCraftError, Result<T>)
         +-> multiplayer-engine (MultiplayerEngine)
 ```
 
+**Slices layer (TD-6c, v8.0+):**
+```
+:slices-root
+  ├── :slices-core → :core, :tick-model, :event-model, :event-engine
+  ├── :slices-content → :slices-core + 17 model modules
+  ├── :slices-registry → :slices-content + :content-validator
+  ├── :slices-domain → :slices-registry + 8 engine modules
+  ├── :slices-player → :slices-domain + :player-engine, :player-model
+  ├── :slices-session → :slices-player + runtime modules + :session-api
+  └── :session-api → :core, :entity-model, :system-state, :space-model, :tick-model, :flight-engine
+```
+
 **UI слой:**
 ```
+ui-desktop (Compose Desktop)
+  ├── MainMenu (galaxy bg + Ken Burns)
+  ├── Galaxy (galaxy map, click systems)
+  ├── System (star system, planets, NPCs, SystemSession)
+  ├── Planet (planet surface, landing)
+  ├── Facility (facility interior, dialogue)
+  ├── Dialogue (NPC dialogue, choices, DialogueContext)
+  ├── TasksList (quests + activities)
+  ├── ActivityDetail (single activity steps + reward)
+  ├── Ship (read-only ship info, TD-52 Фаза 1)
+  └── Settings (audio volumes + language)
+  
+  Navigation: navigateTo(target) — crossfade (200ms fade → change → 400ms reveal)
+  SoundButton вместо Button везде для кликов.
+
 ui-cli (JLine, команды) -> engine, galaxy-engine, player-engine, event-engine, item-model
 ```
 
 **Интеграция:**
 ```
-app (Main.kt) -> все модули
-save-model -> app (GameSaveService, миграции)
+Main.kt → RootSlices.bootstrap(args)
+  → AppConfig.fromArgs → CoreSlices.load → ContentSlices.load →
+    RegistrySlices.load → DomainSlices.load → PlayerSlices.load →
+    SessionSlices.load → RootSlices
+
+save-model → slices-session (GameSaveService, миграции)
 ```
 
 ## Потоки данных
@@ -165,15 +218,26 @@ sealed interface GameEvent {
     val type: EventType
 }
 
-// 18 подтипов в 4 категориях:
-// Quest: QuestStarted, QuestCompleted, QuestFailed, LocationVisited
-// Player: PlayerDamaged, PlayerHealed, CreditsChanged, ItemAdded, ItemRemoved
-// Galaxy: SystemEntered, PlanetLanded, FuelSpent
-// System: GameStarted, GamePaused, GameResumed
+// ~91 подтипов в 10 категориях:
+// ACTIVITY: offered, started, step_completed, completed, failed, abandoned
+// UI: button_clicked, screen_opened, screen_closed, selection_changed, hovered
+// MOVEMENT: area_entered/exited, ship_approached/stopped,
+//           planet_approached, landing started/completed, takeoff started/completed
+// COMBAT: combat started/ended, weapon_fired, projectile_hit,
+//         shield_broken, hull_low, ship_killed, module_destroyed, energy_low, overdrive_activated
+// MARKET: opened, price_viewed, item_bought/sold, price_changed
+// SHIP: fuel_low, fuel_purchased, repaired, upgraded, module_installed
+// INVENTORY: full
+// DIALOGUE: started, choice_made, completed, relation_changed
+// NPC: spawned, despawned, greeted_player
+// WORLD: time_hour_passed, time_day_passed, faction_control_changed, system_discovered, event_occurred
+
+EventType enum: ACTIVITY, UI, MOVEMENT, COMBAT, MARKET, SHIP, INVENTORY, DIALOGUE, NPC, WORLD
 
 InMemoryEventBus(store: EventStore?) {
     // store auto-append after subscriber loop
     // subscribers execute synchronously
+    // ring buffer (maxSize=1000)
 }
 ```
 
@@ -233,7 +297,10 @@ interface SaveMigration {
 - `@get:JsonIgnore` на computed properties
 - `@JsonTypeInfo(property = "kind")` + `@JsonSubTypes` для sealed interfaces
 - Kotlin module для data classes
-- NO `@JsonCreator` — используем default values
+- **@JsonCreator + @JsonProperty — recommended.**
+- **private constructor — @JsonCreator mandatory.**
+- `FAIL_ON_UNKNOWN_PROPERTIES = false` в всех ObjectMappers
+- Для сетевой совместимости: new field → default value, delete field → migration
 
 ### Ship Mechanics
 
@@ -323,7 +390,8 @@ OnCraftError (sealed)
 | `:save-model` | 40 | atomic writes, migrations v1->v2->v3 |
 | `:player-model` | 12 | withCredits/withInventory/withShip, serialization |
 | `:player-engine` | 23 | credits, inventory, reputation, restore |
-| `:app` | 12 | save/load round-trip, sections |
+| `:slices-content` | 4 | FileActivitySource: empty dir, missing dir, single activity, broken JSON |
+| `:core` | — | LayerRulesTest: 5 tests (no UI in slices/domain/session/registry/content) |
 
 ## CI/CD (локальный)
 
@@ -337,7 +405,30 @@ OnCraftError (sealed)
 # Сборка дистрибутива
 .\gradlew.bat :app:installDist --rerun-tasks
 
-# Запуск
-chcp 65001
-.\app\build\install\app\bin\app.bat
+# Запуск (из корня)
+.\gradlew.bat :ui-desktop:run
+
+# После JSON изменений
+.\gradlew.bat :app:processResources :app:installDist
+```
+
+## UI Screens (TD-52 Фаза 1 ✅)
+
+```
+sealed interface Screen
+  ├── MainMenu — galaxy background + Ken Burns
+  ├── Galaxy — galaxy map, click systems
+  ├── System — star system map, planets, NPCs
+  ├── Planet — planet surface, landing
+  ├── Facility — facility interior, dialogue
+  ├── Dialogue — NPC dialogue with choices
+  ├── TasksList — quests + activities (Story/History/Work)
+  ├── ActivityDetail — single activity steps + reward
+  ├── Ship — read-only ship info (TD-52 Фаза 1)
+  └── Settings — audio volumes + language
+
+Navigation:
+  data class <ScreenName>(val returnTo: Screen = Galaxy) : Screen
+  navigateTo(target) — crossfade (200ms fade → change → 400ms reveal)
+  Animatable + drawWithContent on root Column
 ```

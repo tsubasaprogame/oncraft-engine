@@ -1,4 +1,4 @@
-# OnCraft — AI Context (2026-10-01, v8.2)
+# OnCraft — AI Context (2026-10-02, v8.3)
 
 > Скидывать первым сообщением в новой сессии.
 > Обновлён: TD-21.6-e (hub-диалоги + turn-in) закрыт полностью,
@@ -9,17 +9,18 @@
 > v8.1: god object удалён. Activities pipeline от accept до reward.
 > Все 6 condition-types работают: TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE.
 > Source STATION + DIALOGUE работают.
+> v8.3: TD-52 Фаза 1 — read-only экран корабля (ShipScreen). Кнопка 🛸 в HUD.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
 - **Путь:** `C:\Users\User\IdeaProjects\oncraft`
 - **Стек:** Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, JLine 3.29, Compose Desktop 1.7.3
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
-- **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги.
+- **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги, read-only экран корабля.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**.
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Фаза 1 (read-only ShipScreen)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
+- **Следующее:** TD-52 Фаза 2 (install/uninstall modules) → TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -553,8 +554,8 @@ player faction + NPE fix, живой бой NPC vs NPC,
 RootSlices.bootstrap + facade (25+ полей).
 AppContext.kt (874 строки) удалён.
 Main.kt → RootSlices.bootstrap.
-:app компилируется, GUI и CLI стартуют.
-
+:slices-registry — buildContentSnapshot + runValidators (fail-safe).
+:content-validator — ContentSnapshot, ValidationIssue, filterDuplicates.
 **v7.0 (2026-09-29):**
 - TD-6c: AppContext → 7 slices + :session-api. 874 строки удалены.
 - TD-21 MVP: Activity + Engine + Slices + TasksScreen + DetailScreen.
@@ -578,6 +579,13 @@ Main.kt → RootSlices.bootstrap.
 - DialogueContext.activity conditions + negation (!).
 - hubDialogueId/hubNpcId в Facility model.
 - Слой 6: убрана секция AVAILABLE из TasksScreen.
+
+**v8.3 (2026-10-02):**
+- TD-52 Фаза 1: ShipScreen — read-only экран корабля.
+- Screen.Ship + кнопка 🛸 в PlayerHud.
+- Характеристики: hull/shield/fuel/cargo/speed.
+- Слоты: статус (🔒 locked, ○ empty, ● occupied).
+- Фаза 2: install/uninstall modules (pending).
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -607,14 +615,16 @@ Main.kt → RootSlices.bootstrap.
 
 **Следующая сессия:**
 
-1. **TD-21.6-f (техдолг):** заменить `delay(700)` в auto-open hub на
+1. **TD-52 Фаза 2:** install/uninstall modules через UI. Drag-and-drop или
+   клик по модулю в инвентаре → слот. Проверка energy/compatibility.
+2. **TD-21.6-f (техдолг):** заменить `delay(700)` в auto-open hub на
    inline-рендер DialogueScreen внутри FacilityScreen. Убирает race с
    `screenFade.Animatable`.
-2. **TD-21.2 (Sources PLANET + EVENT):** LandingCompletedEvent → PLANET,
+3. **TD-21.2 (Sources PLANET + EVENT):** LandingCompletedEvent → PLANET,
    WorldEventOccurredEvent → EVENT.
-3. **TD-21.3 (Actions):** UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT.
-4. **Cleanup:** MissionScreen, :parser-qm, content/missions.
-5. **Экономика (TD-22/23)** — core loop.
+4. **TD-21.3 (Actions):** UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT.
+5. **Cleanup:** MissionScreen, :parser-qm, content/missions.
+6. **Экономика (TD-22/23)** — core loop.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -649,6 +659,8 @@ Main.kt → RootSlices.bootstrap.
   L2 — 2-3 дня, L3 — 3-5 дней. После fun-check.
 - **TD-51:** Facilities Blueprint (отдельный, не написан).
   Связано с TD-21 (quests) и TD-50 (ассеты).
+- **TD-52:** Module install/uninstall UI (Фаза 2). Drag-and-drop или клик.
+  Проверка energy/compatibility. 2-3 ч. После Фаза 1 ✅.
 - **TD-20.7 — Living World.** World tick вне боя, автономные стычки NPC,
   маршруты. 2-3 дня. После TD-20.2 + инерции.
 - **TD-20.8f — Priority targets в AiProfile.** Список фракций-целей.

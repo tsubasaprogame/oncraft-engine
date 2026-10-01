@@ -6,20 +6,30 @@
 |----------|-------------|
 | [README.md](../README.md) | Overview, quick start, features |
 | [ARCHITECTURE.md](../ARCHITECTURE.md) | Architecture, data flows, patterns |
-| [MODULES.md](MODULES.md) | Detailed module descriptions |
+| [MODULES.md](MODULES.md) | Detailed module descriptions (incl. slices) |
+| [AGENTS.md](../AGENTS.md) | Agent guide — slices architecture, Key APIs, Rules |
 | [QUESTS.md](QUESTS.md) | Creating quests (.qm format) |
 | [GALAXY.md](GALAXY.md) | Creating galaxies |
 | [CLI.md](CLI.md) | CLI commands reference |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
 | [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
 | [TD-20.1-design.md](TD-20.1-design.md) | Combat MVP: fire resolution, weapons, targeting |
-| [AI_CONTEXT.md](../AI_CONTEXT.md) | AI assistant context (most current) |
+| [TD-21-activities-design.md](TD-21-activities-design.md) | Unified Activity model (MVP v8.0) |
+| [TD-21-quests-as-activities.md](TD-21-quests-as-activities.md) | Quests → Activities migration design |
+| [TD-22-content-cleanup.md](TD-22-content-cleanup.md) | Content cleanup tasks |
+| [TD-50-blueprint-composition.md](TD-50-blueprint-composition.md) | Blueprint composition (celestial + systems) |
+| [TD-6-design.md](TD-6-design.md) | QuestCli refactor + slices bootstrap |
+| [TD-6с-design.md](TD-6с-design.md) | Slices architecture design (TD-6c) |
+| [TD-15-design.md](TD-15-design.md) | Tick/FPS separation |
+| [TD-18-design.md](TD-18-design.md) | Content validation (referential integrity) |
+| [TD-audio-design.md](TD-audio-design.md) | Sound design |
+| [AI_CONTEXT.md](../AI_CONTEXT.md) | AI assistant context (most current, v8.3) |
 
 ## Getting Started
 
 1. **[README.md](../README.md)** — installation, quick start, first game
-2. **[ARCHITECTURE.md](../ARCHITECTURE.md)** — understand the architecture
-3. **[MODULES.md](MODULES.md)** — dive into modules
+2. **[AGENTS.md](../AGENTS.md)** — slices architecture, Key APIs, Rules
+3. **[MODULES.md](MODULES.md)** — dive into modules (incl. slices)
 4. **[QUESTS.md](QUESTS.md)** — create your first quest
 5. **[GALAXY.md](GALAXY.md)** — create a galaxy
 6. **[CLI.md](CLI.md)** — CLI commands reference
@@ -28,24 +38,26 @@
 
 ## For Contributors
 
-1. Read **[ARCHITECTURE.md](../ARCHITECTURE.md)** — understand dependencies
+1. Read **[AGENTS.md](../AGENTS.md)** — understand slices architecture
 2. Read **[MODULES.md](MODULES.md)** — know the modules
-3. Follow **coding conventions** (see ARCHITECTURE.md)
+3. Follow **coding conventions** (see AGENTS.md)
 4. Write **tests** for new code
 5. Run `.\gradlew.bat build` before committing
 
 ## Key Concepts
 
 - **Modularity** — strict dependency graph, no cross-module violations
+- **Slices (TD-6c)** — modular bootstrap: 7 slice-modules + :session-api
 - **Immutability** — Inventory, PlayerState, Inventory are immutable
-- **Events** — modules communicate via EventBus
+- **Events** — modules communicate via EventBus (~91 event types)
 - **Migrations** — save format evolves, migrations apply automatically
 - **Templates** — data-driven entity creation
-- **Jackson** — JSON serialization with @JsonProperty on all fields
+- **Jackson** — @JsonProperty on all fields, @JsonCreator recommended
 - **LOD Tiers** — NEAR/MID/FAR/DORMANT for NPC simulation
 - **Persistent Instances** — NPCs survive system transitions
 - **Reputation** — faction (global) + personal (per-NPC) rep
 - **Blueprints** — JSON templates for ships, NPCs, inventory, loot
+- **Activities (TD-21)** — unified quest system (6 condition-types, 4 sources)
 - **Data-driven** — content in JSON (content/, quests/, galaxy/)
 - **Combat** — turn-based tactical (TD-20), planning → resolution → auto-pause
 - **Combat GUI** — HUD overlay, phase badge, target selection, waypoint, auto-continue

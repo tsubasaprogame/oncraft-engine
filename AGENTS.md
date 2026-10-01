@@ -1,27 +1,268 @@
 # OnCraft — Agent Guide
 
 ## Architecture
-- Multi-module Gradle. Each module has ONE responsibility.
-- `:combat-model` — CombatState, CombatPlan, AiProfile, AIPilot. NO dependencies on :app.
-- `:system-state` — SystemState, ShipInSpace. Ship lives here.
-- `:space-model` — StarSystem, Planet, Moon, Coordinates, GridNavigator.
-- `:ship-model` — ShipInstance, ShipFactory.
-- `:app` — AppContext, FileSources, SystemSession.
+
+### Slices (TD-6c ✅, v8.0+)
+
+Проект использует **slices-архитектуру** — модульный bootstrap, заменяющий монолитный `:app`.
+
+**Bootstrap entry point:** `RootSlices.bootstrap(args: Array<String>)` — вызывается один раз в `Main.kt`, возвращает `RootSlices` data class.
+
+**Цепочка загрузки (последовательная):**
+```
+AppConfig.fromArgs → CoreSlices.load → ContentSlices.load →
+RegistrySlices.load → DomainSlices.load → PlayerSlices.load →
+SessionSlices.load → RootSlices
+```
+
+### 8 Slice-модулей
+
+| Модуль | Назначение | Ключевые классы |
+|---|---|---|
+| **:slices-core** | EventBus, WorldClock, RNG, TickConfig | `CoreSlices`, `AppConfig`, `WorldClock` |
+| **:slices-content** | 14 FileXxxSource (JSON loading) | `ContentSlices`, `QuestActions` |
+| **:slices-registry** | Index/registry layer, content validation | `RegistrySlices`, `buildContentSnapshot`, `runValidators` |
+| **:slices-domain** | Game engines (mission, dialogue, galaxy, etc.) | `DomainSlices`, `QuestEngine`, `MultiplayerEngine` |
+| **:slices-player** | Player factories, settings | `PlayerSlices`, `SettingsStore`, `PlayerDialogueActionApplier` |
+| **:slices-session** | Runtime session, flight, combat, activities | `SessionSlices`, `SystemSession`, `ActivitySlices`, `ShipFactory` |
+| **:slices-root** | Root facade | `RootSlices.bootstrap()` |
+| **:session-api** | Interface for UI (FlightSession) | `FlightSession` |
+
+### :slices-core
+
+**CoreSlices** — event bus, event store, world clock, RNG, tick config.
+- `InMemoryEventBus` + `InMemoryEventStore` (ring buffer, max 1000)
+- `DefaultWorldClock` — monotonic tick counter с pause/resume
+- `AppConfig` — baseDir, saveDir, gameSeed, systemsDir (из System.getProperty)
+
+### :slices-content
+
+14 FileXxxSource implementations:
+- `FileTemplateSource`, `FileFactionSource`, `FileBlueprintSource`, `FileModuleSource`
+- `FileAiProfileSource`, `FileAssetDefaultsSource`, `FileMissionSource`
+- `FileDialogueSource`, `FilePlayerSource`, `FileQuestSource`, `FileQuestIndexSource`
+- `FileGalaxySource` (eager load StarSystem from systemsDir)
+- `FileSystemMapSource` (lazy StarSystem by systemId)
+- `FileActivitySource` (robust: broken JSON skipped)
+
+`QuestActions` — formula facade + QuestActionRegistry (13 SetParameterAction).
+
+### :slices-registry
+
+8 registries: `template`, `faction`, `blueprint`, `mission`, `dialogue`, `module`, `aiProfile`, `asset`, `activity`.
+- `buildContentSnapshot()` — extract system/planet/facility IDs from galaxy
+- `runValidators()` — BlueprintValidator, MissionValidator (fail-safe, ERROR-only + top-20 warnings to stderr)
+- ContentDeduplication — filterDuplicates
+
+### :slices-domain
+
+8 engines: `missionEngine`, `dialogueEngine`, `galaxyEngine`, `reputationEngine`, `itemResolver`, `blueprintSpawner`, `multiplayerEngine`, `questEngine`.
+- `QuestEngine` uses stub `QuestLoader` (returns Result.Failure) — TODO TD-21
+- `MultiplayerEngine` initialized with `localPlayerId = "local_player"`
+
+### :slices-player
+
+`PlayerSlices` — factories only, no state:
+- `settingsStore: SettingsStore` — loads/saves settings.json
+- `playerFactory: (playerId, initial) -> PlayerEngine`
+- `dialogueActionApplierFactory: (PlayerEngine, MissionEngine) -> PlayerDialogueActionApplier`
+
+`PlayerDialogueActionApplier` — 13 dialogue action types (GiveCredits, TakeCredits, GiveItem, TakeItem, AddReputation, StartMission, CompleteMission, SetFlag, FailMission, TriggerEvent, ModifyShipStat, AddSkill, UnlockSystem).
+
+### :slices-session (самый сложный)
+
+**SessionSlices** — 12 полей:
+- `instanceRegistry` — persistent NPC instances
+- `systemSpawner` — spawns NPC ships (populate, InTransit restore)
+- `moduleWeaponResolver` — weapons from ship slots via ModuleRegistry
+- `playerEngine` — per-player state (credits, inventory, reputation)
+- `playerShipRef` — ShipInSpace for player
+- `playerShipId: String`
+- `dialogueActionApplier` — applies dialogue actions to player
+- `sessionCache: SessionCacheStore` — Map<String, SystemSession> (mutable edge — TD-6c)
+- `sessionLoader: Lazy<FileSystemMapSource>` — lazy system map loading
+- `aggregateTicker` — MVP stub (NOOP)
+- `runtimeFactory` — SystemRuntime expand/compress (ROUND_TRIP_NOOP)
+- `activitySlices: ActivitySlices` — actor-based activity event processor
+
+**ActivitySlices** — Channel + Mutex for serialization:
+- `enqueue(event)` — non-blocking
+- `accept(activityId)`, `abandon(activityId)`, `toggleTracked(activityId)`, `completeTurnIn(activityId)`
+- Private: `processEvent()`, `applyRewards()`, `applyActions()`
+
+**SystemSession** — core flight session (507 lines):
+- `applyCommand()`, `tick()`, `setAutopilotTarget()`, `setAutopilotTargetById()`
+- `canLand()`, `startCombat()`, `endCombat()`, `replaceState()`, `clearAutopilot()`
+- NPC transit via jump points, lead pursuit targeting, combat mode tick routing
+
+**ShipFactory** — `createStarterShip(templateRegistry)` — "Scout Mk I" + laser_mk1.
+
+### :slices-root
+
+**RootSlices** — single data class containing all 6 child slices:
+```kotlin
+data class RootSlices(
+    val config: AppConfig,
+    val core: CoreSlices,
+    val content: ContentSlices,
+    val registry: RegistrySlices,
+    val domain: DomainSlices,
+    val player: PlayerSlices,
+    val session: SessionSlices
+)
+```
+
+**RootSlicesFacade** — 25+ extension properties for UI (root.playerEngine, root.activityRegistry, root.sessionLoader и т.д.). Временный API-слой. Удалять партиями по ~5 свойств.
+
+### :session-api
+
+**FlightSession** interface — contracts for UI:
+- `map: StarSystem`, `state: SystemState`, `gameTime: GameTime`
+- `playerShip(): ShipInSpace?`
+- `applyCommand(ShipCommand)`, `setAutopilotTarget(Coordinates)`
+- `setAutopilotTargetById(String)`, `canLand(String)`, `tick(Int)`
+- `setTimeScale(TimeScale)`, `replaceState(SystemState)`
+
+---
 
 ## Key APIs (do NOT guess)
+
+### Slices access
+- `RootSlices.bootstrap(args)` — single entry point
+- `root.core.eventBus` — publish/subscribe events
+- `root.session.playerEngine` — player state (credits, inventory, reputation)
+- `root.session.playerShipRef` — ShipInSpace?
+- `root.session.activitySlices` — ActivitySlices actor
+- `root.registry.activity` — ActivityRegistry
+
+### Ship (from :system-state)
 - `SystemState.findShip(id): ShipInSpace?`
 - `ShipInSpace.shipId: String` (NOT `id`)
 - `ShipInSpace.ship: ShipInstance`
 - `ShipInSpace.positionFloat: Pair<Float, Float>`
 - `ShipInSpace.isAlive: Boolean`
-- `ShipInstance.hullHp: Int`, `maxHullHp: Int`, `shieldHp`, `maxShieldHp`
+
+### ShipInstance (from :ship-model)
+- `ShipInstance.hullHp: Int`, `maxHullHp: Int`
+- `ShipInstance.shieldHp: Int`, `maxShieldHp: Int`
+- `ShipInstance.fuel: Int`, `maxFuel: Int`
+- `ShipInstance.cargoCapacity: Int`
+- `ShipInstance.speed: Int`
+- `ShipInstance.slots: List<Slot>`
+- `ShipInstance.name: String`, `templateId: String`
+
+### Slot (from :entity-model)
+- `Slot.type: SlotType`
+- `Slot.moduleId: String?`
+- `Slot.locked: Boolean`
+- `Slot.isEmpty: Boolean`
+
+### Coordinates & Grid
 - `Coordinates(x: Int, y: Int)`
+- `GalaxyCoordinates(x: Double, y: Double)`
+- `GridNavigator` — in-system navigation
+
+### Combat (from :combat-model)
+- `CombatState` — sealed interface
+- `CombatPhase` — IDLE / PLANNING / RESOLVING
 - `CombatPlan(playerId, waypoints, ready, target, weaponTargets, waypointObjectId)`
+- `AiProfile` — aggression, targetStrategy, lowHpBehavior, evasionWeight, etc.
+- `AIPilot.fillPlan(combatState, ship)` — fills CombatPlan for NPC
+
+### WeaponResolver
 - `WeaponResolver.weaponsFor(ship: ShipInstance): List<ResolvedWeapon>`
+- `ModuleWeaponResolver` — resolves from slot modules via ModuleRegistry
+
+### Activities (from :activity-model)
+- `Activity` — id, name, kind, source, steps, rewards
+- `Step` — condition, action, reward
+- `Condition` — type (TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE)
+- `Action` — type (GIVE_CREDITS, GIVE_ITEM, etc.)
+- `ActivityState` — active, tracked, readyToTurnIn
+- `ActiveActivity` — with startedAtTick, tracked, readyToTurnIn
+
+### Dialogue (from :dialogue-model)
+- `Dialogue` — id, npcId, hubDialogueId?, hubNpcId?, actions
+- `DialogueAction` — StartActivity, CompleteActivity, GiveCredits, etc.
+- `DialogueContext` — activeActivityIds, readyToTurnInActivityIds
+
+### EventBus (from :event-model)
+- `GameEvent` — sealed interface (~91 подтипов)
+- `EventType` — enum: ACTIVITY, UI, MOVEMENT, COMBAT, MARKET, SHIP, INVENTORY, DIALOGUE, NPC, WORLD
+- `InMemoryEventBus` — sync subscribers, auto-append to store
+
+### World/Space
+- `StarSystem` — id, name, planets, routes, coordinates
+- `Planet` — id, name, type, radius, image (AssetRef?), positionAtFloat(tick)
+- `Moon` — id, name, orbit, image, positionOfMoonFloat(tick)
+- `Facility` — id, name, type, hubDialogueId?, hubNpcId?
+- `ShipBlueprint` — maxSlots, slots, baseMass, holdCapacity, image
+- `ModuleBlueprint` — id, name, type, tier, hp, energyCost, stats, image
+
+---
 
 ## Rules
+
+### Serialization
 - Jackson: use `enum class`, NOT `sealed interface` for JSON fields.
 - Every data class field: `@JsonProperty("...")` + default value.
 - `FAIL_ON_UNKNOWN_PROPERTIES = false` in all ObjectMappers.
-- Float-path for interpolation (positionFloat, not coordinates).
-- No hardcoded paths — read from System.getProperty().
+- `@get:JsonIgnore` on computed getters.
+- **@JsonCreator + @JsonProperty — recommended.**
+- `private constructor` — @JsonCreator mandatory.
+
+### Architecture
+- Float-path for interpolation (`positionFloat`, not `coordinates`).
+- No hardcoded paths — read from `System.getProperty()`.
+- Blueprint stateless. Save stateful.
+- `AssetRef` lives in `:core` (`org.oncraft.core.asset.AssetRef`).
+- **Slices are immutable data classes.** No mutable state in slices.
+- `SessionCacheStore` is the ONLY mutable edge — mark as such.
+
+### UI
+- `SoundButton` instead of `Button` everywhere for clicks.
+- `navigateTo(...)` instead of `screen = ...` — unified crossfade path.
+- Screen types: `MainMenu`, `Galaxy`, `System`, `Planet`, `Facility`, `Dialogue`, `TasksList`, `ActivityDetail`, `Ship`, `Settings`.
+- `Screen.Ship(returnTo = Galaxy)` — new ship screen (TD-52 Фаза 1).
+
+### Content
+- **1 bug = 1 commit.**
+- **Design note before complex TD.**
+- **Recon before visual fix.**
+- **GigaCode breaks `{}` on Write tool — use Edit for multi-file changes.**
+- **DO NOT use PowerShell for `.properties` / JSON / `.kt` / `.md`.**
+
+### Build
+- `gradlew :ui-desktop:run` — run from root.
+- `gradlew :app:installDist` — build distribution.
+- `gradlew :app:processResources :app:installDist` — after JSON changes.
+- `clean` + `--rerun-tasks` — only after pull / build changes.
+- `:app:run` does NOT work for CLI.
+
+### Layer Rules (LayerRulesTest)
+- `:slices-domain/session/registry/content` do NOT import UI.
+- `:combat-engine/model/flight-engine` do NOT use `Math.sin/cos/atan2`, `HashMap`, `System.nanoTime`, `parallelStream`.
+
+---
+
+## UI Screens
+
+| Screen | Description | Key Data |
+|---|---|---|
+| `MainMenu` | Galaxy background + Ken Burns | — |
+| `Galaxy` | Galaxy map, click systems | `Galaxy` |
+| `System` | Star system map, planets, NPCs | `StarSystem`, `SystemSession` |
+| `Planet` | Planet surface, landing | `Planet`, `SystemSession` |
+| `Facility` | Facility interior, dialogue | `Facility`, `SystemSession` |
+| `Dialogue` | NPC dialogue with choices | `Dialogue`, `DialogueContext` |
+| `TasksList` | Quests + Activities (Story/History/Work) | `ActivityRegistry` |
+| `ActivityDetail` | Single activity steps + reward | `Activity`, `ActivityState` |
+| `Ship` | Read-only ship info (TD-52 Фаза 1) | `ShipInstance`, `ModuleBlueprint[]` |
+| `Settings` | Audio volumes + language | `AppSettings` |
+
+## Navigation
+
+- `sealed interface Screen` — all screens
+- `data class <ScreenName>(val returnTo: Screen = Galaxy)` — each screen has return target
+- `navigateTo(target)` — crossfade transition (200ms fade → change → 400ms reveal)
+- `Animatable` + `drawWithContent` on root Column
