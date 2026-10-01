@@ -162,9 +162,12 @@ class DialogueEngine(
         if (conditions.isEmpty()) return true
 
         return conditions.all { condition ->
-            val expr = condition.expression.trim()
+            val raw = condition.expression.trim()
+            // TD-21.6-e: поддержка negation через префикс "!".
+            val negate = raw.startsWith("!")
+            val expr = if (negate) raw.removePrefix("!").trim() else raw
 
-            when {
+            val result = when {
                 expr.startsWith("flag.") -> {
                     val flagId = expr.removePrefix("flag.").trim()
                     context.flags[flagId] == true
@@ -184,6 +187,8 @@ class DialogueEngine(
                 }
                 else -> true
             }
+
+            if (negate) !result else result
         }
     }
 }
