@@ -21,6 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -52,6 +56,9 @@ fun ShipScreen(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+        // TD-52 Ф2c: click-select state.
+        var selectedSlot by remember { mutableStateOf<Int?>(null) }
+        var selectedModule by remember { mutableStateOf<String?>(null) }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
             Column(
@@ -102,7 +109,7 @@ fun ShipScreen(
                 )
             }
 
-            // ПРАВАЯ ЧАСТЬ — inventory panel (TD-52 Ф2b)
+            // ПРАВАЯ ЧАСТЬ — inventory panel (TD-52 Ф2b + Ф2c)
             Column(
                 modifier = Modifier
                     .width(320.dp)
@@ -111,7 +118,10 @@ fun ShipScreen(
                     .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                val items = inventory.all()
+                val allItems = inventory.all()
+                // TD-52 Ф2c-linked: установленные модули не показываем в инвентаре.
+                val installedInstanceIds = ship.slots.mapNotNull { it.moduleInstanceId }.toSet()
+                val items = allItems.filter { it.id !in installedInstanceIds }
                 val moduleItems = items.filter { modules.containsKey(it.templateId) }
                 val otherItems = items.filterNot { modules.containsKey(it.templateId) }
 
@@ -132,11 +142,15 @@ fun ShipScreen(
                         moduleItems.forEach { item ->
                             val bpName = modules[item.templateId]?.name ?: item.templateId
                             val countSuffix = if (item.count > 1) " ×${item.count}" else ""
+                            val isSelected = selectedModule == item.id
                             Text(
                                 "\u25C6 $bpName$countSuffix",
-                                color = Color(0xFFE0E0E0),
+                                color = if (isSelected) Color(0xFFFFC107) else Color(0xFFE0E0E0),
                                 fontSize = 13.sp,
-                                modifier = Modifier.padding(vertical = 2.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedModule = if (isSelected) null else item.id }
+                                    .padding(vertical = 2.dp),
                             )
                         }
                     }
