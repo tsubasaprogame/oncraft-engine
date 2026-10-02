@@ -1918,6 +1918,38 @@ private fun OnCraftApp(root: RootSlices) {
                                             root.session.playerEngine.restore(newState)
                                         }
                                     },
+                                    onSwap = { slotIndex, newInstanceId ->
+                                        scope.launch {
+                                            val ps = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
+                                            val curShip = ps.activeShip ?: return@launch
+                                            val slot = curShip.slots.firstOrNull { it.index == slotIndex } ?: return@launch
+                                            val oldTemplateId = slot.moduleId ?: return@launch
+                                            val newItem = ps.inventory.find(newInstanceId) ?: return@launch
+
+                                            // TD-52 Ф2c-swap: атомарная замена.
+                                            // 1. Старый модуль → в inventory (add, merge сам смёржит).
+                                            // 2. Новый модуль − 1 из inventory.
+                                            // 3. Слот = templateId нового модуля.
+                                            val oldId = "inst-${oldTemplateId}-${System.currentTimeMillis()}"
+                                            val withOld = ps.inventory.add(
+                                                org.oncraft.item.model.ItemInstance.single(oldId, oldTemplateId)
+                                            )
+                                            val newInv = withOld.reduceInstance(newInstanceId, 1)
+
+                                            val newSlots = curShip.slots.map {
+                                                if (it.index == slotIndex) it.withModule(newItem.templateId) else it
+                                            }
+                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newState = ps.copy(
+                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
+                                                activeShipId = curShip.id,
+                                                inventory = newInv,
+                                                version = ps.version + 1,
+                                            )
+                                            root.session.playerEngine.restore(newState)
+                                        }
+                                    },
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }

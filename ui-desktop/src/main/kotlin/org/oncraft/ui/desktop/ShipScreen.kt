@@ -52,6 +52,7 @@ fun ShipScreen(
     inventory: org.oncraft.inventory.model.Inventory,
     onInstall: (slotIndex: Int, instanceId: String) -> Unit,
     onUninstall: (slotIndex: Int) -> Unit,
+    onSwap: (slotIndex: Int, newInstanceId: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -63,32 +64,36 @@ fun ShipScreen(
         // - Если выбран модуль в inventory: пытаемся install.
         // - Иначе, если слот занят: uninstall.
         // - Иначе: toggle выделения слота.
-        val handleSlotClick: (Int) -> Unit = { index ->
-            val slot = ship.slots.firstOrNull { it.index == index }
-            if (slot != null) {
-                val modInstanceId = selectedModule
-                if (modInstanceId != null) {
-                    val moduleBp = inventory.find(modInstanceId)?.templateId?.let { modules[it] }
-                    val compatible = moduleBp != null &&
-                        moduleBp.type == slot.type &&
-                        slot.isEmpty &&
-                        !slot.locked
-                    if (compatible) {
+    val handleSlotClick: (Int) -> Unit = { index ->
+        val slot = ship.slots.firstOrNull { it.index == index }
+        if (slot != null) {
+            val modInstanceId = selectedModule
+            if (modInstanceId != null) {
+                val moduleBp = inventory.find(modInstanceId)?.templateId?.let { modules[it] }
+                val typeMatch = moduleBp != null && moduleBp.type == slot.type && !slot.locked
+                when {
+                    !typeMatch -> selectedModule = null
+                    slot.isEmpty -> {
+                        // Install в пустой слот.
                         onInstall(slot.index, modInstanceId)
                         selectedModule = null
                         selectedSlot = null
-                    } else {
-                        // Несовместимо — снимаем выделение модуля.
-                        selectedModule = null
                     }
-                } else if (!slot.isEmpty) {
-                    onUninstall(slot.index)
-                    selectedSlot = null
-                } else {
-                    selectedSlot = if (selectedSlot == index) null else index
+                    else -> {
+                        // TD-52 Ф2c-swap: слот занят → замена.
+                        onSwap(slot.index, modInstanceId)
+                        selectedModule = null
+                        selectedSlot = null
+                    }
                 }
+            } else if (!slot.isEmpty) {
+                onUninstall(slot.index)
+                selectedSlot = null
+            } else {
+                selectedSlot = if (selectedSlot == index) null else index
             }
         }
+    }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
             Column(
