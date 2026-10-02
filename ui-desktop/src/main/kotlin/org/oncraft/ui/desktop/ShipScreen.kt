@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -93,7 +94,9 @@ fun ShipScreen(
                     ship = ship,
                     modules = modules,
                     onSlotClick = { index -> println("[SHIP] slot $index clicked") },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = true),
                 )
             }
 
@@ -179,19 +182,35 @@ private fun ShipCanvas(
     onSlotClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hexRadiusDp = 38f
-    Box(
-        modifier = modifier.size(260.dp).background(Color(0xFF111827)),
+    // Максимальный axial радиус среди слотов — от него зависят размеры сетки.
+    val maxRing = ship.slots.maxOfOrNull { slot ->
+        maxOf(kotlin.math.abs(slot.x), kotlin.math.abs(slot.y), kotlin.math.abs(slot.x + slot.y))
+    } ?: 1
+
+    BoxWithConstraints(
+        modifier = modifier.background(Color(0xFF111827)),
         contentAlignment = Alignment.Center,
     ) {
+        val widthDp = maxWidth.value
+        val heightDp = maxHeight.value
+        // Flat-top: extent по x = 1.5 * N + 1 (единиц hexSize),
+        // extent по y = sqrt(3) * (N + 0.5).
+        val xUnits = 1.5f * maxRing + 1f
+        val yUnits = 1.732f * (maxRing + 0.5f)
+        // Ограничение сверху (80dp), иначе для ring 1 гексы становятся огромными.
+        val hexRadiusDp = minOf(
+            widthDp / (2f * xUnits),
+            heightDp / (2f * yUnits),
+        ).coerceAtMost(80f)
+
         // Слой 1: рисование
         Canvas(Modifier.fillMaxSize()) {
             val cx = size.width / 2f
             val cy = size.height / 2f
             val hexRadiusPx = hexRadiusDp.dp.toPx()
 
-            // Корпус — квадрат-плейсхолдер (иконка позже).
-            val bodyHalf = 40.dp.toPx()
+            // Корпус — квадрат-плейсхолдер, пропорционален гексу.
+            val bodyHalf = hexRadiusPx * 0.7f
             drawRect(
                 color = Color(0xFF37474F),
                 topLeft = Offset(cx - bodyHalf, cy - bodyHalf),
@@ -225,8 +244,7 @@ private fun ShipCanvas(
             }
         }
 
-        // Слой 2: клики (Box + offset поверх Canvas).
-        // hit-box = квадрат 2r, чуть больше гекса — удобнее клик.
+        // Слой 2: клики
         ship.slots.forEach { slot ->
             val r = hexRadiusDp * slot.size
             val (dx, dy) = HexGeometry.axialToPixel(slot.x, slot.y, r)
