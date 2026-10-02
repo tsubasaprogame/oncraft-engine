@@ -1884,6 +1884,23 @@ private fun OnCraftApp(root: RootSlices) {
                                         scope.launch {
                                             val ps = player ?: return@launch
                                             val curShip = ps.activeShip ?: return@launch
+                                            val slot = curShip.slots.firstOrNull { it.index == slotIndex }
+                                                ?: return@launch
+
+                                            // TD-52 Ф2c-linked: legacy moduleId НЕ имеет ItemInstance
+                                            // в inventory. При uninstall — создаём ItemInstance,
+                                            // чтобы модуль не потерялся.
+                                            val localModuleId = slot.moduleId
+                                            val newInventory = if (slot.moduleInstanceId == null && localModuleId != null) {
+                                                val newId = "inst-${localModuleId}-${System.currentTimeMillis()}"
+                                                ps.inventory.add(
+                                                    org.oncraft.item.model.ItemInstance.single(newId, localModuleId)
+                                                )
+                                            } else {
+                                                // Linked: item уже в inventory (отвязываем от слота).
+                                                ps.inventory
+                                            }
+
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.cleared() else it
                                             }
@@ -1891,6 +1908,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
+                                                inventory = newInventory,
                                                 version = ps.version + 1,
                                             )
                                             root.session.playerEngine.restore(newState)

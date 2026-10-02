@@ -59,6 +59,37 @@ fun ShipScreen(
         // TD-52 Ф2c: click-select state.
         var selectedSlot by remember { mutableStateOf<Int?>(null) }
         var selectedModule by remember { mutableStateOf<String?>(null) }
+        // TD-52 Ф2c: логика клика по слоту.
+        // - Если выбран модуль в inventory: пытаемся install.
+        // - Иначе, если слот занят: uninstall.
+        // - Иначе: toggle выделения слота.
+        val handleSlotClick: (Int) -> Unit = { index ->
+            val slot = ship.slots.firstOrNull { it.index == index }
+            if (slot != null) {
+                val modInstanceId = selectedModule
+                if (modInstanceId != null) {
+                    val item = inventory.find(modInstanceId)
+                    val moduleBp = item?.templateId?.let { modules[it] }
+                    val compatible = moduleBp != null &&
+                        moduleBp.type == slot.type &&
+                        slot.isEmpty &&
+                        !slot.locked
+                    if (compatible) {
+                        onInstall(slot.index, modInstanceId)
+                        selectedModule = null
+                        selectedSlot = null
+                    } else {
+                        // Несовместимо — снимаем выделение модуля.
+                        selectedModule = null
+                    }
+                } else if (!slot.isEmpty) {
+                    onUninstall(slot.index)
+                    selectedSlot = null
+                } else {
+                    selectedSlot = if (selectedSlot == index) null else index
+                }
+            }
+        }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
             Column(
@@ -102,7 +133,8 @@ fun ShipScreen(
                 ShipCanvas(
                     ship = ship,
                     modules = modules,
-                    onSlotClick = { index -> println("[SHIP] slot $index clicked") },
+                    selectedSlot = selectedSlot,
+                    onSlotClick = handleSlotClick,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = true),
@@ -195,6 +227,7 @@ private fun StatRow(label: String, value: String) {
 private fun ShipCanvas(
     ship: ShipInstance,
     modules: Map<String, ModuleBlueprint>,
+    selectedSlot: Int? = null,
     onSlotClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -250,13 +283,15 @@ private fun ShipCanvas(
                     slot.isEmpty -> Color(0xFF0F172A)
                     else -> Color(0xFF1F3A2E)
                 }
+                val isSelected = slot.index == selectedSlot
                 val stroke = when {
+                    isSelected -> Color(0xFFFFC107)
                     slot.locked -> Color(0xFF37474F)
                     slot.isEmpty -> Color(0xFF546E7A)
                     else -> Color(0xFF90A4AE)
                 }
                 drawPath(path, color = fill)
-                drawPath(path, color = stroke, style = Stroke(width = 2f))
+                drawPath(path, color = stroke, style = Stroke(width = if (isSelected) 3f else 2f))
             }
         }
 
