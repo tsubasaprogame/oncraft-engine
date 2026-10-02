@@ -29,12 +29,20 @@ fun createStarterShip(
             stats = emptyMap()
         )
     }
-    // TD-20.1: стартовое оружие. Пока хардкод — потом через blueprint starter_ship.
+    // TD-52 Ф1b: ring 1 вокруг корпуса (6 слотов) для hex-рендера.
+    // Корпус в (0,0) axial. Slots:
+    //   (1,0), (-1,0)  — WEAPON ×2
+    //   (0,1), (0,-1)  — SHIELD ×2
+    //   (1,-1), (-1,1) — ENGINE ×2
     return if (base.slots.isEmpty()) {
         base.copy(
             slots = listOf(
-                Slot(type = SlotType.WEAPON, index = 0, moduleId = "laser_mk1"),
-                Slot(type = SlotType.ENGINE, index = 1)
+                Slot(type = SlotType.WEAPON,  index = 0, x =  1, y =  0, moduleId = "laser_mk1"),
+                Slot(type = SlotType.WEAPON,  index = 1, x = -1, y =  0),
+                Slot(type = SlotType.SHIELD,  index = 2, x =  0, y =  1),
+                Slot(type = SlotType.SHIELD,  index = 3, x =  0, y = -1),
+                Slot(type = SlotType.ENGINE,  index = 4, x =  1, y = -1),
+                Slot(type = SlotType.ENGINE,  index = 5, x = -1, y =  1),
             )
         )
     } else base
