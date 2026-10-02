@@ -89,7 +89,7 @@ fun ShipScreen(
                 ship = ship,
                 modules = modules,
                 onSlotClick = { index -> println("[SHIP] slot $index clicked") },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.align(Alignment.CenterHorizontally),
             )
         }
     }
