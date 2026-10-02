@@ -1,15 +1,13 @@
-# OnCraft — AI Context (2026-10-02, v8.3)
+# OnCraft — AI Context (2026-10-02, v8.4)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-21.6-e (hub-диалоги + turn-in) закрыт полностью,
-> Activities работают end-to-end через диалог, LayerRulesTest зелёный.
-> v8.2: hubDialogueId в Facility, DialogueAction.StartActivity/CompleteActivity,
-> DialogueContext с activity conditions, negation (!) в isConditionMet,
-> auto-open hub при входе. Техдолг TD-21.6-f (delay → inline-рендер).
-> v8.1: god object удалён. Activities pipeline от accept до reward.
-> Все 6 condition-types работают: TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE.
-> Source STATION + DIALOGUE работают.
-> v8.3: TD-52 Фаза 1 — read-only экран корабля (ShipScreen). Кнопка 🛸 в HUD.
+> Обновлён: TD-52 ShipScreen Ф1-Ф2c (read-only + hex-canvas +
+> inventory panel + click-select install/uninstall/swap). Работает E2E.
+> v8.4: ShipScreen — адаптивный hex-canvas (BoxWithConstraints), Slot.size,
+> HexGeometry в :core, inventory panel, click-select, swap, stack через
+> templateId. Техдолг: Ф3 (unlock slots) + Ф2d (drag-and-drop).
+> v8.3: TD-52 Фаза 1 — read-only ShipScreen.
+> v8.2: TD-21.6-e закрыт (hub-диалоги + auto-open).
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -18,9 +16,9 @@
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
 - **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги, read-only экран корабля.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Фаза 1 (read-only ShipScreen)**.
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф2c (ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-52 Фаза 2 (install/uninstall modules) → TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
+- **Следующее:** TD-52 Ф3 (unlock slots) → TD-52 Ф2d (drag-and-drop) → TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -158,7 +156,19 @@
   - Handler в Main.kt: `StartActivity → activitySlices.accept`, `CompleteActivity → completeTurnIn`.
   - `earth_spaceport_hub.json` — hub с динамическими choices (взять/сдать).
   - Слои: `:dialogue-model`, `:dialogue-engine`, `:activity-model`, `:slices-session`, UI.
-  - ⚠️ TD-21.6-f: `delay(700)` в auto-open — fragile, заменить на inline-рендер.
+   - ⚠️ TD-21.6-f: `delay(700)` в auto-open — fragile, заменить на inline-рендер.
+
+**TD-52 ShipScreen (v8.4):** ✅ Ф1-Ф2c
+- `Screen.Ship` + кнопка 🛸 в PlayerHud.
+- `ShipScreen.kt` — read-only + hex-canvas + inventory panel + click-select.
+- `HexGeometry.kt` в :core — flat-top axial, `axialToPixel`, `pixelToAxial`, `hexVertices`.
+- `Slot.size: Float = 1.0f` (множитель гекса) + `Slot.moduleInstanceId` (legacy field).
+- Адаптивный canvas через `BoxWithConstraints` (maxRing из slots).
+- Inventory panel: фильтр по `ModuleRegistry.get(templateId) != null`.
+- Click-select: клик inventory item → клик слот = install/swap; клик занятый = uninstall.
+- Stack через `templateId` (не instanceId): inventory стакается через `add()` merge.
+- Callbacks в Main.kt: onInstall/onUninstall/onSwap — live state через `playerEngine.current()`.
+- ⏳ Техдолг: Ф3 (unlock slots), Ф2d (drag-and-drop).
 
 **Events (v8.0: +73 события, всего ~91):**
 - Activity (6): offered, started, step_completed, completed, failed, abandoned.
@@ -585,7 +595,14 @@ Main.kt → RootSlices.bootstrap.
 - Screen.Ship + кнопка 🛸 в PlayerHud.
 - Характеристики: hull/shield/fuel/cargo/speed.
 - Слоты: статус (🔒 locked, ○ empty, ● occupied).
-- Фаза 2: install/uninstall modules (pending).
+
+**v8.4 (2026-10-02):**
+- TD-52 Ф1: ShipScreen read-only.
+- TD-52 Ф1b: адаптивный hex-canvas (BoxWithConstraints).
+- TD-52 Ф2a-c: inventory panel + click-select install/uninstall/swap.
+- Slot.size + HexGeometry в :core.
+- Race fix: live state через playerEngine.current() в callback'ах.
+- Stack fix: templateId вместо instanceId.
 
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
@@ -615,16 +632,15 @@ Main.kt → RootSlices.bootstrap.
 
 **Следующая сессия:**
 
-1. **TD-52 Фаза 2:** install/uninstall modules через UI. Drag-and-drop или
-   клик по модулю в инвентаре → слот. Проверка energy/compatibility.
-2. **TD-21.6-f (техдолг):** заменить `delay(700)` в auto-open hub на
-   inline-рендер DialogueScreen внутри FacilityScreen. Убирает race с
-   `screenFade.Animatable`.
-3. **TD-21.2 (Sources PLANET + EVENT):** LandingCompletedEvent → PLANET,
-   WorldEventOccurredEvent → EVENT.
-4. **TD-21.3 (Actions):** UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT.
-5. **Cleanup:** MissionScreen, :parser-qm, content/missions.
-6. **Экономика (TD-22/23)** — core loop.
+1. **TD-52 Ф3 (unlock slots):** ring 2 с `unlockCost`, клик → списать
+   кредиты → разблокировать. 1 час.
+2. **TD-52 Ф2d (drag-and-drop):** замена click-select на перетаскивание
+   мышью. 2 часа.
+3. **TD-52 Ф4 (замена модулей swap уже сделана — скип).**
+4. **TD-21.6-f (техдолг):** delay(700) → inline-рендер DialogueScreen. 30 мин.
+5. **TD-21.2 (Sources PLANET + EVENT).**
+6. **Cleanup** — MissionScreen, :parser-qm.
+7. **Экономика (TD-22/23).**
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -1318,7 +1334,7 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия: TD-21.6-f (inline-рендер диалога) или TD-21.2.**
+**Следующая сессия: TD-52 Ф3 (unlock slots).**
 
 **Привычки:**
 - Push после каждого TD.
@@ -1326,22 +1342,24 @@ Loaded 1 dialogues
 - Не коммитить AI_CONTEXT чаще чем раз в блок.
 - **GigaCode ломает структуру при Write tool** — для multi-file правок
   ТОЛЬКО Edit, одна правка = один diff + СТОП.
-- **1 UX-флоу = 1 заход.** Не дробить на баг-фиксы. Урок TD-21.6-d.
+- **1 UX-флоу = 1 заход.** Не дробить на баг-фиксы.
+- **Race condition:** для любых мутаций PlayerState читать
+  `playerEngine.current()` (live), а не snapshot `player`. Урок TD-52 Ф2c.
 - LayerRulesTest — защита от регрессий слоёв.
-- Перед сложным шагом — design note.
 
 **Осторожно:**
 - KDoc с кириллицей в PowerShell — кракозябры. Норм.
-- runBlocking в slices — временное, для suspend-источников.
-- LayerRulesTest не проверяет .gradle.kts — транзитивные
-  зависимости вручную.
+- runBlocking в slices — временное.
+- LayerRulesTest не проверяет .gradle.kts.
+- Kotlin daemon иногда падает с DirectoryNotEmptyException (Windows temp) —
+  fallback компилирует. Не критично.
 
-**TD-21.6-f (техдолг):**
-- Файл: `ui-desktop/.../Main.kt`, `is Screen.Facility` блок.
-- Строка: `kotlinx.coroutines.delay(700)` перед auto-open hub.
-- Заменить на: inline-рендер DialogueScreen внутри FacilityScreen
-  (убирает `navigateTo` + race с `screenFade.Animatable`).
-- Оценка: 30-40 минут.
+**TD-52 оставшиеся фазы:**
+- **Ф3 (unlock slots):** `Slot.locked=true` + `unlockCost`. В starter_ship
+  добавить 3 locked слота (ring 2). Клик на locked → если хватает
+  кредитов, списать и разблокировать. Оценка: 1 час.
+- **Ф2d (drag-and-drop):** заменить click-select. `detectDragGestures` +
+  `DragSource` state. Оценка: 2 часа.
 
 ### 17.14 Activity UX — Skyrim-style
 
