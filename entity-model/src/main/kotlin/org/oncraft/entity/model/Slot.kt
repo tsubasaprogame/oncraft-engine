@@ -28,26 +28,31 @@ data class Slot @JsonCreator constructor(
     @JsonProperty("size") val size: Float = 1.0f,
     @JsonProperty("locked") val locked: Boolean = false,
     @JsonProperty("unlockCost") val unlockCost: Long? = null,
-    @JsonProperty("moduleId") val moduleId: String? = null
+    // Legacy: templateId напрямую (старые сейвы, стартовый корабль).
+    @JsonProperty("moduleId") val moduleId: String? = null,
+    // TD-52 Ф2c: ссылка на ItemInstance.id в inventory.
+    // Item остаётся в inventory, слот только указывает.
+    @JsonProperty("moduleInstanceId") val moduleInstanceId: String? = null
 ) {
     @get:JsonIgnore
-    val isEmpty: Boolean get() = moduleId.isNullOrBlank()
+    val isEmpty: Boolean
+        get() = moduleId.isNullOrBlank() && moduleInstanceId.isNullOrBlank()
+    @get:JsonIgnore val isUsable: Boolean get() = !locked
 
-    @get:JsonIgnore
-    val isUsable: Boolean get() = !locked
-
-    /**
-     * Установить модуль в слот. Требует, чтобы слот был не заблокирован.
-     * moduleId заменяется целиком (перезапись без предварительного очищения).
-     */
+    /** Legacy install by templateId (без inventory). */
     fun withModule(moduleId: String): Slot {
         require(moduleId.isNotBlank()) { "moduleId must not be blank" }
         require(!locked) { "Cannot install module into locked slot" }
-        return copy(moduleId = moduleId)
+        return copy(moduleId = moduleId, moduleInstanceId = null)
     }
 
-    /**
-     * Очистить слот. Не трогает locked/unlockCost.
-     */
-    fun cleared(): Slot = copy(moduleId = null)
+    /** TD-52 Ф2c: install by inventory reference. */
+    fun withModuleInstance(instanceId: String): Slot {
+        require(instanceId.isNotBlank()) { "instanceId must not be blank" }
+        require(!locked) { "Cannot install module into locked slot" }
+        return copy(moduleInstanceId = instanceId, moduleId = null)
+    }
+
+    /** Полная очистка (uninstall). Item уже в inventory. */
+    fun cleared(): Slot = copy(moduleId = null, moduleInstanceId = null)
 }
