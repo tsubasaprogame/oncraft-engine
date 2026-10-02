@@ -1863,6 +1863,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 ShipScreen(
                                     ship = ship,
                                     modules = modules,
+                                    inventory = player?.inventory ?: org.oncraft.inventory.model.Inventory.EMPTY,
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }

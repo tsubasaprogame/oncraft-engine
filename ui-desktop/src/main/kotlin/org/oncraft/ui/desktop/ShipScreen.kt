@@ -44,6 +44,7 @@ import org.oncraft.ship.model.ShipInstance
 fun ShipScreen(
     ship: ShipInstance,
     modules: Map<String, ModuleBlueprint>,
+    inventory: org.oncraft.inventory.model.Inventory,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -98,22 +99,60 @@ fun ShipScreen(
                 )
             }
 
-            // ПРАВАЯ ЧАСТЬ — inventory panel (placeholder Ф2b)
+            // ПРАВАЯ ЧАСТЬ — inventory panel (TD-52 Ф2b)
             Column(
                 modifier = Modifier
                     .width(320.dp)
                     .fillMaxHeight()
                     .background(Color(0xFF0F172A))
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
+                val items = inventory.all()
+                val moduleItems = items.filter { modules.containsKey(it.templateId) }
+                val otherItems = items.filterNot { modules.containsKey(it.templateId) }
+
                 Text(
-                    "Инвентарь",
+                    "Инвентарь (${items.size})",
                     color = Color(0xFFB0BEC5),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                Spacer(Modifier.height(8.dp))
-                Text("(пусто)", color = Color(0xFF78909C), fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+
+                if (items.isEmpty()) {
+                    Text("(пусто)", color = Color(0xFF78909C), fontSize = 13.sp)
+                } else {
+                    if (moduleItems.isNotEmpty()) {
+                        Text("Модули", color = Color(0xFF90A4AE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        moduleItems.forEach { item ->
+                            val bpName = modules[item.templateId]?.name ?: item.templateId
+                            val countSuffix = if (item.count > 1) " ×${item.count}" else ""
+                            Text(
+                                "\u25C6 $bpName$countSuffix",
+                                color = Color(0xFFE0E0E0),
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (otherItems.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Прочее", color = Color(0xFF90A4AE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        otherItems.forEach { item ->
+                            val displayName = item.customName ?: item.templateId
+                            val countSuffix = if (item.count > 1) " ×${item.count}" else ""
+                            Text(
+                                "\u25CF $displayName$countSuffix",
+                                color = Color(0xFFB0BEC5),
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
