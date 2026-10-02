@@ -70,7 +70,8 @@ data class ShipInstance constructor(
 
     @get:JsonIgnore
     val installedModules: List<String>
-        get() = slots.mapNotNull { it.moduleId }
+        // TD-52 Ф2c: moduleId (legacy) or moduleInstanceId (linked).
+        get() = slots.mapNotNull { it.moduleId ?: it.moduleInstanceId }
 
     fun slotAt(index: Int): org.oncraft.entity.model.Slot? =
         slots.firstOrNull { it.index == index }
