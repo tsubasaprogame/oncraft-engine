@@ -68,8 +68,7 @@ fun ShipScreen(
             if (slot != null) {
                 val modInstanceId = selectedModule
                 if (modInstanceId != null) {
-                    val item = inventory.find(modInstanceId)
-                    val moduleBp = item?.templateId?.let { modules[it] }
+                    val moduleBp = inventory.find(modInstanceId)?.templateId?.let { modules[it] }
                     val compatible = moduleBp != null &&
                         moduleBp.type == slot.type &&
                         slot.isEmpty &&
@@ -150,10 +149,7 @@ fun ShipScreen(
                     .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                val allItems = inventory.all()
-                // TD-52 Ф2c-linked: установленные модули не показываем в инвентаре.
-                val installedInstanceIds = ship.slots.mapNotNull { it.moduleInstanceId }.toSet()
-                val items = allItems.filter { it.id !in installedInstanceIds }
+                val items = inventory.all()
                 val moduleItems = items.filter { modules.containsKey(it.templateId) }
                 val otherItems = items.filterNot { modules.containsKey(it.templateId) }
 

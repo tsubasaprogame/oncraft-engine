@@ -1866,15 +1866,23 @@ private fun OnCraftApp(root: RootSlices) {
                                     inventory = player?.inventory ?: org.oncraft.inventory.model.Inventory.EMPTY,
                                     onInstall = { slotIndex, instanceId ->
                                         scope.launch {
-                                            val ps = player ?: return@launch
+                                            val ps = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
                                             val curShip = ps.activeShip ?: return@launch
+                                            val item = ps.inventory.find(instanceId) ?: return@launch
+
+                                            // TD-52 Ф2c-simple: уменьшаем стак на 1, в слот — templateId.
+                                            // Никаких singles: inventory стакается автоматически.
+                                            val newInv = ps.inventory.reduceInstance(instanceId, 1)
+
                                             val newSlots = curShip.slots.map {
-                                                if (it.index == slotIndex) it.withModuleInstance(instanceId) else it
+                                                if (it.index == slotIndex) it.withModule(item.templateId) else it
                                             }
                                             val newShip = curShip.copy(slots = newSlots)
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
+                                                inventory = newInv,
                                                 version = ps.version + 1,
                                             )
                                             root.session.playerEngine.restore(newState)
@@ -1882,24 +1890,20 @@ private fun OnCraftApp(root: RootSlices) {
                                     },
                                     onUninstall = { slotIndex ->
                                         scope.launch {
-                                            val ps = player ?: return@launch
+                                            val ps = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
                                             val curShip = ps.activeShip ?: return@launch
                                             val slot = curShip.slots.firstOrNull { it.index == slotIndex }
                                                 ?: return@launch
 
-                                            // TD-52 Ф2c-linked: legacy moduleId НЕ имеет ItemInstance
-                                            // в inventory. При uninstall — создаём ItemInstance,
-                                            // чтобы модуль не потерялся.
-                                            val localModuleId = slot.moduleId
-                                            val newInventory = if (slot.moduleInstanceId == null && localModuleId != null) {
-                                                val newId = "inst-${localModuleId}-${System.currentTimeMillis()}"
-                                                ps.inventory.add(
-                                                    org.oncraft.item.model.ItemInstance.single(newId, localModuleId)
-                                                )
-                                            } else {
-                                                // Linked: item уже в inventory (отвязываем от слота).
-                                                ps.inventory
-                                            }
+                                            val templateId = slot.moduleId ?: return@launch
+
+                                            // TD-52 Ф2c-simple: возвращаем в inventory как single.
+                                            // add() сам смёржит со стаком через canStackWith.
+                                            val newId = "inst-${templateId}-${System.currentTimeMillis()}"
+                                            val newInv = ps.inventory.add(
+                                                org.oncraft.item.model.ItemInstance.single(newId, templateId)
+                                            )
 
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.cleared() else it
@@ -1908,7 +1912,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
-                                                inventory = newInventory,
+                                                inventory = newInv,
                                                 version = ps.version + 1,
                                             )
                                             root.session.playerEngine.restore(newState)
