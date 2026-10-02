@@ -46,6 +46,8 @@ fun ShipScreen(
     ship: ShipInstance,
     modules: Map<String, ModuleBlueprint>,
     inventory: org.oncraft.inventory.model.Inventory,
+    onInstall: (slotIndex: Int, instanceId: String) -> Unit,
+    onUninstall: (slotIndex: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

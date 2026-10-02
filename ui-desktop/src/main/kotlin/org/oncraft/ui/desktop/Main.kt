@@ -1864,6 +1864,38 @@ private fun OnCraftApp(root: RootSlices) {
                                     ship = ship,
                                     modules = modules,
                                     inventory = player?.inventory ?: org.oncraft.inventory.model.Inventory.EMPTY,
+                                    onInstall = { slotIndex, instanceId ->
+                                        scope.launch {
+                                            val ps = player ?: return@launch
+                                            val curShip = ps.activeShip ?: return@launch
+                                            val newSlots = curShip.slots.map {
+                                                if (it.index == slotIndex) it.withModuleInstance(instanceId) else it
+                                            }
+                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newState = ps.copy(
+                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
+                                                activeShipId = curShip.id,
+                                                version = ps.version + 1,
+                                            )
+                                            root.session.playerEngine.restore(newState)
+                                        }
+                                    },
+                                    onUninstall = { slotIndex ->
+                                        scope.launch {
+                                            val ps = player ?: return@launch
+                                            val curShip = ps.activeShip ?: return@launch
+                                            val newSlots = curShip.slots.map {
+                                                if (it.index == slotIndex) it.cleared() else it
+                                            }
+                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newState = ps.copy(
+                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
+                                                activeShipId = curShip.id,
+                                                version = ps.version + 1,
+                                            )
+                                            root.session.playerEngine.restore(newState)
+                                        }
+                                    },
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }
