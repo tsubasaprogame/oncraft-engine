@@ -55,8 +55,7 @@ fun ShipScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(32.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .padding(32.dp),
                 verticalArrangement = Arrangement.Top,
             ) {
                 // Заголовок + Назад
@@ -88,9 +87,8 @@ fun ShipScreen(
                 StatRow("Скорость", "${ship.speed}")
                 Spacer(Modifier.height(24.dp))
 
-                // Слоты
-                Text("Слоты (${ship.slots.size})", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(16.dp))
+                // Слоты (без заголовка — размер виден по сетке)
+                Spacer(Modifier.height(4.dp))
                 ShipCanvas(
                     ship = ship,
                     modules = modules,
@@ -181,9 +179,9 @@ private fun ShipCanvas(
     onSlotClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hexRadiusDp = 55f
+    val hexRadiusDp = 38f
     Box(
-        modifier = modifier.size(420.dp).background(Color(0xFF111827)),
+        modifier = modifier.size(260.dp).background(Color(0xFF111827)),
         contentAlignment = Alignment.Center,
     ) {
         // Слой 1: рисование
