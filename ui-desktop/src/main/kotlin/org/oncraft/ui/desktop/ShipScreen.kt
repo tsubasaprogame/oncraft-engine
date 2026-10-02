@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -46,51 +48,73 @@ fun ShipScreen(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Top,
-        ) {
-            // Заголовок + Назад
-            SoundButton(onClick = onBack) {
-                Text("\u2190 Назад")
+        Row(modifier = Modifier.fillMaxSize()) {
+            // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(32.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Top,
+            ) {
+                // Заголовок + Назад
+                SoundButton(onClick = onBack) {
+                    Text("\u2190 Назад")
+                }
+                Spacer(Modifier.height(24.dp))
+
+                Text(
+                    text = ship.name,
+                    color = Color(0xFFFFC107),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = ship.templateId,
+                    color = Color(0xFF90A4AE),
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(24.dp))
+
+                // Характеристики
+                Text("Характеристики", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                StatRow("Корпус", "${ship.hullHp} / ${ship.maxHullHp}")
+                StatRow("Щит", "${ship.shieldHp} / ${ship.maxShieldHp}")
+                StatRow("Топливо", "${ship.fuel} / ${ship.maxFuel}")
+                StatRow("Трюм", "${ship.cargoCapacity}")
+                StatRow("Скорость", "${ship.speed}")
+                Spacer(Modifier.height(24.dp))
+
+                // Слоты
+                Text("Слоты (${ship.slots.size})", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                ShipCanvas(
+                    ship = ship,
+                    modules = modules,
+                    onSlotClick = { index -> println("[SHIP] slot $index clicked") },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
             }
-            Spacer(Modifier.height(24.dp))
 
-            Text(
-                text = ship.name,
-                color = Color(0xFFFFC107),
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = ship.templateId,
-                color = Color(0xFF90A4AE),
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.height(24.dp))
-
-            // Характеристики
-            Text("Характеристики", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            StatRow("Корпус", "${ship.hullHp} / ${ship.maxHullHp}")
-            StatRow("Щит", "${ship.shieldHp} / ${ship.maxShieldHp}")
-            StatRow("Топливо", "${ship.fuel} / ${ship.maxFuel}")
-            StatRow("Трюм", "${ship.cargoCapacity}")
-            StatRow("Скорость", "${ship.speed}")
-            Spacer(Modifier.height(24.dp))
-
-            // Слоты
-            Text("Слоты (${ship.slots.size})", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(16.dp))
-            ShipCanvas(
-                ship = ship,
-                modules = modules,
-                onSlotClick = { index -> println("[SHIP] slot $index clicked") },
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
+            // ПРАВАЯ ЧАСТЬ — inventory panel (placeholder Ф2b)
+            Column(
+                modifier = Modifier
+                    .width(320.dp)
+                    .fillMaxHeight()
+                    .background(Color(0xFF0F172A))
+                    .padding(16.dp),
+            ) {
+                Text(
+                    "Инвентарь",
+                    color = Color(0xFFB0BEC5),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("(пусто)", color = Color(0xFF78909C), fontSize = 13.sp)
+            }
         }
     }
 }

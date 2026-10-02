@@ -1852,13 +1852,20 @@ private fun OnCraftApp(root: RootSlices) {
                             )
                         }
                         is Screen.Ship -> {
-                            val ship = root.session.playerShipRef
-                            val modules = root.registry.module.all().associateBy { it.id }
-                            ShipScreen(
-                                ship = ship,
-                                modules = modules,
-                                onBack = { navigateTo(s.returnTo) },
-                            )
+                            // TD-52 Ф2: live ship из player (mutableState), не snapshot.
+                            val ship = player?.activeShip
+                            if (ship == null) {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    Text("Ship not found", color = Color.Red)
+                                }
+                            } else {
+                                val modules = root.registry.module.all().associateBy { it.id }
+                                ShipScreen(
+                                    ship = ship,
+                                    modules = modules,
+                                    onBack = { navigateTo(s.returnTo) },
+                                )
+                            }
                         }
                     }
                 }
