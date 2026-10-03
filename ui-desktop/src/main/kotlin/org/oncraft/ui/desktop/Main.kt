@@ -1410,17 +1410,13 @@ private fun OnCraftApp(root: RootSlices) {
                                             totalTasksCount = storyMissions.size + contractMissions.size + availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
-                                                // TD-21.6-e: приоритет — hub-диалог facility.
+                                                // TD-21.6-f: hub-диалог — через overlay (как auto-open).
                                                 val hubDialogueId = facility.hubDialogueId
                                                 val hubNpcId = facility.hubNpcId
                                                 if (hubDialogueId != null) {
-                                                    lastHubFacilityId = null  // разрешаем авто-открытие снова
-                                                    navigateTo(Screen.Dialogue(
-                                                        dialogueId = hubDialogueId,
-                                                        npcId = hubNpcId ?: "dispatcher",
-                                                    ))
+                                                    activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
                                                 } else if (s.facilityId.contains("bar", ignoreCase = true)) {
-                                                    // TD-21: BAR → barkeeper.
+                                                    // TD-21: BAR → barkeeper (через Screen.Dialogue, остаётся fallback).
                                                     navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
                                                 } else {
                                                     // TD-21: остальные → ship computer tutorial.
