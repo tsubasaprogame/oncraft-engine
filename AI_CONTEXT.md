@@ -1,12 +1,10 @@
-# OnCraft — AI Context (2026-10-03, v8.5)
+# OnCraft — AI Context (2026-10-03, v8.6)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-52 Ф3 закрыт (unlock slots, ring 2, cost 3000).
-> ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap + unlock.
-> v8.5: Ф3 unlock slots + UI feedback "Мало кредитов". Баланс cost 3000.
-> Техдолг: Ф2d (drag-and-drop).
-> v8.3: TD-52 Фаза 1 — read-only ShipScreen.
-> v8.2: TD-21.6-e закрыт (hub-диалоги + auto-open).
+> Обновлён: TD-52 Ф2d закрыт (drag-and-drop). ShipScreen полностью готов.
+> v8.6: DnD между inventory и слотами (drag source + ghost + hit-test drop).
+> Техдолги: Ф2d-hover, 6 кораблей в ships[] (SessionSlices).
+> v8.5: TD-52 Ф3 (unlock slots).
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -15,9 +13,9 @@
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
 - **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги, read-only экран корабля.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф3 (ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap + unlock slots)**.
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф3 + Ф2d (ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap + unlock slots + drag-and-drop)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-52 Ф2d (drag-and-drop) → TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
+- **Следующее:** TD-52 Ф2d-hover (техдолг) → TD-21.6-f → TD-21.2 → cleanup → экономика.
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -157,7 +155,7 @@
   - Слои: `:dialogue-model`, `:dialogue-engine`, `:activity-model`, `:slices-session`, UI.
    - ⚠️ TD-21.6-f: `delay(700)` в auto-open — fragile, заменить на inline-рендер.
 
-**TD-52 ShipScreen (v8.5):** ✅ Ф1-Ф3
+**TD-52 ShipScreen (v8.6):** ✅ Ф1-Ф3 + Ф2d
 - `Screen.Ship` + кнопка 🛸 в PlayerHud.
 - `ShipScreen.kt` — read-only + hex-canvas + inventory panel + click-select + unlock.
 - `HexGeometry.kt` в :core — flat-top axial (`axialToPixel`, `pixelToAxial`, `hexVertices`).
@@ -168,7 +166,12 @@
 - **Ф3 (unlock):** стартовый корабль — 6 unlocked (ring 1) + 6 locked (ring 2, cost 3000).
   Клик locked → `spendCredits` → `locked=false, unlockCost=null`. Feedback через `unlockError`.
 - Callbacks в Main.kt: onInstall/onUninstall/onSwap/onUnlock — live state через `playerEngine.current()`.
-- ⏳ Техдолг: Ф2d (drag-and-drop).
+- **Ф2d (DnD):** drag item из inventory → ghost overlay → drop на слот.
+  Hit-test: `canvasBounds` + `screenBounds` + `HexGeometry` (круг внутри гекса).
+  Пустой слот → install, занятый → swap, locked/мимо → ничего.
+  `pointerInput(item.id) { detectDragGestures }` на inventory items.
+  Ghost = `Box.offset { IntOffset(dragPosition) }` в root Box ShipScreen.
+  ⏳ Техдолг: hover-highlight (nice-to-have).
 
 **Events (v8.0: +73 события, всего ~91):**
 - Activity (6): offered, started, step_completed, completed, failed, abandoned.
@@ -609,6 +612,9 @@ Main.kt → RootSlices.bootstrap.
 - UI feedback "Мало кредитов".
 - Balance: unlockCost 500 → 3000.
 
+**v8.6 (2026-10-03):**
+- TD-52 Ф2d: drag-and-drop (5 коммитов: инфра + drag source + ghost + drop + cleanup).
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -637,12 +643,13 @@ Main.kt → RootSlices.bootstrap.
 
 **Следующая сессия:**
 
-1. **TD-52 Ф2d (drag-and-drop):** замена click-select на перетаскивание.
-   2 часа. Финальная фаза ShipScreen.
-2. **TD-21.6-f (техдолг):** delay(700) → inline-рендер DialogueScreen. 30 мин.
-3. **TD-21.2 (Sources PLANET + EVENT).**
-4. **Cleanup** — MissionScreen, :parser-qm.
-5. **Экономика (TD-22/23).**
+1. **TD-52 Ф2d-hover:** hover-highlight target-слота при drag. 30 мин.
+2. **TD-52-ship-dupes:** `SessionSlices` создаёт новый ship при `player.ship == null`
+   (legacy). Фикс: если `ships` не пусто, использовать `ships[0]`. 30 мин.
+3. **TD-21.6-f:** delay(700) → inline-рендер. 30 мин.
+4. **TD-21.2 (Sources PLANET + EVENT).**
+5. **Cleanup** — MissionScreen, :parser-qm.
+6. **Экономика (TD-22/23).**
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -1336,7 +1343,7 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия: TD-52 Ф2d (drag-and-drop).**
+**Следующая сессия: TD-52 Ф2d-hover (техдолг) → TD-52-ship-dupes → TD-21.6-f.**
 
 **Привычки:**
 - Push после каждого TD.
@@ -1357,8 +1364,8 @@ Loaded 1 dialogues
   fallback компилирует. Не критично.
 
 **TD-52 оставшиеся фазы:**
-- **Ф2d (drag-and-drop):** замена click-select. `detectDragGestures` +
-  `DragSource` state. 2 часа. Финальная фаза ShipScreen.
+- ~~Ф2d (drag-and-drop)~~ — закрыто v8.6.
+- **Ф2d-hover (техдолг):** подсветка target-слота при drag. 30 мин.
 - ~~Ф3 (unlock)~~ — закрыто v8.5.
 
 ### 17.14 Activity UX — Skyrim-style
