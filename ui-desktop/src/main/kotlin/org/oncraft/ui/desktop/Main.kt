@@ -403,6 +403,9 @@ private fun OnCraftApp(root: RootSlices) {
     // TD-21.6-e: guard от повторного открытия hub-диалога.
     var lastHubFacilityId by remember { mutableStateOf<String?>(null) }
     var dialogueTick by remember { mutableStateOf(0) }
+    // TD-21.6-f: активный диалог-оверлей поверх FacilityScreen.
+    // Pair(dialogueId, npcId). null = оверлея нет.
+    var activeDialogueOverlay by remember { mutableStateOf<Pair<String, String>?>(null) }
     var questTick by remember { mutableStateOf(0) }
     var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
     var questError by remember { mutableStateOf<String?>(null) }
@@ -1348,19 +1351,12 @@ private fun OnCraftApp(root: RootSlices) {
                                         val hubDialogueId = facility.hubDialogueId
                                         val hubNpcId = facility.hubNpcId
                                         LaunchedEffect(s.facilityId) {
-                                            // TD-21.6-e: lastHubFacilityId НЕ в ключах — иначе LaunchedEffect
-                                            // отменяется при его изменении и navigateTo не завершается.
+                                            // TD-21.6-f: auto-open hub-диалога через оверлей (без navigateTo).
+                                            // lastHubFacilityId защищает от повторного открытия.
                                             if (hubDialogueId != null && lastHubFacilityId != s.facilityId) {
                                                 lastHubFacilityId = s.facilityId
                                                 currentFacilityId = s.facilityId
-                                                // TD-21.6-e: ждём завершения crossfade (Planet→Facility ~640ms).
-                                                // TD-21.6-f (TODO): заменить на inline-рендер DialogueScreen внутри
-                                                // FacilityScreen — убрать delay и race с screenFade.Animatable.
-                                                kotlinx.coroutines.delay(700)
-                                                navigateTo(Screen.Dialogue(
-                                                    dialogueId = hubDialogueId,
-                                                    npcId = hubNpcId ?: "dispatcher",
-                                                ))
+                                                activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
                                             }
                                         }
                                         val log = root.domain.missionEngine.log()
@@ -1405,6 +1401,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             q.triggers.isEmpty() || q.triggers.any { it.matches(context) }
                                         }
 
+                                        Box(modifier = Modifier.fillMaxSize()) {
                                         FacilityScreen(
                                             facility = facility,
                                             body = pr,
@@ -1485,6 +1482,32 @@ private fun OnCraftApp(root: RootSlices) {
                                             },
                                             messages = messages
                                         )
+
+                                        // TD-21.6-f: inline hub-диалог поверх Facility.
+                                        activeDialogueOverlay?.let { (dlgId, npc) ->
+                                            DialogueHost(
+                                                dialogueId = dlgId,
+                                                npcId = npc,
+                                                root = root,
+                                                messages = messages,
+                                                player = player,
+                                                sessionId = dialogueSessionId,
+                                                tick = dialogueTick,
+                                                scope = scope,
+                                                onSessionCreated = { dialogueSessionId = it },
+                                                onSessionCleared = {
+                                                    dialogueSessionId = null
+                                                    activeDialogueOverlay = null
+                                                },
+                                                onTickAdvance = { dialogueTick++ },
+                                                onPlayerRefresh = { playerRefresh++ },
+                                                onBack = {
+                                                    // Закрытие оверлея — просто снимаем, без navigateTo.
+                                                    activeDialogueOverlay = null
+                                                },
+                                            )
+                                        }
+                                        }
                                     } else {
                                         System.err.println("[Facility] not found: ${s.facilityId}")
                                         Box(Modifier.fillMaxSize(), Alignment.Center) {
