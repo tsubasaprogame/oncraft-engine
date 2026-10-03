@@ -87,6 +87,8 @@ fun ShipScreen(
         var dragPosition by remember { mutableStateOf(Offset.Zero) }
         var canvasBounds by remember { mutableStateOf<Rect?>(null) }
         val density = LocalDensity.current
+        // TD-52 Ф2d-hover: индекс слота под курсором при drag.
+        var hoverSlot by remember { mutableStateOf<Int?>(null) }
         // TD-52 Ф2c: логика клика по слоту.
         // - Если выбран модуль в inventory: пытаемся install.
         // - Иначе, если слот занят: uninstall.
@@ -121,6 +123,46 @@ fun ShipScreen(
                     selectedSlot = if (selectedSlot == index) null else index
                 }
             }
+        }
+        // TD-52 Ф2d-hover: hit-test слота по позиции курсора.
+        // Переиспользуется в onDrag (hover) и onDragEnd (drop).
+        val computeSlotAt: (Offset) -> Int? = { pos ->
+            val cb = canvasBounds
+            val sb = screenBounds
+            // TD-52 Ф2d-hover: слот должен быть совместим с тащимым модулем.
+            val draggedBp = dragItemId?.let { id ->
+                inventory.find(id)?.templateId?.let { modules[it] }
+            }
+            if (cb != null && sb != null && draggedBp != null) {
+                val canvasCx = (cb.left - sb.left) + cb.width / 2f
+                val canvasCy = (cb.top - sb.top) + cb.height / 2f
+                val d = density.density
+                val canvasWidthDp = cb.width / d
+                val canvasHeightDp = cb.height / d
+                val maxRing = ship.slots.maxOfOrNull { s ->
+                    maxOf(kotlin.math.abs(s.x), kotlin.math.abs(s.y), kotlin.math.abs(s.x + s.y))
+                } ?: 1
+                val xUnits = 1.5f * maxRing + 1f
+                val yUnits = 1.732f * (maxRing + 0.5f)
+                val hexRadiusDp = minOf(
+                    canvasWidthDp / (2f * xUnits),
+                    canvasHeightDp / (2f * yUnits),
+                ).coerceAtMost(80f)
+                val hexRadiusPx = hexRadiusDp * d
+                ship.slots.firstOrNull { slot ->
+                    !slot.locked &&
+                        slot.type == draggedBp.type &&
+                        run {
+                            val r = hexRadiusPx * slot.size
+                            val (dx, dy) = HexGeometry.axialToPixel(slot.x, slot.y, r)
+                            val slotCx = canvasCx + dx
+                            val slotCy = canvasCy + dy
+                            val distX = pos.x - slotCx
+                            val distY = pos.y - slotCy
+                            distX * distX + distY * distY < r * r
+                        }
+                }?.index
+            } else null
         }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
@@ -166,6 +208,7 @@ fun ShipScreen(
                     ship = ship,
                     modules = modules,
                     selectedSlot = selectedSlot,
+                    hoverSlot = hoverSlot,
                     onSlotClick = handleSlotClick,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -232,42 +275,13 @@ fun ShipScreen(
                                                 // Компенсация: boundsInRoot относительно всего окна, ghost
                                                 // рисуется в ShipScreen Box → вычитаем верхнюю границу.
                                                 dragPosition = itemTopLeft - screenTopLeft + offset
+                                                hoverSlot = null
                                             },
                                             onDragEnd = {
-                                                // TD-52 Ф2d: hit-test слотов при drop.
-                                                val cb = canvasBounds
-                                                val sb = screenBounds
-                                                if (cb != null && sb != null) {
-                                                    val px = dragPosition.x
-                                                    val py = dragPosition.y
-                                                    // Canvas center в ShipScreen-координатах.
-                                                    val canvasCx = (cb.left - sb.left) + cb.width / 2f
-                                                    val canvasCy = (cb.top - sb.top) + cb.height / 2f
-                                                    // dp-размеры canvas.
-                                                    val d = density.density
-                                                    val canvasWidthDp = cb.width / d
-                                                    val canvasHeightDp = cb.height / d
-                                                    // Тот же расчёт, что в ShipCanvas.
-                                                    val maxRing = ship.slots.maxOfOrNull { s ->
-                                                        maxOf(kotlin.math.abs(s.x), kotlin.math.abs(s.y), kotlin.math.abs(s.x + s.y))
-                                                    } ?: 1
-                                                    val xUnits = 1.5f * maxRing + 1f
-                                                    val yUnits = 1.732f * (maxRing + 0.5f)
-                                                    val hexRadiusDp = minOf(
-                                                        canvasWidthDp / (2f * xUnits),
-                                                        canvasHeightDp / (2f * yUnits),
-                                                    ).coerceAtMost(80f)
-                                                    val hexRadiusPx = hexRadiusDp * d
-                                                    // Поиск слота под курсором.
-                                                    val hitSlot = ship.slots.firstOrNull { slot ->
-                                                        val r = hexRadiusPx * slot.size
-                                                        val (dx, dy) = HexGeometry.axialToPixel(slot.x, slot.y, r)
-                                                        val slotCx = canvasCx + dx
-                                                        val slotCy = canvasCy + dy
-                                                        val distX = px - slotCx
-                                                        val distY = py - slotCy
-                                                        distX * distX + distY * distY < r * r
-                                                    }
+                                                // TD-52 Ф2d-hover: hit-test через computeSlotAt.
+                                                val hitIndex = computeSlotAt(dragPosition)
+                                                if (hitIndex != null) {
+                                                    val hitSlot = ship.slots.firstOrNull { it.index == hitIndex }
                                                     if (hitSlot != null && !hitSlot.locked) {
                                                         val moduleBp = inventory.find(item.id)?.templateId?.let { modules[it] }
                                                         if (moduleBp != null && moduleBp.type == hitSlot.type) {
@@ -281,14 +295,18 @@ fun ShipScreen(
                                                 }
                                                 dragItemId = null
                                                 dragPosition = Offset.Zero
+                                                hoverSlot = null
                                             },
                                             onDragCancel = {
                                                 dragItemId = null
                                                 dragPosition = Offset.Zero
+                                                hoverSlot = null
                                             },
                                         ) { change, dragAmount ->
                                             change.consume()
                                             dragPosition += dragAmount
+                                            // TD-52 Ф2d-hover: обновляем подсветку target-слота.
+                                            hoverSlot = computeSlotAt(dragPosition)
                                         }
                                     }
                                     .onGloballyPositioned { coords ->
@@ -363,6 +381,7 @@ private fun ShipCanvas(
     ship: ShipInstance,
     modules: Map<String, ModuleBlueprint>,
     selectedSlot: Int? = null,
+    hoverSlot: Int? = null,
     onSlotClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -413,12 +432,14 @@ private fun ShipCanvas(
                     for (i in 1 until verts.size) lineTo(verts[i].first, verts[i].second)
                     close()
                 }
+                val isSelected = slot.index == selectedSlot
+                val isHover = slot.index == hoverSlot
                 val fill = when {
+                    isHover -> Color(0xFF42A5F5)         // голубой fill — target при drag
                     slot.locked -> Color(0xFF1A1F26)
                     slot.isEmpty -> Color(0xFF0F172A)
                     else -> Color(0xFF1F3A2E)
                 }
-                val isSelected = slot.index == selectedSlot
                 val stroke = when {
                     isSelected -> Color(0xFFFFC107)
                     slot.locked -> Color(0xFF37474F)

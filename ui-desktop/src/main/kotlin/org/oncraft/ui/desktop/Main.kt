@@ -1932,14 +1932,24 @@ private fun OnCraftApp(root: RootSlices) {
 
                                             // TD-52 Ф2c-swap: атомарная замена.
                                             // 1. Старый модуль → в inventory (add, merge сам смёржит).
-                                            // 2. Новый модуль − 1 из inventory.
-                                            // 3. Слот = templateId нового модуля.
                                             val oldId = "inst-${oldTemplateId}-${System.currentTimeMillis()}"
                                             val withOld = ps.inventory.add(
                                                 org.oncraft.item.model.ItemInstance.single(oldId, oldTemplateId)
                                             )
-                                            val newInv = withOld.reduceInstance(newInstanceId, 1)
 
+                                            // TD-52 Ф2d-swap-fix: reduceInstance должен реально уменьшить
+                                            // inventory. Если после merge инстанс исчез (count ушёл в 0) —
+                                            // проверяем, что inventory изменился. Иначе swap невалиден.
+                                            val newInv = withOld.reduceInstance(newInstanceId, 1)
+                                            if (newInv.slots.size == withOld.slots.size &&
+                                                withOld.slots[newInstanceId]?.count == newInv.slots[newInstanceId]?.count
+                                            ) {
+                                                // reduce no-op — новый модуль не найден после merge.
+                                                // Откатываем изменения: возвращаемся к исходному inventory.
+                                                return@launch
+                                            }
+
+                                            // 2. Слот = templateId нового модуля.
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.withModule(newItem.templateId) else it
                                             }
