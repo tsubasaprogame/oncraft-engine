@@ -1,9 +1,10 @@
-# OnCraft — AI Context (2026-10-03, v8.8)
+# OnCraft — AI Context (2026-10-03, v8.9)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-52 полностью закрыт (+Ф2d-ext slot→slot/inventory + double-click).
-> v8.8: drag между слотами, drag slot→inventory, double-click auto-install.
-> v8.7: DialogueHost + overlay + reward-fix + ship-dupes + compile-break.
+> Обновлён: TD-21.2 (Sources PLANET + EVENT) — PLANET ✅ playtest,
+> EVENT 🟡 pending playtest. Готовы к экономике (TD-22/23).
+> v8.9: PLANET auto-accept (Mars Survey), EVENT auto-accept (Avenger, не проверен).
+> v8.8: TD-52 полностью + drag slot↔slot/inventory + double-click.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -12,9 +13,9 @@
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
 - **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги, read-only экран корабля.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 полностью (Ф1-Ф3 + Ф2d + Ф2d-hover + Ф2d-ext + double-click)**, **TD-21.6-f (inline hub-диалог)**, **reward-fix + ship-dupes + compile-break-fix**.
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 полностью (Ф1-Ф3 + Ф2d + Ф2d-hover + Ф2d-ext + double-click)**, **TD-21.6-f (inline hub-диалог)**, **TD-21.2 (Sources PLANET + EVENT)**, **reward-fix + ship-dupes + compile-break-fix**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-21.2 (Sources PLANET + EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
+- **Следующее:** TD-22 (магазин) → TD-23 (экономика) → Cleanup → EVENT playtest.
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -173,6 +174,25 @@
 **compile-break-fix (v8.7):** ✅
 - `PlayerDialogueActionApplier`: добавлены ветки `StartActivity`/`CompleteActivity` → `Result.Success(Unit)` (no-op, склейка в Main.kt).
 - Латентный break из TD-21.6-e, маскировался Gradle-кэшем.
+
+**TD-21.2 (Sources PLANET + EVENT, v8.9):** ✅ / 🟡
+- `Activity.planetId: String?` + `Activity.eventKind: String?` (модель).
+- `ActivityEngine.matchesTrigger(activity, event)` — чистая функция матчинга.
+- `ActivityEngine.eventKindOf(event)` — маппинг class → строка:
+  - ShipKilledEvent → "ship_killed"
+  - PlanetLandedEvent → "planet_landed"
+  - SystemJumpedEvent → "system_jumped"
+  - WorldEventOccurredEvent → event.eventKind
+- `ActivitySlices.acceptLocked()` — тело accept без mutex (deadlock-fix).
+- `ActivitySlices.offerFromEvent(event)` — auto-accept при триггере.
+- `processEvent`: offer → progress (порядок: новый kill сразу засчитывается).
+- `ActivityEventFactory.offered(...)` — публикация ActivityOfferedEvent.
+- Контент: `planet_mars_survey.json` (PLANET, Mars), `avenger_contract.json` (EVENT, 5 kills).
+- ✅ PLANET: playtest подтверждён (Mars → HUD `◉ Mars Surface Survey 0/2`).
+- 🟡 EVENT: код готов, playtest pending (игрока убили пираты до теста).
+- ⏳ Техдолги:
+  - ActivityRegistry.all() перебирается на каждое событие — оптимизация (индекс source → activities).
+  - Двойной раунд через enqueue(started) — безопасно сейчас, но potential recursion при новых матчах.
 
 **TD-52 ShipScreen (v8.8):** ✅ полностью (Ф1-Ф3 + Ф2d + Ф2d-hover + Ф2d-ext + double-click)
 - `Screen.Ship` + кнопка 🛸 в PlayerHud.
@@ -657,6 +677,11 @@ Main.kt → RootSlices.bootstrap.
 - Double-click auto-install.
 - DragSource + panelBounds + slotRootPositions.
 
+**v8.9 (2026-10-03):**
+- TD-21.2: Sources PLANET + EVENT (auto-accept).
+- Activity.matchesTrigger + eventKindOf.
+- acceptLocked (deadlock-fix).
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -685,19 +710,16 @@ Main.kt → RootSlices.bootstrap.
 
 **Следующая сессия:**
 
-1. **TD-21.2 (Sources PLANET + EVENT):** PLANET через LandingCompletedEvent,
-   EVENT через WorldEventOccurredEvent. 2-3 ч.
-2. **TD-21.3 (Actions):** UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT. 2 ч.
-3. **Cleanup** — MissionScreen, :parser-qm, content/missions. 1 ч.
-4. **Экономика (TD-22/23)** — core loop.
+1. **TD-22 (магазин):** MARKET facility → список модулей/items → покупка.
+   2-3 ч.
+2. **TD-23 (экономика):** цены, спрос/предложение, репутация → скидки. 2-3 ч.
+3. **TD-21.2 EVENT playtest:** убить пирата → проверить avenger_contract. 15 мин.
+4. **Cleanup** — MissionScreen, :parser-qm, content/missions. 1 ч.
 5. **Техдолги:**
-   - TD-21.6-f-cleanup: formatting Box, полупрозрачный фон overlay.
-   - TD-21.6-f-unify: BAR/tutorial на overlay.
-   - Gradle daemon: DirectoryNotEmptyException при `clean` на Windows.
-   - TD-52-ext-linked: `onMoveModule` работает через `moduleId` (legacy),
-     при возврате к `moduleInstanceId` сломается.
-   - TD-52-ext-feedback: нет сообщения при double-click без подходящего слота.
-   - TD-52-polish: детали DnD (микро-сдвиги мыши, hover-анимации).
+   - ActivityRegistry: индекс source → activities.
+   - TD-52-ext-linked, TD-52-ext-feedback, TD-52-polish.
+   - TD-21.6-f-cleanup, TD-21.6-f-unify.
+   - Gradle daemon: DirectoryNotEmptyException.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
