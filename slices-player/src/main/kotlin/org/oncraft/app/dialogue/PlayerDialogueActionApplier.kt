@@ -62,6 +62,17 @@ class PlayerDialogueActionApplier(
 
             is DialogueAction.UnlockSystem ->
                 Result.Success(Unit)   // TODO: galaxy unlock
+
+            is DialogueAction.StartActivity -> {
+                // TD-21.6-e: склейка через activitySlices.accept в Main.kt.
+                // Applier намеренно не обрабатывает — граница слоёв.
+                Result.Success(Unit)
+            }
+
+            is DialogueAction.CompleteActivity -> {
+                // TD-21.6-e: склейка через activitySlices.completeTurnIn в Main.kt.
+                Result.Success(Unit)
+            }
         }
     }
 }
