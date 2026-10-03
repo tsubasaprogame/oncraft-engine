@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +86,7 @@ fun ShipScreen(
         var dragItemId by remember { mutableStateOf<String?>(null) }
         var dragPosition by remember { mutableStateOf(Offset.Zero) }
         var canvasBounds by remember { mutableStateOf<Rect?>(null) }
+        val density = LocalDensity.current
         // TD-52 Ф2c: логика клика по слоту.
         // - Если выбран модуль в inventory: пытаемся install.
         // - Иначе, если слот занят: uninstall.
@@ -234,6 +236,53 @@ fun ShipScreen(
                                             },
                                             onDragEnd = {
                                                 println("[DND] drag end: ${item.id}")
+                                                // TD-52 Ф2d: hit-test слотов при drop.
+                                                val cb = canvasBounds
+                                                val sb = screenBounds
+                                                if (cb != null && sb != null) {
+                                                    val px = dragPosition.x
+                                                    val py = dragPosition.y
+                                                    // Canvas center в ShipScreen-координатах.
+                                                    val canvasCx = (cb.left - sb.left) + cb.width / 2f
+                                                    val canvasCy = (cb.top - sb.top) + cb.height / 2f
+                                                    // dp-размеры canvas.
+                                                    val d = density.density
+                                                    val canvasWidthDp = cb.width / d
+                                                    val canvasHeightDp = cb.height / d
+                                                    // Тот же расчёт, что в ShipCanvas.
+                                                    val maxRing = ship.slots.maxOfOrNull { s ->
+                                                        maxOf(kotlin.math.abs(s.x), kotlin.math.abs(s.y), kotlin.math.abs(s.x + s.y))
+                                                    } ?: 1
+                                                    val xUnits = 1.5f * maxRing + 1f
+                                                    val yUnits = 1.732f * (maxRing + 0.5f)
+                                                    val hexRadiusDp = minOf(
+                                                        canvasWidthDp / (2f * xUnits),
+                                                        canvasHeightDp / (2f * yUnits),
+                                                    ).coerceAtMost(80f)
+                                                    val hexRadiusPx = hexRadiusDp * d
+                                                    // Поиск слота под курсором.
+                                                    val hitSlot = ship.slots.firstOrNull { slot ->
+                                                        val r = hexRadiusPx * slot.size
+                                                        val (dx, dy) = HexGeometry.axialToPixel(slot.x, slot.y, r)
+                                                        val slotCx = canvasCx + dx
+                                                        val slotCy = canvasCy + dy
+                                                        val distX = px - slotCx
+                                                        val distY = py - slotCy
+                                                        distX * distX + distY * distY < r * r
+                                                    }
+                                                    if (hitSlot != null && !hitSlot.locked) {
+                                                        val moduleBp = inventory.find(item.id)?.templateId?.let { modules[it] }
+                                                        if (moduleBp != null && moduleBp.type == hitSlot.type) {
+                                                            if (hitSlot.isEmpty) {
+                                                                println("[DND] drop install → slot ${hitSlot.index}")
+                                                                onInstall(hitSlot.index, item.id)
+                                                            } else {
+                                                                println("[DND] drop swap → slot ${hitSlot.index}")
+                                                                onSwap(hitSlot.index, item.id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 dragItemId = null
                                                 dragPosition = Offset.Zero
                                             },
@@ -245,7 +294,6 @@ fun ShipScreen(
                                         ) { change, dragAmount ->
                                             change.consume()
                                             dragPosition += dragAmount
-                                            println("[DND] drag move: $dragPosition")
                                         }
                                     }
                                     .onGloballyPositioned { coords ->
