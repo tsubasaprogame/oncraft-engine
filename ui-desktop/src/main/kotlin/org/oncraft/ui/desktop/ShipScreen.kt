@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,7 +67,17 @@ fun ShipScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+        // TD-52 Ф2d: root-координаты каждого inventory item (обновляется при layout).
+        val itemRootPositions = remember { mutableStateMapOf<String, Offset>() }
+        var screenBounds by remember { mutableStateOf<Rect?>(null) }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B1020))
+            .onGloballyPositioned { coords ->
+                screenBounds = coords.boundsInRoot()
+            },
+    ) {
         // TD-52 Ф2c: click-select state.
         var selectedSlot by remember { mutableStateOf<Int?>(null) }
         var selectedModule by remember { mutableStateOf<String?>(null) }
@@ -213,9 +224,13 @@ fun ShipScreen(
                                     .pointerInput(item.id) {
                                         detectDragGestures(
                                             onDragStart = { offset ->
-                                                println("[DND] drag start: ${item.id} at $offset")
+                                                val itemTopLeft = itemRootPositions[item.id] ?: Offset.Zero
+                                                val screenTopLeft = screenBounds?.topLeft ?: Offset.Zero
                                                 dragItemId = item.id
-                                                dragPosition = offset
+                                                // Компенсация: boundsInRoot относительно всего окна, ghost
+                                                // рисуется в ShipScreen Box → вычитаем верхнюю границу.
+                                                dragPosition = itemTopLeft - screenTopLeft + offset
+                                                println("[DND] drag start: ${item.id} at $dragPosition")
                                             },
                                             onDragEnd = {
                                                 println("[DND] drag end: ${item.id}")
@@ -232,6 +247,9 @@ fun ShipScreen(
                                             dragPosition += dragAmount
                                             println("[DND] drag move: $dragPosition")
                                         }
+                                    }
+                                    .onGloballyPositioned { coords ->
+                                        itemRootPositions[item.id] = coords.boundsInRoot().topLeft
                                     }
                                     .padding(vertical = 2.dp),
                             )
@@ -252,6 +270,29 @@ fun ShipScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // TD-52 Ф2d: ghost-item (перетаскиваемый элемент).
+        if (dragItemId != null) {
+            val ghostItem = inventory.find(dragItemId!!)
+            if (ghostItem != null) {
+                val ghostName = modules[ghostItem.templateId]?.name ?: ghostItem.templateId
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(
+                            dragPosition.x.toInt(),
+                            dragPosition.y.toInt(),
+                        ) }
+                        .background(Color(0xCC1F3A2E), shape = RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "\u25C6 $ghostName",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
