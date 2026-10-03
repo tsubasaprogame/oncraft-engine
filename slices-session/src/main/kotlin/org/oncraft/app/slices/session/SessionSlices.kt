@@ -102,8 +102,10 @@ data class SessionSlices(
             })
 
             // 2a. Гарантировать наличие корабля у игрока.
-            // Если ship == null — создать стартовый.
-            val playerShipRef = initialPlayer.ship ?: run {
+            // TD-52-ship-dupes: activeShip резолвит ships → ship → ships.first.
+            // Раньше проверялось только legacy `ship`, но withShip() его обнуляет,
+            // и на каждом запуске создавался новый корабль (ships[] рос).
+            val playerShipRef = (initialPlayer as? PlayerState.Active)?.activeShip ?: run {
                 val starter = createStarterShip(registry.template)
                 val updated = initialPlayer.withShip(starter)
                 runBlocking { playerEngine.restore(updated) }
