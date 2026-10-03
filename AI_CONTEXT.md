@@ -1,11 +1,10 @@
-# OnCraft — AI Context (2026-10-02, v8.4)
+# OnCraft — AI Context (2026-10-03, v8.5)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-52 ShipScreen Ф1-Ф2c (read-only + hex-canvas +
-> inventory panel + click-select install/uninstall/swap). Работает E2E.
-> v8.4: ShipScreen — адаптивный hex-canvas (BoxWithConstraints), Slot.size,
-> HexGeometry в :core, inventory panel, click-select, swap, stack через
-> templateId. Техдолг: Ф3 (unlock slots) + Ф2d (drag-and-drop).
+> Обновлён: TD-52 Ф3 закрыт (unlock slots, ring 2, cost 3000).
+> ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap + unlock.
+> v8.5: Ф3 unlock slots + UI feedback "Мало кредитов". Баланс cost 3000.
+> Техдолг: Ф2d (drag-and-drop).
 > v8.3: TD-52 Фаза 1 — read-only ShipScreen.
 > v8.2: TD-21.6-e закрыт (hub-диалоги + auto-open).
 ## TL;DR
@@ -16,9 +15,9 @@
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
 - **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги, read-only экран корабля.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф2c (ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap)**.
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф3 (ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap + unlock slots)**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-52 Ф3 (unlock slots) → TD-52 Ф2d (drag-and-drop) → TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
+- **Следующее:** TD-52 Ф2d (drag-and-drop) → TD-21.6-f (inline-рендер диалога, техдолг) → TD-21.2 (Sources PLANET/EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -158,17 +157,18 @@
   - Слои: `:dialogue-model`, `:dialogue-engine`, `:activity-model`, `:slices-session`, UI.
    - ⚠️ TD-21.6-f: `delay(700)` в auto-open — fragile, заменить на inline-рендер.
 
-**TD-52 ShipScreen (v8.4):** ✅ Ф1-Ф2c
+**TD-52 ShipScreen (v8.5):** ✅ Ф1-Ф3
 - `Screen.Ship` + кнопка 🛸 в PlayerHud.
-- `ShipScreen.kt` — read-only + hex-canvas + inventory panel + click-select.
-- `HexGeometry.kt` в :core — flat-top axial, `axialToPixel`, `pixelToAxial`, `hexVertices`.
-- `Slot.size: Float = 1.0f` (множитель гекса) + `Slot.moduleInstanceId` (legacy field).
+- `ShipScreen.kt` — read-only + hex-canvas + inventory panel + click-select + unlock.
+- `HexGeometry.kt` в :core — flat-top axial (`axialToPixel`, `pixelToAxial`, `hexVertices`).
+- `Slot`: `size: Float`, `locked: Boolean`, `unlockCost: Long?`, `moduleInstanceId` (legacy).
 - Адаптивный canvas через `BoxWithConstraints` (maxRing из slots).
 - Inventory panel: фильтр по `ModuleRegistry.get(templateId) != null`.
 - Click-select: клик inventory item → клик слот = install/swap; клик занятый = uninstall.
-- Stack через `templateId` (не instanceId): inventory стакается через `add()` merge.
-- Callbacks в Main.kt: onInstall/onUninstall/onSwap — live state через `playerEngine.current()`.
-- ⏳ Техдолг: Ф3 (unlock slots), Ф2d (drag-and-drop).
+- **Ф3 (unlock):** стартовый корабль — 6 unlocked (ring 1) + 6 locked (ring 2, cost 3000).
+  Клик locked → `spendCredits` → `locked=false, unlockCost=null`. Feedback через `unlockError`.
+- Callbacks в Main.kt: onInstall/onUninstall/onSwap/onUnlock — live state через `playerEngine.current()`.
+- ⏳ Техдолг: Ф2d (drag-and-drop).
 
 **Events (v8.0: +73 события, всего ~91):**
 - Activity (6): offered, started, step_completed, completed, failed, abandoned.
@@ -604,6 +604,11 @@ Main.kt → RootSlices.bootstrap.
 - Race fix: live state через playerEngine.current() в callback'ах.
 - Stack fix: templateId вместо instanceId.
 
+**v8.5 (2026-10-03):**
+- TD-52 Ф3: unlock slots (ring 2, cost 3000).
+- UI feedback "Мало кредитов".
+- Balance: unlockCost 500 → 3000.
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -632,15 +637,12 @@ Main.kt → RootSlices.bootstrap.
 
 **Следующая сессия:**
 
-1. **TD-52 Ф3 (unlock slots):** ring 2 с `unlockCost`, клик → списать
-   кредиты → разблокировать. 1 час.
-2. **TD-52 Ф2d (drag-and-drop):** замена click-select на перетаскивание
-   мышью. 2 часа.
-3. **TD-52 Ф4 (замена модулей swap уже сделана — скип).**
-4. **TD-21.6-f (техдолг):** delay(700) → inline-рендер DialogueScreen. 30 мин.
-5. **TD-21.2 (Sources PLANET + EVENT).**
-6. **Cleanup** — MissionScreen, :parser-qm.
-7. **Экономика (TD-22/23).**
+1. **TD-52 Ф2d (drag-and-drop):** замена click-select на перетаскивание.
+   2 часа. Финальная фаза ShipScreen.
+2. **TD-21.6-f (техдолг):** delay(700) → inline-рендер DialogueScreen. 30 мин.
+3. **TD-21.2 (Sources PLANET + EVENT).**
+4. **Cleanup** — MissionScreen, :parser-qm.
+5. **Экономика (TD-22/23).**
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -1334,7 +1336,7 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия: TD-52 Ф3 (unlock slots).**
+**Следующая сессия: TD-52 Ф2d (drag-and-drop).**
 
 **Привычки:**
 - Push после каждого TD.
@@ -1355,11 +1357,9 @@ Loaded 1 dialogues
   fallback компилирует. Не критично.
 
 **TD-52 оставшиеся фазы:**
-- **Ф3 (unlock slots):** `Slot.locked=true` + `unlockCost`. В starter_ship
-  добавить 3 locked слота (ring 2). Клик на locked → если хватает
-  кредитов, списать и разблокировать. Оценка: 1 час.
-- **Ф2d (drag-and-drop):** заменить click-select. `detectDragGestures` +
-  `DragSource` state. Оценка: 2 часа.
+- **Ф2d (drag-and-drop):** замена click-select. `detectDragGestures` +
+  `DragSource` state. 2 часа. Финальная фаза ShipScreen.
+- ~~Ф3 (unlock)~~ — закрыто v8.5.
 
 ### 17.14 Activity UX — Skyrim-style
 
