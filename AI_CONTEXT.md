@@ -1,7 +1,8 @@
-# OnCraft — AI Context (2026-10-03, v8.10)
+# OnCraft — AI Context (2026-10-03, v8.11)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-52-ext-fix (panel bounds + подсветка). Сессия закрыта.
+> Обновлён: EVENT matcher fix (shooterId + eventFactionId). Аудит-issues 2 fix.
+> Сессия закрыта. Следующее: TD-22 (магазин) с нуля.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -187,6 +188,8 @@
 - Контент: `planet_mars_survey.json` (PLANET, Mars), `avenger_contract.json` (EVENT, 5 kills).
 - ✅ PLANET: playtest подтверждён (Mars → HUD `◉ Mars Surface Survey 0/2`).
 - 🟡 EVENT: код готов, playtest pending (игрока убили пираты до теста).
+- ✅ EVENT matcher fix (v8.11): `shooterId == playerId` + `eventFactionId` — не срабатывает на убийство игрока или NPC-vs-NPC.
+- 🟡 EVENT playtest по-прежнему pending.
 - ⏳ Техдолги:
   - ActivityRegistry.all() перебирается на каждое событие — оптимизация (индекс source → activities).
   - Двойной раунд через enqueue(started) — безопасно сейчас, но potential recursion при новых матчах.
@@ -682,6 +685,10 @@ Main.kt → RootSlices.bootstrap.
 **v8.10 (2026-10-03):**
 - TD-52-ext-fix: drag slot→inventory — panel bounds (onGloballyPositioned до padding) + компенсация координат + подсветка панели (синий 0x6642A5F5).
 
+**v8.11 (2026-10-03):**
+- Issue 2 fix: EVENT matcher — `shooterId == playerId` + `eventFactionId` (avenger_contract = "pirates").
+- Audit-pass (8 issues, review-модель): 1 FP (saves/player.json — не в tracking), 1 TP high (закрыт), 6 low.
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -717,6 +724,11 @@ Main.kt → RootSlices.bootstrap.
 4. **Cleanup** — MissionScreen, :parser-qm, content/missions. 1 ч.
 5. **Техдолги:**
    - ActivityRegistry: индекс source → activities.
+   - Audit-issues (v8.11): 
+     - #3 .gitignore `*.ps1` слишком широкое — сузить до конкретных имён.
+     - #4 PlayerDialogueActionApplier no-op для Start/CompleteActivity — сделать `Result.Failure` для misuse-видимости.
+     - #6 ActivityRegistry.all() перебор — ленивый индекс `bySource`.
+     - #8 Полные квалификаторы в ActivityEngine / ActivityEventFactory — импорты.
    - TD-52-ext-linked, TD-52-ext-feedback, TD-52-polish.
    - TD-52-ext-fix-inventory: panelHighlighted не обновляется при drag из inventory (для slot→inventory работает).
    - TD-21.6-f-cleanup, TD-21.6-f-unify.
