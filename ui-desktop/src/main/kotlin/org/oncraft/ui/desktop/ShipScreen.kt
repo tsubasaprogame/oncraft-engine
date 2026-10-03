@@ -53,6 +53,7 @@ fun ShipScreen(
     onInstall: (slotIndex: Int, instanceId: String) -> Unit,
     onUninstall: (slotIndex: Int) -> Unit,
     onSwap: (slotIndex: Int, newInstanceId: String) -> Unit,
+    onUnlock: (slotIndex: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -64,36 +65,37 @@ fun ShipScreen(
         // - Если выбран модуль в inventory: пытаемся install.
         // - Иначе, если слот занят: uninstall.
         // - Иначе: toggle выделения слота.
-    val handleSlotClick: (Int) -> Unit = { index ->
-        val slot = ship.slots.firstOrNull { it.index == index }
-        if (slot != null) {
-            val modInstanceId = selectedModule
-            if (modInstanceId != null) {
-                val moduleBp = inventory.find(modInstanceId)?.templateId?.let { modules[it] }
-                val typeMatch = moduleBp != null && moduleBp.type == slot.type && !slot.locked
-                when {
-                    !typeMatch -> selectedModule = null
-                    slot.isEmpty -> {
-                        // Install в пустой слот.
-                        onInstall(slot.index, modInstanceId)
-                        selectedModule = null
-                        selectedSlot = null
+        val handleSlotClick: (Int) -> Unit = { index ->
+            val slot = ship.slots.firstOrNull { it.index == index }
+            if (slot != null) {
+                // TD-52 Ф3: locked slot → unlock attempt.
+                if (slot.locked && slot.unlockCost != null) {
+                    onUnlock(slot.index)
+                } else if (selectedModule != null) {
+                    val modInstanceId = selectedModule!!
+                    val moduleBp = inventory.find(modInstanceId)?.templateId?.let { modules[it] }
+                    val typeMatch = moduleBp != null && moduleBp.type == slot.type
+                    when {
+                        !typeMatch -> selectedModule = null
+                        slot.isEmpty -> {
+                            onInstall(slot.index, modInstanceId)
+                            selectedModule = null
+                            selectedSlot = null
+                        }
+                        else -> {
+                            onSwap(slot.index, modInstanceId)
+                            selectedModule = null
+                            selectedSlot = null
+                        }
                     }
-                    else -> {
-                        // TD-52 Ф2c-swap: слот занят → замена.
-                        onSwap(slot.index, modInstanceId)
-                        selectedModule = null
-                        selectedSlot = null
-                    }
+                } else if (!slot.isEmpty) {
+                    onUninstall(slot.index)
+                    selectedSlot = null
+                } else {
+                    selectedSlot = if (selectedSlot == index) null else index
                 }
-            } else if (!slot.isEmpty) {
-                onUninstall(slot.index)
-                selectedSlot = null
-            } else {
-                selectedSlot = if (selectedSlot == index) null else index
             }
         }
-    }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
             Column(

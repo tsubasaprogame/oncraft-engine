@@ -34,15 +34,24 @@ fun createStarterShip(
     //   (1,0), (-1,0)  — WEAPON ×2
     //   (0,1), (0,-1)  — SHIELD ×2
     //   (1,-1), (-1,1) — ENGINE ×2
+    // TD-52 Ф3: ring 2 — 6 locked слотов с unlockCost 3000.
     return if (base.slots.isEmpty()) {
         base.copy(
             slots = listOf(
+                // Ring 1 — unlocked.
                 Slot(type = SlotType.WEAPON,  index = 0, x =  1, y =  0, moduleId = "laser_mk1"),
                 Slot(type = SlotType.WEAPON,  index = 1, x = -1, y =  0),
                 Slot(type = SlotType.SHIELD,  index = 2, x =  0, y =  1),
                 Slot(type = SlotType.SHIELD,  index = 3, x =  0, y = -1),
                 Slot(type = SlotType.ENGINE,  index = 4, x =  1, y = -1),
                 Slot(type = SlotType.ENGINE,  index = 5, x = -1, y =  1),
+                // Ring 2 — locked.
+                Slot(type = SlotType.WEAPON,  index = 6, x =  2, y =  0, locked = true, unlockCost = 500L),
+                Slot(type = SlotType.WEAPON,  index = 7, x = -2, y =  0, locked = true, unlockCost = 500L),
+                Slot(type = SlotType.SHIELD,  index = 8, x =  0, y =  2, locked = true, unlockCost = 500L),
+                Slot(type = SlotType.SHIELD,  index = 9, x =  0, y = -2, locked = true, unlockCost = 500L),
+                Slot(type = SlotType.ENGINE,  index = 10, x =  2, y = -2, locked = true, unlockCost = 500L),
+                Slot(type = SlotType.ENGINE,  index = 11, x = -2, y =  2, locked = true, unlockCost = 500L),
             )
         )
     } else base

@@ -1950,6 +1950,37 @@ private fun OnCraftApp(root: RootSlices) {
                                             root.session.playerEngine.restore(newState)
                                         }
                                     },
+                                    onUnlock = { slotIndex ->
+                                        scope.launch {
+                                            val ps = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
+                                            val curShip = ps.activeShip ?: return@launch
+                                            val slot = curShip.slots.firstOrNull { it.index == slotIndex }
+                                                ?: return@launch
+                                            val cost = slot.unlockCost ?: return@launch
+
+                                            // TD-52 Ф3: трата кредитов на разблокировку.
+                                            val spendResult = root.session.playerEngine.spendCredits(cost)
+                                            if (spendResult is Result.Success) {
+                                                val newState = (spendResult.value as? PlayerState.Active)
+                                                    ?: return@launch
+                                                val newSlots = curShip.slots.map { s ->
+                                                    if (s.index == slotIndex) {
+                                                        s.copy(locked = false, unlockCost = null)
+                                                    } else {
+                                                        s
+                                                    }
+                                                }
+                                                val newShip = curShip.copy(slots = newSlots)
+                                                val finalState = newState.copy(
+                                                    ships = newState.ships.filter { it.id != curShip.id } + newShip,
+                                                    activeShipId = curShip.id,
+                                                    version = newState.version + 1,
+                                                )
+                                                root.session.playerEngine.restore(finalState)
+                                            }
+                                        }
+                                    },
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }
