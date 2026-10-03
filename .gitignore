@@ -21,3 +21,15 @@ saves/
 
 # IDE gigaCode
 .idea/gigaCode/
+
+# TD-52 ext: временные скрипты отладки
+*.ps1
+!gradlew*.ps1
+
+# IDE
+.gigaide/
+
+# Скриншоты отладки
+screenshot*.png
+ship_screen.png
+capture*.png
