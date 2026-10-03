@@ -232,10 +232,8 @@ fun ShipScreen(
                                                 // Компенсация: boundsInRoot относительно всего окна, ghost
                                                 // рисуется в ShipScreen Box → вычитаем верхнюю границу.
                                                 dragPosition = itemTopLeft - screenTopLeft + offset
-                                                println("[DND] drag start: ${item.id} at $dragPosition")
                                             },
                                             onDragEnd = {
-                                                println("[DND] drag end: ${item.id}")
                                                 // TD-52 Ф2d: hit-test слотов при drop.
                                                 val cb = canvasBounds
                                                 val sb = screenBounds
@@ -274,10 +272,8 @@ fun ShipScreen(
                                                         val moduleBp = inventory.find(item.id)?.templateId?.let { modules[it] }
                                                         if (moduleBp != null && moduleBp.type == hitSlot.type) {
                                                             if (hitSlot.isEmpty) {
-                                                                println("[DND] drop install → slot ${hitSlot.index}")
                                                                 onInstall(hitSlot.index, item.id)
                                                             } else {
-                                                                println("[DND] drop swap → slot ${hitSlot.index}")
                                                                 onSwap(hitSlot.index, item.id)
                                                             }
                                                         }
@@ -287,7 +283,6 @@ fun ShipScreen(
                                                 dragPosition = Offset.Zero
                                             },
                                             onDragCancel = {
-                                                println("[DND] drag cancel: ${item.id}")
                                                 dragItemId = null
                                                 dragPosition = Offset.Zero
                                             },
