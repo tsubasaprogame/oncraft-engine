@@ -75,4 +75,22 @@ object ActivityEventFactory {
         activityId = activityId,
         giverId = giverId,
     )
+
+    /**
+     * TD-21.2: activity предложена игроку (source PLANET / EVENT).
+     * Публикуется при auto-accept из события.
+     */
+    fun offered(
+        playerId: String,
+        activity: Activity,
+        sourceId: String? = null,
+    ): org.oncraft.event.model.ActivityOfferedEvent =
+        org.oncraft.event.model.ActivityOfferedEvent(
+            eventId = org.oncraft.event.model.EventFactory.nextId(),
+            timestampMs = org.oncraft.event.model.EventFactory.now(),
+            playerId = playerId,
+            activityId = activity.id,
+            source = activity.source.name,
+            sourceId = sourceId,
+        )
 }

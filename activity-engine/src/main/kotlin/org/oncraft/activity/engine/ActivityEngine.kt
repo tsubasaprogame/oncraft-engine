@@ -269,6 +269,40 @@ class ActivityEngine(
     }
 
     /**
+     * TD-21.2: строковый ключ события для матчинга Activity.eventKind.
+     * Используется для source=EVENT activities.
+     */
+    private fun eventKindOf(event: org.oncraft.event.model.GameEvent): String? =
+        when (event) {
+            is org.oncraft.event.model.ShipKilledEvent -> "ship_killed"
+            is org.oncraft.event.model.WorldEventOccurredEvent -> event.eventKind
+            is org.oncraft.event.model.SystemJumpedEvent -> "system_jumped"
+            is org.oncraft.event.model.PlanetLandedEvent -> "planet_landed"
+            else -> null
+        }
+
+    /**
+     * TD-21.2: матчит ли activity событие-триггер.
+     * - PLANET: activity.planetId == PlanetLandedEvent.planetId.
+     * - EVENT: activity.eventKind == eventKindOf(event).
+     * Не проверяет active/completed — это делает вызывающий (ActivitySlices.acceptLocked).
+     */
+    fun matchesTrigger(activity: Activity, event: org.oncraft.event.model.GameEvent): Boolean {
+        return when (activity.source) {
+            org.oncraft.activity.model.ActivitySource.PLANET -> {
+                activity.planetId != null &&
+                    event is org.oncraft.event.model.PlanetLandedEvent &&
+                    event.planetId == activity.planetId
+            }
+            org.oncraft.activity.model.ActivitySource.EVENT -> {
+                activity.eventKind != null &&
+                    eventKindOf(event) == activity.eventKind
+            }
+            else -> false
+        }
+    }
+
+    /**
      * Матчит ли condition на событие.
      * MVP: TALK_TO, KILL, VISIT, WAIT, DELIVER.
      * CHOICE — через chooseStep().

@@ -95,46 +95,85 @@ class ActivitySlices(
      */
     suspend fun accept(activityId: String): Boolean {
         System.err.println("[Activity] accept called: $activityId")
-        return mutex.withLock {
-            val currentState = readPlayerState() ?: return@withLock false
-            if (currentState.activities.isActive(activityId)) {
-                System.err.println("[Activity] $activityId already active — skip")
-                return@withLock false
-            }
-            val activity = registry.get(activityId)
-            if (activity == null) {
-                System.err.println("[Activity] $activityId not found in registry")
-                return@withLock false
-            }
-            if (!activity.repeatable && currentState.activities.isCompleted(activityId)) {
-                System.err.println("[Activity] $activityId completed (non-repeatable) — skip")
-                return@withLock false
-            }
-            val newActivitiesState = engine.start(
-                activityId = activityId,
-                currentState = currentState.activities,
-                currentTick = currentTick,
+        return mutex.withLock { acceptLocked(activityId) }
+    }
+
+    /**
+     * TD-21.2: тело accept без mutex.withLock — для вызова из
+     * offerFromEvent (уже держит mutex). Публичный accept — обёртка.
+     */
+    private suspend fun acceptLocked(activityId: String): Boolean {
+        val currentState = readPlayerState() ?: return false
+        if (currentState.activities.isActive(activityId)) {
+            System.err.println("[Activity] $activityId already active — skip")
+            return false
+        }
+        val activity = registry.get(activityId)
+        if (activity == null) {
+            System.err.println("[Activity] $activityId not found in registry")
+            return false
+        }
+        if (!activity.repeatable && currentState.activities.isCompleted(activityId)) {
+            System.err.println("[Activity] $activityId completed (non-repeatable) — skip")
+            return false
+        }
+        val newActivitiesState = engine.start(
+            activityId = activityId,
+            currentState = currentState.activities,
+            currentTick = currentTick,
+        )
+        if (newActivitiesState == currentState.activities) {
+            System.err.println("[Activity] $activityId no state change — skip")
+            return false
+        }
+        // TD-21.6-d: auto-track новая Activity, чтобы игрок видел её в HUD.
+        val trackedState = if (newActivitiesState.trackedIds.contains(activityId)) {
+            newActivitiesState
+        } else {
+            newActivitiesState.toggleTracked(activityId)
+        }
+        val updated = currentState.copy(activities = trackedState)
+        playerEngine.restore(updated)
+        eventBus.publish(
+            ActivityEventFactory.started(
+                playerId = playerId,
+                activity = activity,
             )
-            if (newActivitiesState == currentState.activities) {
-                System.err.println("[Activity] $activityId no state change — skip")
-                return@withLock false
+        )
+        System.err.println("[Activity] $activityId accepted (state saved)")
+        return true
+    }
+
+    /**
+     * TD-21.2: auto-accept activity по событию (source PLANET / EVENT).
+     * Skyrim-style: триггер активирует activity мгновенно.
+     * ВНИМАНИЕ: вызывается из processEvent (уже держит mutex).
+     */
+    private suspend fun offerFromEvent(event: GameEvent) {
+        val all = registry.all()
+        for (activity in all) {
+            if (activity.source == org.oncraft.activity.model.ActivitySource.PLANET ||
+                activity.source == org.oncraft.activity.model.ActivitySource.EVENT
+            ) {
+                if (engine.matchesTrigger(activity, event)) {
+                    val sourceId = when (activity.source) {
+                        org.oncraft.activity.model.ActivitySource.PLANET -> activity.planetId
+                        org.oncraft.activity.model.ActivitySource.EVENT -> activity.eventKind
+                        else -> null
+                    }
+                    val accepted = acceptLocked(activity.id)
+                    if (accepted) {
+                        System.err.println("[Activity] auto-offered from ${activity.source}: ${activity.id}")
+                        eventBus.publish(
+                            ActivityEventFactory.offered(
+                                playerId = playerId,
+                                activity = activity,
+                                sourceId = sourceId,
+                            )
+                        )
+                    }
+                }
             }
-            // TD-21.6-d: auto-track новая Activity, чтобы игрок видел её в HUD.
-            val trackedState = if (newActivitiesState.trackedIds.contains(activityId)) {
-                newActivitiesState
-            } else {
-                newActivitiesState.toggleTracked(activityId)
-            }
-            val updated = currentState.copy(activities = trackedState)
-            playerEngine.restore(updated)
-            eventBus.publish(
-                ActivityEventFactory.started(
-                    playerId = playerId,
-                    activity = activity,
-                )
-            )
-            System.err.println("[Activity] $activityId accepted (state saved)")
-            true
         }
     }
 
@@ -216,6 +255,15 @@ class ActivitySlices(
 
     private suspend fun processEvent(event: GameEvent) {
         System.err.println("[Activity] processEvent: ${event::class.simpleName}")
+
+        // TD-21.2: сначала — auto-accept новых activity по триггеру.
+        try {
+            offerFromEvent(event)
+        } catch (e: Exception) {
+            System.err.println("[Activity] offerFromEvent failed: ${e.message}")
+        }
+
+        // Затем — прогресс уже активных.
         val currentState = readPlayerState() ?: return
         val result = engine.progress(
             event = event,

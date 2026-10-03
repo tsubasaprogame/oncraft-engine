@@ -23,6 +23,10 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("version") val version: Int = 1,
     @JsonProperty("giverFacilityId") val giverFacilityId: String? = null,
     @JsonProperty("giverNpcId") val giverNpcId: String? = null,
+    // TD-21.2: источник PLANET — на какой планете появляется.
+    @JsonProperty("planetId") val planetId: String? = null,
+    // TD-21.2: источник EVENT — какой eventKind триггерит (ship_killed, faction_control_changed, ...).
+    @JsonProperty("eventKind") val eventKind: String? = null,
     @JsonProperty("returnToGiver") val returnToGiver: Boolean = false,
     @JsonProperty("turnInDialogueId") val turnInDialogueId: String? = null,
     @JsonProperty("turnInFacilityId") val turnInFacilityId: String? = null,
@@ -51,6 +55,14 @@ data class Activity @JsonCreator constructor(
     @get:JsonIgnore
     val isAvailableAtStation: Boolean
         get() = source == ActivitySource.STATION && giverFacilityId != null
+
+    @get:JsonIgnore
+    val isAvailableAtPlanet: Boolean
+        get() = source == ActivitySource.PLANET && planetId != null
+
+    @get:JsonIgnore
+    val isAvailableOnEvent: Boolean
+        get() = source == ActivitySource.EVENT && eventKind != null
 
     @get:JsonIgnore
     val hasTurnInStep: Boolean
