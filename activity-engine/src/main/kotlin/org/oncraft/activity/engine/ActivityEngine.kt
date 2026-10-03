@@ -284,10 +284,18 @@ class ActivityEngine(
     /**
      * TD-21.2: матчит ли activity событие-триггер.
      * - PLANET: activity.planetId == PlanetLandedEvent.planetId.
-     * - EVENT: activity.eventKind == eventKindOf(event).
+     * - EVENT: activity.eventKind == eventKindOf(event) + (для kill-подобных)
+     *   shooterId == playerId + (если задан eventFactionId) targetFaction match.
      * Не проверяет active/completed — это делает вызывающий (ActivitySlices.acceptLocked).
+     *
+     * TD-21.2-fix: playerId добавлен как параметр для фильтрации "убийца = игрок".
+     * Движок остаётся stateless (не хранит playerId в конструкторе).
      */
-    fun matchesTrigger(activity: Activity, event: org.oncraft.event.model.GameEvent): Boolean {
+    fun matchesTrigger(
+        activity: Activity,
+        event: org.oncraft.event.model.GameEvent,
+        playerId: String,
+    ): Boolean {
         return when (activity.source) {
             org.oncraft.activity.model.ActivitySource.PLANET -> {
                 activity.planetId != null &&
@@ -295,8 +303,19 @@ class ActivityEngine(
                     event.planetId == activity.planetId
             }
             org.oncraft.activity.model.ActivitySource.EVENT -> {
-                activity.eventKind != null &&
-                    eventKindOf(event) == activity.eventKind
+                if (activity.eventKind == null) return false
+                if (eventKindOf(event) != activity.eventKind) return false
+
+                // TD-21.2-fix: для kill-подобных событий — только убийца = игрок.
+                if (event is org.oncraft.event.model.ShipKilledEvent) {
+                    if (event.shooterId != playerId) return false
+                    if (activity.eventFactionId != null &&
+                        event.targetFaction != activity.eventFactionId
+                    ) {
+                        return false
+                    }
+                }
+                true
             }
             else -> false
         }

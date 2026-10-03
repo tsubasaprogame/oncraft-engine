@@ -155,7 +155,7 @@ class ActivitySlices(
             if (activity.source == org.oncraft.activity.model.ActivitySource.PLANET ||
                 activity.source == org.oncraft.activity.model.ActivitySource.EVENT
             ) {
-                if (engine.matchesTrigger(activity, event)) {
+                if (engine.matchesTrigger(activity, event, playerId)) {
                     val sourceId = when (activity.source) {
                         org.oncraft.activity.model.ActivitySource.PLANET -> activity.planetId
                         org.oncraft.activity.model.ActivitySource.EVENT -> activity.eventKind

@@ -27,6 +27,9 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("planetId") val planetId: String? = null,
     // TD-21.2: источник EVENT — какой eventKind триггерит (ship_killed, faction_control_changed, ...).
     @JsonProperty("eventKind") val eventKind: String? = null,
+    // TD-21.2-fix: для kill-подобных событий — какая фракция жертвы
+    // активирует activity (напр. "pirates"). Если null — матч по eventKind.
+    @JsonProperty("eventFactionId") val eventFactionId: String? = null,
     @JsonProperty("returnToGiver") val returnToGiver: Boolean = false,
     @JsonProperty("turnInDialogueId") val turnInDialogueId: String? = null,
     @JsonProperty("turnInFacilityId") val turnInFacilityId: String? = null,

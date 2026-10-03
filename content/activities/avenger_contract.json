@@ -21,6 +21,7 @@
   },
   "source": "EVENT",
   "eventKind": "ship_killed",
+  "eventFactionId": "pirates",
   "repeatable": false,
   "version": 1,
   "tags": ["bounty", "event"]
