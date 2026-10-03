@@ -199,7 +199,11 @@ class ActivitySlices(
             applyRewards(result.pendingRewards)
             applyActions(result.pendingActions)
 
-            val updated = currentState.copy(activities = result.newState)
+            // TD-21.6-f-reward-fix: applyRewards мутирует PlayerState через
+            // playerEngine.addCredits/addReputation. Читаем state ЗАНОВО,
+            // чтобы credits/reputation не были затёрты старым снимком при restore.
+            val freshState = readPlayerState() ?: return@withLock false
+            val updated = freshState.copy(activities = result.newState)
             playerEngine.restore(updated)
 
             result.publishedEvents.forEach { eventBus.publish(it) }
