@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -369,7 +370,26 @@ fun ShipScreen(
                                 fontSize = 13.sp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { selectedModule = if (isSelected) null else item.id }
+                                    .pointerInput(item.id) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                selectedModule = if (isSelected) null else item.id
+                                            },
+                                            onDoubleTap = {
+                                                // TD-52: double-click — авто-install в первый подходящий слот.
+                                                val bp = modules[item.templateId]
+                                                if (bp != null) {
+                                                    val target = ship.slots.firstOrNull {
+                                                        !it.locked && it.isEmpty && it.type == bp.type
+                                                    }
+                                                    if (target != null) {
+                                                        onInstall(target.index, item.id)
+                                                        selectedModule = null
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
                                     .pointerInput(item.id) {
                                         detectDragGestures(
                                             onDragStart = { offset ->
