@@ -1,10 +1,7 @@
-# OnCraft — AI Context (2026-10-03, v8.9)
+# OnCraft — AI Context (2026-10-03, v8.10)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-21.2 (Sources PLANET + EVENT) — PLANET ✅ playtest,
-> EVENT 🟡 pending playtest. Готовы к экономике (TD-22/23).
-> v8.9: PLANET auto-accept (Mars Survey), EVENT auto-accept (Avenger, не проверен).
-> v8.8: TD-52 полностью + drag slot↔slot/inventory + double-click.
+> Обновлён: TD-52-ext-fix (panel bounds + подсветка). Сессия закрыта.
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -682,6 +679,9 @@ Main.kt → RootSlices.bootstrap.
 - Activity.matchesTrigger + eventKindOf.
 - acceptLocked (deadlock-fix).
 
+**v8.10 (2026-10-03):**
+- TD-52-ext-fix: drag slot→inventory — panel bounds (onGloballyPositioned до padding) + компенсация координат + подсветка панели (синий 0x6642A5F5).
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -718,6 +718,7 @@ Main.kt → RootSlices.bootstrap.
 5. **Техдолги:**
    - ActivityRegistry: индекс source → activities.
    - TD-52-ext-linked, TD-52-ext-feedback, TD-52-polish.
+   - TD-52-ext-fix-inventory: panelHighlighted не обновляется при drag из inventory (для slot→inventory работает).
    - TD-21.6-f-cleanup, TD-21.6-f-unify.
    - Gradle daemon: DirectoryNotEmptyException.
 
