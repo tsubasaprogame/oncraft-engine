@@ -100,6 +100,8 @@ fun ShipScreen(
         var canvasBounds by remember { mutableStateOf<Rect?>(null) }
         // TD-52 Ф2d-ext: bounds inventory panel для drop slot→inventory.
         var panelBounds by remember { mutableStateOf<Rect?>(null) }
+        // TD-52-ext-fix: подсветка панели при наведении drag.
+        var panelHighlighted by remember { mutableStateOf(false) }
         // TD-52 Ф2d-ext: источник drag (inventory ИЛИ slot).
         var dragSource by remember { mutableStateOf<DragSource?>(null) }
         val density = LocalDensity.current
@@ -198,6 +200,18 @@ fun ShipScreen(
         val onSlotDrag: (Offset) -> Unit = { dragAmount ->
             dragPosition += dragAmount
             hoverSlot = computeSlotAt(dragPosition)
+            // TD-52-ext-fix: подсветка панели при наведении.
+            val pb = panelBounds
+            val sb = screenBounds
+            panelHighlighted = pb != null && sb != null && run {
+                val localPanel = Rect(
+                    left = pb.left - sb.left,
+                    top = pb.top - sb.top,
+                    right = pb.right - sb.left,
+                    bottom = pb.bottom - sb.top,
+                )
+                localPanel.contains(dragPosition)
+            }
         }
         // TD-52 Ф2d-ext: общая логика drop — вызывается из onDragEnd inventory
         // и из onSlotDragEnd. НЕ сбрасывает state — только выполняет действие.
@@ -222,7 +236,18 @@ fun ShipScreen(
                 }
                 is DragSource.FromSlot -> {
                     val pb = panelBounds
-                    val isOverPanel = pb != null && pb.contains(dragPosition)
+                    val sb = screenBounds
+                    // TD-52-ext-fix: dragPosition в ShipScreen-локальных координатах,
+                    // panelBounds в root. Компенсация как в computeSlotAt.
+                    val isOverPanel = pb != null && sb != null && run {
+                        val localPanel = Rect(
+                            left = pb.left - sb.left,
+                            top = pb.top - sb.top,
+                            right = pb.right - sb.left,
+                            bottom = pb.bottom - sb.top,
+                        )
+                        localPanel.contains(dragPosition)
+                    }
                     when {
                         isOverPanel -> {
                             onUninstall(src.slotIndex)
@@ -255,11 +280,13 @@ fun ShipScreen(
             dragSource = null
             dragPosition = Offset.Zero
             hoverSlot = null
+            panelHighlighted = false
         }
         val onSlotDragCancel: () -> Unit = {
             dragSource = null
             dragPosition = Offset.Zero
             hoverSlot = null
+            panelHighlighted = false
         }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
@@ -335,11 +362,13 @@ fun ShipScreen(
                 modifier = Modifier
                     .width(320.dp)
                     .fillMaxHeight()
-                    .background(Color(0xFF0F172A))
-                    .padding(16.dp)
+                    .background(
+                        if (panelHighlighted) Color(0x6642A5F5) else Color(0xFF0F172A)
+                    )
                     .onGloballyPositioned { coords ->
                         panelBounds = coords.boundsInRoot()
                     }
+                    .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 val items = inventory.all()
