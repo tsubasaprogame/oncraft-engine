@@ -1,10 +1,11 @@
-# OnCraft — AI Context (2026-10-03, v8.6)
+# OnCraft — AI Context (2026-10-03, v8.7)
 
 > Скидывать первым сообщением в новой сессии.
-> Обновлён: TD-52 Ф2d закрыт (drag-and-drop). ShipScreen полностью готов.
-> v8.6: DnD между inventory и слотами (drag source + ghost + hit-test drop).
-> Техдолги: Ф2d-hover, 6 кораблей в ships[] (SessionSlices).
-> v8.5: TD-52 Ф3 (unlock slots).
+> Обновлён: TD-21.6-f закрыт (inline hub-диалог без delay),
+> reward-fix (награда не теряется), ship-dupes-fix, compile-break-fix.
+> v8.7: DialogueHost + overlay, completeTurnIn читает state после applyRewards,
+> activeShip вместо legacy ship, exhaustive when в PlayerDialogueActionApplier.
+> v8.6: TD-52 Ф2d (drag-and-drop) + Ф2d-hover (подсветка).
 ## TL;DR
 
 - **Проект:** OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -13,9 +14,9 @@
 - **Терминал:** PowerShell 5.1, UTF-8 через `chcp 65001`
 - **Состояние:** 59 модулей, 93+ события, играбельная демка с меню, звуком, настройками, тактическим боем, посадкой/взлётом, Activities MVP + hub-диалоги, read-only экран корабля.
 - **Фазы:** 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E через диалог).
-- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф3 + Ф2d (ShipScreen: read-only + hex-canvas + inventory + install/uninstall/swap + unlock slots + drag-and-drop)**.
+- **Закрыто:** TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, **TD-6c (AppContext → 7 slices)**, **TD-21 MVP (Activities + 6 condition-types)**, **TD-21.1 (HUD tracking)**, **TD-21.6-d (turn-in flow)**, **TD-21.6-e (hub-диалоги + auto-open)**, **TD-52 Ф1-Ф3 + Ф2d + Ф2d-hover (ShipScreen полностью)**, **TD-21.6-f (inline hub-диалог)**, **reward-fix + ship-dupes + compile-break-fix**.
 - **Отменено:** TD-5 (@JsonCreator — правило было неверным).
-- **Следующее:** TD-52 Ф2d-hover (техдолг) → TD-21.6-f → TD-21.2 → cleanup → экономика.
+- **Следующее:** TD-21.2 (Sources PLANET + EVENT) → TD-21.3 (Actions) → Cleanup → Экономика (TD-22/23).
 - **Три слоя:** алгоритм (код) / профиль (data) / контент (data). См. §2.0.
 - **Ядро проекта:** модульность всего. Любой элемент — blueprint. Собери что хочешь быстро.
 - **Позиционирование:** «Space Rangers 2 + кооп». Не MMO. Платформа, не игра.
@@ -153,7 +154,27 @@
   - Handler в Main.kt: `StartActivity → activitySlices.accept`, `CompleteActivity → completeTurnIn`.
   - `earth_spaceport_hub.json` — hub с динамическими choices (взять/сдать).
   - Слои: `:dialogue-model`, `:dialogue-engine`, `:activity-model`, `:slices-session`, UI.
-   - ⚠️ TD-21.6-f: `delay(700)` в auto-open — fragile, заменить на inline-рендер.
+
+**TD-21.6-f (inline hub-диалог, v8.7):** ✅
+- `DialogueHost` — top-level composable в Main.kt (вынесен из `is Screen.Dialogue`).
+- `activeDialogueOverlay: Pair<dialogueId, npcId>?` — state в OnCraftApp.
+- Auto-open в `is Screen.Facility`: `activeDialogueOverlay = hub to npc` вместо `navigateTo(Screen.Dialogue)`.
+- `onTalk` hub-ветка: через overlay (BAR/tutorial — fallback `navigateTo`).
+- **`delay(700)` убран** — race-условие crossfade больше не существует.
+- Оверлей непрозрачный (`DialogueScreen` имеет `fillMaxSize + background`), Facility под ним не виден.
+- Техдолг: TD-21.6-f-cleanup (formatting Box, полупрозрачный фон).
+
+**Reward-fix (v8.7):** ✅
+- `ActivitySlices.completeTurnIn`: `readPlayerState()` **после** `applyRewards` (иначе credits/reputation затирались старым снимком при `restore`).
+- Известный паттерн: если мутируешь state через `playerEngine.addX` и потом `restore(snapshot)`, читай state ЗАНОВО.
+
+**ship-dupes-fix (v8.7):** ✅
+- `SessionSlices`: `initialPlayer.activeShip ?: createStarterShip(...)` вместо legacy `initialPlayer.ship`.
+- Причина: `withShip` всегда обнуляет legacy `ship`, на каждом запуске создавался новый → `ships[]` рос.
+
+**compile-break-fix (v8.7):** ✅
+- `PlayerDialogueActionApplier`: добавлены ветки `StartActivity`/`CompleteActivity` → `Result.Success(Unit)` (no-op, склейка в Main.kt).
+- Латентный break из TD-21.6-e, маскировался Gradle-кэшем.
 
 **TD-52 ShipScreen (v8.6):** ✅ Ф1-Ф3 + Ф2d
 - `Screen.Ship` + кнопка 🛸 в PlayerHud.
@@ -615,6 +636,13 @@ Main.kt → RootSlices.bootstrap.
 **v8.6 (2026-10-03):**
 - TD-52 Ф2d: drag-and-drop (5 коммитов: инфра + drag source + ghost + drop + cleanup).
 
+**v8.7 (2026-10-03):**
+- TD-21.6-f: inline hub-диалог (DialogueHost + overlay + без delay).
+- Reward-fix: completeTurnIn читает state после applyRewards.
+- Ship-dupes-fix: activeShip вместо legacy ship.
+- Compile-break-fix: exhaustive when в PlayerDialogueActionApplier.
+- TD-52 Ф2d-hover: подсветка совместимых слотов + защита swap.
+
 ### ❌ ОТМЕНЕНО
 **TD-5** — правило про @JsonCreator было неверным.
 
@@ -643,13 +671,15 @@ Main.kt → RootSlices.bootstrap.
 
 **Следующая сессия:**
 
-1. **TD-52 Ф2d-hover:** hover-highlight target-слота при drag. 30 мин.
-2. **TD-52-ship-dupes:** `SessionSlices` создаёт новый ship при `player.ship == null`
-   (legacy). Фикс: если `ships` не пусто, использовать `ships[0]`. 30 мин.
-3. **TD-21.6-f:** delay(700) → inline-рендер. 30 мин.
-4. **TD-21.2 (Sources PLANET + EVENT).**
-5. **Cleanup** — MissionScreen, :parser-qm.
-6. **Экономика (TD-22/23).**
+1. **TD-21.2 (Sources PLANET + EVENT):** PLANET через LandingCompletedEvent,
+   EVENT через WorldEventOccurredEvent. 2-3 ч.
+2. **TD-21.3 (Actions):** UNLOCK_ACTIVITY, SET_FLAG, PUBLISH_EVENT. 2 ч.
+3. **Cleanup** — MissionScreen, :parser-qm, content/missions. 1 ч.
+4. **Экономика (TD-22/23)** — core loop.
+5. **Техдолги:**
+   - TD-21.6-f-cleanup: formatting Box, полупрозрачный фон overlay.
+   - TD-21.6-f-unify: BAR/tutorial на overlay.
+   - Gradle daemon: DirectoryNotEmptyException при `clean` на Windows.
 
 ### 🟠 АПП-СПИСОК (порядок по приоритету)
 **P0 (сутки-полтора):**
@@ -1343,7 +1373,7 @@ Loaded 1 dialogues
 
 ## 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
 
-**Следующая сессия: TD-52 Ф2d-hover (техдолг) → TD-52-ship-dupes → TD-21.6-f.**
+**Следующая сессия: TD-21.2 (Sources PLANET + EVENT) → TD-21.3 (Actions) → Cleanup → Экономика.**
 
 **Привычки:**
 - Push после каждого TD.
@@ -1355,6 +1385,9 @@ Loaded 1 dialogues
 - **Race condition:** для любых мутаций PlayerState читать
   `playerEngine.current()` (live), а не snapshot `player`. Урок TD-52 Ф2c.
 - LayerRulesTest — защита от регрессий слоёв.
+- **После правок sealed interface / enum — обязательно
+  `clean :ui-desktop:compileKotlin`** перед push. Gradle-кэш
+  маскирует латентные compile-break'и (урок TD-21.6-e → f).
 
 **Осторожно:**
 - KDoc с кириллицей в PowerShell — кракозябры. Норм.
@@ -1362,10 +1395,13 @@ Loaded 1 dialogues
 - LayerRulesTest не проверяет .gradle.kts.
 - Kotlin daemon иногда падает с DirectoryNotEmptyException (Windows temp) —
   fallback компилирует. Не критично.
+- **`readPlayerState()` после мутаций PlayerState:** если мутируешь
+  через `playerEngine.addX` и потом `restore(snapshot)` — читай state
+  заново, иначе snapshot затрёт изменения (урок reward-fix).
 
 **TD-52 оставшиеся фазы:**
 - ~~Ф2d (drag-and-drop)~~ — закрыто v8.6.
-- **Ф2d-hover (техдолг):** подсветка target-слота при drag. 30 мин.
+- ~~Ф2d-hover~~ — закрыто v8.7.
 - ~~Ф3 (unlock)~~ — закрыто v8.5.
 
 ### 17.14 Activity UX — Skyrim-style
