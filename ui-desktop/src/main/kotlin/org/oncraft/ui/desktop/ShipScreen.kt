@@ -54,6 +54,7 @@ fun ShipScreen(
     onUninstall: (slotIndex: Int) -> Unit,
     onSwap: (slotIndex: Int, newInstanceId: String) -> Unit,
     onUnlock: (slotIndex: Int) -> Unit,
+    unlockError: String? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -145,6 +146,15 @@ fun ShipScreen(
                         .fillMaxWidth()
                         .weight(1f, fill = true),
                 )
+
+                if (unlockError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = unlockError,
+                        color = Color(0xFFFF7043),
+                        fontSize = 13.sp,
+                    )
+                }
             }
 
             // ПРАВАЯ ЧАСТЬ — inventory panel (TD-52 Ф2b + Ф2c)

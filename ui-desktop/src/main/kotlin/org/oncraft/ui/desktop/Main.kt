@@ -198,6 +198,9 @@ private fun OnCraftApp(root: RootSlices) {
     var autoContinue by remember { mutableStateOf(false) }
     var pendingAbort by remember { mutableStateOf(false) }
     var player by remember { mutableStateOf<PlayerState.Active?>(null) }
+
+    // TD-52 Ф3: сообщение об ошибке разблокировки.
+    var unlockError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
@@ -1978,9 +1981,13 @@ private fun OnCraftApp(root: RootSlices) {
                                                     version = newState.version + 1,
                                                 )
                                                 root.session.playerEngine.restore(finalState)
+                                                unlockError = null
+                                            } else {
+                                                unlockError = "Мало кредитов: нужно $cost"
                                             }
                                         }
                                     },
+                                    unlockError = unlockError,
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }
