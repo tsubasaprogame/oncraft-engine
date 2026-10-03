@@ -175,6 +175,119 @@ fun main() = application {
     }
 }
 
+/**
+ * TD-21.6-f: хост рендера диалога.
+ * Используется из `is Screen.Dialogue ->` (fallback) и будет использован
+ * из `is Screen.Facility ->` (inline overlay поверх FacilityScreen).
+ * Поведение — извлечено из исходного блока is Screen.Dialogue без изменений.
+ */
+@Composable
+private fun DialogueHost(
+    dialogueId: String,
+    npcId: String,
+    root: RootSlices,
+    messages: org.oncraft.i18n.Messages,
+    player: PlayerState.Active?,
+    sessionId: String?,
+    tick: Int,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onSessionCreated: (String) -> Unit,
+    onSessionCleared: () -> Unit,
+    onTickAdvance: () -> Unit,
+    onPlayerRefresh: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val de = root.domain.dialogueEngine
+    val registry = root.registry.dialogue
+    val dialogue = registry.get(dialogueId)
+
+    if (dialogue == null) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) {
+            Text("Dialogue not found: $dialogueId", color = Color.Red)
+        }
+    } else {
+        LaunchedEffect(dialogueId) {
+            val r = de.start(dialogueId, npcId, "local_player")
+            if (r is Result.Success) {
+                onSessionCreated(r.value.sessionId)
+            }
+        }
+
+        val sid = sessionId
+        if (sid == null) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            val session = de.getSession(sid)
+            if (session == null) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Text("Session lost", color = Color.Red)
+                }
+            } else {
+                val context = org.oncraft.dialogue.engine.DialogueContext(
+                    activeActivityIds = player?.activities?.active?.keys?.toSet() ?: emptySet(),
+                    readyToTurnInActivityIds = player?.activities?.active?.values
+                        ?.filter { it.readyToTurnIn }
+                        ?.map { it.activityId }
+                        ?.toSet() ?: emptySet(),
+                )
+                val choices = de.getActiveChoices(sid, context)
+                val node = session.dialogue.findNode(session.state.currentNodeId)
+                if (node != null) {
+                    key(tick) {
+                        DialogueScreen(
+                            dialogueTitle = session.dialogue.title,
+                            currentNode = node,
+                            availableChoices = choices,
+                            onChoiceClick = { choiceId ->
+                                scope.launch {
+                                    val r = de.selectChoice(sid, choiceId, context)
+                                    if (r is Result.Success) {
+                                        val exec = r.value
+                                        exec.executedActions.forEach { action ->
+                                            val applyResult = when (action) {
+                                                is DialogueAction.StartActivity -> {
+                                                    root.session.activitySlices.accept(action.activityId)
+                                                    Result.Success(Unit)
+                                                }
+                                                is DialogueAction.CompleteActivity -> {
+                                                    root.session.activitySlices.completeTurnIn(action.activityId)
+                                                    Result.Success(Unit)
+                                                }
+                                                else -> root.session.dialogueActionApplier.apply(action)
+                                            }
+                                            if (applyResult is Result.Failure) {
+                                                System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
+                                            }
+                                        }
+                                        onPlayerRefresh()
+                                        if (exec.nextNodeId == null) {
+                                            de.closeSession(sid)
+                                            onSessionCleared()
+                                            onBack()
+                                        } else {
+                                            onTickAdvance()
+                                        }
+                                    } else {
+                                        System.err.println("[Dialogue] select failed")
+                                    }
+                                }
+                            },
+                            onClose = {
+                                de.closeSession(sid)
+                                onSessionCleared()
+                                onBack()
+                            },
+                            messages = messages,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun OnCraftApp(root: RootSlices) {
     var playerRefresh by remember { mutableStateOf(0) }
@@ -1382,108 +1495,28 @@ private fun OnCraftApp(root: RootSlices) {
                             }
                         }
                         is Screen.Dialogue -> {
-                            val de = root.domain.dialogueEngine
-                            val registry = root.registry.dialogue
-                            val dialogue = registry.get(s.dialogueId)
-                            
-                            if (dialogue == null) {
-                                Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                    Text("Dialogue not found: ${s.dialogueId}", color = Color.Red)
-                                }
-                            } else {
-                                LaunchedEffect(s.dialogueId) {
-                                    val r = de.start(s.dialogueId, s.npcId, "local_player")
-                                    if (r is Result.Success) {
-                                        dialogueSessionId = r.value.sessionId
-                                    }
-                                }
-                                
-                                val sessionId = dialogueSessionId
-                                if (sessionId == null) {
-                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                        CircularProgressIndicator()
-                                    }
-                                } else {
-                                    val session = de.getSession(sessionId)
-                                    if (session == null) {
-                                        Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                            Text("Session lost", color = Color.Red)
-                                        }
+                            DialogueHost(
+                                dialogueId = s.dialogueId,
+                                npcId = s.npcId,
+                                root = root,
+                                messages = messages,
+                                player = player,
+                                sessionId = dialogueSessionId,
+                                tick = dialogueTick,
+                                scope = scope,
+                                onSessionCreated = { dialogueSessionId = it },
+                                onSessionCleared = { dialogueSessionId = null },
+                                onTickAdvance = { dialogueTick++ },
+                                onPlayerRefresh = { playerRefresh++ },
+                                onBack = {
+                                    val fid = currentFacilityId ?: ""
+                                    if (fid.isNotBlank()) {
+                                        navigateTo(Screen.Facility(fid))
                                     } else {
-                                        // TD-21.6-e: activity conditions — фильтруем choices в hub-диалогах
-                                        // по состоянию активных Activity (без импорта :activity-model).
-                                        val context = org.oncraft.dialogue.engine.DialogueContext(
-                                            activeActivityIds = player?.activities?.active?.keys?.toSet() ?: emptySet(),
-                                            readyToTurnInActivityIds = player?.activities?.active?.values
-                                                ?.filter { it.readyToTurnIn }
-                                                ?.map { it.activityId }
-                                                ?.toSet() ?: emptySet(),
-                                        )
-                                        val choices = de.getActiveChoices(sessionId, context)
-                                        val node = session.dialogue.findNode(session.state.currentNodeId)
-                                        if (node != null) {
-                                            key(dialogueTick) {
-                                                DialogueScreen(
-                                                    dialogueTitle = session.dialogue.title,
-                                                    currentNode = node,
-                                                    availableChoices = choices,
-                                                    onChoiceClick = { choiceId ->
-                                                        scope.launch {
-                                                            val r = de.selectChoice(sessionId, choiceId, context)
-                                                            if (r is Result.Success) {
-                                                                val exec = r.value
-                                                                
-                                                                // Применить все actions последовательно
-                                                                exec.executedActions.forEach { action ->
-                                                                    val applyResult = when (action) {
-                                                                        // TD-21.6-e: Activity через dialogue — склеиваем здесь,
-                                                                        // т.к. Applier (:slices-player) не должен зависеть
-                                                                        // от ActivitySlices (:slices-session).
-                                                                        is DialogueAction.StartActivity -> {
-                                                                            root.session.activitySlices.accept(action.activityId)
-                                                                            Result.Success(Unit)
-                                                                        }
-                                                                        is DialogueAction.CompleteActivity -> {
-                                                                            root.session.activitySlices.completeTurnIn(action.activityId)
-                                                                            Result.Success(Unit)
-                                                                        }
-                                                                        else -> root.session.dialogueActionApplier.apply(action)
-                                                                    }
-                                                                    if (applyResult is Result.Failure) {
-                                                                        System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
-                                                                    }
-                                                                }
-                                                                playerRefresh++
-                                                                if (exec.nextNodeId == null) {
-                                                                    de.closeSession(sessionId)
-                                                                    dialogueSessionId = null
-                                                                    val fid = currentFacilityId ?: ""
-                                                                    if (fid.isNotBlank()) {
-                                                                        navigateTo(Screen.Facility(fid))
-                                                                    } else {
-                                                                        navigateTo(Screen.Planet(currentPlanetId ?: ""))
-                                                                    }
-                                                                } else {
-                                                                    dialogueTick++
-                                                                }
-                                                            } else {
-                                                                System.err.println("[Dialogue] select failed")
-                                                            }
-                                                        }
-                                                    },
-                                                    onClose = {
-                                                        de.closeSession(sessionId)
-                                                        dialogueSessionId = null
-                                                        val fid = currentFacilityId ?: ""
-                                                        navigateTo(Screen.Facility(fid))
-                                                    },
-                                                    messages = messages
-                                                )
-                                            }
-                                        }
+                                        navigateTo(Screen.Planet(currentPlanetId ?: ""))
                                     }
-                                }
-                            }
+                                },
+                            )
                         }
                         is Screen.TasksList -> {
                             // c.11.1: suspend-вызовы через produceState.
