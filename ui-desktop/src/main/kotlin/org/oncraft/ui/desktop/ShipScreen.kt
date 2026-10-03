@@ -51,6 +51,16 @@ import org.oncraft.entity.model.Slot
 import org.oncraft.ship.model.ShipInstance
 
 /**
+ * TD-52 Ф2d-ext: источник drag-and-drop.
+ * FromInventory — item из inventory panel.
+ * FromSlot — модуль, установленный в слоте.
+ */
+private sealed interface DragSource {
+    data class FromInventory(val instanceId: String) : DragSource
+    data class FromSlot(val slotIndex: Int) : DragSource
+}
+
+/**
  * TD-52 Фаза 1: read-only экран корабля.
  * Показывает характеристики, слоты, установленные модули.
  * Без install/uninstall — это Фаза 2.
@@ -63,6 +73,7 @@ fun ShipScreen(
     onInstall: (slotIndex: Int, instanceId: String) -> Unit,
     onUninstall: (slotIndex: Int) -> Unit,
     onSwap: (slotIndex: Int, newInstanceId: String) -> Unit,
+    onMoveModule: (fromIndex: Int, toIndex: Int) -> Unit,
     onUnlock: (slotIndex: Int) -> Unit,
     unlockError: String? = null,
     onBack: () -> Unit,
@@ -70,6 +81,8 @@ fun ShipScreen(
 ) {
         // TD-52 Ф2d: root-координаты каждого inventory item (обновляется при layout).
         val itemRootPositions = remember { mutableStateMapOf<String, Offset>() }
+        // TD-52 Ф2d-ext: root-координаты слотов (для drag из слота).
+        val slotRootPositions = remember { mutableStateMapOf<Int, Offset>() }
         var screenBounds by remember { mutableStateOf<Rect?>(null) }
     Box(
         modifier = modifier
@@ -82,10 +95,12 @@ fun ShipScreen(
         // TD-52 Ф2c: click-select state.
         var selectedSlot by remember { mutableStateOf<Int?>(null) }
         var selectedModule by remember { mutableStateOf<String?>(null) }
-        // TD-52 Ф2d: drag-and-drop state (инфраструктура, пока не используется).
-        var dragItemId by remember { mutableStateOf<String?>(null) }
         var dragPosition by remember { mutableStateOf(Offset.Zero) }
         var canvasBounds by remember { mutableStateOf<Rect?>(null) }
+        // TD-52 Ф2d-ext: bounds inventory panel для drop slot→inventory.
+        var panelBounds by remember { mutableStateOf<Rect?>(null) }
+        // TD-52 Ф2d-ext: источник drag (inventory ИЛИ slot).
+        var dragSource by remember { mutableStateOf<DragSource?>(null) }
         val density = LocalDensity.current
         // TD-52 Ф2d-hover: индекс слота под курсором при drag.
         var hoverSlot by remember { mutableStateOf<Int?>(null) }
@@ -129,10 +144,16 @@ fun ShipScreen(
         val computeSlotAt: (Offset) -> Int? = { pos ->
             val cb = canvasBounds
             val sb = screenBounds
-            // TD-52 Ф2d-hover: слот должен быть совместим с тащимым модулем.
-            val draggedBp = dragItemId?.let { id ->
-                inventory.find(id)?.templateId?.let { modules[it] }
+            // TD-52 Ф2d-ext: резолв типа модуля из источника drag.
+            val src = dragSource
+            val draggedTemplateId: String? = when (src) {
+                is DragSource.FromInventory -> inventory.find(src.instanceId)?.templateId
+                is DragSource.FromSlot -> ship.slots.firstOrNull { it.index == src.slotIndex }?.moduleId
+                null -> null
             }
+            val draggedBp = draggedTemplateId?.let { modules[it] }
+            // Источник — слот: не подсвечивать сам слот.
+            val sourceSlotIndex = (src as? DragSource.FromSlot)?.slotIndex
             if (cb != null && sb != null && draggedBp != null) {
                 val canvasCx = (cb.left - sb.left) + cb.width / 2f
                 val canvasCy = (cb.top - sb.top) + cb.height / 2f
@@ -151,6 +172,7 @@ fun ShipScreen(
                 val hexRadiusPx = hexRadiusDp * d
                 ship.slots.firstOrNull { slot ->
                     !slot.locked &&
+                        slot.index != sourceSlotIndex &&
                         slot.type == draggedBp.type &&
                         run {
                             val r = hexRadiusPx * slot.size
@@ -163,6 +185,80 @@ fun ShipScreen(
                         }
                 }?.index
             } else null
+        }
+        // TD-52 Ф2d-ext: drag из слота.
+        val onSlotDragStart: (Int, Offset) -> Unit = { slotIndex, offset ->
+            val slotTopLeft = slotRootPositions[slotIndex] ?: Offset.Zero
+            val screenTopLeft = screenBounds?.topLeft ?: Offset.Zero
+            dragSource = DragSource.FromSlot(slotIndex)
+            dragPosition = slotTopLeft - screenTopLeft + offset
+            hoverSlot = null
+        }
+        val onSlotDrag: (Offset) -> Unit = { dragAmount ->
+            dragPosition += dragAmount
+            hoverSlot = computeSlotAt(dragPosition)
+        }
+        // TD-52 Ф2d-ext: общая логика drop — вызывается из onDragEnd inventory
+        // и из onSlotDragEnd. НЕ сбрасывает state — только выполняет действие.
+        val performDrop: () -> Unit = {
+            val src = dragSource
+            val hitIndex = computeSlotAt(dragPosition)
+            when (src) {
+                is DragSource.FromInventory -> {
+                    if (hitIndex != null) {
+                        val hitSlot = ship.slots.firstOrNull { it.index == hitIndex }
+                        if (hitSlot != null && !hitSlot.locked) {
+                            val moduleBp = inventory.find(src.instanceId)?.templateId?.let { modules[it] }
+                            if (moduleBp != null && moduleBp.type == hitSlot.type) {
+                                if (hitSlot.isEmpty) {
+                                    onInstall(hitSlot.index, src.instanceId)
+                                } else {
+                                    onSwap(hitSlot.index, src.instanceId)
+                                }
+                            }
+                        }
+                    }
+                }
+                is DragSource.FromSlot -> {
+                    val pb = panelBounds
+                    val isOverPanel = pb != null && pb.contains(dragPosition)
+                    when {
+                        isOverPanel -> {
+                            onUninstall(src.slotIndex)
+                        }
+                        hitIndex != null && hitIndex != src.slotIndex -> {
+                            val fromSlot = ship.slots.firstOrNull { it.index == src.slotIndex }
+                            val toSlot = ship.slots.firstOrNull { it.index == hitIndex }
+                            if (fromSlot != null && toSlot != null) {
+                                val fromBp = fromSlot.moduleId?.let { modules[it] }
+                                val toBp = toSlot.moduleId?.let { modules[it] }
+                                if (fromBp != null) {
+                                    if (toSlot.isEmpty) {
+                                        if (toSlot.type == fromSlot.type) {
+                                            onMoveModule(src.slotIndex, hitIndex)
+                                        }
+                                    } else if (toBp != null && toBp.type == fromBp.type) {
+                                        onMoveModule(src.slotIndex, hitIndex)
+                                    }
+                                }
+                            }
+                        }
+                        else -> { /* no-op: мимо */ }
+                    }
+                }
+                null -> { /* no-op */ }
+            }
+        }
+        val onSlotDragEnd: () -> Unit = {
+            performDrop()
+            dragSource = null
+            dragPosition = Offset.Zero
+            hoverSlot = null
+        }
+        val onSlotDragCancel: () -> Unit = {
+            dragSource = null
+            dragPosition = Offset.Zero
+            hoverSlot = null
         }
         Row(modifier = Modifier.fillMaxSize()) {
             // ЛЕВАЯ ЧАСТЬ — корабль (существующий контент без изменений)
@@ -210,6 +306,11 @@ fun ShipScreen(
                     selectedSlot = selectedSlot,
                     hoverSlot = hoverSlot,
                     onSlotClick = handleSlotClick,
+                    onSlotBounds = { idx, topLeft -> slotRootPositions[idx] = topLeft },
+                    onSlotDragStart = onSlotDragStart,
+                    onSlotDrag = onSlotDrag,
+                    onSlotDragEnd = onSlotDragEnd,
+                    onSlotDragCancel = onSlotDragCancel,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = true)
@@ -235,6 +336,9 @@ fun ShipScreen(
                     .fillMaxHeight()
                     .background(Color(0xFF0F172A))
                     .padding(16.dp)
+                    .onGloballyPositioned { coords ->
+                        panelBounds = coords.boundsInRoot()
+                    }
                     .verticalScroll(rememberScrollState()),
             ) {
                 val items = inventory.all()
@@ -271,34 +375,20 @@ fun ShipScreen(
                                             onDragStart = { offset ->
                                                 val itemTopLeft = itemRootPositions[item.id] ?: Offset.Zero
                                                 val screenTopLeft = screenBounds?.topLeft ?: Offset.Zero
-                                                dragItemId = item.id
+                                                dragSource = DragSource.FromInventory(item.id)
                                                 // Компенсация: boundsInRoot относительно всего окна, ghost
                                                 // рисуется в ShipScreen Box → вычитаем верхнюю границу.
                                                 dragPosition = itemTopLeft - screenTopLeft + offset
                                                 hoverSlot = null
                                             },
                                             onDragEnd = {
-                                                // TD-52 Ф2d-hover: hit-test через computeSlotAt.
-                                                val hitIndex = computeSlotAt(dragPosition)
-                                                if (hitIndex != null) {
-                                                    val hitSlot = ship.slots.firstOrNull { it.index == hitIndex }
-                                                    if (hitSlot != null && !hitSlot.locked) {
-                                                        val moduleBp = inventory.find(item.id)?.templateId?.let { modules[it] }
-                                                        if (moduleBp != null && moduleBp.type == hitSlot.type) {
-                                                            if (hitSlot.isEmpty) {
-                                                                onInstall(hitSlot.index, item.id)
-                                                            } else {
-                                                                onSwap(hitSlot.index, item.id)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                dragItemId = null
+                                                performDrop()
+                                                dragSource = null
                                                 dragPosition = Offset.Zero
                                                 hoverSlot = null
                                             },
                                             onDragCancel = {
-                                                dragItemId = null
+                                                dragSource = null
                                                 dragPosition = Offset.Zero
                                                 hoverSlot = null
                                             },
@@ -335,26 +425,35 @@ fun ShipScreen(
             }
         }
 
-        // TD-52 Ф2d: ghost-item (перетаскиваемый элемент).
-        if (dragItemId != null) {
-            val ghostItem = inventory.find(dragItemId!!)
-            if (ghostItem != null) {
-                val ghostName = modules[ghostItem.templateId]?.name ?: ghostItem.templateId
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(
-                            dragPosition.x.toInt(),
-                            dragPosition.y.toInt(),
-                        ) }
-                        .background(Color(0xCC1F3A2E), shape = RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "\u25C6 $ghostName",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                    )
+        // TD-52 Ф2d-ext: ghost рендерится для обоих источников (inventory + slot).
+        val ghostName: String? = when (val src = dragSource) {
+            is DragSource.FromInventory -> {
+                inventory.find(src.instanceId)?.templateId?.let { tid ->
+                    modules[tid]?.name ?: tid
                 }
+            }
+            is DragSource.FromSlot -> {
+                ship.slots.firstOrNull { it.index == src.slotIndex }?.moduleId?.let { tid ->
+                    modules[tid]?.name ?: tid
+                }
+            }
+            null -> null
+        }
+        if (ghostName != null) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(
+                        dragPosition.x.toInt(),
+                        dragPosition.y.toInt(),
+                    ) }
+                    .background(Color(0xCC1F3A2E), shape = RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "\u25C6 $ghostName",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                )
             }
         }
     }
@@ -383,6 +482,11 @@ private fun ShipCanvas(
     selectedSlot: Int? = null,
     hoverSlot: Int? = null,
     onSlotClick: (Int) -> Unit,
+    onSlotBounds: (slotIndex: Int, topLeftRoot: Offset) -> Unit = { _, _ -> },
+    onSlotDragStart: (slotIndex: Int, offset: Offset) -> Unit = { _, _ -> },
+    onSlotDrag: (dragAmount: Offset) -> Unit = {},
+    onSlotDragEnd: () -> Unit = {},
+    onSlotDragCancel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Максимальный axial радиус среди слотов — от него зависят размеры сетки.
@@ -451,7 +555,7 @@ private fun ShipCanvas(
             }
         }
 
-        // Слой 2: клики
+        // Слой 2: клики + drag-источник
         ship.slots.forEach { slot ->
             val r = hexRadiusDp * slot.size
             val (dx, dy) = HexGeometry.axialToPixel(slot.x, slot.y, r)
@@ -459,7 +563,26 @@ private fun ShipCanvas(
                 modifier = Modifier
                     .offset(x = dx.dp, y = dy.dp)
                     .size((r * 2f).dp)
-                    .clickable { onSlotClick(slot.index) },
+                    .onGloballyPositioned { coords ->
+                        onSlotBounds(slot.index, coords.boundsInRoot().topLeft)
+                    }
+                    .clickable { onSlotClick(slot.index) }
+                    .pointerInput(slot.index, slot.moduleId, slot.locked) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                // TD-52 Ф2d-ext: drag из слота возможен только
+                                // для занятого и незаблокированного слота.
+                                if (!slot.locked && !slot.isEmpty) {
+                                    onSlotDragStart(slot.index, offset)
+                                }
+                            },
+                            onDragEnd = { onSlotDragEnd() },
+                            onDragCancel = { onSlotDragCancel() },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            onSlotDrag(dragAmount)
+                        }
+                    },
             )
         }
     }

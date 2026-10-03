@@ -2015,6 +2015,48 @@ private fun OnCraftApp(root: RootSlices) {
                                             root.session.playerEngine.restore(newState)
                                         }
                                     },
+                                    onMoveModule = { fromIndex, toIndex ->
+                                        scope.launch {
+                                            val ps = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
+                                            val curShip = ps.activeShip ?: return@launch
+                                            val fromSlot = curShip.slots.firstOrNull { it.index == fromIndex }
+                                                ?: return@launch
+                                            val toSlot = curShip.slots.firstOrNull { it.index == toIndex }
+                                                ?: return@launch
+
+                                            // TD-52 Ф2d-ext: move (to пусто) или swap (оба заняты).
+                                            val fromTemplate = fromSlot.moduleId ?: return@launch
+                                            val newSlots = if (toSlot.isEmpty) {
+                                                // Move.
+                                                curShip.slots.map {
+                                                    when (it.index) {
+                                                        fromIndex -> it.cleared()
+                                                        toIndex -> it.withModule(fromTemplate)
+                                                        else -> it
+                                                    }
+                                                }
+                                            } else {
+                                                // Swap.
+                                                val toTemplate = toSlot.moduleId ?: return@launch
+                                                curShip.slots.map {
+                                                    when (it.index) {
+                                                        fromIndex -> it.withModule(toTemplate)
+                                                        toIndex -> it.withModule(fromTemplate)
+                                                        else -> it
+                                                    }
+                                                }
+                                            }
+
+                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newState = ps.copy(
+                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
+                                                activeShipId = curShip.id,
+                                                version = ps.version + 1,
+                                            )
+                                            root.session.playerEngine.restore(newState)
+                                        }
+                                    },
                                     onUnlock = { slotIndex ->
                                         scope.launch {
                                             val ps = (root.session.playerEngine.current() as? Result.Success)
