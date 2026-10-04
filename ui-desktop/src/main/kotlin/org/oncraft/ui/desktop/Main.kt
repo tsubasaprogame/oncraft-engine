@@ -1933,7 +1933,12 @@ private fun OnCraftApp(root: RootSlices) {
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.withModule(item.templateId) else it
                                             }
-                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                                ship = curShip,
+                                                newSlots = newSlots,
+                                                modules = root.registry.module,
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                            )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
@@ -1963,7 +1968,12 @@ private fun OnCraftApp(root: RootSlices) {
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.cleared() else it
                                             }
-                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                                ship = curShip,
+                                                newSlots = newSlots,
+                                                modules = root.registry.module,
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                            )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
@@ -2005,7 +2015,12 @@ private fun OnCraftApp(root: RootSlices) {
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.withModule(newItem.templateId) else it
                                             }
-                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                                ship = curShip,
+                                                newSlots = newSlots,
+                                                modules = root.registry.module,
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                            )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
@@ -2048,7 +2063,12 @@ private fun OnCraftApp(root: RootSlices) {
                                                 }
                                             }
 
-                                            val newShip = curShip.copy(slots = newSlots)
+                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                                ship = curShip,
+                                                newSlots = newSlots,
+                                                modules = root.registry.module,
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                            )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
@@ -2078,7 +2098,12 @@ private fun OnCraftApp(root: RootSlices) {
                                                         s
                                                     }
                                                 }
-                                                val newShip = curShip.copy(slots = newSlots)
+                                                val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                                    ship = curShip,
+                                                    newSlots = newSlots,
+                                                    modules = root.registry.module,
+                                                    baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                                )
                                                 val finalState = newState.copy(
                                                     ships = newState.ships.filter { it.id != curShip.id } + newShip,
                                                     activeShipId = curShip.id,
