@@ -18,6 +18,7 @@ dependencies {
     api(project(":combat-model"))
     api(project(":flight-engine"))
     api(project(":ship-model"))
+    api(project(":template-model"))
     api(project(":space-model"))
     api(project(":system-state"))
     api(project(":tick-model"))

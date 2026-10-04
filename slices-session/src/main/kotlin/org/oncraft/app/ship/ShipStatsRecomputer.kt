@@ -1,0 +1,83 @@
+package org.oncraft.app.ship
+
+import org.oncraft.blueprint.model.ModuleRegistry
+import org.oncraft.entity.model.Slot
+import org.oncraft.entity.model.SlotType
+import org.oncraft.ship.model.ShipInstance
+import org.oncraft.template.model.ShipTemplate
+import kotlin.math.pow
+
+/**
+ * TD-22: Пересчёт производных характеристик корабля из установленных модулей.
+ *
+ * Чистая функция. Вызывается из ShipScreen-callbacks (install/uninstall/swap/move).
+ *
+ * Правила:
+ *  - base берётся из ShipTemplate (не из ship — иначе двойной счёт при повторном recompute).
+ *  - hull/shield: + sum module.stats["maxHullHp"/"maxShieldHp"].
+ *  - reduction (SHIELD_SPECIAL): sum v * 0.5^(i-1) по убыванию (15/10/5 -> 15+5+1.25 = 21).
+ *  - engine: + sum stats["speed"].
+ *  - fuel_tank: + sum stats["maxFuel"].
+ *  - cargoCapacity = newMaxHull (правило "100 hull = 100 тонн", КР2-дух).
+ *  - hullHp/shieldHp НЕ лечим — только coerceAtMost к новому max.
+ */
+object ShipStatsRecomputer {
+
+    fun recompute(
+        ship: ShipInstance,
+        newSlots: List<Slot>,
+        modules: ModuleRegistry,
+        baseTemplate: ShipTemplate?
+    ): ShipInstance {
+        val installed = newSlots.mapNotNull { slot ->
+            val moduleId = slot.moduleId ?: slot.moduleInstanceId
+            moduleId?.let { modules.get(it) }
+        }
+
+        val baseSpeed     = baseTemplate?.speed    ?: ship.speed
+        val baseMaxFuel   = baseTemplate?.maxFuel  ?: ship.maxFuel.toInt()
+        val baseMaxHull   = baseTemplate?.hullHp   ?: ship.maxHullHp
+        val baseMaxShield = baseTemplate?.shieldHp ?: ship.maxShieldHp
+
+        val speedBonus  = installed.filter { it.type == SlotType.ENGINE }
+            .sumOf { it.stats["speed"] ?: 0 }
+        val fuelBonus   = installed.filter { it.type == SlotType.FUEL }
+            .sumOf { it.stats["maxFuel"] ?: 0 }
+        val hullBonus   = installed.filter { it.type == SlotType.HULL }
+            .sumOf { it.stats["maxHullHp"] ?: 0 }
+        val shieldBonus = installed.filter { it.type == SlotType.SHIELD }
+            .sumOf { it.stats["maxShieldHp"] ?: 0 }
+
+        val reductions = installed
+            .filter { it.type == SlotType.SHIELD_SPECIAL }
+            .mapNotNull { it.stats["damageReduction"] }
+            .sortedDescending()
+        var reductionAcc = 0.0
+        reductions.forEachIndexed { i, v ->
+            reductionAcc += v * 0.5.pow(i.toDouble())
+        }
+        val reductionInt = reductionAcc.toInt().coerceIn(0, 99)
+
+        val newMaxHull   = baseMaxHull + hullBonus
+        val newMaxShield = baseMaxShield + shieldBonus
+
+        // TD-22: не оставляем damageReduction: 0 — убираем ключ целиком.
+        val newStats = if (reductionInt > 0) {
+            ship.stats + mapOf("damageReduction" to reductionInt)
+        } else {
+            ship.stats - "damageReduction"
+        }
+
+        return ship.copy(
+            slots = newSlots,
+            speed = baseSpeed + speedBonus,
+            maxFuel = (baseMaxFuel + fuelBonus).toDouble(),
+            maxHullHp = newMaxHull,
+            maxShieldHp = newMaxShield,
+            hullHp = ship.hullHp.coerceAtMost(newMaxHull),
+            shieldHp = ship.shieldHp.coerceAtMost(newMaxShield),
+            cargoCapacity = newMaxHull,
+            stats = newStats
+        )
+    }
+}
