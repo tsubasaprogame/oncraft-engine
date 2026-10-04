@@ -18,6 +18,7 @@ import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.activity.PlayerItemChecker
 import org.oncraft.event.model.EventListener
+import org.oncraft.market.engine.MarketEngine
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withShip
@@ -47,6 +48,7 @@ data class SessionSlices(
     val aggregateTicker: AggregateTicker,
     val runtimeFactory: SystemRuntimeFactory,
     val activitySlices: ActivitySlices,
+    val marketSlices: MarketSlices,
 ) {
     companion object {
         private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
@@ -100,6 +102,12 @@ data class SessionSlices(
             core.eventBus.subscribe(EventListener { event ->
                 activitySlices.enqueue(event)
             })
+
+            val marketSlices = MarketSlices(
+                markets = registry.market,
+                engine = MarketEngine,
+                playerEngine = playerEngine,
+            )
 
             // 2a. Гарантировать наличие корабля у игрока.
             // TD-52-ship-dupes: activeShip резолвит ships → ship → ships.first.
@@ -177,6 +185,7 @@ data class SessionSlices(
                 aggregateTicker = aggregateTicker,
                 runtimeFactory = runtimeFactory,
                 activitySlices = activitySlices,
+                marketSlices = marketSlices,
 )
 }
 }

@@ -54,6 +54,11 @@ import org.oncraft.mission.model.MissionObjective
 import org.oncraft.tick.model.PausePolicy
 import org.oncraft.tick.model.TickConfig
 import org.oncraft.space.model.CelestialBody
+import org.oncraft.space.model.FacilityType
+import org.oncraft.market.engine.BuyResult
+import org.oncraft.market.engine.SellResult
+import org.oncraft.market.model.MarketKind
+import kotlin.math.roundToLong
 import androidx.compose.runtime.rememberUpdatedState
 import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
@@ -99,6 +104,7 @@ private sealed interface Screen {
     ) : Screen
     data class Missions(val returnTo: Screen) : Screen
     data class Ship(val returnTo: Screen = Galaxy) : Screen
+    data class Market(val facilityId: String, val returnTo: Screen = Galaxy) : Screen
 }
 
 private sealed interface PlanetUiState {
@@ -1427,6 +1433,9 @@ private fun OnCraftApp(root: RootSlices) {
                                                 currentFacilityId = s.facilityId
                                                 navigateTo(Screen.TasksList(s.facilityId))
                                             },
+                                            onMarket = if (facility.type == FacilityType.MARKET) {
+                                                { navigateTo(Screen.Market(facility.id, returnTo = s)) }
+                                            } else null,
                                             onTurnIn = { missionId ->
                                                 scope.launch {
                                                     // ВАЖНО: найти активную миссию ДО complete — она удалится
@@ -1627,6 +1636,96 @@ private fun OnCraftApp(root: RootSlices) {
                                 },
                                 messages = messages
                             )
+                            }
+                        }
+                        is Screen.Market -> {
+                            val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
+                                value = (root.domain.galaxyEngine.current() as? Result.Success)?.value
+                            }
+                            val planetResult by produceState<CelestialBody?>(initialValue = null) {
+                                value = when (val r = root.domain.galaxyEngine.currentCelestialBody()) {
+                                    is Result.Success -> r.value
+                                    is Result.Failure -> null
+                                }
+                            }
+                            when (val pr = planetResult) {
+                                null -> {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                }
+                                else -> {
+                                    val facility = pr.facilities.find { it.id == s.facilityId }
+                                    val market = root.registry.market[s.facilityId]
+                                    if (facility == null || market == null) {
+                                        System.err.println("[Market] no market for facility=${s.facilityId}, back to ${s.returnTo}")
+                                        LaunchedEffect(s) { navigateTo(s.returnTo) }
+                                    } else {
+                                        val playerState = player
+
+                                        val buyOffersByTab = remember(market) {
+                                            market.tabs.associate { tab ->
+                                                tab.id to tab.offers.map { offer ->
+                                                    BuyOffer(
+                                                        templateId  = offer.templateId,
+                                                        displayName = offer.templateId,
+                                                        abbr        = if (offer.kind == MarketKind.MODULE)
+                                                                          moduleAbbr(offer.templateId) +
+                                                                          moduleTier(offer.templateId)
+                                                                      else "",
+                                                        kind        = offer.kind,
+                                                        unitPrice   = offer.price,
+                                                        stock       = offer.stock,
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        val sellables = remember(playerState, market) {
+                                            val player = playerState ?: return@remember emptyList<SellableEntry>()
+                                            val allOffers = market.tabs.flatMap { it.offers }
+                                            val offeredIds = allOffers.map { it.templateId }.toSet()
+                                            player.inventory.all()
+                                                .filter { it.templateId in offeredIds }
+                                                .map { item ->
+                                                    val offer = allOffers.firstOrNull { it.templateId == item.templateId }
+                                                    SellableEntry(
+                                                        instanceId  = item.id,
+                                                        displayName = item.templateId,
+                                                        abbr        = "",
+                                                        qty         = item.count,
+                                                        unitPrice   = ((offer?.price ?: 0L) * market.sellMultiplier).roundToLong(),
+                                                    )
+                                                }
+                                        }
+
+                                        MarketScreen(
+                                            facilityName   = facility.name,
+                                            messages       = messages,
+                                            market         = market,
+                                            credits        = playerState?.credits ?: 0L,
+                                            buyOffersByTab = buyOffersByTab,
+                                            sellables      = sellables,
+                                            onBuy = { id, q ->
+                                                scope.launch {
+                                                    val r = root.session.marketSlices.buy(s.facilityId, id, q)
+                                                    if (r !is BuyResult.Success) {
+                                                        System.err.println("[Market] buy failed: $r")
+                                                    }
+                                                }
+                                            },
+                                            onSell = { id, q ->
+                                                scope.launch {
+                                                    val r = root.session.marketSlices.sell(s.facilityId, id, q)
+                                                    if (r !is SellResult.Success) {
+                                                        System.err.println("[Market] sell failed: $r")
+                                                    }
+                                                }
+                                            },
+                                            onBack = { navigateTo(s.returnTo) },
+                                        )
+                                    }
+                                }
                             }
                         }
                         is Screen.TaskMission -> {

@@ -40,6 +40,7 @@ fun FacilityScreen(
     onBack: () -> Unit,
     onTalk: (() -> Unit)? = null,
     onTasks: (() -> Unit)? = null,
+    onMarket: (() -> Unit)? = null,
     onTurnIn: (missionId: String) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier
@@ -205,6 +206,9 @@ fun FacilityScreen(
                     SoundButton(onClick = onTasks) {
                         Text(messages.get("ui.work_here", totalTasksCount))
                     }
+                }
+                if (onMarket != null) {
+                    SoundButton(onClick = onMarket) { Text("\uD83C\uDFEA") }
                 }
             }
         }

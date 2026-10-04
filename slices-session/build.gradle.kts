@@ -26,6 +26,8 @@ dependencies {
     api(project(":blueprint-model"))
     api(project(":activity-model"))
     api(project(":activity-engine"))
+    api(project(":market-model"))
+    api(project(":market-engine"))
     api(project(":event-model"))
     api(project(":event-engine"))
     implementation(libs.kotlin.coroutines.core)
