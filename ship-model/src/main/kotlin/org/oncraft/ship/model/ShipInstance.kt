@@ -33,17 +33,22 @@ data class ShipInstance constructor(
 
     fun takeDamage(amount: Int): ShipInstance {
         require(amount >= 0) { "Damage must be >= 0, got $amount" }
-        val absorbed = amount.coerceAtMost(shieldHp)
-        val remaining = amount - absorbed
+        // TD-22: слой reduction (спец. щит) перед HP-щитом.
+        val reductionPct = stats["damageReduction"] ?: 0
+        val afterReduction = if (reductionPct > 0) {
+            (amount * (100 - reductionPct) / 100).coerceAtLeast(1)
+        } else {
+            amount
+        }
+        val absorbed = afterReduction.coerceAtMost(shieldHp)
+        val remaining = afterReduction - absorbed
         val newShield = shieldHp - absorbed
         val newHull = (hullHp - remaining).coerceAtLeast(0)
-        val syncedMaxHull = maxOf(maxHullHp, hullHp)
-        val syncedMaxShield = maxOf(maxShieldHp, shieldHp)
         return copy(
             shieldHp = newShield,
             hullHp = newHull,
-            maxHullHp = syncedMaxHull,
-            maxShieldHp = syncedMaxShield
+            maxHullHp = maxOf(maxHullHp, hullHp),
+            maxShieldHp = maxOf(maxShieldHp, shieldHp)
         )
     }
 
