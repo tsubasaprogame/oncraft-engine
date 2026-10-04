@@ -59,7 +59,16 @@ class CombatEngine(
             }
         )
         // 2. Глобальный tick
-        return flightEngine.tick(withAutopilot, map)
+        val afterFlight = flightEngine.tick(withAutopilot, map)
+        // 3. TD-22: repair_droid — регенерация hull за ход.
+        return afterFlight.copy(
+            ships = afterFlight.ships.mapValues { (_, ship) ->
+                val rate = ship.ship.stats["repairRate"] ?: 0
+                if (rate > 0 && ship.ship.hullHp in 1 until ship.ship.maxHullHp) {
+                    ship.withShip(ship.ship.repairHull(rate))
+                } else ship
+            }
+        )
     }
 
     /**
