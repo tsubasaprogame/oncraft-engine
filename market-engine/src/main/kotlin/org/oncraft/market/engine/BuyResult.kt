@@ -1,0 +1,16 @@
+package org.oncraft.market.engine
+
+import org.oncraft.player.model.PlayerState
+
+sealed interface BuyResult {
+    data class Success(
+        val newState: PlayerState.Active,
+        val totalPrice: Long,
+        val templateId: String,
+        val qty: Int
+    ) : BuyResult
+    data object NotFound : BuyResult
+    data object NotEnoughCredits : BuyResult
+    data object Locked : BuyResult
+    data object InvalidQty : BuyResult
+}
