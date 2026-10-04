@@ -45,13 +45,13 @@ fun createStarterShip(
                 Slot(type = SlotType.SHIELD,  index = 3, x =  0, y = -1),
                 Slot(type = SlotType.ENGINE,  index = 4, x =  1, y = -1),
                 Slot(type = SlotType.ENGINE,  index = 5, x = -1, y =  1),
-                // Ring 2 — locked.
-                Slot(type = SlotType.WEAPON,  index = 6, x =  2, y =  0, locked = true, unlockCost = 3000L),
-                Slot(type = SlotType.WEAPON,  index = 7, x = -2, y =  0, locked = true, unlockCost = 3000L),
-                Slot(type = SlotType.SHIELD,  index = 8, x =  0, y =  2, locked = true, unlockCost = 3000L),
-                Slot(type = SlotType.SHIELD,  index = 9, x =  0, y = -2, locked = true, unlockCost = 3000L),
-                Slot(type = SlotType.ENGINE,  index = 10, x =  2, y = -2, locked = true, unlockCost = 3000L),
-                Slot(type = SlotType.ENGINE,  index = 11, x = -2, y =  2, locked = true, unlockCost = 3000L),
+                // Ring 2 — locked. TD-22: спец-слоты под новые модули.
+                Slot(type = SlotType.HULL,           index = 6,  x =  2, y =  0, locked = true, unlockCost = 3000L),
+                Slot(type = SlotType.SHIELD_SPECIAL, index = 7,  x = -2, y =  0, locked = true, unlockCost = 3000L),
+                Slot(type = SlotType.FUEL,           index = 8,  x =  0, y =  2, locked = true, unlockCost = 3000L),
+                Slot(type = SlotType.SCANNER,        index = 9,  x =  0, y = -2, locked = true, unlockCost = 3000L),
+                Slot(type = SlotType.LOCATOR,        index = 10, x =  2, y = -2, locked = true, unlockCost = 3000L),
+                Slot(type = SlotType.UTILITY,        index = 11, x = -2, y =  2, locked = true, unlockCost = 3000L),
             )
         )
     } else base
