@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "machine_parts",
+  "name": "Machine Parts",
+  "description": "Precision components.",
+  "category": "commodity",
+  "weight": 1.5,
+  "value": 90,
+  "stats": {}
+}

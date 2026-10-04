@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "luxury_goods",
+  "name": "Luxury Goods",
+  "description": "Exotic items of value.",
+  "category": "commodity",
+  "weight": 0.5,
+  "value": 300,
+  "stats": {}
+}

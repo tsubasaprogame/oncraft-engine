@@ -39,6 +39,7 @@ compose.desktop {
         mainClass = "org.oncraft.ui.desktop.MainKt"
         jvmArgs += listOf(
             "-Doncraft.templates.dir=../app/src/main/resources/templates",
+            "-Doncraft.items.dir=../content/items",
             "-Doncraft.galaxy.dir=../app/src/main/resources/galaxy",
             "-Doncraft.blueprints.dir=../content/blueprints",
             "-Doncraft.missions.dir=../content/missions",

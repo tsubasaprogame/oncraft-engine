@@ -14,6 +14,7 @@ import org.oncraft.app.source.FilePlayerSource
 import org.oncraft.app.source.FileQuestIndexSource
 import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileTemplateSource
+import org.oncraft.app.source.FileItemSource
 import org.oncraft.app.source.FileActivitySource
 import org.oncraft.engine.action.QuestActionRegistry
 import org.oncraft.formula.FormulaContext
@@ -32,6 +33,7 @@ import java.nio.file.Paths
  */
 data class ContentSlices(
     val templateSource: FileTemplateSource,
+    val itemSource: FileItemSource,
     val factionSource: FileFactionSource,
     val blueprintSource: FileBlueprintSource,
     val moduleSource: FileModuleSource,
@@ -52,6 +54,9 @@ data class ContentSlices(
             val templatesDir = Paths.get(
                 System.getProperty("oncraft.templates.dir")
                     ?: "app/src/main/resources/templates"
+            )
+            val itemsDir = Paths.get(
+                System.getProperty("oncraft.items.dir") ?: "content/items"
             )
             val factionsDir = Paths.get(
                 System.getProperty("oncraft.factions.dir") ?: "content/factions"
@@ -90,6 +95,7 @@ data class ContentSlices(
 
             return ContentSlices(
                 templateSource = FileTemplateSource(templatesDir),
+                itemSource = FileItemSource(itemsDir),
                 factionSource = FileFactionSource(factionsDir),
                 blueprintSource = FileBlueprintSource(blueprintsDir),
                 moduleSource = FileModuleSource(modulesDir),

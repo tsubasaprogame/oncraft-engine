@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "alien_tech",
+  "name": "Alien Tech",
+  "description": "Non-human technology.",
+  "category": "commodity",
+  "weight": 0.6,
+  "value": 800,
+  "stats": {}
+}

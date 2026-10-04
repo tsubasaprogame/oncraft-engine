@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "artifacts",
+  "name": "Artifacts",
+  "description": "Unknown relics from deep space.",
+  "category": "commodity",
+  "weight": 0.5,
+  "value": 500,
+  "stats": {}
+}

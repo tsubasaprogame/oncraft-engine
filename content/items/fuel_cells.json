@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "fuel_cells",
+  "name": "Fuel Cells",
+  "description": "Compact energy cells.",
+  "category": "commodity",
+  "weight": 0.8,
+  "value": 60,
+  "stats": {}
+}

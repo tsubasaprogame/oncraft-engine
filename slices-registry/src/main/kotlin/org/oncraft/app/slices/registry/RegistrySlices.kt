@@ -65,6 +65,13 @@ data class RegistrySlices(
                 System.err.println("Warning: failed to load templates: ${e.message}")
             }
             try {
+                (content.itemSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { t -> t.id }, "item") }
+                    ?.forEach { template.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load items: ${e.message}")
+            }
+            try {
                 (runBlocking { content.factionSource.load() } as? Result.Success)?.value
                     ?.let { filterDuplicates(it, { f -> f.id }, "faction") }
                     ?.forEach { faction.register(it) }

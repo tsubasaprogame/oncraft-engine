@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "medicine",
+  "name": "Medicine",
+  "description": "Basic medical supplies.",
+  "category": "commodity",
+  "weight": 0.5,
+  "value": 80,
+  "stats": {}
+}

@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "contraband",
+  "name": "Contraband",
+  "description": "Illegal goods. Handle with care.",
+  "category": "commodity",
+  "weight": 0.8,
+  "value": 250,
+  "stats": {}
+}

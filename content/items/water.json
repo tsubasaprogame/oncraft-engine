@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "water",
+  "name": "Water",
+  "description": "Purified drinking water.",
+  "category": "commodity",
+  "weight": 1.0,
+  "value": 15,
+  "stats": {}
+}
