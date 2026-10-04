@@ -43,7 +43,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.blueprint.model.ModuleBlueprint
@@ -405,7 +408,7 @@ fun ShipScreen(
                                                 selectedModule = if (isSelected) null else item.id
                                             },
                                             onDoubleTap = {
-                                                // TD-52: double-click — авто-install в первый подходящий слот.
+                                                // TD-52: double-click → авто-install в первый подходящий пустой слот.
                                                 val bp = modules[item.templateId]
                                                 if (bp != null) {
                                                     val target = ship.slots.firstOrNull {
@@ -559,6 +562,8 @@ private fun ShipCanvas(
             heightDp / (2f * yUnits),
         ).coerceAtMost(80f)
 
+        val textMeasurer = rememberTextMeasurer()
+
         // Слой 1: рисование
         Canvas(Modifier.fillMaxSize()) {
             val cx = size.width / 2f
@@ -601,6 +606,40 @@ private fun ShipCanvas(
                 }
                 drawPath(path, color = fill)
                 drawPath(path, color = stroke, style = Stroke(width = if (isSelected) 3f else 2f))
+
+                // TD-22-debug: текстовый label модуля в гексе.
+                val mid = slot.moduleId
+                if (mid != null) {
+                    val abbr = when {
+                        mid.startsWith("shield_special") -> "ABL"
+                        mid.startsWith("shield")         -> "SHD"
+                        mid.startsWith("laser")          -> "LAS"
+                        mid.startsWith("missile")        -> "MSL"
+                        mid.startsWith("engine")         -> "ENG"
+                        mid.startsWith("fuel")           -> "FUEL"
+                        mid.startsWith("hull")           -> "HUL"
+                        mid.startsWith("scanner")        -> "SCN"
+                        mid.startsWith("locator")        -> "LOC"
+                        mid.startsWith("repair")         -> "DRN"
+                        mid.startsWith("cargo")          -> "GRB"
+                        else -> mid.take(4).uppercase()
+                    }
+                    val tier = mid.substringAfterLast("_mk", "")
+                    val label = abbr + tier
+                    val style = TextStyle(
+                        color = Color.White,
+                        fontSize = (hexRadiusDp * 0.32f).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val measured = textMeasurer.measure(label, style)
+                    drawText(
+                        textLayoutResult = measured,
+                        topLeft = Offset(
+                            hx - measured.size.width / 2f,
+                            hy - measured.size.height / 2f
+                        )
+                    )
+                }
             }
         }
 

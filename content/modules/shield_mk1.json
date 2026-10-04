@@ -7,5 +7,5 @@
   "hp": 15,
   "energyCost": 2,
   "basePrice": 100,
-  "stats": {}
+  "stats": { "maxShieldHp": 30 }
 }
