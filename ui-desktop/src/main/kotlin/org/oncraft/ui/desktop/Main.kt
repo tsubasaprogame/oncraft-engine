@@ -89,7 +89,6 @@ private sealed interface Screen {
     data class Planet(val planetId: String) : Screen
     data class Facility(val facilityId: String) : Screen
     data class Dialogue(val dialogueId: String, val npcId: String) : Screen
-    data class QuestList(val facilityId: String) : Screen
     data class Quest(
         val facilityId: String,
         val fileName: String,
@@ -435,7 +434,6 @@ private fun OnCraftApp(root: RootSlices) {
         val isOnPlanet = screen is Screen.Planet ||
             screen is Screen.Facility ||
             screen is Screen.Dialogue ||
-            screen is Screen.QuestList ||
             screen is Screen.Quest ||
             screen is Screen.TasksList ||
             screen is Screen.TaskMission ||
@@ -461,7 +459,6 @@ private fun OnCraftApp(root: RootSlices) {
         val onPlanetOrFacility = screen is Screen.Planet ||
             screen is Screen.Facility ||
             screen is Screen.Dialogue ||
-            screen is Screen.QuestList ||
             screen is Screen.Quest ||
             screen is Screen.TasksList ||
             screen is Screen.TaskMission ||
@@ -1393,7 +1390,6 @@ private fun OnCraftApp(root: RootSlices) {
                                             progress = progress
                                         )
                                         val storyMissions = availableMissions.filter { it.isStory }
-                                        val contractMissions = availableMissions.filter { it.isContract }
 
                                         // Available quests here
                                         val allQuests = root.content.questIndexSource.scan(currentLanguage)
@@ -1413,7 +1409,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             body = pr,
                                             readyToTurnIn = readyToTurnIn,
                                             objectiveHere = objectiveHere,
-                                            totalTasksCount = storyMissions.size + contractMissions.size + availableQuests.size,
+                                            totalTasksCount = storyMissions.size + availableQuests.size,
                                             onTalk = {
                                                 currentFacilityId = s.facilityId
                                                 // TD-21.6-f: hub-диалог — через overlay (как auto-open).
@@ -1805,32 +1801,6 @@ private fun OnCraftApp(root: RootSlices) {
                                 },
                                 onBack = { navigateTo(s.returnTo) },
                                 messages = messages,
-                            )
-                        }
-                        is Screen.QuestList -> {
-                            val allQuests = remember(currentLanguage) {
-                                root.content.questIndexSource.scan(currentLanguage)
-                            }
-                            val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(initialValue = null) {
-                                value = (root.domain.galaxyEngine.current() as? Result.Success)?.value
-                            }
-                            val context = QuestTriggerContext(
-                                systemId = galaxyState?.currentSystemId,
-                                planetId = galaxyState?.currentPlanetId,
-                                facilityId = s.facilityId,
-                                npcId = null
-                            )
-                            val filtered = allQuests.filter { q ->
-                                q.triggers.isEmpty() ||
-                                q.triggers.any { it.matches(context) }
-                            }
-                            QuestListScreen(
-                                quests = filtered,
-                                onQuestClick = { fileName ->
-                                    navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
-                                },
-                                onBack = { navigateTo(Screen.Facility(s.facilityId)) },
-                                messages = messages
                             )
                         }
                         is Screen.Quest -> {
