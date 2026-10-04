@@ -1,0 +1,61 @@
+{
+  "facilityId": "earth_market",
+  "factionId": "federation",
+  "tabs": [
+    {
+      "id": "modules",
+      "labelKey": "ui.market.tab_modules",
+      "minTier": null,
+      "offers": [
+        { "kind": "MODULE", "templateId": "laser_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "laser_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "laser_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "missile_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "missile_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "missile_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "engine_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "engine_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "engine_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "fuel_tank_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "fuel_tank_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "fuel_tank_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "shield_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "shield_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "shield_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "shield_special_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "shield_special_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "shield_special_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "hull_mk1", "price": 100, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "hull_mk2", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "hull_mk3", "price": 350, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "scanner_mk1", "price": 150, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "scanner_mk2", "price": 300, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "scanner_mk3", "price": 500, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "locator_mk1", "price": 150, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "locator_mk2", "price": 300, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "locator_mk3", "price": 500, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "repair_droid_mk1", "price": 200, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "repair_droid_mk2", "price": 400, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "repair_droid_mk3", "price": 700, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "cargo_grabber_mk1", "price": 120, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "cargo_grabber_mk2", "price": 250, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "cargo_grabber_mk3", "price": 450, "stock": null, "minTier": null }
+      ]
+    },
+    {
+      "id": "goods",
+      "labelKey": "ui.market.tab_goods",
+      "minTier": null,
+      "offers": [
+        { "kind": "ITEM", "templateId": "food", "price": 20, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "water", "price": 15, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "medicine", "price": 80, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "ore", "price": 40, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "electronics", "price": 120, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "machine_parts", "price": 90, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "fuel_cells", "price": 60, "stock": null, "minTier": null },
+        { "kind": "ITEM", "templateId": "luxury_goods", "price": 300, "stock": null, "minTier": null }
+      ]
+    }
+  ]
+}
