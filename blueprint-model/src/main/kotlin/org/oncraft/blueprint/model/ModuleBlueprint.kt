@@ -27,6 +27,7 @@ data class ModuleBlueprint @JsonCreator constructor(
     @JsonProperty("energyCost") val energyCost: Int = 0,
     @JsonProperty("stats") val stats: Map<String, Int> = emptyMap(),
     @JsonProperty("image") val image: AssetRef? = null,
+    @JsonProperty("basePrice") val basePrice: Long = 0L,
     @JsonProperty("weaponSpec") val weaponSpec: WeaponSpec? = null
 ) {
     init {
