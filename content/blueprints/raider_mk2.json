@@ -24,7 +24,7 @@
   "inventory": [
     { "templateId": "laser_mk1", "count": 1, "equipped": true },
     { "templateId": "laser_mk1", "count": 1, "equipped": true },
-    { "templateId": "missile_light", "count": 1, "equipped": true }
+    { "templateId": "missile_mk1", "count": 1, "equipped": true }
   ],
   "loot": [
     { "templateId": "credits", "min": 80, "max": 200, "chance": 1.0 },

@@ -1,0 +1,12 @@
+{
+  "id": "cargo_grabber_mk1",
+  "name": "Cargo Grabber Mk I",
+  "description": "Picks up floating items. 30 radius.",
+  "type": "UTILITY",
+  "tier": 1,
+  "hp": 10,
+  "energyCost": 1,
+  "basePrice": 120,
+  "stats": { "grabRadius": 30 },
+  "image": null
+}

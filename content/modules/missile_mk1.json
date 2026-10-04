@@ -1,11 +1,12 @@
 {
-  "id": "missile_light",
-  "name": "Light Missile",
+  "id": "missile_mk1",
+  "name": "Missile Mk I",
   "description": "Slow but heavy-hitting missile.",
   "type": "WEAPON",
   "tier": 1,
   "hp": 3,
   "energyCost": 5,
+  "basePrice": 100,
   "stats": {},
   "weaponSpec": {
     "damage": 20,

@@ -29,7 +29,7 @@ class BlueprintSerializationTest {
             ),
             inventory = listOf(
                 ItemRef("laser_mk1", count = 1, equipped = true),
-                ItemRef("missile_light", count = 2)
+                ItemRef("missile_mk1", count = 2)
             ),
             loot = listOf(
                 LootEntry("credits", min = 50, max = 150, chance = 1.0),

@@ -1,0 +1,22 @@
+{
+  "id": "laser_mk3",
+  "name": "Laser Mk III",
+  "description": "Military laser. 22 damage.",
+  "type": "WEAPON",
+  "tier": 3,
+  "hp": 12,
+  "energyCost": 5,
+  "basePrice": 350,
+  "stats": {},
+  "image": null,
+  "weaponSpec": {
+    "damage": 22,
+    "range": 240,
+    "fireRate": 1,
+    "projectileSpeed": 0,
+    "initiative": 7,
+    "critSystemBias": 0.0,
+    "autoRetarget": false,
+    "overdriveEffect": null
+  }
+}

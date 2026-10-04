@@ -1,0 +1,12 @@
+{
+  "id": "repair_droid_mk1",
+  "name": "Repair Droid Mk I",
+  "description": "Repairs 2 hull per turn.",
+  "type": "UTILITY",
+  "tier": 1,
+  "hp": 12,
+  "energyCost": 3,
+  "basePrice": 200,
+  "stats": { "repairRate": 2 },
+  "image": null
+}

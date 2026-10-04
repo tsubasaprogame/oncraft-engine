@@ -1,0 +1,12 @@
+{
+  "id": "locator_mk2",
+  "name": "Locator Mk II",
+  "description": "Extended system visibility. +300 radius.",
+  "type": "LOCATOR",
+  "tier": 2,
+  "hp": 15,
+  "energyCost": 3,
+  "basePrice": 300,
+  "stats": { "visibilityRadius": 300 },
+  "image": null
+}
