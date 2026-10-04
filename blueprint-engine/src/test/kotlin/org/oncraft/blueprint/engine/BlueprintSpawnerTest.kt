@@ -4,6 +4,7 @@ import org.oncraft.blueprint.model.BlueprintKind
 import org.oncraft.blueprint.model.EntityBlueprint
 import org.oncraft.blueprint.model.ItemRef
 import org.oncraft.blueprint.model.LootEntry
+import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.blueprint.model.PilotBlueprint
 import org.oncraft.blueprint.model.ShipBlueprint
 import org.oncraft.character.model.CharacterFactory
@@ -44,7 +45,7 @@ class BlueprintSpawnerTest {
         ))
     }
 
-    private val spawner = BlueprintSpawner(templates)
+    private val spawner = BlueprintSpawner(templates, ModuleRegistry())
 
     @Test
     fun `spawn SHIP blueprint creates ship`() {
@@ -140,7 +141,7 @@ class BlueprintSpawnerTest {
             ship = ShipBlueprint("raider_ship"),
             inventory = listOf(
                 ItemRef("laser_mk1", count = 2),
-                ItemRef("missile_light", count = 5)
+                ItemRef("missile_mk1", count = 5)
             )
         )
         val result = spawner.spawn(blueprint, rng = Random(42))
