@@ -1,7 +1,6 @@
-OnCraft — AI Context (2026-10-04, v8.12)
+OnCraft — AI Context (2026-10-04, v8.13)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-22 Ф1 закрыт полностью. TD-22 Ф2.1-Ф2.3 — market infra. Race-fix PlayerEngine/onInstall.
-Сессия закрыта. Следующее: TD-22 Ф2.4 (MarketSlices + MarketScreen).
+Обновлён: TD-22 Ф2.4 закрыт (Market UI E2E). Cleanup: dead code, docs/modding/examples, contractMissions. Новые TD: 21.7, 52-polish, 22-Ф2.6.Сессия закрыта. Следующее: TD-20.7-design (Living World) → TD-21.2 playtest.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -14,7 +13,7 @@ TL;DR
 
 Состояние: 61 модуль, 93+ события. Демка играбельна. TD-22 Ф1 закрыт полностью (33 модуля, 12 items, 8 типов эффектов, hex labels, debug ship). TD-22 Ф2.1-Ф2.3: :market-model, :market-engine, FileMarketSource, RegistrySlices.market. UI магазина — pending (Ф2.4).
 
-Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф1 ✅, TD-22 Ф2.1-Ф2.3 ✅.
+Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.4 ✅, i18n табов ✅, cleanup dead code ✅.
 
 Закрыто: TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-6c (AppContext → 7 slices), TD-21 MVP, TD-21.1, TD-21.6-d, TD-21.6-e, TD-52 полностью, TD-21.6-f, TD-21.2, reward-fix + ship-dupes + compile-break-fix, TD-22 Ф1 (модули/items/effects/race-fix), TD-22 Ф2.1-Ф2.3 (market infra).
 
@@ -553,6 +552,10 @@ TD-20.0h.x: удалить stray content/assets/ио.png и луна.png.
 
 TD-22.5 — Ship/Inventory slots hardening. Атомарные транзакции (move/install/uninstall/swap одним restore), единый ShipInventoryService вместо 5 callbacks, версионирование state, undo stack. Отложено до стабилизации магазина.
 
+TD-21.7: Dialogue flag storage. PlayerState.flags + SetFlag в
+PlayerDialogueActionApplier (сейчас no-op). Разблокирует tutorial_intro
+guard и условные диалоги. ~2-3 ч.
+
 TD-22 Ф2.4 — Market UI.
 
 Ф2.4a: MarketSlices (Channel+Mutex+coroutine, по образцу ActivitySlices) в :slices-session.
@@ -662,7 +665,12 @@ TD-22 (магазин), TD-23 (экономика), TD-24 (AI NPC), TD-25 (ти�
 🎨 ВИЗУАЛ
 Сделано: планеты, игрок, звезда, облака на HABITABLE, луны, фон галактики, hex labels в ShipScreen.
 
-Остаётся: спрайты NPC, астероиды, станции, прыжковые точки, остальные типы планет, анимация, VFX боя, PNG-иконки модулей (заменить hex labels).
+🟠 ВИЗУАЛ-POLISH (отдельные TD)
+TD-52-polish: ShipScreen visual. Hover-tooltip модулей (данные из
+ModuleBlueprint), статы сверху (hull/shield/fuel/speed), нижняя панель.
+Опц.: PNG-иконки в гексах. ~1 день.
+TD-22-Ф2.6: Market visual pass. Крупные тайлы, hover-tooltip с лором,
+нижняя панель credits/дата, PNG-иконки вместо abbr. ~1 день.
 
 🟡 ИДЕИ
 TD-37 (вся игра пошаговая). Кэш симуляции path. secondsPerTick.
