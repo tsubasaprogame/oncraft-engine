@@ -9,5 +9,12 @@ enum class SlotType {
     ENGINE,
     REACTOR,
     CARGO,
-    SPECIAL
+    SPECIAL,
+    // TD-22:
+    HULL,
+    SHIELD_SPECIAL,
+    FUEL,
+    SCANNER,
+    LOCATOR,
+    UTILITY
 }
