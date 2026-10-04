@@ -11,6 +11,8 @@ import org.oncraft.event.model.PlayerStateChangedEvent
 import org.oncraft.event.model.ReputationChangedEvent
 import org.oncraft.item.model.ItemFactory
 import org.oncraft.player.model.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class PlayerEngine(
     override val playerId: String,
@@ -26,6 +28,7 @@ class PlayerEngine(
     }
 
     private var currentState: PlayerState = initialState
+    private val restoreMutex = Mutex()
 
     override suspend fun current(): Result<PlayerState> {
         return Result.Success(currentState)
@@ -181,24 +184,26 @@ class PlayerEngine(
     }
 
     override suspend fun restore(state: PlayerState): Result<PlayerState> {
-        if (state.playerId != this.playerId) {
-            return Result.Failure(OnCraftError.EngineError(
-                "playerId mismatch: ${state.playerId} != $playerId"
-            ))
-        }
-        currentState = state
-        try {
-            playerSource?.save(state)
-        } catch (e: Exception) {
-            System.err.println("[PlayerEngine] save failed: ${e.message}")
-        }
-        eventBus?.publish(
-            PlayerStateChangedEvent(
-                eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
-                playerId = playerId,
+        return restoreMutex.withLock {
+            if (state.playerId != this.playerId) {
+                return@withLock Result.Failure(OnCraftError.EngineError(
+                    "playerId mismatch: ${state.playerId} != $playerId"
+                ))
+            }
+            currentState = state
+            try {
+                playerSource?.save(state)
+            } catch (e: Exception) {
+                System.err.println("[PlayerEngine] save failed: ${e.message}")
+            }
+            eventBus?.publish(
+                PlayerStateChangedEvent(
+                    eventId = EventFactory.nextId(),
+                    timestampMs = EventFactory.now(),
+                    playerId = playerId,
+                )
             )
-        )
-        return Result.Success(state)
+            Result.Success(state)
+        }
     }
 }

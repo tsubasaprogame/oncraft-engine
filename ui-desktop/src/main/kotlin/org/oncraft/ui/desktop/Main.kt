@@ -1926,9 +1926,20 @@ private fun OnCraftApp(root: RootSlices) {
                                             val curShip = ps.activeShip ?: return@launch
                                             val item = ps.inventory.find(instanceId) ?: return@launch
 
+                                            // TD-22-fix: не перезаписывать занятый слот.
+                                            val targetSlot = curShip.slots.firstOrNull { it.index == slotIndex } ?: return@launch
+                                            if (targetSlot.locked || !targetSlot.isEmpty) return@launch
+                                            val moduleBp = root.registry.module.get(item.templateId) ?: return@launch
+                                            if (moduleBp.type != targetSlot.type) return@launch
+
                                             // TD-52 Ф2c-simple: уменьшаем стак на 1, в слот — templateId.
                                             // Никаких singles: inventory стакается автоматически.
                                             val newInv = ps.inventory.reduceInstance(instanceId, 1)
+
+                                            // TD-22-fix: rollback — reduceInstance может быть no-op.
+                                            if (newInv.slots.size == ps.inventory.slots.size &&
+                                                ps.inventory.slots[instanceId]?.count == newInv.slots[instanceId]?.count
+                                            ) return@launch
 
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.withModule(item.templateId) else it
