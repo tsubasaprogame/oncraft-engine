@@ -1,0 +1,12 @@
+{
+  "id": "shield_special_mk3",
+  "name": "Ablative Coating Mk III",
+  "description": "Reduces incoming damage by 15%.",
+  "type": "SHIELD_SPECIAL",
+  "tier": 3,
+  "hp": 30,
+  "energyCost": 3,
+  "basePrice": 350,
+  "stats": { "damageReduction": 15 },
+  "image": null
+}

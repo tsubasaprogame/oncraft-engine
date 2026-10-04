@@ -1,0 +1,12 @@
+{
+  "id": "scanner_mk1",
+  "name": "Scanner Mk I",
+  "description": "Detects enemy modules. 6% scan strength.",
+  "type": "SCANNER",
+  "tier": 1,
+  "hp": 10,
+  "energyCost": 2,
+  "basePrice": 150,
+  "stats": { "scannerPercent": 6 },
+  "image": null
+}

@@ -1,0 +1,12 @@
+{
+  "id": "fuel_tank_mk1",
+  "name": "Fuel Tank Mk I",
+  "description": "Auxiliary fuel storage. +10 max fuel.",
+  "type": "FUEL",
+  "tier": 1,
+  "hp": 10,
+  "energyCost": 0,
+  "basePrice": 100,
+  "stats": { "maxFuel": 10 },
+  "image": null
+}

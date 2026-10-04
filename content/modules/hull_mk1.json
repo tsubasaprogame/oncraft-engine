@@ -1,0 +1,12 @@
+{
+  "id": "hull_mk1",
+  "name": "Hull Plating Mk I",
+  "description": "Reinforced hull. +50 HP, +50 cargo.",
+  "type": "HULL",
+  "tier": 1,
+  "hp": 20,
+  "energyCost": 0,
+  "basePrice": 100,
+  "stats": { "maxHullHp": 50 },
+  "image": null
+}

@@ -1,0 +1,12 @@
+{
+  "id": "hull_mk2",
+  "name": "Hull Plating Mk II",
+  "description": "Heavy hull plating. +100 HP, +100 cargo.",
+  "type": "HULL",
+  "tier": 2,
+  "hp": 30,
+  "energyCost": 0,
+  "basePrice": 200,
+  "stats": { "maxHullHp": 100 },
+  "image": null
+}

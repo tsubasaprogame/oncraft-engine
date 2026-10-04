@@ -1,0 +1,12 @@
+{
+  "id": "hull_mk3",
+  "name": "Hull Plating Mk III",
+  "description": "Military-grade hull plating. +180 HP, +180 cargo.",
+  "type": "HULL",
+  "tier": 3,
+  "hp": 45,
+  "energyCost": 0,
+  "basePrice": 350,
+  "stats": { "maxHullHp": 180 },
+  "image": null
+}

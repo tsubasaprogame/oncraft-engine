@@ -1,0 +1,12 @@
+{
+  "id": "shield_mk3",
+  "name": "Shield Mk III",
+  "description": "Advanced deflector shield. +100 shield.",
+  "type": "SHIELD",
+  "tier": 3,
+  "hp": 40,
+  "energyCost": 4,
+  "basePrice": 350,
+  "stats": { "maxShieldHp": 100 },
+  "image": null
+}

@@ -1,0 +1,12 @@
+{
+  "id": "scanner_mk3",
+  "name": "Scanner Mk III",
+  "description": "Deep-scan sensor array. 16% scan strength.",
+  "type": "SCANNER",
+  "tier": 3,
+  "hp": 20,
+  "energyCost": 4,
+  "basePrice": 500,
+  "stats": { "scannerPercent": 16 },
+  "image": null
+}

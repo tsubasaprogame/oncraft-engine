@@ -1,0 +1,12 @@
+{
+  "id": "shield_mk2",
+  "name": "Shield Mk II",
+  "description": "Improved deflector shield. +60 shield.",
+  "type": "SHIELD",
+  "tier": 2,
+  "hp": 25,
+  "energyCost": 3,
+  "basePrice": 200,
+  "stats": { "maxShieldHp": 60 },
+  "image": null
+}

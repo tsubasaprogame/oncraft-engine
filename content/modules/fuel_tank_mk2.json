@@ -1,0 +1,12 @@
+{
+  "id": "fuel_tank_mk2",
+  "name": "Fuel Tank Mk II",
+  "description": "Extended fuel storage. +20 max fuel.",
+  "type": "FUEL",
+  "tier": 2,
+  "hp": 15,
+  "energyCost": 0,
+  "basePrice": 200,
+  "stats": { "maxFuel": 20 },
+  "image": null
+}
