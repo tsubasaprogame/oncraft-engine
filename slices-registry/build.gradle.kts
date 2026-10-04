@@ -6,6 +6,7 @@ dependencies {
     api(project(":core"))
     api(project(":slices-core"))
     api(project(":slices-content"))
+    api(project(":market-model"))
     api(project(":template-model"))
     api(project(":faction-model"))
     api(project(":blueprint-model"))

@@ -40,6 +40,7 @@ compose.desktop {
         jvmArgs += listOf(
             "-Doncraft.templates.dir=../app/src/main/resources/templates",
             "-Doncraft.items.dir=../content/items",
+            "-Doncraft.markets.dir=../content/markets",
             "-Doncraft.galaxy.dir=../app/src/main/resources/galaxy",
             "-Doncraft.blueprints.dir=../content/blueprints",
             "-Doncraft.missions.dir=../content/missions",

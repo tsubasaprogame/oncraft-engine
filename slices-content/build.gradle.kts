@@ -19,6 +19,7 @@ dependencies {
     api(project(":player-model"))
     api(project(":quest-model"))
     api(project(":activity-model"))
+    api(project(":market-model"))
     api(project(":space-model"))
     api(project(":engine"))
     api(project(":formula"))

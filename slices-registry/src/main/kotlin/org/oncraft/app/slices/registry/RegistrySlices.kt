@@ -13,6 +13,7 @@ import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.activity.model.ActivityRegistry
+import org.oncraft.market.model.Market
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
 import org.oncraft.content.validator.BlueprintValidator
@@ -40,6 +41,7 @@ data class RegistrySlices(
     val aiProfile: AiProfileRegistry,
     val asset: AssetRegistry,
     val activity: ActivityRegistry,
+    val market: Map<String, Market>,
 ) {
     companion object {
         fun load(
@@ -126,6 +128,16 @@ data class RegistrySlices(
             } catch (e: Exception) {
                 System.err.println("Warning: failed to load activities: ${e.message}")
             }
+            val market: Map<String, Market> = try {
+                (content.marketSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { m -> m.facilityId }, "market") }
+                    ?.associateBy { it.facilityId }
+                    ?: emptyMap()
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load markets: ${e.message}")
+                emptyMap()
+            }
+            System.err.println("Loaded ${market.size} markets")
 
             System.err.println("Loaded ${template.size()} templates")
             System.err.println("Loaded ${faction.size()} factions")
@@ -157,6 +169,7 @@ data class RegistrySlices(
                 aiProfile = aiProfile,
                 asset = asset,
                 activity = activity,
+                market = market,
             )
         }
 
