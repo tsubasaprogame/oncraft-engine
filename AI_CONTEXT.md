@@ -1,6 +1,6 @@
-OnCraft — AI Context (2026-10-06, v8.14)
+OnCraft — AI Context (2026-10-06, v8.15)
 Скидывать первым сообщением в новой сессии.
-Обновлён: календарь 8000-01-01, старт с паузы, live HUD time, авто-пауза после хода/прибытия. UX wave 1: подписи HUD, стиль боя. Откачены хак tick(3600) и порог клика 12f. Следующее: TD-56 (маркеры планет) → TD-21.7 (flag storage) → 20.7a.
+Обновлён: TD-57 ЗАКРЫТО. Pure function resolveCelestialHit() в :space-model/hit, screen-space, 7 unit-тестов. Удалены 6 кириллических комментариев с формулами. Single-click = waypoint (не посадка) в бою и вне боя. Double = посадка. Следующее: TD-56 (маркеры планет) → TD-21.7 (flag storage) → 20.7a.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -639,7 +639,7 @@ Gradle daemon: DirectoryNotEmptyException.
 🟠 АПП-СПИСОК
 P0 (сутки-полтора): TD-6b, TD-42, TD-38.
 P1 (2-3 дня): TD-41, TD-43, TD-39, TD-46, TD-40.
-P2 (3-5 дней): TD-44, TD-45, TD-47, TD-48, TD-49.
+P2 (3-5 дней): TD-44, TD-47, TD-48, TD-49.
 
 🟠 АРХИТЕКТУРНЫЙ ДОЛГ
 TD-6b: QuestCli refactor.
@@ -682,7 +682,7 @@ TD-55: UX onboarding. Игра стартует без объяснения. Н�
 
 TD-56: Planet markers (КР2-стиль). Сейчас клик по большому радиусу планеты = waypoint. Надо: маркер-флаг на орбите, клик по маркеру. Одиночный = waypoint, двойной = посадка. ~3-4 ч.
 
-TD-57: Унификация hit-test celestial. Сейчас 4 формулы: вне боя (const 8.0), в бою планета (radius*0.52), луна (radius*1.2), dbl (const 8.0 / radius+2). Вне боя радиус игнорируется — край планеты не кликается. Вместе с TD-56.
+TD-57: ЗАКРЫТО v8.15. Pure function resolveCelestialHit() в :space-model/hit, screen-space, 7 unit-тестов. Single-click = waypoint, double = посадка. Слился в TD-57, см. TD-61.
 
 TD-58: WorldClock unification. WorldClock мёртв, SystemSession держит свой time: GameTime. В бою пауза = CombatPhase.PLANNING, вне боя — UI-флаг paused. Удалить SystemState.paused (орфан). ~4-6 ч. Отложено до коопа.
 

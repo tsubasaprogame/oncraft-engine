@@ -174,6 +174,7 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 | TD-6b | QuestCli refactor («работает на костыле») | 4–6 ч |
 | TD-6c-suspend-unify | 2 loader suspend, 11 sync | 2–3 ч |
 | TD-21-dialogue-playerId | DialogueSession не хранит playerId | 2 ч |
+| TD-61 | canLand дублирует старые формулы. SystemSession.canLand использует (planet.radius*0.52+2) в МИРОВЫХ единицах, клик — в ЭКРАННЫХ. При scale != 1 расходятся. Унифицировать через CelestialHit. | 1–2 ч |
 
 ### Приоритет низкий
 
