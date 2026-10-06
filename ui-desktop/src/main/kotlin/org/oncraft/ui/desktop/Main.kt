@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -296,6 +297,7 @@ private fun DialogueHost(
 @Composable
 private fun OnCraftApp(root: RootSlices) {
     var playerRefresh by remember { mutableStateOf(0) }
+    var hudTimeTick by remember { mutableLongStateOf(0L) }
     val renderState = remember { org.oncraft.ui.desktop.render.RenderState() }
     val cameraState = remember { org.oncraft.ui.desktop.render.CameraState() }
     // Game speed multiplier (0.5x .. 5x). Tick rate is fixed (TickConfig.LOGIC_HZ).
@@ -303,7 +305,7 @@ private fun OnCraftApp(root: RootSlices) {
     // TODO (TD-15.3): hard-coded until GameState exists (TD-10).
     // Then move to GameState.pausePolicy.
     val pausePolicy = PausePolicy.IN_GAME_ONLY
-    var paused by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(true) }
     var combatPhaseSnapshot by remember { mutableStateOf<org.oncraft.combat.model.CombatPhase?>(null) }
     var combatWaypointSnapshot by remember { mutableStateOf<org.oncraft.entity.model.Coordinates?>(null) }
     var combatTargetSnapshot by remember { mutableStateOf<String?>(null) }
@@ -381,19 +383,19 @@ private fun OnCraftApp(root: RootSlices) {
         onDispose { unsub() }
     }
     var showSettings by remember { mutableStateOf(false) }
-    // c.3.3: gameTime через produceState — galaxyEngine.current() suspend.
-    val gameTimeStr by produceState<String?>(
+    val currentSessionForHud by produceState<org.oncraft.app.system.SystemSession?>(
         initialValue = null,
         screen, playerRefresh
     ) {
         value = try {
             val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
             val sysId = gs?.currentSystemId
-            val sys = sysId?.let { root.session.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
-            sys?.time?.formatted()
-        } catch (e: Exception) {
-            null
-        }
+            sysId?.let { root.session.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
+        } catch (e: Exception) { null }
+    }
+
+    val gameTimeStr = remember(hudTimeTick, currentSessionForHud) {
+        currentSessionForHud?.time?.formatted()
     }
     var currentPlanetId by remember { mutableStateOf<String?>(null) }
     var currentParentPlanetId by remember { mutableStateOf<String?>(null) }
@@ -574,6 +576,7 @@ private fun OnCraftApp(root: RootSlices) {
                 if (session != null) {
                     renderState.capturePrev(session)
                     session.tick(1)
+                    hudTimeTick = session.gameTime.tick
                     didTick = true
                     val sysSnap = session as? org.oncraft.app.system.SystemSession
                     val cs = sysSnap?.combatSession
@@ -718,6 +721,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 combatLastDamageSnapshot = 0
                             }
                             sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                            hudTimeTick = sysS.gameTime.tick
                         }
                         when (val r = root.domain.galaxyEngine.land(pending)) {
                         is Result.Success -> {
@@ -864,6 +868,7 @@ private fun OnCraftApp(root: RootSlices) {
                         val sys = sysId?.let { root.session.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
                         sys?.let { s ->
                             s.time = s.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                            hudTimeTick = s.gameTime.tick
                         }
                         playerRefresh++
                     }
@@ -968,6 +973,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         // c.2.6: 1 час игрового времени за прыжок.
                                         (root.session.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
                                             target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                                            hudTimeTick = target.gameTime.tick
                                         }
                                     }
                                 }
@@ -1295,6 +1301,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                         if (sysId.isNotBlank()) {
                                                             (root.session.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                                                                 sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                                                                hudTimeTick = sysS.gameTime.tick
                                                             }
                                                             takeoffProgress = 0f
                                                             takeoffActive = true
