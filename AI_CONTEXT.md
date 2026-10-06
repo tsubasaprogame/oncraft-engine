@@ -1,4 +1,4 @@
-OnCraft — AI Context (2026-10-06, v8.15)
+OnCraft — AI Context (2026-10-06, v8.16)
 Скидывать первым сообщением в новой сессии.
 Обновлён: TD-57 ЗАКРЫТО. Pure function resolveCelestialHit() в :space-model/hit, screen-space, 7 unit-тестов. Удалены 6 кириллических комментариев с формулами. Single-click = waypoint (не посадка) в бою и вне боя. Double = посадка. Следующее: TD-56 (маркеры планет) → TD-21.7 (flag storage) → 20.7a.
 
@@ -689,6 +689,10 @@ TD-58: WorldClock unification. WorldClock мёртв, SystemSession держит
 TD-59: Save gameTime. SystemSession.time не персистится. При перезапуске = 8000-01-01 00:00. Нужен WorldSaveSection. ~3-4 ч. После 20.7a.
 
 TD-60: PAUSED overlay vs CombatPhase. Overlay читает UI-флаг paused, а в бою пауза = CombatPhase.PLANNING. Надпись пропадает/остаётся не там. ~30 мин.
+
+TD-63: Turn-based everywhere (variant A). Единый цикл PLANNING→RESOLVING→PLANNING. CombatSession сливается с SystemSession. AIPilot всегда. Design: docs/TD-63-design.md. Порядок: doc→worldPhase→tick loop→merge combat→UI. ~3-5 дней.
+
+TD-64: UI cleanup for TD-63. Убрать Pause, скорость, +1h. Одна кнопка Ход. ~полдня.
 
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
