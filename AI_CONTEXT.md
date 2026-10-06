@@ -1,6 +1,6 @@
-OnCraft — AI Context (2026-10-04, v8.13)
+OnCraft — AI Context (2026-10-06, v8.14)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-22 Ф2.4 закрыт (Market UI E2E). Cleanup: dead code, docs/modding/examples, contractMissions. Новые TD: 21.7, 52-polish, 22-Ф2.6.Сессия закрыта. Следующее: TD-20.7-design (Living World) → TD-21.2 playtest.
+Обновлён: календарь 8000-01-01, старт с паузы, live HUD time, авто-пауза после хода/прибытия. UX wave 1: подписи HUD, стиль боя. Откачены хак tick(3600) и порог клика 12f. Следующее: TD-56 (маркеры планет) → TD-21.7 (flag storage) → 20.7a.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -15,7 +15,7 @@ TL;DR
 
 Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.4 ✅, i18n табов ✅, cleanup dead code ✅.
 
-Закрыто: TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-6c (AppContext → 7 slices), TD-21 MVP, TD-21.1, TD-21.6-d, TD-21.6-e, TD-52 полностью, TD-21.6-f, TD-21.2, reward-fix + ship-dupes + compile-break-fix, TD-22 Ф1 (модули/items/effects/race-fix), TD-22 Ф2.1-Ф2.3 (market infra).
+Закрыто: TD-6a, TD-15, TD-18 (100%), TD-4 (95%), TD-27, TD-8 (95%), TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-6c (AppContext → 7 slices), TD-21 MVP, TD-21.1, TD-21.6-d, TD-21.6-e, TD-52 полностью, TD-21.6-f, TD-21.2, reward-fix + ship-dupes + compile-break-fix, TD-22 Ф1 (модули/items/effects/race-fix), TD-22 Ф2.1-Ф2.3 (market infra), календарь, старт с паузы, live HUD time, UX wave 1.
 
 Отменено: TD-5 (@JsonCreator — правило было неверным).
 
@@ -464,6 +464,18 @@ Recon перед visual fix. Смотреть RenderState и capturePrev/markTic
 
 Инструменты:
 
+Git / Properties:
+
+messages_en.properties: CR-only переводы строк (LF=0). Не открывать в VS Code/Notepad — нормализует в CRLF.
+
+messages_ru.properties: escaped-unicode (\uXXXX), не живая кириллица.
+
+GigaCode может сохранять файлы в LF, репозиторий в CRLF. Фантомный diff всего файла → git add --renormalize или .gitattributes.
+
+AI_CONTEXT.md — CRLF, при ручной правке не менять.
+
+Integrity baseline (v8.14): Main.kt NUL=0 / non-ASCII 2905 cp. GameTime.kt NUL=0 / 205 cp / 415 b. SystemMapView.kt NUL=0 / 1882 cp / 3801 b. PlayerHud.kt NUL=0 / 74 cp / 153 b.
+
 НЕ использовать PowerShell для .properties / JSON / .kt / .md.
 
 Быстрый цикл: :app:installDist (код), :app:processResources :app:installDist (JSON). clean + --rerun-tasks только после pull. :app:run НЕ работает для CLI. :ui-desktop:run из корня.
@@ -570,6 +582,10 @@ TD-22 Ф3 — экономика. После Ф2.4. Динамика цен, dem
 
 TD-22a/b/c — модули без механики. Scanner (видеть модули NPC), Locator (радиус обзора), Cargo grabber (подбор предметов).
 
+TD-53: Turn counter (Turn N в HUD). Отдельный счётчик ходов в SystemSession, инкремент при skip-hour/jump/take-off/combat resolution. ~2 ч.
+
+TD-54: NPC AI для не-боя. Спавнер создаёт NPC без приказов — стоят. Нужен NpcBehavior (patrol/trade/hunt/explore/escort), заполняющий targetCoordinates. Без этого мир не живой вне боя. Часть 20.7c. ~неделя.
+
 🟠 Известные баги (не блокеры)
 Время идёт в свободном режиме (TD-37).
 
@@ -588,6 +604,14 @@ Tutorial_intro запускается из любого facility.
 HP игрока в HUD не обновляется в бою (TD-20.11) — PlayerHud читает из player snapshot, а CombatEngine меняет SystemState.
 
 content/templates/ — документационные шаблоны для мододелов (kind в верхнем регистре NPC/SHIP). Не грузятся в рантайм.
+
+Planet hit-test: вне боя const 8.0, радиус не учитывается. Край планеты не кликается (TD-57).
+
+PAUSED overlay не синхронизирован с CombatPhase.PLANNING (TD-60).
+
+NPC не двигаются без боя — нет AI (TD-54).
+
+Время не сохраняется в save. При перезапуске = 8000-01-01 (TD-59).
 
 🔴 СЛЕДУЮЩЕЕ
 Следующая сессия:
@@ -654,6 +678,18 @@ TD-6c-suspend-unify: FileFactionSource.load() и FileGalaxySource.load() — sus
 
 TD-21-dialogue-playerId: DialogueSession не хранит playerId.
 
+TD-55: UX onboarding. Игра стартует без объяснения. Нет тултипов, легенды управления, feedback при прибытии. Заблокирован TD-21.7. Нужно: tutorial_intro авто-запуск, подсказка управления (ЛКМ/ПКМ/колесо/двойной клик), сообщение "Arrived: <target>". ~1-2 дня.
+
+TD-56: Planet markers (КР2-стиль). Сейчас клик по большому радиусу планеты = waypoint. Надо: маркер-флаг на орбите, клик по маркеру. Одиночный = waypoint, двойной = посадка. ~3-4 ч.
+
+TD-57: Унификация hit-test celestial. Сейчас 4 формулы: вне боя (const 8.0), в бою планета (radius*0.52), луна (radius*1.2), dbl (const 8.0 / radius+2). Вне боя радиус игнорируется — край планеты не кликается. Вместе с TD-56.
+
+TD-58: WorldClock unification. WorldClock мёртв, SystemSession держит свой time: GameTime. В бою пауза = CombatPhase.PLANNING, вне боя — UI-флаг paused. Удалить SystemState.paused (орфан). ~4-6 ч. Отложено до коопа.
+
+TD-59: Save gameTime. SystemSession.time не персистится. При перезапуске = 8000-01-01 00:00. Нужен WorldSaveSection. ~3-4 ч. После 20.7a.
+
+TD-60: PAUSED overlay vs CombatPhase. Overlay читает UI-флаг paused, а в бою пауза = CombatPhase.PLANNING. Надпись пропадает/остаётся не там. ~30 мин.
+
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
 
@@ -675,22 +711,14 @@ TD-22-Ф2.6: Market visual pass. Крупные тайлы, hover-tooltip с л�
 🟡 ИДЕИ
 TD-37 (вся игра пошаговая). Кэш симуляции path. secondsPerTick.
 
+Skip-hour/jump/take-off должны двигать мир на час (ход). Хак через tick(3600) не работает — в бою no-op, вне боя 3600 итераций блокируют UI. Правильный путь: AggregateTicker (20.7b) с fast-forward без пошаговой симуляции.
+
 5. ПОРЯДОК РАБОТ
-   Закрыто: TD-20.1 MVP, TD-audio, визуал, MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm, TD-6c, TD-21 MVP, TD-22 Ф1, TD-22 Ф2.1-Ф2.3.
+   Закрыто: TD-20.1 MVP, TD-audio, визуал, MainMenu, Settings, TasksScreen, shadow_over_jupiter.qmm, TD-6c, TD-21 MVP, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, календарь 8000-01-01, старт с паузы, live HUD time, авто-пауза, UX wave 1.
 
 До демо с друзьями: ✅ (можно показывать).
 
-Следующее:
-
-TD-22 Ф2.4 — Market UI (MarketSlices + MarketScreen). 2.5 ч.
-
-TD-22 Ф3 — экономика. 2-3 ч.
-
-Cleanup — MissionScreen, Screen.Missions, :parser-qm.
-
-TD-21.2 EVENT playtest. 15 мин.
-
-Возврат к TD-20.2+ (бой) или контент.
+Следующее: TD-56 (маркеры планет, 3-4 ч) → TD-21.7 (flag storage, 2-3 ч) → 20.7a (LOD skeleton).
 
 Критические зависимости:
 
