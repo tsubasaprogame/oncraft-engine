@@ -395,7 +395,7 @@ private fun OnCraftApp(root: RootSlices) {
     }
 
     val gameTimeStr = remember(hudTimeTick, currentSessionForHud) {
-        currentSessionForHud?.time?.formatted()
+        currentSessionForHud?.time?.formattedCalendar()
     }
     var currentPlanetId by remember { mutableStateOf<String?>(null) }
     var currentParentPlanetId by remember { mutableStateOf<String?>(null) }
@@ -575,8 +575,14 @@ private fun OnCraftApp(root: RootSlices) {
                 val session = root.session.sessionLoader(sysScreen.systemId)
                 if (session != null) {
                     renderState.capturePrev(session)
+                    val hadTarget = session.playerShip()?.targetCoordinates != null
                     session.tick(1)
                     hudTimeTick = session.gameTime.tick
+                    val hasTarget = session.playerShip()?.targetCoordinates != null
+                    if (hadTarget && !hasTarget && (session as? org.oncraft.app.system.SystemSession)?.combatSession == null) {
+                        // KR2-style: arrival pauses the game for next order.
+                        paused = true
+                    }
                     didTick = true
                     val sysSnap = session as? org.oncraft.app.system.SystemSession
                     val cs = sysSnap?.combatSession
@@ -869,6 +875,7 @@ private fun OnCraftApp(root: RootSlices) {
                         sys?.let { s ->
                             s.time = s.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                             hudTimeTick = s.gameTime.tick
+                            paused = true
                         }
                         playerRefresh++
                     }
@@ -974,12 +981,14 @@ private fun OnCraftApp(root: RootSlices) {
                                         (root.session.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
                                             target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                                             hudTimeTick = target.gameTime.tick
+                                            paused = true
                                         }
                                     }
                                 }
                             }
 
                             if (session != null) {
+                                Box(Modifier.fillMaxSize()) {
                                 SystemMapView(
                                     session = session,
                                     assetRegistry = root.registry.asset,
@@ -1262,6 +1271,16 @@ private fun OnCraftApp(root: RootSlices) {
                                         }
                                     },
                                 )
+                                if (paused) {
+                                    Text(
+                                        text = "PAUSED",
+                                        color = Color(0xFFFFC107),
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp)
+                                    )
+                                }
+                                }
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
                                     Text("Failed to load system: ${s.systemId}", color = Color.Red)
@@ -1302,6 +1321,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                             (root.session.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                                                                 sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                                                                 hudTimeTick = sysS.gameTime.tick
+                                                                paused = true
                                                             }
                                                             takeoffProgress = 0f
                                                             takeoffActive = true
