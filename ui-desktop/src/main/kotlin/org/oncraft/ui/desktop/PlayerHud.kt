@@ -81,7 +81,7 @@ fun PlayerHud(
                     onClick = onMissionsClick,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Text("📋", fontSize = 12.sp)
+                    Text("📋 ${messages.get("ui.missions_short")}", fontSize = 10.sp)
                 }
                 Spacer(Modifier.width(8.dp))
             }
@@ -90,7 +90,7 @@ fun PlayerHud(
                     onClick = onShipClick,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Text("🛸", fontSize = 12.sp)
+                    Text("🛸 ${messages.get("ui.ship_short")}", fontSize = 10.sp)
                 }
                 Spacer(Modifier.width(8.dp))
             }
@@ -185,7 +185,7 @@ fun PlayerHud(
                         onClick = onSettingsClick,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text("\u2699", fontSize = 12.sp)
+                        Text("\u2699 ${messages.get("ui.settings_short")}", fontSize = 10.sp)
                     }
                 }
             }

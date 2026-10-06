@@ -1224,16 +1224,16 @@ private fun CombatOverlay(
                 onClick = onStartCombat,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
             ) {
-                Text("Start Combat")
+                Text("Start combat")
             }
         } else {
             Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
             ) {
                 val (label, color) = when (combatPhase) {
-                    CombatPhase.IDLE -> "COMBAT: IDLE" to Color(0xFF757575)
-                    CombatPhase.PLANNING -> "COMBAT: PLANNING" to Color(0xFFFFC107)
-                    CombatPhase.RESOLVING -> "COMBAT: RESOLVING" to Color(0xFFF44336)
+                    CombatPhase.IDLE -> "Combat: Idle" to Color(0xFF757575)
+                    CombatPhase.PLANNING -> "Combat: Planning" to Color(0xFFFFC107)
+                    CombatPhase.RESOLVING -> "Combat: Resolving" to Color(0xFFF44336)
                 }
                 Box(
                     modifier = Modifier
@@ -1286,7 +1286,7 @@ private fun CombatOverlay(
 
                 if (combatPhase == CombatPhase.PLANNING) {
                     SoundButton(onClick = onReady) {
-                        Text("READY")
+                        Text("Ready")
                     }
                     Spacer(Modifier.height(4.dp))
                 }
@@ -1300,7 +1300,7 @@ private fun CombatOverlay(
                 ) {
                     Text(
                         text = if (combatPhase == CombatPhase.RESOLVING)
-                            "STOP (after turn)" else "STOP COMBAT",
+                            "Stop (after turn)" else "Stop combat",
                         color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
