@@ -561,7 +561,10 @@ private fun OnCraftApp(root: RootSlices) {
             val pausedNow = if (inCombat) {
                 combatPhaseNow == org.oncraft.combat.model.CombatPhase.PLANNING
             } else {
-                currentPaused
+                // TD-63: вне боя пауза = фаза мира PLANNING.
+                val worldNow = (sessionForPause as? org.oncraft.app.system.SystemSession)?.worldPhase
+                if (worldNow == null) currentPaused
+                else worldNow == org.oncraft.app.system.WorldPhase.PLANNING
             }
             if (pausedNow) continue
 
@@ -702,6 +705,13 @@ private fun OnCraftApp(root: RootSlices) {
                                 combatPhaseSnapshot = cs.state.phase
                             }
                             // Действий нет — оставляем PLANNING (пауза для игрока).
+                        } else if (cs == null) {
+                            // TD-63 §8: auto-continue вне боя. Только если есть
+                            // незавершённое действие и игрок не просил паузу.
+                            val stillFlyingWorld = sysSnap.playerShip()?.targetCoordinates != null
+                            if (stillFlyingWorld && sysSnap.tryAutoContinueTurn()) {
+                                // ход запущен — следующий тик loop его отработает
+                            }
                         }
                     }
                 }
@@ -865,6 +875,17 @@ private fun OnCraftApp(root: RootSlices) {
                 paused = paused,
                 onTimeScaleChange = { ts -> timeScale = ts; paused = false },
                 onTogglePause = { paused = !paused },
+                onPauseAfterTurn = {
+                    // TD-63 §3: в RESOLVING пауза отложенная — ход доигрывается.
+                    val sys = (screen as? Screen.System)
+                        ?.let { root.session.sessionLoader(it.systemId) } as? org.oncraft.app.system.SystemSession
+                    val resolving = sys?.worldPhase == org.oncraft.app.system.WorldPhase.RESOLVING
+                    if (resolving) {
+                        sys?.requestPauseAfterTurn()
+                    } else {
+                        paused = !paused
+                    }
+                },
                 autoContinue = autoContinue,
                 onToggleAutoContinue = { autoContinue = !autoContinue },
                 onSettingsClick = { showSettings = true },
@@ -1183,6 +1204,20 @@ private fun OnCraftApp(root: RootSlices) {
     damagePopupIsShield = damagePopupIsShield,
                                     autoContinue = autoContinue,
                                     onToggleAutoContinue = { autoContinue = it },
+                                    worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
+                                        ?: org.oncraft.app.system.WorldPhase.PLANNING,
+                                    onTurn = {
+                                        val sys = session as? org.oncraft.app.system.SystemSession
+                                        if (sys != null) {
+                                            when (val r = sys.startTurn()) {
+                                                is Result.Success -> { /* ok */ }
+                                                is Result.Failure -> {
+                                                    System.err.println("[Turn] startTurn failed: ${r.error.message}")
+                                                }
+                                            }
+                                        }
+                                        playerRefresh++
+                                    },
                                     onStartCombat = {
                                         val sys = session as? org.oncraft.app.system.SystemSession
                                         if (sys == null) {

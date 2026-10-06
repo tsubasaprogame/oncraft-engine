@@ -48,6 +48,24 @@ class SystemSession(
         private set
 
     /**
+     * TD-63: фаза мира вне боя. Боем не управляет — см. CombatPhase.
+     */
+    var worldPhase: WorldPhase = WorldPhase.PLANNING
+        private set
+
+    /**
+     * TD-63: тиков осталось в текущем ходу.
+     */
+    var worldTickRemaining: Int = 0
+        private set
+
+    /**
+     * TD-63 §3: пауза запрошена в RESOLVING — ход доигрывается до конца.
+     */
+    var pauseAfterTurn: Boolean = false
+        private set
+
+    /**
      * TD-20.1: резолвер оружия. Прокидывается из :app.
      * Default — NoOp (нет выстрелов), пока :app не установит настоящий.
      */
@@ -200,6 +218,18 @@ class SystemSession(
         }
 
         repeat(n) {
+            // TD-63: учёт хода. Один тик = один тик хода.
+            if (worldPhase == WorldPhase.RESOLVING) {
+                worldTickRemaining = (worldTickRemaining - 1).coerceAtLeast(0)
+                if (worldTickRemaining == 0) {
+                    // TD-63 §3: ход доигран до конца. Фаза всегда уходит в PLANNING
+                    // (auto-pause). pauseAfterTurn НЕ сбрасываем здесь: он означает
+                    // «игрок просил остановиться» и читается auto-continue, чтобы
+                    // не запускать следующий ход автоматически.
+                    worldPhase = WorldPhase.PLANNING
+                }
+            }
+
             // Retarget с lead pursuit: близко (< 5) — прямая цель, иначе — упреждение.
             val retargeted = state.ships.mapValues { (_, ship) ->
                 val objectId = ship.targetObjectId ?: return@mapValues ship
@@ -252,6 +282,50 @@ class SystemSession(
 
     override fun setTimeScale(scale: TimeScale) {
         time = time.withScale(scale)
+    }
+
+    /**
+     * TD-63 §2: начать ход. PLANNING -> RESOLVING, tickRemaining = TURN_TICKS.
+     * В бою — no-op: боем управляет CombatSession.
+     */
+    fun startTurn(): OnCraftResult<SystemState> {
+        if (combatSession != null) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Cannot start turn during combat")
+            )
+        }
+        if (worldPhase == WorldPhase.RESOLVING) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Turn already in progress")
+            )
+        }
+        worldPhase = WorldPhase.RESOLVING
+        worldTickRemaining = TURN_TICKS
+        pauseAfterTurn = false
+        return OnCraftResult.Success(state)
+    }
+
+    /**
+     * TD-63 §3: отложенная пауза. В RESOLVING ход доигрывается до конца,
+     * в PLANNING — просто остаёмся в PLANNING.
+     */
+    fun requestPauseAfterTurn() {
+        if (worldPhase == WorldPhase.RESOLVING) {
+            pauseAfterTurn = true
+        }
+    }
+
+    /**
+     * TD-63 §8: auto-continue. Запускает следующий ход, если игрок
+     * не просил паузу. Возвращает true, если ход запущен.
+     */
+    fun tryAutoContinueTurn(): Boolean {
+        if (worldPhase != WorldPhase.PLANNING) return false
+        if (pauseAfterTurn) return false
+        if (combatSession != null) return false
+        val phaseBefore = worldPhase
+        val r = startTurn()
+        return phaseBefore != worldPhase && r is OnCraftResult.Success
     }
 
     /**
@@ -466,6 +540,9 @@ class SystemSession(
     }
 
     companion object {
+        /** TD-63 §2: длина хода в тиках (3 сек при LOGIC_HZ=30). */
+        const val TURN_TICKS: Int = 90
+
         /**
          * Создать начальную сессию для системы.
          * Игрок появляется у jump point.

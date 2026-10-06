@@ -126,7 +126,9 @@ fun SystemMapView(
     onToggleAutoContinue: (Boolean) -> Unit = {},
     onStartCombat: () -> Unit = {},
     onReady: () -> Unit = {},
-    onEndCombat: () -> Unit = {}
+    onEndCombat: () -> Unit = {},
+    worldPhase: org.oncraft.app.system.WorldPhase = org.oncraft.app.system.WorldPhase.PLANNING,
+    onTurn: () -> Unit = {}
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -1221,7 +1223,9 @@ fun SystemMapView(
             landingProgress = landingProgress,
             landingActive = landingActive,
             autoContinue = autoContinue,
-            onToggleAutoContinue = onToggleAutoContinue
+            onToggleAutoContinue = onToggleAutoContinue,
+            worldPhase = worldPhase,
+            onTurn = onTurn
         )
 
 
@@ -1240,15 +1244,45 @@ private fun CombatOverlay(
     landingProgress: Float = 0f,
     landingActive: Boolean = false,
     autoContinue: Boolean = false,
-    onToggleAutoContinue: (Boolean) -> Unit = {}
+    onToggleAutoContinue: (Boolean) -> Unit = {},
+    worldPhase: org.oncraft.app.system.WorldPhase = org.oncraft.app.system.WorldPhase.PLANNING,
+    onTurn: () -> Unit = {}
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         if (combatPhase == null) {
-            SoundButton(
-                onClick = onStartCombat,
+            Column(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
             ) {
-                Text("Start combat")
+                // TD-63: пошаговость вне боя.
+                val (phaseLabel, phaseColor) = when (worldPhase) {
+                    org.oncraft.app.system.WorldPhase.PLANNING ->
+                        "Turn: Planning" to Color(0xFFFFC107)
+                    org.oncraft.app.system.WorldPhase.RESOLVING ->
+                        "Turn: In progress" to Color(0xFFF44336)
+                }
+                Box(
+                    modifier = Modifier
+                        .background(phaseColor, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(phaseLabel, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                if (worldPhase == org.oncraft.app.system.WorldPhase.PLANNING) {
+                    SoundButton(onClick = onTurn) {
+                        Text("Turn", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+
+                SoundButton(
+                    onClick = onStartCombat,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text("Start combat")
+                }
             }
         } else {
             Column(

@@ -47,6 +47,7 @@ fun PlayerHud(
     paused: Boolean = false,
     onTimeScaleChange: ((TimeScale) -> Unit)? = null,
     onTogglePause: (() -> Unit)? = null,
+    onPauseAfterTurn: (() -> Unit)? = null,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (() -> Unit)? = null,
     gameTime: String? = null,
@@ -120,7 +121,7 @@ fun PlayerHud(
                     Spacer(Modifier.width(4.dp))
                 }
                 SoundButton(
-                    onClick = onTogglePause,
+                    onClick = { (onPauseAfterTurn ?: onTogglePause)?.invoke() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
