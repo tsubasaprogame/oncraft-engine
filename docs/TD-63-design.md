@@ -94,19 +94,22 @@ CombatPhase.IDLE удаляется. CombatPhase.PLANNING/RESOLVING
 | SystemMapView.kt | ~1300 | HUD боя → единый HUD |
 | PlayerHud.kt | 262 | Убрать Pause/скорость/+1h, Ход |
 
-## 10. Порядок работ (5 шагов)
+## 10. Порядок работ
 
 1. Design doc (этот файл). 30 мин.
-2. SystemSession: worldPhase + startTurn(). Без слияния
-   combat. День.
-3. Tick loop: pausedNow = worldPhase == PLANNING.
-   Кнопка «Ход». Вне боя мир делает ходы. Полдня.
-4. Слияние combat в SystemSession. Убрать startCombat /
-   endCombat. 1-2 дня.
-5. UI cleanup (TD-64). Убрать Pause/скорость/+1h. Полдня.
+2. TD-54 — NPC AI вне боя. Patrol/trade через AIPilot.
+   ~неделя. Самостоятельная ценность: мир оживает в текущей игре.
+3. SystemSession: worldPhase + startTurn(). Без слияния combat. 1-1.5 дня.
+4. Tick loop: pausedNow = worldPhase == PLANNING.
+   Кнопка «Ход». Вне боя мир делает ходы. 0.5-1 день.
+5. Слияние combat в SystemSession. Убрать startCombat / endCombat.
+   2-4 дня. Самый рискованный шаг.
+6. UI cleanup (TD-64). 0.5-1 день.
 
-Шаги 2-3 — рабочие сами по себе. Шаги 4-5 — отдельная
-сессия.
+Итого: ~4-7 дней после TD-54.
+
+Правило: не делать шаг 4 без шага 2 — иначе пошаговость
+в мёртвом мире.
 
 ## 11. Что ломается
 
