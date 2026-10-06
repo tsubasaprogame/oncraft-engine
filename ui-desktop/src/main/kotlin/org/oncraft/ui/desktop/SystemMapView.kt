@@ -16,6 +16,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,9 @@ import org.oncraft.ui.desktop.render.CameraState
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.i18n.Messages
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.space.model.hit.CelestialHit
+import org.oncraft.space.model.hit.CelestialScreenInfo
+import org.oncraft.space.model.hit.resolveCelestialHit
 
 private fun DrawScope.drawSpriteAt(
     bitmap: ImageBitmap,
@@ -103,8 +107,8 @@ fun SystemMapView(
     renderState: RenderState,
     cameraState: CameraState,
     onBack: () -> Unit,
-    onWorldClick: (org.oncraft.entity.model.Coordinates) -> Unit,
-    onWorldDoubleClick: (org.oncraft.entity.model.Coordinates) -> Unit,
+    onWorldClick: (org.oncraft.entity.model.Coordinates, CelestialHit?) -> Unit,
+    onWorldDoubleClick: (org.oncraft.entity.model.Coordinates, CelestialHit?) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier,
     combatPhase: CombatPhase? = null,
@@ -332,6 +336,10 @@ fun SystemMapView(
             )
         }
 
+        // TD-57: screen-space celestial list, rebuilt each draw frame.
+        // Hoisted so pointerInput (below) reads the same instance.
+        val celestials = remember { mutableStateListOf<CelestialScreenInfo>() }
+
         // Слой 1: Canvas — фигуры
         Canvas(
             Modifier
@@ -394,17 +402,20 @@ fun SystemMapView(
 
                                             val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
 
+                                            // TD-57: screen-space celestial hit-test.
+                                            val celestialHit = resolveCelestialHit(pos.x, pos.y, celestials)
+
                                             if (inCombatPlanning) {
                                                 // c.2.6: вернуть double-click в бою для посадки на планету.
                                                 val isDouble = lmbLastClickPos != null
                                                     && (now - lmbLastClickTime) < 350L
                                                     && (pos - lmbLastClickPos!!).getDistance() < 20f
                                                 if (isDouble) {
-                                                    onWorldDoubleClick(world)
+                                                    onWorldDoubleClick(world, celestialHit)
                                                     lmbLastClickPos = null
                                                     lmbLastClickTime = 0L
                                                 } else {
-                                                    onWorldClick(world)
+                                                    onWorldClick(world, celestialHit)
                                                     lmbLastClickPos = pos
                                                     lmbLastClickTime = now
                                                 }
@@ -416,13 +427,13 @@ fun SystemMapView(
 
                                                 if (isDouble) {
 
-                                                    onWorldDoubleClick(world)
+                                                    onWorldDoubleClick(world, celestialHit)
                                                     cameraState.followPlayer = true
                                                     lmbLastClickPos = null
                                                     lmbLastClickTime = 0L
                                                 } else {
 
-                                                    onWorldClick(world)
+                                                    onWorldClick(world, celestialHit)
                                                     lmbLastClickPos = pos
                                                     lmbLastClickTime = now
                                                 }
@@ -518,9 +529,16 @@ fun SystemMapView(
             }
 
             // Планеты — спрайт по assetRegistry (fallback — голубой круг)
+            celestials.clear()
             systemMap.planets.forEach { p ->
                 val pos = celestialPos(p.id, p.positionAtFloat(tick))
                 val planetRadius = p.radius.toFloat() * 0.52f * pointScale
+                celestials += CelestialScreenInfo(
+                    hit = CelestialHit.Planet(p.id),
+                    screenX = pos.x,
+                    screenY = pos.y,
+                    screenRadius = planetRadius,
+                )
                 val planetPath = assetRegistry.resolvePath(
                     p.image,
                     "planet:${p.type.name}",
@@ -583,6 +601,12 @@ fun SystemMapView(
                 p.moons.forEach { m ->
                     val mpos = celestialPos("moon:${m.id}", p.positionOfMoonFloat(m, tick))
                     val moonRadius = m.radius.toFloat() * 1.2f * pointScale
+                    celestials += CelestialScreenInfo(
+                        hit = CelestialHit.Moon(m.id, p.id),
+                        screenX = mpos.x,
+                        screenY = mpos.y,
+                        screenRadius = moonRadius,
+                    )
                     val moonPath = assetRegistry.resolvePath(
                         m.image,
                         "moon"

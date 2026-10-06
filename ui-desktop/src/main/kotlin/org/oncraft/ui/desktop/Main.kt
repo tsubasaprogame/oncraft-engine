@@ -56,6 +56,7 @@ import org.oncraft.tick.model.PausePolicy
 import org.oncraft.tick.model.TickConfig
 import org.oncraft.space.model.CelestialBody
 import org.oncraft.space.model.FacilityType
+import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.market.engine.BuyResult
 import org.oncraft.market.engine.SellResult
 import org.oncraft.market.model.MarketKind
@@ -995,7 +996,7 @@ private fun OnCraftApp(root: RootSlices) {
                                     renderState = renderState,
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },
-                                    onWorldClick = { coords ->
+                                    onWorldClick = { coords, celestialHit ->
                                         // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.
                                         scope.launch {
                                             val sysNow = session as? org.oncraft.app.system.SystemSession
@@ -1023,43 +1024,34 @@ private fun OnCraftApp(root: RootSlices) {
 
                                                 // c.X: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
                                                 val tickNow = sysNow.state.tick
-                                                // c.X: сначала луны — узкий hitbox.
-                                                var moonHitId: String? = null
-                                                var moonHitPos: org.oncraft.entity.model.Coordinates? = null
-                                                var moonHitParentId: String? = null
-                                                for (p in sysNow.map.planets) {
-                                                    for (m in p.moons) {
-                                                        val mPos = p.positionOfMoon(m, tickNow)
-                                                        val hr = (m.radius * 1.2f + 2f).coerceAtLeast(5f)
-                                                        if (org.oncraft.space.model.GridNavigator.distance(coords, mPos) <= hr) {
-                                                            moonHitId = m.id
-                                                            moonHitPos = mPos
-                                                            moonHitParentId = p.id
-                                                            break
+                                                // TD-57: celestial hit приходит из SystemMapView (screen-space).
+                                                when (celestialHit) {
+                                                    is CelestialHit.Moon -> {
+                                                        val moonHit = sysNow.map.planets
+                                                            .firstNotNullOfOrNull { p -> p.findMoon(celestialHit.id) }
+                                                        val moonHitPos = moonHit?.let {
+                                                            sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                                if (p.findMoon(it.id) == null) null
+                                                                else p.positionOfMoon(it, tickNow)
+                                                            }
+                                                        }
+                                                        if (moonHitPos != null) {
+                                                            // TD-57: single click — waypoint only, no landing.
+                                                            csNow.setWaypointObject(sysNow.playerShipId, celestialHit.id, moonHitPos)
+                                                            combatWaypointSnapshot = moonHitPos
+                                                            return@launch
                                                         }
                                                     }
-                                                    if (moonHitId != null) break
-                                                }
-                                                if (moonHitId != null && moonHitPos != null) {
-                                                    csNow.setWaypointObject(sysNow.playerShipId, moonHitId, moonHitPos)
-                                                    combatWaypointSnapshot = moonHitPos
-                                                    pendingLandId = moonHitId
-                                                    pendingLandParentId = moonHitParentId
-                                                    System.err.println("[Combat] target moon $moonHitId: will land on arrival")
-                                                    return@launch
-                                                }
-                                                // Затем планеты — широкий hitbox.
-                                                val planetHit = sysNow.map.planets.firstOrNull { p ->
-                                                    val hr = (p.radius * 0.52f + 2f).coerceAtLeast(8f)
-                                                    org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tickNow)) <= hr
-                                                }
-                                                if (planetHit != null) {
-                                                    csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, planetHit.positionAt(tickNow))
-                                                    combatWaypointSnapshot = planetHit.positionAt(tickNow)
-                                                    pendingLandId = planetHit.id
-                                                    pendingLandParentId = null
-                                                    System.err.println("[Combat] target planet ${planetHit.id}: will land on arrival")
-                                                    return@launch
+                                                    is CelestialHit.Planet -> {
+                                                        val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
+                                                        if (planetHit != null) {
+                                                            // TD-57: single click — waypoint only, no landing. Double click = land.
+                                                            csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, planetHit.positionAt(tickNow))
+                                                            combatWaypointSnapshot = planetHit.positionAt(tickNow)
+                                                            return@launch
+                                                        }
+                                                    }
+                                                    null -> { /* пустое место — waypoint ниже */ }
                                                 }
 
                                                 // Иначе — waypoint.
@@ -1081,26 +1073,17 @@ private fun OnCraftApp(root: RootSlices) {
                                             }
                                             val tick = session.state.tick
 
-                                            // Планета в радиусе 8 — летим к планете, но НЕ садимся
-                                            val planet = session.map.planets.firstOrNull { p ->
-                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= 8.0
-                                            }
-                                            if (planet != null) {
-                                                session.setAutopilotTargetById(planet.id)
-                                                return@launch
-                                            }
-
-                                            // Луна в радиусе m.radius+2 — летим, не садимся
-                                            val moon = session.map.planets.firstNotNullOfOrNull { p ->
-                                                p.moons.firstOrNull { m ->
-                                                    org.oncraft.space.model.GridNavigator.distance(
-                                                        coords, p.positionOfMoon(m, tick)
-                                                    ) <= (m.radius.toDouble() + 2.0)
+                                            // TD-57: celestial hit приходит из SystemMapView (screen-space).
+                                            when (celestialHit) {
+                                                is CelestialHit.Moon -> {
+                                                    session.setAutopilotTargetById(celestialHit.id)
+                                                    return@launch
                                                 }
-                                            }
-                                            if (moon != null) {
-                                                session.setAutopilotTargetById(moon.id)
-                                                return@launch
+                                                is CelestialHit.Planet -> {
+                                                    session.setAutopilotTargetById(celestialHit.id)
+                                                    return@launch
+                                                }
+                                                null -> { /* пустое место — waypoint ниже */ }
                                             }
 
                                             // Свободный waypoint
@@ -1108,7 +1091,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         }
                                     },
 
-                                    onWorldDoubleClick = { coords ->
+                                    onWorldDoubleClick = { coords, celestialHit ->
                                         scope.launch {
                                             val session = root.session.sessionLoader(s.systemId)
                                             if (session == null) return@launch
@@ -1118,31 +1101,33 @@ private fun OnCraftApp(root: RootSlices) {
                                             val csNow = sysNow?.combatSession
                                             if (sysNow != null && csNow != null && csNow.state.isPlanning) {
                                                 val tickNow = sysNow.state.tick
-                                                val planetHit = sysNow.map.planets.firstOrNull { p ->
-                                                    org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tickNow)) <= 8.0
-                                                }
-                                                if (planetHit != null) {
-                                                    val pp = planetHit.positionAt(tickNow)
-                                                    csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, pp)
-                                                    combatWaypointSnapshot = pp
-                                                    pendingLandId = planetHit.id
-                                                    return@launch
-                                                }
-                                                val moonHit = sysNow.map.planets.firstNotNullOfOrNull { p ->
-                                                    p.moons.firstOrNull { m ->
-                                                        org.oncraft.space.model.GridNavigator.distance(coords, p.positionOfMoon(m, tickNow)) <= (m.radius.toDouble() + 2.0)
+                                                // TD-57: celestial hit приходит из SystemMapView (screen-space).
+                                                when (celestialHit) {
+                                                    is CelestialHit.Planet -> {
+                                                        val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
+                                                        if (planetHit != null) {
+                                                            val pp = planetHit.positionAt(tickNow)
+                                                            csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, pp)
+                                                            combatWaypointSnapshot = pp
+                                                            pendingLandId = planetHit.id
+                                                            pendingLandParentId = null
+                                                            return@launch
+                                                        }
                                                     }
-                                                }
-                                                if (moonHit != null) {
-                                                    val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
-                                                        val mm = p.moons.firstOrNull { it.id == moonHit.id } ?: return@firstNotNullOfOrNull null
-                                                        p.positionOfMoon(mm, tickNow)
-                                                    } ?: coords
-                                                    csNow.setWaypointObject(sysNow.playerShipId, moonHit.id, mPos)
-                                                    combatWaypointSnapshot = mPos
-                                                    pendingLandId = moonHit.id
-                                                    System.err.println("[Combat] dbl-click moon ${moonHit.id}: auto-land on arrival")
-                                                    return@launch
+                                                    is CelestialHit.Moon -> {
+                                                        val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                            val mm = p.findMoon(celestialHit.id) ?: return@firstNotNullOfOrNull null
+                                                            p.positionOfMoon(mm, tickNow)
+                                                        } ?: coords
+                                                        csNow.setWaypointObject(sysNow.playerShipId, celestialHit.id, mPos)
+                                                        combatWaypointSnapshot = mPos
+                                                        pendingLandId = celestialHit.id
+                                                        pendingLandParentId = sysNow.map.planets
+                                                            .firstOrNull { p -> p.findMoon(celestialHit.id) != null }?.id
+                                                        System.err.println("[Combat] dbl-click moon ${celestialHit.id}: auto-land on arrival")
+                                                        return@launch
+                                                    }
+                                                    null -> { /* пустое место — waypoint ниже */ }
                                                 }
                                                 // Пустое место — waypoint.
                                                 csNow.setWaypoint(sysNow.playerShipId, coords)
@@ -1154,43 +1139,29 @@ private fun OnCraftApp(root: RootSlices) {
                                             kotlinx.coroutines.delay(50)
                                             val tick = session.state.tick
 
-                                            // c.X: сначала луны — узкий hitbox.
-                                            var moonHitId2: String? = null
-                                            var moonHitParentId2: String? = null
-                                            for (p in session.map.planets) {
-                                                for (m in p.moons) {
-                                                    val mPos = p.positionOfMoon(m, tick)
-                                                    val hr = (m.radius * 1.2f + 2f).coerceAtLeast(5f)
-                                                    if (org.oncraft.space.model.GridNavigator.distance(coords, mPos) <= hr) {
-                                                        moonHitId2 = m.id
-                                                        moonHitParentId2 = p.id
-                                                        break
+                                            // TD-57: celestial hit приходит из SystemMapView (screen-space).
+                                            when (celestialHit) {
+                                                is CelestialHit.Moon -> {
+                                                    val parentId = session.map.planets
+                                                        .firstOrNull { p -> p.findMoon(celestialHit.id) != null }?.id
+                                                    val setResult = session.setAutopilotTargetById(celestialHit.id)
+                                                    if (setResult is Result.Success) {
+                                                        pendingLandId = celestialHit.id
+                                                        pendingLandParentId = parentId
                                                     }
+                                                    paused = false
+                                                    return@launch
                                                 }
-                                                if (moonHitId2 != null) break
-                                            }
-                                            if (moonHitId2 != null) {
-                                                val setResult = session.setAutopilotTargetById(moonHitId2)
-                                                if (setResult is Result.Success) {
-                                                    pendingLandId = moonHitId2
-                                                    pendingLandParentId = moonHitParentId2
+                                                is CelestialHit.Planet -> {
+                                                    val setResult = session.setAutopilotTargetById(celestialHit.id)
+                                                    if (setResult is Result.Success) {
+                                                        pendingLandId = celestialHit.id
+                                                        pendingLandParentId = null
+                                                    }
+                                                    paused = false
+                                                    return@launch
                                                 }
-                                                paused = false
-                                                return@launch
-                                            }
-                                            // Затем планеты — широкий hitbox.
-                                            val planet = session.map.planets.firstOrNull { p ->
-                                                val hr = (p.radius * 0.52f + 2f).coerceAtLeast(8f)
-                                                org.oncraft.space.model.GridNavigator.distance(coords, p.positionAt(tick)) <= hr
-                                            }
-                                            if (planet != null) {
-                                                val setResult = session.setAutopilotTargetById(planet.id)
-                                                if (setResult is Result.Success) {
-                                                    pendingLandId = planet.id
-                                                    pendingLandParentId = null
-                                                }
-                                                paused = false
-                                                return@launch
+                                                null -> { /* пустое место — waypoint ниже */ }
                                             }
 
                                             // Пустое место — снять паузу + waypoint
