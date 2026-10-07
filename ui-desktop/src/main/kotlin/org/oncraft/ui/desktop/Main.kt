@@ -568,6 +568,17 @@ private fun OnCraftApp(root: RootSlices) {
             val sysScreen = screen as? Screen.System ?: return@collect
             val sys = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
                 ?: return@collect
+            // TD-63/КР2: вне боя Space = прервать ход / запустить ход.
+            if (sys.combatSession == null) {
+                when (sys.worldPhase) {
+                    org.oncraft.app.system.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
+                    org.oncraft.app.system.WorldPhase.PLANNING -> {
+                        sys.startTurn()
+                        playerRefresh++
+                    }
+                }
+                return@collect
+            }
             val cs = sys.combatSession ?: return@collect
             if (cs.state.isResolving) {
                 pendingAbort = true
@@ -930,20 +941,40 @@ private fun OnCraftApp(root: RootSlices) {
                 } else null,
                 onShipClick = { navigateTo(Screen.Ship(returnTo = screen)) },
                 messages = messages,
-                timeScale = if (screen is Screen.System) timeScale else null,
-                paused = paused,
-                onTimeScaleChange = { ts -> timeScale = ts; paused = false },
-                onTogglePause = { paused = !paused },
-                onPauseAfterTurn = {
-                    // TD-63 §3: в RESOLVING пауза отложенная — ход доигрывается.
-                    val sys = (screen as? Screen.System)
-                        ?.let { root.session.sessionLoader(it.systemId) } as? org.oncraft.app.system.SystemSession
-                    val resolving = sys?.worldPhase == org.oncraft.app.system.WorldPhase.RESOLVING
-                    if (resolving) {
-                        sys?.requestPauseAfterTurn()
-                    } else {
-                        paused = !paused
+                worldPhase = (screen as? Screen.System)
+                    ?.let { root.session.sessionLoader(it.systemId) }
+                    ?.let { (it as? org.oncraft.app.system.SystemSession)?.worldPhase },
+                onTurnClick = {
+                    // TD-63/КР2: одна кнопка — прервать ход / запустить ход.
+                    val sysScreen = screen as? Screen.System
+                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
+                        as? org.oncraft.app.system.SystemSession
+                    if (sys != null) {
+                        if (sys.combatSession == null) {
+                            when (sys.worldPhase) {
+                                org.oncraft.app.system.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
+                                org.oncraft.app.system.WorldPhase.PLANNING -> sys.startTurn()
+                            }
+                        } else {
+                            val csNow = sys.combatSession
+                            if (csNow != null && csNow.state.isResolving) {
+                                pendingAbort = true
+                            } else {
+                                when (sys.endCombat()) {
+                                    is Result.Success -> {
+                                        combatPhaseSnapshot = null
+                                        combatWaypointSnapshot = null
+                                        combatTargetSnapshot = null
+                                        combatShotsSnapshot = emptyList()
+                                        combatLastDamageSnapshot = 0
+                                        autoContinue = false
+                                    }
+                                    else -> {}
+                                }
+                            }
+                        }
                     }
+                    playerRefresh++
                 },
                 autoContinue = autoContinue,
                 onToggleAutoContinue = { autoContinue = !autoContinue },
@@ -997,19 +1028,6 @@ private fun OnCraftApp(root: RootSlices) {
                     val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
                         as? org.oncraft.app.system.SystemSession
                     sys != null && sys.state.ships.keys.any { it != sys.playerShipId }
-                },
-                onSkipHour = {
-                    scope.launch {
-                        val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
-                        val sysId = gs?.currentSystemId
-                        val sys = sysId?.let { root.session.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
-                        sys?.let { s ->
-                            s.time = s.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
-                            hudTimeTick = s.gameTime.tick
-                            paused = true
-                        }
-                        playerRefresh++
-                    }
                 },
                 gameTime = gameTimeStr
             )

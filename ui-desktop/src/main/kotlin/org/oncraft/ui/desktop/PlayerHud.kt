@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import org.oncraft.player.model.PlayerState
 import org.oncraft.ship.model.ShipInstance
-import org.oncraft.tick.model.TimeScale
 
 /**
  * HUD сверху: кредиты, корабль, HP, топливо, репутация.
@@ -43,15 +42,12 @@ fun PlayerHud(
     trackedActivities: List<String> = emptyList(),
     onMissionsClick: (() -> Unit)? = null,
     onShipClick: (() -> Unit)? = null,
-    timeScale: TimeScale? = null,
-    paused: Boolean = false,
-    onTimeScaleChange: ((TimeScale) -> Unit)? = null,
-    onTogglePause: (() -> Unit)? = null,
-    onPauseAfterTurn: (() -> Unit)? = null,
+    // TD-63/TD-64: единая кнопка «Ход» (КР2-стиль).
+    worldPhase: org.oncraft.app.system.WorldPhase? = null,
+    onTurnClick: (() -> Unit)? = null,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (() -> Unit)? = null,
     gameTime: String? = null,
-    onSkipHour: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
     // TD-65 §8: кнопки центрирования камеры.
     onCenterClick: (() -> Unit)? = null,
@@ -131,36 +127,26 @@ fun PlayerHud(
             }
             // c.8.3: EN-кнопка убрана — язык в Settings (⚙).
         }
-        if (timeScale != null && onTimeScaleChange != null && onTogglePause != null) {
+        if (onTurnClick != null) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val resolving = worldPhase == org.oncraft.app.system.WorldPhase.RESOLVING
                 Text(
-                    text = "${messages.get("ui.time_speed")}:",
+                    text = if (resolving) messages.get("ui.turn_running")
+                    else messages.get("ui.turn_planning"),
                     color = Color(0xFF9E9E9E),
                     fontSize = 11.sp
                 )
                 Spacer(Modifier.width(8.dp))
-                listOf(TimeScale.SLOW, TimeScale.NORMAL, TimeScale.FAST, TimeScale.VERY_FAST).forEach { scale ->
-                    val selected = scale.value == timeScale.value
-                    SoundButton(
-                        onClick = { onTimeScaleChange(scale) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "${scale.value}x",
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
                 SoundButton(
-                    onClick = { (onPauseAfterTurn ?: onTogglePause)?.invoke() },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    onClick = onTurnClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (paused) messages.get("ui.resume") else messages.get("ui.pause"),
-                        fontSize = 10.sp
+                        text = if (resolving) messages.get("ui.turn_break")
+                        else messages.get("ui.turn_start"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 if (onToggleAutoContinue != null) {
@@ -205,15 +191,6 @@ fun PlayerHud(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
-                if (onSkipHour != null) {
-                    Spacer(Modifier.width(8.dp))
-                    SoundButton(
-                        onClick = onSkipHour,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text("+1h", fontSize = 10.sp)
-                    }
-                }
                 if (onSettingsClick != null) {
                     Spacer(Modifier.width(8.dp))
                     SoundButton(
