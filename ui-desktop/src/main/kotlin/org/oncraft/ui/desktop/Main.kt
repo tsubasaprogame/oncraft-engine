@@ -324,7 +324,6 @@ private fun OnCraftApp(root: RootSlices) {
     // Then move to GameState.pausePolicy.
     val pausePolicy = PausePolicy.IN_GAME_ONLY
     var paused by remember { mutableStateOf(true) }
-    var combatPhaseSnapshot by remember { mutableStateOf<org.oncraft.combat.model.CombatPhase?>(null) }
     var combatWaypointSnapshot by remember { mutableStateOf<org.oncraft.entity.model.Coordinates?>(null) }
     var combatTargetSnapshot by remember { mutableStateOf<String?>(null) }
     var combatShotsSnapshot by remember { mutableStateOf<List<org.oncraft.combat.model.Shot>>(emptyList()) }
@@ -472,8 +471,16 @@ private fun OnCraftApp(root: RootSlices) {
     }
 
     // c.9.7: music switching — MP3 через mp3spi, WAV через фильтр.
-    LaunchedEffect(screen, combatPhaseSnapshot, currentPlanetId) {
-        val inCombat = combatPhaseSnapshot != null
+    // TD-63 шаг 5: в бою музыка определяется combatState, не старым снапшотом фазы.
+    val inCombatNow = (screen as? Screen.System)
+        ?.let { root.session.sessionLoader(it.systemId) }
+        ?.let { (it as? org.oncraft.app.system.SystemSession)?.combatState }
+        ?.isResolving == true ||
+        (screen as? Screen.System)
+            ?.let { root.session.sessionLoader(it.systemId) }
+            ?.let { (it as? org.oncraft.app.system.SystemSession)?.inCombat } == true
+    LaunchedEffect(screen, inCombatNow, currentPlanetId) {
+        val inCombat = inCombatNow
         val root = System.getProperty("oncraft.assets.dir") ?: "content/assets"
 
         val onPlanetOrFacility = screen is Screen.Planet ||
@@ -568,33 +575,15 @@ private fun OnCraftApp(root: RootSlices) {
             val sysScreen = screen as? Screen.System ?: return@collect
             val sys = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
                 ?: return@collect
-            // TD-63/КР2: вне боя Space = прервать ход / запустить ход.
-            if (sys.combatSession == null) {
-                when (sys.worldPhase) {
-                    org.oncraft.app.system.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
-                    org.oncraft.app.system.WorldPhase.PLANNING -> {
-                        sys.startTurn()
-                        playerRefresh++
-                    }
-                }
-                return@collect
-            }
-            val cs = sys.combatSession ?: return@collect
-            if (cs.state.isResolving) {
-                pendingAbort = true
-            } else {
-                when (sys.endCombat()) {
-                    is Result.Success -> {
-                        combatPhaseSnapshot = null
-                        combatWaypointSnapshot = null
-                        combatTargetSnapshot = null
-                        combatShotsSnapshot = emptyList()
-                        combatLastDamageSnapshot = 0
-                        autoContinue = false
-                    }
-                    else -> {}
+            // TD-63/КР2: Space = прервать ход / запустить ход. Единый цикл — и в бою, и вне боя.
+            when (sys.worldPhase) {
+                org.oncraft.session.api.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
+                org.oncraft.session.api.WorldPhase.PLANNING -> {
+                    sys.startTurn()
+                    playerRefresh++
                 }
             }
+            return@collect
         }
     }
 
@@ -622,20 +611,12 @@ private fun OnCraftApp(root: RootSlices) {
         var accumulator = TickAccumulator()
         while (true) {
             kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
-            // c.2.3: в бою пауза определяется фазой (PLANNING = paused), не UI-флагом.
-            val sysForPause = screen as? Screen.System
-            val sessionForPause = sysForPause?.let { root.session.sessionLoader(it.systemId) }
-            val combatForPause = (sessionForPause as? org.oncraft.app.system.SystemSession)?.combatSession
-            val inCombat = combatForPause != null
-            val combatPhaseNow = combatForPause?.state?.phase
-            val pausedNow = if (inCombat) {
-                combatPhaseNow == org.oncraft.combat.model.CombatPhase.PLANNING
-            } else {
-                // TD-63: вне боя пауза = фаза мира PLANNING.
-                val worldNow = (sessionForPause as? org.oncraft.app.system.SystemSession)?.worldPhase
-                if (worldNow == null) currentPaused
-                else worldNow == org.oncraft.app.system.WorldPhase.PLANNING
-            }
+            // TD-63 шаг 5: единый цикл — пауза определяется ТОЛЬКО фазой мира.
+            // Бой больше не имеет отдельной фазы, так что ветвление убрано.
+            val sessionForPause = (screen as? Screen.System)?.let { root.session.sessionLoader(it.systemId) }
+            val worldNow = (sessionForPause as? org.oncraft.app.system.SystemSession)?.worldPhase
+            val pausedNow = if (worldNow == null) currentPaused
+                else worldNow == org.oncraft.session.api.WorldPhase.PLANNING
             if (pausedNow) continue
 
             val step = accumulator.step(currentTimeScale.value)
@@ -653,37 +634,32 @@ private fun OnCraftApp(root: RootSlices) {
                     session.tick(1)
                     hudTimeTick = session.gameTime.tick
                     val hasTarget = session.playerShip()?.targetCoordinates != null
-                    if (hadTarget && !hasTarget && (session as? org.oncraft.app.system.SystemSession)?.combatSession == null) {
+                    if (hadTarget && !hasTarget && (session as? org.oncraft.app.system.SystemSession)?.combatState == null) {
                         // KR2-style: arrival pauses the game for next order.
                         paused = true
                     }
                     didTick = true
                     val sysSnap = session as? org.oncraft.app.system.SystemSession
-                    val cs = sysSnap?.combatSession
-                    val snap = cs?.state?.phase
-                    if (snap != combatPhaseSnapshot) {
-                        combatPhaseSnapshot = snap
-                    }
                     val wp = sysSnap?.let { sys ->
-                        if (sys.combatSession == null) {
+                        if (sys.combatState == null) {
                             // c.2.7 fix: небоевой режим — тоже показываем флажок по target корабля.
                             sys.playerShip()?.targetCoordinates
                         } else {
-                            val planWp = sys.combatSession?.state?.plans?.get(sys.playerShipId)?.firstWaypoint
+                            val planWp = sys.combatState?.plans?.get(sys.playerShipId)?.firstWaypoint
                             planWp ?: sys.playerShip()?.targetCoordinates
                         }
                     }
                     if (wp != combatWaypointSnapshot) {
                         combatWaypointSnapshot = wp
                     }
-                    val tgt = sysSnap?.combatSession?.state?.plans?.get(sysSnap.playerShipId)?.target
+                    val tgt = sysSnap?.combatState?.plans?.get(sysSnap.playerShipId)?.target
                     if (tgt != combatTargetSnapshot) {
                         combatTargetSnapshot = tgt
                     }
-                    val shots = sysSnap?.combatSession?.state?.lastShots ?: emptyList()
+                    val shots = sysSnap?.combatState?.lastShots ?: emptyList()
                     if (shots != combatShotsSnapshot) {
                         combatShotsSnapshot = shots
-                        val targetId = sysSnap?.combatSession?.state?.plans?.get(sysSnap.playerShipId)?.target
+                        val targetId = sysSnap?.combatState?.plans?.get(sysSnap.playerShipId)?.target
                         val newDmg = if (targetId != null) {
                             shots.filter { it.targetId == targetId }.sumOf { it.damage }
                         } else 0
@@ -738,16 +714,15 @@ private fun OnCraftApp(root: RootSlices) {
                         }
 
                         // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
-                        if (sysSnap?.combatSession?.state?.isResolving != true) {
+                        if (sysSnap?.combatState?.isResolving != true) {
                             combatShotsPlayedCount = 0
                         }
                     }
                     // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
                     if (pendingAbort && sysSnap != null) {
-                        val cs = sysSnap.combatSession
-                        if (cs != null && cs.state.isPlanning) {
+                        val cs = sysSnap.combatState
+                        if (cs != null && cs.isPlanning) {
                             sysSnap.endCombat()
-                            combatPhaseSnapshot = null
                             combatWaypointSnapshot = null
                             combatTargetSnapshot = null
                             combatShotsSnapshot = emptyList()
@@ -761,18 +736,17 @@ private fun OnCraftApp(root: RootSlices) {
                     // c.2.4: auto-continue с ранней остановкой (КР2-стиль).
                     // Продолжаем только если есть активное действие: живая цель или незавершённый путь.
                     if (autoContinue && sysSnap != null) {
-                        val cs = sysSnap.combatSession
-                        if (cs != null && cs.state.isPlanning) {
-                            val plan = cs.state.plans[sysSnap.playerShipId]
+                        val cs = sysSnap.combatState
+                        if (cs != null && cs.isPlanning) {
+                            val plan = cs.plans[sysSnap.playerShipId]
                             val targetAlive = plan?.target?.let { tid ->
                                 sysSnap.state.findShip(tid)?.ship?.isAlive == true
                             } ?: false
                             val stillFlying = sysSnap.playerShip()?.targetCoordinates != null
                             val hasAction = targetAlive || stillFlying
                             if (hasAction) {
-                                cs.setReady(sysSnap.playerShipId, true)
-                                cs.startResolution()
-                                combatPhaseSnapshot = cs.state.phase
+                                // TD-63 шаг 5: единый цикл — бой и мир через startTurn().
+                                sysSnap.startTurn()
                             }
                             // Действий нет — оставляем PLANNING (пауза для игрока).
                         } else if (cs == null) {
@@ -799,9 +773,8 @@ private fun OnCraftApp(root: RootSlices) {
                     if (landingProgress >= 1f) {
                         // Анимация закончилась — реальная посадка.
                         (session as? org.oncraft.app.system.SystemSession)?.let { sysS ->
-                            if (sysS.combatSession != null) {
+                            if (sysS.combatState != null) {
                                 sysS.endCombat()
-                                combatPhaseSnapshot = null
                                 combatWaypointSnapshot = null
                                 combatTargetSnapshot = null
                                 combatShotsSnapshot = emptyList()
@@ -950,28 +923,9 @@ private fun OnCraftApp(root: RootSlices) {
                     val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
                         as? org.oncraft.app.system.SystemSession
                     if (sys != null) {
-                        if (sys.combatSession == null) {
-                            when (sys.worldPhase) {
-                                org.oncraft.app.system.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
-                                org.oncraft.app.system.WorldPhase.PLANNING -> sys.startTurn()
-                            }
-                        } else {
-                            val csNow = sys.combatSession
-                            if (csNow != null && csNow.state.isResolving) {
-                                pendingAbort = true
-                            } else {
-                                when (sys.endCombat()) {
-                                    is Result.Success -> {
-                                        combatPhaseSnapshot = null
-                                        combatWaypointSnapshot = null
-                                        combatTargetSnapshot = null
-                                        combatShotsSnapshot = emptyList()
-                                        combatLastDamageSnapshot = 0
-                                        autoContinue = false
-                                    }
-                                    else -> {}
-                                }
-                            }
+                        when (sys.worldPhase) {
+                            org.oncraft.session.api.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
+                            org.oncraft.session.api.WorldPhase.PLANNING -> sys.startTurn()
                         }
                     }
                     playerRefresh++
@@ -1148,9 +1102,9 @@ private fun OnCraftApp(root: RootSlices) {
                                         // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.
                                         scope.launch {
                                             val sysNow = session as? org.oncraft.app.system.SystemSession
-                                            val csNow = sysNow?.combatSession
-                                            if (sysNow != null && csNow != null && csNow.state.isPlanning) {
-                                                // TD-20.1: сначала hit-test по врагам, потом waypoint.
+                                            if (sysNow != null) {
+                                                // TD-63 шаг 5: флаг/цель ставятся ВСЕГДА, независимо от боя.
+                                                // Сначала hit-test по кораблям — клик по врагу = target.
                                                 val hitRadius = 25f
                                                 val clickedShip = sysNow.state.ships.values.firstOrNull { s ->
                                                     if (s.shipId == sysNow.playerShipId) return@firstOrNull false
@@ -1159,7 +1113,11 @@ private fun OnCraftApp(root: RootSlices) {
                                                     kotlin.math.sqrt(dx * dx + dy * dy) <= hitRadius
                                                 }
                                                 if (clickedShip != null) {
-                                                    when (val r = csNow.setTarget(sysNow.playerShipId, clickedShip.shipId)) {
+                                                    // Бой ещё не активен — активируем, чтобы цель имела смысл.
+                                                    if (!sysNow.inCombat) {
+                                                        sysNow.startCombat(clickedShip.shipId)
+                                                    }
+                                                    when (val r = sysNow.combatSetTarget(clickedShip.shipId)) {
                                                         is Result.Success -> {
                                                             combatTargetSnapshot = clickedShip.shipId
                                                         }
@@ -1169,6 +1127,9 @@ private fun OnCraftApp(root: RootSlices) {
                                                     }
                                                     return@launch
                                                 }
+                                            }
+                                            val csNow = sysNow?.combatState
+                                            if (sysNow != null && csNow != null && csNow.isPlanning) {
 
                                                 // c.X: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
                                                 val tickNow = sysNow.state.tick
@@ -1185,7 +1146,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                         }
                                                         if (moonHitPos != null) {
                                                             // TD-57: single click — waypoint only, no landing.
-                                                            csNow.setWaypointObject(sysNow.playerShipId, celestialHit.id, moonHitPos)
+                                                            sysNow.combatSetWaypointObject(celestialHit.id, moonHitPos)
                                                             combatWaypointSnapshot = moonHitPos
                                                             return@launch
                                                         }
@@ -1194,7 +1155,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                         val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
                                                         if (planetHit != null) {
                                                             // TD-57: single click — waypoint only, no landing. Double click = land.
-                                                            csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, planetHit.positionAt(tickNow))
+                                                            sysNow.combatSetWaypointObject(planetHit.id, planetHit.positionAt(tickNow))
                                                             combatWaypointSnapshot = planetHit.positionAt(tickNow)
                                                             return@launch
                                                         }
@@ -1203,7 +1164,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                 }
 
                                                 // Иначе — waypoint.
-                                                when (val r = csNow.setWaypoint(sysNow.playerShipId, coords)) {
+                                                when (val r = sysNow.combatSetWaypoint(coords)) {
                                                     is Result.Success -> {
                                                         combatWaypointSnapshot = coords
                                                     }
@@ -1246,8 +1207,8 @@ private fun OnCraftApp(root: RootSlices) {
 
                                             // c.2.6: в бою double-click по планете/луне → waypoint + pendingLandId.
                                             val sysNow = session as? org.oncraft.app.system.SystemSession
-                                            val csNow = sysNow?.combatSession
-                                            if (sysNow != null && csNow != null && csNow.state.isPlanning) {
+                                            val csNow = sysNow?.combatState
+                                            if (sysNow != null && csNow != null && csNow.isPlanning) {
                                                 val tickNow = sysNow.state.tick
                                                 // TD-57: celestial hit приходит из SystemMapView (screen-space).
                                                 when (celestialHit) {
@@ -1255,7 +1216,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                         val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
                                                         if (planetHit != null) {
                                                             val pp = planetHit.positionAt(tickNow)
-                                                            csNow.setWaypointObject(sysNow.playerShipId, planetHit.id, pp)
+                                                            sysNow.combatSetWaypointObject(planetHit.id, pp)
                                                             combatWaypointSnapshot = pp
                                                             pendingLandId = planetHit.id
                                                             pendingLandParentId = null
@@ -1267,7 +1228,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                             val mm = p.findMoon(celestialHit.id) ?: return@firstNotNullOfOrNull null
                                                             p.positionOfMoon(mm, tickNow)
                                                         } ?: coords
-                                                        csNow.setWaypointObject(sysNow.playerShipId, celestialHit.id, mPos)
+                                                        sysNow.combatSetWaypointObject(celestialHit.id, mPos)
                                                         combatWaypointSnapshot = mPos
                                                         pendingLandId = celestialHit.id
                                                         pendingLandParentId = sysNow.map.planets
@@ -1278,7 +1239,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                     null -> { /* пустое место — waypoint ниже */ }
                                                 }
                                                 // Пустое место — waypoint.
-                                                csNow.setWaypoint(sysNow.playerShipId, coords)
+                                                sysNow.combatSetWaypoint(coords)
                                                 combatWaypointSnapshot = coords
                                                 return@launch
                                             }
@@ -1318,7 +1279,6 @@ private fun OnCraftApp(root: RootSlices) {
                                         }
                                     },
                                     messages = messages,
-                                    combatPhase = combatPhaseSnapshot,
                                     combatWaypoint = combatWaypointSnapshot,
                                     combatTarget = combatTargetSnapshot,
                                     combatShots = combatShotsSnapshot,
@@ -1332,77 +1292,7 @@ private fun OnCraftApp(root: RootSlices) {
                                     autoContinue = autoContinue,
                                     onToggleAutoContinue = { autoContinue = it },
                                     worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
-                                        ?: org.oncraft.app.system.WorldPhase.PLANNING,
-                                    onTurn = {
-                                        val sys = session as? org.oncraft.app.system.SystemSession
-                                        if (sys != null) {
-                                            when (val r = sys.startTurn()) {
-                                                is Result.Success -> { /* ok */ }
-                                                is Result.Failure -> {
-                                                    System.err.println("[Turn] startTurn failed: ${r.error.message}")
-                                                }
-                                            }
-                                        }
-                                        playerRefresh++
-                                    },
-                                    onStartCombat = {
-                                        val sys = session as? org.oncraft.app.system.SystemSession
-                                        if (sys == null) {
-                                            // no session
-                                        } else {
-                                            val enemyId = sys.state.ships.keys.firstOrNull { it != sys.playerShipId }
-                                            if (enemyId != null) {
-                                                when (val r = sys.startCombat(enemyId)) {
-                                                    is Result.Success -> println("[Combat] started vs $enemyId")
-                                                    is Result.Failure -> System.err.println("[Combat] start failed: ${r.error.message}")
-                                                }
-                                                combatPhaseSnapshot = sys.combatSession?.state?.phase
-                                                combatWaypointSnapshot = null
-                                                combatTargetSnapshot = null
-                                                combatShotsSnapshot = emptyList()
-                                                combatShotsPlayedCount = 0
-                                                combatTargetHpSnapshot = null
-                                                combatLastDamageSnapshot = 0
-                                            }
-                                        }
-                                    },
-                                    onReady = {
-                                        val sys = session as? org.oncraft.app.system.SystemSession
-                                        val cs = sys?.combatSession
-                                        if (sys != null && cs != null) {
-                                            cs.setReady(sys.playerShipId, true)
-                                            val r = cs.startResolution()
-                                            if (r is Result.Failure) {
-                                                System.err.println("[Combat] startResolution failed: ${r.error.message}")
-                                            }
-                                            combatPhaseSnapshot = cs.state.phase
-                                        }
-                                    },
-                                    onEndCombat = {
-                                        val sys = session as? org.oncraft.app.system.SystemSession
-                                        val cs = sys?.combatSession
-                                        if (cs != null && cs.state.isResolving) {
-                                            pendingAbort = true
-                                        } else {
-                                            when (val r = sys?.endCombat()) {
-                                                null -> { /* no session */ }
-                                                is Result.Success -> {
-                                                    combatPhaseSnapshot = null
-                                                    combatWaypointSnapshot = null
-                                                    combatTargetSnapshot = null
-                                                    combatShotsSnapshot = emptyList()
-                                                    combatShotsPlayedCount = 0
-                                                    combatTargetHpSnapshot = null
-                                                    combatLastDamageSnapshot = 0
-                                                    autoContinue = false
-                                                    pendingAbort = false
-                                                }
-                                                is Result.Failure -> {
-                                                    System.err.println("[Combat] endCombat rejected: ${r.error.message}")
-                                                }
-                                            }
-                                        }
-                                    },
+                                        ?: org.oncraft.session.api.WorldPhase.PLANNING,
                                 )
                                 if (paused) {
                                     Text(

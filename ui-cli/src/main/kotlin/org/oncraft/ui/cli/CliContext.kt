@@ -2,7 +2,6 @@ package org.oncraft.ui.cli
 
 import org.oncraft.blueprint.engine.BlueprintSpawner
 import org.oncraft.blueprint.model.BlueprintRegistry
-import org.oncraft.combat.engine.CombatSession
 import org.oncraft.dialogue.engine.DialogueActionApplier
 import org.oncraft.dialogue.engine.DialogueEngine
 import org.oncraft.dialogue.engine.DialogueRegistry
@@ -70,7 +69,6 @@ class CliContext(
     var currentQuest: Quest? = null
     var currentGalaxy: Galaxy? = null
     var systemSession: FlightSession? = null
-    var combatSession: CombatSession? = null
     var currentDialogueSessionId: String? = null
     var currentDialogueId: String? = null
 }

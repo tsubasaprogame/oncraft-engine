@@ -43,7 +43,7 @@ fun PlayerHud(
     onMissionsClick: (() -> Unit)? = null,
     onShipClick: (() -> Unit)? = null,
     // TD-63/TD-64: единая кнопка «Ход» (КР2-стиль).
-    worldPhase: org.oncraft.app.system.WorldPhase? = null,
+    worldPhase: org.oncraft.session.api.WorldPhase? = null,
     onTurnClick: (() -> Unit)? = null,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (() -> Unit)? = null,
@@ -130,7 +130,7 @@ fun PlayerHud(
         if (onTurnClick != null) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val resolving = worldPhase == org.oncraft.app.system.WorldPhase.RESOLVING
+                val resolving = worldPhase == org.oncraft.session.api.WorldPhase.RESOLVING
                 Text(
                     text = if (resolving) messages.get("ui.turn_running")
                     else messages.get("ui.turn_planning"),

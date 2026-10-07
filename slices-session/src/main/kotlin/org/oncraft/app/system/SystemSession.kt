@@ -2,7 +2,9 @@ package org.oncraft.app.system
 
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result as OnCraftResult
+import org.oncraft.combat.engine.CombatEngine
 import org.oncraft.combat.engine.CombatSession
+import org.oncraft.combat.model.CombatPhase
 import org.oncraft.combat.model.CombatState
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.FlightEngine
@@ -18,6 +20,7 @@ import org.oncraft.system.state.Velocity
 import org.oncraft.tick.model.GameTime
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.session.api.FlightSession
+import org.oncraft.session.api.WorldPhase
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
@@ -44,19 +47,36 @@ class SystemSession(
 
     private val flightEngine = FlightEngine()
 
-    var combatSession: CombatSession? = null
+    /**
+     * TD-63 шаг 5: бой больше НЕ отдельная сессия — он часть этого цикла.
+     * Состояние боя живёт прямо здесь, а его резолвер — [CombatEngine].
+     *
+     * null = бой не активен.
+     */
+    override var combatState: CombatState? = null
         private set
+
+    /** TD-63 шаг 5: последние выстрелы боевого тика (для визуала). */
+    private var lastCombatShots: List<org.oncraft.combat.model.Shot> = emptyList()
+
+    /**
+     * TD-63 шаг 5: бой активен. Замена старого `combatSession != null`.
+     */
+    override val inCombat: Boolean get() = combatState != null
+
+    /** Резолвер боевого тика. Переиспользует FlightEngine. */
+    private val combatEngine = CombatEngine(eventBus = eventBus)
 
     /**
      * TD-63: фаза мира вне боя. Боем не управляет — см. CombatPhase.
      */
-    var worldPhase: WorldPhase = WorldPhase.PLANNING
+    override var worldPhase: WorldPhase = WorldPhase.PLANNING
         private set
 
     /**
      * TD-63: тиков осталось в текущем ходу.
      */
-    var worldTickRemaining: Int = 0
+    override var worldTickRemaining: Int = 0
         private set
 
     /**
@@ -122,31 +142,8 @@ class SystemSession(
     override fun tick(n: Int): OnCraftResult<SystemState> {
         if (n <= 0) return OnCraftResult.Success(state)
 
-        // TD-20.0c.2.A: combat mode — тикаем CombatSession, не flightEngine.
-        val combat = combatSession
-        if (combat != null) {
-            repeat(n) {
-                if (combat.state.isResolving) {
-                    val beforeResolving = combat.state.isResolving
-                    when (combat.tick()) {
-                        is OnCraftResult.Failure -> return@repeat
-                        is OnCraftResult.Success -> {
-                            replaceState(combat.state.systemState)
-                            time = time.advance()
-                            // c.2.6: 1 боевой ход = 1 час игрового времени.
-                            // За такт уже прошло resolutionTicksTotal секунд, добавляем остаток часа.
-                            if (beforeResolving && combat.state.isPlanning) {
-                                val alreadyAdvanced = combat.state.resolutionTicksTotal.toLong()
-                                val extra = (3600L - alreadyAdvanced).coerceAtLeast(0L)
-                                time = time.advance(extra)
-                            }
-                        }
-                    }
-                }
-            }
-            return OnCraftResult.Success(state)
-        }
-
+        // TD-63 шаг 5: единый цикл. Бой больше НЕ отдельная ветка с ранним return —
+        // он резолвится внутри общего repeat(n) ниже.
         // TD-20.5: NPC за пределами системы — уходят в transit через jump point.
         // Игрок никогда не уходит в transit этим путём.
         val marginX = map.width / 5
@@ -230,6 +227,54 @@ class SystemSession(
                 }
             }
 
+            // TD-63 шаг 5: бой — часть общего цикла. Резолвер сам двигает корабли.
+            val cs = combatState
+            if (cs != null && worldPhase == WorldPhase.RESOLVING) {
+                val beforeResolving = cs.isResolving
+                if (beforeResolving) {
+                    val afterFire = if (cs.tickRemaining == cs.resolutionTicksTotal) {
+                        val (fired, shots) = combatEngine.resolveFire(
+                            systemState = state,
+                            plans = cs.plans,
+                            weaponResolver = weaponResolver,
+                            map = map
+                        )
+                        lastCombatShots = shots
+                        fired
+                    } else {
+                        state
+                    }
+                    val newTickRemaining = (cs.tickRemaining - 1).coerceAtLeast(0)
+                    val newState = combatEngine.tick(afterFire, map)
+                    var updated = cs.copy(
+                        systemState = newState,
+                        tickRemaining = newTickRemaining,
+                        lastShots = lastCombatShots
+                    )
+                    for (s in lastCombatShots) {
+                        updated = updated.withLastAttacker(s.targetId, s.shooterId)
+                    }
+                    // Переход RESOLVING -> PLANNING внутри боя: ход боя завершён.
+                    if (newTickRemaining == 0) {
+                        updated = updated.copy(
+                            phase = CombatPhase.PLANNING,
+                            turnNumber = cs.turnNumber + 1,
+                            plans = cs.plans.mapValues { (_, p) -> p.cleared() },
+                            lastShots = emptyList()
+                        )
+                        lastCombatShots = emptyList()
+                        // c.2.6: 1 боевой ход = 1 час игрового времени.
+                        val alreadyAdvanced = cs.resolutionTicksTotal.toLong()
+                        val extra = (3600L - alreadyAdvanced).coerceAtLeast(0L)
+                        time = time.advance(extra)
+                    }
+                    combatState = updated
+                    replaceState(updated.systemState)
+                    time = time.advance()
+                    return@repeat
+                }
+            }
+
             // Retarget с lead pursuit: близко (< 5) — прямая цель, иначе — упреждение.
             val retargeted = state.ships.mapValues { (_, ship) ->
                 val objectId = ship.targetObjectId ?: return@mapValues ship
@@ -286,14 +331,9 @@ class SystemSession(
 
     /**
      * TD-63 §2: начать ход. PLANNING -> RESOLVING, tickRemaining = TURN_TICKS.
-     * В бою — no-op: боем управляет CombatSession.
+     * TD-63 шаг 5: работает и в бою, и вне боя — единый цикл.
      */
-    fun startTurn(): OnCraftResult<SystemState> {
-        if (combatSession != null) {
-            return OnCraftResult.Failure(
-                OnCraftError.EngineError("Cannot start turn during combat")
-            )
-        }
+    override fun startTurn(): OnCraftResult<SystemState> {
         if (worldPhase == WorldPhase.RESOLVING) {
             return OnCraftResult.Failure(
                 OnCraftError.EngineError("Turn already in progress")
@@ -302,14 +342,111 @@ class SystemSession(
         worldPhase = WorldPhase.RESOLVING
         worldTickRemaining = TURN_TICKS
         pauseAfterTurn = false
+        // TD-63 шаг 5: синхронизировать фазу боя с фазой мира.
+        val cs = combatState
+        if (cs != null) {
+            prepareCombatTurn(cs)
+        }
         return OnCraftResult.Success(state)
+    }
+
+    /**
+     * TD-63 шаг 5: подготовка боевого хода — планы NPC + перенос waypoint'ов
+     * в состояние кораблей, затем фаза RESOLVING.
+     */
+    private fun prepareCombatTurn(cs: CombatState) {
+        var plans = cs.plans
+        for (ship in state.ships.values) {
+            if (ship.shipId == playerShipId) continue
+            if (!ship.isAlive) continue
+            val profile = aiProfileResolver(ship.faction) ?: continue
+            val aiPlan = org.oncraft.combat.model.AIPilot.fillPlan(
+                state = state,
+                shipId = ship.shipId,
+                profile = profile,
+                playerIds = setOf(playerShipId),
+                weaponResolver = weaponResolver,
+                isHostile = isHostile,
+                width = map.width,
+                height = map.height,
+                lastAttackers = cs.lastAttackers,
+                jumpPoints = map.jumpPoints
+            )
+            if (aiPlan != null) plans = plans + (aiPlan.playerId to aiPlan)
+        }
+        var withTargets = state
+        for ((planOwnerId, plan) in plans) {
+            val objId = plan.waypointObjectId
+            val waypoint = if (objId != null) {
+                resolveTarget(objId) ?: plan.firstWaypoint
+            } else {
+                plan.firstWaypoint ?: continue
+            } ?: continue
+            val ship = withTargets.findShip(planOwnerId) ?: continue
+            withTargets = if (objId != null) {
+                withTargets.withShip(ship.withTargetObject(waypoint, objId))
+            } else {
+                withTargets.withShip(ship.withTarget(waypoint))
+            }
+        }
+        replaceState(withTargets)
+        combatState = cs.copy(
+            systemState = withTargets,
+            phase = CombatPhase.RESOLVING,
+            tickRemaining = cs.resolutionTicksTotal,
+            plans = plans
+        )
+    }
+
+    /** TD-63 шаг 5: поставить waypoint игроку в бою. */
+    override fun combatSetWaypoint(coords: Coordinates): OnCraftResult<CombatState> {
+        val cs = combatState ?: return OnCraftResult.Failure(
+            OnCraftError.EngineError("No active combat")
+        )
+        if (!cs.isPlanning) return OnCraftResult.Failure(
+            OnCraftError.EngineError("Cannot set waypoint in phase=${cs.phase}")
+        )
+        val plan = cs.planFor(playerShipId).withWaypoint(coords)
+        combatState = cs.withPlan(plan)
+        return OnCraftResult.Success(combatState!!)
+    }
+
+    /** TD-63 шаг 5: waypoint с привязкой к объекту (планета/луна). */
+    override fun combatSetWaypointObject(objectId: String, coords: Coordinates): OnCraftResult<CombatState> {
+        val cs = combatState ?: return OnCraftResult.Failure(
+            OnCraftError.EngineError("No active combat")
+        )
+        if (!cs.isPlanning) return OnCraftResult.Failure(
+            OnCraftError.EngineError("Cannot set waypoint in phase=${cs.phase}")
+        )
+        val plan = cs.planFor(playerShipId).withWaypointObject(objectId, coords)
+        combatState = cs.withPlan(plan)
+        return OnCraftResult.Success(combatState!!)
+    }
+
+    /** TD-63 шаг 5: выбрать цель в бою. null — снять. */
+    override fun combatSetTarget(targetShipId: String?): OnCraftResult<CombatState> {
+        val cs = combatState ?: return OnCraftResult.Failure(
+            OnCraftError.EngineError("No active combat")
+        )
+        if (!cs.isPlanning) return OnCraftResult.Failure(
+            OnCraftError.EngineError("Cannot set target in phase=${cs.phase}")
+        )
+        if (targetShipId != null && state.findShip(targetShipId) == null) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Target ship not found: $targetShipId")
+            )
+        }
+        val plan = cs.planFor(playerShipId).withTarget(targetShipId)
+        combatState = cs.withPlan(plan)
+        return OnCraftResult.Success(combatState!!)
     }
 
     /**
      * TD-63 §3: отложенная пауза. В RESOLVING ход доигрывается до конца,
      * в PLANNING — просто остаёмся в PLANNING.
      */
-    fun requestPauseAfterTurn() {
+    override fun requestPauseAfterTurn() {
         if (worldPhase == WorldPhase.RESOLVING) {
             pauseAfterTurn = true
         }
@@ -322,18 +459,17 @@ class SystemSession(
     fun tryAutoContinueTurn(): Boolean {
         if (worldPhase != WorldPhase.PLANNING) return false
         if (pauseAfterTurn) return false
-        if (combatSession != null) return false
         val phaseBefore = worldPhase
         val r = startTurn()
         return phaseBefore != worldPhase && r is OnCraftResult.Success
     }
 
     /**
-     * TD-20.0c.2.A: debug entry. В будущем — триггер "урон по игроку".
-     * MVP: playerId == shipId (см. CombatSession.applyWaypoints).
+     * TD-63 шаг 5: вход в бой. Больше НЕ создаёт отдельную сессию —
+     * помечает бой активным внутри этого цикла.
      */
-    fun startCombat(enemyShipId: String): OnCraftResult<CombatState> {
-        if (combatSession != null) {
+    override fun startCombat(enemyShipId: String): OnCraftResult<CombatState> {
+        if (combatState != null) {
             return OnCraftResult.Failure(
                 OnCraftError.EngineError("Combat already active")
             )
@@ -343,37 +479,35 @@ class SystemSession(
                 OnCraftError.EngineError("Enemy '$enemyShipId' not found")
             )
         }
-        val initial = CombatState(systemState = state)
-        val combat = CombatSession(
-            systemId = map.id,
-            map = map,
-            initialState = initial,
-            playerIds = setOf(playerShipId),
-            weaponResolver = weaponResolver,
-            aiProfileResolver = aiProfileResolver,
-            isHostile = isHostile,
-            eventBus = eventBus
+        val initial = CombatState(
+            systemState = state,
+            phase = CombatPhase.PLANNING
         )
-        when (val r = combat.startCombat()) {
-            is OnCraftResult.Failure -> return r
-            is OnCraftResult.Success -> { /* ok */ }
-        }
-        combatSession = combat
-        return OnCraftResult.Success(combat.state)
+        combatState = initial
+        worldPhase = WorldPhase.PLANNING
+        return OnCraftResult.Success(initial)
     }
 
-    fun endCombat(): OnCraftResult<CombatState> {
-        val combat = combatSession
+    /** TD-63 шаг 5: выйти из боя. Ход боя не прерываем посередине. */
+    override fun endCombat(): OnCraftResult<CombatState> {
+        val cs = combatState
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("No active combat")
             )
-        when (val r = combat.endCombat()) {
-            is OnCraftResult.Failure -> return r
-            is OnCraftResult.Success -> { /* ok */ }
+        if (worldPhase == WorldPhase.RESOLVING) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Cannot end combat during resolution")
+            )
         }
-        replaceState(combat.state.systemState)
-        combatSession = null
-        return OnCraftResult.Success(combat.state)
+        val cleared = cs.copy(
+            phase = CombatPhase.IDLE,
+            tickRemaining = 0,
+            plans = cs.plans.mapValues { (_, p) -> p.cleared() }
+        )
+        combatState = null
+        lastCombatShots = emptyList()
+        replaceState(cleared.systemState)
+        return OnCraftResult.Success(cleared)
     }
 
     override fun replaceState(newState: SystemState) {

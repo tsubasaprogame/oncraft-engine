@@ -111,7 +111,6 @@ fun SystemMapView(
     onWorldDoubleClick: (org.oncraft.entity.model.Coordinates, CelestialHit?) -> Unit,
     messages: Messages,
     modifier: Modifier = Modifier,
-    combatPhase: CombatPhase? = null,
     combatWaypoint: Coordinates? = null,
     combatTarget: String? = null,
     combatShots: List<org.oncraft.combat.model.Shot> = emptyList(),
@@ -124,11 +123,7 @@ fun SystemMapView(
     damagePopupIsShield: Boolean = false,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (Boolean) -> Unit = {},
-    onStartCombat: () -> Unit = {},
-    onReady: () -> Unit = {},
-    onEndCombat: () -> Unit = {},
-    worldPhase: org.oncraft.app.system.WorldPhase = org.oncraft.app.system.WorldPhase.PLANNING,
-    onTurn: () -> Unit = {}
+    worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -397,48 +392,25 @@ fun SystemMapView(
                                         val wasShortClick = (now - lmbDownTime) < 300L
 
                                         if (!wasDrag && wasShortClick) {
-                                            // TD-20.1 fix: в бою (PLANNING) каждый клик = waypoint.
-                                            // Double-click detection отключён, чтобы быстрые клики не терялись.
-                                            val sysNow = session as? org.oncraft.app.system.SystemSession
-                                            val inCombatPlanning = sysNow?.combatSession?.state?.isPlanning == true
-
+                                            // TD-63 шаг 5: клик обрабатывается ЕДИНООБРАЗНО —
+                                            // и в бою, и вне боя. Бой больше не меняет способ клика.
                                             val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
 
                                             // TD-57: screen-space celestial hit-test.
                                             val celestialHit = resolveCelestialHit(pos.x, pos.y, celestials)
 
-                                            if (inCombatPlanning) {
-                                                // c.2.6: вернуть double-click в бою для посадки на планету.
-                                                val isDouble = lmbLastClickPos != null
-                                                    && (now - lmbLastClickTime) < 350L
-                                                    && (pos - lmbLastClickPos!!).getDistance() < 20f
-                                                if (isDouble) {
-                                                    onWorldDoubleClick(world, celestialHit)
-                                                    lmbLastClickPos = null
-                                                    lmbLastClickTime = 0L
-                                                } else {
-                                                    onWorldClick(world, celestialHit)
-                                                    lmbLastClickPos = pos
-                                                    lmbLastClickTime = now
-                                                }
+                                            val isDouble = lmbLastClickPos != null
+                                                && (now - lmbLastClickTime) < 350L
+                                                && (pos - lmbLastClickPos!!).getDistance() < 20f
+
+                                            if (isDouble) {
+                                                onWorldDoubleClick(world, celestialHit)
+                                                lmbLastClickPos = null
+                                                lmbLastClickTime = 0L
                                             } else {
-                                                // Клик ЛКМ вне боя. Проверяем двойной.
-                                                val isDouble = lmbLastClickPos != null
-                                                    && (now - lmbLastClickTime) < 350L
-                                                    && (pos - lmbLastClickPos!!).getDistance() < 20f
-
-                                                if (isDouble) {
-
-                                                    onWorldDoubleClick(world, celestialHit)
-                                                    cameraState.followPlayer = true
-                                                    lmbLastClickPos = null
-                                                    lmbLastClickTime = 0L
-                                                } else {
-
-                                                    onWorldClick(world, celestialHit)
-                                                    lmbLastClickPos = pos
-                                                    lmbLastClickTime = now
-                                                }
+                                                onWorldClick(world, celestialHit)
+                                                lmbLastClickPos = pos
+                                                lmbLastClickTime = now
                                             }
                                         }
                                         lmbDownPos = null
@@ -640,7 +612,7 @@ fun SystemMapView(
                 if (playerShip != null) {
                     // N = resolutionTicksTotal из CombatState (не хардкод).
                     val ticksPerTurn = (session as? org.oncraft.app.system.SystemSession)
-                        ?.combatSession?.state?.resolutionTicksTotal ?: 90
+                        ?.combatState?.resolutionTicksTotal ?: 90
 
                     // Симуляция автопилота: путь от корабля до флага.
                     val flightEngine = org.oncraft.flight.engine.FlightEngine()
@@ -1017,13 +989,13 @@ fun SystemMapView(
 
         // Combat waypoint label (дистанция в ходах). Только в PLANNING.
         // c.2.2 fix: используем Text + offset вместо drawText (Compose Desktop 1.7.3 bug).
-        if (combatWaypoint != null && combatPhase == CombatPhase.PLANNING) {
+        if (combatWaypoint != null && worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
             val playerShip = session.playerShip()
             if (playerShip != null) {
                 // c.2.12: подписи ходов — этот ход зелёный, дальше красный.
                 val flightEngine = org.oncraft.flight.engine.FlightEngine()
                 val ticksPerTurnLabel = (session as? org.oncraft.app.system.SystemSession)
-                    ?.combatSession?.state?.resolutionTicksTotal ?: 90
+                    ?.combatState?.resolutionTicksTotal ?: 90
                 var simShip = playerShip.copy(
                     targetCoordinates = combatWaypoint,
                     targetFloatX = combatWaypoint.x.toFloat(),
@@ -1213,10 +1185,6 @@ fun SystemMapView(
         )
 
         CombatOverlay(
-            combatPhase = combatPhase,
-            onStartCombat = onStartCombat,
-            onReady = onReady,
-            onEndCombat = onEndCombat,
             session = session,
             combatTarget = combatTarget,
             combatLastDamage = combatLastDamage,
@@ -1224,8 +1192,7 @@ fun SystemMapView(
             landingActive = landingActive,
             autoContinue = autoContinue,
             onToggleAutoContinue = onToggleAutoContinue,
-            worldPhase = worldPhase,
-            onTurn = onTurn
+            worldPhase = worldPhase
         )
 
 
@@ -1234,10 +1201,6 @@ fun SystemMapView(
 
 @Composable
 private fun CombatOverlay(
-    combatPhase: CombatPhase?,
-    onStartCombat: () -> Unit,
-    onReady: () -> Unit,
-    onEndCombat: () -> Unit,
     session: FlightSession,
     combatTarget: String?,
     combatLastDamage: Int = 0,
@@ -1245,126 +1208,65 @@ private fun CombatOverlay(
     landingActive: Boolean = false,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (Boolean) -> Unit = {},
-    worldPhase: org.oncraft.app.system.WorldPhase = org.oncraft.app.system.WorldPhase.PLANNING,
-    onTurn: () -> Unit = {}
+    worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        if (combatPhase == null) {
-            Column(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-            ) {
-                // TD-63: пошаговость вне боя.
-                val (phaseLabel, phaseColor) = when (worldPhase) {
-                    org.oncraft.app.system.WorldPhase.PLANNING ->
-                        "Turn: Planning" to Color(0xFFFFC107)
-                    org.oncraft.app.system.WorldPhase.RESOLVING ->
-                        "Turn: In progress" to Color(0xFFF44336)
-                }
-                Box(
-                    modifier = Modifier
-                        .background(phaseColor, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(phaseLabel, color = Color.White, fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                if (worldPhase == org.oncraft.app.system.WorldPhase.PLANNING) {
-                    SoundButton(onClick = onTurn) {
-                        Text("Turn", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                SoundButton(
-                    onClick = onStartCombat,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text("Start combat")
-                }
+        Column(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        ) {
+            // TD-63 шаг 5: единый цикл — мир и бой используют одну фазу.
+            val (phaseLabel, phaseColor) = when (worldPhase) {
+                org.oncraft.session.api.WorldPhase.PLANNING ->
+                    "Turn: Planning" to Color(0xFFFFC107)
+                org.oncraft.session.api.WorldPhase.RESOLVING ->
+                    "Turn: In progress" to Color(0xFFF44336)
             }
-        } else {
-            Column(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            Box(
+                modifier = Modifier
+                    .background(phaseColor, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                val (label, color) = when (combatPhase) {
-                    CombatPhase.IDLE -> "Combat: Idle" to Color(0xFF757575)
-                    CombatPhase.PLANNING -> "Combat: Planning" to Color(0xFFFFC107)
-                    CombatPhase.RESOLVING -> "Combat: Resolving" to Color(0xFFF44336)
-                }
-                Box(
-                    modifier = Modifier
-                        .background(color, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(label, color = Color.White, fontWeight = FontWeight.Bold)
-                }
+                Text(phaseLabel, color = Color.White, fontWeight = FontWeight.Bold)
+            }
 
-                Spacer(Modifier.height(8.dp))
-
-                // TD-20.1: цель
-                if (combatTarget != null) {
-                    val targetShip = session.state.findShip(combatTarget)
-                    if (targetShip != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Target: ${targetShip.ship.name}",
-                            color = Color.White,
-                            fontSize = 11.sp
-                        )
-                        val playerShip = session.playerShip()
-                        val dist = if (playerShip != null) {
-                            val dx = (targetShip.positionFloat.first - playerShip.positionFloat.first).toDouble()
-                            val dy = (targetShip.positionFloat.second - playerShip.positionFloat.second).toDouble()
-                            kotlin.math.sqrt(dx * dx + dy * dy).toInt()
-                        } else 0
-                        Text(
-                            text = "Hull ${targetShip.ship.hullHp}/${targetShip.ship.maxHullHp}  Shield ${targetShip.ship.shieldHp}/${targetShip.ship.maxShieldHp}",
-                            color = Color(0xFFFFCC80),
-                            fontSize = 11.sp
-                        )
-                        Text(
-                            text = "Dist: $dist",
-                            color = if (dist <= 200) Color(0xFF81C784) else Color(0xFFE57373),
-                            fontSize = 11.sp
-                        )
-                        if (combatLastDamage > 0) {
-                            Text(
-                                text = "Last hit: -$combatLastDamage",
-                                color = Color(0xFFFF8A80),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                if (combatPhase == CombatPhase.PLANNING) {
-                    SoundButton(onClick = onReady) {
-                        Text("Ready")
-                    }
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                SoundButton(
-                    onClick = onEndCombat,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = if (combatPhase == CombatPhase.RESOLVING)
-                            Color(0xFFB71C1C) else Color(0xFFD32F2F)
-                    )
-                ) {
+            // TD-20.1: цель — показывается и в бою, и вне боя, если цель выбрана.
+            if (combatTarget != null) {
+                val targetShip = session.state.findShip(combatTarget)
+                if (targetShip != null) {
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (combatPhase == CombatPhase.RESOLVING)
-                            "Stop (after turn)" else "Stop combat",
+                        text = "Target: ${targetShip.ship.name}",
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 11.sp
                     )
+                    val playerShip = session.playerShip()
+                    val dist = if (playerShip != null) {
+                        val dx = (targetShip.positionFloat.first - playerShip.positionFloat.first).toDouble()
+                        val dy = (targetShip.positionFloat.second - playerShip.positionFloat.second).toDouble()
+                        kotlin.math.sqrt(dx * dx + dy * dy).toInt()
+                    } else 0
+                    Text(
+                        text = "Hull ${targetShip.ship.hullHp}/${targetShip.ship.maxHullHp}  Shield ${targetShip.ship.shieldHp}/${targetShip.ship.maxShieldHp}",
+                        color = Color(0xFFFFCC80),
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "Dist: $dist",
+                        color = if (dist <= 200) Color(0xFF81C784) else Color(0xFFE57373),
+                        fontSize = 11.sp
+                    )
+                    if (combatLastDamage > 0) {
+                        Text(
+                            text = "Last hit: -$combatLastDamage",
+                            color = Color(0xFFFF8A80),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
-        }
 
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }

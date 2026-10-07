@@ -9,6 +9,9 @@ dependencies {
     api(project(":space-model"))
     api(project(":tick-model"))
     api(project(":flight-engine"))
+    api(project(":combat-model"))
+    // TD-63 шаг 5: бой слит в сессию — её интерфейс теперь знает о CombatState.
+    api(project(":combat-model"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
