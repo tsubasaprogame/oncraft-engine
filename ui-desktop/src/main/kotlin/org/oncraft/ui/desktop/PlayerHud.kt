@@ -53,6 +53,11 @@ fun PlayerHud(
     gameTime: String? = null,
     onSkipHour: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
+    // TD-65 §8: кнопки центрирования камеры.
+    onCenterClick: (() -> Unit)? = null,
+    onCenterNearestEnemy: (() -> Unit)? = null,
+    onCenterFarthestEnemy: (() -> Unit)? = null,
+    hasEnemies: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -92,6 +97,35 @@ fun PlayerHud(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text("🛸 ${messages.get("ui.ship_short")}", fontSize = 10.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            if (onCenterClick != null) {
+                SoundButton(
+                    onClick = onCenterClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("◎ ${messages.get("ui.center_short")}", fontSize = 10.sp)
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            if (onCenterNearestEnemy != null) {
+                SoundButton(
+                    onClick = onCenterNearestEnemy,
+                    enabled = hasEnemies,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("▲ ${messages.get("ui.enemy_near_short")}", fontSize = 10.sp)
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            if (onCenterFarthestEnemy != null) {
+                SoundButton(
+                    onClick = onCenterFarthestEnemy,
+                    enabled = hasEnemies,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("▼ ${messages.get("ui.enemy_far_short")}", fontSize = 10.sp)
                 }
                 Spacer(Modifier.width(8.dp))
             }

@@ -37,6 +37,29 @@ class CameraState {
         zoom = (zoom * kotlin.math.exp(-deltaY * 0.15f)).coerceIn(0.3f, 30f)
     }
 
+    /**
+     * TD-65 §4: центрировать камеру на игроке.
+     * Возвращает follow-режим — камера снова «прилипает» к кораблю.
+     */
+    fun centerOnPlayer() {
+        followPlayer = true
+    }
+
+    /**
+     * TD-65 §4: центрировать камеру на произвольной точке мира.
+     * Выключает follow, чтобы pan не перезаписал позицию игроком.
+     */
+    fun centerOn(worldX: Float, worldY: Float) {
+        followPlayer = false
+        freeCenterX = worldX
+        freeCenterY = worldY
+    }
+
+    /** TD-65 §4: центрировать на celestial / объекте по его координатам. */
+    fun centerOnObject(coords: Coordinates) {
+        centerOn(coords.x.toFloat(), coords.y.toFloat())
+    }
+
     fun panBy(
         deltaX: Float,
         deltaY: Float,

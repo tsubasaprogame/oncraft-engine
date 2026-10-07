@@ -70,6 +70,14 @@ import org.oncraft.event.model.PlayerStateChangedEvent
 
 private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
 
+/**
+ * TD-65 §5: сигнал клавиш камеры.
+ * AWT-listener живёт в main() внутри Window{} и не видит cameraState/session,
+ * поэтому используем тот же паттерн, что и spaceAbortSignal: клавиша → StateFlow.
+ * Значения: "player" | "nearest" | "farthest" | "selected"
+ */
+private val cameraKeySignal = kotlinx.coroutines.flow.MutableStateFlow("")
+
 private sealed interface AppState {
     data object Loading : AppState
     data class Ready(val root: RootSlices) : AppState
@@ -135,6 +143,15 @@ fun main() = application {
                 override fun keyPressed(e: java.awt.event.KeyEvent) {
                     if (e.keyCode == java.awt.event.KeyEvent.VK_SPACE) {
                         spaceAbortSignal.value = spaceAbortSignal.value + 1
+                    }
+                    // TD-65 §5: клавиши центрирования камеры.
+                    // C / H — на игроке, X — ближайший враг, Z — дальний, F — выбранный.
+                    when (e.keyCode) {
+                        java.awt.event.KeyEvent.VK_C,
+                        java.awt.event.KeyEvent.VK_H -> cameraKeySignal.value = "player"
+                        java.awt.event.KeyEvent.VK_X -> cameraKeySignal.value = "nearest"
+                        java.awt.event.KeyEvent.VK_Z -> cameraKeySignal.value = "farthest"
+                        java.awt.event.KeyEvent.VK_F -> cameraKeySignal.value = "selected"
                     }
                 }
             }
@@ -498,6 +515,48 @@ private fun OnCraftApp(root: RootSlices) {
                 if (takeoffProgress >= 1f) {
                     takeoffActive = false
                     takeoffProgress = 1f   // оставить 1, пока следующий кадр не покажет ship в полный размер
+                }
+            }
+        }
+    }
+
+    /**
+     * TD-65 §5: обработка клавиш центрирования камеры.
+     * "Враг" = любой корабль в системе кроме игрока.
+     */
+    LaunchedEffect(Unit) {
+        cameraKeySignal.collect { mode ->
+            if (mode.isEmpty()) return@collect
+            val sysScreen = screen as? Screen.System ?: return@collect
+            val session = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
+                ?: return@collect
+            val player = session.playerShip()
+            when (mode) {
+                "player" -> cameraState.centerOnPlayer()
+                "nearest", "farthest" -> {
+                    if (player == null) return@collect
+                    val enemies = session.state.ships.values.filter { it.shipId != session.playerShipId }
+                    if (enemies.isEmpty()) return@collect
+                    val px = player.positionFloat.first
+                    val py = player.positionFloat.second
+                    val sorted = enemies.sortedBy { s ->
+                        val dx = (s.positionFloat.first - px).toDouble()
+                        val dy = (s.positionFloat.second - py).toDouble()
+                        dx * dx + dy * dy
+                    }
+                    val target = if (mode == "nearest") sorted.first() else sorted.last()
+                    cameraState.centerOn(target.positionFloat.first, target.positionFloat.second)
+                }
+                "selected" -> {
+                    // F: центрировать на выбранном объекте, если он есть.
+                    // Сейчас "выбран" = цель боя (combatTargetSnapshot); иначе no-op.
+                    val targetId = combatTargetSnapshot
+                    if (targetId != null) {
+                        val t = session.state.findShip(targetId)
+                        if (t != null) {
+                            cameraState.centerOn(t.positionFloat.first, t.positionFloat.second)
+                        }
+                    }
                 }
             }
         }
@@ -889,6 +948,56 @@ private fun OnCraftApp(root: RootSlices) {
                 autoContinue = autoContinue,
                 onToggleAutoContinue = { autoContinue = !autoContinue },
                 onSettingsClick = { showSettings = true },
+                // TD-65 §8: кнопки центрирования камеры.
+                onCenterClick = { cameraState.centerOnPlayer() },
+                onCenterNearestEnemy = {
+                    val sysScreen = screen as? Screen.System
+                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
+                        as? org.oncraft.app.system.SystemSession
+                    val player = sys?.playerShip()
+                    if (sys != null && player != null) {
+                        val enemies = sys.state.ships.values.filter { it.shipId != sys.playerShipId }
+                        if (enemies.isNotEmpty()) {
+                            val px = player.positionFloat.first
+                            val py = player.positionFloat.second
+                            val nearest = enemies.minByOrNull { s ->
+                                val dx = (s.positionFloat.first - px).toDouble()
+                                val dy = (s.positionFloat.second - py).toDouble()
+                                dx * dx + dy * dy
+                            }
+                            if (nearest != null) {
+                                cameraState.centerOn(nearest.positionFloat.first, nearest.positionFloat.second)
+                            }
+                        }
+                    }
+                },
+                onCenterFarthestEnemy = {
+                    val sysScreen = screen as? Screen.System
+                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
+                        as? org.oncraft.app.system.SystemSession
+                    val player = sys?.playerShip()
+                    if (sys != null && player != null) {
+                        val enemies = sys.state.ships.values.filter { it.shipId != sys.playerShipId }
+                        if (enemies.isNotEmpty()) {
+                            val px = player.positionFloat.first
+                            val py = player.positionFloat.second
+                            val farthest = enemies.maxByOrNull { s ->
+                                val dx = (s.positionFloat.first - px).toDouble()
+                                val dy = (s.positionFloat.second - py).toDouble()
+                                dx * dx + dy * dy
+                            }
+                            if (farthest != null) {
+                                cameraState.centerOn(farthest.positionFloat.first, farthest.positionFloat.second)
+                            }
+                        }
+                    }
+                },
+                hasEnemies = run {
+                    val sysScreen = screen as? Screen.System
+                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
+                        as? org.oncraft.app.system.SystemSession
+                    sys != null && sys.state.ships.keys.any { it != sys.playerShipId }
+                },
                 onSkipHour = {
                     scope.launch {
                         val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
