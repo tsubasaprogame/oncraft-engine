@@ -690,9 +690,11 @@ TD-59: Save gameTime. SystemSession.time не персистится. При п�
 
 TD-60: PAUSED overlay vs CombatPhase. Overlay читает UI-флаг paused, а в бою пауза = CombatPhase.PLANNING. Надпись пропадает/остаётся не там. ~30 мин.
 
-TD-63: Turn-based everywhere (variant A). Единый цикл PLANNING→RESOLVING→PLANNING. CombatSession сливается с SystemSession. AIPilot всегда. Design: docs/TD-63-design.md. Порядок: doc→worldPhase→tick loop→merge combat→UI. ~3-5 дней.
+TD-63: Turn-based everywhere (variant A). Единый цикл PLANNING→RESOLVING→PLANNING. Design: docs/TD-63-design.md. Шаги 1-4 СДЕЛАНЫ (5ade6de): WorldPhase, startTurn, tryAutoContinueTurn, отложенная пауза, кнопка Turn. ОСТАЛОСЬ: шаг 2 (TD-54 NPC AI, ~нед) и шаг 5 (слияние combat — рискованно, CombatState.phase сериализуется).
 
 TD-64: UI cleanup for TD-63. Убрать Pause, скорость, +1h. Одна кнопка Ход. ~полдня.
+
+TD-65: Управление в космосе (Sims/RTS-стиль). Design: docs/TD-65-design.md. LMB=действие, RMB=радиальное меню, hover-тултипы (§2.5), панель пушек в бою, Space=конец хода, центрирование камеры (H/C/X/Z). Порядок: центрирование → чистка UI → тултипы → радиальное меню. ~недели.
 
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
