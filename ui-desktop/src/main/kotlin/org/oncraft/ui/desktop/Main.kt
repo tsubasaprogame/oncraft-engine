@@ -1319,13 +1319,23 @@ private fun OnCraftApp(root: RootSlices) {
                                     onToggleAutoContinue = { autoContinue = it },
                                     worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
                                         ?: org.oncraft.session.api.WorldPhase.PLANNING,
-                                    // TD-65 §2: «Сесть» из RMB-меню — выставляем pendingLandId.
+                                    // TD-65 §2: «Сесть» из RMB-меню.
+                                    // Сначала ставим автопилот к цели — иначе canLand никогда не станет true
+                                    // (он проверяет расстояние) и корабль просто стоит на месте.
                                     onLandRequest = { targetId ->
                                         val parentId = session.map.planets
                                             .firstOrNull { p -> p.findMoon(targetId) != null }?.id
+                                        val sysNow = session as? org.oncraft.app.system.SystemSession
+                                        // Автопилот к планете/луне с упреждением.
+                                        session.setAutopilotTargetById(targetId)
                                         pendingLandId = targetId
                                         pendingLandParentId = parentId
+                                        // Ход должен идти, иначе tick не двигает корабль.
+                                        if (sysNow != null && sysNow.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
+                                            sysNow.startTurn()
+                                        }
                                         paused = false
+                                        playerRefresh++
                                     },
                                 )
                                 if (paused) {

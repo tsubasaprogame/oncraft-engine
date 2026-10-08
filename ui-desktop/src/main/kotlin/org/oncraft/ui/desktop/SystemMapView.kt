@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -453,14 +454,13 @@ fun SystemMapView(
     var tooltipSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
 
     // TD-65 §2: радиальное RMB-меню.
-    // ПКМ = панорама, но если мышь не сдвинулась > 8px и удержание > 250 мс — открывается меню.
-    // Числа 250 мс / 8px: 8px согласовано с порогом ЛКМ (lmbDragDistance > 8f).
+    // Порядок (инверсия): ПКМ СРАЗУ открывает меню. Если, удерживая ПКМ, двинуть мышь > 8px —
+    // меню закрывается и начинается панорама. 8px согласовано с порогом ЛКМ (lmbDragDistance > 8f).
     var rmbMenuVisible by remember { androidx.compose.runtime.mutableStateOf(false) }
     var rmbMenuPos by remember { androidx.compose.runtime.mutableStateOf<Offset?>(null) }
     var rmbMenuItems by remember {
         androidx.compose.runtime.mutableStateOf<List<Pair<String, () -> Unit>>>(emptyList())
     }
-    var rmbReadyToOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     var rmbMenuSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
 
     // Холдеры для построения меню: заполняются внутри BoxWithConstraints,
@@ -474,14 +474,7 @@ fun SystemMapView(
         androidx.compose.runtime.mutableStateOf<Pair<Float, Float>?>(null)
     }
 
-    androidx.compose.runtime.LaunchedEffect(rmbReadyToOpen) {
-        if (rmbReadyToOpen) {
-            kotlinx.coroutines.delay(250L)
-            if (rmbReadyToOpen) {
-                rmbMenuVisible = true
-            }
-        }
-    }
+    // TD-65 §2 (инверсия): задержка для меню больше не нужна — оно открывается сразу на Press.
 
     // Состав меню зависит от объекта под курсором — строим при открытии.
     // celestials/widthPx/heightPx объявлены ниже (внутри BoxWithConstraints),
@@ -640,12 +633,12 @@ fun SystemMapView(
                             when (event.type) {
                                 androidx.compose.ui.input.pointer.PointerEventType.Press -> {
                                     if (event.buttons.isSecondaryPressed) {
-                                        // TD-65 §2: ПКМ может стать и панорамой, и меню.
-                                        // Сразу панораму НЕ включаем — решаем по движению (порог 8px).
+                                        // TD-65 §2 (инверсия): ПКМ открывает меню СРАЗУ.
+                                        // Панорама — если удерживая ПКМ двинуть мышь > 8px (см. Move).
                                         rmbDownPos = pos
                                         lastPos = pos
-                                        rmbReadyToOpen = true
                                         rmbMenuPos = pos
+                                        rmbMenuVisible = true
                                     } else if (event.buttons.isPrimaryPressed) {
                                         lmbDownPos = pos
                                         lmbDownTime = System.currentTimeMillis()
@@ -656,11 +649,12 @@ fun SystemMapView(
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
                                     val down = rmbDownPos
                                     if (down != null) {
-                                        // Движение больше 8px — это панорама, меню отменяется.
+                                        // TD-65 §2 (инверсия): движение > 8px при зажатой ПКМ —
+                                        // это панорама, меню закрывается.
                                         if (!rmbDrag && (pos - down).getDistance() > 8f) {
                                             rmbDrag = true
-                                            rmbReadyToOpen = false
                                             rmbMenuVisible = false
+                                            rmbMenuItems = emptyList()
                                         }
                                     }
                                     if (rmbDrag && lastPos != null) {
@@ -696,11 +690,10 @@ fun SystemMapView(
 
                                 androidx.compose.ui.input.pointer.PointerEventType.Release -> {
                                     if (!event.buttons.isSecondaryPressed && rmbDownPos != null) {
-                                        // Если меню уже открыто — не закрываем его отпусканием:
-                                        // выбор сектора обрабатывается кликом по сектору (см. рендер).
+                                        // Если меню открыто и мышь не двигалась — оставляем его
+                                        // (выбор пункта обрабатывается кликом по пункту, см. рендер).
                                         rmbDrag = false
                                         rmbDownPos = null
-                                        rmbReadyToOpen = false
                                         lastPos = null
                                     }
                                     if (lmbDownPos != null && !event.buttons.isPrimaryPressed) {
@@ -1522,16 +1515,24 @@ fun SystemMapView(
             val anchor = rmbMenuPos!!
             val gapPx = with(density) { 12.dp.toPx() }
             val itemWidth = with(density) { 150.dp.toPx() }
-            val itemHeightPx = with(density) { 26.dp.toPx() }
             // До первого onSizeChanged (IntSize.Zero) используем консервативную оценку —
             // иначе переворот не срабатывает на первом кадре и меню улетает за экран.
+            // ВАЖНО: оценка должна быть НЕ МЕНЬШЕ реальной высоты, иначе фон вылезет за край.
+            // Реальная высота пункта = text(12.sp ~ 17px) + padding(vertical 5.dp *2) ~= 27dp,
+            // плюс padding колонки (4.dp *2) и border (1.dp *2). Берём с запасом.
             val measuredH = rmbMenuSizePx.height.toFloat()
-            val mh = if (measuredH > 0f) measuredH else rmbMenuItems.size * itemHeightPx + 8f
+            val itemFullH = with(density) { 30.dp.toPx() }
+            val columnChrome = with(density) { 12.dp.toPx() }
+            val mh = if (measuredH > 0f) measuredH
+            else rmbMenuItems.size * itemFullH + columnChrome
+            val realW = if (rmbMenuSizePx.width > 0) rmbMenuSizePx.width.toFloat()
+            else itemWidth
             var mx = anchor.x + gapPx
             var my = anchor.y + gapPx
-            // Правый край — прижимаем/переворачиваем влево.
-            if (mx + itemWidth > widthPx) mx = anchor.x - itemWidth - gapPx
-            mx = mx.coerceIn(0f, (widthPx - itemWidth).coerceAtLeast(0f))
+            // Правый край — переворачиваем влево.
+            if (mx + realW > widthPx) mx = anchor.x - realW - gapPx
+            // Жёсткий клэмп в границы вьюпорта.
+            mx = mx.coerceIn(0f, (widthPx - realW).coerceAtLeast(0f))
             // Нижний край — переворачиваем вверх.
             if (my + mh > heightPx) my = anchor.y - mh - gapPx
             // Верхний край — прижимаем внутрь.
@@ -1541,6 +1542,7 @@ fun SystemMapView(
                 modifier = Modifier
                     .offset { IntOffset(mx.toInt(), my.toInt()) }
                     .onSizeChanged { rmbMenuSizePx = it }
+                    .width(with(density) { 150.dp })
                     .background(Color(0xF0101828), RoundedCornerShape(6.dp))
                     .border(1.dp, Color(0xFF3A4A63), RoundedCornerShape(6.dp))
                     .padding(vertical = 4.dp)
@@ -1563,7 +1565,6 @@ fun SystemMapView(
                                     onTap = {
                                         action()
                                         rmbMenuVisible = false
-                                        rmbReadyToOpen = false
                                         rmbMenuItems = emptyList()
                                     }
                                 )
