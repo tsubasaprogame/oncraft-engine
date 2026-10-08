@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -99,6 +101,86 @@ private fun DrawScope.drawSpriteAt(
     }
 }
 
+/**
+ * TD-65 §2.5: объект под курсором. Возвращает пару (id, текст) — id нужен
+ * как ключ задержки, текст строится отдельно.
+ * Приоритет: корабли > celestial (корабли меньше, точнее попасть).
+ */
+private fun resolveHoverTarget(
+    session: FlightSession,
+    screenPos: Offset,
+    celestials: List<org.oncraft.space.model.hit.CelestialScreenInfo>,
+    cameraState: CameraState,
+    widthPx: Float,
+    heightPx: Float,
+    systemMap: org.oncraft.space.model.StarSystem,
+    playerInterp: Pair<Float, Float>?,
+    tick: Long,
+): Pair<String, String>? {
+    // 1. Корабли — hit-test в экранных координатах (как в Main.kt, радиус 25f).
+    val playerShipId = session.playerShip()?.shipId
+    var bestShip: Pair<String, org.oncraft.system.state.ShipInSpace>? = null
+    var bestDist = Float.MAX_VALUE
+    for (s in session.state.ships.values) {
+        if (s.shipId == playerShipId) continue
+        val sp = cameraState.worldToScreenFloat(
+            s.positionFloat.first, s.positionFloat.second,
+            widthPx, heightPx, systemMap.width, systemMap.height, playerInterp
+        )
+        val d = (sp - screenPos).getDistance()
+        if (d <= 25f && d < bestDist) {
+            bestDist = d
+            bestShip = s.shipId to s
+        }
+    }
+    bestShip?.let { (id, sh) ->
+        return id to buildShipTooltip(id, sh, session)
+    }
+
+    // 2. Celestial — уже готовый screen-space hit-test.
+    val cel = org.oncraft.space.model.hit.resolveCelestialHit(
+        screenPos.x, screenPos.y, celestials
+    ) ?: return null
+    return when (cel) {
+        is org.oncraft.space.model.hit.CelestialHit.Planet -> {
+            val p = systemMap.findPlanet(cel.id) ?: return null
+            cel.id to buildString {
+                append("${p.name}\n")
+                append("Type: ${p.type}\n")
+                append("Population: ${p.population}")
+            }
+        }
+        is org.oncraft.space.model.hit.CelestialHit.Moon -> {
+            val parent = systemMap.findPlanet(cel.parentPlanetId)
+            val m = parent?.moons?.find { it.id == cel.id } ?: return null
+            cel.id to "${m.name}\nParent: ${parent.name}"
+        }
+    }
+}
+
+/** TD-65 §2.5: текст тултипа для корабля (NPC или враг). */
+private fun buildShipTooltip(
+    id: String,
+    sh: org.oncraft.system.state.ShipInSpace,
+    session: FlightSession,
+): String {
+    val ship = sh.ship
+    val playerShip = session.playerShip()
+    val dist = if (playerShip != null) {
+        val dx = (sh.positionFloat.first - playerShip.positionFloat.first).toDouble()
+        val dy = (sh.positionFloat.second - playerShip.positionFloat.second).toDouble()
+        kotlin.math.sqrt(dx * dx + dy * dy).toInt()
+    } else 0
+    return buildString {
+        append("${ship.name}\n")
+        append("Hull: ${ship.hullHp}/${ship.maxHullHp}\n")
+        append("Shield: ${ship.shieldHp}/${ship.maxShieldHp}\n")
+        append("Dist: $dist\n")
+        append("Faction: ${sh.faction}")
+    }
+}
+
+/** TD-65 §2.5: текст тултипа по id, когда объект уже зафиксирован. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SystemMapView(
@@ -237,6 +319,24 @@ fun SystemMapView(
     var trailDirY by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
     var trailFade by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
     var trailLen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
+
+    // TD-65 §2.5: hover-тултип. hoveredTooltipId меняется при движении под курсором,
+    // показ — через LaunchedEffect с задержкой 200 мс (не мигает при быстром проносе).
+    var hoveredTooltipId by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var hoveredTooltipText by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var hoveredTooltipScreenPos by remember {
+        androidx.compose.runtime.mutableStateOf<Offset?>(null)
+    }
+    var tooltipVisible by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var tooltipSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
+
+    androidx.compose.runtime.LaunchedEffect(hoveredTooltipId) {
+        tooltipVisible = false
+        if (hoveredTooltipId != null) {
+            kotlinx.coroutines.delay(200L)
+            tooltipVisible = true
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
@@ -378,6 +478,27 @@ fun SystemMapView(
                                         lmbDragDistance += (pos - lastPos!!).getDistance()
                                     }
                                     lastPos = pos
+
+                                    // TD-65 §2.5: hover-детект для тултипа.
+                                    val hovered = resolveHoverTarget(
+                                        session = session,
+                                        screenPos = pos,
+                                        celestials = celestials,
+                                        cameraState = cameraState,
+                                        widthPx = widthPxUpdated,
+                                        heightPx = heightPxUpdated,
+                                        systemMap = systemMap,
+                                        playerInterp = playerInterpUpdated,
+                                        tick = tick,
+                                    )
+                                    if (hovered?.first != hoveredTooltipId) {
+                                        hoveredTooltipId = hovered?.first
+                                        hoveredTooltipText = hovered?.second
+                                        hoveredTooltipScreenPos = pos
+                                    } else if (hovered != null) {
+                                        hoveredTooltipText = hovered.second
+                                        hoveredTooltipScreenPos = pos
+                                    }
                                 }
 
                                 androidx.compose.ui.input.pointer.PointerEventType.Release -> {
@@ -1195,6 +1316,45 @@ fun SystemMapView(
             onToggleAutoContinue = onToggleAutoContinue,
             worldPhase = worldPhase
         )
+
+        // TD-65 §2.5: hover-тултип. Рисуется поверх карты, у краёв переворачивается внутрь.
+        if (tooltipVisible && hoveredTooltipId != null && hoveredTooltipScreenPos != null) {
+            val anchor = hoveredTooltipScreenPos!!
+            val tooltipText = hoveredTooltipText
+            if (tooltipText != null) {
+                // Смещение +15px вправо-вниз от курсора (спека §2.5).
+                val gapPx = with(density) { 15.dp.toPx() }
+                var x = anchor.x + gapPx
+                var y = anchor.y + gapPx
+                // Переворот у краёв: если не помещается — отзеркалить в другую сторону.
+                val tw = tooltipSizePx.width.toFloat()
+                val th = tooltipSizePx.height.toFloat()
+                if (tw > 0f && x + tw > widthPx) {
+                    x = anchor.x - tw - gapPx
+                }
+                if (th > 0f && y + th > heightPx) {
+                    y = anchor.y - th - gapPx
+                }
+                x = x.coerceAtLeast(0f)
+                y = y.coerceAtLeast(0f)
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(x.toInt(), y.toInt()) }
+                        .background(Color(0xE6101828), RoundedCornerShape(4.dp))
+                        .border(1.dp, Color(0xFF3A4A63), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .onSizeChanged { tooltipSizePx = it }
+                ) {
+                    Text(
+                        text = tooltipText,
+                        color = Color(0xFFE0E6F0),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                    )
+                }
+            }
+        }
 
 
     }
