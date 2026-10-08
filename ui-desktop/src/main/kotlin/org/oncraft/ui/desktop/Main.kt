@@ -1319,6 +1319,14 @@ private fun OnCraftApp(root: RootSlices) {
                                     onToggleAutoContinue = { autoContinue = it },
                                     worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
                                         ?: org.oncraft.session.api.WorldPhase.PLANNING,
+                                    // TD-65 §2: «Сесть» из RMB-меню — выставляем pendingLandId.
+                                    onLandRequest = { targetId ->
+                                        val parentId = session.map.planets
+                                            .firstOrNull { p -> p.findMoon(targetId) != null }?.id
+                                        pendingLandId = targetId
+                                        pendingLandParentId = parentId
+                                        paused = false
+                                    },
                                 )
                                 if (paused) {
                                     Text(

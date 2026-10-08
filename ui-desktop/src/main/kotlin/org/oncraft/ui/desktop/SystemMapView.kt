@@ -3,12 +3,14 @@ package org.oncraft.ui.desktop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -99,6 +101,124 @@ private fun DrawScope.drawSpriteAt(
             filterQuality = FilterQuality.High
         )
     }
+}
+
+/**
+ * TD-65 §2: контекстные действия радиального RMB-меню.
+ * Возвращает список пар (подпись, действие). Максимум 6 секторов — как требует спека.
+ *
+ * Реализованы наборы, не требующие проброса новых колбэков:
+ * пустое / планета / луна / корабль. «Сесть» доступно через onLandRequest.
+ */
+private fun buildRmbMenuItems(
+    session: FlightSession,
+    cameraState: CameraState,
+    celestials: List<CelestialScreenInfo>,
+    screenPos: Offset,
+    widthPx: Float,
+    heightPx: Float,
+    playerInterp: Pair<Float, Float>?,
+    onLandRequest: (String) -> Unit,
+): List<Pair<String, () -> Unit>> {
+    val systemMap = session.map
+
+    // Объект под курсором: корабли приоритетнее celestial.
+    val playerShipId = session.playerShip()?.shipId
+    var hoveredShip: org.oncraft.system.state.ShipInSpace? = null
+    var bestDist = Float.MAX_VALUE
+    for (s in session.state.ships.values) {
+        if (s.shipId == playerShipId) continue
+        val sp = cameraState.worldToScreenFloat(
+            s.positionFloat.first, s.positionFloat.second,
+            widthPx, heightPx, systemMap.width, systemMap.height, playerInterp
+        )
+        val d = (sp - screenPos).getDistance()
+        if (d <= 25f && d < bestDist) {
+            bestDist = d
+            hoveredShip = s
+        }
+    }
+
+    hoveredShip?.let { sh ->
+        val shipId = sh.shipId
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        // «Приблизиться» — waypoint к текущей позиции цели.
+        items += "Приблизиться" to {
+            val p = sh.positionFloat
+            session.combatSetWaypoint(
+                Coordinates(p.first.toInt(), p.second.toInt())
+            )
+        }
+        // «Атаковать авто» — назначить целью (в бою также запускает бой).
+        items += "Атаковать авто" to {
+            if (!session.inCombat) session.startCombat(shipId)
+            session.combatSetTarget(shipId)
+        }
+        // «Следовать» — держать объект целью автопилота.
+        items += "Следовать" to {
+            session.setAutopilotTargetById(shipId)
+        }
+        // «Отмена target»
+        items += "Отмена target" to {
+            session.combatSetTarget(null)
+        }
+        return items.take(6)
+    }
+
+    val cel = resolveCelestialHit(screenPos.x, screenPos.y, celestials)
+    when (cel) {
+        is CelestialHit.Planet -> {
+            val p = systemMap.findPlanet(cel.id)
+            if (p != null) {
+                val items = mutableListOf<Pair<String, () -> Unit>>()
+                items += "Лететь" to {
+                    session.combatSetWaypointObject(cel.id, p.positionAt(session.state.tick))
+                }
+                items += "Следовать" to {
+                    session.setAutopilotTargetById(cel.id)
+                }
+                items += "Сесть" to {
+                    onLandRequest(cel.id)
+                }
+                items += "Отмена waypoint" to {
+                    session.setAutopilotTarget(p.positionAt(session.state.tick))
+                }
+                return items.take(6)
+            }
+        }
+        is CelestialHit.Moon -> {
+            val parent = systemMap.findPlanet(cel.parentPlanetId)
+            val moon = parent?.moons?.find { it.id == cel.id }
+            if (parent != null && moon != null) {
+                val items = mutableListOf<Pair<String, () -> Unit>>()
+                items += "Лететь" to {
+                    session.combatSetWaypointObject(cel.id, parent.positionOfMoon(moon, session.state.tick))
+                }
+                items += "Следовать" to {
+                    session.setAutopilotTargetById(cel.id)
+                }
+                items += "Сесть" to {
+                    onLandRequest(cel.id)
+                }
+                return items.take(6)
+            }
+        }
+        null -> Unit
+    }
+
+    // По пустому: отмены + центрирование.
+    return listOf(
+        "Отмена waypoint" to {
+            session.combatSetTarget(null)
+            cameraState.centerOnPlayer()
+        },
+        "Отмена target" to {
+            session.combatSetTarget(null)
+        },
+        "Центрировать камеру" to {
+            cameraState.centerOnPlayer()
+        },
+    )
 }
 
 /**
@@ -205,7 +325,9 @@ fun SystemMapView(
     damagePopupIsShield: Boolean = false,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (Boolean) -> Unit = {},
-    worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING
+    worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING,
+    // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
+    onLandRequest: (String) -> Unit = {},
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -330,6 +452,58 @@ fun SystemMapView(
     var tooltipVisible by remember { androidx.compose.runtime.mutableStateOf(false) }
     var tooltipSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
 
+    // TD-65 §2: радиальное RMB-меню.
+    // ПКМ = панорама, но если мышь не сдвинулась > 8px и удержание > 250 мс — открывается меню.
+    // Числа 250 мс / 8px: 8px согласовано с порогом ЛКМ (lmbDragDistance > 8f).
+    var rmbMenuVisible by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var rmbMenuPos by remember { androidx.compose.runtime.mutableStateOf<Offset?>(null) }
+    var rmbMenuItems by remember {
+        androidx.compose.runtime.mutableStateOf<List<Pair<String, () -> Unit>>>(emptyList())
+    }
+    var rmbReadyToOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var rmbMenuSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
+
+    // Холдеры для построения меню: заполняются внутри BoxWithConstraints,
+    // где доступны celestials и размеры вьюпорта.
+    var celestialsForMenu by remember {
+        androidx.compose.runtime.mutableStateOf<List<CelestialScreenInfo>>(emptyList())
+    }
+    var widthPxForMenu by remember { androidx.compose.runtime.mutableStateOf(0f) }
+    var heightPxForMenu by remember { androidx.compose.runtime.mutableStateOf(0f) }
+    var playerInterpForMenu by remember {
+        androidx.compose.runtime.mutableStateOf<Pair<Float, Float>?>(null)
+    }
+
+    androidx.compose.runtime.LaunchedEffect(rmbReadyToOpen) {
+        if (rmbReadyToOpen) {
+            kotlinx.coroutines.delay(250L)
+            if (rmbReadyToOpen) {
+                rmbMenuVisible = true
+            }
+        }
+    }
+
+    // Состав меню зависит от объекта под курсором — строим при открытии.
+    // celestials/widthPx/heightPx объявлены ниже (внутри BoxWithConstraints),
+    // поэтому читаем их через updated-state-холдеры, заполняемые в теле композиции.
+    androidx.compose.runtime.LaunchedEffect(rmbMenuVisible) {
+        if (rmbMenuVisible) {
+            val anchor = rmbMenuPos
+            if (anchor != null) {
+                rmbMenuItems = buildRmbMenuItems(
+                    session = session,
+                    cameraState = cameraState,
+                    celestials = celestialsForMenu,
+                    screenPos = anchor,
+                    widthPx = widthPxForMenu,
+                    heightPx = heightPxForMenu,
+                    playerInterp = playerInterpForMenu,
+                    onLandRequest = onLandRequest,
+                )
+            }
+        }
+    }
+
     androidx.compose.runtime.LaunchedEffect(hoveredTooltipId) {
         tooltipVisible = false
         if (hoveredTooltipId != null) {
@@ -389,6 +563,11 @@ fun SystemMapView(
         )
         val scaleUpdated by rememberUpdatedState(scale)
 
+        // TD-65 §2: холдеры для построения RMB-меню (см. LaunchedEffect выше).
+        widthPxForMenu = widthPx
+        heightPxForMenu = heightPx
+        playerInterpForMenu = playerInterp
+
         fun toScreen(x: Int, y: Int): Offset =
             cameraState.worldToScreen(
                 org.oncraft.entity.model.Coordinates(x, y),
@@ -444,6 +623,7 @@ fun SystemMapView(
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         var rmbDrag = false
+                        var rmbDownPos: androidx.compose.ui.geometry.Offset? = null
                         var lastPos: androidx.compose.ui.geometry.Offset? = null
 
                         var lmbDownPos: androidx.compose.ui.geometry.Offset? = null
@@ -460,8 +640,12 @@ fun SystemMapView(
                             when (event.type) {
                                 androidx.compose.ui.input.pointer.PointerEventType.Press -> {
                                     if (event.buttons.isSecondaryPressed) {
-                                        rmbDrag = true
+                                        // TD-65 §2: ПКМ может стать и панорамой, и меню.
+                                        // Сразу панораму НЕ включаем — решаем по движению (порог 8px).
+                                        rmbDownPos = pos
                                         lastPos = pos
+                                        rmbReadyToOpen = true
+                                        rmbMenuPos = pos
                                     } else if (event.buttons.isPrimaryPressed) {
                                         lmbDownPos = pos
                                         lmbDownTime = System.currentTimeMillis()
@@ -470,6 +654,15 @@ fun SystemMapView(
                                 }
 
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
+                                    val down = rmbDownPos
+                                    if (down != null) {
+                                        // Движение больше 8px — это панорама, меню отменяется.
+                                        if (!rmbDrag && (pos - down).getDistance() > 8f) {
+                                            rmbDrag = true
+                                            rmbReadyToOpen = false
+                                            rmbMenuVisible = false
+                                        }
+                                    }
                                     if (rmbDrag && lastPos != null) {
                                         val delta = pos - lastPos!!
                                         cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpUpdated)
@@ -502,10 +695,13 @@ fun SystemMapView(
                                 }
 
                                 androidx.compose.ui.input.pointer.PointerEventType.Release -> {
-                                    if (rmbDrag && !event.buttons.isSecondaryPressed) {
+                                    if (!event.buttons.isSecondaryPressed && rmbDownPos != null) {
+                                        // Если меню уже открыто — не закрываем его отпусканием:
+                                        // выбор сектора обрабатывается кликом по сектору (см. рендер).
                                         rmbDrag = false
+                                        rmbDownPos = null
+                                        rmbReadyToOpen = false
                                         lastPos = null
-
                                     }
                                     if (lmbDownPos != null && !event.buttons.isPrimaryPressed) {
                                         val now = System.currentTimeMillis()
@@ -726,6 +922,10 @@ fun SystemMapView(
                     }
                 }
             }
+
+            // TD-65 §2: синхронизируем список для построения RMB-меню.
+            // Построение меню — разовое при открытии, но список должен быть свежим.
+            celestialsForMenu = celestials.toList()
 
             // Combat waypoint preview (c.2.12): линия до флага + точка каждые N тиков.
             if (combatWaypoint != null) {
@@ -1317,8 +1517,52 @@ fun SystemMapView(
             worldPhase = worldPhase
         )
 
+        // TD-65 §2: радиальное RMB-меню. Открывается удержанием ПКМ > 250 мс без движения.
+        if (rmbMenuVisible && rmbMenuPos != null) {
+            val anchor = rmbMenuPos!!
+            val gapPx = with(density) { 12.dp.toPx() }
+            val itemWidth = with(density) { 150.dp.toPx() }
+            var mx = anchor.x + gapPx
+            var my = anchor.y + gapPx
+            val mh = rmbMenuSizePx.height.toFloat()
+            if (mx + itemWidth > widthPx) mx = anchor.x - itemWidth - gapPx
+            if (mh > 0f && my + mh > heightPx) my = anchor.y - mh - gapPx
+            mx = mx.coerceAtLeast(0f)
+            my = my.coerceAtLeast(0f)
+
+            Column(
+                modifier = Modifier
+                    .offset { IntOffset(mx.toInt(), my.toInt()) }
+                    .onSizeChanged { rmbMenuSizePx = it }
+                    .background(Color(0xF0101828), RoundedCornerShape(6.dp))
+                    .border(1.dp, Color(0xFF3A4A63), RoundedCornerShape(6.dp))
+                    .padding(vertical = 4.dp)
+            ) {
+                rmbMenuItems.forEach { (label, action) ->
+                    Text(
+                        text = label,
+                        color = Color(0xFFE0E6F0),
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .pointerInput(label, rmbMenuPos) {
+                                detectTapGestures(
+                                    onTap = {
+                                        action()
+                                        rmbMenuVisible = false
+                                        rmbReadyToOpen = false
+                                        rmbMenuItems = emptyList()
+                                    }
+                                )
+                            }
+                    )
+                }
+            }
+        }
+
         // TD-65 §2.5: hover-тултип. Рисуется поверх карты, у краёв переворачивается внутрь.
-        if (tooltipVisible && hoveredTooltipId != null && hoveredTooltipScreenPos != null) {
+        if (!rmbMenuVisible && tooltipVisible && hoveredTooltipId != null && hoveredTooltipScreenPos != null) {
             val anchor = hoveredTooltipScreenPos!!
             val tooltipText = hoveredTooltipText
             if (tooltipText != null) {
