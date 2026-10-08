@@ -617,9 +617,11 @@ fun SystemMapView(
                     awaitPointerEventScope {
                         var rmbDrag = false
                         var rmbDownPos: androidx.compose.ui.geometry.Offset? = null
-                        var lastPos: androidx.compose.ui.geometry.Offset? = null
 
                         var lmbDownPos: androidx.compose.ui.geometry.Offset? = null
+                        // TD-65 fix: отдельные last-позиции для ЛКМ-drag и ПКМ-панорамы.
+                        var lmbLastPos: androidx.compose.ui.geometry.Offset? = null
+                        var rmbLastPos: androidx.compose.ui.geometry.Offset? = null
                         var lmbDownTime: Long = 0L
                         var lmbLastClickPos: androidx.compose.ui.geometry.Offset? = null
                         var lmbLastClickTime: Long = 0L
@@ -636,11 +638,13 @@ fun SystemMapView(
                                         // TD-65 §2 (инверсия): ПКМ открывает меню СРАЗУ.
                                         // Панорама — если удерживая ПКМ двинуть мышь > 8px (см. Move).
                                         rmbDownPos = pos
-                                        lastPos = pos
+                                        rmbLastPos = pos
                                         rmbMenuPos = pos
                                         rmbMenuVisible = true
-                                    } else if (event.buttons.isPrimaryPressed) {
+                                    }
+                                    if (event.buttons.isPrimaryPressed) {
                                         lmbDownPos = pos
+                                        lmbLastPos = pos
                                         lmbDownTime = System.currentTimeMillis()
                                         lmbDragDistance = 0f
                                     }
@@ -657,14 +661,23 @@ fun SystemMapView(
                                             rmbMenuItems = emptyList()
                                         }
                                     }
-                                    if (rmbDrag && lastPos != null) {
-                                        val delta = pos - lastPos!!
+                                    // TD-65 fix: панорама и ЛКМ-drag используют СВОИ last-позиции.
+                                    // Раньше обе ходили в общий lastPos — отпускание одной кнопки
+                                    // обнуляло его для другой, и lmbDragDistance накапливался
+                                    // от чужой точки → клик отбрасывался как drag.
+                                    if (rmbDrag && rmbLastPos != null) {
+                                        val delta = pos - rmbLastPos!!
                                         cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpUpdated)
-                                        lastPos = pos
-                                    } else if (lmbDownPos != null && lastPos != null) {
-                                        lmbDragDistance += (pos - lastPos!!).getDistance()
+                                        rmbLastPos = pos
                                     }
-                                    lastPos = pos
+                                    val lmbDown = lmbDownPos
+                                    if (lmbDown != null) {
+                                        val lmbLast = lmbLastPos
+                                        if (lmbLast != null) {
+                                            lmbDragDistance += (pos - lmbLast).getDistance()
+                                        }
+                                        lmbLastPos = pos
+                                    }
 
                                     // TD-65 §2.5: hover-детект для тултипа.
                                     val hovered = resolveHoverTarget(
@@ -694,7 +707,7 @@ fun SystemMapView(
                                         // (выбор пункта обрабатывается кликом по пункту, см. рендер).
                                         rmbDrag = false
                                         rmbDownPos = null
-                                        lastPos = null
+                                        rmbLastPos = null
                                     }
                                     if (lmbDownPos != null && !event.buttons.isPrimaryPressed) {
                                         val now = System.currentTimeMillis()
@@ -724,9 +737,9 @@ fun SystemMapView(
                                             }
                                         }
                                         lmbDownPos = null
+                                        lmbLastPos = null
                                         lmbDragDistance = 0f
                                     }
-                                    lastPos = null
                                 }
                             }
                         }
