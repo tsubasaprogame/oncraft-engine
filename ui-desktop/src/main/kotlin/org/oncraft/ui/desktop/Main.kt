@@ -139,23 +139,46 @@ fun main() = application {
         state = windowState
     ) {
         LaunchedEffect(window) {
-            val listener = object : java.awt.event.KeyAdapter() {
-                override fun keyPressed(e: java.awt.event.KeyEvent) {
-                    if (e.keyCode == java.awt.event.KeyEvent.VK_SPACE) {
-                        spaceAbortSignal.value = spaceAbortSignal.value + 1
-                    }
-                    // TD-65 §5: клавиши центрирования камеры.
-                    // C / H — на игроке, X — ближайший враг, Z — дальний, F — выбранный.
-                    when (e.keyCode) {
+            // TD-63 fix: keyPressed на окне не срабатывает, когда фокус ушёл
+            // на Compose-кнопку (после клика по HUD). KeyEventDispatcher перехватывает
+            // клавиши ДО доставки в сфокусированный компонент — работает всегда.
+            val dispatcher = object : java.awt.KeyEventDispatcher {
+                override fun dispatchKeyEvent(e: java.awt.event.KeyEvent): Boolean {
+                    if (e.id != java.awt.event.KeyEvent.KEY_PRESSED) return false
+                    return when (e.keyCode) {
+                        java.awt.event.KeyEvent.VK_SPACE -> {
+                            spaceAbortSignal.value = spaceAbortSignal.value + 1
+                            true
+                        }
                         java.awt.event.KeyEvent.VK_C,
-                        java.awt.event.KeyEvent.VK_H -> cameraKeySignal.value = "player"
-                        java.awt.event.KeyEvent.VK_X -> cameraKeySignal.value = "nearest"
-                        java.awt.event.KeyEvent.VK_Z -> cameraKeySignal.value = "farthest"
-                        java.awt.event.KeyEvent.VK_F -> cameraKeySignal.value = "selected"
+                        java.awt.event.KeyEvent.VK_H -> {
+                            cameraKeySignal.value = "player"
+                            true
+                        }
+                        java.awt.event.KeyEvent.VK_X -> {
+                            cameraKeySignal.value = "nearest"
+                            true
+                        }
+                        java.awt.event.KeyEvent.VK_Z -> {
+                            cameraKeySignal.value = "farthest"
+                            true
+                        }
+                        java.awt.event.KeyEvent.VK_F -> {
+                            cameraKeySignal.value = "selected"
+                            true
+                        }
+                        else -> false
                     }
                 }
             }
-            window.addKeyListener(listener)
+            java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                .addKeyEventDispatcher(dispatcher)
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                    .removeKeyEventDispatcher(dispatcher)
+            }
         }
         MaterialTheme(
             typography = androidx.compose.material3.Typography(
