@@ -642,9 +642,9 @@ class SystemSession(
     }
 
     /**
-     * Очистить автопилот.
+     * Очистить автопилот. TD-66: доступно через FlightSession.
      */
-    fun clearAutopilot(): OnCraftResult<SystemState> {
+    override fun clearAutopilot(): OnCraftResult<SystemState> {
         val ship = playerShip()
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")

@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -149,9 +151,8 @@ private fun buildRmbMenuItems(
                 Coordinates(p.first.toInt(), p.second.toInt())
             )
         }
-        // «Атаковать авто» — назначить целью (в бою также запускает бой).
-        items += "Атаковать авто" to {
-            if (!session.inCombat) session.startCombat(shipId)
+        // TD-72: только выбор цели. Бой начинается отдельно, не отсюда.
+        items += "Атаковать" to {
             session.combatSetTarget(shipId)
         }
         // «Следовать» — держать объект целью автопилота.
@@ -181,7 +182,7 @@ private fun buildRmbMenuItems(
                     onLandRequest(cel.id)
                 }
                 items += "Отмена waypoint" to {
-                    session.setAutopilotTarget(p.positionAt(session.state.tick))
+                    session.clearAutopilot()
                 }
                 return items.take(6)
             }
@@ -209,8 +210,7 @@ private fun buildRmbMenuItems(
     // По пустому: отмены + центрирование.
     return listOf(
         "Отмена waypoint" to {
-            session.combatSetTarget(null)
-            cameraState.centerOnPlayer()
+            session.clearAutopilot()
         },
         "Отмена target" to {
             session.combatSetTarget(null)
@@ -1522,13 +1522,20 @@ fun SystemMapView(
             val anchor = rmbMenuPos!!
             val gapPx = with(density) { 12.dp.toPx() }
             val itemWidth = with(density) { 150.dp.toPx() }
+            val itemHeightPx = with(density) { 26.dp.toPx() }
+            // До первого onSizeChanged (IntSize.Zero) используем консервативную оценку —
+            // иначе переворот не срабатывает на первом кадре и меню улетает за экран.
+            val measuredH = rmbMenuSizePx.height.toFloat()
+            val mh = if (measuredH > 0f) measuredH else rmbMenuItems.size * itemHeightPx + 8f
             var mx = anchor.x + gapPx
             var my = anchor.y + gapPx
-            val mh = rmbMenuSizePx.height.toFloat()
+            // Правый край — прижимаем/переворачиваем влево.
             if (mx + itemWidth > widthPx) mx = anchor.x - itemWidth - gapPx
-            if (mh > 0f && my + mh > heightPx) my = anchor.y - mh - gapPx
-            mx = mx.coerceAtLeast(0f)
-            my = my.coerceAtLeast(0f)
+            mx = mx.coerceIn(0f, (widthPx - itemWidth).coerceAtLeast(0f))
+            // Нижний край — переворачиваем вверх.
+            if (my + mh > heightPx) my = anchor.y - mh - gapPx
+            // Верхний край — прижимаем внутрь.
+            my = my.coerceIn(0f, (heightPx - mh).coerceAtLeast(0f))
 
             Column(
                 modifier = Modifier
@@ -1539,13 +1546,18 @@ fun SystemMapView(
                     .padding(vertical = 4.dp)
             ) {
                 rmbMenuItems.forEach { (label, action) ->
-                    Text(
-                        text = label,
-                        color = Color(0xFFE0E6F0),
-                        fontSize = 12.sp,
+                    // TD-65 §2: подсветка пункта при наведении.
+                    val itemInteraction = remember(label) {
+                        androidx.compose.foundation.interaction.MutableInteractionSource()
+                    }
+                    val itemHovered by itemInteraction.collectIsHoveredAsState()
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .background(
+                                if (itemHovered) Color(0xFF2A3A55) else Color.Transparent
+                            )
+                            .hoverable(itemInteraction)
                             .pointerInput(label, rmbMenuPos) {
                                 detectTapGestures(
                                     onTap = {
@@ -1556,7 +1568,14 @@ fun SystemMapView(
                                     }
                                 )
                             }
-                    )
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (itemHovered) Color(0xFFFFFFFF) else Color(0xFFE0E6F0),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }

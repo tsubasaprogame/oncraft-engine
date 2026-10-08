@@ -66,4 +66,7 @@ interface FlightSession {
 
     /** Выбор цели в бою. null — снять цель. */
     fun combatSetTarget(targetShipId: String?): Result<org.oncraft.combat.model.CombatState>
+
+    /** TD-66: очистить автопилот игрока (отмена waypoint). */
+    fun clearAutopilot(): Result<SystemState>
 }
