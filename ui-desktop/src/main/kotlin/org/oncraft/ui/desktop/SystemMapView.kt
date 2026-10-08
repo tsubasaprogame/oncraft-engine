@@ -987,8 +987,9 @@ fun SystemMapView(
             )
         }
 
-        // Combat waypoint label (дистанция в ходах). Только в PLANNING.
+        // Combat waypoint label (дистанция в ходах).
         // c.2.2 fix: используем Text + offset вместо drawText (Compose Desktop 1.7.3 bug).
+        // TD-63: подписи ходов имеют смысл только в PLANNING — в RESOLVING ход уже идёт.
         if (combatWaypoint != null && worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
             val playerShip = session.playerShip()
             if (playerShip != null) {

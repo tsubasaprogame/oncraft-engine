@@ -263,10 +263,9 @@ class SystemSession(
                             lastShots = emptyList()
                         )
                         lastCombatShots = emptyList()
-                        // c.2.6: 1 боевой ход = 1 час игрового времени.
-                        val alreadyAdvanced = cs.resolutionTicksTotal.toLong()
-                        val extra = (3600L - alreadyAdvanced).coerceAtLeast(0L)
-                        time = time.advance(extra)
+                        // TD-63: 1 боевой ход = 90 тиков = 1 час игрового времени.
+                        // Дополнительного advance(extra) НЕ нужно — час набегает
+                        // из advance() за каждый из 90 тиков (secondsPerTick = 40).
                     }
                     combatState = updated
                     replaceState(updated.systemState)
@@ -398,11 +397,15 @@ class SystemSession(
         )
     }
 
-    /** TD-63 шаг 5: поставить waypoint игроку в бою. */
+    /** TD-63 шаг 5: поставить waypoint игроку. Работает и в бою, и вне боя. */
     override fun combatSetWaypoint(coords: Coordinates): OnCraftResult<CombatState> {
-        val cs = combatState ?: return OnCraftResult.Failure(
-            OnCraftError.EngineError("No active combat")
-        )
+        val cs = combatState ?: run {
+            // Вне боя — обычный автопилот, чтобы флажок ставился всегда.
+            setAutopilotTarget(coords)
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("No active combat")
+            )
+        }
         if (!cs.isPlanning) return OnCraftResult.Failure(
             OnCraftError.EngineError("Cannot set waypoint in phase=${cs.phase}")
         )
@@ -413,9 +416,13 @@ class SystemSession(
 
     /** TD-63 шаг 5: waypoint с привязкой к объекту (планета/луна). */
     override fun combatSetWaypointObject(objectId: String, coords: Coordinates): OnCraftResult<CombatState> {
-        val cs = combatState ?: return OnCraftResult.Failure(
-            OnCraftError.EngineError("No active combat")
-        )
+        val cs = combatState ?: run {
+            // Вне боя — автопилот по id объекта (с упреждением).
+            setAutopilotTargetById(objectId)
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("No active combat")
+            )
+        }
         if (!cs.isPlanning) return OnCraftResult.Failure(
             OnCraftError.EngineError("Cannot set waypoint in phase=${cs.phase}")
         )

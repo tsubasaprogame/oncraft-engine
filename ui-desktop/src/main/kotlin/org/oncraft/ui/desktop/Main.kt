@@ -576,6 +576,13 @@ private fun OnCraftApp(root: RootSlices) {
             val sys = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
                 ?: return@collect
             // TD-63/КР2: Space = прервать ход / запустить ход. Единый цикл — и в бою, и вне боя.
+            // При включённом Auto Space выключает его и ставит паузу.
+            if (autoContinue) {
+                autoContinue = false
+                sys.requestPauseAfterTurn()
+                playerRefresh++
+                return@collect
+            }
             when (sys.worldPhase) {
                 org.oncraft.session.api.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
                 org.oncraft.session.api.WorldPhase.PLANNING -> {
@@ -733,30 +740,12 @@ private fun OnCraftApp(root: RootSlices) {
                         }
                     }
 
-                    // c.2.4: auto-continue с ранней остановкой (КР2-стиль).
-                    // Продолжаем только если есть активное действие: живая цель или незавершённый путь.
+                    // TD-63 §8: auto-continue. При включённом Auto ход запускается
+                    // ВСЕГДА после завершения предыдущего, если игрок не просил паузу.
+                    // Раньше требовалось «активное действие» — из-за этого галочка
+                    // не работала, когда корабль стоял.
                     if (autoContinue && sysSnap != null) {
-                        val cs = sysSnap.combatState
-                        if (cs != null && cs.isPlanning) {
-                            val plan = cs.plans[sysSnap.playerShipId]
-                            val targetAlive = plan?.target?.let { tid ->
-                                sysSnap.state.findShip(tid)?.ship?.isAlive == true
-                            } ?: false
-                            val stillFlying = sysSnap.playerShip()?.targetCoordinates != null
-                            val hasAction = targetAlive || stillFlying
-                            if (hasAction) {
-                                // TD-63 шаг 5: единый цикл — бой и мир через startTurn().
-                                sysSnap.startTurn()
-                            }
-                            // Действий нет — оставляем PLANNING (пауза для игрока).
-                        } else if (cs == null) {
-                            // TD-63 §8: auto-continue вне боя. Только если есть
-                            // незавершённое действие и игрок не просил паузу.
-                            val stillFlyingWorld = sysSnap.playerShip()?.targetCoordinates != null
-                            if (stillFlyingWorld && sysSnap.tryAutoContinueTurn()) {
-                                // ход запущен — следующий тик loop его отработает
-                            }
-                        }
+                        sysSnap.tryAutoContinueTurn()
                     }
                 }
 
@@ -919,10 +908,15 @@ private fun OnCraftApp(root: RootSlices) {
                     ?.let { (it as? org.oncraft.app.system.SystemSession)?.worldPhase },
                 onTurnClick = {
                     // TD-63/КР2: одна кнопка — прервать ход / запустить ход.
+                    // Если включён Auto — кнопка ВЫКЛЮЧАЕТ его и ставит паузу,
+                    // иначе автопрокрутку нельзя было бы остановить.
                     val sysScreen = screen as? Screen.System
                     val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
                         as? org.oncraft.app.system.SystemSession
-                    if (sys != null) {
+                    if (autoContinue) {
+                        autoContinue = false
+                        sys?.requestPauseAfterTurn()
+                    } else if (sys != null) {
                         when (sys.worldPhase) {
                             org.oncraft.session.api.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
                             org.oncraft.session.api.WorldPhase.PLANNING -> sys.startTurn()
@@ -1163,13 +1157,20 @@ private fun OnCraftApp(root: RootSlices) {
                                                     null -> { /* пустое место — waypoint ниже */ }
                                                 }
 
-                                                // Иначе — waypoint.
+                                                // Иначе — waypoint. Вне боя combatSetWaypoint
+                                                // ставит цель через автопилот, флажок — всегда.
                                                 when (val r = sysNow.combatSetWaypoint(coords)) {
                                                     is Result.Success -> {
                                                         combatWaypointSnapshot = coords
                                                     }
                                                     is Result.Failure -> {
-                                                        System.err.println("[Combat] setWaypoint failed: ${r.error.message}")
+                                                        // Вне боя — автопилот уже поставлен,
+                                                        // флажок надо показать всё равно.
+                                                        if (!sysNow.inCombat) {
+                                                            combatWaypointSnapshot = coords
+                                                        } else {
+                                                            System.err.println("[Combat] setWaypoint failed: ${r.error.message}")
+                                                        }
                                                     }
                                                 }
                                                 return@launch

@@ -12,9 +12,11 @@ class GameTimeTest {
     }
 
     @Test
-    fun default_seconds_per_tick_is_1_0() {
+    fun default_seconds_per_tick_is_40() {
+        // TD-63: 1 ход = 90 тиков = 1 игровой час.
+        // 3600 сек / 90 тиков = 40 сек на тик.
         val gt = GameTime()
-        assertEquals(1.0, gt.secondsPerTick, 0.0001)
+        assertEquals(40.0, gt.secondsPerTick, 0.0001)
     }
 
     @Test

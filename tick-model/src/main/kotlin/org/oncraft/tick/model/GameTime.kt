@@ -14,7 +14,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
  */
 data class GameTime(
     @JsonProperty("tick") val tick: Long = 0,
-    @JsonProperty("secondsPerTick") val secondsPerTick: Double = 1.0,
+    @JsonProperty("secondsPerTick") val secondsPerTick: Double = 40.0,
     @JsonProperty("timeScale") val timeScale: TimeScale = TimeScale.NORMAL
 ) {
     init {

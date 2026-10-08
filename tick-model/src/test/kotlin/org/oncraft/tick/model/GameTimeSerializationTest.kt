@@ -30,7 +30,8 @@ class GameTimeSerializationTest {
         val json = mapper.writeValueAsString(original)
         val restored = mapper.readValue<GameTime>(json)
         assertEquals(0, restored.tick)
-        assertEquals(1.0, restored.secondsPerTick, 0.0001)
+        // TD-63: дефолт secondsPerTick = 40.0 (90 тиков = 1 час).
+        assertEquals(40.0, restored.secondsPerTick, 0.0001)
         assertEquals(TimeScale.NORMAL, restored.timeScale)
     }
 
