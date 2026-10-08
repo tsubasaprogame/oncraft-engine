@@ -690,11 +690,25 @@ TD-59: Save gameTime. SystemSession.time не персистится. При п�
 
 TD-60: PAUSED overlay vs CombatPhase. Overlay читает UI-флаг paused, а в бою пауза = CombatPhase.PLANNING. Надпись пропадает/остаётся не там. ~30 мин.
 
-TD-63: Turn-based everywhere (variant A). Единый цикл PLANNING→RESOLVING→PLANNING. Design: docs/TD-63-design.md. Шаги 1-4 СДЕЛАНЫ (5ade6de): WorldPhase, startTurn, tryAutoContinueTurn, отложенная пауза, кнопка Turn. ОСТАЛОСЬ: шаг 2 (TD-54 NPC AI, ~нед) и шаг 5 (слияние combat — рискованно, CombatState.phase сериализуется).
+TD-63: Turn-based everywhere (variant A). Единый цикл PLANNING→RESOLVING→PLANNING. Design: docs/TD-63-design.md. Шаги 1-4 СДЕЛАНЫ (5ade6de): WorldPhase, startTurn, tryAutoContinueTurn, отложенная пауза, кнопка Turn. Шаг 5 СДЕЛАН (59a2328): CombatSession слит в SystemSession, ранний return убран, единый repeat(n). ОСТАЛОСЬ: шаг 2 (TD-54 NPC AI, ~нед) — без него пошаговость в мёртвом мире: ходы идут, NPC стоят.
 
-TD-64: UI cleanup for TD-63. Убрать Pause, скорость, +1h. Одна кнопка Ход. ~полдня.
+TD-64: UI cleanup for TD-63. СДЕЛАНО (c85c92a): убраны Pause, скорость 0.5x-5.0x, +1h. Одна кнопка Ход/Прервать. ОСТАТОК: неиспользуемые i18n-ключи ui.pause / ui.resume / ui.time_speed не удалены (риск задеть переиспользуемые).
 
-TD-65: Управление в космосе (Sims/RTS-стиль). Design: docs/TD-65-design.md. LMB=действие, RMB=радиальное меню, hover-тултипы (§2.5), панель пушек в бою, Space=конец хода, центрирование камеры (H/C/X/Z). Порядок: центрирование → чистка UI → тултипы → радиальное меню. ~недели.
+TD-65: Управление в космосе (Sims/RTS-стиль). Design: docs/TD-65-design.md. Шаг 1 СДЕЛАН (06da428): центрирование камеры, клавиши C/H/X/Z/F, кнопки «Центр» в HUD. Шаг 2 СДЕЛАН (c85c92a, он же TD-64). Шаг 3 СДЕЛАН (ccddb7f): hover-тултипы, 200мс, переворот у краёв. Шаг 4 ЧАСТЬ 1 СДЕЛАНА (e262417): RMB-меню с удержанием 250мс / порог панорамы 8px. ОСТАЛОСЬ: часть 2 (панель пушек §3), TD-20.5 (приоритеты автономных пушек).
+
+TD-66: clearAutopilot недоступен через FlightSession. Сектор «Отмена waypoint» в RMB-меню реализован суррогатом (combatSetTarget(null) + centerOnPlayer) — смысл не тот. Нужен метод в :session-api. ~1 ч.
+
+TD-67: Station отсутствует в CelestialHit. В :space-model/hit есть только Planet и Moon — станции не попадают в хит-модель, поэтому у них нет ни тултипа, ни RMB-меню, ни сектора «Стыковаться». ~2-3 ч.
+
+TD-68: Тултип врага по фазе. §2.5 требует: HP/щит обновляются ПОСЛЕ хода (на входе в PLANNING), в RESOLVING тултип замирает. Сейчас читаются живые значения каждый кадр — цифры бегут под курсором. Нужен снапшот по фазе. ~3-4 ч.
+
+TD-69: Поведение и репутация в тултипе. §2.5 требует «Враг: поведение» и «NPC: роль, репутация». AiProfile живёт в SystemSession (aiProfileResolver), ReputationEngine — в :slices-domain; в UI-слой не проброшены. Сейчас выводится faction. ~4-6 ч.
+
+TD-70: Мёртвый CombatSession.kt. После слияния (59a2328) класс в :combat-engine никем не вызывается, но остаётся в коде. Удалить вместе с осиротевшими ссылками. ~1 ч.
+
+TD-71: Фракция планеты. §2.5 требует фракцию в тултипе планеты, но у Planet такого поля нет — есть только facilities. Решить: поле в модели или вывод из фракций facilities. ~2 ч.
+
+TD-72: RMB по кораблю вне боя запускает бой. Сектор «Атаковать авто» вызывает startCombat, если бой не активен. §1 говорит: клик по врагу = только target, бой отдельно. Решить, что правильно. ~1 ч.
 
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
