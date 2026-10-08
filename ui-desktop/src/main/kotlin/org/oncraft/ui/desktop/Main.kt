@@ -576,15 +576,13 @@ private fun OnCraftApp(root: RootSlices) {
             val sys = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
                 ?: return@collect
             // TD-63/КР2: Space = прервать ход / запустить ход. Единый цикл — и в бою, и вне боя.
-            // При включённом Auto Space выключает его и ставит паузу.
-            if (autoContinue) {
-                autoContinue = false
-                sys.requestPauseAfterTurn()
-                playerRefresh++
-                return@collect
-            }
+            // RESOLVING — прервать и гасим Auto. PLANNING — запустить ход (Auto не мешает).
             when (sys.worldPhase) {
-                org.oncraft.session.api.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
+                org.oncraft.session.api.WorldPhase.RESOLVING -> {
+                    autoContinue = false
+                    sys.requestPauseAfterTurn()
+                    playerRefresh++
+                }
                 org.oncraft.session.api.WorldPhase.PLANNING -> {
                     sys.startTurn()
                     playerRefresh++
@@ -908,18 +906,22 @@ private fun OnCraftApp(root: RootSlices) {
                     ?.let { (it as? org.oncraft.app.system.SystemSession)?.worldPhase },
                 onTurnClick = {
                     // TD-63/КР2: одна кнопка — прервать ход / запустить ход.
-                    // Если включён Auto — кнопка ВЫКЛЮЧАЕТ его и ставит паузу,
-                    // иначе автопрокрутку нельзя было бы остановить.
+                    // Если ход идёт (RESOLVING) — прерываем его и гасим Auto.
+                    // Если хода нет (PLANNING) — запускаем ход (Auto не мешает).
                     val sysScreen = screen as? Screen.System
                     val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
                         as? org.oncraft.app.system.SystemSession
-                    if (autoContinue) {
-                        autoContinue = false
-                        sys?.requestPauseAfterTurn()
-                    } else if (sys != null) {
+                    if (sys != null) {
                         when (sys.worldPhase) {
-                            org.oncraft.session.api.WorldPhase.RESOLVING -> sys.requestPauseAfterTurn()
-                            org.oncraft.session.api.WorldPhase.PLANNING -> sys.startTurn()
+                            org.oncraft.session.api.WorldPhase.RESOLVING -> {
+                                // прервать: доиграется до конца и остановится
+                                autoContinue = false
+                                sys.requestPauseAfterTurn()
+                            }
+                            org.oncraft.session.api.WorldPhase.PLANNING -> {
+                                // запустить ход — даже если Auto включён
+                                sys.startTurn()
+                            }
                         }
                     }
                     playerRefresh++
@@ -1123,7 +1125,10 @@ private fun OnCraftApp(root: RootSlices) {
                                                 }
                                             }
                                             val csNow = sysNow?.combatState
-                                            if (sysNow != null && csNow != null && csNow.isPlanning) {
+                                            // TD-63: клик ставит цель/waypoint ВСЕГДА — и в бою,
+                                            // и вне боя. Раньше гейт `csNow != null` блокировал
+                                            // постановку флажка вне боя и в паузе.
+                                            if (sysNow != null && (csNow == null || csNow.isPlanning)) {
 
                                                 // c.X: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
                                                 val tickNow = sysNow.state.tick
@@ -1157,20 +1162,17 @@ private fun OnCraftApp(root: RootSlices) {
                                                     null -> { /* пустое место — waypoint ниже */ }
                                                 }
 
-                                                // Иначе — waypoint. Вне боя combatSetWaypoint
-                                                // ставит цель через автопилот, флажок — всегда.
+                                                // Иначе — waypoint. combatSetWaypoint вне
+                                                // RESOLVING вернёт Failure, но цель всё равно
+                                                // поставлена — флажок показываем всегда.
                                                 when (val r = sysNow.combatSetWaypoint(coords)) {
                                                     is Result.Success -> {
                                                         combatWaypointSnapshot = coords
                                                     }
                                                     is Result.Failure -> {
-                                                        // Вне боя — автопилот уже поставлен,
-                                                        // флажок надо показать всё равно.
-                                                        if (!sysNow.inCombat) {
-                                                            combatWaypointSnapshot = coords
-                                                        } else {
-                                                            System.err.println("[Combat] setWaypoint failed: ${r.error.message}")
-                                                        }
+                                                        // Флажок нужен игроку всегда — показываем
+                                                        // и при паузе, и вне боя, и после боя.
+                                                        combatWaypointSnapshot = coords
                                                     }
                                                 }
                                                 return@launch
