@@ -66,6 +66,8 @@ import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
 import org.oncraft.event.model.EventListener
+import org.oncraft.ui.desktop.missions.computeMissionDestination
+import org.oncraft.ui.desktop.missions.missionNextSystem
 import org.oncraft.ui.desktop.nav.Screen
 import org.oncraft.ui.desktop.state.AppState
 import org.oncraft.ui.desktop.state.GalaxyLoadState
@@ -2121,87 +2123,5 @@ private fun OnCraftApp(root: RootSlices) {
                 }
             }
         }
-    }
-}
-
-private fun computeMissionDestination(
-    active: org.oncraft.mission.model.MissionState.Active,
-    galaxy: org.oncraft.galaxy.model.Galaxy?
-): String? {
-    if (galaxy == null) return null
-
-    // Case 1: все objectives done — сдать
-    if (active.allObjectivesDone && active.mission.returnToGiver) {
-        val giverFacilityId = active.mission.giverFacilityId
-        val giverSystemId = active.mission.giverSystemId
-        val giverPlanetId = active.mission.giverPlanetId
-
-        val sys = galaxy.systems[giverSystemId]
-        val planet = sys?.planets?.find { it.id == giverPlanetId }
-        val facility = planet?.facilities?.find { it.id == giverFacilityId }
-
-        if (facility != null) return "сдать в ${facility.name}"
-        if (planet != null) return "сдать на ${planet.name}"
-        if (sys != null) return "сдать в ${sys.name}"
-        return "сдать"
-    }
-
-    // Case 2: есть next objective — куда лететь/что делать
-    val next = active.nextObjective ?: return null
-    return when (next) {
-        is MissionObjective.VisitSystem -> {
-            val sys = galaxy.systems[next.systemId]
-            if (sys != null) "лететь в ${sys.name}" else "лететь"
-        }
-        is MissionObjective.VisitPlanet -> {
-            for (s in galaxy.systems.values) {
-                val p = s.planets.find { it.id == next.planetId }
-                if (p != null) return "лететь на ${p.name}"
-            }
-            "лететь"
-        }
-        is MissionObjective.VisitFacility -> {
-            for (s in galaxy.systems.values) {
-                for (p in s.planets) {
-                    val f = p.facilities.find { it.id == next.facilityId }
-                    if (f != null) return "лететь в ${f.name}"
-                }
-            }
-            "лететь"
-        }
-        is MissionObjective.CollectItem -> "собрать ${next.templateId}"
-        is MissionObjective.CompleteQuest -> "выполнить квест"
-        is MissionObjective.CompleteQuestChain -> "выполнить цепочку"
-    }
-}
-
-private fun missionNextSystem(
-    active: org.oncraft.mission.model.MissionState.Active,
-    galaxy: org.oncraft.galaxy.model.Galaxy
-): String? {
-    // Case 1: всё готово — сдавать у giver'а
-    if (active.allObjectivesDone && active.mission.returnToGiver) {
-        return active.mission.giverSystemId.ifBlank { null }
-    }
-
-    // Case 2: next objective
-    val next = active.nextObjective ?: return null
-    return when (next) {
-        is MissionObjective.VisitSystem -> next.systemId
-        is MissionObjective.VisitPlanet -> {
-            for (sys in galaxy.systems.values) {
-                if (sys.planets.any { it.id == next.planetId }) return sys.id
-            }
-            null
-        }
-        is MissionObjective.VisitFacility -> {
-            for (sys in galaxy.systems.values) {
-                for (p in sys.planets) {
-                    if (p.facilities.any { it.id == next.facilityId }) return sys.id
-                }
-            }
-            null
-        }
-        else -> null  // CollectItem, CompleteQuest — нет системы
     }
 }
