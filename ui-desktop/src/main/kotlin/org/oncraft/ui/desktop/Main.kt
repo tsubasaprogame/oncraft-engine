@@ -67,6 +67,9 @@ import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
 import org.oncraft.event.model.EventListener
 import org.oncraft.ui.desktop.dialogue.DialogueHost
+import org.oncraft.ui.desktop.input.cameraKeySignal
+import org.oncraft.ui.desktop.input.installKeyboardDispatcher
+import org.oncraft.ui.desktop.input.spaceAbortSignal
 import org.oncraft.ui.desktop.missions.computeMissionDestination
 import org.oncraft.ui.desktop.missions.missionNextSystem
 import org.oncraft.ui.desktop.nav.Screen
@@ -75,16 +78,6 @@ import org.oncraft.ui.desktop.state.GalaxyLoadState
 import org.oncraft.ui.desktop.state.PlanetUiState
 import org.oncraft.ui.desktop.state.TasksData
 import org.oncraft.event.model.PlayerStateChangedEvent
-
-private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
-
-/**
- * TD-65 §5: сигнал клавиш камеры.
- * AWT-listener живёт в main() внутри Window{} и не видит cameraState/session,
- * поэтому используем тот же паттерн, что и spaceAbortSignal: клавиша → StateFlow.
- * Значения: "player" | "nearest" | "farthest" | "selected"
- */
-private val cameraKeySignal = kotlinx.coroutines.flow.MutableStateFlow("")
 
 fun main() = application {
     val windowState = rememberWindowState(
@@ -97,46 +90,7 @@ fun main() = application {
         state = windowState
     ) {
         LaunchedEffect(window) {
-            // TD-63 fix: keyPressed на окне не срабатывает, когда фокус ушёл
-            // на Compose-кнопку (после клика по HUD). KeyEventDispatcher перехватывает
-            // клавиши ДО доставки в сфокусированный компонент — работает всегда.
-            val dispatcher = object : java.awt.KeyEventDispatcher {
-                override fun dispatchKeyEvent(e: java.awt.event.KeyEvent): Boolean {
-                    if (e.id != java.awt.event.KeyEvent.KEY_PRESSED) return false
-                    return when (e.keyCode) {
-                        java.awt.event.KeyEvent.VK_SPACE -> {
-                            spaceAbortSignal.value = spaceAbortSignal.value + 1
-                            true
-                        }
-                        java.awt.event.KeyEvent.VK_C,
-                        java.awt.event.KeyEvent.VK_H -> {
-                            cameraKeySignal.value = "player"
-                            true
-                        }
-                        java.awt.event.KeyEvent.VK_X -> {
-                            cameraKeySignal.value = "nearest"
-                            true
-                        }
-                        java.awt.event.KeyEvent.VK_Z -> {
-                            cameraKeySignal.value = "farthest"
-                            true
-                        }
-                        java.awt.event.KeyEvent.VK_F -> {
-                            cameraKeySignal.value = "selected"
-                            true
-                        }
-                        else -> false
-                    }
-                }
-            }
-            java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                .addKeyEventDispatcher(dispatcher)
-            try {
-                kotlinx.coroutines.awaitCancellation()
-            } finally {
-                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                    .removeKeyEventDispatcher(dispatcher)
-            }
+            installKeyboardDispatcher()
         }
         MaterialTheme(
             typography = androidx.compose.material3.Typography(
