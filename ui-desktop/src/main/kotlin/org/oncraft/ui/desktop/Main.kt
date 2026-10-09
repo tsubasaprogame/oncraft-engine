@@ -962,15 +962,6 @@ private fun OnCraftApp(root: RootSlices) {
                                         appState.refreshPlayer()
                                     },
                                 )
-                                if (paused) {
-                                    Text(
-                                        text = "PAUSED",
-                                        color = Color(0xFFFFC107),
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 80.dp)
-                                    )
-                                }
                                 }
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
