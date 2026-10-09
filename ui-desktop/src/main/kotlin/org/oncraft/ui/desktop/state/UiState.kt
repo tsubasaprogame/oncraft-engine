@@ -1,0 +1,36 @@
+package org.oncraft.ui.desktop.state
+
+import org.oncraft.activity.model.ActivityMeta
+import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.mission.model.Mission
+import org.oncraft.quest.model.QuestMeta
+import org.oncraft.space.model.CelestialBody
+
+/**
+ * TD-73: данные для экрана задач. Вынесено из Main.kt.
+ */
+internal data class TasksData(
+    val quests: List<QuestMeta>,
+    val story: List<Mission>,
+    val lore: List<Mission>,
+    val work: List<Mission>,
+    val activeActivities: List<ActivityMeta>,
+)
+
+/**
+ * TD-73: состояние загрузки планеты. Вынесено из Main.kt.
+ */
+internal sealed interface PlanetUiState {
+    data object Loading : PlanetUiState
+    data class Ready(val planet: CelestialBody) : PlanetUiState
+    data class Error(val message: String) : PlanetUiState
+}
+
+/**
+ * TD-73: состояние загрузки галактики. Вынесено из Main.kt.
+ */
+internal sealed interface GalaxyLoadState {
+    data object Loading : GalaxyLoadState
+    data class Ready(val galaxy: Galaxy) : GalaxyLoadState
+    data class Error(val message: String) : GalaxyLoadState
+}

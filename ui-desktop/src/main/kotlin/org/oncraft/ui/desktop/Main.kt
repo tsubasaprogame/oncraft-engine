@@ -66,6 +66,11 @@ import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
 import org.oncraft.event.model.EventListener
+import org.oncraft.ui.desktop.nav.Screen
+import org.oncraft.ui.desktop.state.AppState
+import org.oncraft.ui.desktop.state.GalaxyLoadState
+import org.oncraft.ui.desktop.state.PlanetUiState
+import org.oncraft.ui.desktop.state.TasksData
 import org.oncraft.event.model.PlayerStateChangedEvent
 
 private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -77,56 +82,6 @@ private val spaceAbortSignal = kotlinx.coroutines.flow.MutableStateFlow(0)
  * Значения: "player" | "nearest" | "farthest" | "selected"
  */
 private val cameraKeySignal = kotlinx.coroutines.flow.MutableStateFlow("")
-
-private sealed interface AppState {
-    data object Loading : AppState
-    data class Ready(val root: RootSlices) : AppState
-    data class Error(val message: String) : AppState
-}
-
-private data class TasksData(
-    val quests: List<org.oncraft.quest.model.QuestMeta>,
-    val story: List<org.oncraft.mission.model.Mission>,
-    val lore: List<org.oncraft.mission.model.Mission>,
-    val work: List<org.oncraft.mission.model.Mission>,
-    val activeActivities: List<org.oncraft.activity.model.ActivityMeta>,
-)
-
-private sealed interface Screen {
-    data object MainMenu : Screen
-    data object Galaxy : Screen
-    data class System(val systemId: String) : Screen
-    data class Planet(val planetId: String) : Screen
-    data class Facility(val facilityId: String) : Screen
-    data class Dialogue(val dialogueId: String, val npcId: String) : Screen
-    data class Quest(
-        val facilityId: String,
-        val fileName: String,
-        val returnTo: Screen = Galaxy,
-    ) : Screen
-    data class TasksList(val facilityId: String) : Screen
-    data class TaskMission(val facilityId: String, val missionId: String) : Screen
-    data class ActivityDetail(
-        val facilityId: String,
-        val activityId: String,
-        val returnTo: Screen = Galaxy,
-    ) : Screen
-    data class Missions(val returnTo: Screen) : Screen
-    data class Ship(val returnTo: Screen = Galaxy) : Screen
-    data class Market(val facilityId: String, val returnTo: Screen = Galaxy) : Screen
-}
-
-private sealed interface PlanetUiState {
-    data object Loading : PlanetUiState
-    data class Ready(val planet: CelestialBody) : PlanetUiState
-    data class Error(val message: String) : PlanetUiState
-}
-
-private sealed interface GalaxyLoadState {
-    data object Loading : GalaxyLoadState
-    data class Ready(val galaxy: org.oncraft.galaxy.model.Galaxy) : GalaxyLoadState
-    data class Error(val message: String) : GalaxyLoadState
-}
 
 fun main() = application {
     val windowState = rememberWindowState(
