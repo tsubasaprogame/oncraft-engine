@@ -21,9 +21,6 @@ internal sealed interface InputEffect {
     /** Закрыть RMB-меню (началась панорама). */
     data object CloseMenu : InputEffect
 
-    /** Обновить hover-тултип указателя. */
-    data class Tooltip(val pos: Offset) : InputEffect
-
     /** Одиночный клик ЛКМ по миру. */
     data class Click(val world: Coordinates, val celestial: CelestialHit?) : InputEffect
 
@@ -67,11 +64,14 @@ internal class MapInputController {
     private var lmbLastClickTime: Long = 0L
     private var lmbDragDistance: Float = 0f
 
-    /** Нужно ли пересчитать тултип (курсор сдвинулся). */
+    /**
+     * Обработать движение мыши. Возвращает [InputEffect.None], если жест
+     * не привёл к панораме или закрытию меню — hover-детект тултипа
+     * выполняется в композабельной части безусловно (см. SystemMapView).
+     */
     fun onMove(pos: Offset): InputEffect {
         // ПКМ: движение больше порога = панорама, меню закрывается.
         val rmbDown = rmbDownPos
-        var effect: InputEffect = InputEffect.Tooltip(pos)
         if (rmbDown != null && !rmbDrag && (pos - rmbDown).getDistance() > DRAG_THRESHOLD) {
             rmbDrag = true
             rmbLastPos = pos
@@ -94,7 +94,7 @@ internal class MapInputController {
             }
             lmbLastPos = pos
         }
-        return effect
+        return InputEffect.None
     }
 
     /** ПКМ нажата: запомнить точку, при PLANNING — открыть меню сразу. */
