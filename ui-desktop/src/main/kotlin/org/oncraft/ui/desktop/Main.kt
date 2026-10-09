@@ -230,17 +230,9 @@ private fun OnCraftApp(root: RootSlices) {
     }
     // TD-74 Шов 3: состояние локации (посадка/взлёт/facility) вынесено.
     val navState = remember { org.oncraft.ui.desktop.world.NavigationState() }
-    var dialogueSessionId by remember { mutableStateOf<String?>(null) }
-    // TD-21.6-e: guard от повторного открытия hub-диалога.
-    var lastHubFacilityId by remember { mutableStateOf<String?>(null) }
-    var dialogueTick by remember { mutableStateOf(0) }
-    // TD-21.6-f: активный диалог-оверлей поверх FacilityScreen.
-    // Pair(dialogueId, npcId). null = оверлея нет.
-    var activeDialogueOverlay by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var questTick by remember { mutableStateOf(0) }
-    var questLoadedQuestId by remember { mutableStateOf<String?>(null) }
-    var questError by remember { mutableStateOf<String?>(null) }
-    var missionTick by remember { mutableStateOf(0) }
+    // TD-74 Шов 3: состояние диалогов/квестов вынесено.
+    // Имя qState — чтобы не конфликтовать с локальной questState из produceState ниже.
+    val qState = remember { org.oncraft.ui.desktop.world.QuestDialogueState() }
     var currentLanguage by remember { mutableStateOf(appSettings.language) }
     val messages = remember(currentLanguage) {
         MessagesRegistry.forLocale(currentLanguage)
@@ -256,7 +248,7 @@ private fun OnCraftApp(root: RootSlices) {
     // c.9.5: сбрасываем анимацию landing когда screen РЕАЛЬНО сменился на планету.
     // До этого момента корабль должен оставаться невидимым.
     LaunchedEffect(screen) {
-        println("[HUB-GUARD] screen changed: $screen, lastHubFacilityId=$lastHubFacilityId")
+        println("[HUB-GUARD] screen changed: $screen, lastHubFacilityId=${qState.lastHubFacilityId}")
         val isOnPlanet = screen is Screen.Planet ||
             screen is Screen.Facility ||
             screen is Screen.Dialogue ||
@@ -273,7 +265,7 @@ private fun OnCraftApp(root: RootSlices) {
         // Facility → Planet/TasksList/System/... → Facility: сброс, hub откроется снова.
         when (screen) {
             is Screen.Facility, is Screen.Dialogue -> { /* keep */ }
-            else -> lastHubFacilityId = null
+            else -> qState.resetHubGuard()
         }
     }
 
@@ -629,7 +621,7 @@ private fun OnCraftApp(root: RootSlices) {
         value = parts.joinToString(" > ")
     }
 
-    val activeMissions = remember(breadcrumbTick, missionTick, galaxyState) {
+    val activeMissions = remember(breadcrumbTick, qState.missionTick, galaxyState) {
         val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy
         root.domain.missionEngine.log().active.map { active ->
             val dest = computeMissionDestination(active, galaxy)
@@ -650,7 +642,7 @@ private fun OnCraftApp(root: RootSlices) {
         }
     }
 
-    val missionMarkers = remember(breadcrumbTick, missionTick, galaxyState) {
+    val missionMarkers = remember(breadcrumbTick, qState.missionTick, galaxyState) {
         val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy ?: return@remember emptyMap<String, Int>()
         val log = root.domain.missionEngine.log()
 
@@ -1083,10 +1075,10 @@ private fun OnCraftApp(root: RootSlices) {
                                         LaunchedEffect(s.facilityId) {
                                             // TD-21.6-f: auto-open hub-диалога через оверлей (без navigateTo).
                                             // lastHubFacilityId защищает от повторного открытия.
-                                            if (hubDialogueId != null && lastHubFacilityId != s.facilityId) {
-                                                lastHubFacilityId = s.facilityId
+                                            if (hubDialogueId != null && qState.lastHubFacilityId != s.facilityId) {
+                                                qState.lastHubFacilityId = s.facilityId
 navState.currentFacilityId = s.facilityId
-                                                activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
+                                                qState.activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
                                             }
                                         }
                                         val log = root.domain.missionEngine.log()
@@ -1143,7 +1135,7 @@ navState.currentFacilityId = s.facilityId
                                                 val hubDialogueId = facility.hubDialogueId
                                                 val hubNpcId = facility.hubNpcId
                                                 if (hubDialogueId != null) {
-                                                    activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
+                                                    qState.openOverlay(hubDialogueId, hubNpcId ?: "dispatcher")
                                                 } else if (s.facilityId.contains("bar", ignoreCase = true)) {
                                                     // TD-21: BAR → barkeeper (через Screen.Dialogue, остаётся fallback).
                                                     navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
@@ -1191,7 +1183,7 @@ navState.currentFacilityId = s.facilityId
                                                                     System.err.println("[Mission] activeBefore not found for $missionId")
                                                                 }
                                                                 playerRefresh++
-                                                                missionTick++
+                                                                qState.refreshMissions()
                                                             }
                                                         }
                                                         is Result.Failure -> {
@@ -1212,26 +1204,25 @@ navState.currentFacilityId = null
                                         )
 
                                         // TD-21.6-f: inline hub-диалог поверх Facility.
-                                        activeDialogueOverlay?.let { (dlgId, npc) ->
+                                        qState.activeDialogueOverlay?.let { (dlgId, npc) ->
                                             DialogueHost(
                                                 dialogueId = dlgId,
                                                 npcId = npc,
                                                 root = root,
                                                 messages = messages,
                                                 player = player,
-                                                sessionId = dialogueSessionId,
-                                                tick = dialogueTick,
+                                                sessionId = qState.dialogueSessionId,
+                                                tick = qState.dialogueTick,
                                                 scope = scope,
-                                                onSessionCreated = { dialogueSessionId = it },
+                                                onSessionCreated = { qState.dialogueSessionId = it },
                                                 onSessionCleared = {
-                                                    dialogueSessionId = null
-                                                    activeDialogueOverlay = null
+                                                    qState.closeDialogue()
                                                 },
-                                                onTickAdvance = { dialogueTick++ },
+                                                onTickAdvance = { qState.dialogueTick++ },
                                                 onPlayerRefresh = { playerRefresh++ },
                                                 onBack = {
                                                     // Закрытие оверлея — просто снимаем, без navigateTo.
-                                                    activeDialogueOverlay = null
+                                                    qState.activeDialogueOverlay = null
                                                 },
                                             )
                                         }
@@ -1252,12 +1243,12 @@ navState.currentFacilityId = null
                                 root = root,
                                 messages = messages,
                                 player = player,
-                                sessionId = dialogueSessionId,
-                                tick = dialogueTick,
+                                sessionId = qState.dialogueSessionId,
+                                tick = qState.dialogueTick,
                                 scope = scope,
-                                onSessionCreated = { dialogueSessionId = it },
-                                onSessionCleared = { dialogueSessionId = null },
-                                onTickAdvance = { dialogueTick++ },
+                                onSessionCreated = { qState.dialogueSessionId = it },
+                                onSessionCleared = { qState.dialogueSessionId = null },
+                                onTickAdvance = { qState.dialogueTick++ },
                                 onPlayerRefresh = { playerRefresh++ },
                                 onBack = {
                                     val fid = navState.currentFacilityId ?: ""
@@ -1271,7 +1262,7 @@ navState.currentFacilityId = null
                         }
                         is Screen.TasksList -> {
                             // c.11.1: suspend-вызовы через produceState.
-                            val tasksData by produceState<TasksData?>(initialValue = null, screen, missionTick, playerRefresh) {
+                            val tasksData by produceState<TasksData?>(initialValue = null, screen, qState.missionTick, playerRefresh) {
                                 val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
                                 val allQ = root.content.questIndexSource.scan(currentLanguage)
                                 val qctx = org.oncraft.quest.model.QuestTriggerContext(
@@ -1470,7 +1461,7 @@ navState.currentFacilityId = null
                                             if (r is Result.Success) {
                                                 root.session.playerEngine.restore(p.withMissionLog(r.value))
                                                 playerRefresh++
-                                                missionTick++
+                                                qState.missionTick++
                                             } else if (r is Result.Failure) {
                                                 System.err.println("[Mission] accept failed: ${r.error.message}")
                                             }
@@ -1535,47 +1526,47 @@ navState.currentFacilityId = null
                             // Загрузить и запустить квест (один раз)
                             LaunchedEffect(s.fileName, currentLanguage) {
                                 // При смене языка — сбросить и перезагрузить
-                                questLoadedQuestId = null
-                                questError = null
+                                qState.questLoadedQuestId = null
+                                qState.questError = null
                                 val loadResult = root.content.questSource.load(s.fileName)
                                 if (loadResult is Success) {
                                     val startResult = root.domain.questEngine.start(loadResult.value)
                                     if (startResult is Success) {
-                                        questLoadedQuestId = startResult.value.questId
-                                        questTick++
+                                        qState.questLoadedQuestId = startResult.value.questId
+                                        qState.questTick++
                                     } else if (startResult is Failure) {
-                                        questError = startResult.error.message
+                                        qState.questError = startResult.error.message
                                     }
                                 } else if (loadResult is Failure) {
-                                    questError = loadResult.error.message
+                                    qState.questError = loadResult.error.message
                                 }
                             }
 
-                            val questState by produceState<org.oncraft.quest.model.QuestState?>(initialValue = null, questTick) {
+                            val questState by produceState<org.oncraft.quest.model.QuestState?>(initialValue = null, qState.questTick) {
                                 val r = root.domain.questEngine.current()
                                 value = if (r is Success) r.value else null
                             }
-                            val transitions by produceState<List<org.oncraft.quest.model.Transition>>(initialValue = emptyList(), questTick) {
+                            val transitions by produceState<List<org.oncraft.quest.model.Transition>>(initialValue = emptyList(), qState.questTick) {
                                 val r = root.domain.questEngine.availableTransitions()
                                 value = if (r is Success) r.value ?: emptyList() else emptyList()
                             }
                             // TD-21 fix: currentQuest reactive, иначе спиннер зависает
                             val currentQuest by produceState<org.oncraft.quest.model.Quest?>(
-                                initialValue = null, questTick
+                                initialValue = null, qState.questTick
                             ) {
                                 value = root.domain.questEngine.currentQuestSync()
                             }
 
-                            if (questError != null) {
+                            if (qState.questError != null) {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text("Quest error:", color = Color.Red, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(8.dp))
-                                        Text(questError!!, color = Color.Red, fontSize = 12.sp)
+                                        Text(qState.questError!!, color = Color.Red, fontSize = 12.sp)
                                         Spacer(Modifier.height(16.dp))
                                         SoundButton(onClick = { 
-                                            questError = null
-                                            questLoadedQuestId = null
+                                            qState.questError = null
+                                            qState.questLoadedQuestId = null
                                             navigateTo(Screen.Facility(facilityId))
                                         }) {
                                             Text("← Back")
@@ -1609,14 +1600,14 @@ navState.currentFacilityId = null
                                             scope.launch {
                                                 val r = root.domain.questEngine.choose(transitionId)
                                                 if (r is Success) {
-                                                    questTick++
+                                                    qState.questTick++
                                                 } else if (r is Failure) {
                                                     System.err.println("[Quest] choose failed: ${r.error.message}")
                                                 }
                                             }
                                         },
                                         onClose = {
-                                            questLoadedQuestId = null
+                                            qState.questLoadedQuestId = null
                                             navigateTo(s.returnTo)
                                         },
                                         messages = messages
@@ -1626,7 +1617,7 @@ navState.currentFacilityId = null
                         }
                         is Screen.Missions -> {
                             val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(
-                                initialValue = null, missionTick
+                                initialValue = null, qState.missionTick
                             ) {
                                 value = (root.domain.galaxyEngine.current() as? Result.Success)?.value
                             }
@@ -1650,7 +1641,7 @@ navState.currentFacilityId = null
                             }
 
                             val available by produceState<List<org.oncraft.mission.model.Mission>>(
-                                initialValue = emptyList(), missionTick
+                                initialValue = emptyList(), qState.missionTick
                             ) {
                                 val gs = galaxyState
                                 val prog = progress
@@ -1673,7 +1664,7 @@ navState.currentFacilityId = null
                             }
 
                             val log by produceState<org.oncraft.mission.model.MissionLog>(
-                                initialValue = org.oncraft.mission.model.MissionLog.EMPTY, missionTick
+                                initialValue = org.oncraft.mission.model.MissionLog.EMPTY, qState.missionTick
                             ) {
                                 value = root.domain.missionEngine.log()
                             }
@@ -1694,7 +1685,7 @@ navState.currentFacilityId = null
                                                 ?: return@launch
                                             val updated = updatedPlayer.withMissionLog(r.value)
                                             root.session.playerEngine.restore(updated)
-                                            missionTick++
+                                            qState.missionTick++
                                         }
                                     }
                                 },
