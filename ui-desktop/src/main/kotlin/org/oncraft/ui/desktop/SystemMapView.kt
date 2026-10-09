@@ -490,6 +490,18 @@ fun SystemMapView(
 
             // Планеты — спрайт по assetRegistry (fallback — голубой круг)
             celestials.clear()
+            // TD-67: станции в хит-модели. drawStations рисует их выше (в DrawScope),
+            // здесь повторно вычисляем экранную позицию для hit-test.
+            systemMap.stations.forEach { st ->
+                val stPos = celestialPos(cameraState, renderState, systemMap, "st:${st.stationId}", st.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
+                celestials += CelestialScreenInfo(
+                    hit = CelestialHit.Station(st.stationId),
+                    screenX = stPos.x,
+                    screenY = stPos.y,
+                    // Совпадает с визуальным квадратом 20f * pointScale в drawStations.
+                    screenRadius = 10f * pointScale,
+                )
+            }
             systemMap.planets.forEach { p ->
                 val pos = celestialPos(cameraState, renderState, systemMap, p.id, p.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
                 val planetRadius = p.radius.toFloat() * 0.52f * pointScale

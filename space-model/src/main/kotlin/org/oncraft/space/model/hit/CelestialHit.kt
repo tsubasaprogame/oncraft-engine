@@ -7,6 +7,7 @@ package org.oncraft.space.model.hit
 sealed interface CelestialHit {
     data class Planet(val id: String) : CelestialHit
     data class Moon(val id: String, val parentPlanetId: String) : CelestialHit
+    data class Station(val id: String) : CelestialHit
 }
 
 /**
@@ -24,8 +25,8 @@ data class CelestialScreenInfo(
  * Pure hit-test in screen space.
  *
  * Returns the topmost celestial body whose screen radius contains
- * the click point, or null if none. Moons take priority over planets
- * (drawn on top, smaller, more specific).
+ * the click point, or null if none. Smaller bodies take priority over
+ * larger ones (drawn on top, more specific): moon over station over planet.
  *
  * @param clickX screen pixel X
  * @param clickY screen pixel Y

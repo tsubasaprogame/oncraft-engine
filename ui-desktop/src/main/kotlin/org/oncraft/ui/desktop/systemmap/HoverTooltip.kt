@@ -63,6 +63,10 @@ internal fun resolveHoverTarget(
             val m = parent?.moons?.find { it.id == cel.id } ?: return null
             cel.id to "${m.name}\nParent: ${parent.name}"
         }
+        is org.oncraft.space.model.hit.CelestialHit.Station -> {
+            // TD-67: у StationLocation нет name — показываем id.
+            cel.id to "${cel.id}\nType: Station"
+        }
     }
 }
 

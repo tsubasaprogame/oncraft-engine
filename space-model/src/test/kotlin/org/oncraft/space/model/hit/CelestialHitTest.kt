@@ -69,4 +69,32 @@ class CelestialHitTest {
         val r = resolveCelestialHit(305f, 300f, list)
         assertEquals(CelestialHit.Planet("mars"), r)
     }
+
+    @Test
+    fun click_inside_station_returns_station() {
+        val list = listOf(
+            CelestialScreenInfo(CelestialHit.Station("earth_station"), 100f, 100f, 15f)
+        )
+        val r = resolveCelestialHit(105f, 105f, list)
+        assertEquals(CelestialHit.Station("earth_station"), r)
+    }
+
+    @Test
+    fun station_takes_priority_over_larger_planet() {
+        val list = listOf(
+            CelestialScreenInfo(CelestialHit.Planet("earth"), 100f, 100f, 40f),
+            CelestialScreenInfo(CelestialHit.Station("earth_station"), 100f, 100f, 15f),
+        )
+        val r = resolveCelestialHit(100f, 100f, list)
+        assertEquals(CelestialHit.Station("earth_station"), r)
+    }
+
+    @Test
+    fun click_outside_station_returns_null() {
+        val list = listOf(
+            CelestialScreenInfo(CelestialHit.Station("earth_station"), 100f, 100f, 15f)
+        )
+        val r = resolveCelestialHit(200f, 200f, list)
+        assertNull(r)
+    }
 }

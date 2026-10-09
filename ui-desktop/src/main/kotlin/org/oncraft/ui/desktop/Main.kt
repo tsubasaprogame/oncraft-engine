@@ -908,6 +908,17 @@ private fun OnCraftApp(root: RootSlices) {
                                                         return@launch
                                                     }
                                                 }
+                                                is CelestialHit.Station -> {
+                                                    // TD-67: станция — waypoint с упреждением.
+                                                    val station = sysNow.map.stations.firstOrNull { it.stationId == celestialHit.id }
+                                                    if (station != null) {
+                                                        val spos = station.positionAt(sysNow.state.tick)
+                                                        sysNow.combatSetWaypointObject(station.stationId, spos)
+                                                        worldState.combatWaypoint = spos
+                                                        worldState.autoContinue = true
+                                                        return@launch
+                                                    }
+                                                }
                                                 null -> { /* пустое место — waypoint ниже */ }
                                             }
 

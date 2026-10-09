@@ -103,6 +103,23 @@ internal fun buildRmbMenuItems(
                 return items.take(6)
             }
         }
+        is CelestialHit.Station -> {
+            // TD-67: «Стыковаться» отложено в TD-77 — нет API стыковки в FlightSession.
+            val station = systemMap.stations.find { it.stationId == cel.id }
+            if (station != null) {
+                val items = mutableListOf<Pair<String, () -> Unit>>()
+                items += "Лететь" to {
+                    session.combatSetWaypointObject(cel.id, station.positionAt(session.state.tick))
+                }
+                items += "Инфо" to {
+                    cameraState.centerOn(
+                        station.positionAt(session.state.tick).x.toFloat(),
+                        station.positionAt(session.state.tick).y.toFloat(),
+                    )
+                }
+                return items.take(6)
+            }
+        }
         null -> Unit
     }
 
