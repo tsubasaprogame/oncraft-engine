@@ -18,7 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import org.oncraft.ui.desktop.render.AssetLoader
+import org.oncraft.ui.desktop.render.AssetResolver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,8 +46,8 @@ fun FacilityScreen(
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
-        // c.3.1: фон facility по id — если файла нет, остаётся тёмный.
-        val bg = AssetLoader.load("facilities/${facility.id}.png")
+        // c.3.1 (TD-74): фон facility через AssetResolver — путь по id.
+        val bg = AssetResolver.resolveByConvention(facility.id, "facilities/%s.png")
         if (bg != null) {
             Image(
                 bitmap = bg,

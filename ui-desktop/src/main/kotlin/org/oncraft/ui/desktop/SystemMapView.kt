@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import org.oncraft.combat.model.CombatPhase
 import org.oncraft.session.api.FlightSession
 import org.oncraft.ui.desktop.render.AssetLoader
+import org.oncraft.ui.desktop.render.AssetResolver
 import org.oncraft.ui.desktop.render.RenderState
 import org.oncraft.ui.desktop.render.CameraState
 import org.oncraft.system.state.ShipInSpace
@@ -751,7 +752,7 @@ fun SystemMapView(
             val pointScale = cameraState.pointScale()
 
             // Фон галактики — растянуть на весь экран (cover).
-            val galaxyBitmap = AssetLoader.load("backgrounds/galaxy.jpg")
+            val galaxyBitmap = AssetResolver.resolveByConvention("galaxy", "backgrounds/%s.jpg")
             if (galaxyBitmap != null) {
                 val imgW = galaxyBitmap.width.toFloat()
                 val imgH = galaxyBitmap.height.toFloat()
@@ -781,13 +782,14 @@ fun SystemMapView(
                 )
             }
 
-            // Звезда в центре — спрайт по assetRegistry (fallback — жёлтый круг)
+            // Звезда в центре — спрайт через AssetResolver (fallback — жёлтый круг)
             val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
-            val starPath = assetRegistry.resolvePath(
-                systemMap.image,
-                "star"
+            val starSprite = AssetResolver.resolve(
+                registry = assetRegistry,
+                ref = systemMap.image,
+                "star",
+                "celestial",
             )
-            val starSprite = starPath?.let { AssetLoader.load(it) }
             val starRadius = 90f * pointScale
             // c.6.3: мягкий ореол звезды (был слишком большой — уменьшили).
             drawCircle(
@@ -834,12 +836,13 @@ fun SystemMapView(
                     screenY = pos.y,
                     screenRadius = planetRadius,
                 )
-                val planetPath = assetRegistry.resolvePath(
-                    p.image,
+                val sprite = AssetResolver.resolve(
+                    registry = assetRegistry,
+                    ref = p.image,
                     "planet:${p.type.name}",
-                    "planet"
+                    "planet",
+                    "celestial",
                 )
-                val sprite = planetPath?.let { AssetLoader.load(it) }
                 // c.6.3: мягкий ореол планеты (уменьшенный).
                 val glowColor = when (p.type) {
                     org.oncraft.space.model.PlanetType.HABITABLE -> Color(0xFF64B5F6)
@@ -869,7 +872,12 @@ fun SystemMapView(
                 }
 
                 // Облака поверх планеты, медленное вращение. Только для HABITABLE.
-                val cloudsBitmap = AssetLoader.load("planets/clouds.png")
+                val cloudsBitmap = AssetResolver.resolve(
+                    registry = assetRegistry,
+                    ref = null,
+                    "planet:clouds",
+                    "planet_clouds",
+                )
                 if (cloudsBitmap != null && p.type == org.oncraft.space.model.PlanetType.HABITABLE) {
                     val planetSize = (planetRadius * 2f).toInt()
                     // Угол вращения: 0.1 градуса за tick = 3°/сек = 120 сек/оборот.
@@ -902,11 +910,12 @@ fun SystemMapView(
                         screenY = mpos.y,
                         screenRadius = moonRadius,
                     )
-                    val moonPath = assetRegistry.resolvePath(
-                        m.image,
-                        "moon"
+                    val moonSprite = AssetResolver.resolve(
+                        registry = assetRegistry,
+                        ref = m.image,
+                        "moon",
+                        "celestial",
                     )
-                    val moonSprite = moonPath?.let { AssetLoader.load(it) }
                     // c.6.3: мягкий ореол луны.
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -1103,7 +1112,13 @@ fun SystemMapView(
             }
 
                 if (isPlayer) {
-                    val sprite = AssetLoader.loadPlayerShip()
+                    val sprite = AssetResolver.resolve(
+                        registry = assetRegistry,
+                        ref = null,
+                        "ship:player",
+                        "ship",
+                        "npc",
+                    )
                     // c.2.8: при посадке ship сжимается, при take-off растёт из 0.
                     // c.2.9: только прозрачность, без shrink.
                     val shipSize = 11f * pointScale

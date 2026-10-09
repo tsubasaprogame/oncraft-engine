@@ -26,7 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
 import org.oncraft.i18n.Messages
-import org.oncraft.ui.desktop.render.AssetLoader
+import org.oncraft.ui.desktop.render.AssetResolver
 
 /**
  * c.9.1: главное меню.
@@ -44,7 +44,7 @@ fun MainMenu(
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         // Фон — галактика с ken-burns (медленное зум + панорама).
-        val bg = AssetLoader.load("backgrounds/galaxy.jpg")
+        val bg = AssetResolver.resolveByConvention("galaxy", "backgrounds/%s.jpg")
         if (bg != null) {
             val kb = remember { Animatable(0f) }
             LaunchedEffect(Unit) {
