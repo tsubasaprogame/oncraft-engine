@@ -1118,190 +1118,57 @@ private fun OnCraftApp(root: RootSlices) {
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },
                                     onWorldClick = { coords, celestialHit ->
-                                        // Одиночный ЛКМ — только waypoint, без посадки, пауза не снимается.
+                                        // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ставится
+                                        // через ПКМ → «Атаковать». Посадка — ПКМ → «Сесть».
                                         scope.launch {
                                             val sysNow = session as? org.oncraft.app.system.SystemSession
-                                            if (sysNow != null) {
-                                                // TD-63 шаг 5: флаг/цель ставятся ВСЕГДА, независимо от боя.
-                                                // Сначала hit-test по кораблям — клик по врагу = target.
-                                                val hitRadius = 25f
-                                                val clickedShip = sysNow.state.ships.values.firstOrNull { s ->
-                                                    if (s.shipId == sysNow.playerShipId) return@firstOrNull false
-                                                    val dx = (s.positionFloat.first - coords.x).toDouble()
-                                                    val dy = (s.positionFloat.second - coords.y).toDouble()
-                                                    kotlin.math.sqrt(dx * dx + dy * dy) <= hitRadius
-                                                }
-                                                if (clickedShip != null) {
-                                                    // Бой ещё не активен — активируем, чтобы цель имела смысл.
-                                                    if (!sysNow.inCombat) {
-                                                        sysNow.startCombat(clickedShip.shipId)
-                                                    }
-                                                    when (val r = sysNow.combatSetTarget(clickedShip.shipId)) {
-                                                        is Result.Success -> {
-                                                            combatTargetSnapshot = clickedShip.shipId
-                                                        }
-                                                        is Result.Failure -> {
-                                                            System.err.println("[Combat] setTarget failed: ${r.error.message}")
-                                                        }
-                                                    }
-                                                    return@launch
-                                                }
-                                            }
-                                            val csNow = sysNow?.combatState
-                                            // TD-63: клик ставит цель/waypoint ВСЕГДА — и в бою,
-                                            // и вне боя. Раньше гейт `csNow != null` блокировал
-                                            // постановку флажка вне боя и в паузе.
-                                            if (sysNow != null && (csNow == null || csNow.isPlanning)) {
+                                            if (sysNow == null) return@launch
 
-                                                // c.X: hit-test планеты/луны — setWaypointObject (упреждение + auto-land).
-                                                val tickNow = sysNow.state.tick
-                                                // TD-57: celestial hit приходит из SystemMapView (screen-space).
-                                                when (celestialHit) {
-                                                    is CelestialHit.Moon -> {
-                                                        val moonHit = sysNow.map.planets
-                                                            .firstNotNullOfOrNull { p -> p.findMoon(celestialHit.id) }
-                                                        val moonHitPos = moonHit?.let {
-                                                            sysNow.map.planets.firstNotNullOfOrNull { p ->
-                                                                if (p.findMoon(it.id) == null) null
-                                                                else p.positionOfMoon(it, tickNow)
-                                                            }
-                                                        }
-                                                        if (moonHitPos != null) {
-                                                            // TD-57: single click — waypoint only, no landing.
-                                                            sysNow.combatSetWaypointObject(celestialHit.id, moonHitPos)
-                                                            combatWaypointSnapshot = moonHitPos
-                                                            return@launch
-                                                        }
-                                                    }
-                                                    is CelestialHit.Planet -> {
-                                                        val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
-                                                        if (planetHit != null) {
-                                                            // TD-57: single click — waypoint only, no landing. Double click = land.
-                                                            sysNow.combatSetWaypointObject(planetHit.id, planetHit.positionAt(tickNow))
-                                                            combatWaypointSnapshot = planetHit.positionAt(tickNow)
-                                                            return@launch
-                                                        }
-                                                    }
-                                                    null -> { /* пустое место — waypoint ниже */ }
-                                                }
-
-                                                // Иначе — waypoint. combatSetWaypoint вне
-                                                // RESOLVING вернёт Failure, но цель всё равно
-                                                // поставлена — флажок показываем всегда.
-                                                when (val r = sysNow.combatSetWaypoint(coords)) {
-                                                    is Result.Success -> {
-                                                        combatWaypointSnapshot = coords
-                                                    }
-                                                    is Result.Failure -> {
-                                                        // Флажок нужен игроку всегда — показываем
-                                                        // и при паузе, и вне боя, и после боя.
-                                                        combatWaypointSnapshot = coords
-                                                    }
-                                                }
-                                                return@launch
-                                            }
-                                            kotlinx.coroutines.delay(50)
-                                            val session = root.session.sessionLoader(s.systemId)
-                                            if (session == null) {
-                                                System.err.println("[WorldClick] session null")
-                                                return@launch
-                                            }
-                                            val tick = session.state.tick
-
-                                            // TD-57: celestial hit приходит из SystemMapView (screen-space).
+                                            // Одиночный клик — единообразно: waypoint + флаг.
+                                            // celestialHit нужен, чтобы вести к планете/луне
+                                            // с упреждением (targetObjectId), а не в точку.
                                             when (celestialHit) {
                                                 is CelestialHit.Moon -> {
-                                                    session.setAutopilotTargetById(celestialHit.id)
-                                                    return@launch
+                                                    val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
+                                                        val mm = p.findMoon(celestialHit.id) ?: return@firstNotNullOfOrNull null
+                                                        p.positionOfMoon(mm, sysNow.state.tick)
+                                                    }
+                                                    if (mPos != null) {
+                                                        sysNow.combatSetWaypointObject(celestialHit.id, mPos)
+                                                        combatWaypointSnapshot = mPos
+                                                        autoContinue = true
+                                                        return@launch
+                                                    }
                                                 }
                                                 is CelestialHit.Planet -> {
-                                                    session.setAutopilotTargetById(celestialHit.id)
-                                                    return@launch
+                                                    val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
+                                                    if (planetHit != null) {
+                                                        val pp = planetHit.positionAt(sysNow.state.tick)
+                                                        sysNow.combatSetWaypointObject(planetHit.id, pp)
+                                                        combatWaypointSnapshot = pp
+                                                        autoContinue = true
+                                                        return@launch
+                                                    }
                                                 }
                                                 null -> { /* пустое место — waypoint ниже */ }
                                             }
 
-                                            // Свободный waypoint
-                                            session.setAutopilotTarget(coords)
+                                            // Свободный waypoint в точку клика.
+                                            // Вне RESOLVING combatSetWaypoint вернёт Failure, но флаг
+                                            // нужен игроку всегда — показываем безусловно.
+                                            sysNow.combatSetWaypoint(coords)
+                                            combatWaypointSnapshot = coords
+                                            // «Лететь» = летлю без пауз, пока не остановят вручную.
+                                            autoContinue = true
                                         }
                                     },
 
                                     onWorldDoubleClick = { coords, celestialHit ->
-                                        scope.launch {
-                                            val session = root.session.sessionLoader(s.systemId)
-                                            if (session == null) return@launch
-
-                                            // c.2.6: в бою double-click по планете/луне → waypoint + pendingLandId.
-                                            val sysNow = session as? org.oncraft.app.system.SystemSession
-                                            val csNow = sysNow?.combatState
-                                            if (sysNow != null && csNow != null && csNow.isPlanning) {
-                                                val tickNow = sysNow.state.tick
-                                                // TD-57: celestial hit приходит из SystemMapView (screen-space).
-                                                when (celestialHit) {
-                                                    is CelestialHit.Planet -> {
-                                                        val planetHit = sysNow.map.planets.firstOrNull { p -> p.id == celestialHit.id }
-                                                        if (planetHit != null) {
-                                                            val pp = planetHit.positionAt(tickNow)
-                                                            sysNow.combatSetWaypointObject(planetHit.id, pp)
-                                                            combatWaypointSnapshot = pp
-                                                            pendingLandId = planetHit.id
-                                                            pendingLandParentId = null
-                                                            return@launch
-                                                        }
-                                                    }
-                                                    is CelestialHit.Moon -> {
-                                                        val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
-                                                            val mm = p.findMoon(celestialHit.id) ?: return@firstNotNullOfOrNull null
-                                                            p.positionOfMoon(mm, tickNow)
-                                                        } ?: coords
-                                                        sysNow.combatSetWaypointObject(celestialHit.id, mPos)
-                                                        combatWaypointSnapshot = mPos
-                                                        pendingLandId = celestialHit.id
-                                                        pendingLandParentId = sysNow.map.planets
-                                                            .firstOrNull { p -> p.findMoon(celestialHit.id) != null }?.id
-                                                        System.err.println("[Combat] dbl-click moon ${celestialHit.id}: auto-land on arrival")
-                                                        return@launch
-                                                    }
-                                                    null -> { /* пустое место — waypoint ниже */ }
-                                                }
-                                                // Пустое место — waypoint.
-                                                sysNow.combatSetWaypoint(coords)
-                                                combatWaypointSnapshot = coords
-                                                return@launch
-                                            }
-
-                                            // Non-combat путь.
-                                            kotlinx.coroutines.delay(50)
-                                            val tick = session.state.tick
-
-                                            // TD-57: celestial hit приходит из SystemMapView (screen-space).
-                                            when (celestialHit) {
-                                                is CelestialHit.Moon -> {
-                                                    val parentId = session.map.planets
-                                                        .firstOrNull { p -> p.findMoon(celestialHit.id) != null }?.id
-                                                    val setResult = session.setAutopilotTargetById(celestialHit.id)
-                                                    if (setResult is Result.Success) {
-                                                        pendingLandId = celestialHit.id
-                                                        pendingLandParentId = parentId
-                                                    }
-                                                    paused = false
-                                                    return@launch
-                                                }
-                                                is CelestialHit.Planet -> {
-                                                    val setResult = session.setAutopilotTargetById(celestialHit.id)
-                                                    if (setResult is Result.Success) {
-                                                        pendingLandId = celestialHit.id
-                                                        pendingLandParentId = null
-                                                    }
-                                                    paused = false
-                                                    return@launch
-                                                }
-                                                null -> { /* пустое место — waypoint ниже */ }
-                                            }
-
-                                            // Пустое место — снять паузу + waypoint
-                                            session.setAutopilotTarget(coords)
-                                            paused = false
+                                        // TD-65: посадка убрана отсюда — теперь только ПКМ → «Сесть».
+                                        // Двойной ЛКМ по пустому = центрировать камеру на игроке (§1).
+                                        // Двойной ЛКМ по объекту = ничего (флаг уже поставлен одиночным).
+                                        if (celestialHit == null) {
+                                            cameraState.centerOnPlayer()
                                         }
                                     },
                                     messages = messages,

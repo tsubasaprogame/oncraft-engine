@@ -156,10 +156,8 @@ private fun buildRmbMenuItems(
         items += "Атаковать" to {
             session.combatSetTarget(shipId)
         }
-        // «Следовать» — держать объект целью автопилота.
-        items += "Следовать" to {
-            session.setAutopilotTargetById(shipId)
-        }
+        // TD-65: «Следовать» убрано — setAutopilotTargetById пишет в targetObjectId,
+        // а то же поле использует бой для наведения (конфликт).
         // «Отмена target»
         items += "Отмена target" to {
             session.combatSetTarget(null)
@@ -176,9 +174,7 @@ private fun buildRmbMenuItems(
                 items += "Лететь" to {
                     session.combatSetWaypointObject(cel.id, p.positionAt(session.state.tick))
                 }
-                items += "Следовать" to {
-                    session.setAutopilotTargetById(cel.id)
-                }
+                // TD-65: «Следовать» убрано (см. выше).
                 items += "Сесть" to {
                     onLandRequest(cel.id)
                 }
@@ -196,9 +192,7 @@ private fun buildRmbMenuItems(
                 items += "Лететь" to {
                     session.combatSetWaypointObject(cel.id, parent.positionOfMoon(moon, session.state.tick))
                 }
-                items += "Следовать" to {
-                    session.setAutopilotTargetById(cel.id)
-                }
+                // TD-65: «Следовать» убрано (см. выше).
                 items += "Сесть" to {
                     onLandRequest(cel.id)
                 }
@@ -639,8 +633,12 @@ fun SystemMapView(
                                         // Панорама — если удерживая ПКМ двинуть мышь > 8px (см. Move).
                                         rmbDownPos = pos
                                         rmbLastPos = pos
-                                        rmbMenuPos = pos
-                                        rmbMenuVisible = true
+                                        // TD-65: меню — только в PLANNING. В RESOLVING ПКМ
+                                        // остаётся только панорамой (навигация, не команда).
+                                        if (session.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
+                                            rmbMenuPos = pos
+                                            rmbMenuVisible = true
+                                        }
                                     }
                                     if (event.buttons.isPrimaryPressed) {
                                         lmbDownPos = pos
