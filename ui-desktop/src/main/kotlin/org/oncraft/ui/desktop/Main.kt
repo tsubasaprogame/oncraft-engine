@@ -146,16 +146,8 @@ private fun OnCraftApp(root: RootSlices) {
     // Then move to GameState.pausePolicy.
     val pausePolicy = PausePolicy.IN_GAME_ONLY
     var paused by remember { mutableStateOf(true) }
-    var combatWaypointSnapshot by remember { mutableStateOf<org.oncraft.entity.model.Coordinates?>(null) }
-    var combatTargetSnapshot by remember { mutableStateOf<String?>(null) }
-    var combatShotsSnapshot by remember { mutableStateOf<List<org.oncraft.combat.model.Shot>>(emptyList()) }
-    var combatLastDamageSnapshot by remember { mutableStateOf(0) }
-    var damageEventCounter by remember { mutableStateOf(0) }
-    var damagePopupIsShield by remember { mutableStateOf(false) }
-    var combatShotsPlayedCount by remember { mutableStateOf(0) }
-    var combatTargetHpSnapshot by remember { mutableStateOf<Pair<Int, Int>?>(null) }  // (hull, shield)
-    var autoContinue by remember { mutableStateOf(false) }
-    var pendingAbort by remember { mutableStateOf(false) }
+    // TD-74 Шов 3: состояние боя/мира вынесено в отдельный класс.
+    val worldState = remember { org.oncraft.ui.desktop.world.SystemViewState() }
     var player by remember { mutableStateOf<PlayerState.Active?>(null) }
 
     // TD-52 Ф3: сообщение об ошибке разблокировки.
@@ -378,8 +370,8 @@ private fun OnCraftApp(root: RootSlices) {
                 }
                 "selected" -> {
                     // F: центрировать на выбранном объекте, если он есть.
-                    // Сейчас "выбран" = цель боя (combatTargetSnapshot); иначе no-op.
-                    val targetId = combatTargetSnapshot
+                    // Сейчас "выбран" = цель боя (worldState.combatTarget); иначе no-op.
+                    val targetId = worldState.combatTarget
                     if (targetId != null) {
                         val t = session.state.findShip(targetId)
                         if (t != null) {
@@ -401,7 +393,7 @@ private fun OnCraftApp(root: RootSlices) {
             // RESOLVING — прервать и гасим Auto. PLANNING — запустить ход (Auto не мешает).
             when (sys.worldPhase) {
                 org.oncraft.session.api.WorldPhase.RESOLVING -> {
-                    autoContinue = false
+                    worldState.autoContinue = false
                     sys.requestPauseAfterTurn()
                     playerRefresh++
                 }
@@ -476,48 +468,48 @@ private fun OnCraftApp(root: RootSlices) {
                             planWp ?: sys.playerShip()?.targetCoordinates
                         }
                     }
-                    if (wp != combatWaypointSnapshot) {
-                        combatWaypointSnapshot = wp
+                    if (wp != worldState.combatWaypoint) {
+                        worldState.combatWaypoint = wp
                     }
                     val tgt = sysSnap?.combatState?.plans?.get(sysSnap.playerShipId)?.target
-                    if (tgt != combatTargetSnapshot) {
-                        combatTargetSnapshot = tgt
+                    if (tgt != worldState.combatTarget) {
+                        worldState.combatTarget = tgt
                     }
                     val shots = sysSnap?.combatState?.lastShots ?: emptyList()
-                    if (shots != combatShotsSnapshot) {
-                        combatShotsSnapshot = shots
+                    if (shots != worldState.combatShots) {
+                        worldState.combatShots = shots
                         val targetId = sysSnap?.combatState?.plans?.get(sysSnap.playerShipId)?.target
                         val newDmg = if (targetId != null) {
                             shots.filter { it.targetId == targetId }.sumOf { it.damage }
                         } else 0
                         if (newDmg > 0) {
-                            combatLastDamageSnapshot = newDmg
+                            worldState.combatLastDamage = newDmg
                             // Тип урона: если hull упал — красный, если только shield — синий.
                             val targetShip = targetId?.let { sysSnap.state.findShip(it) }
-                            val prevHp = combatTargetHpSnapshot
+                            val prevHp = worldState.combatTargetHp
                             val hullLost = targetShip != null && prevHp != null &&
                                 targetShip.ship.hullHp < prevHp.first
-                            damagePopupIsShield = !hullLost
-                            damageEventCounter++
+                            worldState.damagePopupIsShield = !hullLost
+                            worldState.damageEventCounter++
                         } else {
-                            combatLastDamageSnapshot = 0
+                            worldState.combatLastDamage = 0
                         }
 
                         // c.3.4: звук выстрела — на каждый новый shot игрока.
                         val playerShots = shots.count { it.shooterId == sysSnap?.playerShipId }
-                        if (playerShots > combatShotsPlayedCount) {
-                            repeat(playerShots - combatShotsPlayedCount) {
+                        if (playerShots > worldState.combatShotsPlayedCount) {
+                            repeat(playerShots - worldState.combatShotsPlayedCount) {
                                 AudioEngine.play("audio/combat/laser.wav")
                             }
                         }
-                        combatShotsPlayedCount = playerShots
+                        worldState.combatShotsPlayedCount = playerShots
 
                         // c.3.4: звук попадания/взрыва по цели.
                         if (targetId != null) {
                             val targetShip = sysSnap.state.findShip(targetId)
                             if (targetShip != null) {
                                 val currentHp = targetShip.ship.hullHp to targetShip.ship.shieldHp
-                                val prevHp = combatTargetHpSnapshot
+                                val prevHp = worldState.combatTargetHp
                                 if (prevHp != null && prevHp != currentHp) {
                                     val hpLost = (prevHp.first - currentHp.first) + (prevHp.second - currentHp.second)
                                     if (hpLost > 0) {
@@ -532,29 +524,25 @@ private fun OnCraftApp(root: RootSlices) {
                                         }
                                     }
                                 }
-                                combatTargetHpSnapshot = currentHp
+                                worldState.combatTargetHp = currentHp
                             } else {
-                                combatTargetHpSnapshot = null
+                                worldState.combatTargetHp = null
                             }
                         } else {
-                            combatTargetHpSnapshot = null
+                            worldState.combatTargetHp = null
                         }
 
                         // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
                         if (sysSnap?.combatState?.isResolving != true) {
-                            combatShotsPlayedCount = 0
+                            worldState.combatShotsPlayedCount = 0
                         }
                     }
                     // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
-                    if (pendingAbort && sysSnap != null) {
+                    if (worldState.pendingAbort && sysSnap != null) {
                         val cs = sysSnap.combatState
                         if (cs != null && cs.isPlanning) {
                             sysSnap.endCombat()
-                            combatWaypointSnapshot = null
-                            combatTargetSnapshot = null
-                            combatShotsSnapshot = emptyList()
-                            combatLastDamageSnapshot = 0
-                            pendingAbort = false
+                            worldState.clearCombat()
                             pendingLandId = null
                             pendingLandParentId = null
                         }
@@ -564,7 +552,7 @@ private fun OnCraftApp(root: RootSlices) {
                     // ВСЕГДА после завершения предыдущего, если игрок не просил паузу.
                     // Раньше требовалось «активное действие» — из-за этого галочка
                     // не работала, когда корабль стоял.
-                    if (autoContinue && sysSnap != null) {
+                    if (worldState.autoContinue && sysSnap != null) {
                         sysSnap.tryAutoContinueTurn()
                     }
                 }
@@ -584,10 +572,7 @@ private fun OnCraftApp(root: RootSlices) {
                         (session as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                             if (sysS.combatState != null) {
                                 sysS.endCombat()
-                                combatWaypointSnapshot = null
-                                combatTargetSnapshot = null
-                                combatShotsSnapshot = emptyList()
-                                combatLastDamageSnapshot = 0
+                                worldState.clearCombat()
                             }
                             sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                             hudTimeTick = sysS.gameTime.tick
@@ -737,7 +722,7 @@ private fun OnCraftApp(root: RootSlices) {
                         when (sys.worldPhase) {
                             org.oncraft.session.api.WorldPhase.RESOLVING -> {
                                 // прервать: доиграется до конца и остановится
-                                autoContinue = false
+                                worldState.autoContinue = false
                                 sys.requestPauseAfterTurn()
                             }
                             org.oncraft.session.api.WorldPhase.PLANNING -> {
@@ -748,8 +733,8 @@ private fun OnCraftApp(root: RootSlices) {
                     }
                     playerRefresh++
                 },
-                autoContinue = autoContinue,
-                onToggleAutoContinue = { autoContinue = !autoContinue },
+                autoContinue = worldState.autoContinue,
+                onToggleAutoContinue = { worldState.autoContinue = !worldState.autoContinue },
                 onSettingsClick = { showSettings = true },
                 // TD-65 §8: кнопки центрирования камеры.
                 onCenterClick = { cameraState.centerOnPlayer() },
@@ -934,8 +919,8 @@ private fun OnCraftApp(root: RootSlices) {
                                                     }
                                                     if (mPos != null) {
                                                         sysNow.combatSetWaypointObject(celestialHit.id, mPos)
-                                                        combatWaypointSnapshot = mPos
-                                                        autoContinue = true
+                                                        worldState.combatWaypoint = mPos
+                                                        worldState.autoContinue = true
                                                         return@launch
                                                     }
                                                 }
@@ -944,8 +929,8 @@ private fun OnCraftApp(root: RootSlices) {
                                                     if (planetHit != null) {
                                                         val pp = planetHit.positionAt(sysNow.state.tick)
                                                         sysNow.combatSetWaypointObject(planetHit.id, pp)
-                                                        combatWaypointSnapshot = pp
-                                                        autoContinue = true
+                                                        worldState.combatWaypoint = pp
+                                                        worldState.autoContinue = true
                                                         return@launch
                                                     }
                                                 }
@@ -956,9 +941,9 @@ private fun OnCraftApp(root: RootSlices) {
                                             // Вне RESOLVING combatSetWaypoint вернёт Failure, но флаг
                                             // нужен игроку всегда — показываем безусловно.
                                             sysNow.combatSetWaypoint(coords)
-                                            combatWaypointSnapshot = coords
+                                            worldState.combatWaypoint = coords
                                             // «Лететь» = летлю без пауз, пока не остановят вручную.
-                                            autoContinue = true
+                                            worldState.autoContinue = true
                                         }
                                     },
 
@@ -971,18 +956,18 @@ private fun OnCraftApp(root: RootSlices) {
                                         }
                                     },
                                     messages = messages,
-                                    combatWaypoint = combatWaypointSnapshot,
-                                    combatTarget = combatTargetSnapshot,
-                                    combatShots = combatShotsSnapshot,
+                                    combatWaypoint = worldState.combatWaypoint,
+                                    combatTarget = worldState.combatTarget,
+                                    combatShots = worldState.combatShots,
                                     landingProgress = landingProgress,
                                     landingActive = landingActive,
                                     takeoffProgress = takeoffProgress,
                                     takeoffActive = takeoffActive,
-                                    combatLastDamage = combatLastDamageSnapshot,
-    damageEventCounter = damageEventCounter,
-    damagePopupIsShield = damagePopupIsShield,
-                                    autoContinue = autoContinue,
-                                    onToggleAutoContinue = { autoContinue = it },
+                                    combatLastDamage = worldState.combatLastDamage,
+    damageEventCounter = worldState.damageEventCounter,
+    damagePopupIsShield = worldState.damagePopupIsShield,
+                                    autoContinue = worldState.autoContinue,
+                                    onToggleAutoContinue = { worldState.autoContinue = it },
                                     worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
                                         ?: org.oncraft.session.api.WorldPhase.PLANNING,
                                     // TD-65 §2: «Сесть» из RMB-меню.

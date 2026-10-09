@@ -1,0 +1,68 @@
+package org.oncraft.ui.desktop.world
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.oncraft.combat.model.Shot
+import org.oncraft.entity.model.Coordinates
+
+/**
+ * TD-74 Шов 3, группа 1: состояние экрана системы — бой и мир.
+ *
+ * Вынесено из OnCraftApp (Main.kt). Раньше эти поля были 10 отдельными
+ * `var ... by remember` в теле 1900-строчной композабельной функции,
+ * доступными всему — от tick loop до роутинга.
+ *
+ * Теперь это явная единица состояния: что нужно SystemMapView и tick loop,
+ * и ничего больше. Диалог, посадка и настройки сюда НЕ входят —
+ * у них свои группы (см. TD-74 §4).
+ *
+ * Все поля — Compose state: чтение регистрирует подписку на recomposition.
+ */
+internal class SystemViewState {
+
+    /**
+     * Waypoint, к которому летит игрок. Ставится кликом ЛКМ и из RMB-меню,
+     * синхронизируется в tick loop из playerShip().targetCoordinates.
+     * Рисуется как флаг + линия пути.
+     */
+    var combatWaypoint: Coordinates? by mutableStateOf(null)
+
+    /** id цели боя (корабль). Показывается в панели цели. */
+    var combatTarget: String? by mutableStateOf(null)
+
+    /** Выстрелы текущего разрешения хода — для отрисовки траекторий. */
+    var combatShots: List<Shot> by mutableStateOf(emptyList())
+
+    /** Последний полученный урон игроком — для всплывашки. */
+    var combatLastDamage: Int by mutableStateOf(0)
+
+    /** Счётчик событий урона: инкремент запускает анимацию всплывашки. */
+    var damageEventCounter: Int by mutableStateOf(0)
+
+    /** true — урон пришёл в щит (синий), false — в корпус (красный). */
+    var damagePopupIsShield: Boolean by mutableStateOf(false)
+
+    /** Сколько выстрелов игрока уже озвучено — чтобы не дублировать звук. */
+    var combatShotsPlayedCount: Int by mutableStateOf(0)
+
+    /** HP цели (hull, shield). null — цели нет. */
+    var combatTargetHp: Pair<Int, Int>? by mutableStateOf(null)
+
+    /** Автопродолжение ходов: при true ход запускается сам после завершения. */
+    var autoContinue: Boolean by mutableStateOf(false)
+
+    /** Игрок запросил прерывание боя (Space в RESOLVING). */
+    var pendingAbort: Boolean by mutableStateOf(false)
+
+    /** Сбросить боевые снапшоты — при выходе из боя или смене системы. */
+    fun clearCombat() {
+        combatWaypoint = null
+        combatTarget = null
+        combatShots = emptyList()
+        combatLastDamage = 0
+        combatTargetHp = null
+        pendingAbort = false
+        combatShotsPlayedCount = 0
+    }
+}
