@@ -1,4 +1,4 @@
-OnCraft — AI Context (2026-10-07, v8.17)
+OnCraft — AI Context (2026-10-07, v8.18)
 Скидывать первым сообщением в новой сессии.
 Обновлён: TD-63 шаг 5 ЗАКРЫТО (слияние боя). TD-64 ЗАКРЫТО. TD-65 шаги 1-4 СДЕЛАНЫ. TD-74 Шов 1-3 СДЕЛАНЫ (UI-архитектура). Масштабный рефакторинг UI: Main.kt 2253→1835, SystemMapView 1723→1160, создано 20+ модулей. Следующее: TD-54 (NPC AI) → TD-65 панель пушек → TD-20.7a.
 
@@ -222,7 +222,7 @@ Combat (TD-20.0a + TD-20.0b-debug):
 
 :combat-model: CombatState, CombatPhase, CombatPlan.
 
-:combat-engine: CombatSession, CombatEngine.
+:combat-engine: CombatEngine.
 
 CLI debug-команды: combat.start/waypoint/ready/resolve/status/end.
 
@@ -609,7 +609,7 @@ content/templates/ — документационные шаблоны для м
 
 Planet hit-test: вне боя const 8.0, радиус не учитывается. Край планеты не кликается (TD-57).
 
-PAUSED overlay не синхронизирован с CombatPhase.PLANNING (TD-60).
+
 
 NPC не двигаются без боя — нет AI (TD-54).
 
@@ -706,7 +706,11 @@ TD-68: Тултип врага по фазе. §2.5 требует: HP/щит о
 
 TD-69: Поведение и репутация в тултипе. §2.5 требует «Враг: поведение» и «NPC: роль, репутация». AiProfile живёт в SystemSession (aiProfileResolver), ReputationEngine — в :slices-domain; в UI-слой не проброшены. Сейчас выводится faction. ~4-6 ч.
 
-TD-70: Мёртвый CombatSession.kt. После слияния (59a2328) класс в :combat-engine никем не вызывается, но остаётся в коде. Удалить вместе с осиротевшими ссылками. ~1 ч.
+
+
+TD-70: ЗАКРЫТО (c92ff67). Удалён мёртвый CombatSession.kt (301 строка) — после слияния TD-63 класс никем не вызывался. Убраны мёртвый импорт в SystemSession.kt и KDoc в FlightSession.kt. Тесты SystemSessionCombatTest 16/16 PASSED.
+
+TD-75: ЗАКРЫТО (6baeefb). Удалены неиспользуемые i18n-ключи ui.pause / ui.resume / ui.time_speed.
 
 TD-71: Фракция планеты. §2.5 требует фракцию в тултипе планеты, но у Planet такого поля нет — есть только facilities. Решить: поле в модели или вывод из фракций facilities. ~2 ч.
 
@@ -1044,7 +1048,7 @@ Enter — «Готов» (план).
     ├── :blueprint-model ← ModuleBlueprint, ShipBlueprint, ItemRef
     ├── :blueprint-engine ← BlueprintSpawner, AssetRegistry
     ├── :combat-model ← Shot, WeaponResolver, AiProfile, AIPilot
-    ├── :combat-engine ← CombatEngine, CombatSession
+    ├── :combat-engine ← CombatEngine
     ├── :flight-engine, :system-state ← ShipInSpace (positionFloat)
     ├── :tick-model, :event-model (93+ события), :event-engine
     ├── :multiplayer-model, :multiplayer-engine
