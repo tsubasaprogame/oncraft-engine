@@ -29,6 +29,10 @@ saves/
 # IDE
 .gigaide/
 
+# Служебные папки инструментов (не часть проекта)
+.veai/
+.gigacode_vsc/
+
 # Скриншоты отладки
 screenshot*.png
 ship_screen.png
