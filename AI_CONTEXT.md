@@ -466,7 +466,9 @@ Recon перед visual fix. Смотреть RenderState и capturePrev/markTic
 
 Git / Properties:
 
-messages_en.properties: CR-only переводы строк (LF=0). Не открывать в VS Code/Notepad — нормализует в CRLF.
+messages_en.properties и messages_ru.properties — CRLF в git-блobe. В рабочем дереве могут отображаться как CR-only из-за core.autocrlf. НЕ доверять метрикам lf/cr из рабочего дерева — сравнивать с git-блobом (git cat-file -p).
+
+Правки в этих файлах — ТОЛЬКО руками в IntelliJ, не через PowerShell/GigaCode. PowerShell WriteAllText нормализует CRLF → CR, весь файл попадает в diff. Проверено дважды: EN приклеил комментарий к строке (diff +1 вместо −3); RU схлопнулся с 80458 до 40051 байт.
 
 messages_ru.properties: escaped-unicode (\uXXXX), не живая кириллица.
 
