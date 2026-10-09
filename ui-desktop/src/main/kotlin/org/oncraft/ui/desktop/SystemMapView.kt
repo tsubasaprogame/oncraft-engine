@@ -76,6 +76,10 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.space.model.hit.CelestialScreenInfo
 import org.oncraft.space.model.hit.resolveCelestialHit
+import org.oncraft.ui.desktop.systemmap.celestialPos
+import org.oncraft.ui.desktop.systemmap.screenToWorldCoords
+import org.oncraft.ui.desktop.systemmap.shipColor
+import org.oncraft.ui.desktop.systemmap.toScreen
 import org.oncraft.ui.desktop.systemmap.CombatOverlay
 import org.oncraft.ui.desktop.systemmap.HoverTooltip
 import org.oncraft.ui.desktop.systemmap.RmbMenu
@@ -343,50 +347,6 @@ fun SystemMapView(
         heightPxForMenu = heightPx
         playerInterpForMenu = playerInterp
 
-        fun toScreen(x: Int, y: Int): Offset =
-            cameraState.worldToScreen(
-                org.oncraft.entity.model.Coordinates(x, y),
-                widthPx, heightPx, systemMap.width, systemMap.height,
-                playerInterpUpdated
-            )
-
-        fun screenToWorld(
-            offset: Offset,
-            widthNow: Float,
-            heightNow: Float,
-            playerNow: Pair<Float, Float>?
-        ): org.oncraft.entity.model.Coordinates =
-            cameraState.screenToWorld(
-                offset, widthNow, heightNow, systemMap.width, systemMap.height,
-                playerNow
-            )
-
-        fun shipColor(s: org.oncraft.system.state.ShipInSpace): Color {
-            val isPlayer = s.shipId == playerShipId
-            return when {
-                isPlayer -> Color(0xFFFFEB3B)
-                s.faction == "pirates" || s.faction == "corsairs" -> Color(0xFFEF5350)
-                s.faction == "traders" -> Color(0xFF26A69A)
-                else -> Color(0xFF9E9E9E)
-            }
-        }
-
-        fun celestialPos(
-            id: String,
-            curFloat: Pair<Float, Float>
-        ): Offset {
-            val interp = renderState.interpolateCelestial(id, curFloat)
-            return cameraState.worldToScreenFloat(
-                interp.first,
-                interp.second,
-                widthPx,
-                heightPx,
-                systemMap.width,
-                systemMap.height,
-                playerInterpUpdated
-            )
-        }
-
         // TD-57: screen-space celestial list, rebuilt each draw frame.
         // Hoisted so pointerInput (below) reads the same instance.
         val celestials = remember { mutableStateListOf<CelestialScreenInfo>() }
@@ -503,7 +463,7 @@ fun SystemMapView(
                                         if (!wasDrag && wasShortClick) {
                                             // TD-63 шаг 5: клик обрабатывается ЕДИНООБРАЗНО —
                                             // и в бою, и вне боя. Бой больше не меняет способ клика.
-                                            val world = screenToWorld(pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
+                                            val world = screenToWorldCoords(cameraState, systemMap, pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
 
                                             // TD-57: screen-space celestial hit-test.
                                             val celestialHit = resolveCelestialHit(pos.x, pos.y, celestials)
@@ -570,7 +530,7 @@ fun SystemMapView(
             }
 
             // Звезда в центре — спрайт через AssetResolver (fallback — жёлтый круг)
-            val starPos = toScreen(systemMap.width / 2, systemMap.height / 2)
+            val starPos = toScreen(cameraState, systemMap, systemMap.width / 2, systemMap.height / 2, widthPx, heightPx, playerInterpUpdated)
             val starSprite = AssetResolver.resolve(
                 registry = assetRegistry,
                 ref = systemMap.image,
@@ -598,13 +558,13 @@ fun SystemMapView(
 
             // Jump points — фиолетовые
             systemMap.jumpPoints.forEach { jp ->
-                val pos = toScreen(jp.coordinates.x, jp.coordinates.y)
+                val pos = toScreen(cameraState, systemMap, jp.coordinates.x, jp.coordinates.y, widthPx, heightPx, playerInterpUpdated)
                 drawCircle(Color(0xFF9C27B0), radius = 10f * pointScale, center = pos)
             }
 
             // Станции — оранжевые квадраты
             systemMap.stations.forEach { st ->
-                val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick))
+                val pos = celestialPos(cameraState, renderState, systemMap, "st:${st.stationId}", st.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
                 drawRect(
                     color = Color(0xFFFFA726),
                     topLeft = Offset(pos.x - 10f * pointScale, pos.y - 10f * pointScale),
@@ -615,7 +575,7 @@ fun SystemMapView(
             // Планеты — спрайт по assetRegistry (fallback — голубой круг)
             celestials.clear()
             systemMap.planets.forEach { p ->
-                val pos = celestialPos(p.id, p.positionAtFloat(tick))
+                val pos = celestialPos(cameraState, renderState, systemMap, p.id, p.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
                 val planetRadius = p.radius.toFloat() * 0.52f * pointScale
                 celestials += CelestialScreenInfo(
                     hit = CelestialHit.Planet(p.id),
@@ -689,7 +649,7 @@ fun SystemMapView(
 
                 // Луны — спрайт по assetRegistry (fallback — серый кружок)
                 p.moons.forEach { m ->
-                    val mpos = celestialPos("moon:${m.id}", p.positionOfMoonFloat(m, tick))
+                    val mpos = celestialPos(cameraState, renderState, systemMap, "moon:${m.id}", p.positionOfMoonFloat(m, tick), widthPx, heightPx, playerInterpUpdated)
                     val moonRadius = m.radius.toFloat() * 1.2f * pointScale
                     celestials += CelestialScreenInfo(
                         hit = CelestialHit.Moon(m.id, p.id),
@@ -970,7 +930,7 @@ fun SystemMapView(
                         )
                     }
                 } else {
-                    val color = shipColor(s)
+                    val color = shipColor(s, playerShipId)
                     val radius = 5f * pointScale
                     drawCircle(color = color, radius = radius, center = pos)
                 }
@@ -1051,7 +1011,7 @@ fun SystemMapView(
 
         // Слой 3: Подписи — Text overlay
         systemMap.planets.forEach { p ->
-            val pos = celestialPos(p.id, p.positionAtFloat(tick))
+            val pos = celestialPos(cameraState, renderState, systemMap, p.id, p.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
             Text(
                 text = p.id,
                 color = Color(0xFFB0C4DE),
@@ -1063,7 +1023,7 @@ fun SystemMapView(
             )
         }
         systemMap.stations.forEach { st ->
-            val pos = celestialPos("st:${st.stationId}", st.positionAtFloat(tick))
+            val pos = celestialPos(cameraState, renderState, systemMap, "st:${st.stationId}", st.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
             Text(
                 text = st.stationId,
                 color = Color(0xFFFFCC80),
@@ -1075,7 +1035,7 @@ fun SystemMapView(
             )
         }
         systemMap.jumpPoints.forEach { jp ->
-            val pos = toScreen(jp.coordinates.x, jp.coordinates.y)
+            val pos = toScreen(cameraState, systemMap, jp.coordinates.x, jp.coordinates.y, widthPx, heightPx, playerInterpUpdated)
             Text(
                 text = "→ ${jp.targetSystemId}",
                 color = Color(0xFFCE93D8),
