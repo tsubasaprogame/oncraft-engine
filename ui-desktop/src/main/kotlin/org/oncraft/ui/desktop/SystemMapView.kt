@@ -76,6 +76,8 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.space.model.hit.CelestialScreenInfo
 import org.oncraft.space.model.hit.resolveCelestialHit
+import org.oncraft.ui.desktop.systemmap.HoverTooltip
+import org.oncraft.ui.desktop.systemmap.RmbMenu
 import org.oncraft.ui.desktop.systemmap.buildRmbMenuItems
 import org.oncraft.ui.desktop.systemmap.drawSpriteAt
 import org.oncraft.ui.desktop.systemmap.resolveHoverTarget
@@ -1320,117 +1322,31 @@ fun SystemMapView(
             worldPhase = worldPhase
         )
 
-        // TD-65 §2: радиальное RMB-меню. Открывается удержанием ПКМ > 250 мс без движения.
+        // TD-74 Шов 2: HUD-оверлеи вынесены в SystemMapHud.kt
         if (rmbMenuVisible && rmbMenuPos != null) {
-            val anchor = rmbMenuPos!!
-            val gapPx = with(density) { 12.dp.toPx() }
-            val itemWidth = with(density) { 150.dp.toPx() }
-            // До первого onSizeChanged (IntSize.Zero) используем консервативную оценку —
-            // иначе переворот не срабатывает на первом кадре и меню улетает за экран.
-            // ВАЖНО: оценка должна быть НЕ МЕНЬШЕ реальной высоты, иначе фон вылезет за край.
-            // Реальная высота пункта = text(12.sp ~ 17px) + padding(vertical 5.dp *2) ~= 27dp,
-            // плюс padding колонки (4.dp *2) и border (1.dp *2). Берём с запасом.
-            val measuredH = rmbMenuSizePx.height.toFloat()
-            val itemFullH = with(density) { 30.dp.toPx() }
-            val columnChrome = with(density) { 12.dp.toPx() }
-            val mh = if (measuredH > 0f) measuredH
-            else rmbMenuItems.size * itemFullH + columnChrome
-            val realW = if (rmbMenuSizePx.width > 0) rmbMenuSizePx.width.toFloat()
-            else itemWidth
-            var mx = anchor.x + gapPx
-            var my = anchor.y + gapPx
-            // Правый край — переворачиваем влево.
-            if (mx + realW > widthPx) mx = anchor.x - realW - gapPx
-            // Жёсткий клэмп в границы вьюпорта.
-            mx = mx.coerceIn(0f, (widthPx - realW).coerceAtLeast(0f))
-            // Нижний край — переворачиваем вверх.
-            if (my + mh > heightPx) my = anchor.y - mh - gapPx
-            // Верхний край — прижимаем внутрь.
-            my = my.coerceIn(0f, (heightPx - mh).coerceAtLeast(0f))
-
-            Column(
-                modifier = Modifier
-                    .offset { IntOffset(mx.toInt(), my.toInt()) }
-                    .onSizeChanged { rmbMenuSizePx = it }
-                    .width(with(density) { 150.dp })
-                    .background(Color(0xF0101828), RoundedCornerShape(6.dp))
-                    .border(1.dp, Color(0xFF3A4A63), RoundedCornerShape(6.dp))
-                    .padding(vertical = 4.dp)
-            ) {
-                rmbMenuItems.forEach { (label, action) ->
-                    // TD-65 §2: подсветка пункта при наведении.
-                    val itemInteraction = remember(label) {
-                        androidx.compose.foundation.interaction.MutableInteractionSource()
-                    }
-                    val itemHovered by itemInteraction.collectIsHoveredAsState()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                if (itemHovered) Color(0xFF2A3A55) else Color.Transparent
-                            )
-                            .hoverable(itemInteraction)
-                            .pointerInput(label, rmbMenuPos) {
-                                detectTapGestures(
-                                    onTap = {
-                                        action()
-                                        rmbMenuVisible = false
-                                        rmbMenuItems = emptyList()
-                                    }
-                                )
-                            }
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (itemHovered) Color(0xFFFFFFFF) else Color(0xFFE0E6F0),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
+            RmbMenu(
+                anchor = rmbMenuPos!!,
+                items = rmbMenuItems,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                onItemSelected = {
+                    rmbMenuVisible = false
+                    rmbMenuItems = emptyList()
+                },
+            )
         }
 
-        // TD-65 §2.5: hover-тултип. Рисуется поверх карты, у краёв переворачивается внутрь.
         if (!rmbMenuVisible && tooltipVisible && hoveredTooltipId != null && hoveredTooltipScreenPos != null) {
-            val anchor = hoveredTooltipScreenPos!!
             val tooltipText = hoveredTooltipText
             if (tooltipText != null) {
-                // Смещение +15px вправо-вниз от курсора (спека §2.5).
-                val gapPx = with(density) { 15.dp.toPx() }
-                var x = anchor.x + gapPx
-                var y = anchor.y + gapPx
-                // Переворот у краёв: если не помещается — отзеркалить в другую сторону.
-                val tw = tooltipSizePx.width.toFloat()
-                val th = tooltipSizePx.height.toFloat()
-                if (tw > 0f && x + tw > widthPx) {
-                    x = anchor.x - tw - gapPx
-                }
-                if (th > 0f && y + th > heightPx) {
-                    y = anchor.y - th - gapPx
-                }
-                x = x.coerceAtLeast(0f)
-                y = y.coerceAtLeast(0f)
-
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(x.toInt(), y.toInt()) }
-                        .background(Color(0xE6101828), RoundedCornerShape(4.dp))
-                        .border(1.dp, Color(0xFF3A4A63), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .onSizeChanged { tooltipSizePx = it }
-                ) {
-                    Text(
-                        text = tooltipText,
-                        color = Color(0xFFE0E6F0),
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                    )
-                }
+                HoverTooltip(
+                    anchor = hoveredTooltipScreenPos!!,
+                    text = tooltipText,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                )
             }
         }
-
-
     }
 }
 
