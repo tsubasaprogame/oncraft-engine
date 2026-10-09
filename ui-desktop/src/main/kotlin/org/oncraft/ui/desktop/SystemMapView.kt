@@ -76,6 +76,7 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.space.model.hit.CelestialScreenInfo
 import org.oncraft.space.model.hit.resolveCelestialHit
+import org.oncraft.ui.desktop.systemmap.CombatOverlay
 import org.oncraft.ui.desktop.systemmap.HoverTooltip
 import org.oncraft.ui.desktop.systemmap.RmbMenu
 import org.oncraft.ui.desktop.systemmap.buildRmbMenuItems
@@ -1317,8 +1318,6 @@ fun SystemMapView(
             combatLastDamage = combatLastDamage,
             landingProgress = landingProgress,
             landingActive = landingActive,
-            autoContinue = autoContinue,
-            onToggleAutoContinue = onToggleAutoContinue,
             worldPhase = worldPhase
         )
 
@@ -1350,74 +1349,3 @@ fun SystemMapView(
     }
 }
 
-@Composable
-private fun CombatOverlay(
-    session: FlightSession,
-    combatTarget: String?,
-    combatLastDamage: Int = 0,
-    landingProgress: Float = 0f,
-    landingActive: Boolean = false,
-    autoContinue: Boolean = false,
-    onToggleAutoContinue: (Boolean) -> Unit = {},
-    worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-        ) {
-            // TD-63 шаг 5: единый цикл — мир и бой используют одну фазу.
-            val (phaseLabel, phaseColor) = when (worldPhase) {
-                org.oncraft.session.api.WorldPhase.PLANNING ->
-                    "Turn: Planning" to Color(0xFFFFC107)
-                org.oncraft.session.api.WorldPhase.RESOLVING ->
-                    "Turn: In progress" to Color(0xFFF44336)
-            }
-            Box(
-                modifier = Modifier
-                    .background(phaseColor, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(phaseLabel, color = Color.White, fontWeight = FontWeight.Bold)
-            }
-
-            // TD-20.1: цель — показывается и в бою, и вне боя, если цель выбрана.
-            if (combatTarget != null) {
-                val targetShip = session.state.findShip(combatTarget)
-                if (targetShip != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Target: ${targetShip.ship.name}",
-                        color = Color.White,
-                        fontSize = 11.sp
-                    )
-                    val playerShip = session.playerShip()
-                    val dist = if (playerShip != null) {
-                        val dx = (targetShip.positionFloat.first - playerShip.positionFloat.first).toDouble()
-                        val dy = (targetShip.positionFloat.second - playerShip.positionFloat.second).toDouble()
-                        kotlin.math.sqrt(dx * dx + dy * dy).toInt()
-                    } else 0
-                    Text(
-                        text = "Hull ${targetShip.ship.hullHp}/${targetShip.ship.maxHullHp}  Shield ${targetShip.ship.shieldHp}/${targetShip.ship.maxShieldHp}",
-                        color = Color(0xFFFFCC80),
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = "Dist: $dist",
-                        color = if (dist <= 200) Color(0xFF81C784) else Color(0xFFE57373),
-                        fontSize = 11.sp
-                    )
-                    if (combatLastDamage > 0) {
-                        Text(
-                            text = "Last hit: -$combatLastDamage",
-                            color = Color(0xFFFF8A80),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
