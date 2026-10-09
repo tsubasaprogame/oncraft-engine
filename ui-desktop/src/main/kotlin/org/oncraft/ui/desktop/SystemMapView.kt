@@ -76,6 +76,10 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.space.model.hit.CelestialScreenInfo
 import org.oncraft.space.model.hit.resolveCelestialHit
+import org.oncraft.ui.desktop.systemmap.drawGalaxyBackground
+import org.oncraft.ui.desktop.systemmap.drawJumpPoints
+import org.oncraft.ui.desktop.systemmap.drawStar
+import org.oncraft.ui.desktop.systemmap.drawStations
 import org.oncraft.ui.desktop.systemmap.celestialPos
 import org.oncraft.ui.desktop.systemmap.screenToWorldCoords
 import org.oncraft.ui.desktop.systemmap.shipColor
@@ -444,79 +448,45 @@ fun SystemMapView(
         ) {
             val pointScale = cameraState.pointScale()
 
-            // Фон галактики — растянуть на весь экран (cover).
+            // Фон галактики — вынесен в SystemMapStaticLayers (TD-74 Шов 2).
             val galaxyBitmap = AssetResolver.resolveByConvention("galaxy", "backgrounds/%s.jpg")
             if (galaxyBitmap != null) {
-                val imgW = galaxyBitmap.width.toFloat()
-                val imgH = galaxyBitmap.height.toFloat()
-                val scrW = size.width
-                val scrH = size.height
-                // cover: масштаб max, обрезая края
-                val scaleX = scrW / imgW
-                val scaleY = scrH / imgH
-                val coverScale = maxOf(scaleX, scaleY)
-                // Запас 1.8x от cover — чтобы параллакс-смещение не оголяло края.
-                val drawW = imgW * coverScale * 1.8f
-                val drawH = imgH * coverScale * 1.8f
-                // Параллакс: сдвиг от центра карты (mapWidth/2, mapHeight/2), 20%.
-                val mapCenterX = systemMap.width / 2f
-                val mapCenterY = systemMap.height / 2f
-                val parallaxFactor = 0.6f
-                val (camX, camY) = cameraState.resolveCenter(playerInterpUpdated)
-                val parallaxX = -(camX - mapCenterX) * parallaxFactor
-                val parallaxY = -(camY - mapCenterY) * parallaxFactor
-                // Центрируем + параллакс.
-                val offsetX = (scrW - drawW) / 2f + parallaxX
-                val offsetY = (scrH - drawH) / 2f + parallaxY
-                drawImage(
-                    image = galaxyBitmap,
-                    dstOffset = IntOffset(offsetX.toInt(), offsetY.toInt()),
-                    dstSize = IntSize(drawW.toInt(), drawH.toInt())
-                )
+                drawGalaxyBackground(galaxyBitmap, systemMap, cameraState, playerInterpUpdated)
             }
 
-            // Звезда в центре — спрайт через AssetResolver (fallback — жёлтый круг)
+            // Звезда в центре — вынесена в SystemMapStaticLayers.
             val starPos = toScreen(cameraState, systemMap, systemMap.width / 2, systemMap.height / 2, widthPx, heightPx, playerInterpUpdated)
-            val starSprite = AssetResolver.resolve(
-                registry = assetRegistry,
-                ref = systemMap.image,
-                "star",
-                "celestial",
+            drawStar(
+                systemMap = systemMap,
+                assetRegistry = assetRegistry,
+                cameraState = cameraState,
+                starPos = starPos,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                playerInterp = playerInterpUpdated,
+                pointScale = pointScale,
             )
-            val starRadius = 90f * pointScale
-            // c.6.3: мягкий ореол звезды (был слишком большой — уменьшили).
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to Color(0xFFFFB74D).copy(alpha = 0.45f),
-                    0.35f to Color(0xFFFF9800).copy(alpha = 0.20f),
-                    1f to Color.Transparent,
-                    center = starPos,
-                    radius = starRadius * 1.35f
-                ),
-                radius = starRadius * 1.35f,
-                center = starPos
+
+            // Jump points и станции — вынесены в SystemMapStaticLayers.
+            drawJumpPoints(
+                systemMap = systemMap,
+                cameraState = cameraState,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                playerInterp = playerInterpUpdated,
+                pointScale = pointScale,
             )
-            if (starSprite != null) {
-                drawSpriteAt(starSprite, starPos.x, starPos.y, starRadius * 2f)
-            } else {
-                drawCircle(Color(0xFFFF9800), radius = 32f * pointScale, center = starPos)
-            }
 
-            // Jump points — фиолетовые
-            systemMap.jumpPoints.forEach { jp ->
-                val pos = toScreen(cameraState, systemMap, jp.coordinates.x, jp.coordinates.y, widthPx, heightPx, playerInterpUpdated)
-                drawCircle(Color(0xFF9C27B0), radius = 10f * pointScale, center = pos)
-            }
-
-            // Станции — оранжевые квадраты
-            systemMap.stations.forEach { st ->
-                val pos = celestialPos(cameraState, renderState, systemMap, "st:${st.stationId}", st.positionAtFloat(tick), widthPx, heightPx, playerInterpUpdated)
-                drawRect(
-                    color = Color(0xFFFFA726),
-                    topLeft = Offset(pos.x - 10f * pointScale, pos.y - 10f * pointScale),
-                    size = Size(20f * pointScale, 20f * pointScale)
-                )
-            }
+            drawStations(
+                systemMap = systemMap,
+                cameraState = cameraState,
+                renderState = renderState,
+                tick = tick,
+                widthPx = widthPx,
+                heightPx = heightPx,
+                playerInterp = playerInterpUpdated,
+                pointScale = pointScale,
+            )
 
             // Планеты — спрайт по assetRegistry (fallback — голубой круг)
             celestials.clear()
