@@ -357,17 +357,9 @@ fun SystemMapView(
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
-                        var rmbDrag = false
-                        var rmbDownPos: androidx.compose.ui.geometry.Offset? = null
-
-                        var lmbDownPos: androidx.compose.ui.geometry.Offset? = null
-                        // TD-65 fix: отдельные last-позиции для ЛКМ-drag и ПКМ-панорамы.
-                        var lmbLastPos: androidx.compose.ui.geometry.Offset? = null
-                        var rmbLastPos: androidx.compose.ui.geometry.Offset? = null
-                        var lmbDownTime: Long = 0L
-                        var lmbLastClickPos: androidx.compose.ui.geometry.Offset? = null
-                        var lmbLastClickTime: Long = 0L
-                        var lmbDragDistance = 0f
+                        // TD-74 Шов 2: логика жестов вынесена в MapInputController.
+                        // Здесь только получение события и применение эффекта.
+                        val input = org.oncraft.ui.desktop.systemmap.MapInputController()
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -377,52 +369,30 @@ fun SystemMapView(
                             when (event.type) {
                                 androidx.compose.ui.input.pointer.PointerEventType.Press -> {
                                     if (event.buttons.isSecondaryPressed) {
-                                        // TD-65 §2 (инверсия): ПКМ открывает меню СРАЗУ.
-                                        // Панорама — если удерживая ПКМ двинуть мышь > 8px (см. Move).
-                                        rmbDownPos = pos
-                                        rmbLastPos = pos
-                                        // TD-65: меню — только в PLANNING. В RESOLVING ПКМ
-                                        // остаётся только панорамой (навигация, не команда).
-                                        if (session.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
-                                            rmbMenuPos = pos
-                                            rmbMenuVisible = true
+                                        val isPlanning = session.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING
+                                        when (val eff = input.onSecondaryPress(pos, isPlanning)) {
+                                            is org.oncraft.ui.desktop.systemmap.InputEffect.OpenMenu -> {
+                                                rmbMenuPos = eff.pos
+                                                rmbMenuVisible = true
+                                            }
+                                            else -> Unit
                                         }
                                     }
                                     if (event.buttons.isPrimaryPressed) {
-                                        lmbDownPos = pos
-                                        lmbLastPos = pos
-                                        lmbDownTime = System.currentTimeMillis()
-                                        lmbDragDistance = 0f
+                                        input.onPrimaryPress(pos, System.currentTimeMillis())
                                     }
                                 }
 
                                 androidx.compose.ui.input.pointer.PointerEventType.Move -> {
-                                    val down = rmbDownPos
-                                    if (down != null) {
-                                        // TD-65 §2 (инверсия): движение > 8px при зажатой ПКМ —
-                                        // это панорама, меню закрывается.
-                                        if (!rmbDrag && (pos - down).getDistance() > 8f) {
-                                            rmbDrag = true
+                                    when (val eff = input.onMove(pos)) {
+                                        is org.oncraft.ui.desktop.systemmap.InputEffect.Pan -> {
+                                            cameraState.panBy(eff.delta.x, eff.delta.y, scaleUpdated, playerInterpUpdated)
+                                        }
+                                        is org.oncraft.ui.desktop.systemmap.InputEffect.CloseMenu -> {
                                             rmbMenuVisible = false
                                             rmbMenuItems = emptyList()
                                         }
-                                    }
-                                    // TD-65 fix: панорама и ЛКМ-drag используют СВОИ last-позиции.
-                                    // Раньше обе ходили в общий lastPos — отпускание одной кнопки
-                                    // обнуляло его для другой, и lmbDragDistance накапливался
-                                    // от чужой точки → клик отбрасывался как drag.
-                                    if (rmbDrag && rmbLastPos != null) {
-                                        val delta = pos - rmbLastPos!!
-                                        cameraState.panBy(delta.x, delta.y, scaleUpdated, playerInterpUpdated)
-                                        rmbLastPos = pos
-                                    }
-                                    val lmbDown = lmbDownPos
-                                    if (lmbDown != null) {
-                                        val lmbLast = lmbLastPos
-                                        if (lmbLast != null) {
-                                            lmbDragDistance += (pos - lmbLast).getDistance()
-                                        }
-                                        lmbLastPos = pos
+                                        else -> Unit
                                     }
 
                                     // TD-65 §2.5: hover-детект для тултипа.
@@ -448,43 +418,19 @@ fun SystemMapView(
                                 }
 
                                 androidx.compose.ui.input.pointer.PointerEventType.Release -> {
-                                    if (!event.buttons.isSecondaryPressed && rmbDownPos != null) {
-                                        // Если меню открыто и мышь не двигалась — оставляем его
-                                        // (выбор пункта обрабатывается кликом по пункту, см. рендер).
-                                        rmbDrag = false
-                                        rmbDownPos = null
-                                        rmbLastPos = null
+                                    if (!event.buttons.isSecondaryPressed) {
+                                        input.onSecondaryRelease()
                                     }
-                                    if (lmbDownPos != null && !event.buttons.isPrimaryPressed) {
-                                        val now = System.currentTimeMillis()
-                                        val wasDrag = lmbDragDistance > 8f
-                                        val wasShortClick = (now - lmbDownTime) < 300L
-
-                                        if (!wasDrag && wasShortClick) {
-                                            // TD-63 шаг 5: клик обрабатывается ЕДИНООБРАЗНО —
-                                            // и в бою, и вне боя. Бой больше не меняет способ клика.
-                                            val world = screenToWorldCoords(cameraState, systemMap, pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
-
-                                            // TD-57: screen-space celestial hit-test.
-                                            val celestialHit = resolveCelestialHit(pos.x, pos.y, celestials)
-
-                                            val isDouble = lmbLastClickPos != null
-                                                && (now - lmbLastClickTime) < 350L
-                                                && (pos - lmbLastClickPos!!).getDistance() < 20f
-
-                                            if (isDouble) {
-                                                onWorldDoubleClick(world, celestialHit)
-                                                lmbLastClickPos = null
-                                                lmbLastClickTime = 0L
-                                            } else {
-                                                onWorldClick(world, celestialHit)
-                                                lmbLastClickPos = pos
-                                                lmbLastClickTime = now
-                                            }
+                                    if (input.isPrimaryDown && !event.buttons.isPrimaryPressed) {
+                                        val world = screenToWorldCoords(cameraState, systemMap, pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
+                                        val celestialHit = resolveCelestialHit(pos.x, pos.y, celestials)
+                                        when (val eff = input.onPrimaryRelease(pos, System.currentTimeMillis(), world, celestialHit)) {
+                                            is org.oncraft.ui.desktop.systemmap.InputEffect.Click ->
+                                                onWorldClick(eff.world, eff.celestial)
+                                            is org.oncraft.ui.desktop.systemmap.InputEffect.DoubleClick ->
+                                                onWorldDoubleClick(eff.world, eff.celestial)
+                                            else -> Unit
                                         }
-                                        lmbDownPos = null
-                                        lmbLastPos = null
-                                        lmbDragDistance = 0f
                                     }
                                 }
                             }
