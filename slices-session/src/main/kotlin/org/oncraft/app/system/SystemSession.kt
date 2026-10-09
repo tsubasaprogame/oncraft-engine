@@ -3,7 +3,6 @@ package org.oncraft.app.system
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result as OnCraftResult
 import org.oncraft.combat.engine.CombatEngine
-import org.oncraft.combat.engine.CombatSession
 import org.oncraft.combat.model.CombatPhase
 import org.oncraft.combat.model.CombatState
 import org.oncraft.entity.model.Coordinates

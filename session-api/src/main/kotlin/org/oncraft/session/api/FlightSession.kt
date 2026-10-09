@@ -27,7 +27,7 @@ interface FlightSession {
     fun setTimeScale(scale: TimeScale)
 
     /**
-     * Заменить SystemState целиком. Используется CombatSession write-back.
+     * Заменить SystemState целиком. Используется CombatEngine write-back.
      * Не трогает time, map, playerShipId.
      */
     fun replaceState(newState: SystemState)
