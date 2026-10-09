@@ -228,15 +228,8 @@ private fun OnCraftApp(root: RootSlices) {
     val gameTimeStr = remember(hudTimeTick, currentSessionForHud) {
         currentSessionForHud?.time?.formattedCalendar()
     }
-    var currentPlanetId by remember { mutableStateOf<String?>(null) }
-    var currentParentPlanetId by remember { mutableStateOf<String?>(null) }
-    var pendingLandId by remember { mutableStateOf<String?>(null) }
-    var pendingLandParentId by remember { mutableStateOf<String?>(null) }
-    var landingProgress by remember { mutableStateOf(0f) }  // 0..1
-    var landingActive by remember { mutableStateOf(false) }
-    var takeoffProgress by remember { mutableStateOf(0f) }
-    var takeoffActive by remember { mutableStateOf(false) }
-    var currentFacilityId by remember { mutableStateOf<String?>(null) }
+    // TD-74 Шов 3: состояние локации (посадка/взлёт/facility) вынесено.
+    val navState = remember { org.oncraft.ui.desktop.world.NavigationState() }
     var dialogueSessionId by remember { mutableStateOf<String?>(null) }
     // TD-21.6-e: guard от повторного открытия hub-диалога.
     var lastHubFacilityId by remember { mutableStateOf<String?>(null) }
@@ -256,7 +249,7 @@ private fun OnCraftApp(root: RootSlices) {
     LaunchedEffect(Unit) {
         val r = root.domain.galaxyEngine.current()
         if (r is Result.Success) {
-            currentPlanetId = r.value.currentPlanetId
+            navState.currentPlanetId = r.value.currentPlanetId
         }
     }
 
@@ -271,9 +264,9 @@ private fun OnCraftApp(root: RootSlices) {
             screen is Screen.TasksList ||
             screen is Screen.TaskMission ||
             screen is Screen.Missions
-        if (isOnPlanet && landingActive) {
-            landingActive = false
-            landingProgress = 0f
+        if (isOnPlanet && navState.landingActive) {
+            navState.landingActive = false
+            navState.landingProgress = 0f
         }
         // TD-21.6-e: сброс hub-guard при выходе из Facility.
         // Facility → Dialogue → Facility: не сбрасываем (защита от зацикливания).
@@ -293,7 +286,7 @@ private fun OnCraftApp(root: RootSlices) {
         (screen as? Screen.System)
             ?.let { root.session.sessionLoader(it.systemId) }
             ?.let { (it as? org.oncraft.app.system.SystemSession)?.inCombat } == true
-    LaunchedEffect(screen, inCombatNow, currentPlanetId) {
+    LaunchedEffect(screen, inCombatNow, navState.currentPlanetId) {
         val inCombat = inCombatNow
         val root = System.getProperty("oncraft.assets.dir") ?: "content/assets"
 
@@ -305,8 +298,8 @@ private fun OnCraftApp(root: RootSlices) {
             screen is Screen.TaskMission ||
             screen is Screen.Missions
 
-        val planetId = currentPlanetId
-        val parentId = currentParentPlanetId
+        val planetId = navState.currentPlanetId
+        val parentId = navState.currentParentPlanetId
         val rootFile = java.io.File(root)
         val ownAmbient = if (planetId != null) "audio/planets/${planetId}_ambient.mp3" else null
         val parentAmbient = if (parentId != null) "audio/planets/${parentId}_ambient.mp3" else null
@@ -331,11 +324,11 @@ private fun OnCraftApp(root: RootSlices) {
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(33L)
-            if (takeoffActive) {
-                takeoffProgress = (takeoffProgress + 0.05f).coerceAtMost(1f)
-                if (takeoffProgress >= 1f) {
-                    takeoffActive = false
-                    takeoffProgress = 1f   // оставить 1, пока следующий кадр не покажет ship в полный размер
+            if (navState.takeoffActive) {
+                navState.takeoffProgress = (navState.takeoffProgress + 0.05f).coerceAtMost(1f)
+                if (navState.takeoffProgress >= 1f) {
+                    navState.takeoffActive = false
+                    navState.takeoffProgress = 1f   // оставить 1, пока следующий кадр не покажет ship в полный размер
                 }
             }
         }
@@ -543,8 +536,7 @@ private fun OnCraftApp(root: RootSlices) {
                         if (cs != null && cs.isPlanning) {
                             sysSnap.endCombat()
                             worldState.clearCombat()
-                            pendingLandId = null
-                            pendingLandParentId = null
+                            navState.cancelLanding()
                         }
                     }
 
@@ -558,16 +550,16 @@ private fun OnCraftApp(root: RootSlices) {
                 }
 
                 // Auto-land when target reached.
-                val pending = pendingLandId
+                val pending = navState.pendingLandId
                 if (pending != null && session != null && session.canLand(pending)) {
                     // c.2.8: анимация посадки — fade + shrink за 30 тиков.
-                    if (!landingActive) {
-                        landingActive = true
-                        landingProgress = 0f
+                    if (!navState.landingActive) {
+                        navState.landingActive = true
+                        navState.landingProgress = 0f
                     }
-                    landingProgress = (landingProgress + 0.033f).coerceAtMost(1f)
+                    navState.landingProgress = (navState.landingProgress + 0.033f).coerceAtMost(1f)
 
-                    if (landingProgress >= 1f) {
+                    if (navState.landingProgress >= 1f) {
                         // Анимация закончилась — реальная посадка.
                         (session as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                             if (sysS.combatState != null) {
@@ -582,21 +574,15 @@ private fun OnCraftApp(root: RootSlices) {
                             val sysSession = session as? org.oncraft.app.system.SystemSession
                             sysSession?.clearAutopilot()
                             sysSession?.teleportPlayerTo(pending)
-                            currentPlanetId = pending
-                            currentParentPlanetId = pendingLandParentId
+                            navState.arriveAt(pending, navState.pendingLandParentId)
                             playerRefresh++
-                            pendingLandId = null
-                            pendingLandParentId = null
-                            // c.9.5: не сбрасываем landingActive — корабль останется
+                            // c.9.5: не сбрасываем navState.landingActive — корабль останется
                             // невидимым (alpha=0) пока идёт затемнение. Сбросит LaunchedEffect(screen).
                             navigateTo(Screen.Planet(pending))
                         }
                         is Result.Failure -> {
-                            landingActive = false
-                            landingProgress = 0f
+                            navState.cancelLanding()
                             System.err.println("[AutoLand] failed: ${r.error.message}")
-                            pendingLandId = null
-                            pendingLandParentId = null
                         }
                         }
                     }
@@ -881,8 +867,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                 )
                                             )
                                         }
-                                        currentPlanetId = null
-                                        currentParentPlanetId = null
+                                        navState.leavePlanet()
                                         // c.2.6: 1 час игрового времени за прыжок.
                                         (root.session.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
                                             target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
@@ -959,10 +944,10 @@ private fun OnCraftApp(root: RootSlices) {
                                     combatWaypoint = worldState.combatWaypoint,
                                     combatTarget = worldState.combatTarget,
                                     combatShots = worldState.combatShots,
-                                    landingProgress = landingProgress,
-                                    landingActive = landingActive,
-                                    takeoffProgress = takeoffProgress,
-                                    takeoffActive = takeoffActive,
+                                    landingProgress = navState.landingProgress,
+                                    landingActive = navState.landingActive,
+                                    takeoffProgress = navState.takeoffProgress,
+                                    takeoffActive = navState.takeoffActive,
                                     combatLastDamage = worldState.combatLastDamage,
     damageEventCounter = worldState.damageEventCounter,
     damagePopupIsShield = worldState.damagePopupIsShield,
@@ -979,8 +964,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         val sysNow = session as? org.oncraft.app.system.SystemSession
                                         // Автопилот к планете/луне с упреждением.
                                         session.setAutopilotTargetById(targetId)
-                                        pendingLandId = targetId
-                                        pendingLandParentId = parentId
+                                        navState.planLanding(targetId, parentId)
                                         // Ход должен идти, иначе tick не двигает корабль.
                                         if (sysNow != null && sysNow.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
                                             sysNow.startTurn()
@@ -1029,9 +1013,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             scope.launch {
                                                 when (val r = root.domain.galaxyEngine.takeOff()) {
                                                     is Result.Success -> {
-                                                        currentPlanetId = null
-                                                        currentParentPlanetId = null
-                                                        currentFacilityId = null
+                                                        navState.leavePlanet()
                                                         playerRefresh++
                                                         val sysId = r.value.currentSystemId
                                                         // c.3.2: 1 час за взлёт (симметрично посадке).
@@ -1041,8 +1023,8 @@ private fun OnCraftApp(root: RootSlices) {
                                                                 hudTimeTick = sysS.gameTime.tick
                                                                 paused = true
                                                             }
-                                                            takeoffProgress = 0f
-                                                            takeoffActive = true
+                                                            navState.takeoffProgress = 0f
+                                                            navState.takeoffActive = true
                                                             navigateTo(Screen.System(sysId))
                                                         } else {
                                                             System.err.println("[TakeOff] currentSystemId is blank, fallback to Galaxy")
@@ -1103,7 +1085,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             // lastHubFacilityId защищает от повторного открытия.
                                             if (hubDialogueId != null && lastHubFacilityId != s.facilityId) {
                                                 lastHubFacilityId = s.facilityId
-                                                currentFacilityId = s.facilityId
+navState.currentFacilityId = s.facilityId
                                                 activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
                                             }
                                         }
@@ -1156,7 +1138,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             objectiveHere = objectiveHere,
                                             totalTasksCount = storyMissions.size + availableQuests.size,
                                             onTalk = {
-                                                currentFacilityId = s.facilityId
+navState.currentFacilityId = s.facilityId
                                                 // TD-21.6-f: hub-диалог — через overlay (как auto-open).
                                                 val hubDialogueId = facility.hubDialogueId
                                                 val hubNpcId = facility.hubNpcId
@@ -1171,7 +1153,7 @@ private fun OnCraftApp(root: RootSlices) {
                                                 }
                                             },
                                             onTasks = {
-                                                currentFacilityId = s.facilityId
+navState.currentFacilityId = s.facilityId
                                                 navigateTo(Screen.TasksList(s.facilityId))
                                             },
                                             onMarket = if (facility.type == FacilityType.MARKET) {
@@ -1221,7 +1203,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             onBack = {
                                                 scope.launch {
                                                     root.domain.galaxyEngine.exitFacility()
-                                                    currentFacilityId = null
+navState.currentFacilityId = null
                                                     if (planetId != null) navigateTo(Screen.Planet(planetId))
                                                     else navigateTo(Screen.Galaxy)
                                                 }
@@ -1278,11 +1260,11 @@ private fun OnCraftApp(root: RootSlices) {
                                 onTickAdvance = { dialogueTick++ },
                                 onPlayerRefresh = { playerRefresh++ },
                                 onBack = {
-                                    val fid = currentFacilityId ?: ""
+                                    val fid = navState.currentFacilityId ?: ""
                                     if (fid.isNotBlank()) {
                                         navigateTo(Screen.Facility(fid))
                                     } else {
-                                        navigateTo(Screen.Planet(currentPlanetId ?: ""))
+                                        navigateTo(Screen.Planet(navState.currentPlanetId ?: ""))
                                     }
                                 },
                             )
