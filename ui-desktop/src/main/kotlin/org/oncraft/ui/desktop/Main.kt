@@ -136,8 +136,10 @@ fun main() = application {
 
 @Composable
 private fun OnCraftApp(root: RootSlices) {
-    var playerRefresh by remember { mutableStateOf(0) }
-    var hudTimeTick by remember { mutableLongStateOf(0L) }
+    // TD-74 Шов 3: оболочка приложения (счётчики, флаги, настройки) вынесена.
+    // Создаётся с настройками из SettingsStore — читаем один раз при входе.
+    val settingsStore = remember { org.oncraft.app.settings.SettingsStore(java.io.File(System.getProperty("oncraft.saves.dir") ?: "saves")) }
+    val appState = remember { org.oncraft.ui.desktop.world.AppShellState(settingsStore.load()) }
     val renderState = remember { org.oncraft.ui.desktop.render.RenderState() }
     val cameraState = remember { org.oncraft.ui.desktop.render.CameraState() }
     // Game speed multiplier (0.5x .. 5x). Tick rate is fixed (TickConfig.LOGIC_HZ).
@@ -150,8 +152,6 @@ private fun OnCraftApp(root: RootSlices) {
     val worldState = remember { org.oncraft.ui.desktop.world.SystemViewState() }
     var player by remember { mutableStateOf<PlayerState.Active?>(null) }
 
-    // TD-52 Ф3: сообщение об ошибке разблокировки.
-    var unlockError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
     }
@@ -185,16 +185,14 @@ private fun OnCraftApp(root: RootSlices) {
             }
         }
     }
-    // c.8.2: настройки.
-    val settingsStore = remember { org.oncraft.app.settings.SettingsStore(java.io.File(System.getProperty("oncraft.saves.dir") ?: "saves")) }
-    var appSettings by remember { mutableStateOf(settingsStore.load()) }
+    // c.8.2: настройки — перенесены в appState (TD-74 Шов 3).
 
     LaunchedEffect(Unit) {
-        org.oncraft.audio.AudioEngine.masterVolume = appSettings.masterVolume
-        org.oncraft.audio.AudioEngine.musicSpaceVolume = appSettings.musicSpaceVolume
-        org.oncraft.audio.AudioEngine.musicPlanetVolume = appSettings.musicPlanetVolume
-        org.oncraft.audio.AudioEngine.uiVolume = appSettings.uiVolume
-        org.oncraft.audio.AudioEngine.combatVolume = appSettings.combatVolume
+        org.oncraft.audio.AudioEngine.masterVolume = appState.appSettings.masterVolume
+        org.oncraft.audio.AudioEngine.musicSpaceVolume = appState.appSettings.musicSpaceVolume
+        org.oncraft.audio.AudioEngine.musicPlanetVolume = appState.appSettings.musicPlanetVolume
+        org.oncraft.audio.AudioEngine.uiVolume = appState.appSettings.uiVolume
+        org.oncraft.audio.AudioEngine.combatVolume = appState.appSettings.combatVolume
     }
     // TD-21.6-d: live PlayerState updates.
     // Обновляем player напрямую через scope.launch (Main dispatcher),
@@ -207,16 +205,15 @@ private fun OnCraftApp(root: RootSlices) {
             if (event is PlayerStateChangedEvent && event.playerId == localPlayerId) {
                 scope.launch {
                     player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
-                    playerRefresh++
+                    appState.refreshPlayer()
                 }
             }
         })
         onDispose { unsub() }
     }
-    var showSettings by remember { mutableStateOf(false) }
     val currentSessionForHud by produceState<org.oncraft.app.system.SystemSession?>(
         initialValue = null,
-        screen, playerRefresh
+        screen, appState.playerRefresh
     ) {
         value = try {
             val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
@@ -225,7 +222,7 @@ private fun OnCraftApp(root: RootSlices) {
         } catch (e: Exception) { null }
     }
 
-    val gameTimeStr = remember(hudTimeTick, currentSessionForHud) {
+    val gameTimeStr = remember(appState.hudTimeTick, currentSessionForHud) {
         currentSessionForHud?.time?.formattedCalendar()
     }
     // TD-74 Шов 3: состояние локации (посадка/взлёт/facility) вынесено.
@@ -233,7 +230,7 @@ private fun OnCraftApp(root: RootSlices) {
     // TD-74 Шов 3: состояние диалогов/квестов вынесено.
     // Имя qState — чтобы не конфликтовать с локальной questState из produceState ниже.
     val qState = remember { org.oncraft.ui.desktop.world.QuestDialogueState() }
-    var currentLanguage by remember { mutableStateOf(appSettings.language) }
+    var currentLanguage by remember { mutableStateOf(appState.appSettings.language) }
     val messages = remember(currentLanguage) {
         MessagesRegistry.forLocale(currentLanguage)
     }
@@ -380,11 +377,11 @@ private fun OnCraftApp(root: RootSlices) {
                 org.oncraft.session.api.WorldPhase.RESOLVING -> {
                     worldState.autoContinue = false
                     sys.requestPauseAfterTurn()
-                    playerRefresh++
+                    appState.refreshPlayer()
                 }
                 org.oncraft.session.api.WorldPhase.PLANNING -> {
                     sys.startTurn()
-                    playerRefresh++
+                    appState.refreshPlayer()
                 }
             }
             return@collect
@@ -436,7 +433,7 @@ private fun OnCraftApp(root: RootSlices) {
                     renderState.capturePrev(session)
                     val hadTarget = session.playerShip()?.targetCoordinates != null
                     session.tick(1)
-                    hudTimeTick = session.gameTime.tick
+                    appState.hudTimeTick = session.gameTime.tick
                     val hasTarget = session.playerShip()?.targetCoordinates != null
                     if (hadTarget && !hasTarget && (session as? org.oncraft.app.system.SystemSession)?.combatState == null) {
                         // KR2-style: arrival pauses the game for next order.
@@ -559,7 +556,7 @@ private fun OnCraftApp(root: RootSlices) {
                                 worldState.clearCombat()
                             }
                             sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
-                            hudTimeTick = sysS.gameTime.tick
+                            appState.hudTimeTick = sysS.gameTime.tick
                         }
                         when (val r = root.domain.galaxyEngine.land(pending)) {
                         is Result.Success -> {
@@ -567,7 +564,7 @@ private fun OnCraftApp(root: RootSlices) {
                             sysSession?.clearAutopilot()
                             sysSession?.teleportPlayerTo(pending)
                             navState.arriveAt(pending, navState.pendingLandParentId)
-                            playerRefresh++
+                            appState.refreshPlayer()
                             // c.9.5: не сбрасываем navState.landingActive — корабль останется
                             // невидимым (alpha=0) пока идёт затемнение. Сбросит LaunchedEffect(screen).
                             navigateTo(Screen.Planet(pending))
@@ -709,11 +706,11 @@ private fun OnCraftApp(root: RootSlices) {
                             }
                         }
                     }
-                    playerRefresh++
+                    appState.refreshPlayer()
                 },
                 autoContinue = worldState.autoContinue,
                 onToggleAutoContinue = { worldState.autoContinue = !worldState.autoContinue },
-                onSettingsClick = { showSettings = true },
+                onSettingsClick = { appState.showSettings = true },
                 // TD-65 §8: кнопки центрирования камеры.
                 onCenterClick = { cameraState.centerOnPlayer() },
                 onCenterNearestEnemy = {
@@ -768,18 +765,18 @@ private fun OnCraftApp(root: RootSlices) {
             )
         }   // c.9.7: закрывает if (screen !is Screen.MainMenu)
         // c.8.2: диалог настроек — п��верх всего.
-        if (showSettings) {
+        if (appState.showSettings) {
             SettingsDialog(
-                settings = appSettings,
+                settings = appState.appSettings,
                 currentLanguage = currentLanguage,
                 messages = messages,
                 onSettingsChange = { newSettings ->
-                    appSettings = newSettings
+                    appState.appSettings = newSettings
                     settingsStore.save(newSettings)
                     currentLanguage = newSettings.language
                     root.content.questSource.language = newSettings.language
                 },
-                onClose = { showSettings = false }
+                onClose = { appState.showSettings = false }
             )
         }
         if (screen is Screen.MainMenu) {
@@ -788,7 +785,7 @@ private fun OnCraftApp(root: RootSlices) {
                 hasSave = false,
                 onPlay = { navigateTo(Screen.Galaxy) },
                 onContinue = { navigateTo(Screen.Galaxy) },
-                onSettings = { showSettings = true },
+                onSettings = { appState.showSettings = true },
                 onExit = { kotlin.system.exitProcess(0) }
             )
             return
@@ -863,7 +860,7 @@ private fun OnCraftApp(root: RootSlices) {
                                         // c.2.6: 1 час игрового времени за прыжок.
                                         (root.session.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
                                             target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
-                                            hudTimeTick = target.gameTime.tick
+                                            appState.hudTimeTick = target.gameTime.tick
                                             paused = true
                                         }
                                     }
@@ -962,7 +959,7 @@ private fun OnCraftApp(root: RootSlices) {
                                             sysNow.startTurn()
                                         }
                                         paused = false
-                                        playerRefresh++
+                                        appState.refreshPlayer()
                                     },
                                 )
                                 if (paused) {
@@ -1006,13 +1003,13 @@ private fun OnCraftApp(root: RootSlices) {
                                                 when (val r = root.domain.galaxyEngine.takeOff()) {
                                                     is Result.Success -> {
                                                         navState.leavePlanet()
-                                                        playerRefresh++
+                                                        appState.refreshPlayer()
                                                         val sysId = r.value.currentSystemId
                                                         // c.3.2: 1 час за взлёт (симметрично посадке).
                                                         if (sysId.isNotBlank()) {
                                                             (root.session.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                                                                 sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
-                                                                hudTimeTick = sysS.gameTime.tick
+                                                                appState.hudTimeTick = sysS.gameTime.tick
                                                                 paused = true
                                                             }
                                                             navState.takeoffProgress = 0f
@@ -1182,7 +1179,7 @@ navState.currentFacilityId = s.facilityId
                                                                 } else {
                                                                     System.err.println("[Mission] activeBefore not found for $missionId")
                                                                 }
-                                                                playerRefresh++
+                                                                appState.refreshPlayer()
                                                                 qState.refreshMissions()
                                                             }
                                                         }
@@ -1219,7 +1216,7 @@ navState.currentFacilityId = null
                                                     qState.closeDialogue()
                                                 },
                                                 onTickAdvance = { qState.dialogueTick++ },
-                                                onPlayerRefresh = { playerRefresh++ },
+                                                onPlayerRefresh = { appState.refreshPlayer() },
                                                 onBack = {
                                                     // Закрытие оверлея — просто снимаем, без navigateTo.
                                                     qState.activeDialogueOverlay = null
@@ -1249,7 +1246,7 @@ navState.currentFacilityId = null
                                 onSessionCreated = { qState.dialogueSessionId = it },
                                 onSessionCleared = { qState.dialogueSessionId = null },
                                 onTickAdvance = { qState.dialogueTick++ },
-                                onPlayerRefresh = { playerRefresh++ },
+                                onPlayerRefresh = { appState.refreshPlayer() },
                                 onBack = {
                                     val fid = navState.currentFacilityId ?: ""
                                     if (fid.isNotBlank()) {
@@ -1262,7 +1259,7 @@ navState.currentFacilityId = null
                         }
                         is Screen.TasksList -> {
                             // c.11.1: suspend-вызовы через produceState.
-                            val tasksData by produceState<TasksData?>(initialValue = null, screen, qState.missionTick, playerRefresh) {
+                            val tasksData by produceState<TasksData?>(initialValue = null, screen, qState.missionTick, appState.playerRefresh) {
                                 val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
                                 val allQ = root.content.questIndexSource.scan(currentLanguage)
                                 val qctx = org.oncraft.quest.model.QuestTriggerContext(
@@ -1460,7 +1457,7 @@ navState.currentFacilityId = null
                                             val r = root.domain.missionEngine.accept(missionId, prog)
                                             if (r is Result.Success) {
                                                 root.session.playerEngine.restore(p.withMissionLog(r.value))
-                                                playerRefresh++
+                                                appState.refreshPlayer()
                                                 qState.missionTick++
                                             } else if (r is Result.Failure) {
                                                 System.err.println("[Mission] accept failed: ${r.error.message}")
@@ -1908,13 +1905,13 @@ navState.currentFacilityId = null
                                                     version = newState.version + 1,
                                                 )
                                                 root.session.playerEngine.restore(finalState)
-                                                unlockError = null
+                                                appState.unlockError = null
                                             } else {
-                                                unlockError = "Мало кредитов: нужно $cost"
+                                                appState.unlockError = "Мало кредитов: нужно $cost"
                                             }
                                         }
                                     },
-                                    unlockError = unlockError,
+                                    unlockError = appState.unlockError,
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }
