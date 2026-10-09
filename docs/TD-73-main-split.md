@@ -1,6 +1,34 @@
 # TD-73 — Разбиение Main.kt (God Object)
 
 Дата: 2026-10-07
+Статус: **in progress** — шаги 1-4 сделаны, 5-8 остались
+Связанные: TD-6c (slices), TD-63, TD-65, TD-74
+
+## Сделано
+
+| Шаг | Что | Коммит |
+|---|---|---|
+| 1 | Screen, AppState, TasksData, PlanetUiState, GalaxyLoadState → nav/ + state/ | `faf4227` |
+| 2 | computeMissionDestination, missionNextSystem → missions/MissionRouting.kt | `1cd1734` |
+| 3 | DialogueHost → dialogue/DialogueHost.kt | `c07ede9` |
+| 4 | Сигналы ввода + KeyEventDispatcher → input/ | `9adbd2f` |
+
+**Main.kt: 2253 → 1835 строк** (по состоянию на e7b5b33).
+
+## Осталось
+
+- Шаг 5 (загрузка галактики) — частично покрыт выносом состояний в TD-74 Шов 3
+- Шаг 6 (обработчики кликов) — выполнено в рамках TD-74 (MapInputController)
+- Шаг 7 (tick loop) — НЕ сделан
+- Шаг 8 (роутинг экранов) — НЕ сделан
+
+⚠️ Перед шагом 7 нужен `WorldScreenState` — иначе tick loop придётся выносить с ~15 параметрами и потом переделывать.
+
+---
+
+# TD-73 — исходный план (для истории)
+
+Дата: 2026-10-07
 Статус: design
 Связанные: TD-6c (slices), TD-63, TD-65
 

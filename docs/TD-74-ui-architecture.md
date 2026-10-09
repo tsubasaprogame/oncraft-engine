@@ -1,6 +1,60 @@
 # TD-74 — UI-архитектура: ассеты, экран системы, состояние
 
 Дата: 2026-10-07
+Статус: **in progress** — Шов 1 и Шов 3 сделаны, Шов 2 частично
+Связанные: TD-73 (разбиение Main.kt), TD-65 (управление), TD-52-polish
+
+## Сделано
+
+**Шов 1 — Ассеты (полностью, `01093c8`, `d491ee5`)**
+
+- `render/AssetResolver.kt` — единая точка получения спрайтов:
+  `resolve(registry, ref, vararg types)`, `resolveByConvention(id, template)`,
+  `resolveFrames(basePath, count)` для анимации. Есть кэш резолва.
+- Хардкод путей убран из 5 файлов: SystemMapView (6 мест), MainMenu, PlanetScreen, FacilityScreen.
+- Найдены и исправлены **сломанные дефолты**: `ship.json` (`ships/default` без расширения),
+  `npc.json` (`npcs/default`). Добавлены `ship_player.json`, `planet_clouds.json`, `background_galaxy.json`.
+- **Своя графика теперь = правка JSON, без кода.**
+
+**Шов 3 — Состояние (`4ce1664`, `127f28f`, `1979974`, `815cd67`)**
+
+32 поля вынесены в 4 класса (пакет `world/`):
+
+| Класс | Полей | Что |
+|---|---|---|
+| `SystemViewState` | 10 | бой/мир: waypoint, target, shots, damage, autoContinue, pendingAbort |
+| `NavigationState` | 9 | локация: planet/facility, посадка, взлёт |
+| `QuestDialogueState` | 8 | диалоги, квесты, миссии |
+| `AppShellState` | 5 | playerRefresh, hudTimeTick, unlockError, showSettings, appSettings |
+
+**Шов 2 — Экран системы (частично, 7 коммитов)**
+
+`SystemMapView.kt`: **1723 → 1160 строк**. Создан пакет `systemmap/`:
+
+| Файл | Строк | Что |
+|---|---|---|
+| `SpriteDrawing.kt` | 42 | drawSpriteAt с пропорциями |
+| `RmbMenuItems.kt` | 115 | 4 контекстных набора RMB |
+| `HoverTooltip.kt` | 85 | resolveHoverTarget, buildShipTooltip |
+| `SystemMapHud.kt` | 151 | RmbMenu, HoverTooltip компоненты |
+| `CombatOverlay.kt` | 99 | фаза + панель цели |
+| `MapCoordinates.kt` | 79 | toScreen, screenToWorld, shipColor, celestialPos |
+| `MapInputController.kt` | 147 | логика жестов → InputEffect |
+| `SystemMapStaticLayers.kt` | 136 | фон, звезда, jump points, станции |
+
+## Осталось
+
+**Шов 2, остаток (TD-76):** планеты, луны, корабли, траектории, эффекты (~600 строк)
+внутри Canvas. Зависят от ~15 локальных переменных (анимации урона, trails, взрывы).
+Требует сначала вынести состояние в класс, потом разбивать на DrawScope-слои.
+
+**Спрайт-листы/атласы** — `resolveFrames` есть, но не используется нигде.
+
+---
+
+# TD-74 — исходный план (для истории)
+
+Дата: 2026-10-07
 Статус: design
 Связанные: TD-73 (разбиение Main.kt), TD-65 (управление), TD-52-polish
 

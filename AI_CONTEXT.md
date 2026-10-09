@@ -1,6 +1,6 @@
-OnCraft — AI Context (2026-10-06, v8.16)
+OnCraft — AI Context (2026-10-07, v8.17)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-57 ЗАКРЫТО. Pure function resolveCelestialHit() в :space-model/hit, screen-space, 7 unit-тестов. Удалены 6 кириллических комментариев с формулами. Single-click = waypoint (не посадка) в бою и вне боя. Double = посадка. Следующее: TD-56 (маркеры планет) → TD-21.7 (flag storage) → 20.7a.
+Обновлён: TD-63 шаг 5 ЗАКРЫТО (слияние боя). TD-64 ЗАКРЫТО. TD-65 шаги 1-4 СДЕЛАНЫ. TD-74 Шов 1-3 СДЕЛАНЫ (UI-архитектура). Масштабный рефакторинг UI: Main.kt 2253→1835, SystemMapView 1723→1160, создано 20+ модулей. Следующее: TD-54 (NPC AI) → TD-65 панель пушек → TD-20.7a.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -709,6 +709,14 @@ TD-70: Мёртвый CombatSession.kt. После слияния (59a2328) кл
 TD-71: Фракция планеты. §2.5 требует фракцию в тултипе планеты, но у Planet такого поля нет — есть только facilities. Решить: поле в модели или вывод из фракций facilities. ~2 ч.
 
 TD-72: ЗАКРЫТО (7b7ade2). Сектор переименован «Атаковать авто» → «Атаковать», авто-старт боя убран. Теперь только combatSetTarget(shipId), бой начинается отдельно — как в §1.
+
+TD-73: Разбиение Main.kt (God Object). Design: docs/TD-73-main-split.md. Шаги 1-4 СДЕЛАНЫ: модели Screen/AppState/TasksData/PlanetUiState/GalaxyLoadState (faf4227), MissionRouting (1cd1734), DialogueHost (c07ede9), сигналы ввода + KeyEventDispatcher (9adbd2f). Main.kt 2253→1835. ОСТАЛОСЬ: шаг 7 (tick loop) и шаг 8 (роутинг экранов) — см. TD-74.
+
+TD-74: UI-архитектура (ассеты, экран системы, состояние). Design: docs/TD-74-ui-architecture.md. Шов 1 СДЕЛАН (01093c8, d491ee5): AssetResolver — единая точка спрайтов, гибрид AssetRef+fallback по типу, поддержка анимации resolveFrames; убран хардкод из 5 UI-файлов; исправлены сломанные пути ship.json/npc.json. Шов 3 СДЕЛАН (4ce1664, 127f28f, 1979974, 815cd67): 32 поля состояния в 4 класса — SystemViewState, NavigationState, QuestDialogueState, AppShellState. Шов 2 СДЕЛАН ЧАСТИЧНО (e848d5f, 3602290, 919defb, 3cb2e38, 5d7f9b3, c88ac3d, 45be263): SystemMapView 1723→1160, вынесены спрайты/RMB-пункты/тултипы/HUD-оверлеи/CombatOverlay/координаты/MapInputController/статические слои. ОСТАЛОСЬ: Canvas — планеты/луны/корабли/эффекты (~600 строк, зависят от ~15 локальных переменных).
+
+TD-75: Мёртвые i18n-ключи. После TD-64 не используются: ui.pause, ui.resume, ui.time_speed. Удалить или проверить переиспользование. ~30 мин.
+
+TD-76: Canvas-слои экрана системы. Остаток TD-74 Шов 2: планеты, луны, корабли, траектории, эффекты урона (~600 строк) в SystemMapView. Требует сначала вынести ~15 переменных состояния в класс, потом разбить на DrawScope-слои. ~4-6 ч.
 
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
