@@ -182,9 +182,22 @@ class NpcNavigatorTest {
     }
 
     @Test
-    fun `WaitAt returns null to stand still`() {
-        // TD-79a: WaitAt = «стоять на месте», НЕ «лететь к объекту».
-        // Раньше возвращались координаты объекта → NPC втыкался в цель.
+    fun `WaitAt at station returns null to stand still`() {
+        // TD-79a (Вариант B): WaitAt для СТАТИЧНОЙ цели (станция) = стоять на месте.
+        val system = mockStarSystemWithStation("station-1", x = 500, y = 600)
+        val waypoint = NpcNavigator.waypointFor(
+            goal = NpcGoal.WaitAt("station-1", untilTick = 1000),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemState(),
+            systemMap = system,
+            tick = 0
+        )
+        assertNull(waypoint)
+    }
+
+    @Test
+    fun `WaitAt at moving planet follows it`() {
+        // TD-79a (Вариант B): WaitAt для ДВИЖУЩЕЙСЯ цели (планета) = следуем.
         val system = mockStarSystemWithPlanet("wait-planet", x = 500, y = 600)
         val waypoint = NpcNavigator.waypointFor(
             goal = NpcGoal.WaitAt("wait-planet", untilTick = 1000),
@@ -193,7 +206,77 @@ class NpcNavigatorTest {
             systemMap = system,
             tick = 0
         )
-        assertNull(waypoint)
+        assertEquals(Coordinates(500, 600), waypoint)
+    }
+
+    @Test
+    fun `isStaticTarget true for station false for planet`() {
+        val stationSystem = mockStarSystemWithStation("station-1", x = 500, y = 600)
+        val planetSystem = mockStarSystemWithPlanet("planet-1", x = 500, y = 600)
+
+        assertTrue(NpcNavigator.isStaticTarget("station-1", stationSystem))
+        assertFalse(NpcNavigator.isStaticTarget("planet-1", planetSystem))
+    }
+
+    @Test
+    fun `TravelTo moon returns moon absolute position`() {
+        // TD-79a: луна — валидная цель; позиция = родитель + смещение по орбите.
+        val system = mockStarSystemWithMoon("parent-planet", "luna")
+        val waypoint = NpcNavigator.waypointFor(
+            goal = NpcGoal.TravelTo("luna", initialDistance = 500.0),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemState(),
+            systemMap = system,
+            tick = 0
+        )
+        assertNotNull(waypoint)
+        // Планета в (1000, 1000) = центр орбиты луны; смещение по орбите (радиус 100)
+        // на tick=0 (phase0=0) → луна в (1100, 1000).
+        assertEquals(Coordinates(1100, 1000), waypoint)
+    }
+
+    @Test
+    fun `WaitAt at moving moon follows it`() {
+        // TD-79a (Вариант B): луна движется → waypoint обновляется каждый тик.
+        val system = mockStarSystemWithMoon("parent-planet", "luna")
+        val atTick0 = NpcNavigator.waypointFor(
+            goal = NpcGoal.WaitAt("luna", untilTick = 1000),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemState(),
+            systemMap = system,
+            tick = 0
+        )
+        val atTickQuarter = NpcNavigator.waypointFor(
+            goal = NpcGoal.WaitAt("luna", untilTick = 1000),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemState(),
+            systemMap = system,
+            tick = 25  // четверть оборота (periodTicks=100)
+        )
+        assertNotNull(atTick0)
+        assertNotNull(atTickQuarter)
+        assertNotEquals(atTick0, atTickQuarter, "Moon waypoint must update as it orbits")
+    }
+
+    @Test
+    fun `WaitAt follows moon but quantizes waypoint to 5-tick grid`() {
+        // TD-79a фикс A: в пределах одной 5-тиковой ячейки waypoint НЕ меняется
+        // (анти-дрожание), но между ячейками — обновляется (слежение работает).
+        val system = mockStarSystemWithMoon("parent-planet", "luna")
+
+        fun wp(tick: Long): Coordinates? = NpcNavigator.waypointFor(
+            goal = NpcGoal.WaitAt("luna", untilTick = 10_000),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemState(),
+            systemMap = system,
+            tick = tick
+        )
+
+        // Тики 3 и 4 — одна ячейка [0..4] → одинаковый waypoint.
+        assertEquals(wp(3), wp(4), "Waypoint must be stable within a 5-tick cell")
+        // Тики 4 и 5 — разные ячейки → waypoint может отличаться (слежение).
+        // (проверяем только что вызов не падает и даёт не-null)
+        assertNotNull(wp(5))
     }
 
     // Helper: create empty mock SystemState
@@ -277,6 +360,45 @@ class NpcNavigatorTest {
             planets = emptyList(),
             jumpPoints = emptyList(),
             stations = listOf(station),
+            asteroidFields = emptyList()
+        )
+    }
+
+    // Helper: create mock StarSystem with one planet that has one moon.
+    // Planet at (1000, 1000); moon orbits it in a circle of radius 100, period 100 ticks.
+    private fun mockStarSystemWithMoon(planetId: String, moonId: String): StarSystem {
+        val moon = Moon(
+            id = moonId,
+            name = moonId,
+            type = PlanetType.MOON,
+            radius = 10,
+            orbit = Orbit(
+                centerX = 0.0,
+                centerY = 0.0,
+                radius = 100.0,
+                periodTicks = 100L,
+                phase0 = 0.0,
+                clockwise = false
+            )
+        )
+        val planet = Planet(
+            id = planetId,
+            name = planetId,
+            type = PlanetType.ROCKY,
+            coordinates = Coordinates(1000, 1000),
+            radius = 50,
+            orbit = null,  // fixed parent position
+            facilities = emptyList(),
+            moons = listOf(moon)
+        )
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000,
+            planets = listOf(planet),
+            jumpPoints = emptyList(),
+            stations = emptyList(),
             asteroidFields = emptyList()
         )
     }

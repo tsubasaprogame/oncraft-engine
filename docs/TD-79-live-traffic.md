@@ -172,6 +172,41 @@ data class JumpTo(
 
 ## 4. Этапы
 
+### 4.0. TD-79a-лёгкий: луны как торговые точки ✅ DONE (2026-10-08)
+
+**Решение пользователя:** луны — самостоятельные торговые точки.
+Ресурсы/economy — следующая итерация, сейчас НЕ трогаем.
+
+**Что сделано (без ангаров — маленький шаг до полноценного TD-79a):**
+
+1. **Пул целей TRADER** = `systemMap.stations` + `systemMap.allMoons()`.
+   Цель = `stationId` ИЛИ `moonId` (facilities НЕ используются — это отдельная модель).
+2. **Пул целей CIVILIAN** = `systemMap.planets` + `systemMap.allMoons()`.
+3. **`NpcNavigator.waypointToObject`** ищет объект также среди лун
+   (позиция = `planet.positionOfMoonFloat(moon, tick)` — луна движется).
+4. **`approached` упрощён до `dist < 50.0`** (без дельты 5.0) — работает
+   и для статичных, и для движущихся целей.
+5. **`NpcNavigator.waypointFor(WaitAt)`** (Вариант B):
+   - статичная цель (станция, `isStaticTarget`) → `null` (стоим);
+   - движущаяся цель (луна/планета) → текущая позиция цели (следуем).
+6. **Тесты:** TRADER targets moon when no stations; TRADER docks at moving moon
+   by dist only; TRADER picks from stations+moons pool; WaitAt follows moving moon;
+   isStaticTarget station/planet; CIVILIAN single-planet extends WaitAt.
+
+**Найденные факты о лунах:** `StarSystem.findMoon(id)` / `allMoons()` есть;
+в контенте луны в `sol.json` (luna, phobos), `ironhold.json`, `tau_ceti.json`,
+`alpha_centauri.json`. Орбиты: Luna `periodTicks=3240` (=36 ходов),
+Phobos `1200`. **Луны движутся → слежение нужно.**
+
+**Анти-дрожание (фикс A, применён):** при WaitAt-follow у движущейся цели
+waypoint теперь квантуется на сетку 5 тиков (`NpcNavigator.FOLLOW_TICK_GRID`),
+чтобы корабль не подруливал каждый тик. Обоснование: int-позиция луны меняется
+~раз в 10 тиков, а пересчёт каждый тик давал микро-довороты. Статус: применено
+превентивно по решению пользователя, ждёт визуальной оценки.
+
+**Статус:** реализовано, визуально подтверждено (трейдеры летят к лунам,
+слежение работает). Закоммичено в ветке `td-79a-moons`.
+
 ### 4.1. TD-79a — Ангары и вылет по таймеру
 
 **Цель:** NPC появляется в игре **из ангара**, а не из пустоты.
