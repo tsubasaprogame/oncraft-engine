@@ -42,12 +42,13 @@ class NpcBrainTest {
 
     @Test
     fun `stub considerations produce Idle`() {
-        // 6.1: все considerations — заглушки, решение всегда Idle.
+        // Только заглушки (без TRADE/FLEE) → Idle.
         NpcBrain.debugEnabled = false
-        assertEquals(NpcGoal.Idle, NpcBrain.decide(ctx(NpcRole.TRADER)))
-        assertEquals(NpcGoal.Idle, NpcBrain.decide(ctx(NpcRole.PIRATE)))
-        assertEquals(NpcGoal.Idle, NpcBrain.decide(ctx(NpcRole.PATROL)))
-        assertEquals(NpcGoal.Idle, NpcBrain.decide(ctx(NpcRole.CIVILIAN)))
+        val stubs = listOf(
+            PursueConsideration, PatrolConsideration, DefendConsideration, IdleConsideration
+        )
+        assertEquals(NpcGoal.Idle, NpcBrain.decideWith(stubs, ctx(NpcRole.TRADER)))
+        assertEquals(NpcGoal.Idle, NpcBrain.decideWith(stubs, ctx(NpcRole.PIRATE)))
     }
 
     @Test
@@ -67,10 +68,8 @@ class NpcBrainTest {
     }
 
     @Test
-    fun `all stub considerations have score zero`() {
+    fun `stub considerations have score zero`() {
         val c = ctx(NpcRole.TRADER)
-        assertEquals(0f, TradeConsideration.score(c))
-        assertEquals(0f, FleeConsideration.score(c))
         assertEquals(0f, PursueConsideration.score(c))
         assertEquals(0f, PatrolConsideration.score(c))
         assertEquals(0f, DefendConsideration.score(c))

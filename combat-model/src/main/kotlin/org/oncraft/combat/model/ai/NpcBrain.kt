@@ -38,10 +38,10 @@ object NpcBrain {
      * Выбрать goal для NPC.
      *
      * @param ctx снимок окружения (включая `currentGoal` для гистерезиса)
-     * @param logger опциональный приёмник debug-строк (напр. NpcDebugLog). null → println.
+     * @param logger опциональный приёмник debug-строк. null → NpcBrainLog (stdout).
      */
     fun decide(ctx: NpcContext, logger: ((String) -> Unit)? = null): NpcGoal =
-        decideWith(considerations, ctx, logger)
+        decideWith(considerations, ctx, logger ?: NpcBrainLog::log)
 
     /**
      * Ядро алгоритма с произвольным набором considerations (для тестов и будущей конфигурации).
@@ -95,7 +95,7 @@ object NpcBrain {
 
     private fun ensureWarn(logger: ((String) -> Unit)?, msg: String) {
         val line = "[NpcBrain][WARN] $msg"
-        if (logger != null) logger(line) else println(line)
+        if (logger != null) logger(line) else NpcBrainLog.log(line)
     }
 
     private fun logTop(
@@ -113,6 +113,6 @@ object NpcBrain {
             .joinToString(", ") { (c, s) -> "${c.type}=${"%.2f".format(s)}" }
         val line = "[NpcBrain] ${ctx.self.ship.shipId} role=${ctx.self.role} " +
             "chosen=$chosen${if (kept) "(kept)" else ""} top3=[$top3]"
-        if (logger != null) logger(line) else println(line)
+        if (logger != null) logger(line) else NpcBrainLog.log(line)
     }
 }

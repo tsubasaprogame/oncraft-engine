@@ -1,0 +1,203 @@
+package org.oncraft.combat.model.ai
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.*
+import org.oncraft.entity.model.Coordinates
+import org.oncraft.ship.model.ShipInstance
+import org.oncraft.space.model.*
+import org.oncraft.system.state.ControllerType
+import org.oncraft.system.state.ShipInSpace
+import org.oncraft.system.state.SystemState
+import org.oncraft.system.state.Velocity
+import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.world.model.*
+import kotlin.random.Random
+
+/**
+ * TD-81 (этап 6.2): изолированные тесты TradeConsideration / FleeConsideration
+ * и интеграция NpcBrain (TRADER рядом с пиратом → Flee побеждает).
+ */
+class TradeAndFleeConsiderationTest {
+
+    private fun ship(
+        id: String, x: Int, y: Int, controller: ControllerType, faction: String
+    ): ShipInSpace = ShipInSpace(
+        shipId = id,
+        ship = ShipInstance(id = id, templateId = "scout", name = id),
+        coordinates = Coordinates(x, y),
+        velocity = Velocity.ZERO,
+        heading = 0.0,
+        controller = controller,
+        faction = faction
+    )
+
+    private fun registryWith(vararg entries: Triple<String, NpcRole, Float>): InstanceRegistry {
+        val reg = InstanceRegistry()
+        for ((id, role, raid) in entries) {
+            reg.add(
+                PersistentInstance(
+                    instanceId = id, blueprintId = "bp",
+                    location = InstanceLocation.InSystem("sys", Coordinates(0, 0)),
+                    state = InstanceState.ALIVE
+                )
+            )
+            reg.updateState(id, NpcState(role = role, goal = NpcGoal.Idle, raidTendency = raid))
+        }
+        return reg
+    }
+
+    private fun systemWithStation(): StarSystem = StarSystem(
+        id = "sys", name = "Sys", width = 2000, height = 2000,
+        stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(1000, 1000)))
+    )
+
+    private fun ctx(
+        selfShip: ShipInSpace,
+        role: NpcRole,
+        goal: NpcGoal = NpcGoal.Idle,
+        nearby: List<ShipInSpace> = emptyList(),
+        registry: InstanceRegistry? = null,
+        fleeing: Boolean = false,
+        system: StarSystem = systemWithStation()
+    ): NpcContext {
+        val state = NpcState(role = role, goal = goal, isFleeing = fleeing)
+        return NpcContext(
+            self = NpcSelf(ship = selfShip, state = state, role = role),
+            system = system,
+            systemState = SystemState(systemId = "sys"),
+            nearby = nearby,
+            tick = 0,
+            currentGoal = goal,
+            registry = registry,
+            rng = Random(1)
+        )
+    }
+
+    // ---- TradeConsideration ----
+
+    @Test
+    fun `Trade idle proposes TravelTo to a hangar object with initialDistance`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val c = ctx(trader, NpcRole.TRADER, goal = NpcGoal.Idle)
+        val goal = TradeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.TravelTo, "Got: $goal")
+        goal as NpcGoal.TravelTo
+        assertEquals("station-1", goal.objectId)
+        assertNotNull(goal.initialDistance)
+    }
+
+    @Test
+    fun `Trade TravelTo near target switches to DockAt`() {
+        val trader = ship("t1", 980, 1000, ControllerType.AI_TRADER, "merchants")
+        val goal = NpcGoal.TravelTo("station-1", initialDistance = 900.0)
+        val c = ctx(trader, NpcRole.TRADER, goal = goal)
+        val next = TradeConsideration.propose(c)
+        assertTrue(next is NpcGoal.DockAt, "Got: $next")
+    }
+
+    @Test
+    fun `Trade DockAt switches to Landing`() {
+        val trader = ship("t1", 980, 1000, ControllerType.AI_TRADER, "merchants")
+        val c = ctx(trader, NpcRole.TRADER, goal = NpcGoal.DockAt("station-1", DockReason.TRADE))
+        val next = TradeConsideration.propose(c)
+        assertTrue(next is NpcGoal.Landing, "Got: $next")
+    }
+
+    @Test
+    fun `Trade score is zero while fleeing`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        assertEquals(0f, TradeConsideration.score(ctx(trader, NpcRole.TRADER, fleeing = true)))
+        assertTrue(TradeConsideration.score(ctx(trader, NpcRole.TRADER, fleeing = false)) > 0f)
+    }
+
+    @Test
+    fun `Trade CIVILIAN targets planets plus moons not only hangars`() {
+        val planet = Planet(
+            id = "p1", name = "p1", type = PlanetType.ROCKY,
+            coordinates = Coordinates(300, 300), radius = 50, orbit = null,
+            facilities = emptyList(),
+            moons = listOf(Moon(id = "m1", name = "m1", radius = 10, orbit = null))
+        )
+        val sys = StarSystem(id = "sys", name = "Sys", width = 2000, height = 2000, planets = listOf(planet))
+        val civ = ship("c1", 100, 100, ControllerType.AI_CIVILIAN, "neutral")
+        val goal = TradeConsideration.propose(ctx(civ, NpcRole.CIVILIAN, system = sys))
+        assertTrue(goal is NpcGoal.TravelTo, "Got: $goal")
+        assertTrue((goal as NpcGoal.TravelTo).objectId in listOf("p1", "m1"))
+    }
+
+    // ---- FleeConsideration ----
+
+    @Test
+    fun `Flee scores zero when no hostile pirate`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val c = ctx(trader, NpcRole.TRADER, nearby = emptyList())
+        assertEquals(0f, FleeConsideration.score(c))
+        assertNull(FleeConsideration.propose(c))
+    }
+
+    @Test
+    fun `Flee scores high with hostile aggressive pirate in radius and proposes FleeFrom`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
+        assertTrue(FleeConsideration.score(c) > 0f)
+        assertTrue(FleeConsideration.propose(c) is NpcGoal.FleeFrom)
+    }
+
+    @Test
+    fun `Flee ignores peaceful pirate`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 0.1f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
+        assertEquals(0f, FleeConsideration.score(c))
+    }
+
+    @Test
+    fun `Flee near hangar proposes DockAt not FleeFrom`() {
+        val trader = ship("t1", 980, 1000, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 1050, 1000, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.DockAt, "Near hangar, flee must DockAt. Got: $goal")
+    }
+
+    // ---- NpcBrain integration ----
+
+    @Test
+    fun `NpcBrain TRADER near pirate chooses Flee`() {
+        NpcBrain.debugEnabled = false
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(
+            trader, NpcRole.TRADER,
+            goal = NpcGoal.Idle, nearby = listOf(trader, pirate), registry = reg
+        )
+        val goal = NpcBrain.decide(c)
+        assertTrue(goal is NpcGoal.FleeFrom, "TRADER with pirate nearby must flee. Got: $goal")
+    }
+
+    @Test
+    fun `NpcContext currentGoal reflects self state goal for hysteresis`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val goal = NpcGoal.TravelTo("station-1", initialDistance = 500.0)
+        val c = ctx(trader, NpcRole.TRADER, goal = goal)
+        assertEquals(goal, c.currentGoal)
+        assertEquals(c.self.state.goal, c.currentGoal)
+    }
+}

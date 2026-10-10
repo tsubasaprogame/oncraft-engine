@@ -3,6 +3,7 @@ package org.oncraft.combat.model.ai
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
+import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
 import org.oncraft.world.model.NpcState
@@ -43,5 +44,18 @@ data class NpcContext(
     val hp: Int? = null,
     val cargo: Map<String, Int> = self.state.cargo,
     val credits: Int = self.state.credits,
-    val reputation: Map<String, Int> = emptyMap()
-)
+    val reputation: Map<String, Int> = emptyMap(),
+    /** Реестр инстансов (для ролей/состояний соседей). Q1: зависимости — через контекст. */
+    val registry: InstanceRegistry? = null,
+    /** Seeded RNG (детерминизм выбора цели). */
+    val rng: kotlin.random.Random = kotlin.random.Random(0)
+) {
+    /** Флаг «в flee» из состояния NPC (гистерезис FleeConsideration). */
+    val fleeing: Boolean get() = self.state.isFleeing
+
+    /** Роль соседнего корабля из реестра (null, если реестра/состояния нет). */
+    fun roleOf(shipId: String): NpcRole? = registry?.getState(shipId)?.role
+
+    /** Состояние соседнего корабля (null, если нет). */
+    fun stateOf(shipId: String): NpcState? = registry?.getState(shipId)
+}

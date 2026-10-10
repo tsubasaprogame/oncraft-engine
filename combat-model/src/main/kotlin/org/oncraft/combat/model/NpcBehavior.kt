@@ -70,7 +70,14 @@ object NpcBehavior {
         
         // 4. Decide next goal based on role and current state
         val newGoal = decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng)
-        
+
+        // 4b. TD-81 (6.2): синхронизация isFleeing по выбранному goal (порт поведения decideTrader,
+        //     где флаг мутировался внутри решения). Эквивалентно: в flee ⇔ goal == FleeFrom.
+        val fleeSync = state.isFleeing != (newGoal is NpcGoal.FleeFrom)
+        if (fleeSync) {
+            registry.updateState(instanceId, state.copy(isFleeing = newGoal is NpcGoal.FleeFrom))
+        }
+
         // 5. Update state if goal changed
         if (newGoal != state.goal) {
             // TD-78 Step 6 (фикс 4): берём СВЕЖЕЕ состояние из registry — decideTrader мог
@@ -134,6 +141,23 @@ object NpcBehavior {
         tick: Long,
         rng: Random
     ): NpcGoal {
+        // TD-81 (6.2): TRADER/CIVILIAN → Utility AI. Остальные роли — старая логика.
+        if (role == NpcRole.TRADER || role == NpcRole.CIVILIAN) {
+            val ship = systemState.findShip(shipId)
+            if (ship != null) {
+                val ctx = org.oncraft.combat.model.ai.NpcContext(
+                    self = org.oncraft.combat.model.ai.NpcSelf(ship = ship, state = state, role = role),
+                    system = systemMap,
+                    systemState = systemState,
+                    nearby = systemState.aliveShips().filter { it.shipId != shipId },
+                    tick = tick,
+                    currentGoal = state.goal,
+                    registry = registry,
+                    rng = rng
+                )
+                return org.oncraft.combat.model.ai.NpcBrain.decide(ctx)
+            }
+        }
         return when (role) {
             NpcRole.TRADER -> decideTrader(registry, state, shipId, systemState, systemMap, tick, rng)
             NpcRole.PATROL -> decidePatrol(state, systemMap, rng)
