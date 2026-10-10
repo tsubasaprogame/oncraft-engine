@@ -1,7 +1,6 @@
 package org.oncraft.combat.model
 
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.space.model.Planet
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
@@ -136,36 +135,28 @@ object NpcBehavior {
     ): NpcGoal {
         return when (val goal = state.goal) {
             is NpcGoal.Idle -> {
-                // Pick random station and travel there
-                val station = systemMap.stations.randomOrNull(rng) ?: return NpcGoal.Idle
-                // TD-78 Step 7: фиксируем начальную дистанцию при выдаче цели
+                // TD-79a: пул целей = станции + луны (луны — торговые точки, по moonId)
+                val target = tradeTargets(systemMap).randomOrNull(rng) ?: return NpcGoal.Idle
                 val startDist = systemState.findShip(shipId)?.let { ship ->
-                    distance(ship.coordinates, station.coordinates)
+                    distanceToTarget(ship, target, systemMap, tick)
                 }
-                NpcGoal.TravelTo(station.stationId, initialDistance = startDist)
+                NpcGoal.TravelTo(target.id, initialDistance = startDist)
             }
             is NpcGoal.TravelTo -> {
-                // Check if reached station
                 val ship = systemState.findShip(shipId) ?: return goal
-                val station = systemMap.stations.find { it.stationId == goal.objectId } ?: return NpcGoal.Idle
-                val dist = distance(ship.coordinates, station.coordinates)
+                // Цель может быть станцией ИЛИ луной — разрешаем позицию универсально.
+                val dist = distanceToObject(ship, goal.objectId, systemMap, tick) ?: return NpcGoal.Idle
 
-                // TD-78 Step 7: фиксируем initialDistance, если ещё не зафиксирована
-                // (цель могла быть загружена из save/или выдана до появления корабля).
-                // После фиксации НЕ трогаем — иначе сломается проверка приближения.
+                // TD-78 Step 7: фиксируем initialDistance, если ещё не зафиксирована.
                 val initialDistance = goal.initialDistance
                 if (initialDistance == null) {
-                    val fixedGoal = goal.copy(initialDistance = dist)
-                    // Дистанция только что зафиксирована — приближения ещё не было,
-                    // в этом тике решение о докинге не принимаем.
-                    return fixedGoal
+                    return goal.copy(initialDistance = dist)
                 }
 
-                // Переход в DockAt только если: близко И реально приблизился (> 5 units).
-                // Защита: нулевая стартовая дистанция (уже на месте) сразу считается arrival.
-                val approached = initialDistance < 5.0 || (initialDistance - dist) > 5.0
-
-                if (dist < 50.0 && approached) {
+                // TD-79a: приближение = просто dist < 50.0.
+                // Для движущихся целей (луны/планеты) монотонность дистанции ненадёжна,
+                // поэтому дельта больше не используется.
+                if (dist < 50.0) {
                     NpcGoal.DockAt(goal.objectId, reason = DockReason.TRADE)
                 } else {
                     goal  // keep traveling
@@ -178,20 +169,18 @@ object NpcBehavior {
             }
             is NpcGoal.WaitAt -> {
                 if (tick >= goal.untilTick) {
-                    // TD-79a: выбираем ДРУГУЮ станцию (не текущую), иначе NPC получает
-                    // TravelTo к станции, где уже стоит (dist≈0) → approached=false навсегда.
-                    val otherStations = systemMap.stations.filter { it.stationId != goal.objectId }
-                    val station = otherStations.randomOrNull(rng)
-                    if (station == null) {
-                        // Других станций нет → продлить стоянку, остаться у текущей.
+                    // TD-79a: выбираем ДРУГУЮ цель из пула (не текущую).
+                    val others = tradeTargets(systemMap).filter { it.id != goal.objectId }
+                    val target = others.randomOrNull(rng)
+                    if (target == null) {
+                        // Других целей нет → продлить стоянку.
                         val waitTime = rng.nextInt(180, 301)
                         NpcGoal.WaitAt(goal.objectId, untilTick = tick + waitTime)
                     } else {
-                        // TD-78 Step 7: фиксируем начальную дистанцию при выдаче цели
                         val startDist = systemState.findShip(shipId)?.let { ship ->
-                            distance(ship.coordinates, station.coordinates)
+                            distanceToTarget(ship, target, systemMap, tick)
                         }
-                        NpcGoal.TravelTo(station.stationId, initialDistance = startDist)
+                        NpcGoal.TravelTo(target.id, initialDistance = startDist)
                     }
                 } else {
                     goal  // keep waiting
@@ -199,6 +188,68 @@ object NpcBehavior {
             }
             else -> NpcGoal.Idle  // fallback
         }
+    }
+
+    /**
+     * TD-79a: торговая точка — ID цели (stationId или moonId).
+     */
+    private data class TradeTarget(val id: String)
+
+    /**
+     * TD-79a: пул торговых целей TRADER = станции + луны.
+     * Facilities НЕ включаются (это отдельная модель: шахты/заводы).
+     */
+    private fun tradeTargets(systemMap: StarSystem): List<TradeTarget> =
+        systemMap.stations.map { TradeTarget(it.stationId) } +
+            systemMap.allMoons().map { TradeTarget(it.id) }
+
+    /**
+     * TD-79a: дистанция от корабля до произвольной цели (станция / луна / планета).
+     */
+    private fun distanceToTarget(
+        ship: ShipInSpace,
+        target: TradeTarget,
+        systemMap: StarSystem,
+        tick: Long
+    ): Double? = distanceToObject(ship, target.id, systemMap, tick)
+
+    /**
+     * TD-79a: дистанция от корабля до объекта (станция / луна / планета).
+     * Возвращает null, если объект не найден.
+     */
+    private fun distanceToObject(
+        ship: ShipInSpace,
+        objectId: String,
+        systemMap: StarSystem,
+        tick: Long
+    ): Double? {
+        // Станция (статична)
+        val station = systemMap.stations.find { it.stationId == objectId }
+        if (station != null) {
+            val (sx, sy) = station.positionAtFloat(tick)
+            return distanceToPoint(ship, sx, sy)
+        }
+        // Планета
+        val planet = systemMap.planets.find { it.id == objectId }
+        if (planet != null) {
+            val (px, py) = planet.positionAtFloat(tick)
+            return distanceToPoint(ship, px, py)
+        }
+        // Луна (движется вокруг родителя)
+        for (p in systemMap.planets) {
+            val moon = p.moons.find { it.id == objectId }
+            if (moon != null) {
+                val (mx, my) = p.positionOfMoonFloat(moon, tick)
+                return distanceToPoint(ship, mx, my)
+            }
+        }
+        return null
+    }
+
+    private fun distanceToPoint(ship: ShipInSpace, x: Float, y: Float): Double {
+        val dx = (x - ship.positionFloat.first).toDouble()
+        val dy = (y - ship.positionFloat.second).toDouble()
+        return sqrt(dx * dx + dy * dy)
     }
     
     /**
@@ -258,20 +309,18 @@ object NpcBehavior {
     ): NpcGoal {
         return when (val goal = state.goal) {
             is NpcGoal.Idle -> {
-                // Pick random planet
-                val planet = systemMap.planets.randomOrNull(rng) ?: return NpcGoal.Idle
-                // TD-79a: фиксируем начальную дистанцию при выдаче цели
+                // TD-79a: пул целей CIVILIAN = планеты + луны
+                val target = civilianTargets(systemMap).randomOrNull(rng) ?: return NpcGoal.Idle
                 val startDist = systemState.findShip(shipId)?.let { ship ->
-                    distanceToPlanet(ship, planet, tick)
+                    distanceToObject(ship, target.id, systemMap, tick)
                 }
-                NpcGoal.TravelTo(planet.id, initialDistance = startDist)
+                NpcGoal.TravelTo(target.id, initialDistance = startDist)
             }
             is NpcGoal.TravelTo -> {
                 // TD-79a: раньше был безусловный переход в WaitAt → NPC бросал путь,
                 // не долетев. Теперь — только по достижении цели (как у TRADER).
                 val ship = systemState.findShip(shipId) ?: return goal
-                val planet = systemMap.planets.find { it.id == goal.objectId } ?: return NpcGoal.Idle
-                val dist = distanceToPlanet(ship, planet, tick)
+                val dist = distanceToObject(ship, goal.objectId, systemMap, tick) ?: return NpcGoal.Idle
 
                 val initialDistance = goal.initialDistance
                 if (initialDistance == null) {
@@ -279,8 +328,8 @@ object NpcBehavior {
                     return goal.copy(initialDistance = dist)
                 }
 
-                val approached = initialDistance < 5.0 || (initialDistance - dist) > 5.0
-                if (dist < 50.0 && approached) {
+                // TD-79a: приближение = dist < 50.0 (без монотонности — цели движутся).
+                if (dist < 50.0) {
                     // Долетел → ждём 10-15 минут (600-900 тиков)
                     val waitTime = rng.nextInt(600, 901)
                     NpcGoal.WaitAt(goal.objectId, untilTick = tick + waitTime)
@@ -290,19 +339,18 @@ object NpcBehavior {
             }
             is NpcGoal.WaitAt -> {
                 if (tick >= goal.untilTick) {
-                    // TD-79a: выбираем ДРУГУЮ планету (не текущую), иначе NPC
-                    // получает TravelTo к планете, где уже стоит (dist≈0).
-                    val otherPlanets = systemMap.planets.filter { it.id != goal.objectId }
-                    val planet = otherPlanets.randomOrNull(rng)
-                    if (planet == null) {
-                        // Других планет нет → продлить стоянку.
+                    // TD-79a: выбираем ДРУГУЮ цель (не текущую).
+                    val others = civilianTargets(systemMap).filter { it.id != goal.objectId }
+                    val target = others.randomOrNull(rng)
+                    if (target == null) {
+                        // Других целей нет → продлить стоянку.
                         val waitTime = rng.nextInt(600, 901)
                         NpcGoal.WaitAt(goal.objectId, untilTick = tick + waitTime)
                     } else {
                         val startDist = systemState.findShip(shipId)?.let { ship ->
-                            distanceToPlanet(ship, planet, tick)
+                            distanceToObject(ship, target.id, systemMap, tick)
                         }
-                        NpcGoal.TravelTo(planet.id, initialDistance = startDist)
+                        NpcGoal.TravelTo(target.id, initialDistance = startDist)
                     }
                 } else {
                     goal  // keep waiting
@@ -313,17 +361,9 @@ object NpcBehavior {
     }
 
     /**
-     * TD-79a: дистанция от корабля до планеты.
-     * Планеты движутся (орбита) → позиция считается на текущий tick.
+     * TD-79a: пул целей CIVILIAN = планеты + луны.
      */
-    private fun distanceToPlanet(
-        ship: ShipInSpace,
-        planet: Planet,
-        tick: Long
-    ): Double {
-        val (px, py) = planet.positionAtFloat(tick)
-        val dx = (px - ship.positionFloat.first).toDouble()
-        val dy = (py - ship.positionFloat.second).toDouble()
-        return sqrt(dx * dx + dy * dy)
-    }
+    private fun civilianTargets(systemMap: StarSystem): List<TradeTarget> =
+        systemMap.planets.map { TradeTarget(it.id) } +
+            systemMap.allMoons().map { TradeTarget(it.id) }
 }

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.ship.model.ShipInstance
+import org.oncraft.space.model.Moon
 import org.oncraft.space.model.Orbit
 import org.oncraft.space.model.Planet
 import org.oncraft.space.model.PlanetType
@@ -385,6 +386,98 @@ class NpcBehaviorTest {
     }
 
     @Test
+    fun `TRADER targets moon when no stations available`() {
+        // TD-79a: если станций нет, трейдер летит к луне (moonId как цель).
+        val registry = InstanceRegistry()
+        val systemMap = mockStarSystemWithMoon("parent-planet", "luna")
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = systemMap,
+            tick = findMatchingTick("trader-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(state.goal is NpcGoal.TravelTo)
+        assertEquals("luna", (state.goal as NpcGoal.TravelTo).objectId)
+    }
+
+    @Test
+    fun `TRADER TravelTo moving moon docks when close using dist only`() {
+        // TD-79a: приближение = dist < 50 (без монотонности) для движущейся цели.
+        val registry = InstanceRegistry()
+        registry.updateState("trader-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.TravelTo("luna", initialDistance = 10.0)  // меньше 50
+        ))
+
+        val systemMap = mockStarSystemWithMoon("parent-planet", "luna")
+        // Луна на tick=0 в (1100, 1000). Корабль рядом — в (1140, 1000).
+        val systemState = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(1140, 1000),
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 0,
+            paused = false
+        )
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = systemMap,
+            tick = findMatchingTick("trader-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(state.goal is NpcGoal.DockAt, "Moon reached (dist<50) → DockAt. Got: ${state.goal}")
+        assertEquals("luna", (state.goal as NpcGoal.DockAt).stationId)
+    }
+
+    @Test
+    fun `TRADER picks from stations and moons pool`() {
+        // TD-79a: пул = станции + луны. Проверяем, что при наличии обоих
+        // цель — одна из них (стабильный seed → стабильный выбор).
+        val registry = InstanceRegistry()
+        val systemMap = mockStarSystemWithStationAndMoon("station-1", "parent-planet", "luna")
+        val tick = findMatchingTick("trader-1")
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = systemMap,
+            tick = tick,
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(state.goal is NpcGoal.TravelTo)
+        val targetId = (state.goal as NpcGoal.TravelTo).objectId
+        assertTrue(
+            targetId == "station-1" || targetId == "luna",
+            "Target must be from stations+moons pool. Got: $targetId"
+        )
+    }
+
+    @Test
     fun `NpcBehavior does not update during combat`() {
         val registry = InstanceRegistry()
         registry.updateState("npc-1", NpcState(
@@ -496,6 +589,59 @@ class NpcBehaviorTest {
                         periodTicks = 3600L,
                         phase0 = 0.0
                     )
+                )
+            )
+        )
+    }
+
+    // TD-79a: система без станций, с одной планетой и её луной.
+    // Планета в (1000, 1000); луна — орбита радиус 100, период 100 тиков,
+    // на tick=0 луна в (1100, 1000).
+    private fun mockStarSystemWithMoon(planetId: String, moonId: String): StarSystem {
+        val moon = Moon(
+            id = moonId,
+            name = moonId,
+            type = PlanetType.MOON,
+            radius = 10,
+            orbit = Orbit(
+                centerX = 0.0,
+                centerY = 0.0,
+                radius = 100.0,
+                periodTicks = 100L,
+                phase0 = 0.0
+            )
+        )
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000,
+            planets = listOf(
+                Planet(
+                    id = planetId,
+                    name = planetId,
+                    type = PlanetType.ROCKY,
+                    coordinates = Coordinates(1000, 1000),
+                    radius = 50,
+                    orbit = null,
+                    moons = listOf(moon)
+                )
+            )
+        )
+    }
+
+    // TD-79a: система с одной станцией И одной луной (пул = оба).
+    private fun mockStarSystemWithStationAndMoon(
+        stationId: String,
+        planetId: String,
+        moonId: String
+    ): StarSystem {
+        val base = mockStarSystemWithMoon(planetId, moonId)
+        return base.copy(
+            stations = listOf(
+                StationLocation(
+                    stationId = stationId,
+                    coordinates = Coordinates(500, 500)
                 )
             )
         )

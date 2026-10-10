@@ -34,10 +34,13 @@ object NpcNavigator {
         is NpcGoal.FleeFrom -> waypointFlee(goal.shipId, currentPosition, systemState)
         is NpcGoal.DockAt -> waypointToObject(goal.stationId, systemMap, tick)
         is NpcGoal.Escort -> waypointEscort(goal.shipId, currentPosition, systemState)
-        // TD-79a: WaitAt = «стоять на месте», НЕ «лететь к объекту».
-        // Раньше возвращались координаты объекта → NPC продолжал движение
-        // к планете/станции и «втыкался» в цель (симптом «упёрся в планету»).
-        is NpcGoal.WaitAt -> null
+        // TD-79a (Вариант B): WaitAt для СТАТИЧНОЙ цели (станция) = стоять на месте.
+        // Для ДВИЖУЩЕЙСЯ цели (луна) = следуем за ней.
+        // Фикс A (анти-дрожание): позицию follow-цели квантуем на сетку 5 тиков,
+        // чтобы waypoint не пересчитывался каждый тик и корабль не подруливал дрожа.
+        is NpcGoal.WaitAt ->
+            if (isStaticTarget(goal.objectId, systemMap)) null
+            else waypointToObject(goal.objectId, systemMap, quantizeFollowTick(tick))
     }
 
     /**
@@ -56,7 +59,17 @@ object NpcNavigator {
             return Coordinates(fx.toInt(), fy.toInt())
         }
 
-        // 2. Find facility by ID (facilities are on planets, use planet position)
+        // 2. Find moon by ID (TD-79a: moons are valid trade destinations).
+        // Moons move around their parent planet → absolute position via positionOfMoonFloat.
+        for (p in systemMap.planets) {
+            val moon = p.moons.find { it.id == objectId }
+            if (moon != null) {
+                val (fx, fy) = p.positionOfMoonFloat(moon, tick)
+                return Coordinates(fx.toInt(), fy.toInt())
+            }
+        }
+
+        // 3. Find facility by ID (facilities are on planets, use planet position)
         // Iterate through all planets, check planet.facilities
         for (p in systemMap.planets) {
             val facility = p.facilities.find { it.id == objectId }
@@ -66,16 +79,33 @@ object NpcNavigator {
             }
         }
 
-        // 3. Find station by ID
+        // 4. Find station by ID
         val station = systemMap.stations.find { it.stationId == objectId }
         if (station != null) {
             val (fx, fy) = station.positionAtFloat(tick)
             return Coordinates(fx.toInt(), fy.toInt())
         }
 
-        // 4. Object not found
+        // 5. Object not found
         return null
     }
+
+    /**
+     * TD-79a: статична ли цель. Станции статичны, всё остальное (планеты, луны) движется.
+     */
+    fun isStaticTarget(objectId: String, systemMap: StarSystem): Boolean =
+        systemMap.stations.any { it.stationId == objectId }
+
+    /**
+     * TD-79a фикс A (анти-дрожание): квантование tick для follow-целей.
+     * Позиция движущейся цели меняется медленно (int-сдвиг ~раз в 10 тиков),
+     * но пересчёт waypoint каждый тик заставляет корабль подруливать дрожью.
+     * Квантуем на сетку [FOLLOW_TICK_GRID] тиков — waypoint стабилен между пересчётами.
+     */
+    private const val FOLLOW_TICK_GRID = 5L
+
+    private fun quantizeFollowTick(tick: Long): Long =
+        (tick / FOLLOW_TICK_GRID) * FOLLOW_TICK_GRID
 
     /**
      * Waypoint для патруля — циклический обход точек.
