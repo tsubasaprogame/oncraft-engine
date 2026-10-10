@@ -143,25 +143,68 @@ data class PersistentInstance(
 **Смена корабля:** `PersistentInstance` живёт, `ShipInSpace` пересоздаётся.
 Личность сохраняется — это то, что требовалось.
 
-### 4.1. Расширение `PersistentInstance`
+### 4.1. Расширение `PersistentInstance` — через `overrides` (РЕШЕНО)
 
-Добавляем поля (все с дефолтами — save-совместимость):
+**Решение пользователя:** «всё можно делать из джейсона, сделаем позже валидатор».
 
+В `PersistentInstance` **уже есть** подходящее поле:
 ```kotlin
-@JsonProperty("npcRole") val npcRole: NpcRole? = null,
-@JsonProperty("goal") val goal: NpcGoal = NpcGoal.Idle,
-@JsonProperty("homeSystemId") val homeSystemId: String? = null,
-@JsonProperty("homeObjectId") val homeObjectId: String? = null,  // база, порт
-@JsonProperty("busyUntilTick") val busyUntilTick: Long = 0,
-@JsonProperty("cargo") val cargo: Map<String, Int> = emptyMap(),
-@JsonProperty("credits") val credits: Int = 0,
+@JsonProperty("overrides") val overrides: JsonNode? = null,
+// KDoc: «Хранит только overrides от blueprint (delta)»
 ```
 
-**НЕ создаём отдельный `NpcState`** — используем существующий `PersistentInstance`,
-чтобы не дублировать `relations`, `flags`, `factionId`.
+**Текущее состояние (проверено):** поле **мёртвое** — создаётся как `null`
+(`SystemSpawner.kt:94`, `InstanceFactory.kt:24`) и **никем не читается**
+(`grep '\.overrides'` → 0 вхождений в живом коде).
 
-**Принцип:** поля — «что NPC есть и что он знает». Поведение меняет **это**,
-а не напрямую координаты.
+**Что делаем:** оживляем его как хранилище AI-состояния:
+
+```json
+{
+  "instanceId": "trader_sol-1a2b3c4d",
+  "blueprintId": "trader_vessel",
+  "overrides": {
+    "npcRole": "TRADER",
+    "goal": { "type": "TravelTo", "objectId": "earth" },
+    "homeObjectId": "earth_station",
+    "busyUntilTick": 0,
+    "cargo": { "ore": 12, "food": 3 },
+    "credits": 4500
+  }
+}
+```
+
+**Преимущества (почему так лучше, чем типизированные поля):**
+- **Никаких правок класса** при добавлении поля — только JSON.
+- **Save-совместимость автоматом** — неизвестные ключи игнорируются.
+- **Один механизм** — `overrides` уже позиционируется как «delta».
+
+**Цена (честно):**
+- Нет типобезопасности — нужен **валидатор** (отложен пользователем, ок).
+- Нужен слой чтения: `JsonNode` → типизированные геттеры.
+
+**Альтернатива (типизированные `@JsonProperty` поля)** — проще читать, но каждое
+новое поле требует правки класса и может ломать сериализацию.
+**Выбрано первое.**
+
+### 4.1.1. Слой доступа к `overrides`
+
+Чтобы не разбрасывать `node["cargo"]?.asInt()` по коду — тонкий типизированный
+фасад (расширения над `JsonNode`):
+
+```kotlin
+// Инженерный компромисс: JSON внутри, типизированный API снаружи
+object NpcOverrides {
+    fun role(node: JsonNode?): NpcRole?
+    fun goal(node: JsonNode?): NpcGoal
+    fun cargo(node: JsonNode?): Map<String, Int>
+    fun withGoal(node: JsonNode?, goal: NpcGoal): JsonNode
+    fun withCargo(node: JsonNode?, cargo: Map<String, Int>): JsonNode
+}
+```
+
+**Принцип:** невалидный/отсутствующий JSON → **дефолт**, не исключение.
+Позже поверх — валидатор (отдельный TD).
 
 ### 4.2. `NpcGoal` — что NPC делает сейчас
 
@@ -280,13 +323,19 @@ for (s in state.ships.values) {
 
 | # | Шаг | Оценка | Риск |
 |---|---|---|---|
-| 1 | `NpcGoal`, `NpcRole` + расширение `PersistentInstance` | 4-6 ч | низкий |
+| 1 | `NpcGoal`, `NpcRole`, фасад `NpcOverrides` | 6-8 ч | низкий |
 | 2 | `ControllerType` — спавнер ставит правильный тип | 2-3 ч | низкий |
 | 3 | `NpcBehavior` каркас + `TRADER`/`PATROL` | 6-8 ч | низкий |
 | 4 | `NpcNavigator` (цель → waypoint) | 4-6 ч | низкий |
 | 5 | Врезка в `SystemSession.tick` | 3-4 ч | **средний** |
-| 6 | `PIRATE`, `ALLY`, тесты | 6-8 ч | средний |
-| 7 | Фикс коллизии TD-54 в доках | 1-2 ч | низкий |
+| 6 | `PIRATE`, тесты | 6-8 ч | средний |
+| **7** | **`ALLY`/`RANGER` (напарник)** | **отдельно** | средний |
+| 8 | Фикс коллизии TD-54 в доках | 1-2 ч | низкий |
+
+**Шаги 1-6 — самостоятельно ценны:** мир оживёт уже с TRADER + PATROL.
+**Шаг 7 (напарник) — последний, по решению пользователя.**
+
+**Валидатор JSON** — отдельный TD, позже (решение пользователя).
 
 **Итого ~1.5 недели** (больше прежней оценки — из-за слоя состояния).
 
@@ -312,12 +361,16 @@ for (s in state.ships.values) {
 НЕ в `ShipInSpace`. Причина: NPC может сменить корабль — личность должна выжить.
 
 **Q2. Роль из `ControllerType` или из `behavior` блюпринта?**
-Рекомендую **из `ControllerType`** — он уже есть, типизирован, и спавнер его ставит.
+✅ **РЕШЕНО:** из `ControllerType` — он уже есть, типизирован, и спавнер его ставит.
 `behavior` — оставить как подсказку для будущего.
 
 **Q3. Напарник (`ALLY`) — с какого шага?**
-Предлагаю **шаг 6**, после того как базовые роли заработают. Но архитектура
-закладывается сразу (см. §5.2).
+✅ **РЕШЕНО пользователем:** **последний шаг** (шаг 7). Роли `ALLY`/`RANGER`
+объявлены в enum сразу (архитектура готова), поведение — после живого мира.
+
+**Q4. Типизированные поля или `overrides` (JSON)?**
+✅ **РЕШЕНО пользователем:** **через `overrides`**. Валидатор — позже, отдельным TD.
+См. §4.1.
 
 ## 11. Связь с пошаговостью
 
