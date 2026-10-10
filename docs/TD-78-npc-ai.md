@@ -104,25 +104,63 @@ fun shipsByController(type: ControllerType): List<ShipInSpace>
 
 ## 4. ДИЗАЙН: Слой 1 — СОСТОЯНИЕ (делаем первым)
 
-### 4.1. `NpcState` — что NPC знает о себе
+### 4.0. Где живёт состояние — РЕШЕНО (важно!)
 
-Новый тип в `:system-state` (рядом с `ShipInSpace`), сериализуемый:
+**Вопрос пользователя:** «учитывая что NPC могут менять корабль я не знаю».
+
+Это реальная проблема: если хранить состояние в `ShipInSpace`, то при смене
+корабля NPC **теряет личность** (цели, знания, репутацию, груз).
+
+**Решение уже есть в проекте:** `PersistentInstance` (`world-model`, 70 строк) —
+это «личность NPC», отдельная от корабля:
 
 ```kotlin
-data class NpcState(
-    @JsonProperty("role") val role: NpcRole,              // TRADER, PATROL, PIRATE, ...
-    @JsonProperty("goal") val goal: NpcGoal,              // текущая задача
-    @JsonProperty("homeSystemId") val homeSystemId: String?,
-    @JsonProperty("homeObjectId") val homeObjectId: String?,  // база, порт приписки
-    @JsonProperty("busyUntilTick") val busyUntilTick: Long = 0,
-    @JsonProperty("cargo") val cargo: Map<String, Int> = emptyMap(),
-    @JsonProperty("credits") val credits: Int = 0,
-    @JsonProperty("knowledge") val knowledge: Set<String> = emptySet(),
-    @JsonProperty("morale") val morale: Int = 100,
+data class PersistentInstance(
+    val instanceId: String,        // ← переживает смену корабля
+    val blueprintId: String,
+    val overrides: JsonNode?,      // delta от блюпринта
+    val location: InstanceLocation,
+    val state: InstanceState,
+    val factionId: String?,
+    val flags: Set<NpcFlag>,               // PlayerAttacked, PlayerMet, ...
+    val lastAttackTick: Long?,
+    val lastInteractionTick: Long?,
+    val relations: Map<String, NpcRelation>  // репутация к каждому игроку
 )
 ```
 
-**Принцип:** это «что NPC есть и что он знает». Поведение меняет **это**,
+Уже есть методы: `adjustReputation(playerId, delta)`, `withFlag/withoutFlag`,
+`effectiveOpinion(playerId, factionRep)` (= `faction*0.6 + personal*0.4`).
+
+**Архитектурное решение:**
+
+| Слой | Носитель | Что хранит |
+|---|---|---|
+| **Личность** | `PersistentInstance` | роль, цели, знания, репутация, груз, флаги |
+| **Физика** | `ShipInSpace` | позиция, скорость, `targetCoordinates` |
+| **Связь** | `ShipInSpace.shipId == PersistentInstance.instanceId` | уже есть |
+
+**Смена корабля:** `PersistentInstance` живёт, `ShipInSpace` пересоздаётся.
+Личность сохраняется — это то, что требовалось.
+
+### 4.1. Расширение `PersistentInstance`
+
+Добавляем поля (все с дефолтами — save-совместимость):
+
+```kotlin
+@JsonProperty("npcRole") val npcRole: NpcRole? = null,
+@JsonProperty("goal") val goal: NpcGoal = NpcGoal.Idle,
+@JsonProperty("homeSystemId") val homeSystemId: String? = null,
+@JsonProperty("homeObjectId") val homeObjectId: String? = null,  // база, порт
+@JsonProperty("busyUntilTick") val busyUntilTick: Long = 0,
+@JsonProperty("cargo") val cargo: Map<String, Int> = emptyMap(),
+@JsonProperty("credits") val credits: Int = 0,
+```
+
+**НЕ создаём отдельный `NpcState`** — используем существующий `PersistentInstance`,
+чтобы не дублировать `relations`, `flags`, `factionId`.
+
+**Принцип:** поля — «что NPC есть и что он знает». Поведение меняет **это**,
 а не напрямую координаты.
 
 ### 4.2. `NpcGoal` — что NPC делает сейчас
@@ -145,13 +183,8 @@ NPC **стоит**, но у него **есть цель** и он **дейст�
 
 ### 4.3. Где живёт состояние
 
-`ShipInSpace` уже иммутабельный — добавляем поле:
-```kotlin
-@JsonProperty("npcState") val npcState: NpcState? = null,
-```
-
-**Дефолт `null`** → старые сейвы и существующие тесты не ломаются.
-`null` означает «обычный корабль без AI-состояния» (игрок, скрипт).
+`ShipInSpace` НЕ расширяем — состояние живёт в `PersistentInstance` (см. §4.0).
+Связь по `shipId == instanceId`.
 
 ## 5. ДИЗАЙН: Слой 2 — ПОВЕДЕНИЕ
 
@@ -164,23 +197,23 @@ object NpcBehavior {
     /** Следующее состояние для NPC. Чистая функция. */
     fun nextState(
         self: ShipInSpace,
-        state: NpcState,
+        instance: PersistentInstance,
         systemState: SystemState,
         systemMap: StarSystem,
         tick: Long,
         isHostile: (String?, String?) -> Boolean,
-    ): NpcState
+    ): PersistentInstance
 }
 ```
 
-**Возвращает новое состояние, а не координаты.** Куда лететь — вычисляется
-отдельно из `state.goal` (слой перевода).
+**Возвращает новый `PersistentInstance`** (новое состояние личности),
+а не координаты. Куда лететь — вычисляется отдельно из `instance.goal` (слой перевода).
 
 ### 5.2. Разделение ответственностей
 
 | Слой | Что делает | Файл |
 |---|---|---|
-| **Состояние** | хранит роль, цель, груз, знания | `:system-state/NpcState.kt` |
+| **Личность** | хранит роль, цель, груз, знания | `:world-model/PersistentInstance.kt` (расширить) |
 | **Поведение** | изменить состояние по окружению | `:combat-model/NpcBehavior.kt` |
 | **Навигация** | цель → `targetCoordinates` | `:combat-model/NpcNavigator.kt` |
 | **Врезка** | вызвать всё в тике | `SystemSession.tick` |
@@ -210,22 +243,27 @@ for (s in state.ships.values) {
     if (s.controller == ControllerType.PLAYER_MANUAL) continue
     if (s.controller == ControllerType.SCRIPT) continue
 
-    val npcState = s.npcState ?: continue   // нет состояния — не наше дело
+    // TD-78 §4.0: личность живёт в реестре, не в корабле.
+    // Связь по shipId == instanceId.
+    val instance = instanceRegistry.byId(s.shipId) ?: continue
 
     // 1. Обновить состояние (поведение)
-    val newState = NpcBehavior.nextState(s, npcState, state, map, tick, isHostile)
+    val newInstance = NpcBehavior.nextState(s, instance, state, map, tick, isHostile)
+    if (newInstance != instance) instanceRegistry.update(newInstance)
 
     // 2. Перевести цель в координаты (навигация)
-    val waypoint = NpcNavigator.waypointFor(newState.goal, state, map, tick)
+    val waypoint = NpcNavigator.waypointFor(newInstance.goal, state, map, tick)
 
-    // 3. Применить
+    // 3. Применить к физике (только корабль)
     state = state.withShip(s.copy(
-        npcState = newState,
         targetCoordinates = waypoint,
         targetObjectId = null,          // TD-65: не трогаем боевое поле
     ))
 }
 ```
+
+**Ключевое отличие от v1:** поведение меняет `PersistentInstance` (личность),
+а `ShipInSpace` (физика) только получает waypoint. Смена корабля не ломает личность.
 
 **Про `targetObjectId`:** не используем у мирных NPC — это поле бьётся с боевым
 наведением (конфликт уже всплывал в TD-65). Мирные работают через `targetCoordinates`.
@@ -242,7 +280,7 @@ for (s in state.ships.values) {
 
 | # | Шаг | Оценка | Риск |
 |---|---|---|---|
-| 1 | `NpcState`, `NpcGoal`, `NpcRole` + поле в `ShipInSpace` | 4-6 ч | низкий |
+| 1 | `NpcGoal`, `NpcRole` + расширение `PersistentInstance` | 4-6 ч | низкий |
 | 2 | `ControllerType` — спавнер ставит правильный тип | 2-3 ч | низкий |
 | 3 | `NpcBehavior` каркас + `TRADER`/`PATROL` | 6-8 ч | низкий |
 | 4 | `NpcNavigator` (цель → waypoint) | 4-6 ч | низкий |
@@ -270,9 +308,8 @@ for (s in state.ships.values) {
 
 ## 10. Открытые вопросы
 
-**Q1. `NpcState` в `ShipInSpace` или отдельная мапа в `SystemState`?**
-Рекомендую **в `ShipInSpace`** — состояние принадлежит кораблю, естественно
-сериализуется, не требует синхронизации двух коллекций.
+**Q1. Где живёт состояние?** ✅ **РЕШЕНО (см. §4.0):** в `PersistentInstance`,
+НЕ в `ShipInSpace`. Причина: NPC может сменить корабль — личность должна выжить.
 
 **Q2. Роль из `ControllerType` или из `behavior` блюпринта?**
 Рекомендую **из `ControllerType`** — он уже есть, типизирован, и спавнер его ставит.
