@@ -101,6 +101,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -130,6 +131,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -162,6 +164,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -199,6 +202,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -241,6 +245,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -271,6 +276,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("trader-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -328,6 +334,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = map,
             tick = tick15("trader-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -372,6 +379,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -402,6 +410,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("trader-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -432,6 +441,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("trader-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -461,6 +471,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("trader-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -496,6 +507,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("trader-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -531,6 +543,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 
@@ -562,6 +575,7 @@ class NpcBehaviorPirateTest {
             systemState = state,
             systemMap = systemWithStation(),
             tick = tick15("pirate-1"),
+            isHostile = TestFactions.isHostile,
             rng = Random(1)
         )
 

@@ -43,7 +43,8 @@ object NpcBehavior {
         systemState: SystemState,
         systemMap: StarSystem,
         tick: Long,
-        rng: Random
+        rng: Random,
+        isHostile: ((String?, String?) -> Boolean)? = null
     ) {
         // 1. Get or initialize state (нужно ДО троттлинга — для goal-aware интервала).
         // TD-79b (фикс F1): проверка боя убрана отсюда — единственный источник правды
@@ -61,7 +62,7 @@ object NpcBehavior {
         if (!shouldUpdate(instanceId, tick, state.goal)) return
         
         // 4. Decide next goal based on role and current state
-        val newGoal = decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng)
+        val newGoal = decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng, isHostile)
 
         // 4b. TD-81 (6.2): синхронизация isFleeing по выбранному goal (порт поведения decideTrader,
         //     где флаг мутировался внутри решения). Эквивалентно: в flee ⇔ goal == FleeFrom.
@@ -116,7 +117,8 @@ object NpcBehavior {
         systemState: SystemState,
         systemMap: StarSystem,
         tick: Long,
-        rng: Random
+        rng: Random,
+        isHostile: ((String?, String?) -> Boolean)? = null
     ): NpcGoal {
         // TD-81 (6.5): ВСЕ роли → Utility AI (единый код-путь).
         // ALLY/RANGER теперь тоже trader-like (веса черновые, реальное поведение — Шаг 7).
@@ -129,6 +131,7 @@ object NpcBehavior {
             tick = tick,
             currentGoal = state.goal,
             registry = registry,
+            isHostile = isHostile,
             rng = rng
         )
         return org.oncraft.combat.model.ai.NpcBrain.decide(ctx)

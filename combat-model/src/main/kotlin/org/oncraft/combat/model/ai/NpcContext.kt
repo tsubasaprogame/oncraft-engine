@@ -47,6 +47,8 @@ data class NpcContext(
     val reputation: Map<String, Int> = emptyMap(),
     /** Реестр инстансов (для ролей/состояний соседей). Q1: зависимости — через контекст. */
     val registry: InstanceRegistry? = null,
+    /** Функция враждебности фракций (data-driven). TD-81 Step A: единый источник. */
+    val isHostile: ((String?, String?) -> Boolean)? = null,
     /** Seeded RNG (детерминизм выбора цели). */
     val rng: kotlin.random.Random = kotlin.random.Random(0)
 ) {
@@ -58,4 +60,8 @@ data class NpcContext(
 
     /** Состояние соседнего корабля (null, если нет). */
     fun stateOf(shipId: String): NpcState? = registry?.getState(shipId)
+
+    /** Враждебны ли две фракции (data-driven). null-функция → false. */
+    fun hostile(factionA: String?, factionB: String?): Boolean =
+        isHostile?.invoke(factionA, factionB) ?: false
 }

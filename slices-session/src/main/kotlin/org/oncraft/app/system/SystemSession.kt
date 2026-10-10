@@ -354,7 +354,8 @@ class SystemSession(
                         systemState = state,
                         systemMap = map,
                         tick = state.tick,
-                        rng = Random(map.id.hashCode().toLong() + state.tick)
+                        rng = Random(map.id.hashCode().toLong() + state.tick),
+                        isHostile = isHostile
                     )
 
                     // Получить обновлённое состояние и waypoint

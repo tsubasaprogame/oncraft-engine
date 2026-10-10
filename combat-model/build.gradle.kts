@@ -16,4 +16,5 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testImplementation(project(":ship-model"))
+    testImplementation(project(":faction-model"))
 }

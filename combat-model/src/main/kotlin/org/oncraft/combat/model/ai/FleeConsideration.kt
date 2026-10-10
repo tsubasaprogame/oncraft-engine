@@ -2,7 +2,6 @@ package org.oncraft.combat.model.ai
 
 import org.oncraft.combat.model.NpcBehavior
 import org.oncraft.world.model.DockReason
-import org.oncraft.world.model.FactionRelations
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
 import kotlin.math.sqrt
@@ -14,7 +13,7 @@ import kotlin.math.sqrt
  *  - `THREAT_RADIUS = 200`, выход при `× 1.5` (гистерезис через `ctx.fleeing`);
  *  - flee к ближайшему ангару;
  *  - `FleeFrom → DockAt` при `dist < landingTriggerDist`;
- *  - gate: `FactionRelations.isHostile` + `raidTendency >= RAID_TENDENCY_THRESHOLD`.
+ *  - gate: `FactionRegistry.isHostile` (data-driven) + `raidTendency >= RAID_TENDENCY_THRESHOLD`.
  *
  * Чистая функция: состояние (`isFleeing`) НЕ мутирует — флаг синхронизирует
  * `NpcBehavior.update` по выбранному goal.
@@ -57,8 +56,8 @@ object FleeConsideration : Consideration {
             .filter { roleOf(it, ctx) == NpcRole.PIRATE }
             .filter { other ->
                 val pirateState = ctx.stateOf(other.shipId)
-                val pirateRole = roleOf(other, ctx)
-                FactionRelations.isHostile(ship.faction, other.faction, ctx.self.role, pirateRole) &&
+                // TD-81 Step A: единый источник враждебности — FactionRegistry (data-driven).
+                ctx.hostile(ship.faction, other.faction) &&
                     (pirateState == null || pirateState.raidTendency >= RAID_TENDENCY_THRESHOLD)
             }
             .filter { distanceBetween(ship, it) < radius }

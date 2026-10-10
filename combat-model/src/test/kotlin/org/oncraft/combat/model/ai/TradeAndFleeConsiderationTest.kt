@@ -69,6 +69,7 @@ class TradeAndFleeConsiderationTest {
             tick = 0,
             currentGoal = goal,
             registry = registry,
+            isHostile = org.oncraft.combat.model.TestFactions.isHostile,
             rng = Random(1)
         )
     }
@@ -171,6 +172,17 @@ class TradeAndFleeConsiderationTest {
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
         val goal = FleeConsideration.propose(c)
         assertTrue(goal is NpcGoal.DockAt, "Near hangar, flee must DockAt. Got: $goal")
+    }
+
+    // ---- Фракции (TD-81 Step A) ----
+
+    @Test
+    fun `FactionRegistry pirates and merchants are hostile`() {
+        val reg = org.oncraft.combat.model.TestFactions.registry
+        assertTrue(reg.isHostile("pirates", "merchants"), "pirates vs merchants must be hostile")
+        assertTrue(reg.isHostile("pirates", "federation"), "pirates vs federation must be hostile")
+        assertFalse(reg.isHostile("pirates", "pirates"), "same faction not hostile")
+        assertFalse(reg.isHostile("merchants", "federation"), "merchants vs federation not hostile")
     }
 
     // ---- NpcBrain integration ----

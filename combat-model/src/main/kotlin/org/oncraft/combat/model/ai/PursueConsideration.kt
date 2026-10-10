@@ -1,6 +1,5 @@
 package org.oncraft.combat.model.ai
 
-import org.oncraft.world.model.FactionRelations
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
 import kotlin.math.sqrt
@@ -10,7 +9,7 @@ import kotlin.math.sqrt
  *
  * Воспроизводит:
  *  - gate `raidTendency >= RAID_TENDENCY_THRESHOLD` (мирный пират не охотится);
- *  - поиск одинокого TRADER в SCAN_RADIUS (без PATROL/ALLY в ESCORT_RADIUS) + FactionRelations gate;
+ *  - поиск одинокого TRADER в SCAN_RADIUS (без PATROL/ALLY в ESCORT_RADIUS);
  *  - установку `Pursue(target, untilTick = tick + PURSUE_TIMEOUT)`;
  *  - в `Pursue`: цель исчезла / `dist < CATCH_DISTANCE` (catch + WaitAt 30) /
  *    `dist > SCAN_RADIUS*PURSUE_ABORT_FACTOR` / outsideBounds / timeout → новая цель или TravelTo;
