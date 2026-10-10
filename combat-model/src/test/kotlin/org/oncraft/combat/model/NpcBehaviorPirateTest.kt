@@ -356,18 +356,18 @@ class NpcBehaviorPirateTest {
     ): ShipInSpace = ship(id, x, y, controller).copy(faction = faction)
 
     @Test
-    fun `PIRATE with raidTendency below 0_5 flies like TRADER`() {
+    fun `PIRATE with low raidTendency still pursues (gate removed, Step B)`() {
+        // TD-81 Step B: raidTendency gate убран — все пираты одинаково агрессивны.
         val reg = registryWith(
             "pirate-1" to NpcRole.PIRATE,
             "trader-1" to NpcRole.TRADER
         )
-        // Мирный пират: raidTendency < 0.5
         reg.updateState("pirate-1", NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.2f))
         val state = SystemState(
             systemId = "test-system",
             ships = mapOf(
-                "pirate-1" to ship("pirate-1", 100, 100, ControllerType.AI_PIRATE),
-                "trader-1" to ship("trader-1", 200, 100, ControllerType.AI_TRADER)  // рядом, но мирный пират не охотится
+                "pirate-1" to shipWithFaction("pirate-1", 100, 100, ControllerType.AI_PIRATE, "pirates"),
+                "trader-1" to shipWithFaction("trader-1", 200, 100, ControllerType.AI_TRADER, "merchants")
             )
         )
 
@@ -384,11 +384,12 @@ class NpcBehaviorPirateTest {
         )
 
         val goal = reg.getState("pirate-1")!!.goal
-        assertTrue(goal !is NpcGoal.Pursue, "Peaceful pirate (raidTendency<0.5) must not pursue. Got: $goal")
+        assertTrue(goal is NpcGoal.Pursue, "Pirate must pursue regardless of raidTendency (gate removed). Got: $goal")
     }
 
     @Test
-    fun `TRADER does not flee from peaceful pirate`() {
+    fun `TRADER does not flee from non-hostile-faction pirate`() {
+        // Примечание: с Шага B raidTendency gate убран; здесь не-flee обусловлен НЕвраждебной фракцией (neutral).
         val reg = registryWith(
             "pirate-1" to NpcRole.PIRATE,
             "trader-1" to NpcRole.TRADER
