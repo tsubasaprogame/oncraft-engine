@@ -28,7 +28,9 @@ object TradeConsideration : Consideration {
         return 0.5f
     }
 
-    override fun propose(ctx: NpcContext): NpcGoal? {
+    override fun propose(ctx: NpcContext): NpcGoal? = proposeInternal(ctx)
+
+    private fun proposeInternal(ctx: NpcContext): NpcGoal? {
         val ship = ctx.self.ship
         val state = ctx.self.state
 
@@ -110,10 +112,8 @@ object TradeConsideration : Consideration {
         else -> ctx.system.hangarObjectIds()
     }
 
-    private fun landingTriggerDist(ship: org.oncraft.system.state.ShipInSpace): Double {
-        val speed = ship.velocity.magnitude.coerceAtLeast(0.1)
-        return (speed * NpcBehavior.HANGAR_LANDING_TICKS + 10.0).coerceAtLeast(50.0)
-    }
+    private fun landingTriggerDist(ship: org.oncraft.system.state.ShipInSpace): Double =
+        NpcAiMath.landingTriggerDist(ship)
 
     private fun distanceToObject(
         ship: org.oncraft.system.state.ShipInSpace,

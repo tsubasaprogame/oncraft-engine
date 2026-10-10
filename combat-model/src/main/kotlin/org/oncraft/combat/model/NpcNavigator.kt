@@ -53,6 +53,10 @@ object NpcNavigator {
             val (tx, ty) = target.positionFloat
             Coordinates(tx.toInt(), ty.toInt())
         }
+        // TD-81 (Фикс 1): побег через jump point — летим к его координатам.
+        is NpcGoal.JumpTo -> systemMap.jumpPoints
+            .find { it.id == goal.jumpPointId }
+            ?.coordinates
     }
 
     /**

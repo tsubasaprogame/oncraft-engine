@@ -30,6 +30,17 @@ class NpcGoalSerializationTest {
     }
 
     @Test
+    fun `serialize and deserialize JumpTo`() {
+        // TD-81 (Фикс 1): новый goal JumpTo.
+        val goal: NpcGoal = NpcGoal.JumpTo(targetSystemId = "sirius", jumpPointId = "jp_sol_sirius")
+        val json = mapper.writeValueAsString(goal)
+        val parsed = mapper.readValue(json, NpcGoal::class.java)
+
+        assertEquals(goal, parsed)
+        assertTrue(json.contains("\"type\":\"JumpTo\""))
+    }
+
+    @Test
     fun `serialize and deserialize Idle`() {
         val goal: NpcGoal = NpcGoal.Idle
         val json = mapper.writeValueAsString(goal)

@@ -151,6 +151,41 @@ class PursueConsiderationTest {
         assertTrue(goal !is NpcGoal.Pursue, "Gone target → not Pursue. Got: $goal")
     }
 
+    // ---- TD-81 fix: cooldown после catch ----
+
+    @Test
+    fun `Pursue scores zero during WaitAt cooldown`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 130, 100, ControllerType.AI_TRADER, "merchants") // рядом
+        // Пират в cooldown (WaitAt до tick=100), tick=0 < 100 → score = 0.
+        val state = NpcState(
+            role = NpcRole.PIRATE,
+            goal = NpcGoal.WaitAt("__pirate_wait__", untilTick = 100L),
+            raidTendency = 1.0f
+        )
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
+        ), tick = 0)
+        assertEquals(0f, PursueConsideration.score(c), "During cooldown score must be 0")
+    }
+
+    @Test
+    fun `Pursue catch sets WaitAt with CATCH_COOLDOWN`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 130, 100, ControllerType.AI_TRADER, "merchants") // dist 30 < 50
+        val state = NpcState(
+            role = NpcRole.PIRATE,
+            goal = NpcGoal.Pursue("t1", untilTick = 100_000L),
+            raidTendency = 1.0f
+        )
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
+        ), tick = 0)
+        val goal = PursueConsideration.propose(c)
+        assertTrue(goal is NpcGoal.WaitAt, "Catch → WaitAt. Got: $goal")
+        assertEquals(PursueConsideration.CATCH_COOLDOWN, (goal as NpcGoal.WaitAt).untilTick)
+    }
+
     // ---- NpcBrain integration ----
 
     @Test

@@ -22,7 +22,8 @@ import org.oncraft.entity.model.Coordinates
     JsonSubTypes.Type(NpcGoal.Landing::class, name = "Landing"),
     JsonSubTypes.Type(NpcGoal.WaitInHangar::class, name = "WaitInHangar"),
     JsonSubTypes.Type(NpcGoal.Takeoff::class, name = "Takeoff"),
-    JsonSubTypes.Type(NpcGoal.Pursue::class, name = "Pursue")
+    JsonSubTypes.Type(NpcGoal.Pursue::class, name = "Pursue"),
+    JsonSubTypes.Type(NpcGoal.JumpTo::class, name = "JumpTo")
 )
 sealed interface NpcGoal {
     /**
@@ -117,5 +118,14 @@ sealed interface NpcGoal {
     data class Pursue(
         @JsonProperty("shipId") val shipId: String,
         @JsonProperty("untilTick") val untilTick: Long
+    ) : NpcGoal
+
+    /**
+     * TD-81 (Фикс 1): NPC уходит через jump point в другую систему (побег).
+     * SystemSession при приближении к jump point (dist <= radius) ставит InTransit.
+     */
+    data class JumpTo(
+        @JsonProperty("targetSystemId") val targetSystemId: String,
+        @JsonProperty("jumpPointId") val jumpPointId: String
     ) : NpcGoal
 }

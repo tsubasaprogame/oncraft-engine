@@ -106,6 +106,8 @@ object NpcBrain {
         kept: Boolean
     ) {
         if (!debugEnabled) return
+        // TD-81: приглушаем — top-3 раз в 15 тиков (не каждый).
+        if (ctx.tick % 15L != 0L) return
         val top3 = scored
             .sortedWith(compareByDescending<Pair<Consideration, Float>> { it.second }
                 .thenBy { it.first.type.ordinal })

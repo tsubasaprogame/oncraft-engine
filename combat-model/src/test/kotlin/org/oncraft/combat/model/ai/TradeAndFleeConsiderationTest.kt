@@ -174,6 +174,78 @@ class TradeAndFleeConsiderationTest {
         assertTrue(goal is NpcGoal.DockAt, "Near hangar, flee must DockAt. Got: $goal")
     }
 
+    @Test
+    fun `Flee switches to DockAt when autopilot arrived close to hangar`() {
+        // TD-81 fix (Баг 1): target==null И близко к ангару → считаем прибывшим → DockAt.
+        // Торговец в 100 units от станции (1000,1000), threshold=50 → 100 < 150 (threshold*3).
+        val trader = ship("t1", 900, 1000, ControllerType.AI_TRADER, "merchants")
+            .copy(targetCoordinates = null)
+        val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.DockAt, "Arrived near hangar (target null, dist 100) → DockAt. Got: $goal")
+    }
+
+    @Test
+    fun `Flee stays FleeFrom when target null but far from hangar (fresh spawn)`() {
+        // Свежий корабль: target==null, но далеко от ангара → НЕ прибыл.
+        val trader = ship("t1", 0, 0, ControllerType.AI_TRADER, "merchants")
+            .copy(targetCoordinates = null)
+        val pirate = ship("p1", 100, 0, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.FleeFrom, "Fresh spawn far away must keep fleeing. Got: $goal")
+    }
+
+    // ---- Фикс 1: flee → jump point ----
+
+    @Test
+    fun `TRADER fleeing near jump point uses JumpTo`() {
+        // Jump point рядом (ближе JUMP_PREFER_RADIUS=800) → побег через JumpTo.
+        val sys = StarSystem(
+            id = "sys", name = "Sys", width = 2000, height = 2000,
+            stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(1000, 1000))),
+            jumpPoints = listOf(JumpPoint(id = "jp1", targetSystemId = "other", coordinates = Coordinates(150, 150)))
+        )
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.JumpTo, "Near jump point → JumpTo. Got: $goal")
+        assertEquals("other", (goal as NpcGoal.JumpTo).targetSystemId)
+    }
+
+    @Test
+    fun `TRADER fleeing far from jump point does not use JumpTo`() {
+        // Jump point дальше 800 → не приоритет.
+        val sys = StarSystem(
+            id = "sys", name = "Sys", width = 4000, height = 4000,
+            stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(1000, 1000))),
+            jumpPoints = listOf(JumpPoint(id = "jp1", targetSystemId = "other", coordinates = Coordinates(3900, 3900)))
+        )
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal !is NpcGoal.JumpTo, "Far jump point → not JumpTo. Got: $goal")
+    }
+
     // ---- Фракции (TD-81 Step A) ----
 
     @Test

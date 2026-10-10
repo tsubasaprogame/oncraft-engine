@@ -1453,4 +1453,55 @@ class SystemSessionNpcEdgeCasesTest {
         // NPC в ангаре: его ShipInSpace нет → NpcBehavior не вызывается → goal остаётся WaitInHangar.
         assertTrue(st.goal is NpcGoal.WaitInHangar, "Hangar NPC must keep WaitInHangar. Got: ${st.goal}")
     }
+
+    @Test
+    fun `JumpTo arrival at jump point puts NPC into InTransit`() {
+        // TD-81 (Фикс 1): NPC у jump point → SystemSession переводит в InTransit.
+        val sys = hangarSystem().copy(
+            jumpPoints = listOf(
+                org.oncraft.space.model.JumpPoint(
+                    id = "jp1", targetSystemId = "other_system",
+                    coordinates = Coordinates(100, 100), radius = 20
+                )
+            )
+        )
+        val registry = InstanceRegistry()
+        registry.add(
+            PersistentInstance(
+                instanceId = "trader_001",
+                blueprintId = "trader_template",
+                factionId = "merchants",
+                location = InstanceLocation.InSystem("test_system", Coordinates(100, 100)),
+                state = InstanceState.ALIVE
+            )
+        )
+        registry.updateState(
+            "trader_001",
+            NpcState(
+                role = NpcRole.TRADER,
+                goal = NpcGoal.JumpTo(targetSystemId = "other_system", jumpPointId = "jp1")
+            )
+        )
+        val state = SystemState(
+            systemId = "test_system",
+            ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(100, 100)))
+        )
+        val session = SystemSession(
+            map = sys,
+            playerShipId = "player",
+            initialState = state,
+            time = GameTime(tick = 1000L),
+            instanceRegistry = registry
+        )
+
+        session.startTurn()
+        session.tick(1)
+
+        val inst = registry.byId("trader_001")!!
+        assertTrue(
+            inst.location is InstanceLocation.InTransit,
+            "NPC at jump point must go InTransit. Got: ${inst.location}"
+        )
+        assertEquals("other_system", (inst.location as InstanceLocation.InTransit).toSystemId)
+    }
 }

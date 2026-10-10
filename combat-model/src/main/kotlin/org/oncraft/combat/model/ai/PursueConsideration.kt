@@ -26,7 +26,9 @@ object PursueConsideration : Consideration {
     const val PURSUE_ABORT_FACTOR: Double = 1.5
     const val PURSUE_BOUNDS_MARGIN: Double = 50.0
     const val RAID_TENDENCY_THRESHOLD: Float = 0.5f
-    const val CATCH_WAIT_TICKS: Long = 30L
+
+    /** TD-81 fix (Баг 2): cooldown после catch — пират не возвращается к жертве сразу. */
+    const val CATCH_COOLDOWN: Long = 60L
 
     private const val PIRATE_WAIT_OBJECT = "__pirate_wait__"
 
@@ -36,8 +38,11 @@ object PursueConsideration : Consideration {
         // TODO: TD-80 reputation — per-pirate aggression via reputation.
         val state = ctx.self.state
         if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return 0f
-        val current = state.goal
-        if (current is NpcGoal.Pursue) {
+        // TD-81 fix (Баг 2): во время cooldown после catch не выбираем Pursue —
+        // иначе NpcBrain сразу вернёт Pursue и WaitAt живёт один тик.
+        val goal = state.goal
+        if (goal is NpcGoal.WaitAt && ctx.tick < goal.untilTick) return 0f
+        if (goal is NpcGoal.Pursue) {
             // Уже преследуем — актуальность высокая (продолжаем/переоцениваем в propose).
             return 1.0f
         }
@@ -58,7 +63,8 @@ object PursueConsideration : Consideration {
             if (d < CATCH_DISTANCE) {
                 // Заглушка: без урона, только лог (1:1 с decidePirate).
                 println("[PIRATE-${ship.shipId}] caught [${current.shipId}]")
-                return NpcGoal.WaitAt(PIRATE_WAIT_OBJECT, untilTick = tick + CATCH_WAIT_TICKS)
+                // TD-81 fix (Баг 2): cooldown — не возвращаться к этой же жертве сразу.
+                return NpcGoal.WaitAt(PIRATE_WAIT_OBJECT, untilTick = tick + CATCH_COOLDOWN)
             }
             val tooFar = d > SCAN_RADIUS * PURSUE_ABORT_FACTOR
             val outOfBounds = outsideBounds(ship, ctx)
