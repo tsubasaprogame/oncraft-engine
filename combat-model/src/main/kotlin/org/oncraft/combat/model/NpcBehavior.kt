@@ -141,8 +141,8 @@ object NpcBehavior {
         tick: Long,
         rng: Random
     ): NpcGoal {
-        // TD-81 (6.2): TRADER/CIVILIAN → Utility AI. Остальные роли — старая логика.
-        if (role == NpcRole.TRADER || role == NpcRole.CIVILIAN) {
+        // TD-81 (6.2/6.3): TRADER/CIVILIAN/PATROL → Utility AI. Остальные роли — старая логика.
+        if (role == NpcRole.TRADER || role == NpcRole.CIVILIAN || role == NpcRole.PATROL) {
             val ship = systemState.findShip(shipId)
             if (ship != null) {
                 val ctx = org.oncraft.combat.model.ai.NpcContext(

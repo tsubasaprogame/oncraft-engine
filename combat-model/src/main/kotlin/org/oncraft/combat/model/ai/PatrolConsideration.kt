@@ -1,0 +1,60 @@
+package org.oncraft.combat.model.ai
+
+import org.oncraft.entity.model.Coordinates
+import org.oncraft.space.model.StarSystem
+import org.oncraft.world.model.NpcGoal
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * TD-81 (этап 6.3): порт патрульной логики из `NpcBehavior.decidePatrol` (1:1, без улучшений).
+ *
+ * Воспроизводит:
+ *  - `Idle → Patrol(waypoints)` (3-5 случайных точек вокруг центра);
+ *  - `Patrol → Patrol` (циклический обход, состояние хранится в goal);
+ *  - иначе → `Idle`.
+ *
+ * Старый `decidePatrol` НЕ реагирует на угрозы — значит и здесь Patrol всегда выигрывает
+ * (score фиксирован 1.0; при весе PATROL=0.6 это 0.6 > FLEE max 0.9*0.3=0.27).
+ */
+object PatrolConsideration : Consideration {
+
+    /** Безопасный радиус вокруг центра системы (как в decidePatrol). */
+    const val SYSTEM_RADIUS: Int = 1000
+
+    override val type = ConsiderationType.PATROL
+
+    override fun score(ctx: NpcContext): Float = 1.0f
+
+    override fun propose(ctx: NpcContext): NpcGoal? = when (val goal = ctx.self.state.goal) {
+        is NpcGoal.Idle -> {
+            val count = ctx.rng.nextInt(3, 6)
+            val waypoints = generatePatrolWaypoints(ctx.system, count, ctx.rng)
+            NpcGoal.Patrol(waypoints)
+        }
+        is NpcGoal.Patrol -> goal
+        else -> NpcGoal.Idle
+    }
+
+    override fun canOwn(goal: NpcGoal): Boolean =
+        goal is NpcGoal.Patrol || goal == NpcGoal.Idle
+
+    /** 1:1 с NpcBehavior.generatePatrolWaypoints. */
+    private fun generatePatrolWaypoints(
+        systemMap: StarSystem,
+        count: Int,
+        rng: Random
+    ): List<Coordinates> {
+        val waypoints = mutableListOf<Coordinates>()
+        repeat(count) {
+            val angle = rng.nextDouble(0.0, 2 * PI)
+            val radius = rng.nextDouble(200.0, SYSTEM_RADIUS.toDouble())
+            val x = (radius * cos(angle)).toInt()
+            val y = (radius * sin(angle)).toInt()
+            waypoints.add(Coordinates(x, y))
+        }
+        return waypoints
+    }
+}

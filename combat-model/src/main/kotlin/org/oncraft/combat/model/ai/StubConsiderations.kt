@@ -16,12 +16,6 @@ object PursueConsideration : Consideration {
     override fun propose(ctx: NpcContext): NpcGoal? = null
 }
 
-object PatrolConsideration : Consideration {
-    override val type = ConsiderationType.PATROL
-    override fun score(ctx: NpcContext): Float = 0f
-    override fun propose(ctx: NpcContext): NpcGoal? = null
-}
-
 object DefendConsideration : Consideration {
     override val type = ConsiderationType.DEFEND
     /** Q4: заглушка до боевой системы. */

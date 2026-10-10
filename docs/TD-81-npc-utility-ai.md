@@ -196,19 +196,32 @@ return (cargoValue.toFloat() / CARGO_SCALE).coerceIn(0f, 1f)
 
 ## 6. Этапы внедрения
 
-| Этап | Что | Файлы |
-|---|---|---|
-| 6.1 | Каркас: `NpcContext`, `NpcSelf`, `Consideration`, `ConsiderationType`, `NpcBrain`, `RoleWeights` | `combat-model/.../ai/` |
-| 6.2 | `TradeConsideration` + `FleeConsideration` (порт `decideTrader`) | `ai/TradeConsideration.kt`, `ai/FleeConsideration.kt` |
-| 6.3 | `PatrolConsideration` (порт `decidePatrol`) | `ai/PatrolConsideration.kt` |
-| 6.4 | `PursueConsideration` (порт `decidePirate`) | `ai/PursueConsideration.kt` |
-| 6.5 | `IdleConsideration`, `DefendConsideration`. Переключить `NpcBehavior.update` на `NpcBrain.decide` | `NpcBehavior.kt` |
-| 6.6 | Удалить `decideTrader`/`decidePirate`/`decidePatrol`/`decideCivilian` | `NpcBehavior.kt` |
-| 6.7 | Тесты: каждый consideration изолированно + интеграционные (`NpcBrain` на профилях ролей) | `combat-model/src/test/.../ai/` |
+| Этап | Что | Файлы | Статус |
+|---|---|---|---|
+| 6.1 | Каркас: `NpcContext`, `NpcSelf`, `Consideration`, `ConsiderationType`, `NpcBrain`, `RoleWeights` | `combat-model/.../ai/` | ✅ DONE |
+| 6.2 | `TradeConsideration` + `FleeConsideration` (порт `decideTrader` + `decideCivilian`) | `ai/TradeConsideration.kt`, `ai/FleeConsideration.kt` | ✅ DONE |
+| 6.3 | `PatrolConsideration` (порт `decidePatrol`) | `ai/PatrolConsideration.kt` | planned |
+| 6.4 | `PursueConsideration` (порт `decidePirate`) | `ai/PursueConsideration.kt` | planned |
+| 6.5 | `IdleConsideration`, `DefendConsideration`. Переключить `NpcBehavior.update` на `NpcBrain.decide` | `NpcBehavior.kt` | planned |
+| 6.6 | Удалить `decideTrader`/`decidePirate`/`decidePatrol`/`decideCivilian` | `NpcBehavior.kt` | planned |
+| 6.7 | Тесты: каждый consideration изолированно + интеграционные (`NpcBrain` на профилях ролей) | `combat-model/src/test/.../ai/` | planned |
 
 **Важно:** на каждом этапе дерево должно **компилироваться и тесты — зелёными**.
 Порядок 6.2–6.4 — по одному consideration за раз, с переключением на него и удалением
 соответствующей ветки (чтобы не держать два источника правды долго).
+
+### Прогресс
+
+**6.1 DONE** (`0845c97`): каркас + 8 тестов `NpcBrainTest` (argmax, hysteresis, tie-break, fallback).
+
+**6.2 DONE** (`94ce9ea`): `TradeConsideration`/`FleeConsideration` — 1:1 порт `decideTrader`+`decideCivilian`
+(пул целей по роли: TRADER → `hangarObjectIds()`, CIVILIAN → планеты+луны; wait-тайминги 180-300 vs 600-900).
+`decideNextGoal`: TRADER/CIVILIAN → `NpcBrain.decide`, остальные — старая логика.
+`isFleeing` синхронизируется в `update` по выбранному goal (considerations — чистые). 11 тестов `TradeAndFleeConsiderationTest`.
+
+**Логгирование:** `NpcDebugLog` (slices-session) **удалён** в TD-79b; вместо него —
+`NpcBrainLog` (`combat-model/.../ai/NpcBrainLog.kt`): `enabled`, `sink` (перехватчик), `log(line)`.
+Топ-3 considerations логируются через него (`NpcBrain.decide`).
 
 ---
 
