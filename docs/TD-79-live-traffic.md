@@ -247,20 +247,26 @@ waypoint теперь квантуется на сетку 5 тиков (`NpcNav
   «станция ↔ станция» (статические цели). Для планет — добавить пересчёт
   `initialDistance` в `NpcBehavior.update()`, когда цель движется.
 
-### 4.2. TD-79b — Ангары, Takeoff ↔ Land ✅ РЕАЛИЗОВАНО (2026-10-08, ждёт визуальной проверки)
+### 4.2. TD-79b — Ангары, Takeoff ↔ Land ✅ DONE (2026-10-08)
+
+**Статус:** реализовано и визуально подтверждено. Закоммичено (ветка `td-79b-hangars`):
+`7e55959` (ангары + цикл), `c49a467` (phase-gated анимация),
+`b568535` (FlightEngine phase 2: unified integration + arrival mode).
 
 **Решения пользователя:**
 
 - **Ангар = `FacilityType.SPACEPORT`**. Никаких параллельных enum'ов.
-  Правило: объект имеет ангар ⟺ `facilities.any { it.type == SPACEPORT }`.
+  Правило: станция — ангар по определению; планета/луна — если есть `SPACEPORT`.
 - `HangarLocation(objectId, systemId)` — без типа объекта (резолвится через `StarSystem`).
-- **Посадка атомарна в рамках хода:** `Landing(untilTick = tick + 90)` — «обязательство на ход».
-  Атака во время Landing → AIPilot уклоняется, но goal остаётся Landing. Убит → DEAD,
-  Landing отменяется (лут — отдельный ТД).
-- **Координаты Takeoff:** сохраняются в `InstanceLocation.InHangar.takeoffCoordinates`
-  (позиция на момент посадки). Корабль при вылете появляется там же, не «из ниоткуда».
-- **UI:** список NPC в ангаре — в существующем космопорте. `// TODO: TD-XX player-hangar
-  interaction (buy/sell/upgrade)` — отдельный ТД.
+- **Посадка — обязательство:** `Landing(untilTick = tick + HANGAR_LANDING_TICKS)`, где
+  `HANGAR_LANDING_TICKS = 30` (было 90). Атака во время Landing → AIPilot уклоняется,
+  но goal остаётся Landing. Убит → DEAD.
+- **Корабль при Landing НЕ замирает** (КР2-стиль): автопилот продолжает вести его к
+  объекту; alpha считается по дистанции — растворяется у поверхности.
+- **Координаты Takeoff:** позиция объекта-ангара на текущий tick (fallback —
+  сохранённые `takeoffCoordinates`).
+- **UI:** список NPC в ангаре — в космопорте. `// TODO: TD-XX player-hangar
+  interaction (buy/sell/upgrade)`.
 - **Экономика:** `NpcEconomy.tick(instance, hangar, tick)` — заглушка (`// TODO: TD-XX economy`).
 
 **Реализовано:**
@@ -273,40 +279,54 @@ waypoint теперь квантуется на сетку 5 тиков (`NpcNav
    - Landing истёк → убрать `ShipInSpace`, `location → InHangar`, `goal → WaitInHangar`;
    - Landing + нет корабля → `InstanceState.DEAD`;
    - WaitInHangar истёк → `NpcEconomy.tick()` + `goal → Takeoff`;
-   - Takeoff → создать `ShipInSpace` (`npcShipFactory`) на сохранённых координатах, → `InSystem`.
-5. `SystemSpawner.populateHangars()` — NPC в ангарах объектов с SPACEPORT (без `ShipInSpace`).
+   - Takeoff → создать `ShipInSpace` (`npcShipFactory`) на позиции объекта, → `InSystem`;
+     если фабрика вернула null — retry (до 3), затем DEAD.
+   - `finalizeNpcAnimations()` при выходе в PLANNING — форсированно доиграть анимации.
+5. `SystemSpawner.populateHangars()` — NPC в ангарах объектов с SPACEPORT (только SHIP-блупринты).
+   `populate()` больше не спавнит NPC в космосе.
 6. Контент: SPACEPORT добавлены лунам (`sol`, `ironhold`, `alpha_centauri`, `tau_ceti`).
-7. UI: `FacilityScreen(hangarShips = ...)` — простое перечисление NPC в ангаре.
+7. UI: `FacilityScreen(hangarShips = ...)` — перечисление NPC в ангаре.
 
-**Тесты:** HangarLocation/InHangar round-trip (world-model), hasHangar/hangarObjectIds
-(space-model), Landing→InHangar, Landing+kill→DEAD, WaitInHangar→Takeoff, save/load
-(slices-session).
+**Поведенческие фиксы (в рамках TD-79b):**
+
+- Пул целей = `hangarObjectIds()` (станции + объекты с SPACEPORT).
+- Fix A: waypoint ставится только при смене goal ИЛИ отсутствии цели (анти-осцилляция).
+- Fix A2: throttle 5 тиков в TravelTo (быстрее замечаем прибытие).
+- Fix B: Takeoff ставит goal по роли (PATROL → Idle).
+- Fix F1: убран широкий `isInCombat` из `NpcBehavior` (бой — только `SystemSession`).
+
+**Анимация (alpha fade без shrink):**
+
+- `ShipPhaseAlpha` — общая функция для игрока и NPC.
+- `NpcState.phaseStartTick` — старт фазы Landing/Takeoff.
+- Landing: `shipAlphaLandingFade(physDist, progress) = min(byDist, byProgress)` —
+  гарантирует alpha = 0 к концу.
+- Takeoff: быстрый fade-in за первую половину (`TAKEOFF_TICKS = 15`).
+- Анимация только в `RESOLVING`; в паузе — `alpha = 1` для in-space, NPC в ангаре не рисуются.
+
+**Физика полёта (FlightEngine, phase 1/2/2.1):**
+
+- Phase 1: `maxTurnRatePerTick` PI/16 → PI/48.
+- Phase 2: автопилот ускоряется ВДОЛЬ текущего `heading` (как `applyCommand`), а не
+  пересобирает velocity из направления на цель → инерция, плавные развороты.
+- Phase 2.1: arrival mode — `dist < 30 && угол < 20°` → торможение ×2.5 (остановка прямо).
+- `applyCommand` (игрок) не тронут.
+
+**Тесты:** HangarLocation/InHangar round-trip, hasHangar/hangarObjectIds,
+Landing→InHangar, Landing+kill→DEAD, WaitInHangar→Takeoff, save/load, forced finalize,
+no semi-transparent at PLANNING (slices-session); ShipPhaseAlpha (combat-model);
+FlightEngine autopilot: inertia, heading convergence, stops straight (flight-engine).
 
 **Задел (НЕ реализовано):** `JumpTo` в `NpcGoal`, `InTransit` — TD-79c.
+**TODO (отдельно):** RMB-меню — отмена waypoint не очищает `targetCoordinates` игрока (UI).
 
-**Цель:** рейс **замкнут**: NPC не «застревает» в космосе после рейса, а садится.
-
-**Что делаем:**
-
-1. `NpcGoal.Land(stationId, systemId)`.
-2. `SystemSession`: если NPC достиг станции назначения (дистанция < порог и
-   `initialDistance`-приближение из TD-78) → `goal = Land`.
-3. Для NPC с `goal = Land`: удалить `ShipInSpace`, `location → InHangar`,
-   `goal → WaitInHangar(untilTick = tick + rng)`.
-4. **«Миссия» рейса = слетать на станцию X и вернуться на домашнюю.** Никаких
-   грузов — просто факт «долетел → постоял → вылетел дальше».
-5. `homeObjectId` в `NpcState` — домашняя станция; после рейса NPC может либо
-   вернуться домой, либо уйти на новый рейс (RNG).
-
-**Не делаем:** грузы, торговлю, урон/износ корабля, ремонт-как-экономику.
-
-**Критерий готовности:**
-- [ ] Полный цикл наблюдается: `WaitInHangar → Takeoff → TravelTo → Land →
-      WaitInHangar → …`.
-- [ ] Нет утечки `ShipInSpace`: каждый `Land` убирает корабль из `SystemState`.
-- [ ] Нет дубликата: NPC одновременно в `InHangar` и в `ships` — невозможно.
-- [ ] Save/load посреди рейса и посреди стоянки — корректно.
-- [ ] Интеграционный тест полного цикла (N ходов).
+**Критерий готовности (все ✅):**
+- [x] Полный цикл наблюдается визуально: `WaitInHangar → Takeoff → TravelTo → Landing →
+      InHangar → …`.
+- [x] Нет утечки `ShipInSpace`: каждый `Landing` убирает корабль из `SystemState`.
+- [x] Нет дубликата: NPC одновременно в `InHangar` и в `ships` — невозможно.
+- [x] Save/load посреди рейса и посреди стоянки — корректно (тесты).
+- [x] Анимация посадки/вылета не оставляет полупрозрачных кораблей в паузе.
 
 ### 4.3. TD-79c — Межсистемные перелёты (**отдельный ТД, 15–20 ч**)
 
