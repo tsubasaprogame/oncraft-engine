@@ -408,10 +408,50 @@ class SystemSession(
             time = time.advance()
         }
 
+        // TD-79b-anim: к моменту паузы (PLANNING) анимации должны быть ДОИГРАНЫ —
+        // никаких полупрозрачных кораблей в паузе.
+        if (worldPhase == WorldPhase.PLANNING) {
+            finalizeNpcAnimations()
+        }
+
         // TD-78 Step 5: Flush dirty NPC states after turn
         instanceRegistry?.flushDirty()
 
         return OnCraftResult.Success(state)
+    }
+
+    /**
+     * TD-79b-anim: форсированно завершить фазы посадки/вылета при выходе из RESOLVING.
+     * - Landing в процессе → немедленно в InHangar (убрать ShipInSpace).
+     * - Takeoff в процессе → alpha = 1 (phaseStartTick = 0 — давно прошел).
+     */
+    private fun finalizeNpcAnimations() {
+        val registry = instanceRegistry ?: return
+        for (inst in registry.all()) {
+            if (inst.state != InstanceState.ALIVE) continue
+            val st = registry.getState(inst.instanceId) ?: continue
+            when (val goal = st.goal) {
+                is NpcGoal.Landing -> {
+                    val ship = state.findShip(inst.instanceId)
+                    if (ship == null) {
+                        registry.update(inst.copy(state = InstanceState.DEAD))
+                        continue
+                    }
+                    state = state.withoutShip(inst.instanceId)
+                    val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
+                    registry.update(inst.copy(
+                        location = InstanceLocation.InHangar(hangar, takeoffCoordinates = ship.coordinates)
+                    ))
+                    val waitTime = rngFor(inst.instanceId).nextInt(180, 301).toLong()
+                    registry.updateState(inst.instanceId, st.copy(goal = NpcGoal.WaitInHangar(state.tick + waitTime)))
+                }
+                is NpcGoal.Takeoff -> {
+                    // Полностью проявлен: phaseStartTick = 0 → progress >= duration.
+                    registry.updateState(inst.instanceId, st.copy(phaseStartTick = 0L))
+                }
+                else -> {}
+            }
+        }
     }
 
     override fun setTimeScale(scale: TimeScale) {
@@ -641,22 +681,9 @@ class SystemSession(
                         registry.update(inst.copy(state = InstanceState.DEAD))
                         continue
                     }
-                    // TD-79b (фикс L1): во время Landing корабль ЗАМИРАЕТ.
-                    // Всегда очищаем цель и обнуляем скорость — без условия на наличие цели
-                    // (NPC-блок уже мог обнулить targetCoordinates, оставив velocity).
-                    if (ship.targetCoordinates != null || ship.targetObjectId != null ||
-                        ship.targetFloatX != null || ship.targetFloatY != null ||
-                        ship.velocity != org.oncraft.system.state.Velocity.ZERO
-                    ) {
-                        state = state.withShip(ship.copy(
-                            targetCoordinates = null,
-                            targetObjectId = null,
-                            targetFloatX = null,
-                            targetFloatY = null,
-                            velocity = org.oncraft.system.state.Velocity.ZERO,
-                            fractionalAccum = org.oncraft.system.state.Velocity.ZERO
-                        ))
-                    }
+                    // TD-79b-anim (КР2-стиль): корабль НЕ замирает — автопилот продолжает
+                    // вести его к планете/луне. Alpha считается по дистанции в UI — корабль
+                    // физически влетает в объект и растворяется у поверхности.
                     if (tick >= goal.untilTick) {
                         state = state.withoutShip(inst.instanceId)
                         val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
@@ -676,7 +703,11 @@ class SystemSession(
                     if (tick < goal.untilTick) continue
                     if (targetsCache == null) targetsCache = tradeTargetIds()
                     val target = targetsCache.randomOrNull(rngFor(inst.instanceId)) ?: continue
-                    registry.updateState(inst.instanceId, st.copy(goal = NpcGoal.Takeoff(target)))
+                    // TD-79b-anim: фиксируем старт фазы вылета для alpha-анимации.
+                    registry.updateState(inst.instanceId, st.copy(
+                        goal = NpcGoal.Takeoff(target),
+                        phaseStartTick = tick
+                    ))
                 }
 
                 // --- 3. Вылет: NPC в ангаре с goal = Takeoff ---
@@ -903,6 +934,9 @@ class SystemSession(
 
         /** TD-79b (фикс E2): пауза между попытками вылета (тиков). */
         const val TAKEOFF_RETRY_TICKS: Long = 30L
+
+        /** TD-79b-anim: длина визуальной фазы вылета (тиков) — для alpha-проявления. */
+        const val TAKEOFF_TICKS: Long = 15L
 
         /**
          * Создать начальную сессию для системы.

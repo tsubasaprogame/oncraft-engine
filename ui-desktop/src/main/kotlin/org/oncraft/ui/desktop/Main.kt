@@ -948,6 +948,37 @@ private fun OnCraftApp(root: RootSlices) {
                                     landingActive = navState.landingActive,
                                     takeoffProgress = navState.takeoffProgress,
                                     takeoffActive = navState.takeoffActive,
+                                    // TD-79b-anim: alpha NPC.
+                                    // Landing — по дистанции до объекта (растворяется у поверхности),
+                                    // Takeoff — быстрый fade-in по тикам.
+                                    npcAlphaFor = { shipId ->
+                                        val sys = session as? org.oncraft.app.system.SystemSession
+                                        // TD-79b-anim: в паузе (PLANNING) — без анимации, полностью видим.
+                                        if (sys == null || sys.worldPhase != org.oncraft.session.api.WorldPhase.RESOLVING) {
+                                            1f
+                                        } else {
+                                            val st = root.session.instanceRegistry.getState(shipId)
+                                            when (val goal = st?.goal) {
+                                                is org.oncraft.world.model.NpcGoal.Landing -> {
+                                                    val ship = sys.state.findShip(shipId)
+                                                    val pos = sys.map.positionOf(goal.targetObjectId, sys.state.tick)
+                                                    if (ship != null && pos != null) {
+                                                        val dx = pos.x - ship.positionFloat.first
+                                                        val dy = pos.y - ship.positionFloat.second
+                                                        val physDist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+                                                        org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaLanding(physDist)
+                                                    } else 1f
+                                                }
+                                                is org.oncraft.world.model.NpcGoal.Takeoff ->
+                                                    org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaTakeoff(
+                                                        currentTick = sys.state.tick,
+                                                        phaseStartTick = st.phaseStartTick,
+                                                        takeoffTicks = org.oncraft.app.system.SystemSession.TAKEOFF_TICKS
+                                                    )
+                                                else -> 1f
+                                            }
+                                        }
+                                    },
                                     combatLastDamage = worldState.combatLastDamage,
     damageEventCounter = worldState.damageEventCounter,
     damagePopupIsShield = worldState.damagePopupIsShield,

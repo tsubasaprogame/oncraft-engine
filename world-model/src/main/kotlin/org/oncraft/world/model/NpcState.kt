@@ -21,7 +21,12 @@ data class NpcState(
      * не может «прибыть» (обнулить цель), и корабль осциллирует вокруг цели.
      * nullptr = waypoint ещё не ставился.
      */
-    @JsonProperty("lastWaypointGoal") val lastWaypointGoal: NpcGoal? = null
+    @JsonProperty("lastWaypointGoal") val lastWaypointGoal: NpcGoal? = null,
+    /**
+     * TD-79b-anim: тик, когда goal сменился на Landing или Takeoff.
+     * Используется UI для alpha-анимации (прозрачность без shrink).
+     */
+    @JsonProperty("phaseStartTick") val phaseStartTick: Long = 0L
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.

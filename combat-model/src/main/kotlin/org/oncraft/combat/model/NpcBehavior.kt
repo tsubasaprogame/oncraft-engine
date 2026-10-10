@@ -72,7 +72,13 @@ object NpcBehavior {
         
         // 5. Update state if goal changed
         if (newGoal != state.goal) {
-            val updatedState = state.copy(goal = newGoal)
+            // TD-79b-anim: фиксируем старт фазы для alpha-анимации (Landing/Takeoff).
+            val phaseStart = if (newGoal is NpcGoal.Landing || newGoal is NpcGoal.Takeoff) {
+                tick
+            } else {
+                state.phaseStartTick
+            }
+            val updatedState = state.copy(goal = newGoal, phaseStartTick = phaseStart)
             registry.updateState(instanceId, updatedState)
         }
     }
@@ -147,7 +153,12 @@ object NpcBehavior {
                 // TD-79a: приближение = просто dist < 50.0.
                 // Для движущихся целей (луны/планеты) монотонность дистанции ненадёжна,
                 // поэтому дельта больше не используется.
-                if (dist < 50.0) {
+                //
+                // TD-79b-anim: посадка триггерится РАНЬШЕ — чтобы за время Landing корабль
+                // успел физически долететь до объекта. Порог = путь за LANDING_TICKS + margin.
+                val speed = ship.velocity.magnitude.coerceAtLeast(0.1)
+                val landingTriggerDist = (speed * HANGAR_LANDING_TICKS + 10.0).coerceAtLeast(50.0)
+                if (dist < landingTriggerDist) {
                     NpcGoal.DockAt(goal.objectId, reason = DockReason.TRADE)
                 } else {
                     goal  // keep traveling

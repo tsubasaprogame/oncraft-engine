@@ -605,6 +605,32 @@ class NpcBehaviorTest {
         assertEquals(landing, registry.getState("npc-1")!!.goal)
     }
 
+    @Test
+    fun `phaseStartTick fixed on Landing entry`() {
+        // TD-79b-anim: при переходе DockAt -> Landing фиксируется phaseStartTick = tick.
+        val registry = InstanceRegistry()
+        val tick = findMatchingTick("npc-1")
+        registry.updateState("npc-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.DockAt("station-1", reason = DockReason.TRADE)
+        ))
+
+        NpcBehavior.update(
+            instanceId = "npc-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = tick,
+            rng = Random(42)
+        )
+
+        val st = registry.getState("npc-1")!!
+        assertTrue(st.goal is NpcGoal.Landing, "DockAt must become Landing. Got: ${st.goal}")
+        assertEquals(tick, st.phaseStartTick, "phaseStartTick must equal entry tick")
+    }
+
     private fun findMatchingTick(instanceId: String): Long {
         // Find first tick (0..14) that passes throttle check for this instanceId
         val offset = instanceId.hashCode().toLong().absoluteValue

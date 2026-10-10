@@ -119,6 +119,8 @@ fun SystemMapView(
     worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING,
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
     onLandRequest: (String) -> Unit = {},
+    // TD-79b-anim: alpha NPC во время Landing/Takeoff (1f — вне фаз).
+    npcAlphaFor: (shipId: String) -> Float = { 1f },
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -828,8 +830,8 @@ fun SystemMapView(
                             s.velocity.vy
                         )
                         val alpha = when {
-                            landingActive -> 1f - landingProgress
-                            takeoffActive -> takeoffProgress
+                            landingActive -> org.oncraft.combat.model.ShipPhaseAlpha.landing(landingProgress)
+                            takeoffActive -> org.oncraft.combat.model.ShipPhaseAlpha.takeoff(takeoffProgress)
                             else -> 1f
                         }
                         // c.2.9 fix: сохраняем пропорции спрайта (98x75), не растягиваем в квадрат.
@@ -858,9 +860,13 @@ fun SystemMapView(
                         )
                     }
                 } else {
-                    val color = shipColor(s, playerShipId)
-                    val radius = 5f * pointScale
-                    drawCircle(color = color, radius = radius, center = pos)
+                    // TD-79b-anim: NPC растворяется при Landing / проявляется при Takeoff.
+                    val npcAlpha = npcAlphaFor(s.shipId)
+                    if (npcAlpha > 0.01f) {
+                        val color = shipColor(s, playerShipId)
+                        val radius = 5f * pointScale
+                        drawCircle(color = color.copy(alpha = npcAlpha), radius = radius, center = pos)
+                    }
                 }
             }
 
