@@ -18,15 +18,16 @@ class NpcAiMathTest {
             hangar.x.toFloat(), hangar.y.toFloat(),
             spawn.x.toFloat(), spawn.y.toFloat()
         )
-        // Радиус зоны с точностью до int-усечения.
+        // TAKEOFF_SPAWN_RADIUS = LANDING_ZONE_RADIUS * 1.5 = 120.0
+        val expected = NpcAiMath.TAKEOFF_SPAWN_RADIUS
         assertTrue(
-            d in (NpcAiMath.LANDING_ZONE_RADIUS - 5.0)..(NpcAiMath.LANDING_ZONE_RADIUS + 5.0),
-            "Takeoff spawn must be at zone radius, got d=$d"
+            d in (expected - 5.0)..(expected + 5.0),
+            "Takeoff spawn must be at TAKEOFF_SPAWN_RADIUS ($expected), got d=$d"
         )
     }
 
     @Test
-    fun `landing zone radius is 150`() {
-        assertEquals(150.0, NpcAiMath.LANDING_ZONE_RADIUS)
+    fun `landing zone radius is 80`() {
+        assertEquals(80.0, NpcAiMath.LANDING_ZONE_RADIUS)
     }
 }
