@@ -21,8 +21,10 @@ import org.oncraft.tick.model.TimeScale
 import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
 import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.world.model.HangarLocation
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
+import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcOverrides
 import org.oncraft.world.model.NpcRole
 import org.oncraft.combat.model.NpcBehavior
@@ -105,6 +107,13 @@ class SystemSession(
      * TD-20.5: проверка враждебности фракций. :app устанавливает из FactionRegistry.
      */
     var isHostile: (String?, String?) -> Boolean = { _, _ -> false }
+
+    /**
+     * TD-79b: воссоздание ShipInSpace из PersistentInstance при вылете из ангара.
+     * :app устанавливает рабочую реализацию (через BlueprintSpawner).
+     * Default — null (вылет невозможен), NPC останется в ангаре.
+     */
+    var npcShipFactory: ((org.oncraft.world.model.PersistentInstance, org.oncraft.entity.model.Coordinates) -> ShipInSpace?)? = null
 
     override fun playerShip(): ShipInSpace? = state.findShip(playerShipId)
 
@@ -350,25 +359,40 @@ class SystemSession(
 
                     // Получить обновлённое состояние и waypoint
                     val updatedState = instanceRegistry.getState(inst.instanceId) ?: return@forEach
-                    val waypoint = NpcNavigator.waypointFor(
-                        goal = updatedState.goal,
-                        currentPosition = ship.coordinates,
-                        systemState = state,
-                        systemMap = map,
-                        tick = state.tick
-                    )
 
-                    // Установить цель автопилота
-                    if (waypoint != null) {
+                    // TD-79b (фикс A + страховка): ставим waypoint при СМЕНЕ goal
+                    // ИЛИ если у корабля пропала цель (автопилот прибыл и обнулил её).
+                    // Без второй части NPC «застывает» после прибытия и никогда не доходит до DockAt.
+                    val goalChanged = updatedState.goal != updatedState.lastWaypointGoal
+                    val targetMissing = ship.targetCoordinates == null
+                    if (goalChanged || targetMissing) {
+                        val waypoint = NpcNavigator.waypointFor(
+                            goal = updatedState.goal,
+                            currentPosition = ship.coordinates,
+                            systemState = state,
+                            systemMap = map,
+                            tick = state.tick
+                        )
                         val updatedShip = ship.copy(
                             targetCoordinates = waypoint,
-                            targetFloatX = waypoint.x.toFloat(),
-                            targetFloatY = waypoint.y.toFloat(),
-                            targetObjectId = null  // очистить object target
+                            targetFloatX = waypoint?.x?.toFloat(),
+                            targetFloatY = waypoint?.y?.toFloat(),
+                            targetObjectId = null
                         )
                         state = state.copy(ships = state.ships + (ship.shipId to updatedShip))
+                        // lastWaypointGoal обновляем только при смене goal —
+                        // страховка не должна «прилипать» к тому же goal навсегда.
+                        if (goalChanged) {
+                            instanceRegistry.updateState(
+                                inst.instanceId,
+                                updatedState.copy(lastWaypointGoal = updatedState.goal)
+                            )
+                        }
                     }
                 }
+
+                // TD-79b: обработка посадки/вылета (ангары).
+                processHangarTransitions()
             }
 
             // Автопилот для всех кораблей с целью
@@ -587,6 +611,130 @@ class SystemSession(
         state = newState
     }
 
+    /**
+     * TD-79b: переходы ангара (посадка/вылет). Вызывается каждый тик в RESOLVING.
+     *
+     * Landing: по истечении untilTick — убрать ShipInSpace, PersistentInstance → InHangar.
+     *          если корабль убит/исчез — Landing отменяется, PersistentInstance → DEAD.
+     * WaitInHangar: по истечении untilTick — goal → Takeoff.
+     * Takeoff: создать ShipInSpace на сохранённых координатах, → InSystem, goal → TravelTo.
+     */
+    private fun processHangarTransitions() {
+        val registry = instanceRegistry ?: return
+        val tick = state.tick
+
+        // Кеш пула целей (один раз на тик, не на NPC).
+        var targetsCache: List<String>? = null
+
+        // Один проход по всем NPC (перф: раньше было 3× all() на каждый тик).
+        for (inst in registry.all()) {
+            if (inst.state != InstanceState.ALIVE) continue
+            val st = registry.getState(inst.instanceId) ?: continue
+            val goal = st.goal
+
+            when (goal) {
+                // --- 1. Посадка: NPC в космосе с goal = Landing ---
+                is NpcGoal.Landing -> {
+                    val ship = state.findShip(inst.instanceId)
+                    if (ship == null) {
+                        // Корабль уничтожен/исчез — посадка отменяется, NPC мёртв.
+                        registry.update(inst.copy(state = InstanceState.DEAD))
+                        continue
+                    }
+                    // TD-79b (фикс L1): во время Landing корабль ЗАМИРАЕТ.
+                    // Всегда очищаем цель и обнуляем скорость — без условия на наличие цели
+                    // (NPC-блок уже мог обнулить targetCoordinates, оставив velocity).
+                    if (ship.targetCoordinates != null || ship.targetObjectId != null ||
+                        ship.targetFloatX != null || ship.targetFloatY != null ||
+                        ship.velocity != org.oncraft.system.state.Velocity.ZERO
+                    ) {
+                        state = state.withShip(ship.copy(
+                            targetCoordinates = null,
+                            targetObjectId = null,
+                            targetFloatX = null,
+                            targetFloatY = null,
+                            velocity = org.oncraft.system.state.Velocity.ZERO,
+                            fractionalAccum = org.oncraft.system.state.Velocity.ZERO
+                        ))
+                    }
+                    if (tick >= goal.untilTick) {
+                        state = state.withoutShip(inst.instanceId)
+                        val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
+                        registry.update(inst.copy(
+                            location = InstanceLocation.InHangar(hangar, takeoffCoordinates = ship.coordinates)
+                        ))
+                        val waitTime = rngFor(inst.instanceId).nextInt(180, 301).toLong()
+                        registry.updateState(inst.instanceId, st.copy(goal = NpcGoal.WaitInHangar(tick + waitTime)))
+                    }
+                }
+
+                // --- 2. Стоянка в ангаре: WaitInHangar истёк → Takeoff ---
+                is NpcGoal.WaitInHangar -> {
+                    val loc = inst.location as? InstanceLocation.InHangar ?: continue
+                    // TD-79b: заглушка экономики (TODO: TD-XX economy).
+                    org.oncraft.world.engine.NpcEconomy.tick(inst, loc.hangar, tick)
+                    if (tick < goal.untilTick) continue
+                    if (targetsCache == null) targetsCache = tradeTargetIds()
+                    val target = targetsCache.randomOrNull(rngFor(inst.instanceId)) ?: continue
+                    registry.updateState(inst.instanceId, st.copy(goal = NpcGoal.Takeoff(target)))
+                }
+
+                // --- 3. Вылет: NPC в ангаре с goal = Takeoff ---
+                is NpcGoal.Takeoff -> {
+                    val loc = inst.location as? InstanceLocation.InHangar ?: continue
+                    val factory = npcShipFactory ?: continue
+                    // Координаты вылета = позиция объекта-ангара на текущий tick.
+                    val takeoffPos = map.positionOf(loc.hangar.objectId, tick) ?: loc.takeoffCoordinates
+                    val ship = factory(inst, takeoffPos)
+                    if (ship == null) {
+                        // TD-79b (фикс E2): retry, не более MAX попыток → DEAD.
+                        val attempts = st.busyUntilTick
+                        if (attempts >= MAX_TAKEOFF_ATTEMPTS) {
+                            registry.update(inst.copy(state = InstanceState.DEAD))
+                        } else {
+                            registry.updateState(inst.instanceId, st.copy(
+                                goal = NpcGoal.WaitInHangar(tick + TAKEOFF_RETRY_TICKS),
+                                busyUntilTick = attempts + 1
+                            ))
+                        }
+                        continue
+                    }
+                    state = state.withShip(ship)
+                    registry.update(inst.copy(
+                        location = InstanceLocation.InSystem(map.id, takeoffPos)
+                    ))
+                    // TD-79b (фикс B): goal по роли.
+                    // PATROL не умеет TravelTo (decidePatrol: только Idle → Patrol),
+                    // поэтому ему ставим Idle — decidePatrol сам сгенерирует waypoints.
+                    // Остальным — TravelTo к цели вылета.
+                    val role = NpcRole.fromControllerType(ship.controller)
+                    val nextGoal = if (role == NpcRole.PATROL) {
+                        NpcGoal.Idle
+                    } else {
+                        NpcGoal.TravelTo(goal.targetObjectId)
+                    }
+                    registry.updateState(inst.instanceId, st.copy(
+                        goal = nextGoal,
+                        busyUntilTick = 0,
+                        lastWaypointGoal = null  // новый goal — нужен свежий waypoint
+                    ))
+                }
+
+                else -> {}  // не ангарный goal
+            }
+        }
+    }
+
+    /** Детерминированный RNG для NPC (TD-78: seeded). */
+    private fun rngFor(instanceId: String): Random =
+        Random(map.id.hashCode().toLong() + state.tick + instanceId.hashCode())
+
+    /** ID целей вылета из ангара = объекты с ангаром (SPACEPORT / станции).
+     *  TD-79b (бонус): один источник правды с пулом полёта NpcBehavior.tradeTargets.
+     */
+    private fun tradeTargetIds(): List<String> =
+        map.hangarObjectIds()
+
     private fun resolveTarget(targetId: String, tick: Long = state.tick): Coordinates? {
         map.findPlanet(targetId)?.let { return it.positionAt(tick) }
         // Find moon by searching through all planets
@@ -749,6 +897,12 @@ class SystemSession(
     companion object {
         /** TD-63 §2: длина хода в тиках (3 сек при LOGIC_HZ=30). */
         const val TURN_TICKS: Int = 90
+
+        /** TD-79b (фикс E2): максимум попыток вылета перед DEAD. */
+        const val MAX_TAKEOFF_ATTEMPTS: Long = 3L
+
+        /** TD-79b (фикс E2): пауза между попытками вылета (тиков). */
+        const val TAKEOFF_RETRY_TICKS: Long = 30L
 
         /**
          * Создать начальную сессию для системы.

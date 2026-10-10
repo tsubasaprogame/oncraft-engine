@@ -247,7 +247,42 @@ waypoint теперь квантуется на сетку 5 тиков (`NpcNav
   «станция ↔ станция» (статические цели). Для планет — добавить пересчёт
   `initialDistance` в `NpcBehavior.update()`, когда цель движется.
 
-### 4.2. TD-79b — Цикл Takeoff ↔ Land
+### 4.2. TD-79b — Ангары, Takeoff ↔ Land ✅ РЕАЛИЗОВАНО (2026-10-08, ждёт визуальной проверки)
+
+**Решения пользователя:**
+
+- **Ангар = `FacilityType.SPACEPORT`**. Никаких параллельных enum'ов.
+  Правило: объект имеет ангар ⟺ `facilities.any { it.type == SPACEPORT }`.
+- `HangarLocation(objectId, systemId)` — без типа объекта (резолвится через `StarSystem`).
+- **Посадка атомарна в рамках хода:** `Landing(untilTick = tick + 90)` — «обязательство на ход».
+  Атака во время Landing → AIPilot уклоняется, но goal остаётся Landing. Убит → DEAD,
+  Landing отменяется (лут — отдельный ТД).
+- **Координаты Takeoff:** сохраняются в `InstanceLocation.InHangar.takeoffCoordinates`
+  (позиция на момент посадки). Корабль при вылете появляется там же, не «из ниоткуда».
+- **UI:** список NPC в ангаре — в существующем космопорте. `// TODO: TD-XX player-hangar
+  interaction (buy/sell/upgrade)` — отдельный ТД.
+- **Экономика:** `NpcEconomy.tick(instance, hangar, tick)` — заглушка (`// TODO: TD-XX economy`).
+
+**Реализовано:**
+
+1. `InstanceLocation.InHangar(hangar, takeoffCoordinates)` + `HangarLocation`.
+   ⚠️ `InSystem(systemId, coordinates)` **сохранён** (координаты нужны для restore).
+2. `NpcGoal.Landing(targetObjectId, untilTick)`, `WaitInHangar(untilTick)`, `Takeoff(targetObjectId)`.
+3. `NpcBehavior`: `DockAt → Landing`; `Landing/WaitInHangar/Takeoff` — управляются SystemSession.
+4. `SystemSession.processHangarTransitions()`:
+   - Landing истёк → убрать `ShipInSpace`, `location → InHangar`, `goal → WaitInHangar`;
+   - Landing + нет корабля → `InstanceState.DEAD`;
+   - WaitInHangar истёк → `NpcEconomy.tick()` + `goal → Takeoff`;
+   - Takeoff → создать `ShipInSpace` (`npcShipFactory`) на сохранённых координатах, → `InSystem`.
+5. `SystemSpawner.populateHangars()` — NPC в ангарах объектов с SPACEPORT (без `ShipInSpace`).
+6. Контент: SPACEPORT добавлены лунам (`sol`, `ironhold`, `alpha_centauri`, `tau_ceti`).
+7. UI: `FacilityScreen(hangarShips = ...)` — простое перечисление NPC в ангаре.
+
+**Тесты:** HangarLocation/InHangar round-trip (world-model), hasHangar/hangarObjectIds
+(space-model), Landing→InHangar, Landing+kill→DEAD, WaitInHangar→Takeoff, save/load
+(slices-session).
+
+**Задел (НЕ реализовано):** `JumpTo` в `NpcGoal`, `InTransit` — TD-79c.
 
 **Цель:** рейс **замкнут**: NPC не «застревает» в космосе после рейса, а садится.
 

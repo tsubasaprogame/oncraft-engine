@@ -1150,6 +1150,14 @@ navState.currentFacilityId = s.facilityId
                                             onMarket = if (facility.type == FacilityType.MARKET) {
                                                 { navigateTo(Screen.Market(facility.id, returnTo = s)) }
                                             } else null,
+                                            // TD-79b: NPC в ангаре этого объекта (pr.id = planet/moon/station id).
+                                            hangarShips = root.session.instanceRegistry.all()
+                                                .filter { inst ->
+                                                    val loc = inst.location
+                                                    loc is org.oncraft.world.model.InstanceLocation.InHangar &&
+                                                        loc.hangar.objectId == pr.id
+                                                }
+                                                .map { inst -> inst.instanceId },
                                             onTurnIn = { missionId ->
                                                 scope.launch {
                                                     // ВАЖНО: найти активную миссию ДО complete — она удалится

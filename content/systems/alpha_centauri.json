@@ -39,7 +39,9 @@
             "radius": 70.0, "periodTicks": 300,
             "phase0": 0.0, "clockwise": false
           },
-          "facilities": []
+          "facilities": [
+            { "id": "ac2m_spaceport", "name": "Alpha Cen II-a Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         }
       ]
     },

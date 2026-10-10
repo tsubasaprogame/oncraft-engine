@@ -41,6 +41,11 @@ object NpcNavigator {
         is NpcGoal.WaitAt ->
             if (isStaticTarget(goal.objectId, systemMap)) null
             else waypointToObject(goal.objectId, systemMap, quantizeFollowTick(tick))
+        // TD-79b: посадка/вылет/стоянка в ангаре — корабль стоит на месте.
+        // Переход (удаление/создание ShipInSpace) — в SystemSession.
+        is NpcGoal.Landing -> null
+        is NpcGoal.WaitInHangar -> null
+        is NpcGoal.Takeoff -> null
     }
 
     /**

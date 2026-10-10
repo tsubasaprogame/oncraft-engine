@@ -14,7 +14,14 @@ data class NpcState(
     @JsonProperty("cargo") val cargo: Map<String, Int> = emptyMap(),
     @JsonProperty("credits") val credits: Int = 0,
     @JsonProperty("homeObjectId") val homeObjectId: String? = null,
-    @JsonProperty("busyUntilTick") val busyUntilTick: Long = 0
+    @JsonProperty("busyUntilTick") val busyUntilTick: Long = 0,
+    /**
+     * TD-79b (фикс A): последний goal, для которого был поставлен waypoint.
+     * Нужен, чтобы НЕ перезаписывать targetCoordinates каждый тик — иначе автопилот
+     * не может «прибыть» (обнулить цель), и корабль осциллирует вокруг цели.
+     * nullptr = waypoint ещё не ставился.
+     */
+    @JsonProperty("lastWaypointGoal") val lastWaypointGoal: NpcGoal? = null
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.

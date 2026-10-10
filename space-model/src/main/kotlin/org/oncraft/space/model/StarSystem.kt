@@ -55,4 +55,61 @@ data class StarSystem @JsonCreator constructor(
 
     fun allMoons(): List<Moon> =
         planets.flatMap { it.moons }
+
+    /**
+     * TD-79b: facilities объекта (планета/луна) по его id.
+     * Станции (StationLocation) не имеют facilities — пустой список.
+     */
+    fun facilitiesOf(objectId: String): List<Facility> {
+        findPlanet(objectId)?.let { return it.facilities }
+        findMoon(objectId)?.let { return it.facilities }
+        return emptyList()
+    }
+
+    /**
+     * TD-79b: есть ли у объекта ангар.
+     * Правило: станция — космопорт по определению; у планеты/луны —
+     * если есть facility типа SPACEPORT.
+     */
+    fun hasHangar(objectId: String): Boolean {
+        if (stations.any { it.stationId == objectId }) return true
+        return facilitiesOf(objectId).any { it.type == FacilityType.SPACEPORT }
+    }
+
+    /**
+     * TD-79b: все объекты системы, у которых есть ангар.
+     * = станции (по определению) + планеты/луны со SPACEPORT.
+     */
+    fun hangarObjectIds(): List<String> =
+        stations.map { it.stationId } +
+            allObjects().map { it.id }.filter { facilitiesOf(it).any { f -> f.type == FacilityType.SPACEPORT } }
+
+    /**
+     * TD-79b: все небесные объекты системы (планеты + их луны).
+     */
+    fun allObjects(): List<CelestialBody> =
+        planets + planets.flatMap { it.moons }
+
+    /**
+     * TD-79b: позиция объекта на данный tick (планета/луна). null — не найден.
+     */
+    fun positionOf(objectId: String, tick: Long): org.oncraft.entity.model.Coordinates? {
+        findPlanet(objectId)?.let {
+            val (x, y) = it.positionAtFloat(tick)
+            return org.oncraft.entity.model.Coordinates(x.toInt(), y.toInt())
+        }
+        for (p in planets) {
+            val moon = p.moons.find { it.id == objectId }
+            if (moon != null) {
+                val (x, y) = p.positionOfMoonFloat(moon, tick)
+                return org.oncraft.entity.model.Coordinates(x.toInt(), y.toInt())
+            }
+        }
+        // Станция (статична или с орбитой).
+        findStation(objectId)?.let {
+            val (x, y) = it.positionAtFloat(tick)
+            return org.oncraft.entity.model.Coordinates(x.toInt(), y.toInt())
+        }
+        return null
+    }
 }

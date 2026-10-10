@@ -41,7 +41,9 @@
             "radius": 50.0, "periodTicks": 3240,
             "phase0": 0.0, "clockwise": false
           },
-          "facilities": []
+          "facilities": [
+            { "id": "luna_spaceport", "name": "Luna Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         }
       ]
     },
@@ -72,7 +74,9 @@
           "radius": 5,
           "image": { "custom": "kenney_space-shooter-remastered/PNG/Meteors/meteorGrey_med1.png" },
           "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 30.0, "periodTicks": 1200, "phase0": 0.0, "clockwise": false },
-          "facilities": []
+          "facilities": [
+            { "id": "phobos_spaceport", "name": "Phobos Station", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         },
         {
           "id": "deimos",
@@ -83,7 +87,9 @@
           "radius": 4,
           "image": { "custom": "kenney_space-shooter-remastered/PNG/Meteors/meteorGrey_med2.png" },
           "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 45.0, "periodTicks": 3600, "phase0": 1.5, "clockwise": false },
-          "facilities": []
+          "facilities": [
+            { "id": "deimos_spaceport", "name": "Deimos Dock", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         }
       ]
     },
@@ -109,28 +115,36 @@
           "description": "Volcanic moon, constantly reshaped by tidal forces.",
           "population": 0, "radius": 10,
           "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 75.0, "periodTicks": 900, "phase0": 0.0, "clockwise": false },
-          "facilities": []
+          "facilities": [
+            { "id": "io_spaceport", "name": "Io Landing", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         },
         {
           "id": "europa", "name": "Europa", "type": "MOON",
           "description": "Ice-covered ocean world. Possible microbial life below the crust.",
           "population": 0, "radius": 9,
           "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 95.0, "periodTicks": 1800, "phase0": 1.0, "clockwise": false },
-          "facilities": []
+          "facilities": [
+            { "id": "europa_spaceport", "name": "Europa Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         },
         {
           "id": "ganymede", "name": "Ganymede", "type": "MOON",
           "description": "Largest moon in the solar system. Own magnetic field.",
           "population": 0, "radius": 12,
           "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 120.0, "periodTicks": 2400, "phase0": 2.0, "clockwise": false },
-          "facilities": []
+          "facilities": [
+            { "id": "ganymede_spaceport", "name": "Ganymede Dock", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         },
         {
           "id": "callisto", "name": "Callisto", "type": "MOON",
           "description": "Heavily cratered, geologically dead. Oldest surface known.",
           "population": 0, "radius": 11,
           "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 145.0, "periodTicks": 4800, "phase0": 3.0, "clockwise": false },
-          "facilities": []
+          "facilities": [
+            { "id": "callisto_spaceport", "name": "Callisto Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         }
       ]
     }

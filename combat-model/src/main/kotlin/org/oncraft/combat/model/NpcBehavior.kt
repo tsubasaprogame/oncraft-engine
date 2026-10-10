@@ -23,6 +23,13 @@ import kotlin.random.Random
  */
 object NpcBehavior {
     /**
+     * TD-79b: длительность посадки в тиках.
+     * Посадка — «обязательство»: NPC стоит замиршим короткое время, затем убирается в ангар.
+     * Фикс L2: 30 тиков (1/3 хода) — визуально: долетел → пауза → исчез.
+     */
+    const val HANGAR_LANDING_TICKS: Long = 30L
+
+    /**
      * Обновляет поведение NPC.
      * Вызывается периодически (throttled), обновляет NpcState в registry.
      * 
@@ -45,19 +52,20 @@ object NpcBehavior {
         tick: Long,
         rng: Random
     ) {
-        // 1. Combat priority: if in combat, AIPilot controls ship — do nothing
-        if (isInCombat(shipId, systemState)) return
-        
-        // 2. Throttling with jitter: update every 15 ticks, staggered by instanceId hash
-        if (!shouldUpdate(instanceId, tick)) return
-        
-        // 3. Get or initialize state
+        // 1. Get or initialize state (нужно ДО троттлинга — для goal-aware интервала).
+        // TD-79b (фикс F1): проверка боя убрана отсюда — единственный источник правды
+        // это SystemSession (combatState.plans). NpcBehavior не решает, идёт бой или нет.
         val state = registry.getState(instanceId) ?: NpcState(
             role = role,
             goal = NpcGoal.Idle
         ).also {
             registry.updateState(instanceId, it)
         }
+
+        // 3. Throttling с jitter, goal-aware (TD-79b фикс A2):
+        //    в TravelTo — раз в 5 тиков (быстрее замечаем прибытие),
+        //    иначе — раз в 15.
+        if (!shouldUpdate(instanceId, tick, state.goal)) return
         
         // 4. Decide next goal based on role and current state
         val newGoal = decideNextGoal(role, state, shipId, systemState, systemMap, tick, rng)
@@ -70,35 +78,18 @@ object NpcBehavior {
     }
     
     /**
-     * Проверяет, находится ли корабль в бою.
-     * Если да — AIPilot контролирует, NpcBehavior молчит.
+     * Throttling с jitter — со смещением по hash(instanceId).
+     * TD-79b (фикс A2): goal-aware — в TravelTo чаще (5 тиков),
+     * чтобы быстрее заметить прибытие (dist < 50) и перейти в DockAt.
      */
-    private fun isInCombat(shipId: String, systemState: SystemState): Boolean {
-        // Check if ship is in combat mode
-        // Simple heuristic: if ship has enemies within 200 units
-        val ship = systemState.findShip(shipId) ?: return false
-        val enemies = systemState.aliveShips().filter { other ->
-            other.shipId != shipId &&
-            other.faction != ship.faction &&
-            distance(ship.coordinates, other.coordinates) < 200
-        }
-        return enemies.isNotEmpty()
-    }
-    
-    private fun distance(a: Coordinates, b: Coordinates): Double {
-        val dx = (a.x - b.x).toDouble()
-        val dy = (a.y - b.y).toDouble()
-        return sqrt(dx * dx + dy * dy)
-    }
-    
-    /**
-     * Throttling с jitter — обновлять раз в 15 тиков, со смещением по hash(instanceId).
-     * Предотвращает "thundering herd" (одновременное обновление всех NPC).
-     */
-    private fun shouldUpdate(instanceId: String, tick: Long): Boolean {
+    private fun shouldUpdate(instanceId: String, tick: Long, goal: NpcGoal): Boolean {
         val offset = instanceId.hashCode().toLong().absoluteValue
-        return (tick + offset) % 15L == 0L
+        val interval = if (goal is NpcGoal.TravelTo) TRAVEL_THROTTLE_TICKS else DEFAULT_THROTTLE_TICKS
+        return (tick + offset) % interval == 0L
     }
+
+    private const val DEFAULT_THROTTLE_TICKS = 15L
+    private const val TRAVEL_THROTTLE_TICKS = 5L
     
     /**
      * Решает, какая цель должна быть у NPC на основе роли и текущего состояния.
@@ -163,10 +154,15 @@ object NpcBehavior {
                 }
             }
             is NpcGoal.DockAt -> {
-                // Docked → wait 3-5 minutes (180-300 ticks)
-                val waitTime = rng.nextInt(180, 301)
-                NpcGoal.WaitAt(goal.stationId, untilTick = tick + waitTime)
+                // TD-79b: DockAt → Landing («обязательство на ход»).
+                // Реальное удаление ShipInSpace и перевод в ангар делает SystemSession
+                // по истечении untilTick (= tick + 90 = один ход).
+                NpcGoal.Landing(goal.stationId, untilTick = tick + HANGAR_LANDING_TICKS)
             }
+            // TD-79b: эти состояния полностью управляются SystemSession (не NpcBehavior).
+            is NpcGoal.Landing -> goal
+            is NpcGoal.WaitInHangar -> goal
+            is NpcGoal.Takeoff -> goal
             is NpcGoal.WaitAt -> {
                 if (tick >= goal.untilTick) {
                     // TD-79a: выбираем ДРУГУЮ цель из пула (не текущую).
@@ -196,12 +192,14 @@ object NpcBehavior {
     private data class TradeTarget(val id: String)
 
     /**
-     * TD-79a: пул торговых целей TRADER = станции + луны.
-     * Facilities НЕ включаются (это отдельная модель: шахты/заводы).
+     * TD-79b: пул торговых целей TRADER = все объекты с ангаром (SPACEPORT).
+     * Включает станции, планеты со SPACEPORT и луны со SPACEPORT.
+     * Исключает объекты без SPACEPORT.
+     *
+     * Продублировать логику hasHangar нельзя — используем StarSystem.hangarObjectIds().
      */
     private fun tradeTargets(systemMap: StarSystem): List<TradeTarget> =
-        systemMap.stations.map { TradeTarget(it.stationId) } +
-            systemMap.allMoons().map { TradeTarget(it.id) }
+        systemMap.hangarObjectIds().map { TradeTarget(it) }
 
     /**
      * TD-79a: дистанция от корабля до произвольной цели (станция / луна / планета).
@@ -356,6 +354,10 @@ object NpcBehavior {
                     goal  // keep waiting
                 }
             }
+            // TD-79b: эти состояния полностью управляются SystemSession (не NpcBehavior).
+            is NpcGoal.Landing -> goal
+            is NpcGoal.WaitInHangar -> goal
+            is NpcGoal.Takeoff -> goal
             else -> NpcGoal.Idle  // fallback
         }
     }
