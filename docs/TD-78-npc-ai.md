@@ -1,253 +1,296 @@
 <COMPRESSED>
-# TD-78 — NPC AI вне боя (живой мир)
+# TD-78 — NPC AI: состояния и поведение (живой мир)
 
 Дата: 2026-10-07
-Статус: design
-Связанные: TD-63 (turn-based), TD-20.7c (Living World), TD-65 (§5 AIPilot)
+Статус: design (v2 — переписан после уточнений)
+Связанные: TD-63 (turn-based), TD-20.7c (Living World), TD-77 (данные для тултипов)
 
 ## 0. Проблема
 
 После слияния боя (TD-63 шаг 5, `59a2328`) ходы идут в **пустом мире**:
-игрок нажимает «Ход», проходят 90 тиков, но **NPC стоят на месте**.
-Двигается только корабль игрока.
+игрок нажимает «Ход», проходят 90 тиков, но **NPC стоят**.
+Причина: спавнер создаёт NPC без цели — `targetCoordinates = null`.
 
-Причина: спавнер создаёт NPC **без цели** — `targetCoordinates = null`.
-Движение в `SystemSession.tick` идёт только для кораблей с непустой целью.
+**Следствие:** пошаговость есть, наблюдать нечего.
 
-**Следствие:** пошаговость есть, но наблюдать нечего. Мир мёртв.
+## 1. Ключевой принцип (утверждён пользователем)
 
-## 1. Коллизия нумерации (исправить в этом же TD)
+> «Сначала состояние, потом поведение — мы делаем сложную АИ систему»
 
-Номер **TD-54** означает РАЗНОЕ в двух документах:
+Это значит: **NPC сначала имеет СОСТОЯНИЕ, и только потом решает, что делать.**
+Поведение — не набор жёстких скриптов, а функция от состояния + окружения.
 
-| Файл | Что такое TD-54 | Актуально? |
-|---|---|---|
-| `AI_CONTEXT.md:589` | NPC AI вне боя, ~неделя | ✅ это и делаем |
-| `docs/TD-63-design.md:105` | NPC AI вне боя, ~неделя | ✅ |
-| `docs/ROADMAP.md:162` | **SystemMapView decompose**, 1–2 дня | ❌ **устарело** |
-| `docs/TD-20.7-design.md:293` | **SystemMapView decompose**, 1–2 дня | ❌ **устарело** |
-
-**Почему устарело:** разбиение `SystemMapView` **уже сделано** в этой сессии
-(TD-74 шаги 4a-4g): 1723 → 1160 строк, 7 коммитов. А `ROADMAP.md` продолжает
-числить его как несделанную задачу в приоритете «высокий».
-
-**Действие:** эта задача получает номер **TD-78**. В `ROADMAP.md` и
-`TD-20.7-design.md` строки TD-53/TD-54 пометить как закрытые
-(разбиение `Main.kt` — TD-73 сделано частично, `SystemMapView` — TD-74 сделано).
-
-## 2. Что уже есть в коде (не изобретать)
-
-### 2.1. `AIPilot` — есть, но только для боя
-
-`combat-model/.../AIPilot.kt` (215 строк). Умеет:
-- `fillPlan(state, shipId, profile, playerIds, weaponResolver, isHostile, ...)` → `CombatPlan?`
-- Выбор цели среди враждебных по `isHostile(faction, other.faction)`
-- `aggression < 0.3` → **EVADE**: уход к ближайшему jump point, иначе бегство от угрозы
-- `aggression >= 0.3` → **ENGAGE**: выбор цели, сближение, retreat при `hpFrac < retreatHpThreshold`
-- Waypoints клампятся к границам системы
-
-**Ключевое:** `fillPlan` возвращает `null`, если **врагов нет**:
-```kotlin
-val enemies = state.ships.values.filter { ... isHostile(...) }
-if (enemies.isEmpty()) return null
+**Обратное проектирование (как делают плохо):**
 ```
-То есть в мирное время `AIPilot` **бесполезен** — он спроектирован только под бой.
-
-### 2.2. `AiProfile` — параметры поведения
-
-`combat-model/.../AiProfile.kt`: `aggression`, `targetStrategy`, `lowHpBehavior`,
-`evasionWeight`, `retreatHpThreshold`, прочее.
-Резолвится через `SystemSession.aiProfileResolver: (factionId) -> AiProfile?` (L97),
-вызов — `SystemSession.kt:360`: `val profile = aiProfileResolver(ship.faction) ?: continue`.
-
-### 2.3. `behavior` в блюпринте — есть, но теряется
-
-`EntityBlueprint.behavior: String?` (`:blueprint-model`, L35).
-Используется **только для фильтрации при спавне**:
-```kotlin
-// SystemSpawner.kt:176
-bp.behavior != null && bp.behavior in allowedBehaviors
+if (behavior == "trade") { лети к рынку }   // состояние нет — NPC «пустой»
 ```
-Спавнер (`SystemSpawner.kt:103-112`) создаёт `ShipInSpace` так:
+
+**Правильное:**
+```
+состояние = { что делаю, куда направляюсь, что знаю, чем занят, что нужно }
+поведение = f(состояние, окружение, черты)  // решает, как изменить состояние
+```
+
+**Пример на словах пользователя:** NPC может **стоять в доке на ремонте**,
+но при этом он **действует** — ремонтируется. «Без простоя» означает:
+даже стоя на месте, NPC имеет состояние и цель, а не «повис без задачи».
+
+## 2. Следствие: система расширяемая (как у напарника)
+
+> «Можно расширить систему для хранения или обработки данных, например
+> такой же как у напарника или других рейнджеров, чтобы у них всё было»
+
+То есть **один механизм состояния** для:
+- мирных NPC (торговцы, патрульные)
+- врагов (пираты)
+- **напарников** (спутники игрока)
+- **других игроков/рейнджеров** (если появится кооп)
+
+Не четыре разных системы, а **одна с разными наполнениями**.
+Это архитектурное требование, а не пожелание.
+
+## 3. Что уже есть в коде (не изобретать)
+
+### 3.1. `ControllerType` — 6 значений, но используется одно
+
+`system-state/.../ControllerType.kt` (11 строк):
 ```kotlin
-val shipInSpace = ShipInSpace(
-    shipId = instanceId, ship = shipWithId, coordinates = pos,
-    velocity = Velocity.ZERO, heading = ...,
-    controller = ControllerType.AI_PIRATE,      // ← ВСЕГДА AI_PIRATE
-    faction = bp.faction ?: "neutral",
-    blueprintId = bp.id                          // ← behavior НЕ сохраняется
+enum class ControllerType {
+    PLAYER_MANUAL, PLAYER_AUTOPILOT,
+    AI_PIRATE, AI_TRADER, AI_PATROL, AI_CIVILIAN,
+    SCRIPT
+}
+```
+
+**Дефект:** `SystemSpawner.kt:109,135` ставит **`AI_PIRATE` всем** — включая
+трейдеров и патрульных. В `CHANGELOG.md:37` это уже отмечено: «`ControllerType.AI_PIRATE`
+у всех NPC, включая трейдеров».
+
+**То есть тип контроллера есть, но не различается.** Это первая точка правки.
+
+### 3.2. `SystemState.shipsByController(type)` — фильтрация готова
+
+`system-state/.../SystemState.kt:62`:
+```kotlin
+fun shipsByController(type: ControllerType): List<ShipInSpace>
+```
+Плюс `shipsNear(coords, radius)` (L58) — для поиска ближайших.
+
+### 3.3. `ShipInSpace` — иммутабельный, расширяется через `copy()`
+
+`system-state/.../ShipInSpace.kt` (70 строк). Поля — всё `val`, методы `with*`.
+Уже есть: `targetCoordinates`, `targetObjectId`, `targetShipId`, `blueprintId`,
+`controller`, `faction`, `velocity`, `heading`, `fractionalAccum`.
+
+**Расширить безопасно** — добавить поле = добавить `@JsonProperty` с дефолтом.
+
+### 3.4. `AIPilot` — есть, но только для боя
+
+`combat-model/.../AIPilot.kt` (215 строк). `fillPlan(...)` → `CombatPlan?`.
+**Возвращает `null`, если врагов нет** — вне боя бесполезен.
+
+Умеет: EVADE (`aggression < 0.3` → к jump point), ENGAGE (выбор цели, retreat
+при `hpFrac < retreatHpThreshold`).
+
+### 3.5. `AiProfile` — параметры боевого профиля
+
+`aggression`, `targetStrategy`, `lowHpBehavior`, `evasionWeight`, `retreatHpThreshold`.
+Резолвится через `SystemSession.aiProfileResolver` (L97), вызов L360.
+
+### 3.6. `behavior` в блюпринте — теряется
+
+`EntityBlueprint.behavior: String?` (`:blueprint-model:35`). Используется
+**только для фильтрации** при спавне (`SystemSpawner.kt:176`), потом выбрасывается.
+
+## 4. ДИЗАЙН: Слой 1 — СОСТОЯНИЕ (делаем первым)
+
+### 4.1. `NpcState` — что NPC знает о себе
+
+Новый тип в `:system-state` (рядом с `ShipInSpace`), сериализуемый:
+
+```kotlin
+data class NpcState(
+    @JsonProperty("role") val role: NpcRole,              // TRADER, PATROL, PIRATE, ...
+    @JsonProperty("goal") val goal: NpcGoal,              // текущая задача
+    @JsonProperty("homeSystemId") val homeSystemId: String?,
+    @JsonProperty("homeObjectId") val homeObjectId: String?,  // база, порт приписки
+    @JsonProperty("busyUntilTick") val busyUntilTick: Long = 0,
+    @JsonProperty("cargo") val cargo: Map<String, Int> = emptyMap(),
+    @JsonProperty("credits") val credits: Int = 0,
+    @JsonProperty("knowledge") val knowledge: Set<String> = emptySet(),
+    @JsonProperty("morale") val morale: Int = 100,
 )
 ```
 
-**Два дефекта:**
-1. `behavior` берётся из блюпринта и **выбрасывается** — в `ShipInSpace` его нет.
-2. `controller = AI_PIRATE` **захардкожен** для всех — даже для `"trader"` и `"patrol"`.
+**Принцип:** это «что NPC есть и что он знает». Поведение меняет **это**,
+а не напрямую координаты.
 
-### 2.4. `ShipInSpace` — что есть для навигации
-
-`system-state/.../ShipInSpace.kt`: `targetCoordinates: Coordinates?`,
-`targetObjectId: String?`, `targetFloatX/Y: Float?`, `blueprintId: String?`,
-`controller: ControllerType`, `faction`, `velocity`, `positionFloat`.
-
-**Точка входа есть** — `targetCoordinates` уже поддерживается движением.
-
-## 3. Дизайн
-
-### 3.1. Проблема с `targetObjectId` — важное ограничение
-
-Поле `targetObjectId` используется **двумя** механизмами:
-- автопилот (`setAutopilotTargetById`) — ведёт корабль к объекту по id;
-- бой (`AIPilot` / `combatSetTarget`) — наведение оружия.
-
-**Это уже создавало конфликт** (TD-65: «Следовать» убрано именно поэтому).
-Для NPC AI нужно **разделить** эти понятия.
-
-**Решение:** для мирных NPC использовать **только** `targetCoordinates`
-(точка, вычисленная поведением), не трогая `targetObjectId`.
-Тогда автопилот и бой не конфликтуют.
-
-### 3.2. Где живёт поведение
-
-**Вариант A (рекомендуется):** новый `NpcPilot` в `:combat-model` рядом с `AIPilot`.
-Почему там: `AIPilot` уже в `:combat-model`, и он не имеет зависимостей на `:app`
-(правило из `AGENTS.md`). Оба пилота видят `SystemState`/`ShipInSpace`.
-
-**Вариант B:** в `:slices-session` рядом с `SystemSession`.
-Почему хуже: раздувает `SystemSession` (724 строки), а поведение — чистая
-логика без состояния сессии.
-
-### 3.3. API
+### 4.2. `NpcGoal` — что NPC делает сейчас
 
 ```kotlin
-object NpcPilot {
-    /**
-     * Дать NPC новую цель на ход. Возвращает waypoint или null,
-     * если поведение не требует движения.
-     */
-    fun nextWaypoint(
-        state: SystemState,
-        shipId: String,
-        behavior: NpcBehavior,
+sealed interface NpcGoal {
+    data object Idle : NpcGoal
+    data class TravelTo(val objectId: String) : NpcGoal
+    data class Patrol(val waypoints: List<Coordinates>) : NpcGoal
+    data class FleeFrom(val shipId: String) : NpcGoal
+    data class DockAt(val stationId: String, val reason: DockReason) : NpcGoal
+    data class Escort(val shipId: String) : NpcGoal
+    data class WaitAt(val objectId: String, val untilTick: Long) : NpcGoal
+}
+```
+
+**Ключевое:** `DockAt(stationId, reason)` — ровно случай «стоит в доке на ремонте».
+NPC **стоит**, но у него **есть цель** и он **действует** (ремонтируется).
+Это и есть «без простоя».
+
+### 4.3. Где живёт состояние
+
+`ShipInSpace` уже иммутабельный — добавляем поле:
+```kotlin
+@JsonProperty("npcState") val npcState: NpcState? = null,
+```
+
+**Дефолт `null`** → старые сейвы и существующие тесты не ломаются.
+`null` означает «обычный корабль без AI-состояния» (игрок, скрипт).
+
+## 5. ДИЗАЙН: Слой 2 — ПОВЕДЕНИЕ
+
+### 5.1. `NpcBehavior` — решатель
+
+Новый объект в `:combat-model` рядом с `AIPilot` (нет зависимостей на `:app`):
+
+```kotlin
+object NpcBehavior {
+    /** Следующее состояние для NPC. Чистая функция. */
+    fun nextState(
+        self: ShipInSpace,
+        state: NpcState,
+        systemState: SystemState,
         systemMap: StarSystem,
         tick: Long,
         isHostile: (String?, String?) -> Boolean,
-    ): Coordinates?
+    ): NpcState
 }
 ```
 
-`result` → `ship.copy(targetCoordinates = wp, targetObjectId = null)`.
+**Возвращает новое состояние, а не координаты.** Куда лететь — вычисляется
+отдельно из `state.goal` (слой перевода).
 
-### 3.4. Поведения (из 20.7c)
+### 5.2. Разделение ответственностей
 
-| Поведение | Логика | Куда летит |
+| Слой | Что делает | Файл |
 |---|---|---|
-| **patrol** | Обход системы по точкам | Циклически по jump points / периметру |
-| **trade** | Курс между планетами/станциями | Ближайшая планета со `facilities` типа MARKET |
-| **hunt** | Поиск врагов | Ближайший враждебный корабль; если нет — патруль |
-| **explore** | Обход дальних точек | Случайная точка у границы, затем новая |
-| **escort** | Сопровождение | Держит позицию рядом с подопечным |
+| **Состояние** | хранит роль, цель, груз, знания | `:system-state/NpcState.kt` |
+| **Поведение** | изменить состояние по окружению | `:combat-model/NpcBehavior.kt` |
+| **Навигация** | цель → `targetCoordinates` | `:combat-model/NpcNavigator.kt` |
+| **Врезка** | вызвать всё в тике | `SystemSession.tick` |
 
-**Приоритет в бою:** если рядом враждебный корабль и `isHostile` истинно —
-поведение **уступает** `AIPilot` (бой важнее расписания).
+Такое разделение позволяет добавить **напарника** (роль ALLY, цель ESCORT)
+без правки поведения — только новая ветка в резолвере.
 
-### 3.5. Хранение поведения
-
-`behavior` сейчас теряется. Варианты:
-
-**A.** Добавить `behavior: String?` в `ShipInSpace` (сериализуемое поле).
-**B.** Не хранить, а резолвить из `blueprintId` через реестр блюпринтов в момент тика.
-
-**Рекомендуется B:** не расширяет сериализуемую модель (save-совместимость),
-а `blueprintId` **уже есть** в `ShipInSpace`. Резолв — через `BlueprintRegistry`.
-
-### 3.6. Точка входа в тик
-
-Правка в `SystemSession.tick`, небоевая ветка, **до** `flightEngine.tick`:
+### 5.3. Роли (расширяемо)
 
 ```kotlin
-// TD-78: мирные NPC получают цель на ход.
-for (s in state.ships.values) {
-    if (s.shipId == playerShipId) continue
-    if (s.targetCoordinates != null) continue      // уже есть цель
-    if (s.shipId in hostileIds) continue           // бой ведёт AIPilot
-    val behavior = resolveBehavior(s)
-    val wp = NpcPilot.nextWaypoint(...)
-    ...
+enum class NpcRole {
+    TRADER, PATROL, PIRATE, CIVILIAN,
+    ALLY,        // напарник игрока (из п.4 пользователя)
+    RANGER,      // другие рейнджеры
 }
 ```
 
-**Важно:** этот блок не должен ломать существующее движение.
-NPC без behavior (нет блюпринта в реестре) — остаются стоять, как сейчас.
+Роль задаёт **набор допустимых целей**; поведение выбирает конкретную.
+Резолв роли: из `ControllerType` (уже есть 6 значений!) или из `behavior` блюпринта.
 
-## 4. Что НЕ входит
+## 6. ДИЗАЙН: врезка в тик
 
-- Динамическая экономика (TD-22 Ф3).
-- Расписания по времени суток (schedules — только типы поведения).
-- Спавн/деспавн NPC по LOD (это 20.7a).
-- Агрегатная симуляция вне активной системы (20.7b).
-- Стыковка/торговля NPC с игроком (TD-77).
+```kotlin
+// SystemSession.tick, небоевая ветка, ДО flightEngine.tick
+for (s in state.ships.values) {
+    if (s.shipId == playerShipId) continue
+    if (s.controller == ControllerType.PLAYER_MANUAL) continue
+    if (s.controller == ControllerType.SCRIPT) continue
 
-## 5. План работ
+    val npcState = s.npcState ?: continue   // нет состояния — не наше дело
+
+    // 1. Обновить состояние (поведение)
+    val newState = NpcBehavior.nextState(s, npcState, state, map, tick, isHostile)
+
+    // 2. Перевести цель в координаты (навигация)
+    val waypoint = NpcNavigator.waypointFor(newState.goal, state, map, tick)
+
+    // 3. Применить
+    state = state.withShip(s.copy(
+        npcState = newState,
+        targetCoordinates = waypoint,
+        targetObjectId = null,          // TD-65: не трогаем боевое поле
+    ))
+}
+```
+
+**Про `targetObjectId`:** не используем у мирных NPC — это поле бьётся с боевым
+наведением (конфликт уже всплывал в TD-65). Мирные работают через `targetCoordinates`.
+
+## 7. Что НЕ входит
+
+- Динамическая экономика (TD-22 Ф3) — груз/кредиты есть, торговли нет.
+- Спавн/деспавн по LOD (20.7a).
+- Агрегатная симуляция вне системы (20.7b).
+- Стыковка игрока со станцией (TD-77).
+- Расписания по времени суток.
+
+## 8. План работ
 
 | # | Шаг | Оценка | Риск |
 |---|---|---|---|
-| 1 | `NpcBehavior` enum + резолв из `blueprintId` | 2-3 ч | низкий |
-| 2 | `NpcPilot` каркас + `patrol` | 4-6 ч | низкий |
-| 3 | `trade`, `explore` | 4-6 ч | низкий |
-| 4 | `hunt`, `escort` | 4-6 ч | средний (конфликт с боем) |
-| 5 | Врезка в `SystemSession.tick` | 2-3 ч | **средний** — трогает горячий путь |
-| 6 | Тесты + фикс коллизии TD-54 в доках | 3-4 ч | низкий |
+| 1 | `NpcState`, `NpcGoal`, `NpcRole` + поле в `ShipInSpace` | 4-6 ч | низкий |
+| 2 | `ControllerType` — спавнер ставит правильный тип | 2-3 ч | низкий |
+| 3 | `NpcBehavior` каркас + `TRADER`/`PATROL` | 6-8 ч | низкий |
+| 4 | `NpcNavigator` (цель → waypoint) | 4-6 ч | низкий |
+| 5 | Врезка в `SystemSession.tick` | 3-4 ч | **средний** |
+| 6 | `PIRATE`, `ALLY`, тесты | 6-8 ч | средний |
+| 7 | Фикс коллизии TD-54 в доках | 1-2 ч | низкий |
 
-**Итого ~1 неделя** (совпадает с оценкой 20.7c и AI_CONTEXT).
+**Итого ~1.5 недели** (больше прежней оценки — из-за слоя состояния).
 
-**Шаги 1-3 — самостоятельная ценность:** уже этого хватит, чтобы мир ожил
-(торговцы летают между планетами, патрульные обходят систему).
+**Шаги 1-5 — самостоятельно ценны:** мир оживёт уже с TRADER + PATROL.
 
-## 6. Риски
+## 9. Риски
 
-**1. Горячий путь.** Врезка в `SystemSession.tick` — это код, который выполняется
-90 раз за ход. Наивный цикл по всем кораблям с поиском ближайшей цели даст
-O(n²). При 3-6 NPC в системе — терпимо, но закладывать надо сразу.
+**1. Горячий путь.** Врезка в `tick` выполняется 90 раз за ход.
+Наивный O(n²) при 6 NPC терпим, но закладывать сразу.
 
-**2. Конфликт с боем.** Если NPC получает `targetCoordinates` от `NpcPilot`,
-а потом начинается бой — `AIPilot` может перезаписать цель. Нужно чёткое
-правило приоритета (см. §3.6: бой выигрывает).
+**2. Конфликт с боем.** `AIPilot` и `NpcBehavior` оба пишут `targetCoordinates`.
+Правило: **если есть враждебный рядом — выигрывает AIPilot** (бой важнее расписания).
 
-**3. Мир может стать хаотичным.** 6 NPC, летающих случайно, выглядят хуже,
-чем 6 стоящих. Нужны осмысленные маршруты (торговец — между рынками,
-патрульный — по периметру), а не случайные точки.
+**3. Хаос хуже пустоты.** 6 NPC, летающих случайно, выглядят **хуже**, чем стоящие.
+Нужны осмысленные маршруты, а не случайные точки.
 
-**4. Мёртвые NPC.** Если корабль долетел и `behavior` не даёт новую цель —
-он встанет. Нужно перевыбирать цель каждый ход, а не один раз.
+**4. Расширяемость может стать чрезмерной.** Слой состояния легко раздуть.
+Правило: добавляем поле только когда **поведение его реально читает**.
 
-## 7. Что нужно решить до реализации
+## 10. Открытые вопросы
 
-**Q1. Хранение behavior — вариант A или B?** Рекомендуется **B** (без изменения
-сериализуемой модели).
+**Q1. `NpcState` в `ShipInSpace` или отдельная мапа в `SystemState`?**
+Рекомендую **в `ShipInSpace`** — состояние принадлежит кораблю, естественно
+сериализуется, не требует синхронизации двух коллекций.
 
-**Q2. Что делают NPC, когда достигли цели?** Стоят ход — или сразу новая цель?
-Рекомендуется: новая цель в тот же ход, без простоя.
+**Q2. Роль из `ControllerType` или из `behavior` блюпринта?**
+Рекомендую **из `ControllerType`** — он уже есть, типизирован, и спавнер его ставит.
+`behavior` — оставить как подсказку для будущего.
 
-**Q3. Должны ли NPC реагировать на игрока?** Например, торговец — убегать,
-если игрок агрессивен. Пока предлагается: **нет**, только через `isHostile`.
+**Q3. Напарник (`ALLY`) — с какого шага?**
+Предлагаю **шаг 6**, после того как базовые роли заработают. Но архитектура
+закладывается сразу (см. §5.2).
 
-**Q4. Влияет ли `aiProfileResolver` на мирных NPC?** Сейчас он резолвится по
-`faction` и даёт боевой профиль. Для мирных нужен ли отдельный профиль
-(скорость, дистанция реакции) — или хватит `behavior`?
+## 11. Связь с пошаговостью
 
-## 8. Связь с пошаговостью (TD-63)
+`AI_CONTEXT.md:695`: «без него пошаговость в мёртвом мире: ходы идут, NPC стоят».
 
-`AI_CONTEXT.md:695` содержит предупреждение:
+**TD-78 — разблокировка TD-63.** Пошаговость работает (шаги 3-5), но оценить
+её нельзя, пока нечего наблюдать.
 
-> ОСТАЛОСЬ: шаг 2 (TD-54 NPC AI, ~нед) — без него пошаговость в мёртвом мире:
-> ходы идут, NPC стоят.
-
-То есть **TD-78 — это разблокировка TD-63**. Пошаговость уже работает
-(шаги 3, 4, 5 сделаны), но оценить её нельзя, пока нечего наблюдать.
-
-**Рекомендация:** делать TD-78 **до** остальных хвостов (TD-65 панель пушек,
-TD-73 шаги 7-8), потому что это единственная задача, которая меняет
-ощущение от игры, а не её внутреннее устройство.
+**Рекомендация:** делать **до** остальных хвостов — это единственная задача,
+которая меняет ощущение от игры, а не её внутреннее устройство.
 
 
 </COMPRESSED>
