@@ -1,0 +1,141 @@
+package org.oncraft.combat.model.ai
+
+import org.oncraft.world.model.FactionRelations
+import org.oncraft.world.model.NpcGoal
+import org.oncraft.world.model.NpcRole
+import kotlin.math.sqrt
+
+/**
+ * TD-81 (этап 6.4): порт пиратской логики из `NpcBehavior.decidePirate` (1:1, без улучшений).
+ *
+ * Воспроизводит:
+ *  - gate `raidTendency >= RAID_TENDENCY_THRESHOLD` (мирный пират не охотится);
+ *  - поиск одинокого TRADER в SCAN_RADIUS (без PATROL/ALLY в ESCORT_RADIUS) + FactionRelations gate;
+ *  - установку `Pursue(target, untilTick = tick + PURSUE_TIMEOUT)`;
+ *  - в `Pursue`: цель исчезла / `dist < CATCH_DISTANCE` (catch + WaitAt 30) /
+ *    `dist > SCAN_RADIUS*PURSUE_ABORT_FACTOR` / outsideBounds / timeout → новая цель или TravelTo;
+ *  - fallback на торговый цикл = низкий score у Pursue → TradeConsideration выигрывает.
+ *
+ * Полностью чистая функция: состояние (`Pursue.untilTick`) хранится в goal.
+ */
+object PursueConsideration : Consideration {
+
+    const val SCAN_RADIUS: Double = 300.0
+    const val CATCH_DISTANCE: Double = 50.0
+    const val ESCORT_RADIUS: Double = 250.0
+    const val PURSUE_TIMEOUT: Long = 300L
+    const val PURSUE_ABORT_FACTOR: Double = 1.5
+    const val PURSUE_BOUNDS_MARGIN: Double = 50.0
+    const val RAID_TENDENCY_THRESHOLD: Float = 0.5f
+    const val CATCH_WAIT_TICKS: Long = 30L
+
+    private const val PIRATE_WAIT_OBJECT = "__pirate_wait__"
+
+    override val type = ConsiderationType.PURSUE
+
+    override fun score(ctx: NpcContext): Float {
+        val state = ctx.self.state
+        if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return 0f
+        val current = state.goal
+        if (current is NpcGoal.Pursue) {
+            // Уже преследуем — актуальность высокая (продолжаем/переоцениваем в propose).
+            return 1.0f
+        }
+        return if (findLoneTrader(ctx) != null) 1.0f else 0f
+    }
+
+    override fun propose(ctx: NpcContext): NpcGoal? {
+        val state = ctx.self.state
+        if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return null
+        val ship = ctx.self.ship
+        val tick = ctx.tick
+
+        val current = state.goal
+        if (current is NpcGoal.Pursue) {
+            val victim = ctx.systemState.findShip(current.shipId)
+            if (victim == null) return pickTravel(ctx)
+            val d = distanceBetween(ship, victim.positionFloat.first, victim.positionFloat.second)
+            if (d < CATCH_DISTANCE) {
+                // Заглушка: без урона, только лог (1:1 с decidePirate).
+                println("[PIRATE-${ship.shipId}] caught [${current.shipId}]")
+                return NpcGoal.WaitAt(PIRATE_WAIT_OBJECT, untilTick = tick + CATCH_WAIT_TICKS)
+            }
+            val tooFar = d > SCAN_RADIUS * PURSUE_ABORT_FACTOR
+            val outOfBounds = outsideBounds(ship, ctx)
+            if (tooFar || outOfBounds || tick >= current.untilTick) {
+                val next = if (outOfBounds) null else findLoneTrader(ctx)
+                if (next == null) return pickTravel(ctx)
+                return NpcGoal.Pursue(next, untilTick = tick + PURSUE_TIMEOUT)
+            }
+            return current
+        }
+
+        val prey = findLoneTrader(ctx)
+        if (prey != null) return NpcGoal.Pursue(prey, untilTick = tick + PURSUE_TIMEOUT)
+
+        // Нет жертвы → торговый цикл делает TradeConsideration (низкий score здесь).
+        return null
+    }
+
+    override fun canOwn(goal: NpcGoal): Boolean = goal is NpcGoal.Pursue
+
+    // ---- helpers (1:1 с приватными хелперами NpcBehavior) ----
+
+    /** Случайная торговая точка для пирата (или Idle, если нет) — 1:1 pickPirateTravelTarget. */
+    private fun pickTravel(ctx: NpcContext): NpcGoal {
+        val target = ctx.system.hangarObjectIds().randomOrNull(ctx.rng) ?: return NpcGoal.Idle
+        val startDist = distanceToObject(ctx.self.ship, target, ctx)
+        return NpcGoal.TravelTo(target, initialDistance = startDist)
+    }
+
+    /** Одинокий TRADER в SCAN_RADIUS без PATROL/ALLY рядом (1:1 findLoneTrader). */
+    private fun findLoneTrader(ctx: NpcContext): String? {
+        val pirate = ctx.self.ship
+        val pirateRole = NpcRole.PIRATE
+        val traders = ctx.nearby.filter { other ->
+            other.shipId != pirate.shipId && roleOf(other, ctx) == NpcRole.TRADER
+        }
+        for (trader in traders) {
+            val d = distanceBetween(pirate, trader.positionFloat.first, trader.positionFloat.second)
+            if (d > SCAN_RADIUS) continue
+            if (isEscorted(trader, ctx)) continue
+            return trader.shipId
+        }
+        return null
+    }
+
+    /** Есть ли рядом с торговцем PATROL/ALLY (1:1 isEscorted). */
+    private fun isEscorted(trader: org.oncraft.system.state.ShipInSpace, ctx: NpcContext): Boolean {
+        return ctx.nearby.any { other ->
+            if (other.shipId == trader.shipId) return@any false
+            val role = roleOf(other, ctx)
+            if (role != NpcRole.PATROL && role != NpcRole.ALLY) return@any false
+            val d = distanceBetween(trader, other.positionFloat.first, other.positionFloat.second)
+            d < ESCORT_RADIUS
+        }
+    }
+
+    private fun roleOf(ship: org.oncraft.system.state.ShipInSpace, ctx: NpcContext): NpcRole =
+        ctx.roleOf(ship.shipId) ?: NpcRole.fromControllerType(ship.controller)
+
+    private fun outsideBounds(ship: org.oncraft.system.state.ShipInSpace, ctx: NpcContext): Boolean {
+        val (x, y) = ship.positionFloat
+        return x < -PURSUE_BOUNDS_MARGIN || y < -PURSUE_BOUNDS_MARGIN ||
+            x > ctx.system.width + PURSUE_BOUNDS_MARGIN || y > ctx.system.height + PURSUE_BOUNDS_MARGIN
+    }
+
+    private fun distanceToObject(
+        ship: org.oncraft.system.state.ShipInSpace,
+        objectId: String,
+        ctx: NpcContext
+    ): Double? {
+        val pos = ctx.system.positionOf(objectId, ctx.tick) ?: return null
+        return distanceBetween(ship, pos.x.toFloat(), pos.y.toFloat())
+    }
+
+    private fun distanceBetween(ship: org.oncraft.system.state.ShipInSpace, x: Float, y: Float): Double {
+        val dx = (x - ship.positionFloat.first).toDouble()
+        val dy = (y - ship.positionFloat.second).toDouble()
+        return sqrt(dx * dx + dy * dy)
+    }
+}

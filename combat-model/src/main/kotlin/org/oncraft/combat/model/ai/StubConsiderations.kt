@@ -10,12 +10,6 @@ import org.oncraft.world.model.NpcGoal
  * Пока NpcBrain.decide на них всегда возвращает NpcGoal.Idle.
  */
 
-object PursueConsideration : Consideration {
-    override val type = ConsiderationType.PURSUE
-    override fun score(ctx: NpcContext): Float = 0f
-    override fun propose(ctx: NpcContext): NpcGoal? = null
-}
-
 object DefendConsideration : Consideration {
     override val type = ConsiderationType.DEFEND
     /** Q4: заглушка до боевой системы. */
