@@ -34,7 +34,7 @@ data class NpcState(
      * < 0.5 — мирный (пират летает как торговец), >= 0.5 — охотник.
      *
      * // TODO: TD-80 reputation — per-pirate aggression via reputation.
-     * //   Пока НЕ используется в решении (TD-81 Step B: все пираты одинаково агрессивны).
+     * //   (сейчас используется как gate: raidTendency >= 0.5 — охотник).
      */
     @JsonProperty("raidTendency") val raidTendency: Float = 0.5f,
     /**

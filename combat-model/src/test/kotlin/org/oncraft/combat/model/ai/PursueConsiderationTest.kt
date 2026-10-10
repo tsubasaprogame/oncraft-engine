@@ -71,15 +71,14 @@ class PursueConsiderationTest {
     // ---- score ----
 
     @Test
-    fun `Pursue scores one for low-raidTendency pirate too (gate removed)`() {
-        // TD-81 Step B: gate убран — raidTendency больше не влияет на score.
+    fun `Pursue scores zero for peaceful pirate`() {
         val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
         val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
         val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.2f)
         val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
             Triple("p1", NpcRole.PIRATE, 0.2f), Triple("t1", NpcRole.TRADER, 0f)
         ))
-        assertEquals(1.0f, PursueConsideration.score(c))
+        assertEquals(0f, PursueConsideration.score(c))
     }
 
     @Test
@@ -168,7 +167,7 @@ class PursueConsiderationTest {
     }
 
     @Test
-    fun `NpcBrain PIRATE pursues regardless of raidTendency (gate removed)`() {
+    fun `NpcBrain peaceful PIRATE does not pursue`() {
         NpcBrain.debugEnabled = false
         val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
         val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
@@ -177,6 +176,6 @@ class PursueConsiderationTest {
             Triple("p1", NpcRole.PIRATE, 0.1f), Triple("t1", NpcRole.TRADER, 0f)
         ))
         val goal = NpcBrain.decide(c)
-        assertTrue(goal is NpcGoal.Pursue, "All pirates hunt now. Got: $goal")
+        assertTrue(goal !is NpcGoal.Pursue, "Peaceful pirate must not pursue. Got: $goal")
     }
 }

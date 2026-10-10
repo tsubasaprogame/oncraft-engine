@@ -8,7 +8,7 @@ import kotlin.math.sqrt
  * TD-81 (этап 6.4): порт пиратской логики из `NpcBehavior.decidePirate` (1:1, без улучшений).
  *
  * Воспроизводит:
- *  - все пираты охотятся (raidTendency gate убран, Шаг B);
+ *  - gate `raidTendency >= RAID_TENDENCY_THRESHOLD` (мирный пират не охотится);
  *  - поиск одинокого TRADER в SCAN_RADIUS (без PATROL/ALLY в ESCORT_RADIUS);
  *  - установку `Pursue(target, untilTick = tick + PURSUE_TIMEOUT)`;
  *  - в `Pursue`: цель исчезла / `dist < CATCH_DISTANCE` (catch + WaitAt 30) /
@@ -25,6 +25,7 @@ object PursueConsideration : Consideration {
     const val PURSUE_TIMEOUT: Long = 300L
     const val PURSUE_ABORT_FACTOR: Double = 1.5
     const val PURSUE_BOUNDS_MARGIN: Double = 50.0
+    const val RAID_TENDENCY_THRESHOLD: Float = 0.5f
     const val CATCH_WAIT_TICKS: Long = 30L
 
     private const val PIRATE_WAIT_OBJECT = "__pirate_wait__"
@@ -32,9 +33,10 @@ object PursueConsideration : Consideration {
     override val type = ConsiderationType.PURSUE
 
     override fun score(ctx: NpcContext): Float {
-        // TD-81 Step B: все пираты одинаково агрессивны (raidTendency gate убран).
-        // raidTendency остаётся в NpcState как задел: TD-80 per-pirate aggression via reputation.
-        val current = ctx.self.state.goal
+        // TODO: TD-80 reputation — per-pirate aggression via reputation.
+        val state = ctx.self.state
+        if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return 0f
+        val current = state.goal
         if (current is NpcGoal.Pursue) {
             // Уже преследуем — актуальность высокая (продолжаем/переоцениваем в propose).
             return 1.0f
@@ -43,10 +45,12 @@ object PursueConsideration : Consideration {
     }
 
     override fun propose(ctx: NpcContext): NpcGoal? {
+        val state = ctx.self.state
+        if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return null
         val ship = ctx.self.ship
         val tick = ctx.tick
 
-        val current = ctx.self.state.goal
+        val current = state.goal
         if (current is NpcGoal.Pursue) {
             val victim = ctx.systemState.findShip(current.shipId)
             if (victim == null) return pickTravel(ctx)
