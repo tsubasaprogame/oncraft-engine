@@ -39,4 +39,17 @@ class ShipPhaseAlphaTest {
         assertEquals(0f, ShipPhaseAlpha.takeoff(0f))
         assertEquals(1f, ShipPhaseAlpha.takeoff(1f))
     }
+
+    @Test
+    fun `combined landing fade reaches 0 at end regardless of distance`() {
+        // TD-79b phase 2.1: min(byDist, byProgress) — к концу фазы alpha = 0,
+        // даже если корабль не долетел (progress = 1).
+        assertEquals(0f, ShipPhaseAlpha.shipAlphaLandingFade(physDist = 100.0, progress = 1.0))
+        // В середине фазы, ещё далеко — ограничивает progress.
+        assertEquals(0.5f, ShipPhaseAlpha.shipAlphaLandingFade(physDist = 100.0, progress = 0.5))
+        // Близко к поверхности — ограничивает дистанция.
+        assertEquals(0.5f, ShipPhaseAlpha.shipAlphaLandingFade(physDist = 15.0, progress = 0.0))
+        // Оба велики — alpha = 1.
+        assertEquals(1f, ShipPhaseAlpha.shipAlphaLandingFade(physDist = 100.0, progress = 0.0))
+    }
 }

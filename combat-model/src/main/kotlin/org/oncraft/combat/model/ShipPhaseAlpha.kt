@@ -15,10 +15,26 @@ object ShipPhaseAlpha {
     /**
      * Посадка: alpha 1 → 0 по физической дистанции до объекта.
      * Далеко (>= fadeDist) → 1; у поверхности (0) → 0.
+     * Оставлено для обратной совместимости/тестов.
      */
     fun shipAlphaLanding(physDist: Double, fadeDist: Double = LANDING_FADE_DIST): Float {
         if (fadeDist <= 0.0) return 0f
         return (physDist / fadeDist).coerceIn(0.0, 1.0).toFloat()
+    }
+
+    /**
+     * TD-79b phase 2.1: посадка — комбинируем дистанцию И прогресс.
+     * Берём min — гарантирует alpha = 0 к концу фазы, даже если корабль
+     * не долетел (не «pop»-ает на fade).
+     */
+    fun shipAlphaLandingFade(
+        physDist: Double,
+        progress: Double,
+        fadeDist: Double = LANDING_FADE_DIST
+    ): Float {
+        val byDist = if (fadeDist <= 0.0) 1.0 else (physDist / fadeDist).coerceIn(0.0, 1.0)
+        val byProgress = (1.0 - progress).coerceIn(0.0, 1.0)
+        return minOf(byDist, byProgress).toFloat()
     }
 
     /** Доля прохождения фазы по тикам (0f..1f), durationTicks >= 1. */

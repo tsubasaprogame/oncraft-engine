@@ -966,7 +966,13 @@ private fun OnCraftApp(root: RootSlices) {
                                                         val dx = pos.x - ship.positionFloat.first
                                                         val dy = pos.y - ship.positionFloat.second
                                                         val physDist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-                                                        org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaLanding(physDist)
+                                                        val landingTicks = org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS
+                                                        val progress = ((sys.state.tick - st.phaseStartTick).toDouble() /
+                                                            landingTicks.toDouble()).coerceIn(0.0, 1.0)
+                                                        org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaLandingFade(
+                                                            physDist = physDist,
+                                                            progress = progress
+                                                        )
                                                     } else 1f
                                                 }
                                                 is org.oncraft.world.model.NpcGoal.Takeoff ->
