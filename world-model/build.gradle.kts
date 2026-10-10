@@ -8,6 +8,7 @@ dependencies {
     api(project(":system-state"))
     api(project(":space-model"))
     api(project(":galaxy-model"))
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     testImplementation(kotlin("test"))
 }
 

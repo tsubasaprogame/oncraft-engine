@@ -23,6 +23,11 @@ import org.oncraft.session.api.WorldPhase
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
+import org.oncraft.world.model.NpcOverrides
+import org.oncraft.world.model.NpcRole
+import org.oncraft.combat.model.NpcBehavior
+import org.oncraft.combat.model.NpcNavigator
+import kotlin.random.Random
 
 /**
  * Сессия полёта в системе.
@@ -308,6 +313,64 @@ class SystemSession(
             }
             state = state.copy(ships = retargeted)
 
+            // TD-78 Step 5: NPC AI integration
+            // Обновить поведение активных NPC (вне боя)
+            // Важно: только в фазе RESOLVING, чтобы NPC не меняли мир во время планирования игрока
+            if (instanceRegistry != null && worldPhase == WorldPhase.RESOLVING) {
+                // Получить активные NPC инстансы в текущей системе
+                val activeNpcs = instanceRegistry.all().filter { inst ->
+                    inst.location is InstanceLocation.InSystem &&
+                    (inst.location as InstanceLocation.InSystem).systemId == map.id &&
+                    inst.state == InstanceState.ALIVE
+                }
+
+                // Обновить поведение каждого NPC
+                activeNpcs.forEach { inst ->
+                    val ship = state.findShip(inst.instanceId) ?: return@forEach
+
+                    // Пропустить, если в бою (AIPilot управляет)
+                    val inCombat = combatState?.plans?.containsKey(inst.instanceId) == true
+                    if (inCombat) return@forEach
+
+                    // Получить состояние NPC или определить роль из controller
+                    val npcState = instanceRegistry.getState(inst.instanceId)
+                    val role = npcState?.role ?: NpcRole.fromControllerType(ship.controller)
+
+                    // Обновить цель через NpcBehavior
+                    NpcBehavior.update(
+                        instanceId = inst.instanceId,
+                        shipId = inst.instanceId,
+                        role = role,
+                        registry = instanceRegistry,
+                        systemState = state,
+                        systemMap = map,
+                        tick = state.tick,
+                        rng = Random(map.id.hashCode().toLong() + state.tick)
+                    )
+
+                    // Получить обновлённое состояние и waypoint
+                    val updatedState = instanceRegistry.getState(inst.instanceId) ?: return@forEach
+                    val waypoint = NpcNavigator.waypointFor(
+                        goal = updatedState.goal,
+                        currentPosition = ship.coordinates,
+                        systemState = state,
+                        systemMap = map,
+                        tick = state.tick
+                    )
+
+                    // Установить цель автопилота
+                    if (waypoint != null) {
+                        val updatedShip = ship.copy(
+                            targetCoordinates = waypoint,
+                            targetFloatX = waypoint.x.toFloat(),
+                            targetFloatY = waypoint.y.toFloat(),
+                            targetObjectId = null  // очистить object target
+                        )
+                        state = state.copy(ships = state.ships + (ship.shipId to updatedShip))
+                    }
+                }
+            }
+
             // Автопилот для всех кораблей с целью
             val updatedShips = state.ships.mapValues { (_, ship) ->
                 if (ship.targetCoordinates != null) {
@@ -320,6 +383,10 @@ class SystemSession(
             state = flightEngine.tick(state, map)
             time = time.advance()
         }
+
+        // TD-78 Step 5: Flush dirty NPC states after turn
+        instanceRegistry?.flushDirty()
+
         return OnCraftResult.Success(state)
     }
 

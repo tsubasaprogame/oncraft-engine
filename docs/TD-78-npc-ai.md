@@ -2,8 +2,8 @@
 # TD-78 — NPC AI: состояния и поведение (живой мир)
 
 Дата: 2026-10-07
-Статус: design (v2 — переписан после уточнений)
-Связанные: TD-63 (turn-based), TD-20.7c (Living World), TD-77 (данные для тултипов)
+Статус: **done 95%** (Шаги 1-7 реализованы и визуально подтверждены; остался Шаг 8 — PIRATE)
+Связанные: TD-63 (turn-based), TD-20.7c (Living World), TD-77 (данные для тултипов), TD-79 (живой трафик)
 
 ## 0. Проблема
 
@@ -340,6 +340,33 @@ for (s in state.ships.values) {
 **Итого ~1.5 недели** (больше прежней оценки — из-за слоя состояния).
 
 **Шаги 1-5 — самостоятельно ценны:** мир оживёт уже с TRADER + PATROL.
+
+## 8.1. Статус выполнения (2026-10-08)
+
+**Реализовано и подтверждено визуально:**
+
+| Шаг | Что | Статус |
+|---|---|---|
+| 1 | `NpcRole`, `NpcGoal`, `DockReason`, `NpcState`, `NpcOverrides` | ✅ done |
+| 2 | `NpcRole.fromBehavior()` + `toControllerType()`, спавнер | ✅ done (+ фикс алиасов `defensive→PATROL` и т.д.) |
+| 3 | `NpcBehavior` (TRADER/PATROL/CIVILIAN), throttling, seeded RNG | ✅ done |
+| 4 | `NpcNavigator.waypointFor()` | ✅ done |
+| 5 | Врезка в `SystemSession.tick` (только RESOLVING), `flushDirty()` | ✅ done |
+| 6 | Перф-тест + Edge Cases | ✅ done |
+| 7 | Визуальная проверка (цикл замкнулся) | ✅ done |
+
+**Найденные и исправленные баги при Шаге 7 (TD-79a/Вариант C):**
+- `lastDistance`/`initialDistance`-латч: замена velocity-латча на монотонность дистанции;
+  защита `initialDistance < 5.0 ⇒ arrived`.
+- `NpcRole.fromBehavior`: `valueOf()` падал на blueprint-алиасах → все патрульные
+  становились CIVILIAN. Заменён на явный `when`.
+- `decideCivilian` не проверял дистанцию → бросал путь, не долетев.
+- `NpcNavigator.waypointFor(WaitAt)` возвращал координаты объекта → NPC «втыкался».
+  Теперь `null` (стоят на месте).
+- Цикл `WaitAt → TravelTo` выбирал ту же цель (dist≈0) → вечный `TravelTo` к себе.
+  Фильтр текущего объекта + продление `WaitAt`, если других нет.
+
+**Осталось:** Шаг 8 — `PIRATE`-поведение. `ALLY`/`RANGER` — отдельно (TD-79 и далее).
 
 ## 9. Риски
 

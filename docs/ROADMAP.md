@@ -74,15 +74,16 @@
 
 Коммит: TD-20.11: HUD reads ship from SystemState.
 
-### 3.4. TD-53 шаг 1+2 — Main.kt navigation + shell (3 ч)
+### 3.4. TD-73 шаг 1+2 — Main.kt navigation + shell (3 ч) — СДЕЛАНО
 
 Что: вынести sealed Screen + navigateTo → Navigation.kt, DialogueHost overlay + HUD вызов + подписки → AppShell.kt.
 
 Зачем: Main.kt = 2291 строк, правится руками в IDE. GigaCode ломает кириллицу. Снижаем до ~1500 за один заход.
 
-Не делать шаг 3 (экраны) — по мере касания.
+**Статус: СДЕЛАНО** в рамках TD-73/TD-74 (Main.kt 2253→1835): Screen/AppState вынесены, DialogueHost вынесен, сигналы ввода вынесены.
+Осталось: tick loop и роутинг экранов (см. TD-73).
 
-Коммит: TD-53.1: extract Navigation + AppShell from Main.kt.
+Коммит: faf4227, 1cd1734, c07ede9, 9adbd2f.
 
 Итого ближний план: 1.5–2 дня работы.
 
@@ -158,8 +159,8 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 | TD | Что | Оценка |
 |---|---|---|
-| TD-53 | Main.kt decompose (2291 строк) | 2–3 дня |
-| TD-54 | SystemMapView decompose (recon нужен) | 1–2 дня |
+| TD-73 | Main.kt decompose — СДЕЛАНО частично (шаги 1-4, 2253→1835). Осталось: tick loop + роутинг | — |
+| TD-74 | SystemMapView decompose — СДЕЛАНО (1723→1160, 7 коммитов). Осталось: Canvas-слой (TD-76) | — |
 | TD-20.11 | HP в HUD не синхронизирован с боем | 2–3 ч |
 | TD-21.7 | Flag storage (SetFlag no-op) | 2–3 ч |
 | TD-6c-follow-up | Save после рефакторинга не тестирован | 1–2 дня |
@@ -233,7 +234,7 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 Через 2–3 дня:
 
-- [ ] TD-53 шаг 1+2 — Navigation + AppShell (3 ч).
+- [x] TD-73 шаг 1+2 — Navigation + AppShell (СДЕЛАНО).
 - [ ] Recon под 20.7a: InTransit, :multiplayer-model, :system-state, InstanceRegistry.
 - [ ] Start TD-20.7a — LOD skeleton (3–5 дней).
 

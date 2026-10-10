@@ -13,7 +13,9 @@ import org.oncraft.system.state.Velocity
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
+import org.oncraft.world.model.NpcRole
 import org.oncraft.world.model.PersistentInstance
+import org.oncraft.world.model.toControllerType
 import kotlin.random.Random
 
 class SystemSpawner(
@@ -100,13 +102,19 @@ class SystemSpawner(
             )
             instances.add(persistent)
 
+            // TD-78 Step 2: resolve ControllerType from blueprint.behavior
+            val role = NpcRole.fromBehavior(bp.behavior) { unknownBehavior ->
+                println("WARN: Unknown behavior '$unknownBehavior' for blueprint ${bp.id}, defaulting to CIVILIAN")
+            }
+            val controller = role.toControllerType()
+
             val shipInSpace = ShipInSpace(
                 shipId = instanceId,
                 ship = shipWithId,
                 coordinates = pos,
                 velocity = Velocity.ZERO,
                 heading = rng.nextDouble() * 360.0,
-                controller = ControllerType.AI_PIRATE,
+                controller = controller,
                 faction = bp.faction ?: "neutral",
                 blueprintId = bp.id
             )
@@ -126,13 +134,19 @@ class SystemSpawner(
         val entity = spawner.spawn(bp, loc.coordinates, rng)
         val ship = entity.ship ?: return null
         val shipWithId = ship.copy(id = inst.instanceId)
+        // TD-78 Step 2: resolve ControllerType from blueprint.behavior
+        val role = NpcRole.fromBehavior(bp.behavior) { unknownBehavior ->
+            println("WARN: Unknown behavior '$unknownBehavior' for blueprint ${bp.id}, defaulting to CIVILIAN")
+        }
+        val controller = role.toControllerType()
+
         return ShipInSpace(
             shipId = inst.instanceId,
             ship = shipWithId,
             coordinates = loc.coordinates,
             velocity = Velocity.ZERO,
             heading = 0.0,
-            controller = ControllerType.AI_PIRATE,
+            controller = controller,
             faction = bp.faction ?: "neutral",
             blueprintId = bp.id
         )

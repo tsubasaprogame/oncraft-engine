@@ -1,0 +1,564 @@
+package org.oncraft.combat.model
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.*
+import org.oncraft.entity.model.Coordinates
+import org.oncraft.ship.model.ShipInstance
+import org.oncraft.space.model.Orbit
+import org.oncraft.space.model.Planet
+import org.oncraft.space.model.PlanetType
+import org.oncraft.space.model.StarSystem
+import org.oncraft.space.model.StationLocation
+import org.oncraft.system.state.ControllerType
+import org.oncraft.system.state.ShipInSpace
+import org.oncraft.system.state.SystemState
+import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.world.model.DockReason
+import org.oncraft.world.model.NpcGoal
+import org.oncraft.world.model.NpcRole
+import org.oncraft.world.model.NpcState
+import kotlin.math.absoluteValue
+import kotlin.random.Random
+
+class NpcBehaviorTest {
+    
+    @Test
+    fun `TRADER Idle transitions to TravelTo station`() {
+        val registry = InstanceRegistry()
+        val systemMap = mockStarSystemWithStation("station-1")
+        val rng = Random(42)
+        val instanceId = "trader-1"
+        // Find tick that passes throttle check for this instanceId
+        val tick = findMatchingTick(instanceId)
+        
+        NpcBehavior.update(
+            instanceId = instanceId,
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = systemMap,
+            tick = tick,
+            rng = rng
+        )
+        
+        val state = registry.getState(instanceId)!!
+        assertTrue(state.goal is NpcGoal.TravelTo)
+        val travelGoal = state.goal as NpcGoal.TravelTo
+        assertEquals("station-1", travelGoal.objectId)
+    }
+
+    @Test
+    fun `TRADER TravelTo transitions to DockAt`() {
+        val registry = InstanceRegistry()
+        // TD-78 Step 7: initialDistance зафиксирована на 400 (NPC прилетел со стороны),
+        // корабль сейчас в (490, 490) — в 14.1 от станции (500, 500).
+        // Приближение = 400 - 14.1 > 5 → докинг разрешён.
+        registry.updateState("trader-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.TravelTo("station-1", initialDistance = 400.0)
+        ))
+        
+        // Ship at (490, 490) is within 50 units of station at (500, 500)
+        val systemState = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(490, 490),
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 0,
+            paused = false
+        )
+        
+        val validTick = findMatchingTick("trader-1")
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = validTick,
+            rng = Random(42)
+        )
+        
+        val state = registry.getState("trader-1")!!
+        assertTrue(state.goal is NpcGoal.DockAt)
+        val dockGoal = state.goal as NpcGoal.DockAt
+        assertEquals("station-1", dockGoal.stationId)
+        assertEquals(DockReason.TRADE, dockGoal.reason)
+    }
+
+    @Test
+    fun `TRADER spawned on station docks immediately instead of looping`() {
+        // TD-79a (Вариант C): нулевая initialDistance = «уже на месте» →
+        // approached=true сразу, NPC докинется, а не зациклится на TravelTo к себе.
+        val registry = InstanceRegistry()
+        registry.updateState("trader-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.TravelTo("station-1", initialDistance = 0.0)
+        ))
+
+        val systemState = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(500, 500),  // прямо на станции
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 0,
+            paused = false
+        )
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = findMatchingTick("trader-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(
+            state.goal is NpcGoal.DockAt,
+            "Spawned-on-station trader must dock (not loop on TravelTo-to-self). Got: ${state.goal}"
+        )
+    }
+
+    @Test
+    fun `TRADER WaitAt with two stations picks the other station`() {
+        // TD-79a (Вариант C): после стоянки NPC должен лететь к ДРУГОЙ станции.
+        val registry = InstanceRegistry()
+        registry.updateState("trader-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.WaitAt("station-1", untilTick = 0L)  // уже истёк
+        ))
+
+        val systemState = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(500, 500),
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 100L,
+            paused = false
+        )
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = mockStarSystemWithStations("station-1", "station-2"),
+            tick = findMatchingTick("trader-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(state.goal is NpcGoal.TravelTo, "Should travel. Got: ${state.goal}")
+        assertEquals(
+            "station-2",
+            (state.goal as NpcGoal.TravelTo).objectId,
+            "Must pick the OTHER station, not the current one"
+        )
+    }
+
+    @Test
+    fun `TRADER WaitAt with single station extends WaitAt instead of Idle`() {
+        // TD-79a (Вариант C): если станция одна — продлить стоянку (не Idle,
+        // иначе из Idle снова выберет ту же станцию).
+        val registry = InstanceRegistry()
+        registry.updateState("trader-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.WaitAt("station-1", untilTick = 0L)  // уже истёк
+        ))
+
+        val systemState = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(500, 500),
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 100L,
+            paused = false
+        )
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = mockStarSystemWithStations("station-1"),  // только текущая
+            tick = findMatchingTick("trader-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(
+            state.goal is NpcGoal.WaitAt,
+            "Single-station trader must extend WaitAt, not go Idle. Got: ${state.goal}"
+        )
+        val waitGoal = state.goal as NpcGoal.WaitAt
+        assertEquals("station-1", waitGoal.objectId)
+        assertTrue(waitGoal.untilTick > 100L, "untilTick must be extended into the future")
+    }
+
+    @Test
+    fun `TRADER TravelTo without initialDistance fixes it and does not dock in same update`() {
+        // TD-78 Step 7: если initialDistance == null (загружено из save),
+        // она фиксируется текущей дистанцией, и докинг в этом же тике не происходит.
+        val registry = InstanceRegistry()
+        registry.updateState("trader-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.TravelTo("station-1", initialDistance = null)
+        ))
+
+        val systemState = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(490, 490),  // рядом со станцией
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 0,
+            paused = false
+        )
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = findMatchingTick("trader-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("trader-1")!!
+        assertTrue(state.goal is NpcGoal.TravelTo, "Should stay TravelTo. Got: ${state.goal}")
+        val travelGoal = state.goal as NpcGoal.TravelTo
+        assertNotNull(travelGoal.initialDistance, "initialDistance should be fixed on first update")
+    }
+
+    @Test
+    fun `PATROL Idle generates waypoints`() {
+        val registry = InstanceRegistry()
+        val rng = Random(42)
+        val instanceId = "patrol-1"
+        // Find tick that passes throttle check for this instanceId
+        val tick = findMatchingTick(instanceId)
+        
+        NpcBehavior.update(
+            instanceId = instanceId,
+            shipId = "ship-1",
+            role = NpcRole.PATROL,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = mockStarSystem(),
+            tick = tick,
+            rng = rng
+        )
+        
+        val state = registry.getState(instanceId)!!
+        assertTrue(state.goal is NpcGoal.Patrol)
+        val patrol = state.goal as NpcGoal.Patrol
+        assertTrue(patrol.waypoints.size in 3..5)
+    }
+
+    @Test
+    fun `CIVILIAN Idle transitions to TravelTo planet`() {
+        val registry = InstanceRegistry()
+        val systemMap = mockStarSystemWithPlanet("planet-1")
+        val rng = Random(42)
+        val instanceId = "civilian-1"
+        val tick = findMatchingTick(instanceId)
+        
+        NpcBehavior.update(
+            instanceId = instanceId,
+            shipId = "ship-1",
+            role = NpcRole.CIVILIAN,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = systemMap,
+            tick = tick,
+            rng = rng
+        )
+        
+        val state = registry.getState(instanceId)!!
+        assertTrue(state.goal is NpcGoal.TravelTo)
+        val travelGoal = state.goal as NpcGoal.TravelTo
+        assertEquals("planet-1", travelGoal.objectId)
+    }
+
+    @Test
+    fun `CIVILIAN far from planet keeps TravelTo instead of switching to WaitAt`() {
+        // TD-79a регрессия: раньше decideCivilian безусловно переходил в WaitAt
+        // на первом же апдейте → NPC бросал путь, не долетев до планеты.
+        val registry = InstanceRegistry()
+        registry.updateState("civilian-1", NpcState(
+            role = NpcRole.CIVILIAN,
+            goal = NpcGoal.TravelTo("planet-1", initialDistance = 5000.0)
+        ))
+
+        // Корабль далеко от планеты (планета на орбите радиуса 800)
+        val systemState = mockSystemState()
+        val systemMap = mockStarSystemWithPlanet("planet-1")
+
+        NpcBehavior.update(
+            instanceId = "civilian-1",
+            shipId = "ship-1",
+            role = NpcRole.CIVILIAN,
+            registry = registry,
+            systemState = systemState,
+            systemMap = systemMap,
+            tick = findMatchingTick("civilian-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("civilian-1")!!
+        assertTrue(
+            state.goal is NpcGoal.TravelTo,
+            "Civilian must keep traveling while far from planet. Got: ${state.goal}"
+        )
+    }
+
+    @Test
+    fun `CIVILIAN WaitAt with single planet extends WaitAt instead of looping`() {
+        // TD-79a (Вариант C): если планета одна — продлить стоянку,
+        // иначе из Idle/нового TravelTo снова выберет ту же планету.
+        val registry = InstanceRegistry()
+        registry.updateState("civilian-1", NpcState(
+            role = NpcRole.CIVILIAN,
+            goal = NpcGoal.WaitAt("planet-1", untilTick = 0L)  // уже истёк
+        ))
+
+        val systemState = mockSystemState()  // ship-1 в (100, 100)
+        val systemMap = mockStarSystemWithPlanet("planet-1")  // только одна планета
+
+        NpcBehavior.update(
+            instanceId = "civilian-1",
+            shipId = "ship-1",
+            role = NpcRole.CIVILIAN,
+            registry = registry,
+            systemState = systemState,
+            systemMap = systemMap,
+            tick = findMatchingTick("civilian-1"),
+            rng = Random(42)
+        )
+
+        val state = registry.getState("civilian-1")!!
+        assertTrue(
+            state.goal is NpcGoal.WaitAt,
+            "Single-planet civilian must extend WaitAt. Got: ${state.goal}"
+        )
+        val waitGoal = state.goal as NpcGoal.WaitAt
+        assertEquals("planet-1", waitGoal.objectId)
+    }
+
+    @Test
+    fun `NpcBehavior does not update during combat`() {
+        val registry = InstanceRegistry()
+        registry.updateState("npc-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.Idle
+        ))
+        
+        val systemState = mockSystemStateWithEnemy("ship-1", "enemy-1", distance = 100)
+        
+        NpcBehavior.update(
+            instanceId = "npc-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = systemState,
+            systemMap = mockStarSystem(),
+            tick = 0,
+            rng = Random(42)
+        )
+        
+        val state = registry.getState("npc-1")!!
+        assertTrue(state.goal is NpcGoal.Idle)
+    }
+
+    @Test
+    fun `Throttling prevents update on non-matching ticks`() {
+        val registry = InstanceRegistry()
+        
+        NpcBehavior.update(
+            instanceId = "npc-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = mockStarSystem(),
+            tick = 1,
+            rng = Random(42)
+        )
+        
+        assertNull(registry.getState("npc-1"))
+    }
+
+    private fun findMatchingTick(instanceId: String): Long {
+        // Find first tick (0..14) that passes throttle check for this instanceId
+        val offset = instanceId.hashCode().toLong().absoluteValue
+        for (tick in 0L..14L) {
+            if ((tick + offset) % 15L == 0L) {
+                return tick
+            }
+        }
+        return 0L  // fallback (should never happen)
+    }
+
+    private fun mockStarSystem(): StarSystem {
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000
+        )
+    }
+
+    private fun mockStarSystemWithStation(stationId: String): StarSystem {
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000,
+            stations = listOf(
+                StationLocation(
+                    stationId = stationId,
+                    coordinates = Coordinates(500, 500)
+                )
+            )
+        )
+    }
+
+    private fun mockStarSystemWithStations(vararg stationIds: String): StarSystem {
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000,
+            stations = stationIds.mapIndexed { index, id ->
+                StationLocation(
+                    stationId = id,
+                    coordinates = Coordinates(500 + index * 200, 500)
+                )
+            }
+        )
+    }
+
+    private fun mockStarSystemWithPlanet(planetId: String): StarSystem {
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000,
+            planets = listOf(
+                Planet(
+                    id = planetId,
+                    name = "Test Planet",
+                    type = PlanetType.ROCKY,
+                    radius = 50,
+                    orbit = Orbit(
+                        centerX = 0.0,
+                        centerY = 0.0,
+                        radius = 800.0,
+                        periodTicks = 3600L,
+                        phase0 = 0.0
+                    )
+                )
+            )
+        )
+    }
+
+    private fun mockSystemState(): SystemState {
+        return SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "ship-1" to ShipInSpace(
+                    shipId = "ship-1",
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(100, 100),
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                )
+            ),
+            tick = 0,
+            paused = false
+        )
+    }
+
+    private fun mockSystemStateWithEnemy(
+        npcShipId: String,
+        enemyShipId: String,
+        distance: Int
+    ): SystemState {
+        return SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                npcShipId to ShipInSpace(
+                    shipId = npcShipId,
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(100, 100),
+                    controller = ControllerType.AI_TRADER,
+                    faction = "neutral"
+                ),
+                enemyShipId to ShipInSpace(
+                    shipId = enemyShipId,
+                    ship = mockShipInstance(),
+                    coordinates = Coordinates(100 + distance, 100),
+                    controller = ControllerType.AI_PIRATE,
+                    faction = "pirates"
+                )
+            ),
+            tick = 0,
+            paused = false
+        )
+    }
+
+    private fun mockShipInstance(id: String = "test-ship"): ShipInstance {
+        return ShipInstance(
+            id = id,
+            templateId = "scout",
+            name = "Test Ship",
+            hullHp = 100,
+            maxHullHp = 100,
+            shieldHp = 50,
+            maxShieldHp = 50,
+            fuel = 100.0,
+            maxFuel = 100.0,
+            cargoCapacity = 50,
+            speed = 10
+        )
+    }
+}

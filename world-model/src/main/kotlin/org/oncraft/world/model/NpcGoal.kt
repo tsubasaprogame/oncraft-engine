@@ -1,0 +1,77 @@
+package org.oncraft.world.model
+
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import org.oncraft.entity.model.Coordinates
+
+/**
+ * Цель NPC — что он делает в данный момент.
+ * Sealed interface для Jackson-сериализации с discriminator.
+ * TD-78 Step 1.
+ */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonSubTypes(
+    JsonSubTypes.Type(NpcGoal.Idle::class, name = "Idle"),
+    JsonSubTypes.Type(NpcGoal.TravelTo::class, name = "TravelTo"),
+    JsonSubTypes.Type(NpcGoal.Patrol::class, name = "Patrol"),
+    JsonSubTypes.Type(NpcGoal.FleeFrom::class, name = "FleeFrom"),
+    JsonSubTypes.Type(NpcGoal.DockAt::class, name = "DockAt"),
+    JsonSubTypes.Type(NpcGoal.Escort::class, name = "Escort"),
+    JsonSubTypes.Type(NpcGoal.WaitAt::class, name = "WaitAt")
+)
+sealed interface NpcGoal {
+    /**
+     * NPC ничего не делает — стоит на месте.
+     */
+    data object Idle : NpcGoal
+
+    /**
+     * NPC летит к объекту (планете, станции).
+     * @property initialDistance дистанция до цели в момент выдачи цели.
+     *   null = цель только что выдана, дистанция ещё не зафиксирована (TD-78 Step 7).
+     *   Используется для правила «докинг только если NPC реально приблизился»:
+     *   предотвращает мгновенный докинг при спавне рядом со станцией.
+     */
+    data class TravelTo(
+        @JsonProperty("objectId") val objectId: String,
+        @JsonProperty("initialDistance") val initialDistance: Double? = null
+    ) : NpcGoal
+
+    /**
+     * NPC патрулирует по заданным точкам (циклично).
+     */
+    data class Patrol(
+        @JsonProperty("waypoints") val waypoints: List<Coordinates>
+    ) : NpcGoal
+
+    /**
+     * NPC убегает от корабля (уклонение).
+     */
+    data class FleeFrom(
+        @JsonProperty("shipId") val shipId: String
+    ) : NpcGoal
+
+    /**
+     * NPC пристыковывается к станции с целью (ремонт, заправка, торговля).
+     */
+    data class DockAt(
+        @JsonProperty("stationId") val stationId: String,
+        @JsonProperty("reason") val reason: DockReason
+    ) : NpcGoal
+
+    /**
+     * NPC эскортирует другой корабль.
+     */
+    data class Escort(
+        @JsonProperty("shipId") val shipId: String
+    ) : NpcGoal
+
+    /**
+     * NPC ожидает у объекта до указанного тика.
+     */
+    data class WaitAt(
+        @JsonProperty("objectId") val objectId: String,
+        @JsonProperty("untilTick") val untilTick: Long
+    ) : NpcGoal
+}
