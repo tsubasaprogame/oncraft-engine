@@ -202,9 +202,9 @@ return (cargoValue.toFloat() / CARGO_SCALE).coerceIn(0f, 1f)
 | 6.2 | `TradeConsideration` + `FleeConsideration` (порт `decideTrader` + `decideCivilian`) | `ai/TradeConsideration.kt`, `ai/FleeConsideration.kt` | ✅ DONE |
 | 6.3 | `PatrolConsideration` (порт `decidePatrol`) | `ai/PatrolConsideration.kt` | planned |
 | 6.4 | `PursueConsideration` (порт `decidePirate`) | `ai/PursueConsideration.kt` | planned |
-| 6.5 | `IdleConsideration`, `DefendConsideration`. Переключить `NpcBehavior.update` на `NpcBrain.decide` | `NpcBehavior.kt` | planned |
-| 6.6 | Удалить `decideTrader`/`decidePirate`/`decidePatrol`/`decideCivilian` | `NpcBehavior.kt` | planned |
-| 6.7 | Тесты: каждый consideration изолированно + интеграционные (`NpcBrain` на профилях ролей) | `combat-model/src/test/.../ai/` | planned |
+| 6.5 | `IdleConsideration`, `DefendConsideration`. Переключить `NpcBehavior.update` на `NpcBrain.decide` | `NpcBehavior.kt` | ✅ DONE |
+| 6.6 | Удалить `decideTrader`/`decidePirate`/`decidePatrol`/`decideCivilian` | `NpcBehavior.kt` | ✅ DONE |
+| 6.7 | Тесты: каждый consideration изолированно + интеграционные (`NpcBrain` на профилях ролей) | `combat-model/src/test/.../ai/` | ✅ DONE |
 
 **Важно:** на каждом этапе дерево должно **компилироваться и тесты — зелёными**.
 Порядок 6.2–6.4 — по одному consideration за раз, с переключением на него и удалением
@@ -218,6 +218,24 @@ return (cargoValue.toFloat() / CARGO_SCALE).coerceIn(0f, 1f)
 (пул целей по роли: TRADER → `hangarObjectIds()`, CIVILIAN → планеты+луны; wait-тайминги 180-300 vs 600-900).
 `decideNextGoal`: TRADER/CIVILIAN → `NpcBrain.decide`, остальные — старая логика.
 `isFleeing` синхронизируется в `update` по выбранному goal (considerations — чистые). 11 тестов `TradeAndFleeConsiderationTest`.
+
+**6.3 DONE** (`68a643c`): `PatrolConsideration` — 1:1 порт `decidePatrol`; PATROL → `NpcBrain`. `PatrolConsiderationTest` (4).
+
+**6.4 DONE** (`42f060d`): `PursueConsideration` — 1:1 порт `decidePirate`; PIRATE → `NpcBrain`.
+`PursueConsiderationTest` (8). Расхождений по весам не найдено.
+
+**6.5+6.6 DONE**: все роли → `NpcBrain.decide` (единый код-путь). Удалены
+`decideTrader`/`decidePirate`/`decidePatrol`/`decideCivilian` и 13 мёртвых хелперов
+(`TradeTarget`, `tradeTargets`, `distanceToTarget/Object`, `nearestHangarFor`,
+`outsideBounds`, `nearestThreat`, `roleOf`, `pickPirateTravelTarget`, `findLoneTrader`,
+`isEscorted`, `generatePatrolWaypoints`, `civilianTargets`) + орфанные константы.
+
+> **ALLY / RANGER:** теперь тоже идут через `NpcBrain` (единый код-путь). Веса — черновые,
+> `DEFEND` — заглушка (`score=0`), реальное поведение Шага 7 (напарник) не реализовано.
+> Практически они trader-like: летят по торговому циклу, реагируют на угрозы.
+>
+> **Итог TD-81:** ВСЕ роли используют Utility AI. Точка расширения — новый `Consideration`
+> или правка `score()` существующего — работает сразу для всех ролей.
 
 **Логгирование:** `NpcDebugLog` (slices-session) **удалён** в TD-79b; вместо него —
 `NpcBrainLog` (`combat-model/.../ai/NpcBrainLog.kt`): `enabled`, `sink` (перехватчик), `log(line)`.
