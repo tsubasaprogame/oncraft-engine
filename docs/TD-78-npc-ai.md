@@ -366,7 +366,68 @@ for (s in state.ships.values) {
 - Цикл `WaitAt → TravelTo` выбирал ту же цель (dist≈0) → вечный `TravelTo` к себе.
   Фильтр текущего объекта + продление `WaitAt`, если других нет.
 
-**Осталось:** Шаг 8 — `PIRATE`-поведение. `ALLY`/`RANGER` — отдельно (TD-79 и далее).
+**Осталось:** Шаг 8 — `ALLY`/`RANGER` (напарник). `PIRATE` — см. §8.2.
+
+## 8.2. Шаг 6 (PIRATE) — MVP / заглушка (2026-10-08)
+
+**Статус:** MVP реализован (только движение + логи, без боевой системы/экономики/репутации).
+
+**Видение пользователя:** пираты — это торговцы, которые летают как TRADER,
+но сканируют окружение, ищут одиноких торговцев, оценивают риск и требуют сдачу.
+Всё это тянется из экономики/грузов/модулей/боя/репутации — **их пока НЕТ**,
+поэтому — заглушка с точками расширения.
+
+**Реализовано (заглушка):**
+
+- `NpcGoal.Pursue(shipId, untilTick)` — новый goal (как `TravelTo`, но цель — корабль).
+- `NpcNavigator.waypointFor(Pursue)` → текущая позиция корабля-жертвы.
+- `NpcBehavior.decidePirate`: базовый цикл как TRADER; если в `SCAN_RADIUS` есть
+  одинокий TRADER (без PATROL/ALLY в `ESCORT_RADIUS`) → `Pursue`. При `dist < CATCH_DISTANCE`
+  — лог `[PIRATE-X] caught [TRADER-Y]` + `WaitAt` (заглушка). Timeout и уход цели → новая цель.
+- `NpcBehavior.decideTrader`: если пират в `THREAT_RADIUS` → `FleeFrom(pirateId)`;
+  пират ушёл → возврат к торговому циклу.
+
+**Параметры (подбираются визуально):**
+`SCAN_RADIUS = 300`, `THREAT_RADIUS = 200`, `PURSUE_TIMEOUT = 300`, `CATCH_DISTANCE = 50`,
+`ESCORT_RADIUS = 250`.
+
+**Фиксы MVP (по итогам визуальной проверки):**
+
+1. **Flee → к ближайшему ангару** (не в случайную сторону). `NpcNavigator.waypointFor(FleeFrom)`
+   ведёт к ближайшему объекту с `hasHangar()` (долетит → `DockAt` → `InHangar` → пират не достанет).
+   Fallback (ангаров нет) — от угрозы, но **не выходя за границы карты**.
+2. **`raidTendency`** — мирная агрессия в `NpcState` (`@JsonProperty`, дефолт `0.5f`,
+   seeded `rng.nextFloat()` при спавне). **Отдельно от боевого `AiProfile.aggression`**.
+   `< 0.5` — мирный (летает как TRADER), `>= 0.5` — охотник.
+3. **Bounds** — погоня отменяется, если `dist > SCAN_RADIUS * 1.5` **или** пират за границами
+   карты (`PURSUE_BOUNDS_MARGIN`). Фиксит «телепорт в центр» за карту.
+4. **Flee временный + гистерезис** — вход при `dist < THREAT_RADIUS`, выход при
+   `dist > THREAT_RADIUS * 1.5`; состояние `NpcState.isFleeing` сохраняется между тиками
+   (иначе flip-flop на границе). Выход также при достижении ангара.
+5. **`FactionRelations`** (статическая таблица) — бежать/атаковать только **враждебных**.
+   Основной путь — по строкам фракций (`"pirates"`/`"merchants"`/`"federation"`),
+   fallback — по ролям (`PIRATE` vs `TRADER`/`PATROL`/`ALLY`). Обе известные фракции
+   совпадают → дружественные.
+
+**Точки расширения (TODO):**
+- `decidePirate`: `// TODO: TD-XX scan cargo (economy) → assess risk (combat) → demand surrender (diplomacy)`
+- `decideTrader`: `// TODO: TD-XX surrender cargo/money (economy) if caught`
+- `SystemSession.processHangarTransitions`: `// TODO: TD-XX pirate raid affects reputation, patrol response`
+- `FactionRelations`: `// TODO: TD-80 reputation` — заменить статическую таблицу на
+  персистентную per-actor/per-faction репутацию.
+- `NpcState.raidTendency`: `// TODO: TD-80` — унифицировать в reputation profile.
+
+**Отложено (следующие ТД):**
+- «прыжок в другую систему» — TD-79c (межсистемные перелёты).
+- «сдача груза/денег» — экономика.
+- «урон/ХП» — боевая система.
+
+**Тесты:** `NpcBehaviorPirateTest` (13 шт.: flies like trader, pursues lone trader,
+no pursuit of escorted, loses far target, cycles after catch, trader flees,
+peaceful pirate not pursuing, no flee from peaceful/friendly pirate, flee-from-hostile,
+hysteresis exit, out-of-bounds abandon, give-up when target in hangar);
+`NpcNavigatorTest` (Pursue waypoint, flee-to-hangar, flee fallback bounds);
+`NpcGoalSerializationTest` (Pursue round-trip).
 
 ## 9. Риски
 

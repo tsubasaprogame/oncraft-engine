@@ -4,6 +4,7 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.SystemState
 import org.oncraft.world.model.NpcGoal
+import kotlin.math.sqrt
 
 /**
  * Конвертирует NpcGoal в waypoint координаты для NPC pathfinding.
@@ -31,7 +32,7 @@ object NpcNavigator {
         is NpcGoal.Idle -> null  // стоит на месте
         is NpcGoal.TravelTo -> waypointToObject(goal.objectId, systemMap, tick)
         is NpcGoal.Patrol -> waypointPatrol(goal.waypoints, currentPosition)
-        is NpcGoal.FleeFrom -> waypointFlee(goal.shipId, currentPosition, systemState)
+        is NpcGoal.FleeFrom -> waypointFlee(goal.shipId, currentPosition, systemState, systemMap, tick)
         is NpcGoal.DockAt -> waypointToObject(goal.stationId, systemMap, tick)
         is NpcGoal.Escort -> waypointEscort(goal.shipId, currentPosition, systemState)
         // TD-79a (Вариант B): WaitAt для СТАТИЧНОЙ цели (станция) = стоять на месте.
@@ -47,6 +48,11 @@ object NpcNavigator {
         // NPC в ангаре/вылетает — ShipInSpace ещё нет или он стоит.
         is NpcGoal.WaitInHangar -> null
         is NpcGoal.Takeoff -> null
+        // TD-78 Step 6: погоня за кораблём — waypoint в его текущую позицию.
+        is NpcGoal.Pursue -> systemState.findShip(goal.shipId)?.let { target ->
+            val (tx, ty) = target.positionFloat
+            Coordinates(tx.toInt(), ty.toInt())
+        }
     }
 
     /**
@@ -135,30 +141,50 @@ object NpcNavigator {
     }
 
     /**
-     * Waypoint для побега — противоположное направление от угрозы.
+     * Waypoint для побега (TD-78 Step 6, фикс 4):
+     * целью побега является БЛИЖАЙШИЙ объект с ангаром (станция/планета/луна),
+     * чтобы торговец мог укрыться (долетит → DockAt → InHangar → пират не достанет).
+     *
+     * Если ангаров рядом нет — fallback: лететь от угрозы,
+     * но НЕ выходя за границы карты (фикс 3).
      */
     private fun waypointFlee(
         threatShipId: String,
         currentPosition: Coordinates,
-        systemState: SystemState
+        systemState: SystemState,
+        systemMap: StarSystem,
+        tick: Long
     ): Coordinates? {
+        // 1. Ближайший ангар — основная цель побега.
+        val nearestHangar = systemMap.hangarObjectIds()
+            .mapNotNull { id -> systemMap.positionOf(id, tick)?.let { id to it } }
+            .minByOrNull { (_, pos) -> distance(currentPosition, pos) }
+        if (nearestHangar != null) {
+            return nearestHangar.second
+        }
+
+        // 2. Fallback: направление от угрозы, ограниченное границами карты.
         val threatShip = systemState.findShip(threatShipId) ?: return null
         val (tx, ty) = threatShip.positionFloat
 
-        // Направление от угрозы
         val dx = currentPosition.x - tx.toInt()
         val dy = currentPosition.y - ty.toInt()
 
-        // Waypoint на расстоянии 500 единиц в противоположном направлении
-        val fleeDistance = 500
-        val magnitude = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-        if (magnitude < 1.0) return currentPosition  // уже далеко
+        val magnitude = sqrt((dx * dx + dy * dy).toDouble())
+        if (magnitude < 1.0) return clampToMap(currentPosition.x + 500, currentPosition.y, systemMap)
 
+        val fleeDistance = 500.0
         val nx = (dx / magnitude * fleeDistance).toInt()
         val ny = (dy / magnitude * fleeDistance).toInt()
-
-        return Coordinates(currentPosition.x + nx, currentPosition.y + ny)
+        return clampToMap(currentPosition.x + nx, currentPosition.y + ny, systemMap)
     }
+
+    /** Ограничить координаты границами карты (фикс 3: не улетать за карту). */
+    private fun clampToMap(x: Int, y: Int, systemMap: StarSystem): Coordinates =
+        Coordinates(
+            x.coerceIn(0, systemMap.width),
+            y.coerceIn(0, systemMap.height)
+        )
 
     /**
      * Waypoint для эскорта — следовать за кораблём на дистанции.

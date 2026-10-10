@@ -21,7 +21,8 @@ import org.oncraft.entity.model.Coordinates
     JsonSubTypes.Type(NpcGoal.WaitAt::class, name = "WaitAt"),
     JsonSubTypes.Type(NpcGoal.Landing::class, name = "Landing"),
     JsonSubTypes.Type(NpcGoal.WaitInHangar::class, name = "WaitInHangar"),
-    JsonSubTypes.Type(NpcGoal.Takeoff::class, name = "Takeoff")
+    JsonSubTypes.Type(NpcGoal.Takeoff::class, name = "Takeoff"),
+    JsonSubTypes.Type(NpcGoal.Pursue::class, name = "Pursue")
 )
 sealed interface NpcGoal {
     /**
@@ -105,5 +106,16 @@ sealed interface NpcGoal {
      */
     data class Takeoff(
         @JsonProperty("targetObjectId") val targetObjectId: String
+    ) : NpcGoal
+
+    /**
+     * TD-78 Step 6 (MVP/заглушка): PIRATE преследует корабль-жертву.
+     * Как TravelTo, но цель — движущийся корабль (shipId), а не объект.
+     * @property shipId id корабля-жертвы в SystemState.
+     * @property untilTick timeout преследования — если не догнал, ищет новую цель.
+     */
+    data class Pursue(
+        @JsonProperty("shipId") val shipId: String,
+        @JsonProperty("untilTick") val untilTick: Long
     ) : NpcGoal
 }

@@ -114,19 +114,56 @@ class NpcNavigatorTest {
     }
 
     @Test
-    fun `FleeFrom returns point in opposite direction`() {
+    fun `FleeFrom targets nearest hangar when present`() {
+        // TD-78 Step 6 (фикс 4): торговец бежит к ближайшему ангару.
+        val map = StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 1000,
+            height = 1000,
+            planets = listOf(
+                Planet(
+                    id = "hangar-planet",
+                    name = "hangar-planet",
+                    type = PlanetType.ROCKY,
+                    coordinates = Coordinates(400, 400),
+                    radius = 50,
+                    orbit = null,
+                    facilities = listOf(
+                        Facility(id = "sp", name = "sp", type = FacilityType.SPACEPORT)
+                    ),
+                    moons = emptyList()
+                )
+            ),
+            jumpPoints = emptyList(),
+            stations = emptyList(),
+            asteroidFields = emptyList()
+        )
         val state = mockSystemStateWithShip("threat-1", x = 100f, y = 100f)
         val waypoint = NpcNavigator.waypointFor(
             goal = NpcGoal.FleeFrom("threat-1"),
             currentPosition = Coordinates(0, 0),
             systemState = state,
-            systemMap = mockStarSystem(),
+            systemMap = map,
             tick = 0
         )
-        // Должно быть направление от (100, 100) на расстояние 500
+        assertEquals(Coordinates(400, 400), waypoint)  // летим к ангару, не от угрозы
+    }
+
+    @Test
+    fun `FleeFrom without hangars falls back away from threat within bounds`() {
+        val state = mockSystemStateWithShip("threat-1", x = 100f, y = 100f)
+        val waypoint = NpcNavigator.waypointFor(
+            goal = NpcGoal.FleeFrom("threat-1"),
+            currentPosition = Coordinates(600, 600),
+            systemState = state,
+            systemMap = mockStarSystem(),  // нет ангаров
+            tick = 0
+        )
+        // Fallback: от угрозы, но не выходя за карту (0..1000).
         assertNotNull(waypoint)
-        assertTrue(waypoint!!.x < 0)  // уходит в отрицательном направлении
-        assertTrue(waypoint.y < 0)
+        assertTrue(waypoint!!.x in 0..1000 && waypoint.y in 0..1000)
+        assertTrue(waypoint.x > 600 && waypoint.y > 600)  // прочь от (100,100)
     }
 
     @Test
@@ -294,6 +331,31 @@ class NpcNavigatorTest {
     }
 
     // Helper: create empty mock SystemState
+    @Test
+    fun `Pursue returns target ship position`() {
+        // TD-78 Step 6: Pursue ведёт к текущей позиции корабля-жертвы.
+        val waypoint = NpcNavigator.waypointFor(
+            goal = NpcGoal.Pursue("victim-1", untilTick = 999L),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemStateWithShip("victim-1", 300f, 400f),
+            systemMap = mockStarSystem(),
+            tick = 0
+        )
+        assertEquals(Coordinates(300, 400), waypoint)
+    }
+
+    @Test
+    fun `Pursue returns null when target gone`() {
+        val waypoint = NpcNavigator.waypointFor(
+            goal = NpcGoal.Pursue("missing", untilTick = 999L),
+            currentPosition = Coordinates(0, 0),
+            systemState = mockSystemState(),
+            systemMap = mockStarSystem(),
+            tick = 0
+        )
+        assertNull(waypoint)
+    }
+
     private fun mockSystemState(): SystemState {
         return SystemState(
             systemId = "test-system",

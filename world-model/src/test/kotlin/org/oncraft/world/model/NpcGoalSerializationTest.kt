@@ -18,6 +18,18 @@ class NpcGoalSerializationTest {
     }
 
     @Test
+    fun `serialize and deserialize Pursue`() {
+        // TD-78 Step 6: новый goal Pursue.
+        val goal: NpcGoal = NpcGoal.Pursue(shipId = "trader_x", untilTick = 12345L)
+        val json = mapper.writeValueAsString(goal)
+        val parsed = mapper.readValue(json, NpcGoal::class.java)
+
+        assertEquals(goal, parsed)
+        assertTrue(json.contains("\"type\":\"Pursue\""))
+        assertTrue(json.contains("\"shipId\":\"trader_x\""))
+    }
+
+    @Test
     fun `serialize and deserialize Idle`() {
         val goal: NpcGoal = NpcGoal.Idle
         val json = mapper.writeValueAsString(goal)

@@ -6,6 +6,7 @@ import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.DockReason
+import org.oncraft.world.model.FactionRelations
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
 import org.oncraft.world.model.NpcState
@@ -68,17 +69,20 @@ object NpcBehavior {
         if (!shouldUpdate(instanceId, tick, state.goal)) return
         
         // 4. Decide next goal based on role and current state
-        val newGoal = decideNextGoal(role, state, shipId, systemState, systemMap, tick, rng)
+        val newGoal = decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng)
         
         // 5. Update state if goal changed
         if (newGoal != state.goal) {
+            // TD-78 Step 6 (фикс 4): берём СВЕЖЕЕ состояние из registry — decideTrader мог
+            // обновить isFleeing (гистерезис). Используем stale local только для goal/phaseStartTick.
+            val latest = registry.getState(instanceId) ?: state
             // TD-79b-anim: фиксируем старт фазы для alpha-анимации (Landing/Takeoff).
             val phaseStart = if (newGoal is NpcGoal.Landing || newGoal is NpcGoal.Takeoff) {
                 tick
             } else {
                 state.phaseStartTick
             }
-            val updatedState = state.copy(goal = newGoal, phaseStartTick = phaseStart)
+            val updatedState = latest.copy(goal = newGoal, phaseStartTick = phaseStart)
             registry.updateState(instanceId, updatedState)
         }
     }
@@ -96,6 +100,26 @@ object NpcBehavior {
 
     private const val DEFAULT_THROTTLE_TICKS = 15L
     private const val TRAVEL_THROTTLE_TICKS = 5L
+
+    // TD-78 Step 6 (MVP/заглушка): параметры пиратского сканирования.
+    /** Радиус сканирования пирата (ищет жертву). */
+    const val SCAN_RADIUS: Double = 300.0
+    /** Радиус угрозы: торговец убегает, если пират ближе. */
+    const val THREAT_RADIUS: Double = 200.0
+    /** Тimeout погони: не догнал за столько тиков → новая цель. */
+    const val PURSUE_TIMEOUT: Long = 300L
+    /** Дистанция «поймал» — заглушка без урона. */
+    const val CATCH_DISTANCE: Double = 50.0
+    /** Радиус, в котором патруль/союзник считается сопровождением жертвы. */
+    const val ESCORT_RADIUS: Double = 250.0
+    /** TD-78 Step 6 (фикс 2): порог raidTendency — >= охотник, < мирный. */
+    const val RAID_TENDENCY_THRESHOLD: Float = 0.5f
+    /** TD-78 Step 6 (фикс 3): множитель SCAN_RADIUS для отмены погони. */
+    const val PURSUE_ABORT_FACTOR: Double = 1.5
+    /** TD-78 Step 6 (фикс 3): отступ от границы карты для отмены погони. */
+    const val PURSUE_BOUNDS_MARGIN: Double = 50.0
+    /** TD-78 Step 6 (фикс 4): множитель выхода из flee (гистерезис). */
+    const val THREAT_EXIT_FACTOR: Double = 1.5
     
     /**
      * Решает, какая цель должна быть у NPC на основе роли и текущего состояния.
@@ -104,16 +128,17 @@ object NpcBehavior {
         role: NpcRole,
         state: NpcState,
         shipId: String,
+        registry: InstanceRegistry,
         systemState: SystemState,
         systemMap: StarSystem,
         tick: Long,
         rng: Random
     ): NpcGoal {
         return when (role) {
-            NpcRole.TRADER -> decideTrader(state, shipId, systemState, systemMap, tick, rng)
+            NpcRole.TRADER -> decideTrader(registry, state, shipId, systemState, systemMap, tick, rng)
             NpcRole.PATROL -> decidePatrol(state, systemMap, rng)
             NpcRole.CIVILIAN -> decideCivilian(state, shipId, systemState, systemMap, tick, rng)
-            NpcRole.PIRATE -> NpcGoal.Idle  // TODO: Step 6
+            NpcRole.PIRATE -> decidePirate(registry, state, shipId, systemState, systemMap, tick, rng)
             NpcRole.ALLY -> NpcGoal.Idle    // TODO: Step 7
             NpcRole.RANGER -> NpcGoal.Idle  // TODO: Step 7
         }
@@ -123,6 +148,7 @@ object NpcBehavior {
      * TRADER: Idle → TravelTo (station) → DockAt → WaitAt (3-5 min) → TravelTo (new station).
      */
     private fun decideTrader(
+        registry: InstanceRegistry,
         state: NpcState,
         shipId: String,
         systemState: SystemState,
@@ -130,6 +156,27 @@ object NpcBehavior {
         tick: Long,
         rng: Random
     ): NpcGoal {
+        // TD-78 Step 6: защита от пирата — если враждебный пират-охотник ближе порога, убегаем.
+        // TD-78 Step 6 (фикс 4): гистерезис — вход при dist < THREAT_RADIUS,
+        // выход при dist > THREAT_RADIUS * THREAT_EXIT_FACTOR. Состояние в NpcState.isFleeing.
+        // TODO: TD-XX surrender cargo/money (economy) if caught
+        val fleeRadius = if (state.isFleeing) THREAT_RADIUS * THREAT_EXIT_FACTOR else THREAT_RADIUS
+        val threat = nearestThreat(shipId, state, registry, systemState, tick, fleeRadius)
+        if (threat != null) {
+            // Помечаем состояние «в flee» (гистерезис) и бежим к ближайшему ангару.
+            registry.updateState(shipId, state.copy(isFleeing = true))
+            return NpcGoal.FleeFrom(threat)
+        }
+        // Пират ушёл достаточно далеко / цель достигнута → выходим из flee.
+        if (state.isFleeing) {
+            registry.updateState(shipId, state.copy(isFleeing = false))
+        }
+        if (state.goal is NpcGoal.FleeFrom) {
+            val ship = systemState.findShip(shipId) ?: return NpcGoal.Idle
+            val target = tradeTargets(systemMap).randomOrNull(rng) ?: return NpcGoal.Idle
+            val startDist = distanceToTarget(ship, target, systemMap, tick)
+            return NpcGoal.TravelTo(target.id, initialDistance = startDist)
+        }
         return when (val goal = state.goal) {
             is NpcGoal.Idle -> {
                 // TD-79a: пул целей = станции + луны (луны — торговые точки, по moonId)
@@ -259,6 +306,183 @@ object NpcBehavior {
         val dx = (x - ship.positionFloat.first).toDouble()
         val dy = (y - ship.positionFloat.second).toDouble()
         return sqrt(dx * dx + dy * dy)
+    }
+
+    /**
+     * TD-78 Step 6 (фикс 3): корабль за пределами карты (с отступом margin).
+     * Нужен, чтобы пират/торговец не улетали за границы системы (телепорт в центр).
+     */
+    private fun outsideBounds(ship: ShipInSpace, systemMap: StarSystem, margin: Double): Boolean {
+        val (x, y) = ship.positionFloat
+        return x < -margin || y < -margin ||
+            x > systemMap.width + margin || y > systemMap.height + margin
+    }
+
+    /**
+     * TD-78 Step 6 (MVP): ближайший пират-угроза в радиусе (для flee торговца).
+     * Роль берём из registry (fallback — по controller).
+     *
+     * TD-78 Step 6 (фикс 4/5): учитывает
+     *  - raidTendency пирата >= порога (мирный пират не пугает),
+     *  - враждебность через [FactionRelations] (дружественный пират не пугает),
+     *  - гистерезис: вход при dist < radius, выход при dist > radius * THREAT_EXIT_FACTOR.
+     *
+     * @param alreadyFleeing true — торговец уже в flee (используем расширенный порог выхода)
+     */
+    private fun nearestThreat(
+        shipId: String,
+        state: NpcState,
+        registry: InstanceRegistry,
+        systemState: SystemState,
+        tick: Long,
+        radius: Double
+    ): String? {
+        val ship = systemState.findShip(shipId) ?: return null
+        val traderRole = state.role
+        return systemState.aliveShips()
+            .filter { other -> other.shipId != shipId }
+            .filter { other -> roleOf(other, registry) == NpcRole.PIRATE }
+            .filter { other ->
+                // Фракционные отношения: только враждебный пират.
+                val pirateState = registry.getState(other.shipId)
+                val pirateRole = roleOf(other, registry)
+                FactionRelations.isHostile(ship.faction, other.faction, traderRole, pirateRole) &&
+                    (pirateState == null || pirateState.raidTendency >= RAID_TENDENCY_THRESHOLD)
+            }
+            .filter { other ->
+                val d = distanceToPoint(ship, other.positionFloat.first, other.positionFloat.second)
+                d < radius
+            }
+            .minByOrNull { other ->
+                distanceToPoint(ship, other.positionFloat.first, other.positionFloat.second)
+            }
+            ?.shipId
+    }
+
+    /** Роль корабля по registry (fallback — по controller). */
+    private fun roleOf(ship: ShipInSpace, registry: InstanceRegistry): NpcRole {
+        return registry.getState(ship.shipId)?.role ?: NpcRole.fromControllerType(ship.controller)
+    }
+
+    /**
+     * TD-78 Step 6 (MVP/заглушка): поведение пирата.
+     * Летает как торговец, но ищет одинокого торговца в SCAN_RADIUS и преследует его.
+     *
+     * // TODO: TD-XX scan cargo (economy) → assess risk (combat) → demand surrender (diplomacy)
+     */
+    private fun decidePirate(
+        registry: InstanceRegistry,
+        state: NpcState,
+        shipId: String,
+        systemState: SystemState,
+        systemMap: StarSystem,
+        tick: Long,
+        rng: Random
+    ): NpcGoal {
+        val ship = systemState.findShip(shipId) ?: return state.goal
+
+        // TD-78 Step 6 (фикс 2): raidTendency — мирная «агрессия» (охота за добычей),
+        // ОТДЕЛЬНО от боевого AiProfile.aggression.
+        //   < 0.5 — мирный пират: летает как TRADER, жертву не ищет.
+        //   >= 0.5 — охотник: сканирует и преследует.
+        // TODO: TD-80 reputation — унифицировать в reputation profile.
+        val hunter = state.raidTendency >= RAID_TENDENCY_THRESHOLD
+
+        // Уже преследуем — проверить, не потеряли ли цель / не догнали ли.
+        val current = state.goal
+        if (current is NpcGoal.Pursue) {
+            // Мирный пират бросил охоту → возврат к торговому циклу.
+            if (!hunter) {
+                return decideTrader(registry, state, shipId, systemState, systemMap, tick, rng)
+            }
+            val victim = systemState.findShip(current.shipId)
+            if (victim == null) return pickPirateTravelTarget(ship, systemMap, tick, rng)
+            val d = distanceToPoint(ship, victim.positionFloat.first, victim.positionFloat.second)
+            if (d < CATCH_DISTANCE) {
+                // Заглушка: без урона, только лог.
+                println("[PIRATE-$shipId] caught [${current.shipId}]")
+                return NpcGoal.WaitAt("__pirate_wait__", untilTick = tick + 30)
+            }
+            // Цель убежала далеко / timeout погони / ушли за границы → новая цель.
+            val tooFar = d > SCAN_RADIUS * PURSUE_ABORT_FACTOR
+            val outOfBounds = outsideBounds(ship, systemMap, PURSUE_BOUNDS_MARGIN)
+            if (tooFar || outOfBounds || tick >= current.untilTick) {
+                // TD-78 Step 6 (фикс 3): не летим за карту — отмена погони.
+                val next = if (outOfBounds) null else findLoneTrader(shipId, registry, systemState, tick)
+                if (next == null) return pickPirateTravelTarget(ship, systemMap, tick, rng)
+                return NpcGoal.Pursue(next, untilTick = tick + PURSUE_TIMEOUT)
+            }
+            return current  // продолжаем погоню
+        }
+
+        // Мирный пират — не ищет жертву.
+        if (!hunter) {
+            return decideTrader(registry, state, shipId, systemState, systemMap, tick, rng)
+        }
+
+        // Ищем одинокого торговца рядом.
+        val prey = findLoneTrader(shipId, registry, systemState, tick)
+        if (prey != null) {
+            return NpcGoal.Pursue(prey, untilTick = tick + PURSUE_TIMEOUT)
+        }
+
+        // Иначе — как торговец (базовый цикл вылета/посадки).
+        return decideTrader(registry, state, shipId, systemState, systemMap, tick, rng)
+    }
+
+    /** Случайная торговая точка для пирата (или Idle, если нет). */
+    private fun pickPirateTravelTarget(
+        ship: ShipInSpace,
+        systemMap: StarSystem,
+        tick: Long,
+        rng: Random
+    ): NpcGoal {
+        val target = tradeTargets(systemMap).randomOrNull(rng) ?: return NpcGoal.Idle
+        val startDist = distanceToTarget(ship, target, systemMap, tick)
+        return NpcGoal.TravelTo(target.id, initialDistance = startDist)
+    }
+
+    /**
+     * TD-78 Step 6 (MVP): найти одинокого торговца (TRADER без PATROL/ALLY рядом)
+     * в радиусе SCAN_RADIUS. Возвращает shipId или null.
+     */
+    private fun findLoneTrader(
+        pirateId: String,
+        registry: InstanceRegistry,
+        systemState: SystemState,
+        tick: Long
+    ): String? {
+        val pirate = systemState.findShip(pirateId) ?: return null
+        val pirateF = pirate.positionFloat
+        val traders = systemState.aliveShips().filter { other ->
+            other.shipId != pirateId && roleOf(other, registry) == NpcRole.TRADER
+        }
+        for (trader in traders) {
+            val d = distanceToPoint(pirate, trader.positionFloat.first, trader.positionFloat.second)
+            if (d > SCAN_RADIUS) continue
+            if (isEscorted(trader, registry, systemState)) continue
+            return trader.shipId
+        }
+        return null
+    }
+
+    /** Есть ли рядом с торговцем PATROL/ALLY (сопровождение). */
+    private fun isEscorted(
+        trader: ShipInSpace,
+        registry: InstanceRegistry,
+        systemState: SystemState
+    ): Boolean {
+        return systemState.aliveShips().any { other ->
+            if (other.shipId == trader.shipId) return@any false
+            val role = roleOf(other, registry)
+            if (role != NpcRole.PATROL && role != NpcRole.ALLY) return@any false
+            val d = distanceToPoint(
+                trader,
+                other.positionFloat.first,
+                other.positionFloat.second
+            )
+            d < ESCORT_RADIUS
+        }
     }
     
     /**

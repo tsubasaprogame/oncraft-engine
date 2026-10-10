@@ -169,7 +169,9 @@ class SystemSpawner(
                     org.oncraft.world.model.NpcState(
                         role = role,
                         goal = NpcGoal.WaitInHangar(tick + waitTime),
-                        homeObjectId = objectId
+                        homeObjectId = objectId,
+                        // TD-78 Step 6 (фикс 2): мирная агрессия — seeded RNG.
+                        raidTendency = rng.nextFloat()
                     )
                 )
                 created++

@@ -712,6 +712,7 @@ class SystemSession(
 
                 // --- 3. Вылет: NPC в ангаре с goal = Takeoff ---
                 is NpcGoal.Takeoff -> {
+                    // TODO: TD-XX pirate raid affects reputation, patrol response
                     val loc = inst.location as? InstanceLocation.InHangar ?: continue
                     val factory = npcShipFactory ?: continue
                     // Координаты вылета = позиция объекта-ангара на текущий tick.

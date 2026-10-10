@@ -26,7 +26,22 @@ data class NpcState(
      * TD-79b-anim: тик, когда goal сменился на Landing или Takeoff.
      * Используется UI для alpha-анимации (прозрачность без shrink).
      */
-    @JsonProperty("phaseStartTick") val phaseStartTick: Long = 0L
+    @JsonProperty("phaseStartTick") val phaseStartTick: Long = 0L,
+    /**
+     * TD-78 Step 6 (MVP): МИРНАЯ агрессия NPC (поиск добычи у пирата).
+     * Отдельно от боевой `AiProfile.aggression` (та управляет боем через AIPilot).
+     * Задаётся seeded-RNG при спавне (rng.nextFloat()).
+     * < 0.5 — мирный (пират летает как торговец), >= 0.5 — охотник.
+     *
+     * // TODO: TD-80 reputation — унифицировать в reputation profile.
+     */
+    @JsonProperty("raidTendency") val raidTendency: Float = 0.5f,
+    /**
+     * TD-78 Step 6 (фикс 4): гистерезис flee у торговца.
+     * true — торговец сейчас убегает от пирата (состояние сохраняется между тиками,
+     * чтобы не было flip-flop на границе THREAT_RADIUS).
+     */
+    @JsonProperty("isFleeing") val isFleeing: Boolean = false
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.
