@@ -691,7 +691,12 @@ class SystemSession(
                             location = InstanceLocation.InHangar(hangar, takeoffCoordinates = ship.coordinates)
                         ))
                         val waitTime = rngFor(inst.instanceId).nextInt(180, 301).toLong()
-                        registry.updateState(inst.instanceId, st.copy(goal = NpcGoal.WaitInHangar(tick + waitTime)))
+                        // TD-78 Step 6 (регрессия 95a8fbd, баг 3): в ангаре торговец в безопасности —
+                        // сбрасываем flee-состояние, чтобы после вылета не быть «вечно в панике».
+                        registry.updateState(
+                            inst.instanceId,
+                            st.copy(goal = NpcGoal.WaitInHangar(tick + waitTime), isFleeing = false)
+                        )
                     }
                 }
 

@@ -6,6 +6,7 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.space.model.StarSystem
 import org.oncraft.space.model.StationLocation
+import org.oncraft.space.model.*
 import org.oncraft.system.state.ControllerType
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
@@ -276,6 +277,65 @@ class NpcBehaviorPirateTest {
         val goal = reg.getState("trader-1")!!.goal
         assertTrue(goal is NpcGoal.FleeFrom, "Trader must flee from nearby pirate. Got: $goal")
         assertEquals("pirate-1", (goal as NpcGoal.FleeFrom).shipId)
+    }
+
+    // ---- TD-78 Step 6 (регрессия): flee-to-hangar должен ЗАВЕРШАТЬСЯ посадкой ----
+
+    @Test
+    fun `TRADER fleeing reaches hangar and switches to DockAt`() {
+        // Регрессия (коммит 95a8fbd): торговец в FleeFrom долетает до ангара,
+        // но не садится — ветка FleeFrom не имеет перехода в DockAt.
+        val map = StarSystem(
+            id = "test-system",
+            name = "Test",
+            width = 2000,
+            height = 2000,
+            planets = listOf(
+                Planet(
+                    id = "hangar-planet", name = "hangar-planet",
+                    type = PlanetType.ROCKY,
+                    coordinates = Coordinates(500, 500), radius = 50, orbit = null,
+                    facilities = listOf(Facility(id = "sp", name = "sp", type = FacilityType.SPACEPORT)),
+                    moons = emptyList()
+                )
+            ),
+            jumpPoints = emptyList(), stations = emptyList(), asteroidFields = emptyList()
+        )
+        val reg = registryWith(
+            "trader-1" to NpcRole.TRADER,
+            "pirate-1" to NpcRole.PIRATE
+        )
+        // Торговец УЖЕ в flee, рядом с ангаром (dist до ангара < 50).
+        reg.updateState(
+            "trader-1",
+            NpcState(role = NpcRole.TRADER, goal = NpcGoal.FleeFrom("pirate-1"), isFleeing = true)
+        )
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                // Торговец в 20 units от ангара (500,500).
+                "trader-1" to shipWithFaction("trader-1", 520, 500, ControllerType.AI_TRADER, "merchants"),
+                // Пират рядом (в THREAT_RADIUS), чтобы isFleeing не сбросился.
+                "pirate-1" to shipWithFaction("pirate-1", 560, 500, ControllerType.AI_PIRATE, "pirates")
+            )
+        )
+
+        NpcBehavior.update(
+            instanceId = "trader-1",
+            shipId = "trader-1",
+            role = NpcRole.TRADER,
+            registry = reg,
+            systemState = state,
+            systemMap = map,
+            tick = tick15("trader-1"),
+            rng = Random(1)
+        )
+
+        val goal = reg.getState("trader-1")!!.goal
+        assertTrue(
+            goal is NpcGoal.DockAt,
+            "Trader in flee, near hangar, must DockAt (not stay FleeFrom). Got: $goal"
+        )
     }
 
     // ---- TD-78 Step 6 (фиксы 1–5): дополнительные тесты ----

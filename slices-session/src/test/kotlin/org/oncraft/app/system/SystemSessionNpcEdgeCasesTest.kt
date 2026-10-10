@@ -15,6 +15,7 @@ import org.oncraft.tick.model.GameTime
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.*
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1377,5 +1378,79 @@ class SystemSessionNpcEdgeCasesTest {
             }
             assertEquals(1f, alpha, "At PLANNING no NPC may be semi-transparent (id=${inst.instanceId}, goal=${st.goal})")
         }
+    }
+
+    @Test
+    fun `TRADER stops fleeing after landing in hangar`() {
+        // Регрессия 95a8fbd (баг 3): после посадки isFleeing должен сброситься.
+        val registry = InstanceRegistry()
+        registry.add(
+            PersistentInstance(
+                instanceId = "trader_001",
+                blueprintId = "trader_template",
+                factionId = "merchants",
+                location = InstanceLocation.InSystem("test_system", Coordinates(500, 500)),
+                state = InstanceState.ALIVE
+            )
+        )
+        registry.updateState(
+            "trader_001",
+            NpcState(
+                role = NpcRole.TRADER,
+                goal = NpcGoal.Landing("station_alpha", untilTick = 0L),
+                isFleeing = true
+            )
+        )
+        val state = SystemState(
+            systemId = "test_system",
+            ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(500, 500)))
+        )
+        val session = SystemSession(
+            map = hangarSystem(),
+            playerShipId = "player",
+            initialState = state,
+            time = GameTime(tick = 1000L),
+            instanceRegistry = registry
+        )
+
+        session.startTurn()
+        session.tick(1)
+
+        val st = registry.getState("trader_001")!!
+        assertFalse(st.isFleeing, "After landing trader must not be fleeing (in hangar = safe)")
+    }
+
+    @Test
+    fun `TRADER in hangar is safe no flee triggered`() {
+        // Регрессия 95a8fbd (баг 3): NPC в ангаре не должен быть в flee.
+        val registry = InstanceRegistry()
+        val hangar = HangarLocation(objectId = "station_alpha", systemId = "test_system")
+        registry.add(
+            PersistentInstance(
+                instanceId = "trader_001",
+                blueprintId = "trader_template",
+                factionId = "merchants",
+                location = InstanceLocation.InHangar(hangar, takeoffCoordinates = Coordinates(500, 500)),
+                state = InstanceState.ALIVE
+            )
+        )
+        registry.updateState(
+            "trader_001",
+            NpcState(role = NpcRole.TRADER, goal = NpcGoal.WaitInHangar(100_000L), isFleeing = true)
+        )
+        val session = SystemSession(
+            map = hangarSystem(),
+            playerShipId = "player",
+            initialState = SystemState(systemId = "test_system"),
+            time = GameTime(tick = 1000L),
+            instanceRegistry = registry
+        )
+
+        session.startTurn()
+        session.tick(1)
+
+        val st = registry.getState("trader_001")!!
+        // NPC в ангаре: его ShipInSpace нет → NpcBehavior не вызывается → goal остаётся WaitInHangar.
+        assertTrue(st.goal is NpcGoal.WaitInHangar, "Hangar NPC must keep WaitInHangar. Got: ${st.goal}")
     }
 }

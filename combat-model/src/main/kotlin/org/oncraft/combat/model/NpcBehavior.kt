@@ -163,6 +163,20 @@ object NpcBehavior {
         val fleeRadius = if (state.isFleeing) THREAT_RADIUS * THREAT_EXIT_FACTOR else THREAT_RADIUS
         val threat = nearestThreat(shipId, state, registry, systemState, tick, fleeRadius)
         if (threat != null) {
+            // TD-78 Step 6 (регрессия 95a8fbd): цель побега — ближайший ангар.
+            // Если уже долетели до ангара — садимся (DockAt → Landing → InHangar),
+            // а не «висим» в FleeFrom вечно.
+            val ship = systemState.findShip(shipId)
+            val nearestHangar = if (ship != null) nearestHangarFor(ship, systemMap, tick) else null
+            val distToHangar = if (ship != null && nearestHangar != null) {
+                distanceToObject(ship, nearestHangar, systemMap, tick)
+            } else null
+            val speed = ship?.velocity?.magnitude?.coerceAtLeast(0.1) ?: 0.1
+            val landingTriggerDist = (speed * HANGAR_LANDING_TICKS + 10.0).coerceAtLeast(50.0)
+            if (nearestHangar != null && distToHangar != null && distToHangar < landingTriggerDist) {
+                // Достигли укрытия — садимся. Остаёмся «в flee» до фактического InHangar.
+                return NpcGoal.DockAt(nearestHangar, reason = DockReason.TRADE)
+            }
             // Помечаем состояние «в flee» (гистерезис) и бежим к ближайшему ангару.
             registry.updateState(shipId, state.copy(isFleeing = true))
             return NpcGoal.FleeFrom(threat)
@@ -301,6 +315,19 @@ object NpcBehavior {
         }
         return null
     }
+
+    /**
+     * Ближайший объект с ангаром (станция/планета/луна с SPACEPORT).
+     * Единый источник цели побега (согласован с NpcNavigator.waypointFlee).
+     */
+    private fun nearestHangarFor(ship: ShipInSpace, systemMap: StarSystem, tick: Long): String? =
+        systemMap.hangarObjectIds()
+            .mapNotNull { id ->
+                val pos = systemMap.positionOf(id, tick) ?: return@mapNotNull null
+                id to distanceToPoint(ship, pos.x.toFloat(), pos.y.toFloat())
+            }
+            .minByOrNull { (_, d) -> d }
+            ?.first
 
     private fun distanceToPoint(ship: ShipInSpace, x: Float, y: Float): Double {
         val dx = (x - ship.positionFloat.first).toDouble()
