@@ -41,7 +41,9 @@
             "radius": 80.0, "periodTicks": 200,
             "phase0": 0.0, "clockwise": false
           },
-          "facilities": []
+          "facilities": [
+            { "id": "ihm1_spaceport", "name": "Shackle Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         }
       ]
     },

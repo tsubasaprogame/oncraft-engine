@@ -25,6 +25,7 @@ import org.oncraft.player.model.withShip
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
+import org.oncraft.world.model.InstanceLocation
 
 /**
  * TD-6c: SessionSlices — runtime сессии.
@@ -145,6 +146,21 @@ data class SessionSlices(
                         is Result.Success -> {
                             val initial = SystemSession.start(r.value, playerShipRef, eventBus = core.eventBus)
                             val systemSeed = config.gameSeed.xor(systemId.hashCode().toLong())
+                            // TD-79b: заполнить ангары только при ПЕРВОМ заходе в систему
+                            // (иначе при reload создались бы дубликаты NPC).
+                            val hasInstances = instanceRegistry.all().any { inst ->
+                                (inst.location is InstanceLocation.InSystem &&
+                                    (inst.location as InstanceLocation.InSystem).systemId == systemId) ||
+                                    (inst.location is InstanceLocation.InHangar &&
+                                        (inst.location as InstanceLocation.InHangar).hangar.systemId == systemId)
+                            }
+                            if (!hasInstances) {
+                                systemSpawner.populateHangars(
+                                    map = r.value,
+                                    tick = initial.state.tick,
+                                    seed = systemSeed
+                                )
+                            }
                             val populated = systemSpawner.populate(
                                 map = r.value,
                                 playerShipId = playerShipId,
@@ -160,6 +176,10 @@ data class SessionSlices(
                                     ?.let { registry.aiProfile.get(it) }
                             }
                             session.isHostile = { a, b -> registry.faction.isHostile(a, b) }
+                            // TD-79b: фабрика корабля NPC при вылете из ангара.
+                            session.npcShipFactory = { inst, coords ->
+                                systemSpawner.rebuildShip(inst, coords, kotlin.random.Random(systemSeed))
+                            }
                             sessionCache.put(systemId, session)
                             session as FlightSession
                         }

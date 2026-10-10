@@ -15,6 +15,7 @@ import org.oncraft.entity.model.Coordinates
 )
 @JsonSubTypes(
     JsonSubTypes.Type(value = InstanceLocation.InSystem::class, name = "InSystem"),
+    JsonSubTypes.Type(value = InstanceLocation.InHangar::class, name = "InHangar"),
     JsonSubTypes.Type(value = InstanceLocation.OnPlanet::class, name = "OnPlanet"),
     JsonSubTypes.Type(value = InstanceLocation.InTransit::class, name = "InTransit"),
     JsonSubTypes.Type(value = InstanceLocation.Destroyed::class, name = "Destroyed"),
@@ -25,6 +26,19 @@ sealed interface InstanceLocation {
     data class InSystem constructor(
         @JsonProperty("systemId") val systemId: String,
         @JsonProperty("coordinates") val coordinates: Coordinates
+    ) : InstanceLocation
+
+    /**
+     * TD-79b: NPC находится в ангаре объекта (станция/планета/луна).
+     * ShipInSpace для него НЕ создаётся — NPC «спрятан» в ангаре.
+     *
+     * @property hangar где именно (objectId + systemId)
+     * @property takeoffCoordinates координаты, где NPC сядет обратно в космос
+     *   (позиция на момент посадки — чтобы при Takeoff корабль не появился «из ниоткуда»).
+     */
+    data class InHangar constructor(
+        @JsonProperty("hangar") val hangar: HangarLocation,
+        @JsonProperty("takeoffCoordinates") val takeoffCoordinates: Coordinates
     ) : InstanceLocation
 
     data class OnPlanet constructor(

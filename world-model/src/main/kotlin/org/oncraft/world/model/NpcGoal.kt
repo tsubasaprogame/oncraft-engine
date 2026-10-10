@@ -18,7 +18,10 @@ import org.oncraft.entity.model.Coordinates
     JsonSubTypes.Type(NpcGoal.FleeFrom::class, name = "FleeFrom"),
     JsonSubTypes.Type(NpcGoal.DockAt::class, name = "DockAt"),
     JsonSubTypes.Type(NpcGoal.Escort::class, name = "Escort"),
-    JsonSubTypes.Type(NpcGoal.WaitAt::class, name = "WaitAt")
+    JsonSubTypes.Type(NpcGoal.WaitAt::class, name = "WaitAt"),
+    JsonSubTypes.Type(NpcGoal.Landing::class, name = "Landing"),
+    JsonSubTypes.Type(NpcGoal.WaitInHangar::class, name = "WaitInHangar"),
+    JsonSubTypes.Type(NpcGoal.Takeoff::class, name = "Takeoff")
 )
 sealed interface NpcGoal {
     /**
@@ -73,5 +76,34 @@ sealed interface NpcGoal {
     data class WaitAt(
         @JsonProperty("objectId") val objectId: String,
         @JsonProperty("untilTick") val untilTick: Long
+    ) : NpcGoal
+
+    /**
+     * TD-79b: NPC садится — «обязательство на ход».
+     * Выдаётся из DockAt. НЕ прерывается (ход нельзя отменить):
+     * если NPC атакован — AIPilot уклоняется, но goal остаётся Landing.
+     * tick >= untilTick → SystemSession убирает ShipInSpace и переводит в ангар.
+     * Убит раньше — Landing отменяется, PersistentInstance → DEAD.
+     */
+    data class Landing(
+        @JsonProperty("targetObjectId") val targetObjectId: String,
+        @JsonProperty("untilTick") val untilTick: Long
+    ) : NpcGoal
+
+    /**
+     * TD-79b: NPC в ангаре, ждёт вылета.
+     * tick >= untilTick → Takeoff.
+     */
+    data class WaitInHangar(
+        @JsonProperty("untilTick") val untilTick: Long
+    ) : NpcGoal
+
+    /**
+     * TD-79b: NPC вылетает из ангара к цели.
+     * SystemSession создаёт ShipInSpace на сохранённых координатах,
+     * затем goal → TravelTo(targetObjectId).
+     */
+    data class Takeoff(
+        @JsonProperty("targetObjectId") val targetObjectId: String
     ) : NpcGoal
 }

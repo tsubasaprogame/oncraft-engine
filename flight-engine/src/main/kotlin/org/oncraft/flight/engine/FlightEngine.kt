@@ -25,13 +25,25 @@ import java.util.Locale
  * - turn: доля от maxTurnRate (используем PI/16 за тик)
  */
 class FlightEngine(
-    private val maxTurnRatePerTick: Double = PI / 16,
+    // TD-79b phase 1: уменьшенный turn rate (было PI/16) — плавные повороты.
+    private val maxTurnRatePerTick: Double = PI / 48,
     private val maxSpeed: Double = 1.0,
     private val maxAccel: Double = 0.8,
     private val autopilotTurnMultiplier: Double = 1.0
 ) {
 
     private val maxDecel = 2.0   // тормозит в 2.5x охотнее, чем ускоряется
+
+    /** TD-79b phase 2.1: радиус, в котором работает arrival mode. */
+    private val arrivalRadius = 30.0
+
+    /** TD-79b phase 2.1: тормозим сильнее при выравнивании прямо на цель. */
+    private val arrivalDecelMultiplier = 2.5
+
+    companion object {
+        /** TD-79b phase 2.1: максимальный угол до цели для прямого торможения (~20°). */
+        const val ARRIVAL_MAX_ANGLE: Double = PI / 9
+    }
 
     /**
      * TD-20.8: скорость корабля масштабируется от ShipInstance.speed.
@@ -107,9 +119,20 @@ class FlightEngine(
         val dy = (targetFloatY - shipF.second).toDouble()
         val dist = kotlin.math.sqrt(dx * dx + dy * dy)
 
+        // TD-79b phase 2.1 (arrival mode): вблизи цели, если heading уже смотрит на цель
+        // (малый угол), тормозим ПРЯМО по лучу — сильнее, без дуги.
+        val targetHeading = atan2(dy, dx)
+        val angleToTarget = kotlin.math.abs(normalizeAngle(targetHeading - ship.heading))
+        val aligned = angleToTarget < ARRIVAL_MAX_ANGLE
+        val approachDecel = if (dist < arrivalRadius && aligned) {
+            maxDecel * arrivalDecelMultiplier
+        } else {
+            maxDecel
+        }
+
         // Формула тормозного пути: v² = 2·a·s → v = sqrt(2·a·s).
         // s = dist (без вычета stoppingDist) — плавнее, без скачка в 0.
-        val safeSpeed = kotlin.math.sqrt(2.0 * maxDecel * dist)
+        val safeSpeed = kotlin.math.sqrt(2.0 * approachDecel * dist)
             .coerceAtMost(effectiveMaxSpeed(ship))
 
         // Жёсткий deadzone: остановиться на dist <= 2.0, если скорость невелика,
@@ -137,45 +160,36 @@ class FlightEngine(
             )
         }
 
-        val ux = dx / dist
-        val uy = dy / dist
-        // perp = поворот (ux, uy) на 90°
-        val px = -uy
-        val py = ux
-
-        // Поворот к цели
-        val targetHeading = atan2(dy, dx)
+        // TD-79b phase 2: унифицированная интеграция — ускорение ВДОЛЬ текущего heading
+        // (как в applyCommand для игрока), а не вдоль луча к цели.
+        // Поэтому разворот на 180° занимает время: velocity не «телепортируется».
         val rawTurn = normalizeAngle(targetHeading - ship.heading)
         val maxTurn = maxTurnRatePerTick * autopilotTurnMultiplier
         val newHeading = ship.heading + rawTurn.coerceIn(-maxTurn, maxTurn)
 
-        // Разложить скорость на продольную/поперечную
-        val vAlong = ship.velocity.vx * ux + ship.velocity.vy * uy
-        val vPerp = ship.velocity.vx * px + ship.velocity.vy * py
+        // Продольная скорость = проекция текущей velocity на НОВЫЙ heading.
+        val cosH = cos(newHeading)
+        val sinH = sin(newHeading)
+        val vAlong = ship.velocity.vx * cosH + ship.velocity.vy * sinH
 
-        // Безопасная скорость для торможения до цели
-        // Дискретное торможение: не быстрее чем тормозной путь
-        // и не больше оставшейся дистанции (иначе перелетим за tick)
-        safeSpeed
-
-        // Продольная: тянем к safeSpeed шагом до maxAccel
+        // thrust регулируется safeSpeed (тормозной путь), в пределах [-1, 1].
         val accel = effectiveMaxAccel(ship)
-        val newVAlong = when {
-            vAlong < safeSpeed -> (vAlong + accel).coerceAtMost(safeSpeed)
-            vAlong > safeSpeed -> (vAlong - accel).coerceAtLeast(safeSpeed)
-            else -> vAlong
-        }
+        val thrust = if (accel > 0.0) {
+            ((safeSpeed - vAlong) / accel).coerceIn(-1.0, 1.0)
+        } else 0.0
 
-        // Поперечная: гасим за maxAccel * 0.7, чтобы не сносило
-        val perpDamp = maxAccel * 0.7
-        val newVPerp = when {
-            vPerp > perpDamp -> vPerp - perpDamp
-            vPerp < -perpDamp -> vPerp + perpDamp
-            else -> 0.0
-        }
+        // dt = 1 тик. Ускорение вдоль текущего heading.
+        var newVx = ship.velocity.vx + thrust * accel * cosH
+        var newVy = ship.velocity.vy + thrust * accel * sinH
 
-        val newVx = ux * newVAlong + px * newVPerp
-        val newVy = uy * newVAlong + py * newVPerp
+        // Клэмп модуля скорости на maxSpeed.
+        val newSpeed = kotlin.math.sqrt(newVx * newVx + newVy * newVy)
+        val maxSpd = effectiveMaxSpeed(ship)
+        if (newSpeed > maxSpd && newSpeed > 0.0) {
+            val k = maxSpd / newSpeed
+            newVx *= k
+            newVy *= k
+        }
 
         return ship.copy(
             velocity = Velocity(newVx, newVy),

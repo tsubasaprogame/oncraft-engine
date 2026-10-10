@@ -42,6 +42,9 @@ fun FacilityScreen(
     onTasks: (() -> Unit)? = null,
     onMarket: (() -> Unit)? = null,
     onTurnIn: (missionId: String) -> Unit,
+    // TD-79b: простой список NPC в ангаре этого объекта (без излишеств).
+    // TODO: TD-XX player-hangar interaction (buy/sell/upgrade) — отдельный ТД.
+    hangarShips: List<String> = emptyList(),
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
@@ -209,6 +212,26 @@ fun FacilityScreen(
                 }
                 if (onMarket != null) {
                     SoundButton(onClick = onMarket) { Text("\uD83C\uDFEA") }
+                }
+            }
+
+            // TD-79b: список кораблей в ангаре текущего объекта.
+            // TODO: TD-XX player-hangar interaction (buy/sell/upgrade).
+            if (hangarShips.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    text = "\uD83D\uDE80 Ships in hangar",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                hangarShips.forEach { name ->
+                    Text(
+                        text = "  \u2022 $name",
+                        color = Color(0xFFB0C4DE),
+                        fontSize = 13.sp
+                    )
                 }
             }
         }

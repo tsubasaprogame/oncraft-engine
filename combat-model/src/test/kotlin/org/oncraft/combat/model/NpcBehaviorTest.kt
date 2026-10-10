@@ -478,34 +478,61 @@ class NpcBehaviorTest {
     }
 
     @Test
-    fun `NpcBehavior does not update during combat`() {
+    fun `trade targets include planets with SPACEPORT`() {
+        // TD-79b (фикс #2): планета со SPACEPORT — валидная торговая цель.
+        val systemMap = mockStarSystemWithSpaceportPlanet("earth", hasSpaceport = true)
+        assertEquals(listOf("earth"), systemMap.hangarObjectIds())
+    }
+
+    @Test
+    fun `trade targets exclude planets without SPACEPORT`() {
+        // TD-79b (фикс #2): планета БЕЗ SPACEPORT — не торговая цель.
+        val systemMap = mockStarSystemWithSpaceportPlanet("mars", hasSpaceport = false)
+        assertTrue(systemMap.hangarObjectIds().isEmpty(), "No SPACEPORT → empty pool")
+    }
+
+    @Test
+    fun `NpcBehavior runs even with enemy nearby (F1)`() {
+        // TD-79b (фикс F1): isInCombat убран из NpcBehavior.
+        // Наличие врага рядом НЕ блокирует поведение (бой решает SystemSession через plans).
         val registry = InstanceRegistry()
         registry.updateState("npc-1", NpcState(
             role = NpcRole.TRADER,
             goal = NpcGoal.Idle
         ))
-        
+
         val systemState = mockSystemStateWithEnemy("ship-1", "enemy-1", distance = 100)
-        
+
         NpcBehavior.update(
             instanceId = "npc-1",
             shipId = "ship-1",
             role = NpcRole.TRADER,
             registry = registry,
             systemState = systemState,
-            systemMap = mockStarSystem(),
-            tick = 0,
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = findMatchingTick("npc-1"),
             rng = Random(42)
         )
-        
+
         val state = registry.getState("npc-1")!!
-        assertTrue(state.goal is NpcGoal.Idle)
+        // Поведение должно было сработать (Idle → TravelTo), несмотря на врага рядом.
+        assertTrue(
+            state.goal !is NpcGoal.Idle,
+            "Behavior must run even with enemy nearby. Got: ${state.goal}"
+        )
     }
 
     @Test
     fun `Throttling prevents update on non-matching ticks`() {
         val registry = InstanceRegistry()
-        
+        // Заведомо ставим состояние с goal=Patrol, чтобы throttle 15 тиков применился.
+        registry.updateState(
+            "npc-1",
+            NpcState(role = NpcRole.PATROL, goal = NpcGoal.Patrol(emptyList()))
+        )
+        val before = registry.getState("npc-1")!!.goal
+
+        // tick=1 не попадает в сетку 15 (offset для "npc-1") → update не применяется.
         NpcBehavior.update(
             instanceId = "npc-1",
             shipId = "ship-1",
@@ -516,8 +543,92 @@ class NpcBehaviorTest {
             tick = 1,
             rng = Random(42)
         )
-        
-        assertNull(registry.getState("npc-1"))
+
+        // Goal не должен измениться (поведение не применилось из-за троттлинга).
+        assertEquals(before, registry.getState("npc-1")!!.goal)
+    }
+
+    @Test
+    fun `TravelTo throttle uses 5-tick interval`() {
+        // TD-79b (фикс A2): в TravelTo обновление раз в 5 тиков (а не 15).
+        val instanceId = "npc-travel"
+        val offset = instanceId.hashCode().toLong().absoluteValue
+        // Найти tick, кратный 5, но НЕ кратный 15 (чтобы отличить интервал 5 от 15).
+        var tick5only = -1L
+        for (cand in 0L..14L) {
+            if ((cand + offset) % 5L == 0L && (cand + offset) % 15L != 0L) { tick5only = cand; break }
+        }
+        assertTrue(tick5only >= 0, "Test setup: no tick matching 5-not-15")
+
+        val registry = InstanceRegistry()
+        registry.updateState(
+            instanceId,
+            NpcState(role = NpcRole.TRADER, goal = NpcGoal.TravelTo("station-1", initialDistance = null))
+        )
+
+        NpcBehavior.update(
+            instanceId = instanceId,
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = tick5only,
+            rng = Random(42)
+        )
+
+        // Если бы троттлинг был 15 — апдейт бы не прошёл, initialDistance осталась null.
+        // С интервалом 5 — апдейт прошёл и initialDistance зафиксирована.
+        val st = registry.getState(instanceId)!!
+        val applied = (st.goal as? NpcGoal.TravelTo)?.initialDistance != null
+        assertTrue(applied, "Update must apply at 5-tick grid in TravelTo. goal=${st.goal}")
+    }
+
+    @Test
+    fun `NpcBehavior leaves Landing goal unchanged`() {
+        // TD-79b (L3): для goal=Landing NpcBehavior — pass-through (никаких новых целей).
+        val registry = InstanceRegistry()
+        val landing = NpcGoal.Landing("station-1", untilTick = 9999L)
+        registry.updateState("npc-1", NpcState(role = NpcRole.TRADER, goal = landing))
+
+        NpcBehavior.update(
+            instanceId = "npc-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = findMatchingTick("npc-1"),
+            rng = Random(42)
+        )
+
+        assertEquals(landing, registry.getState("npc-1")!!.goal)
+    }
+
+    @Test
+    fun `phaseStartTick fixed on Landing entry`() {
+        // TD-79b-anim: при переходе DockAt -> Landing фиксируется phaseStartTick = tick.
+        val registry = InstanceRegistry()
+        val tick = findMatchingTick("npc-1")
+        registry.updateState("npc-1", NpcState(
+            role = NpcRole.TRADER,
+            goal = NpcGoal.DockAt("station-1", reason = DockReason.TRADE)
+        ))
+
+        NpcBehavior.update(
+            instanceId = "npc-1",
+            shipId = "ship-1",
+            role = NpcRole.TRADER,
+            registry = registry,
+            systemState = mockSystemState(),
+            systemMap = mockStarSystemWithStation("station-1"),
+            tick = tick,
+            rng = Random(42)
+        )
+
+        val st = registry.getState("npc-1")!!
+        assertTrue(st.goal is NpcGoal.Landing, "DockAt must become Landing. Got: ${st.goal}")
+        assertEquals(tick, st.phaseStartTick, "phaseStartTick must equal entry tick")
     }
 
     private fun findMatchingTick(instanceId: String): Long {
@@ -603,6 +714,14 @@ class NpcBehaviorTest {
             name = moonId,
             type = PlanetType.MOON,
             radius = 10,
+            // TD-79b: луна — торговая точка только если у неё есть SPACEPORT.
+            facilities = listOf(
+                org.oncraft.space.model.Facility(
+                    id = "${moonId}_spaceport",
+                    name = moonId,
+                    type = org.oncraft.space.model.FacilityType.SPACEPORT
+                )
+            ),
             orbit = Orbit(
                 centerX = 0.0,
                 centerY = 0.0,
@@ -626,6 +745,36 @@ class NpcBehaviorTest {
                     orbit = null,
                     moons = listOf(moon)
                 )
+            )
+        )
+    }
+
+    // TD-79b (фикс #2): планета с/без SPACEPORT.
+    private fun mockStarSystemWithSpaceportPlanet(planetId: String, hasSpaceport: Boolean): StarSystem {
+        val facilities = if (hasSpaceport) {
+            listOf(
+                org.oncraft.space.model.Facility(
+                    id = "${planetId}_spaceport",
+                    name = planetId,
+                    type = org.oncraft.space.model.FacilityType.SPACEPORT
+                )
+            )
+        } else {
+            listOf(
+                org.oncraft.space.model.Facility(
+                    id = "${planetId}_bar",
+                    name = planetId,
+                    type = org.oncraft.space.model.FacilityType.BAR
+                )
+            )
+        }
+        return StarSystem(
+            id = "test-system",
+            name = "Test System",
+            width = 2000,
+            height = 2000,
+            planets = listOf(
+                Planet(id = planetId, name = planetId, facilities = facilities)
             )
         )
     }

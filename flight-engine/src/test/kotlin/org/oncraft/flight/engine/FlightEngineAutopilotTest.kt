@@ -184,4 +184,84 @@ class FlightEngineAutopilotTest {
             "Ship should be stopped, velocity=${ship.velocity}"
         )
     }
+
+    @Test
+    fun `heading converges to target over ticks not instantly`() {
+        // TD-79b phase 2: heading поворачивается к цели постепенно.
+        val engine = FlightEngine()
+        // Цель СЗАДИ (180°) — требует максимального разворота.
+        var ship = makeShipInSpace(x = 0, y = 0, target = Coordinates(-100, 0))
+        val map = makeMap()
+
+        val startHeading = ship.heading
+        // Один тик — совсем немного повернулся.
+        ship = engine.autopilotTick(ship, map)
+        val afterOne = ship.heading
+        assertTrue(
+            kotlin.math.abs(afterOne - startHeading) < kotlin.math.PI / 8,
+            "One tick must NOT turn 180°. heading went $startHeading -> $afterOne"
+        )
+
+        // За много тиков heading сойдётся к PI (направление на -X).
+        ship = makeShipInSpace(x = 0, y = 0, target = Coordinates(-100, 0))
+        var ticks = 0
+        while (ticks < 200 && kotlin.math.abs(kotlin.math.abs(ship.heading) - kotlin.math.PI) > 0.05) {
+            ship = engine.autopilotTick(ship, map)
+            ticks++
+        }
+        assertTrue(ticks < 200, "Heading should converge to PI within 200 ticks (took $ticks)")
+    }
+
+    @Test
+    fun `ship stops straight when heading is aligned`() {
+        // TD-79b phase 2.1 (arrival mode): при малом угле heading к цели
+        // корабль тормозит прямо и останавливается за N тиков.
+        val engine = FlightEngine()
+        var ship = makeShipInSpace(x = 0, y = 0, vx = 0.0, vy = 0.0, target = Coordinates(20, 0))
+        val map = makeMap()
+
+        var ticks = 0
+        var st = SystemState(systemId = "sol", ships = mapOf(ship.shipId to ship))
+        while (ticks < 200 && st.findShip(ship.shipId)?.targetCoordinates != null) {
+            val s0 = st.findShip(ship.shipId)!!
+            val steered = engine.autopilotTick(s0, map)
+            st = engine.tick(st.copy(ships = st.ships + (steered.shipId to steered)), map)
+            ticks++
+        }
+        ship = st.findShip(ship.shipId)!!
+
+        assertTrue(ticks < 200, "Ship must reach and stop at target (took $ticks ticks), coords=${ship.coordinates}")
+        assertEquals(Velocity.ZERO, ship.velocity, "Ship must stop (velocity zero)")
+    }
+
+    @Test
+    fun `ship heading stays aligned while approaching target`() {
+        // Цель точно впереди (angle = 0) → heading не должен менять направление.
+        val engine = FlightEngine()
+        var ship = makeShipInSpace(x = 0, y = 0, target = Coordinates(200, 0))
+        val map = makeMap()
+
+        repeat(20) {
+            ship = engine.autopilotTick(ship, map)
+            assertEquals(0.0, ship.heading, 0.01, "Heading must stay aligned to +X")
+        }
+    }
+
+    @Test
+    fun `velocity accumulates along heading not rebuilt from target direction`() {
+        // TD-79b phase 2: velocity накапливается ВДОЛЬ heading.
+        // При старте с velocity, направленной В СТОРОНУ от цели, корабль
+        // не должен мгновенно перестроить вектор к цели — сначала разворачивается.
+        val engine = FlightEngine()
+        var ship = makeShipInSpace(x = 100, y = 0, vx = 1.0, vy = 0.0, target = Coordinates(50, 0))
+        val map = makeMap()
+
+        // После одного тика vx остаётся положительной (инерция вправо),
+        // а не мгновенно становится отрицательной (к цели слева).
+        ship = engine.autopilotTick(ship, map)
+        assertTrue(
+            ship.velocity.vx > 0.0,
+            "Velocity must conserve inertia (not teleport toward target). vx=${ship.velocity.vx}"
+        )
+    }
 }

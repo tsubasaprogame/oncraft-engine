@@ -58,7 +58,9 @@
             "radius": 80.0, "periodTicks": 180,
             "phase0": 0.0, "clockwise": false
           },
-          "facilities": []
+          "facilities": [
+            { "id": "tc2a_spaceport", "name": "Hammer Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         },
         {
           "id": "tc2_moon_b",
@@ -72,7 +74,9 @@
             "radius": 120.0, "periodTicks": 400,
             "phase0": 2.0, "clockwise": false
           },
-          "facilities": []
+          "facilities": [
+            { "id": "tc2b_spaceport", "name": "Anvil Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
         }
       ]
     },
