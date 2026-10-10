@@ -32,7 +32,15 @@ object NpcNavigator {
         is NpcGoal.Idle -> null  // стоит на месте
         is NpcGoal.TravelTo -> waypointToObject(goal.objectId, systemMap, tick)
         is NpcGoal.Patrol -> waypointPatrol(goal.waypoints, currentPosition)
-        is NpcGoal.FleeFrom -> waypointFlee(goal.shipId, currentPosition, systemState, systemMap, tick)
+        // TD-81 (Фикс Landing Bug): FleeFrom с targetObjectId → летим к цели побега
+        is NpcGoal.FleeFrom -> {
+            if (goal.targetObjectId != null) {
+                waypointToObject(goal.targetObjectId, systemMap, tick)
+            } else {
+                // Fallback: старое поведение — противоположное от угрозы
+                waypointFlee(goal.shipId, currentPosition, systemState, systemMap, tick)
+            }
+        }
         is NpcGoal.DockAt -> waypointToObject(goal.stationId, systemMap, tick)
         is NpcGoal.Escort -> waypointEscort(goal.shipId, currentPosition, systemState)
         // TD-79a (Вариант B): WaitAt для СТАТИЧНОЙ цели (станция) = стоять на месте.
@@ -42,9 +50,9 @@ object NpcNavigator {
         is NpcGoal.WaitAt ->
             if (isStaticTarget(goal.objectId, systemMap)) null
             else waypointToObject(goal.objectId, systemMap, quantizeFollowTick(tick))
-        // TD-79b-anim (КР2): при посадке корабль ПРОДОЛЖАЕТ лететь к объекту
-        // (alpha считается по дистанции в UI — растворяется у поверхности).
-        is NpcGoal.Landing -> waypointToObject(goal.targetObjectId, systemMap, tick)
+        // TD-81 (Landing Zone): во время Landing автопилот ВЫКЛЮЧЕН — корабль
+        // растворяется в зоне (SystemSession обнуляет velocity).
+        is NpcGoal.Landing -> null
         // NPC в ангаре/вылетает — ShipInSpace ещё нет или он стоит.
         is NpcGoal.WaitInHangar -> null
         is NpcGoal.Takeoff -> null

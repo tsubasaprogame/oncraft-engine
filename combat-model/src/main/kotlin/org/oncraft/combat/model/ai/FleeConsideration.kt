@@ -20,6 +20,9 @@ import kotlin.math.sqrt
  */
 object FleeConsideration : Consideration {
 
+    // TD-81 DEBUG: временное логирование для диагностики цикла Takeoff ↔ Landing
+    private val DEBUG_LANDING_ZONE = System.getProperty("oncraft.debug.landingZone", "false").toBoolean()
+
     const val THREAT_RADIUS: Double = 200.0
     const val THREAT_EXIT_FACTOR: Double = 1.5
     const val RAID_TENDENCY_THRESHOLD: Float = 0.5f
@@ -27,6 +30,9 @@ object FleeConsideration : Consideration {
 
     /** TD-81 (Фикс 1): приоритет jump point для побега, если он ближе этого радиуса. */
     const val JUMP_PREFER_RADIUS: Double = 800.0
+
+    /** TD-81 (Фикс 2): планеты с periodTicks > этого порога считаются «медленными» (посадочными). */
+    const val SLOW_PLANET_PERIOD: Long = 2000L
     const val LANDING_TRIGGER_MIN: Double = 50.0
 
     override val type = ConsiderationType.FLEE
@@ -39,32 +45,55 @@ object FleeConsideration : Consideration {
     private fun proposeInternal(ctx: NpcContext): NpcGoal? {
         val threat = threatOf(ctx) ?: return null
         val ship = ctx.self.ship
+        val currentGoal = ctx.self.state.goal
 
-        val nearestHangar = nearestHangarId(ctx)
-        if (nearestHangar != null) {
-            val distToHangar = distanceToObject(ship, nearestHangar, ctx)
-            val threshold = NpcAiMath.landingTriggerDist(ship)
-            // TD-81 fix (Баг 1):
-            //  1) distToHangar < threshold — стандартный случай (в пределах порога);
-            //  2) targetCoordinates == null И dist < threshold*3 — автопилот прибыл
-            //     к (возможно движущемуся) ангару и остановился в разумной близости.
-            //  target==null И далеко = стартовое состояние свежего корабля — НЕ прибыл.
-            //  // TODO: если этот эвристик сломается — явный waypointAssigned флаг (NpcGoal/NpcState).
-            val arrived = distToHangar != null && (
-                distToHangar < threshold ||
-                    (ship.targetCoordinates == null && distToHangar < threshold * 3.0)
-                )
-            if (arrived) {
-                return NpcGoal.DockAt(nearestHangar, reason = DockReason.TRADE)
+        // TD-81 (Фикс Landing Bug): если уже в FleeFrom с целью — проверяем прибытие
+        if (currentGoal is NpcGoal.FleeFrom && currentGoal.targetObjectId != null) {
+            when (currentGoal.targetKind) {
+                org.oncraft.world.model.FleeTargetKind.JUMP -> {
+                    // SystemSession обработает прибытие к jump point
+                    return currentGoal
+                }
+                org.oncraft.world.model.FleeTargetKind.HANGAR -> {
+                    val distToTarget = distanceToObject(ship, currentGoal.targetObjectId, ctx)
+                    if (distToTarget != null && distToTarget < NpcAiMath.LANDING_ZONE_RADIUS) {
+                        // Прибыли к СВОЕЙ цели — садимся
+                        if (DEBUG_LANDING_ZONE) {
+                            val role = ctx.self.role
+                            println("[t=${ctx.tick}] LANDING TRIGGER (FLEE): ${ship.shipId.take(8)} role=$role " +
+                                "obj=${currentGoal.targetObjectId} dist=${distToTarget.toInt()} pos=(${ship.positionFloat})")
+                        }
+                        return NpcGoal.DockAt(currentGoal.targetObjectId, reason = DockReason.FLEE)
+                    }
+                    // Ещё не прибыли — продолжаем flee
+                    return currentGoal
+                }
             }
         }
-        // TD-81 (Фикс 1): если рядом есть jump point — уходим в другую систему.
-        // SystemSession автоматически переведёт в InTransit при достижении (dist <= radius).
+
+        // TD-81 (Фикс Landing Bug): новый flee — выбираем цель ОДИН РАЗ
+        // Приоритет 1: jump point (ближе 800)
         val jump = nearestJumpPoint(ctx)
         if (jump != null) {
-            return NpcGoal.JumpTo(targetSystemId = jump.targetSystemId, jumpPointId = jump.id)
+            return NpcGoal.FleeFrom(
+                shipId = threat,
+                targetObjectId = jump.id,
+                targetKind = org.oncraft.world.model.FleeTargetKind.JUMP
+            )
         }
-        return NpcGoal.FleeFrom(threat)
+
+        // Приоритет 2: ангар (станция/медленная планета)
+        val nearestHangar = nearestHangarId(ctx)
+        if (nearestHangar != null) {
+            return NpcGoal.FleeFrom(
+                shipId = threat,
+                targetObjectId = nearestHangar,
+                targetKind = org.oncraft.world.model.FleeTargetKind.HANGAR
+            )
+        }
+
+        // Fallback: flee без цели (старое поведение — противоположное от угрозы)
+        return NpcGoal.FleeFrom(shipId = threat, targetObjectId = null, targetKind = org.oncraft.world.model.FleeTargetKind.HANGAR)
     }
 
     /** Ближайший jump point, если он ближе JUMP_PREFER_RADIUS (Фикс 1). */
@@ -102,14 +131,28 @@ object FleeConsideration : Consideration {
             ?.shipId
     }
 
-    private fun nearestHangarId(ctx: NpcContext): String? =
-        ctx.system.hangarObjectIds()
+    private fun nearestHangarId(ctx: NpcContext): String? {
+        // TD-81 (Фикс 2): приоритет целей побега — БЕЗ лун.
+        //  1) станция (статична);
+        //  2) медленная планета (periodTicks > SLOW_PLANET_PERIOD);
+        // Луны (periodTicks <= SLOW_PLANET_PERIOD) — никогда: автопилот не догоняет.
+        val candidates = ctx.system.hangarObjectIds().filter { id ->
+            val period = ctx.system.periodOf(id)
+            when {
+                ctx.system.findStation(id) != null -> true               // станция
+                ctx.system.findPlanet(id) != null ->
+                    period == null || period > SLOW_PLANET_PERIOD           // планета (без орбиты или медленная)
+                else -> false                                               // луна → никогда
+            }
+        }
+        return candidates
             .mapNotNull { id ->
                 val pos = ctx.system.positionOf(id, ctx.tick) ?: return@mapNotNull null
                 id to distanceToPoint(ctx.self.ship, pos.x.toFloat(), pos.y.toFloat())
             }
             .minByOrNull { (_, d) -> d }
             ?.first
+    }
 
     private fun roleOf(ship: org.oncraft.system.state.ShipInSpace, ctx: NpcContext): NpcRole =
         ctx.roleOf(ship.shipId) ?: NpcRole.fromControllerType(ship.controller)

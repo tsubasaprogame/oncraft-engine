@@ -8,5 +8,6 @@ enum class DockReason {
     REPAIR,
     REFUEL,
     TRADE,
-    WAIT
+    WAIT,
+    FLEE  // TD-81 (Фикс Landing Bug): посадка при побеге
 }

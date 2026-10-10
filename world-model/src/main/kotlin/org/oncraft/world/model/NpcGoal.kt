@@ -6,6 +6,15 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import org.oncraft.entity.model.Coordinates
 
 /**
+ * Тип цели побега для FleeFrom.
+ * TD-81 (Фикс Landing Bug).
+ */
+enum class FleeTargetKind {
+    HANGAR,  // Станция/планета (посадка)
+    JUMP     // Jump point (межсистемный переход)
+}
+
+/**
  * Цель NPC — что он делает в данный момент.
  * Sealed interface для Jackson-сериализации с discriminator.
  * TD-78 Step 1.
@@ -52,9 +61,16 @@ sealed interface NpcGoal {
 
     /**
      * NPC убегает от корабля (уклонение).
+     * TD-81 (Фикс Landing Bug): теперь FleeFrom хранит цель побега (targetObjectId),
+     * чтобы не триггерить Landing на случайных ангарах по пути.
+     * @property shipId ID корабля-угрозы
+     * @property targetObjectId ID цели побега (станция/планета/jump point), null = старое поведение
+     * @property targetKind тип цели побега (HANGAR или JUMP)
      */
     data class FleeFrom(
-        @JsonProperty("shipId") val shipId: String
+        @JsonProperty("shipId") val shipId: String,
+        @JsonProperty("targetObjectId") val targetObjectId: String? = null,
+        @JsonProperty("targetKind") val targetKind: FleeTargetKind = FleeTargetKind.HANGAR
     ) : NpcGoal
 
     /**
