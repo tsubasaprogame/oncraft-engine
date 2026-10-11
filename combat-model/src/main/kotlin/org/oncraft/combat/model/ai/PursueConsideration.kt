@@ -70,9 +70,10 @@ object PursueConsideration : Consideration {
             val d = distanceBetween(ship, victim.positionFloat.first, victim.positionFloat.second)
             if (d < CATCH_DISTANCE) {
                 // Заглушка: без урона, только лог (1:1 с decidePirate).
-                println("[PIRATE-${ship.shipId}] caught [${current.shipId}]")
+                val cooldownUntil = tick + CATCH_COOLDOWN
+                println("[PIRATE-${ship.shipId}] caught [${current.shipId}] cooldownUntil=$cooldownUntil tick=$tick")
                 // TD-81 fix (Баг 2): cooldown — не возвращаться к этой же жертве сразу.
-                return NpcGoal.WaitAt(PIRATE_WAIT_OBJECT, untilTick = tick + CATCH_COOLDOWN)
+                return NpcGoal.WaitAt(PIRATE_WAIT_OBJECT, untilTick = cooldownUntil)
             }
             val tooFar = d > SCAN_RADIUS * PURSUE_ABORT_FACTOR
             val outOfBounds = outsideBounds(ship, ctx)

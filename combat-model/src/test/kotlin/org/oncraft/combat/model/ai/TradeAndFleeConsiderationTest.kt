@@ -202,8 +202,8 @@ class TradeAndFleeConsiderationTest {
     @Test
     fun `Flee switches to DockAt when autopilot arrived close to hangar`() {
         // TD-81 fix (Баг 1): target==null И близко к ангару → считаем прибывшим → DockAt.
-        // Торговец в 70 units от станции (1000,1000), dist < LANDING_ZONE_RADIUS (80).
-        val trader = ship("t1", 930, 1000, ControllerType.AI_TRADER, "merchants")
+        // TD-85: LANDING_ZONE_RADIUS = 50. Торговец в 40 units от станции → DockAt.
+        val trader = ship("t1", 960, 1000, ControllerType.AI_TRADER, "merchants")
             .copy(targetCoordinates = null)
         val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
         val reg = registryWith(
@@ -212,7 +212,7 @@ class TradeAndFleeConsiderationTest {
         )
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
         val goal = FleeConsideration.propose(c)
-        assertTrue(goal is NpcGoal.DockAt, "Arrived near hangar (target null, dist 70) → DockAt. Got: $goal")
+        assertTrue(goal is NpcGoal.DockAt, "Arrived near hangar (target null, dist 40) → DockAt. Got: $goal")
     }
 
     @Test
@@ -232,12 +232,13 @@ class TradeAndFleeConsiderationTest {
 
     @Test
     fun `Trade triggers DockAt inside landing zone not at exact position`() {
-        // TD-81 (Landing Zone): dist < 80 → DockAt, хотя до точных координат далеко.
-        val trader = ship("t1", 930, 1000, ControllerType.AI_TRADER, "merchants") // 70 от станции (1000,1000)
+        // TD-81 (Landing Zone): dist < 50 → DockAt, хотя до точных координат далеко.
+        // TD-85: LANDING_ZONE_RADIUS = 50.
+        val trader = ship("t1", 960, 1000, ControllerType.AI_TRADER, "merchants") // 40 от станции (1000,1000)
         val goal = NpcGoal.TravelTo("station-1", initialDistance = 900.0)
         val c = ctx(trader, NpcRole.TRADER, goal = goal)
         val next = TradeConsideration.propose(c)
-        assertTrue(next is NpcGoal.DockAt, "Inside zone (70 < 80) → DockAt. Got: $next")
+        assertTrue(next is NpcGoal.DockAt, "Inside zone (40 < 50) → DockAt. Got: $next")
     }
 
     @Test
@@ -280,12 +281,12 @@ class TradeAndFleeConsiderationTest {
             id = "sys", name = "Sys", width = 2000, height = 2000,
             stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(1000, 1000)))
         )
-        val trader = ship("t1", 930, 1000, ControllerType.AI_TRADER, "merchants").copy(targetCoordinates = null)
+        val trader = ship("t1", 960, 1000, ControllerType.AI_TRADER, "merchants").copy(targetCoordinates = null)
         val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
         val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1.0f))
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
         val goal = FleeConsideration.propose(c)
-        assertTrue(goal is NpcGoal.DockAt, "Station near (dist 70 < 80) → DockAt. Got: $goal")
+        assertTrue(goal is NpcGoal.DockAt, "Station near (dist 40 < 50) → DockAt. Got: $goal")
         assertEquals("station-1", (goal as NpcGoal.DockAt).stationId)
     }
 
@@ -314,6 +315,7 @@ class TradeAndFleeConsiderationTest {
     @Test
     fun `Flee uses slow planet as hangar target`() {
         // Планета periodTicks > 2000 → допустимая цель.
+        // TD-85: LANDING_ZONE_RADIUS = 50.
         val planet = Planet(
             id = "slow-planet", name = "slow-planet", type = PlanetType.ROCKY,
             coordinates = Coordinates(1000, 1000), radius = 50,
@@ -322,11 +324,13 @@ class TradeAndFleeConsiderationTest {
             moons = emptyList()
         )
         val sys = StarSystem(id = "sys", name = "Sys", width = 2000, height = 2000, planets = listOf(planet))
-        val trader = ship("t1", 950, 1000, ControllerType.AI_TRADER, "merchants").copy(targetCoordinates = null)
+        // Trader в 30 units от планеты — точно в зоне посадки.
+        val trader = ship("t1", 970, 1000, ControllerType.AI_TRADER, "merchants").copy(targetCoordinates = null)
         val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
         val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1.0f))
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
         val goal = FleeConsideration.propose(c)
+        // Планета с SPACEPORT → hangarObjectIds включает slow-planet → DockAt.
         assertTrue(goal is NpcGoal.DockAt, "Slow planet → DockAt. Got: $goal")
         assertEquals("slow-planet", (goal as NpcGoal.DockAt).stationId)
     }

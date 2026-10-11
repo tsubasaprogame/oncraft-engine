@@ -733,6 +733,28 @@ class SystemSession(
                             inst.instanceId,
                             st.copy(goal = NpcGoal.WaitInHangar(tick + waitTime), isFleeing = false)
                         )
+                    } else {
+                        // TD-85: во время Landing корабль следует за планетой.
+                        // Планета движется по орбите (positionAtFloat(tick)),
+                        // но ship.positionFloat застыл. Без этого NPC «висит в пустоте».
+                        val hangarPos = resolveTargetFloat(goal.targetObjectId, tick)
+                        if (hangarPos != null) {
+                            val (px, py) = hangarPos
+                            val currentCoords = ship.coordinates
+                            // Двигаем ship к текущей позиции планеты (интерполяция).
+                            // За 10 тиков (HANGAR_LANDING_TICKS) планета сдвигается ~10-20 units.
+                            // Делим на 10 → каждый тик ~1-2 units — плавно.
+                            val dx = (px - currentCoords.x) / 10.0
+                            val dy = (py - currentCoords.y) / 10.0
+                            val driftedShip = ship.copy(
+                                coordinates = Coordinates(
+                                    (currentCoords.x + dx).toInt(),
+                                    (currentCoords.y + dy).toInt()
+                                ),
+                                velocity = Velocity(dx, dy)
+                            )
+                            state = state.copy(ships = state.ships + (inst.instanceId to driftedShip))
+                        }
                     }
                 }
 

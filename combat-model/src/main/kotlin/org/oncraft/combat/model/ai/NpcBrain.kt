@@ -108,6 +108,15 @@ object NpcBrain {
         kept: Boolean
     ) {
         if (!debugEnabled) return
+        // TD-80 debug: логировать WaitAt для диагностики CATCH_COOLDOWN
+        val currentGoal = ctx.currentGoal
+        if (currentGoal is org.oncraft.world.model.NpcGoal.WaitAt) {
+            val remaining = currentGoal.untilTick - ctx.tick
+            if (remaining > 0) {
+                val waitMsg = "[NpcBrain] ${ctx.self.ship.shipId} WaitAt until=${currentGoal.untilTick} remaining=$remaining chosen=$chosen"
+                if (logger != null) logger(waitMsg) else NpcBrainLog.log(waitMsg)
+            }
+        }
         // TD-81: приглушаем — top-3 раз в 15 тиков (не каждый).
         if (ctx.tick % 15L != 0L) return
         val top3 = scored

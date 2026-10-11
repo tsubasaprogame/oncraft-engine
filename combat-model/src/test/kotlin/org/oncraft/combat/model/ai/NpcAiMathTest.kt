@@ -27,8 +27,9 @@ class NpcAiMathTest {
     }
 
     @Test
-    fun `landing zone radius is 80`() {
-        assertEquals(80.0, NpcAiMath.LANDING_ZONE_RADIUS)
+    fun `landing zone radius is 50`() {
+        // TD-85: уменьшено с 80 до 50 — при freeze корабль ближе к планете.
+        assertEquals(50.0, NpcAiMath.LANDING_ZONE_RADIUS)
     }
 
     @Test

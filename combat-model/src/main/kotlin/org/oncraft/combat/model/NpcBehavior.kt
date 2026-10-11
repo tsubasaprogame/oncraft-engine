@@ -20,9 +20,9 @@ object NpcBehavior {
     /**
      * TD-79b: длительность посадки в тиках.
      * Посадка — «обязательство»: NPC стоит замиршим короткое время, затем убирается в ангар.
-     * Фикс L2: 30 тиков (1/3 хода) — визуально: долетел → пауза → исчез.
+     * TD-85: уменьшено с 30 до 10 — за 10 тиков планета сдвигается меньше (орбита ~10-20 units/тик).
      */
-    const val HANGAR_LANDING_TICKS: Long = 30L
+    const val HANGAR_LANDING_TICKS: Long = 10L
 
     /**
      * Обновляет поведение NPC.
@@ -67,7 +67,14 @@ object NpcBehavior {
         if (!shouldUpdate(instanceId, tick, state.goal)) return
         
         // 4. Decide next goal based on role and current state
-        val newGoal = decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng, isHostile, reputationResolver)
+        // TD-81: WaitAt (cooldown) — sticky goal, не перезаписывать до истечения
+        val currentGoal = state.goal
+        val newGoal = if (currentGoal is NpcGoal.WaitAt && tick < currentGoal.untilTick) {
+            // Cooldown не истёк — сохраняем WaitAt
+            currentGoal
+        } else {
+            decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng, isHostile, reputationResolver)
+        }
 
         // 4b. TD-81 (6.2): синхронизация isFleeing по выбранному goal (порт поведения decideTrader,
         //     где флаг мутировался внутри решения). Эквивалентно: в flee ⇔ goal == FleeFrom.
