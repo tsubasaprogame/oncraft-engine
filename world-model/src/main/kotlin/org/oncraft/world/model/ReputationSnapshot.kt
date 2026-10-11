@@ -25,5 +25,8 @@ data class ReputationSnapshot(
     companion object {
         const val MIN_VALUE: Int = -100
         const val MAX_VALUE: Int = 100
+
+        fun empty(actorId: String = "unknown_actor"): ReputationSnapshot =
+            ReputationSnapshot(actorId = actorId)
     }
 }
