@@ -1,189 +1,219 @@
-# TD-81 Landing Zone Debug — Диагностика цикла Takeoff ↔ Landing
+# TD-81: Landing Zone Debug — Инструкции по диагностике
 
 ## Проблема
-После введения `LANDING_ZONE_RADIUS = 80` корабли появляются и исчезают в случайных точках.
-Подозрение: цикл Takeoff → Landing → WaitInHangar → Takeoff.
 
-## Гипотезы
+**Симптом:** Корабли NPC появляются и исчезают в случайных точках (цикл Takeoff ↔ Landing).
 
-### Гипотеза 1: Takeoff спавнит внутри зоны Landing ✅ ГЛАВНАЯ
-**Суть:** `takeoffSpawn()` создаёт корабль на расстоянии `TAKEOFF_SPAWN_RADIUS = 120` от объекта,
-но округление `.toInt()` может давать реальное расстояние < 80.
+**До этого:** Корабли прилипали к станциям/планетам на орбите, не садились (догоняли движущуюся цель).
 
-**Как проверить:** В логах смотреть `distToHangar` в строке `TAKEOFF`. Должно быть ~120.
-Если < 80 — гипотеза подтверждена.
+**Сделано:** Введён `LANDING_ZONE_RADIUS = 80` — корабль должен «раствориться» в зоне, не долетая до точных координат.
 
-### Гипотеза 2: Landing триггерит для ЛЮБОГО ангара, не для цели
-**Суть:** Корабль летит к станции A, но проходит мимо станции B на расстоянии < 80 → 
-случайно "садится" на B.
+**После этого:** Корабли появляются и исчезают в случайных точках.
 
-**Как проверить:** В `LANDING TRIGGER` смотреть `obj=`. Если он не совпадает с целью из
-последнего `TravelTo` для этого корабля — гипотеза подтверждена.
+---
 
-### Гипотеза 3: Takeoff → Landing в одном тике
-**Суть:** `processHangarTransitions()` вызывается ДО `NpcBehavior.update()` в `repeat(n)`,
-поэтому корабль появляется и в той же итерации "садится".
+## Гипотезы причины цикла
 
-**Как проверить:** Между `TAKEOFF` и `LANDING TRIGGER` для одного `instanceId` должно быть
-хотя бы 5-10 тиков. Если 0-1 тик — гипотеза подтверждена.
+### Гипотеза 1 (главная): Takeoff спавнит внутри зоны Landing
 
-### Гипотеза 4: LANDING_ZONE_RADIUS = 80 слишком велик
-**Суть:** Если станции/планеты разнесены на 100-150 units, зона одной цели пересекается с зоной другой.
+**Механизм:**
+- `Takeoff` создаёт `ShipInSpace` у объекта ангара через `NpcAiMath.takeoffSpawn()`
+- Если спавн происходит внутри `LANDING_ZONE_RADIUS` (или на её границе из-за округления `.toInt()`), то на следующем тике:
+  - `TradeConsideration.score(TravelTo)` → `dist < 80` → триггерит `Landing`
+  - → `WaitInHangar` → `Takeoff` → снова спавн → снова `Landing`
+  - Бесконечный цикл
 
-**Как проверить:** Измерить расстояния между объектами в `content/systems/sol.json`.
-
-## Добавлено логирование
-
-### Включение debug-режима
-
-**Вариант 1: Gradle**
-```powershell
-.\gradlew :ui-desktop:run -Doncraft.debug.landingZone=true
+**Текущие константы:**
+```kotlin
+LANDING_ZONE_RADIUS = 80.0
+TAKEOFF_SPAWN_RADIUS = 120.0  // = 80 × 1.5
 ```
 
-**Вариант 2: IDE (VM options)**
+**Проблема округления:**
+```kotlin
+fun takeoffSpawn(...): Coordinates {
+    val angle = rng.nextDouble(0.0, 2 * Math.PI)
+    val x = hangarPos.x + (TAKEOFF_SPAWN_RADIUS * cos(angle)).toInt()  // ← .toInt()!
+    val y = hangarPos.y + (TAKEOFF_SPAWN_RADIUS * sin(angle)).toInt()
+    return Coordinates(x, y)
+}
+```
+
+Реальное расстояние может быть < 80 из-за потери точности при округлении.
+
+---
+
+### Гипотеза 2: Landing триггерит для ЛЮБОГО ангара, не для цели
+
+Если в `TradeConsideration`/`FleeConsideration` условие `dist < LANDING_ZONE_RADIUS` считается для любого объекта с `SPACEPORT`, а не только для `goal.objectId`:
+- Корабль, летящий мимо станции на расстоянии 70 units → случайно «садится»
+- Потом `Takeoff` → снова мимо → снова `Landing`
+- Визуально: появление-исчезновение в случайных точках
+
+**Проверка:** В коде `TradeConsideration.propose()` и `FleeConsideration.propose()` дистанция считается до `goal.objectId` или до «любого ангара рядом»?
+
+---
+
+### Гипотеза 3: LANDING_ZONE_RADIUS = 80 слишком велик
+
+Если радиус 80, а станции/планеты на орбите разнесены на 120-150 units — зона одной цели пересекается с зоной другой. Корабль «садится» на одну, вылетает — попадает в зону другой.
+
+---
+
+### Гипотеза 4: Takeoff → Landing триггерится в тот же тик
+
+**Порядок в `SystemSession.tick()`:**
+1. `processHangarTransitions()`: `WaitInHangar` истёк → `Takeoff` → создаётся `ShipInSpace`
+2. Следующая итерация того же тика (`repeat(n)`): NPC-блок → `NpcBrain.decide()` → `TradeConsideration.score()` → `dist < 80` → `Landing`
+
+Если так — корабль никогда не успевает вылететь, появляется и сразу «садится».
+
+---
+
+## Что сделано
+
+### 1. Добавлено debug-логирование
+
+**Включается через VM option:**
 ```
 -Doncraft.debug.landingZone=true
 ```
 
-### Формат логов
+**Логи добавлены в:**
+- `SystemSession.kt` — `TAKEOFF` и `LANDED`
+- `TradeConsideration.kt` — `LANDING TRIGGER`
+- `FleeConsideration.kt` — `LANDING TRIGGER (FLEE)`
 
-```
-[t=1234] TAKEOFF: abc12345 role=TRADER obj=station_1 spawn=(120,340) hangar=(100,300) distToHangar=141
-[t=1240] LANDING TRIGGER: abc12345 role=TRADER goal=TravelTo obj=station_1 dist=75 pos=(110.5, 315.3)
-[t=1260] LANDED: abc12345 role=TRADER obj=station_1 pos=(105, 308)
+---
+
+### 2. Исправлены тесты под новые константы
+
+**NpcAiMathTest.kt:**
+- ✅ Обновлены проверки с 150 на 80
+
+**TradeAndFleeConsiderationTest.kt:**
+- ✅ `Flee switches to DockAt when autopilot arrived close to hangar` — dist 70 вместо 100
+- ✅ `Trade triggers DockAt inside landing zone not at exact position` — dist 70 вместо 120
+- ✅ `Flee chooses station as target` — dist 70 вместо 100
+
+**Статус тестов:** требует локальной проверки перед коммитом.
+
+---
+
+## Следующие шаги (для тебя)
+
+### Шаг 1: Запустить игру с дебаг-логированием
+
+**Через IDE (рекомендовано):**
+1. Открой Run Configuration для `:ui-desktop:run`
+2. Добавь в VM Options:
+   ```
+   -Doncraft.debug.landingZone=true
+   ```
+3. Запусти
+
+**Через командную строку:**
+```powershell
+$env:JAVA_TOOL_OPTIONS="-Doncraft.debug.landingZone=true"
+.\gradlew :ui-desktop:run
 ```
 
-**Поля:**
-- `t=` — игровой тик
-- `abc12345` — первые 8 символов `instanceId`
-- `role=` — роль NPC (TRADER, PIRATE, CIVILIAN, PATROL)
-- `obj=` — ID объекта-цели (station/planet/moon)
-- `spawn=` — координаты появления корабля
-- `hangar=` — координаты объекта-ангара
-- `distToHangar=` — расстояние от спавна до ангара
-- `dist=` — расстояние от корабля до цели в момент триггера Landing
-- `pos=` — текущие координаты корабля
+### Шаг 2: Сделать 5 ходов
 
-## Инструкция по диагностике
+1. Загрузи сохранение или начни новую игру в системе **Sol**
+2. Нажми **Next Turn** × 5
+3. Скопируй **ВСЕ строки** с `[t=...]` из консоли (примерно 30-50 строк)
 
-### Шаг 1: Запуск с логированием
-1. Запусти игру с флагом `-Doncraft.debug.landingZone=true`
-2. Загрузи сохранение или начни новую игру в системе с NPC (Sol)
-3. Сделай **5 ходов** (нажми "Next Turn" 5 раз)
-4. Скопируй **ВСЕ** строки с `[t=...]` из консоли
+### Шаг 3: Скинуть мне логи
 
-### Шаг 2: Анализ логов
-Ищем паттерны:
+**Пример ожидаемых логов:**
+```
+[t=100] TAKEOFF: abc12345 role=TRADER obj=earth pos=Coordinates(x=1050, y=950) distToHangar=118
+[t=102] LANDING TRIGGER: abc12345 role=TRADER goal=TravelTo obj=earth dist=75 pos=(1030.5, 960.2)
+[t=132] LANDED: abc12345 role=TRADER obj=earth pos=Coordinates(x=1025, y=955)
+```
 
-**✅ Норма (корабль живёт долго):**
-```
-[t=1000] TAKEOFF: abc12345 role=TRADER obj=station_1 spawn=(...) distToHangar=120
-[t=1050] LANDING TRIGGER: abc12345 role=TRADER goal=TravelTo obj=station_1 dist=75
-[t=1080] LANDED: abc12345 role=TRADER obj=station_1
-[t=1350] TAKEOFF: abc12345 role=TRADER obj=planet_2 spawn=(...) distToHangar=122
-```
-→ Между Takeoff и Landing прошло 80 тиков. Норма.
+---
 
-**❌ Баг 1: Спавн внутри зоны**
-```
-[t=1000] TAKEOFF: abc12345 role=TRADER obj=station_1 spawn=(...) distToHangar=65
-[t=1001] LANDING TRIGGER: abc12345 role=TRADER goal=TravelTo obj=station_1 dist=64
-```
-→ `distToHangar < 80` — корабль спавнится внутри зоны посадки!
+## Что я буду искать в логах
 
-**❌ Баг 2: Landing на чужой объект**
-```
-[t=1000] TAKEOFF: abc12345 role=TRADER obj=station_1 spawn=(...)
-[t=1050] LANDING TRIGGER: abc12345 role=TRADER goal=TravelTo obj=station_2 dist=70
-```
-→ Цель `station_2`, но спавн был у `station_1`. Корабль случайно "сел" мимо.
+### A. Подтверждение Гипотезы 1 (спавн внутри зоны)
 
-**❌ Баг 3: Мгновенная посадка**
+**Паттерн:**
 ```
-[t=1000] TAKEOFF: abc12345 role=TRADER obj=station_1 spawn=(...) distToHangar=120
-[t=1001] LANDING TRIGGER: abc12345 role=TRADER goal=TravelTo obj=station_1 dist=75
+[t=N] TAKEOFF: <id> ... distToHangar=X
+[t=N+1 или N+2] LANDING TRIGGER: <id> ... dist=Y (< 80)
 ```
-→ Между Takeoff и Landing меньше 5 тиков. Корабль не успел вылететь.
 
-**❌ Баг 4: Цикл (один и тот же корабль)**
-```
-[t=1000] TAKEOFF: abc12345 ...
-[t=1001] LANDING TRIGGER: abc12345 ...
-[t=1030] LANDED: abc12345 ...
-[t=1220] TAKEOFF: abc12345 ...
-[t=1221] LANDING TRIGGER: abc12345 ...
-[t=1250] LANDED: abc12345 ...
-[t=1440] TAKEOFF: abc12345 ...
-[t=1441] LANDING TRIGGER: abc12345 ...
-```
-→ Три цикла подряд для одного корабля. Определённо баг.
+**Вопросы:**
+- `distToHangar` при `TAKEOFF` должно быть ~120. Если меньше 80 → баг!
+- Сколько тиков между `TAKEOFF` и `LANDING TRIGGER`? Если < 5 → баг!
 
-### Шаг 3: Скинь логи
-Скопируй 30-50 строк с `[t=...]` и скинь мне в чат.
+### B. Подтверждение Гипотезы 2 (посадка не на свою цель)
 
-## Планируемые фиксы (после диагностики)
+**Паттерн:**
+```
+[t=N] LANDING TRIGGER: <id> ... obj=earth dist=70
+[t=N+30] LANDED: <id> ... obj=mars  // ← другой объект!
+```
+
+### C. Подтверждение Гипотезы 4 (цикл в одном ходе)
+
+**Паттерн:**
+```
+[t=N] TAKEOFF: <id> ...
+[t=N] LANDING TRIGGER: <id> ...  // ← тот же тик!
+```
+
+### D. Циклы одного корабля
+
+**Паттерн:**
+```
+[t=100] TAKEOFF: abc12345 ...
+[t=102] LANDING TRIGGER: abc12345 ...
+[t=132] LANDED: abc12345 ...
+[t=312] TAKEOFF: abc12345 ...
+[t=314] LANDING TRIGGER: abc12345 ...  // ← снова цикл через 2 тика!
+```
+
+---
+
+## Возможные фиксы (после получения логов)
 
 ### Фикс A: Cooldown после Takeoff
-```kotlin
-// В NpcState добавить поле:
-val justTookOffUntilTick: Long = 0L
 
-// В processHangarTransitions, ветка Takeoff:
-registry.updateState(inst.instanceId, st.copy(
-    goal = NpcGoal.TravelTo(...),
-    justTookOffUntilTick = tick + 30  // TAKEOFF_COOLDOWN
-))
-
-// В TradeConsideration/FleeConsideration:
-if (ctx.tick < ctx.self.state.justTookOffUntilTick) {
-    // Не триггерить Landing
-    return goal
-}
-```
+Запретить Landing в течение 30 тиков после Takeoff.
 
 ### Фикс B: Takeoff спавнит ВНЕ зоны (гарантированно)
-```kotlin
-// В NpcAiMath.takeoffSpawn():
-// Вместо округления `.toInt()` использовать ceil/floor:
-val x = hangarPos.x + (TAKEOFF_SPAWN_RADIUS * cos(angle)).roundToInt()
-val y = hangarPos.y + (TAKEOFF_SPAWN_RADIUS * sin(angle)).roundToInt()
 
-// Или увеличить радиус:
-const val TAKEOFF_SPAWN_RADIUS: Double = LANDING_ZONE_RADIUS * 2.0  // было 1.5
-```
+Увеличить `TAKEOFF_SPAWN_RADIUS` или использовать `ceil()` вместо `.toInt()`.
 
-### Фикс C: Landing только для текущей цели
-```kotlin
-// В TradeConsideration/FleeConsideration:
-// ПРОВЕРИТЬ: dist считается для goal.objectId, а не для "любого ангара рядом"
-val dist = distanceToObject(ship, goal.objectId, ctx)
-if (dist < LANDING_ZONE_RADIUS) { /* триггер */ }
-```
+### Фикс C: Landing триггерит только для текущей цели
+
+(Уже так сделано — проверим в логах)
 
 ### Фикс D: Уменьшить LANDING_ZONE_RADIUS
+
 ```kotlin
-// В NpcAiMath.kt:
-const val LANDING_ZONE_RADIUS: Double = 60.0  // было 80.0
+const val LANDING_ZONE_RADIUS: Double = 50.0  // вместо 80
 ```
 
-### Фикс E: Порядок в SystemSession.tick()
-Убедиться, что `processHangarTransitions()` выполняется ПОСЛЕ `NpcBehavior.update()`,
-или NPC-блок пропускает корабли, только что перешедшие из InHangar в InSystem.
+---
 
-## Текущее состояние
+## Статус
 
-- ✅ Добавлено логирование в 3 файла:
-  - `SystemSession.kt` — TAKEOFF, LANDED
-  - `TradeConsideration.kt` — LANDING TRIGGER
-  - `FleeConsideration.kt` — LANDING TRIGGER (flee)
-- ⏳ Ожидаем логи от пользователя (5 ходов с `-Doncraft.debug.landingZone=true`)
-- ⏳ Тесты в фоне: `/combat-model:test`, `/slices-session:test`
+✅ Логирование добавлено  
+✅ Тесты обновлены  
+⏳ Локальный прогон `:combat-model:test` перед коммитом
+⏳ Жду логи от тебя с 5 ходов  
+⏳ После анализа логов — целевой фикс  
+⏳ Визуальная проверка (10 ходов без циклов)  
+⏳ Коммит
 
-## Файлы с изменениями
+---
 
-1. `slices-session/src/main/kotlin/org/oncraft/app/system/SystemSession.kt`
-2. `combat-model/src/main/kotlin/org/oncraft/combat/model/ai/TradeConsideration.kt`
-3. `combat-model/src/main/kotlin/org/oncraft/combat/model/ai/FleeConsideration.kt`
+## Примечания
 
-**НЕ коммитить до получения логов и применения фикса!**
+- Не коммичу сейчас, потому что нужны логи для подтверждения гипотезы
+- Фикс должен быть точечным (не угадывать)
+- Правило: «Сначала лог, потом фикс»
