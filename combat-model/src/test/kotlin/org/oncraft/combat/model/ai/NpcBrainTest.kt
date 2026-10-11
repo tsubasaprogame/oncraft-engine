@@ -111,12 +111,27 @@ class NpcBrainTest {
     @Test
     fun `tie-break by consideration ordinal is deterministic`() {
         NpcBrain.debugEnabled = false
-        // Оба score=0.5, TRADER weights равны → побеждает меньший ordinal (TRADE).
+        // Оба score=0.5, RANGER weights равны → побеждает меньший ordinal (TRADE).
         val trade = Fake(ConsiderationType.TRADE, 0.5f, NpcGoal.TravelTo("t"))
         val flee = Fake(ConsiderationType.FLEE, 0.5f, NpcGoal.FleeFrom("f"))
         val result = NpcBrain.decideWith(listOf(flee, trade), ctx(NpcRole.RANGER))
         // RANGER: TRADE w=0.5, FLEE w=0.5 → равные веса → tie-break по ordinal (TRADE=0 < FLEE=1).
         assertEquals(NpcGoal.TravelTo("t"), result)
+    }
+
+    @Test
+    fun `tie-break selects lowest consideration type ordinal for equal scores`() {
+        NpcBrain.debugEnabled = false
+        val trade = Fake(ConsiderationType.TRADE, 0.5f, NpcGoal.TravelTo("t"))
+        val flee = Fake(ConsiderationType.FLEE, 0.5f, NpcGoal.FleeFrom("f"))
+
+        val chosen = NpcBrain.decideWith(listOf(flee, trade), ctx(NpcRole.RANGER))
+
+        assertEquals(ConsiderationType.TRADE, when (chosen) {
+            is NpcGoal.TravelTo -> ConsiderationType.TRADE
+            is NpcGoal.FleeFrom -> ConsiderationType.FLEE
+            else -> error("Unexpected goal: $chosen")
+        })
     }
 
     @Test

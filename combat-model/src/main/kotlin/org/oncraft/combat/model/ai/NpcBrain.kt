@@ -65,7 +65,7 @@ object NpcBrain {
         // Tie-break: больший score, при равенстве — меньший ordinal (детерминированно).
         val best = scored.maxWithOrNull(
             compareBy<Pair<Consideration, Float>> { it.second }
-                .thenByDescending { it.first.type.ordinal }
+                .thenBy { it.first.type.ordinal }
         )!! // scored непустой
 
         val maxScore = best.second
