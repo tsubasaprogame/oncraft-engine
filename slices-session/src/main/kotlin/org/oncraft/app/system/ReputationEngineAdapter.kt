@@ -1,12 +1,15 @@
 package org.oncraft.app.system
 
+import org.oncraft.event.model.BetrayalEvent
 import org.oncraft.event.model.EventBus
+import org.oncraft.event.model.EventFactory
 import org.oncraft.event.model.GameEvent
 import org.oncraft.event.model.ProjectileHitEvent
 import org.oncraft.event.model.ShipKilledEvent
 import org.oncraft.event.model.TradeCompletedEvent
 import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.reputation.engine.ReputationEngine
+import org.oncraft.reputation.engine.rules.BetrayalRule
 import org.oncraft.reputation.engine.rules.ProjectileHitRule
 import org.oncraft.reputation.engine.rules.ShipKilledRule
 import org.oncraft.reputation.engine.rules.TradeRule
@@ -36,6 +39,7 @@ import org.oncraft.world.model.InstanceLocation
  * - ProjectileHitEvent/shooterId, targetId, systemId (добавлен в 3e-1).
  * - ShipKilledEvent/shooterId, targetId, targetFaction, systemId (был, дополнен в 3e-2).
  * - TradeCompletedEvent/playerId, marketFaction, systemId, type, templateId, qty (добавлен в 3e-3).
+ * - BetrayalEvent/attackerId, victimId, faction, systemId (добавлен в 3e-4).
  */
 class ReputationEngineAdapter(
     private val engine: ReputationEngine,
@@ -51,6 +55,7 @@ class ReputationEngineAdapter(
         engine.register(ShipKilledRule())
         engine.register(TradeRule())
         engine.register(TradeWitnessRule())
+        engine.register(BetrayalRule())
 
         // Subscribe to combat events
         eventBus.subscribe("combat.weapon_fired") { event ->
@@ -71,6 +76,12 @@ class ReputationEngineAdapter(
             }
         }
 
+        eventBus.subscribe("combat.betrayal") { event ->
+            if (event is BetrayalEvent) {
+                handleBetrayal(event)
+            }
+        }
+
         // Subscribe to market events
         eventBus.subscribe("market.trade_completed") { event ->
             if (event is TradeCompletedEvent) {
@@ -82,9 +93,10 @@ class ReputationEngineAdapter(
     /**
      * Обработать WeaponFiredEvent:
      * 1. Resolve shooter/target faction из SystemState.
-     * 2. Получить witnesses из InstanceRegistry (NPC в той же системе).
-     * 3. Вызвать engine.process() с witnesses.
-     * 4. Применить deltas к InstanceRegistry.
+     * 2. Если same-faction → опубликовать BetrayalEvent.
+     * 3. Получить witnesses из InstanceRegistry (NPC в той же системе).
+     * 4. Вызвать engine.process() с witnesses.
+     * 5. Применить deltas к InstanceRegistry.
      */
     private fun handleWeaponFired(event: WeaponFiredEvent) {
         val systemId = event.systemId
@@ -97,6 +109,20 @@ class ReputationEngineAdapter(
 
         // Если не удалось resolve faction — пропускаем.
         if (shooterFaction == null || targetFaction == null) return
+
+        // TD-80/3e-4: same-faction attack → BetrayalEvent.
+        if (shooterFaction == targetFaction && event.shooterId != event.targetId) {
+            eventBus?.publish(
+                BetrayalEvent(
+                    eventId = EventFactory.nextId(),
+                    timestampMs = EventFactory.now(),
+                    attackerId = event.shooterId,
+                    victimId = event.targetId,
+                    faction = shooterFaction,
+                    systemId = systemId
+                )
+            )
+        }
 
         val witnesses = resolveWitnesses(event, systemId, shooterFaction, targetFaction)
 
@@ -175,6 +201,44 @@ class ReputationEngineAdapter(
             playerId = "local_player",
             shooterFaction = shooterFaction,
             targetFaction = victimFaction,
+            witnesses = witnesses
+        )
+
+        val deltas = engine.process(event, context)
+        applyDeltas(deltas)
+    }
+
+    /**
+     * Обработать BetrayalEvent:
+     * 1. Получить witnesses из InstanceRegistry (NPC в той же системе).
+     * 2. Вызвать engine.process() с witnesses.
+     * 3. Применить deltas к InstanceRegistry.
+     *
+     * Delta: witness faction (той же фракции, что victim) → -30 о фракции attacker'а.
+     */
+    private fun handleBetrayal(event: BetrayalEvent) {
+        val systemId = event.systemId
+        if (systemId.isEmpty()) return
+
+        val systemState = systemStateProvider(systemId) ?: return
+
+        val faction = event.faction
+
+        // Skip: нет faction.
+        if (faction == null) return
+
+        // Skip: self-betrayal.
+        if (event.attackerId == event.victimId) return
+
+        // Witnesses: все NPC в системе той же фракции, что attacker/victim.
+        val witnesses = resolveWitnessesForBetrayal(event, systemId, faction)
+
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = systemState.tick,
+            playerId = "local_player",
+            shooterFaction = faction,
+            targetFaction = faction,
             witnesses = witnesses
         )
 
@@ -275,6 +339,25 @@ class ReputationEngineAdapter(
     }
 
     /**
+     * Resolve witnesses для BetrayalEvent.
+     * Все NPC той же фракции в системе — свидетели предательства.
+     * BetrayalRule сам отфильтрует по factionId.
+     */
+    private fun resolveWitnessesForBetrayal(
+        event: BetrayalEvent,
+        systemId: String,
+        faction: String
+    ): List<WitnessRef> {
+        return instanceRegistry.all()
+            .filter { it.isAlive }
+            .filter { it.location is InstanceLocation.InSystem }
+            .filter { (it.location as InstanceLocation.InSystem).systemId == systemId }
+            .filter { it.factionId == faction }
+            .filter { it.instanceId != event.attackerId && it.instanceId != event.victimId }
+            .map { WitnessRef(it.instanceId, it.factionId ?: "unknown") }
+    }
+
+    /**
      * Resolve witnesses для TradeCompletedEvent.
      * Все NPC в системе — свидетели торговли.
      * TradeRule сам отфильтрует по factionId.
@@ -294,7 +377,7 @@ class ReputationEngineAdapter(
      * Применить ReputationDelta к InstanceRegistry.
      * Для каждого actorId → delta: обновить relations (personal reputation).
      *
-     * factionOpinions будет заполнен отдельной под-фазой (3e-4+).
+     * factionOpinions будет заполнен отдельной под-фазой (3e-5+).
      * Сейчас пишем в relations (personal), что является partial implementation.
      */
     private fun applyDeltas(deltas: List<ReputationDelta>) {

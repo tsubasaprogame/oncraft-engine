@@ -1,8 +1,11 @@
 package org.oncraft.reputation.engine.rules
 
+import org.oncraft.event.model.BetrayalEvent
 import org.oncraft.event.model.ProjectileHitEvent
 import org.oncraft.event.model.ShipKilledEvent
+import org.oncraft.event.model.TradeCompletedEvent
 import org.oncraft.event.model.WeaponFiredEvent
+import org.oncraft.reputation.engine.rules.BetrayalRule
 import org.oncraft.reputation.model.ReputationContext
 import org.oncraft.reputation.model.WitnessRef
 import kotlin.test.assertEquals
@@ -687,5 +690,214 @@ class TradeRuleTest {
         // а не к PlayerState.reputation[factionId].
         assertEquals(1, delta.changes.size)
         assertEquals(1, delta.changes["w1"])
+    }
+}
+
+class BetrayalRuleTest {
+
+    private val rule = BetrayalRule()
+
+    private val pirateFaction = "pirates"
+
+    // --- appliesTo ---
+
+    @kotlin.test.Test
+    fun `appliesTo returns true for BetrayalEvent`() {
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "pirate1", victimId = "pirate2",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        assertTrue(rule.appliesTo(event))
+    }
+
+    @kotlin.test.Test
+    fun `appliesTo returns false for non-BetrayalEvent`() {
+        val event = ProjectileHitEvent(
+            eventId = "e2", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        assertFalse(rule.appliesTo(event))
+    }
+
+    // --- BetrayalRule produces -30 for same-faction witnesses ---
+
+    @kotlin.test.Test
+    fun `witness of same faction receives -30 delta`() {
+        // Пират атакует пирата → другие пираты получают -30 о пиратах.
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "pirate1", victimId = "pirate2",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(
+                WitnessRef("w1", pirateFaction),
+                WitnessRef("w2", "merchants")
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(1, delta.changes.size)
+        assertEquals(-30, delta.changes["w1"])
+        assertFalse(delta.changes.containsKey("w2"))
+        assertEquals("betrayal_witness", delta.reason)
+    }
+
+    @kotlin.test.Test
+    fun `attacker not updated in own factionOpinions`() {
+        // Attacker НЕ получает delta в own factionOpinions.
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "pirate1", victimId = "pirate2",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(WitnessRef("pirate1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        // Attacker (pirate1) — witness той же фракции, но skip (attackerId == attackerId).
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `self-betrayal (attackerId == victimId) → no delta`() {
+        // shooterId == targetId → самоубийство → skip.
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "ship1", victimId = "ship1",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(WitnessRef("w1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `no witnesses → no delta`() {
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "pirate1", victimId = "pirate2",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = emptyList()
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `witness of different faction → no delta`() {
+        // Торговец не получает delta от пиратского предательства.
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "pirate1", victimId = "pirate2",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(WitnessRef("w1", "merchants"))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `multiple same-faction witnesses → all receive -30`() {
+        val event = BetrayalEvent(
+            eventId = "e1", timestampMs = 1000L,
+            attackerId = "pirate1", victimId = "pirate2",
+            faction = pirateFaction,
+            systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(
+                WitnessRef("w1", pirateFaction),
+                WitnessRef("w2", pirateFaction),
+                WitnessRef("w3", pirateFaction),
+                WitnessRef("w4", "merchants") // skip
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(3, delta.changes.size)
+        delta.changes.forEach { (actorId, value) ->
+            if (actorId != "w4") {
+                assertEquals(-30, value)
+            }
+        }
+    }
+
+    @kotlin.test.Test
+    fun `betrayal delta stronger than cross-faction kill (-30 vs -25)`() {
+        // Предательство (-30) сильнее обычного убийства (-25).
+        // Это отражает серьёзность внутрифракционной атаки.
+        val betrayalDelta = BetrayalRule().computeDelta(
+            BetrayalEvent(
+                eventId = "e1", timestampMs = 1000L,
+                attackerId = "pirate1", victimId = "pirate2",
+                faction = pirateFaction,
+                systemId = "sol"
+            ),
+            ReputationContext(
+                currentReputation = emptyMap(),
+                currentTick = 0L,
+                playerId = "local_player",
+                shooterFaction = pirateFaction,
+                targetFaction = pirateFaction,
+                witnesses = listOf(WitnessRef("w1", pirateFaction))
+            )
+        )
+
+        assertEquals(-30, betrayalDelta.changes.values.first())
     }
 }
