@@ -1,6 +1,7 @@
 package org.oncraft.reputation.engine.rules
 
 import org.oncraft.event.model.ProjectileHitEvent
+import org.oncraft.event.model.ShipKilledEvent
 import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.reputation.model.ReputationContext
 import org.oncraft.reputation.model.WitnessRef
@@ -267,6 +268,185 @@ class ProjectileHitRuleTest {
         delta.changes.forEach { (actorId, value) ->
             if (actorId != "w4") {
                 assertEquals(-2, value)
+            }
+        }
+    }
+}
+
+class ShipKilledRuleTest {
+
+    private val rule = ShipKilledRule()
+
+    private val merchantFaction = "merchants"
+    private val pirateFaction = "pirates"
+
+    // --- appliesTo ---
+
+    @kotlin.test.Test
+    fun `appliesTo returns true for ShipKilledEvent`() {
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            targetFaction = merchantFaction, systemId = "sol"
+        )
+        assertTrue(rule.appliesTo(event))
+    }
+
+    @kotlin.test.Test
+    fun `appliesTo returns false for non-ShipKilledEvent`() {
+        val event = ProjectileHitEvent(
+            eventId = "e2", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        assertFalse(rule.appliesTo(event))
+    }
+
+    // --- ShipKilledRule produces -25 for victim-faction witnesses ---
+
+    @kotlin.test.Test
+    fun `witness of victim faction receives -25 delta`() {
+        // Пират убил торговца → пираты-merchants получают -25 о пиратах.
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "pirate1", targetId = "merchant1",
+            targetFaction = merchantFaction, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", pirateFaction)
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(1, delta.changes.size)
+        assertEquals(-25, delta.changes["w1"])
+        assertFalse(delta.changes.containsKey("w2"))
+        assertEquals("ship_killed_witness", delta.reason)
+    }
+
+    @kotlin.test.Test
+    fun `attacker not updated in own factionOpinions`() {
+        // Attacker НЕ получает delta в own factionOpinions.
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "pirate1", targetId = "merchant1",
+            targetFaction = merchantFaction, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(WitnessRef("pirate1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        // Attacker (pirate1) — witness той же фракции, что shooter → skip.
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `self-kill (attackerId == victimId) → no delta`() {
+        // shooterId == targetId → самоубийство → skip.
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "ship1", targetId = "ship1",
+            targetFaction = pirateFaction, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(WitnessRef("w1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `same-faction kill → no delta`() {
+        // Пират убил пирата → внутрифракционная резня → skip.
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "pirate1", targetId = "pirate2",
+            targetFaction = pirateFaction, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(WitnessRef("w1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `empty witnesses → no delta`() {
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "pirate1", targetId = "merchant1",
+            targetFaction = merchantFaction, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = emptyList()
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `multiple victim-faction witnesses → all receive -25`() {
+        val event = ShipKilledEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "pirate1", targetId = "merchant1",
+            targetFaction = merchantFaction, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", merchantFaction),
+                WitnessRef("w3", merchantFaction),
+                WitnessRef("w4", pirateFaction) // skip
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(3, delta.changes.size)
+        delta.changes.forEach { (actorId, value) ->
+            if (actorId != "w4") {
+                assertEquals(-25, value)
             }
         }
     }
