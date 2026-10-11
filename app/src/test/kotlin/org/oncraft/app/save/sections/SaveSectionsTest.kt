@@ -63,7 +63,7 @@ class SaveSectionsTest {
 
         assertEquals("instances", section.sectionId)
         assertEquals(1, section.sectionVersion)
-        assertEquals(0, json.get("instances").size())
+        assertEquals(0, json.size())
     }
 
     @Test
@@ -84,17 +84,22 @@ class SaveSectionsTest {
         val section = InstanceSaveSection(registry)
         val json = mapper.valueToTree<JsonNode>(section.serialize())
 
-        assertEquals(1, json.get("instances").size())
-        val savedInstance = json.get("instances").get(0)
+        assertEquals(1, json.size())
+        val savedInstance = json.get(0)
         assertEquals("npc_1", savedInstance.get("instanceId").asText())
         assertEquals("scout_mk1", savedInstance.get("blueprintId").asText())
         assertEquals("sindain", savedInstance.get("factionId").asText())
-        assertEquals("InSystem", savedInstance.get("locationType").asText())
-        assertEquals("system_alpha", savedInstance.get("locationSystemId").asText())
-        assertEquals(100, savedInstance.get("locationCoordinatesX").asInt())
-        assertEquals(200, savedInstance.get("locationCoordinatesY").asInt())
-        assertEquals(1, savedInstance.get("relations").size())
-        assertEquals(15, savedInstance.get("relations").get(0).get("reputation").asInt())
+        // InstanceLocation serialized with @JsonTypeInfo — type field is "InSystem"
+        assertEquals("InSystem", savedInstance.get("location").get("type").asText())
+        assertEquals("system_alpha", savedInstance.get("location").get("systemId").asText())
+        assertEquals(100, savedInstance.get("location").get("coordinates").get("x").asInt())
+        assertEquals(200, savedInstance.get("location").get("coordinates").get("y").asInt())
+        // relations is a Map<String, NpcRelation> — serialized as object with playerId keys
+        val relationsNode = savedInstance.get("relations")
+        assertEquals(1, relationsNode.size())
+        val playerRel = relationsNode.get("player")
+        assertNotNull(playerRel)
+        assertEquals(15, playerRel.get("reputation").asInt())
     }
 
     @Test
@@ -116,9 +121,11 @@ class SaveSectionsTest {
         val section = InstanceSaveSection(registry)
         val json = mapper.valueToTree<JsonNode>(section.serialize())
 
-        // Deserialize
-        val loadedData = mapper.treeToValue(json, InstanceSectionData::class.java)
-        val loadedInstances = loadedData.instances.map { it.toInstance() }
+        // Deserialize directly to PersistentInstance (Jackson handles JsonNode + sealed interface)
+        val loadedInstances = mapper.treeToValue(
+            json,
+            Array<PersistentInstance>::class.java
+        ).toList()
 
         // Verify
         assertEquals(1, loadedInstances.size)
@@ -143,8 +150,10 @@ class SaveSectionsTest {
 
         val section = InstanceSaveSection(registry)
         val json = mapper.valueToTree<JsonNode>(section.serialize())
-        val loadedData = mapper.treeToValue(json, InstanceSectionData::class.java)
-        val loadedInstances = loadedData.instances.map { it.toInstance() }
+        val loadedInstances = mapper.treeToValue(
+            json,
+            Array<PersistentInstance>::class.java
+        ).toList()
 
         val loaded = loadedInstances[0]
         assertEquals("InTransit", loaded.location::class.simpleName)
@@ -171,8 +180,10 @@ class SaveSectionsTest {
 
         val section = InstanceSaveSection(registry)
         val json = mapper.valueToTree<JsonNode>(section.serialize())
-        val loadedData = mapper.treeToValue(json, InstanceSectionData::class.java)
-        val loadedInstances = loadedData.instances.map { it.toInstance() }
+        val loadedInstances = mapper.treeToValue(
+            json,
+            Array<PersistentInstance>::class.java
+        ).toList()
 
         val loaded = loadedInstances[0]
         assertEquals(2, loaded.relations.size)
@@ -297,10 +308,11 @@ class SaveSectionsTest {
         val section = InstanceSaveSection(registry)
         val json = mapper.valueToTree<JsonNode>(section.serialize())
 
-        val savedInstance = json.get("instances").get(0)
+        val savedInstance = json.get(0)
         assertEquals("dead_npc", savedInstance.get("instanceId").asText())
         assertEquals("DEAD", savedInstance.get("state").asText())
-        assertEquals("Destroyed", savedInstance.get("locationType").asText())
+        // Destroyed is a data object — serialized as {} with type
+        assertEquals("Destroyed", savedInstance.get("location").get("type").asText())
     }
 
     // ========== Integration Test: Full Save → Load Flow ==========
@@ -330,10 +342,13 @@ class SaveSectionsTest {
         val sectionJson = mapper.valueToTree<JsonNode>(section.serialize())
 
         // Verify serialized data
-        assertEquals(1, sectionJson.get("instances").size())
-        val serializedInstance = sectionJson.get("instances").get(0)
+        assertEquals(1, sectionJson.size())
+        val serializedInstance = sectionJson.get(0)
         assertEquals("pirate_npc", serializedInstance.get("instanceId").asText())
-        assertEquals(-50, serializedInstance.get("relations").get(0).get("reputation").asInt())
+        // relations is a Map<String, NpcRelation> — access by playerId key
+        val relNode = serializedInstance.get("relations").get("player")
+        assertNotNull(relNode)
+        assertEquals(-50, relNode.get("reputation").asInt())
 
         // 3. Deserialize via GameSave (simulates load from file)
         val gameSaveJson: ObjectNode = mapper.createObjectNode()
@@ -348,12 +363,11 @@ class SaveSectionsTest {
 
         // 4. Extract instances section and restore registry (simulates QuestCli.handleLoad)
         val instancesNode = gameSave.sections["instances"]
-        val instanceData = if (instancesNode != null && !instancesNode.isNull) {
-            mapper.treeToValue(instancesNode, InstanceSectionData::class.java)
+        val loadedInstances = if (instancesNode != null && !instancesNode.isNull) {
+            mapper.treeToValue(instancesNode, Array<PersistentInstance>::class.java).toList()
         } else {
-            InstanceSectionData(emptyList())
+            emptyList()
         }
-        val loadedInstances = instanceData.instances.map { it.toInstance() }
 
         // 5. Load into new registry (simulates instanceRegistry.load())
         val restoredRegistry = InstanceRegistry().apply {
@@ -421,12 +435,11 @@ class SaveSectionsTest {
         val gameSave = mapper.treeToValue(gameSaveJson, GameSave::class.java)
 
         val instancesNode = gameSave.sections["instances"]
-        val instanceData = if (instancesNode != null && !instancesNode.isNull) {
-            mapper.treeToValue(instancesNode, InstanceSectionData::class.java)
+        val loadedInstances = if (instancesNode != null && !instancesNode.isNull) {
+            mapper.treeToValue(instancesNode, Array<PersistentInstance>::class.java).toList()
         } else {
-            InstanceSectionData(emptyList())
+            emptyList()
         }
-        val loadedInstances = instanceData.instances.map { it.toInstance() }
 
         val restoredRegistry = InstanceRegistry().apply {
             if (loadedInstances.isNotEmpty()) load(loadedInstances)
@@ -468,12 +481,7 @@ class SaveSectionsTest {
 
         val instancesNode = gameSave.sections["instances"]
         val loadedInstances = if (instancesNode != null && !instancesNode.isNull) {
-            if (instancesNode.isArray) {
-                emptyList()
-            } else {
-                val instanceData = mapper.treeToValue(instancesNode, InstanceSectionData::class.java)
-                instanceData.instances.map { it.toInstance() }
-            }
+            mapper.treeToValue(instancesNode, Array<PersistentInstance>::class.java).toList()
         } else {
             emptyList()
         }

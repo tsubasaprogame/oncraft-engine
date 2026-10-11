@@ -527,14 +527,11 @@ class QuestCli(
         val instancesNode = save.sections["instances"]
         if (instancesNode != null && !instancesNode.isNull) {
             try {
-                val instancesArray = instancesNode.get("instances")
-                if (instancesArray != null && instancesArray.isArray) {
-                    val instances = jsonMapper.treeToValue(
-                        instancesArray,
-                        Array<PersistentInstance>::class.java
-                    ).toList()
-                    instanceRestoreHook(instances)
-                }
+                val instances = jsonMapper.treeToValue(
+                    instancesNode,
+                    Array<PersistentInstance>::class.java
+                ).toList()
+                instanceRestoreHook(instances)
             } catch (e: Exception) {
                 println(AnsiRenderer.render(StyledText.warning("Instances restore failed: ${e.message}")))
             }

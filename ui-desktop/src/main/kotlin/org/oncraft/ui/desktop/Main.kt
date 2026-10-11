@@ -83,8 +83,7 @@ import org.oncraft.save.model.SaveFormat
 import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.app.save.sections.InstanceSaveSection
-import org.oncraft.app.save.sections.InstanceSectionData
-import org.oncraft.app.save.sections.toInstance
+import org.oncraft.world.model.PersistentInstance
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -146,12 +145,15 @@ fun main() = application {
                             is Success -> {
                                 val instancesNode = result.value.sections["instances"]
                                 if (instancesNode != null && !instancesNode.isNull) {
-                                    val instanceData = com.fasterxml.jackson.databind.ObjectMapper()
-                                        .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
-                                        .treeToValue(instancesNode, InstanceSectionData::class.java)
-                                    val loadedInstances = instanceData.instances.map { it.toInstance() }
-                                    root.session.instanceRegistry.load(loadedInstances)
-                                    println("[UI-Desktop] Loaded instances: ${loadedInstances.size}")
+                                    val instances = com.fasterxml.jackson.databind.ObjectMapper()
+                                        .registerModule(KotlinModule.Builder().build())
+                                        .treeToValue(instancesNode, Array<PersistentInstance>::class.java)
+                                        .toList()
+                                    root.session.instanceRegistry.load(instances)
+                                    // Clear session cache so next system visit rebuilds
+                                    // SystemState.ships from restored instanceRegistry
+                                    root.session.sessionCache.clear()
+                                    println("[UI-Desktop] Loaded instances: ${instances.size}, cleared session cache")
                                 } else {
                                     println("[UI-Desktop] No instances in save: $slot")
                                 }
