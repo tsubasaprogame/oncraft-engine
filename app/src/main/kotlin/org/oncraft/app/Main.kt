@@ -16,6 +16,7 @@ import org.oncraft.app.save.sections.MultiplayerSaveSection
 import org.oncraft.app.save.sections.QuestSaveSection
 import org.oncraft.app.save.sections.GalaxySaveSection
 import org.oncraft.app.save.sections.RngSaveSection
+import org.oncraft.app.save.sections.InstanceSaveSection
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.app.slices.root.*
 import org.oncraft.ui.cli.QuestCli
@@ -90,6 +91,7 @@ fun main(args: Array<String>) {
             register(GalaxySaveSection(root.domain.galaxyEngine) { cli.currentGalaxyFile })
             register(RngSaveSection { root.config.gameSeed })
             register(MultiplayerSaveSection(root.domain.multiplayerEngine))
+            register(InstanceSaveSection(root.session.instanceRegistry))
         }
 
         val gameSaveService = GameSaveService(
