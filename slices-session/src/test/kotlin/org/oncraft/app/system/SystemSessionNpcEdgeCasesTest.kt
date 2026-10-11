@@ -596,9 +596,9 @@ class SystemSessionNpcEdgeCasesTest {
     }
 
     @Test
-    fun `Landing keeps ship flying (no freeze)`() {
-        // TD-79b-anim (КР2-стиль): при посадке корабль НЕ замирает —
-        // автопилот продолжает вести его к объекту (alpha считается по дистанции в UI).
+    fun `Landing freezes ship in zone`() {
+        // TD-81 (Landing Zone): при посадке корабль НЕ движется — растворяется в зоне.
+        // Автопилот выключен (waypoint=null), velocity обнуляется, цель сбрасывается.
         val registry = InstanceRegistry()
         registry.add(
             PersistentInstance(
@@ -614,7 +614,6 @@ class SystemSessionNpcEdgeCasesTest {
             NpcState(role = NpcRole.TRADER, goal = NpcGoal.Landing("station_alpha", untilTick = 9999L))
         )
 
-        // Корабль ещё летит (velocity != 0) и имеет цель. НЕ на станции (иначе автопилот сразу сбросит цель).
         val movingShip = tradingShip("trader_001", Coordinates(100, 100)).copy(
             targetCoordinates = Coordinates(500, 500),
             targetFloatX = 500f,
@@ -630,14 +629,13 @@ class SystemSessionNpcEdgeCasesTest {
         )
 
         session.startTurn()
-        session.tick(5)  // несколько тиков — корабль точно сместится (int-усечение)
+        session.tick(5)
 
         val ship = session.state.findShip("trader_001")!!
-        // Корабль продолжает лететь — цель и скорость НЕ обнуляются.
-        assertNotNull(ship.targetCoordinates, "Landing must NOT clear target")
-        assertTrue(ship.velocity != Velocity.ZERO, "Landing must NOT zero velocity")
-        // И он физически сместился.
-        assertTrue(ship.coordinates != Coordinates(100, 100), "Ship must keep moving during Landing")
+        // Landing Zone: цель обнулена, скорость = 0, позиция не меняется.
+        assertNull(ship.targetCoordinates, "Landing must clear target (autopilot off)")
+        assertEquals(Velocity.ZERO, ship.velocity, "Landing must zero velocity")
+        assertEquals(Coordinates(100, 100), ship.coordinates, "Ship must not move during Landing")
     }
 
     @Test
@@ -809,13 +807,14 @@ class SystemSessionNpcEdgeCasesTest {
 
         val ship = session.state.findShip("trader_001")
         assertNotNull(ship, "Takeoff must create ShipInSpace")
-        // Планета в (900, 100) — корабль должен быть рядом с ней, НЕ в центре (500,500).
+        // TD-81 (Landing Zone): корабль появляется на границе зоны (радиус 150) вокруг
+        // объекта-ангара (900,100), НЕ в точных координатах и НЕ в центре карты.
         val dx = (ship.coordinates.x - 900).toDouble()
         val dy = (ship.coordinates.y - 100).toDouble()
         val distToPlanet = kotlin.math.sqrt(dx * dx + dy * dy)
         assertTrue(
-            distToPlanet < 50.0,
-            "Ship must spawn at hangar object (900,100). Got ${ship.coordinates}, dist=$distToPlanet"
+            distToPlanet in 100.0..200.0,
+            "Ship must spawn at LANDING_ZONE_RADIUS (~150) from hangar object. Got ${ship.coordinates}, dist=$distToPlanet"
         )
     }
 

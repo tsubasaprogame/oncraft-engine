@@ -663,6 +663,9 @@ class SystemSession(
     private fun processHangarTransitions() {
         val registry = instanceRegistry ?: return
         val tick = state.tick
+        
+        // TD-81 DEBUG: временное логирование для диагностики цикла Takeoff ↔ Landing
+        val DEBUG_LANDING_ZONE = System.getProperty("oncraft.debug.landingZone", "false").toBoolean()
 
         // Кеш пула целей (один раз на тик, не на NPC).
         var targetsCache: List<String>? = null
@@ -682,10 +685,23 @@ class SystemSession(
                         registry.update(inst.copy(state = InstanceState.DEAD))
                         continue
                     }
-                    // TD-79b-anim (КР2-стиль): корабль НЕ замирает — автопилот продолжает
-                    // вести его к планете/луне. Alpha считается по дистанции в UI — корабль
-                    // физически влетает в объект и растворяется у поверхности.
+                    // TD-81 (Landing Zone): корабль НЕ движется — растворяется в зоне.
+                    // Автопилот выключен (waypoint = null), velocity обнуляем.
+                    val stoppedShip = ship.copy(
+                        targetCoordinates = null,
+                        targetFloatX = null,
+                        targetFloatY = null,
+                        targetObjectId = null,
+                        velocity = org.oncraft.system.state.Velocity.ZERO
+                    )
+                    state = state.copy(ships = state.ships + (inst.instanceId to stoppedShip))
                     if (tick >= goal.untilTick) {
+                        // TD-81 DEBUG: логируем завершение посадки
+                        if (DEBUG_LANDING_ZONE) {
+                            val role = st.role
+                            println("[t=$tick] LANDED: ${inst.instanceId.take(8)} role=$role obj=${goal.targetObjectId} pos=(${ship.coordinates})")
+                        }
+                        
                         state = state.withoutShip(inst.instanceId)
                         val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
                         registry.update(inst.copy(
@@ -721,8 +737,25 @@ class SystemSession(
                     // TODO: TD-XX pirate raid affects reputation, patrol response
                     val loc = inst.location as? InstanceLocation.InHangar ?: continue
                     val factory = npcShipFactory ?: continue
-                    // Координаты вылета = позиция объекта-ангара на текущий tick.
-                    val takeoffPos = map.positionOf(loc.hangar.objectId, tick) ?: loc.takeoffCoordinates
+                    // TD-81 (Landing Zone): вылет на границе зоны (не в точных координатах).
+                    val hangarPos = map.positionOf(loc.hangar.objectId, tick)
+                    val takeoffPos = hangarPos
+                        ?.let { p ->
+                            org.oncraft.combat.model.ai.NpcAiMath.takeoffSpawn(p, rngFor(inst.instanceId))
+                        }
+                        ?: loc.takeoffCoordinates
+                    
+                    // TD-81 DEBUG: логируем спавн
+                    if (DEBUG_LANDING_ZONE && hangarPos != null) {
+                        val distToHangar = kotlin.math.sqrt(
+                            (takeoffPos.x - hangarPos.x).toDouble().let { it * it } +
+                            (takeoffPos.y - hangarPos.y).toDouble().let { it * it }
+                        )
+                        val role = st.role
+                        println("[t=$tick] TAKEOFF: ${inst.instanceId.take(8)} role=$role obj=${loc.hangar.objectId} " +
+                            "spawn=($takeoffPos) hangar=($hangarPos) distToHangar=${distToHangar.toInt()}")
+                    }
+                    
                     val ship = factory(inst, takeoffPos)
                     if (ship == null) {
                         // TD-79b (фикс E2): retry, не более MAX попыток → DEAD.

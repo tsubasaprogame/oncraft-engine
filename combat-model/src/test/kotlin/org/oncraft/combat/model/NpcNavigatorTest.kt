@@ -317,8 +317,8 @@ class NpcNavigatorTest {
     }
 
     @Test
-    fun `Landing returns object coordinates`() {
-        // TD-79b-anim: Landing ведёт корабль к объекту (не null).
+    fun `Landing returns null (autopilot off, ship dissolves in zone)`() {
+        // TD-81 (Landing Zone): во время Landing автопилот выключен — waypoint = null.
         val system = mockStarSystemWithStation("station_1", x = 500, y = 500)
         val wp = NpcNavigator.waypointFor(
             goal = NpcGoal.Landing("station_1", untilTick = 9999L),
@@ -327,7 +327,7 @@ class NpcNavigatorTest {
             systemMap = system,
             tick = 0
         )
-        assertEquals(Coordinates(500, 500), wp)
+        assertNull(wp)
     }
 
     // Helper: create empty mock SystemState

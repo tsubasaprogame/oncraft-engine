@@ -10,7 +10,7 @@ import kotlin.math.sqrt
  *
  * Воспроизводит переходы (когда flee не активен):
  *  - `Idle → TravelTo` (цель из hangarObjectIds, + initialDistance);
- *  - `TravelTo → DockAt` (при dist < landingTriggerDist) / фиксация initialDistance;
+ *  - `TravelTo → DockAt` (при dist < LANDING_ZONE_RADIUS) / фиксация initialDistance;
  *  - `DockAt → Landing` (untilTick = tick + HANGAR_LANDING_TICKS);
  *  - `WaitAt → TravelTo` (другая цель) / продление WaitAt, если других нет;
  *  - `Landing/WaitInHangar/Takeoff` — pass-through (управляет SystemSession);
@@ -19,6 +19,9 @@ import kotlin.math.sqrt
  * score: базовый торговый интерес. Высокий, когда нет угрозы (flee перебивает высоким score).
  */
 object TradeConsideration : Consideration {
+
+    // TD-81 DEBUG: временное логирование для диагностики цикла Takeoff ↔ Landing
+    private val DEBUG_LANDING_ZONE = System.getProperty("oncraft.debug.landingZone", "false").toBoolean()
 
     override val type = ConsiderationType.TRADE
 
@@ -59,8 +62,14 @@ object TradeConsideration : Consideration {
                         goal
                     }
                 } else {
-                    // 1:1 с decideTrader: dist < landingTriggerDist → DockAt.
-                    if (dist < landingTriggerDist(ship)) {
+                    // TD-81 (Landing Zone): посадка в радиусе зоны (не точный догон).
+                    if (dist < NpcAiMath.LANDING_ZONE_RADIUS) {
+                        // TD-81 DEBUG: логируем триггер Landing
+                        if (DEBUG_LANDING_ZONE) {
+                            val role = ctx.self.role
+                            println("[t=${ctx.tick}] LANDING TRIGGER: ${ship.shipId.take(8)} role=$role " +
+                                "goal=TravelTo obj=${goal.objectId} dist=${dist.toInt()} pos=(${ship.positionFloat})")
+                        }
                         NpcGoal.DockAt(goal.objectId, reason = DockReason.TRADE)
                     } else {
                         goal
@@ -111,9 +120,6 @@ object TradeConsideration : Consideration {
             ctx.system.planets.map { it.id } + ctx.system.allMoons().map { it.id }
         else -> ctx.system.hangarObjectIds()
     }
-
-    private fun landingTriggerDist(ship: org.oncraft.system.state.ShipInSpace): Double =
-        NpcAiMath.landingTriggerDist(ship)
 
     private fun distanceToObject(
         ship: org.oncraft.system.state.ShipInSpace,

@@ -960,20 +960,11 @@ private fun OnCraftApp(root: RootSlices) {
                                             val st = root.session.instanceRegistry.getState(shipId)
                                             when (val goal = st?.goal) {
                                                 is org.oncraft.world.model.NpcGoal.Landing -> {
-                                                    val ship = sys.state.findShip(shipId)
-                                                    val pos = sys.map.positionOf(goal.targetObjectId, sys.state.tick)
-                                                    if (ship != null && pos != null) {
-                                                        val dx = pos.x - ship.positionFloat.first
-                                                        val dy = pos.y - ship.positionFloat.second
-                                                        val physDist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-                                                        val landingTicks = org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS
-                                                        val progress = ((sys.state.tick - st.phaseStartTick).toDouble() /
-                                                            landingTicks.toDouble()).coerceIn(0.0, 1.0)
-                                                        org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaLandingFade(
-                                                            physDist = physDist,
-                                                            progress = progress
-                                                        )
-                                                    } else 1f
+                                                    // TD-81 (Landing Zone): alpha по progress (не по дистанции).
+                                                    val landingTicks = org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS
+                                                    val progress = ((sys.state.tick - st.phaseStartTick).toDouble() /
+                                                        landingTicks.toDouble()).coerceIn(0.0, 1.0)
+                                                    org.oncraft.combat.model.ShipPhaseAlpha.landing(progress.toFloat())
                                                 }
                                                 is org.oncraft.world.model.NpcGoal.Takeoff ->
                                                     org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaTakeoff(
