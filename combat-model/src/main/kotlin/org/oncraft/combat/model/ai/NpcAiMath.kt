@@ -23,6 +23,12 @@ object NpcAiMath {
      */
     internal const val HOSTILE_THRESHOLD: Int = -25
 
+    /**
+     * TD-80/3c: порог дружественной репутации.
+     * Если мнение > этого порога — не атакуем (друг).
+     */
+    const val NEUTRAL_THRESHOLD: Int = 10
+
     /** Дистанция между двумя точками. */
     fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Double {
         val dx = (x2 - x1).toDouble()
