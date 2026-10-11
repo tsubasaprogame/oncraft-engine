@@ -1,14 +1,20 @@
 plugins {
-    `java-library`
-    kotlin("jvm")
+    alias(libs.plugins.kotlin.jvm)
+}
+
+sourceSets {
+    main {
+        kotlin.srcDir("src/main/kotlin")
+    }
+    test {
+        kotlin.srcDir("src/test/kotlin")
+    }
 }
 
 dependencies {
     api(project(":reputation-model"))
     implementation(project(":event-model"))
-    testImplementation(kotlin("test"))
-}
-
-java {
-    toolchain { languageVersion.set(JavaLanguageVersion.of(17)) }
+    testImplementation(libs.kotlin.test)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
 }

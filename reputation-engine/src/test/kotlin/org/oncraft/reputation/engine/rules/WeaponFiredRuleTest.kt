@@ -1,0 +1,273 @@
+package org.oncraft.reputation.engine.rules
+
+import org.oncraft.event.model.ProjectileHitEvent
+import org.oncraft.event.model.WeaponFiredEvent
+import org.oncraft.reputation.model.ReputationContext
+import org.oncraft.reputation.model.WitnessRef
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+
+/**
+ * TD-80/3e-1: тесты для WeaponFiredRule и ProjectileHitRule.
+ *
+ * MVP правила:
+ * - WeaponFiredRule → delta = 0 (не влияет на factionOpinions).
+ *   Оставлен для других систем (activity, debug).
+ * - ProjectileHitRule → witness faction -= 2 (единственный reputation delta от выстрела).
+ *
+ * Общие правила:
+ * - witnesses той же фракции, что target → получают delta.
+ * - witness той же фракции, что attacker → НЕ получают delta.
+ * - attacker НЕ получает delta в own factionOpinions.
+ * - target НЕ получает delta в own factionOpinions.
+ * - event с пустыми witnesses → no change.
+ * - cross-faction skip: attacker.faction == target.faction → no change.
+ */
+class WeaponFiredRuleTest {
+
+    private val rule = WeaponFiredRule(
+        personalDelta = -5,
+        witnessFactionDelta = 0  // MVP: no factionOpinions delta
+    )
+
+    private val merchantFaction = "merchants"
+    private val pirateFaction = "pirates"
+
+    // --- appliesTo ---
+
+    @kotlin.test.Test
+    fun `appliesTo returns true for WeaponFiredEvent`() {
+        val event = WeaponFiredEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", weaponId = "laser",
+            targetId = "target1", slotIndex = 0, systemId = "sol"
+        )
+        assertTrue(rule.appliesTo(event))
+    }
+
+    @kotlin.test.Test
+    fun `appliesTo returns false for non-WeaponFiredEvent`() {
+        val event = ProjectileHitEvent(
+            eventId = "e2", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        assertFalse(rule.appliesTo(event))
+    }
+
+    // --- MVP: WeaponFiredRule produces no factionOpinions delta ---
+
+    @kotlin.test.Test
+    fun `MVP: weapon fired produces no factionOpinions delta`() {
+        // В MVP WeaponFiredRule не влияет на reputation.
+        // Только ProjectileHitRule (-2) применяет delta.
+        val event = WeaponFiredEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", weaponId = "laser",
+            targetId = "target1", slotIndex = 0, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", merchantFaction)
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `MVP: weapon fired with witnesses → no factionOpinions change`() {
+        val event = WeaponFiredEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", weaponId = "laser",
+            targetId = "target1", slotIndex = 0, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(WitnessRef("w1", merchantFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+}
+
+class ProjectileHitRuleTest {
+
+    private val rule = ProjectileHitRule(
+        personalDelta = -10,
+        witnessFactionDelta = -2
+    )
+
+    private val merchantFaction = "merchants"
+    private val pirateFaction = "pirates"
+
+    @kotlin.test.Test
+    fun `appliesTo returns true for ProjectileHitEvent`() {
+        val event = ProjectileHitEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        assertTrue(rule.appliesTo(event))
+    }
+
+    @kotlin.test.Test
+    fun `appliesTo returns false for non-ProjectileHitEvent`() {
+        val event = WeaponFiredEvent(
+            eventId = "e2", timestampMs = 1000L,
+            shooterId = "shooter1", weaponId = "laser",
+            targetId = "target1", slotIndex = 0, systemId = "sol"
+        )
+        assertFalse(rule.appliesTo(event))
+    }
+
+    @kotlin.test.Test
+    fun `witness of target faction receives delta`() {
+        // Пират попал в торговца → пираты-merchants получают -2.
+        val event = ProjectileHitEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", pirateFaction)
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(1, delta.changes.size)
+        assertEquals(-2, delta.changes["w1"])
+        assertFalse(delta.changes.containsKey("w2"))
+        assertEquals("projectile_hit_witness", delta.reason)
+    }
+
+    @kotlin.test.Test
+    fun `cross-faction skip: attacker.faction == target.faction → no delta`() {
+        val event = ProjectileHitEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = pirateFaction,
+            witnesses = listOf(WitnessRef("w1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `empty witnesses → no delta`() {
+        val event = ProjectileHitEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = emptyList()
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `single shot produces -2 total (not -3)`() {
+        // WeaponFiredRule → 0 (MVP)
+        // ProjectileHitRule → -2
+        // Итого за один выстрел: -2 (не -3)
+        val firedEvent = WeaponFiredEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", weaponId = "laser",
+            targetId = "target1", slotIndex = 0, systemId = "sol"
+        )
+        val hitEvent = ProjectileHitEvent(
+            eventId = "e2", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(WitnessRef("w1", merchantFaction))
+        )
+
+        val firedDelta = WeaponFiredRule().computeDelta(firedEvent, context)
+        val hitDelta = rule.computeDelta(hitEvent, context)
+
+        // WeaponFiredRule → EMPTY (MVP)
+        assertTrue(firedDelta.isEmpty())
+        // ProjectileHitRule → -2
+        assertEquals(-2, hitDelta.changes["w1"])
+    }
+
+    @kotlin.test.Test
+    fun `multiple witnesses of target faction → all receive delta`() {
+        val event = ProjectileHitEvent(
+            eventId = "e1", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = pirateFaction,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", merchantFaction),
+                WitnessRef("w3", merchantFaction),
+                WitnessRef("w4", pirateFaction) // skip
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(3, delta.changes.size)
+        delta.changes.forEach { (actorId, value) ->
+            if (actorId != "w4") {
+                assertEquals(-2, value)
+            }
+        }
+    }
+}

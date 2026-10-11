@@ -11,6 +11,7 @@ import org.oncraft.app.slices.content.ContentSlices
 import org.oncraft.app.slices.domain.DomainSlices
 import org.oncraft.app.slices.player.PlayerSlices
 import org.oncraft.app.slices.registry.RegistrySlices
+import org.oncraft.app.system.ReputationEngineAdapter
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
 import org.oncraft.core.errors.Result
@@ -22,6 +23,7 @@ import org.oncraft.market.engine.MarketEngine
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.player.model.withShip
+import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
@@ -52,6 +54,7 @@ data class SessionSlices(
     val runtimeFactory: SystemRuntimeFactory,
     val activitySlices: ActivitySlices,
     val marketSlices: MarketSlices,
+    val reputationEngine: ReputationEngine,
 ) {
     companion object {
         private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
@@ -106,6 +109,9 @@ data class SessionSlices(
             core.eventBus.subscribe(EventListener { event ->
                 activitySlices.enqueue(event)
             })
+
+            // TD-80/3e-1: ReputationEngine (создаётся здесь, adapter подключится позже).
+            val reputationEngine = ReputationEngine()
 
             val marketSlices = MarketSlices(
                 markets = registry.market,
@@ -208,6 +214,17 @@ data class SessionSlices(
                 }
             }
 
+            // TD-80/3e-1: ReputationEngineAdapter — создаётся после sessionCache.
+            // systemStateProvider ищет сессию по systemId из sessionCache.
+            val reputationAdapter = ReputationEngineAdapter(
+                engine = reputationEngine,
+                eventBus = core.eventBus,
+                instanceRegistry = instanceRegistry,
+                systemStateProvider = { systemId ->
+                    sessionCache.get(systemId)?.state
+                }
+            )
+
             // 6. Заглушки
             val aggregateTicker = AggregateTicker.NOOP
             val runtimeFactory = SystemRuntimeFactory.ROUND_TRIP_NOOP
@@ -226,7 +243,8 @@ data class SessionSlices(
                 runtimeFactory = runtimeFactory,
                 activitySlices = activitySlices,
                 marketSlices = marketSlices,
-)
+                reputationEngine = reputationEngine,
+            )
 }
 }
 }

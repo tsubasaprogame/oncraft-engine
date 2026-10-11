@@ -10,4 +10,5 @@ data class WeaponFiredEvent @JsonCreator constructor(
     @JsonProperty("weaponId") val weaponId: String,
     @JsonProperty("targetId") val targetId: String,
     @JsonProperty("slotIndex") val slotIndex: Int,
+    @JsonProperty("systemId") val systemId: String = "",
 ) : GameEvent
