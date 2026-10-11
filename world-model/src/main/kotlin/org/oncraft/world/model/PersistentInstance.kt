@@ -41,21 +41,22 @@ data class PersistentInstance(
     fun withLastInteraction(tick: Long): PersistentInstance =
         copy(lastInteractionTick = tick, flags = flags + NpcFlag.PlayerMet)
 
-    fun relationFor(playerId: String): NpcRelation =
-        relations[playerId] ?: NpcRelation(playerId = playerId)
+    /** Returns this NPC's directed personal relation toward a stable actor ID. */
+    fun relationFor(targetId: String): NpcRelation =
+        relations[targetId] ?: NpcRelation(targetId = targetId)
 
     fun withRelation(relation: NpcRelation): PersistentInstance =
-        copy(relations = relations + (relation.playerId to relation))
+        copy(relations = relations + (relation.targetId to relation))
 
-    fun adjustReputation(playerId: String, delta: Int): PersistentInstance =
-        withRelation(relationFor(playerId).adjusted(delta))
+    fun adjustReputation(targetId: String, delta: Int): PersistentInstance =
+        withRelation(relationFor(targetId).adjusted(delta))
 
     /**
      * Итоговое мнение NPC об игроке.
      * Формула: factionRep * 0.6 + personalRep * 0.4, см. 3.17.
      */
-    fun effectiveOpinion(playerId: String, factionReputation: Int): Int {
-        val personal = relationFor(playerId).reputation
+    fun effectiveOpinion(targetId: String, factionReputation: Int): Int {
+        val personal = relationFor(targetId).reputation
         return (factionReputation * 0.6 + personal * 0.4).toInt()
     }
 

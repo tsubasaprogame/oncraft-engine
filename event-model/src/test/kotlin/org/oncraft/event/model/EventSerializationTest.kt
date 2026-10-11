@@ -167,11 +167,12 @@ class EventSerializationTest {
         val original = ReputationChangedEvent(
             eventId = "e11",
             timestampMs = 11000L,
-            playerId = "p1",
-            factionId = "faction1",
+            actorId = "p1",
+            targetId = "faction1",
             oldValue = 10,
             newValue = 15,
-            delta = 5
+            delta = 5,
+            reason = "quest_completed"
         )
         val json = mapper.writeValueAsString(original)
         assertTrue(json.contains("\"eventType\":\"player.reputation_changed\""))

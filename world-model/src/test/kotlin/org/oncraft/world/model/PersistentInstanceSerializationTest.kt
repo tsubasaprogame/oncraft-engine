@@ -1,0 +1,25 @@
+package org.oncraft.world.model
+
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class PersistentInstanceSerializationTest {
+    @Test
+    fun `relations round trip with generic target id`() {
+        val instance = PersistentInstance(
+            instanceId = "npc-1",
+            blueprintId = "trader",
+            location = InstanceLocation.InSystem("sol"),
+            relations = mapOf("npc-2" to NpcRelation(targetId = "npc-2", reputation = -20)),
+        )
+
+        val restored: PersistentInstance = jacksonObjectMapper().readValue(
+            jacksonObjectMapper().writeValueAsString(instance)
+        )
+
+        assertEquals(instance, restored)
+        assertEquals(-20, restored.relationFor("npc-2").reputation)
+    }
+}

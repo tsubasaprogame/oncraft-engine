@@ -166,11 +166,12 @@ class PlayerEngine(
             eventBus?.publish(ReputationChangedEvent(
                 eventId = EventFactory.nextId(),
                 timestampMs = EventFactory.now(),
-                playerId = playerId,
-                factionId = factionId,
+                actorId = playerId,
+                targetId = factionId,
                 oldValue = currentRep,
                 newValue = newRep,
-                delta = delta
+                delta = delta,
+                reason = "player_reputation_changed"
             ))
 
             Result.Success(newState)
