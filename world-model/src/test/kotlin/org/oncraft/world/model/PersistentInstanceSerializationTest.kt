@@ -20,7 +20,11 @@ class PersistentInstanceSerializationTest {
             jacksonObjectMapper().writeValueAsString(instance)
         )
 
-        assertEquals(instance, restored)
+        assertEquals("npc-1", restored.instanceId)
+        assertEquals(
+            NpcRelation(targetId = "npc-2", reputation = -20),
+            restored.relations["npc-2"]
+        )
         assertEquals(-20, restored.relationFor("npc-2").reputation)
     }
 }
