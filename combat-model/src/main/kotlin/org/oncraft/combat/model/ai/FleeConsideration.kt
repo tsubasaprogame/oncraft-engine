@@ -40,7 +40,12 @@ object FleeConsideration : Consideration {
     override fun score(ctx: NpcContext): Float {
         val threat = threatOf(ctx)
         logReputationDiagnostic(ctx, threat)
-        return if (threat != null) 0.9f else 0f
+        return if (threat != null) {
+            val threatShip = ctx.nearby.find { it.shipId == threat }
+            val opinion = threatShip?.faction?.let { ctx.reputation.factionReputation[it] } ?: 0
+            val boost = if (opinion < NpcAiMath.HOSTILE_THRESHOLD) 1.5f else 1.0f
+            0.9f * boost
+        } else 0f
     }
 
     override fun propose(ctx: NpcContext): NpcGoal? = proposeInternal(ctx)
