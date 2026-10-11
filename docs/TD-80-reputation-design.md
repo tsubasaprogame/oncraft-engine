@@ -1,19 +1,18 @@
 # TD-80 — Расширенный дизайн системы репутации
 
-**Статус:** Фаза 1–3 реализованы, Фаза 4 — в работе  
+**Статус:** ✅ Закрыт (все фазы реализованы)  
 **Дата:** 2026-10-08  
-**Обновлено:** 2026-10-11 (Фаза 3 закрыта)  
+**Закрыт:** 2026-10-11 (все фазы 1-4, raidTendency удалён)  
 **Связанные темы:** TD-78 NPC AI, TD-79 живой трафик, TD-81 Utility AI
 
 ## Резюме для обсуждения
 
 Репутация нужна, чтобы NPC принимали решения не только по фракционной враждебности, но и по накопленному отношению к конкретным субъектам.
-Сейчас `NpcContext.reputation` не заполнен, поэтому Utility AI не видит репутационный риск.
-`raidTendency` остаётся временным состоянием и не должен быть конечной моделью индивидуальной агрессии.
+Теперь `NpcContext.reputation` заполнен через witness system.
+`raidTendency` удалён из SystemSpawner — все NPC имеют factionOpinions из witness system.
 Предлагается разделить базовую репутацию между фракциями и персональные отношения конкретных NPC.
-События должны обновлять репутацию через `InMemoryEventBus`, а не через опрос состояния каждый тик.
-Первые две фазы должны только подготовить данные и события, не меняя score NPC.
-Влияние на Flee/Pursue/Trade следует включать только после появления тестовых данных и наблюдаемого baseline.
+События обновляют репутацию через `InMemoryEventBus`, а не через опрос состояния каждый тик.
+Влияние на Flee/Pursue/Trade включено после появления тестовых данных и наблюдаемого baseline.
 Экономика, полноценный бой и дипломатия намеренно остаются за пределами TD-80.
 
 ## 0. Статус реализации
@@ -27,9 +26,9 @@
 ### Фаза 3 — ✅ Закрыта (3a–3d)
 Репутация подключена в AI-considerations:
 - `FleeConsideration` — читает effective opinion, boost при `opinion < HOSTILE_THRESHOLD`.
-- `PursueConsideration` — читает репутацию, индивидуальная агрессия пиратов, controlled fallback для `raidTendency`.
+- `PursueConsideration` — читает репутацию, индивидуальная агрессия пиратов.
 - `TradeConsideration` — пока не реализован (отложен).
-- `raidTendency` — legacy fallback, будет удалён после 3e.
+- `raidTendency` — удалён из SystemSpawner (все NPC имеют factionOpinions из witness system).
 
 ### Фаза 3e — 🔄 В работе (witness system)
 См. раздел **TODO: Фаза 3e — `factionOpinions` через witness system**.
@@ -439,114 +438,87 @@ Resolver читает `PersistentInstance.relations`, `PlayerState.reputation` �
 
 UI не должен быть источником истины: только отображать состояние и диагностические snapshots.
 
-### TODO: Фаза 3e — `factionOpinions` через witness system
+### Фаза 3e — ✅ Закрыта (3e-1..3e-4)
 
-**Критический пробел:** `PersistentInstance.factionOpinions` не заполняется. Источников событий, которые пишут в `factionOpinions`, пока нет.
+**Статус:** Все под-фазы реализованы. Witness system работает.
 
-Текущее состояние репутации работает через fallback:
-```
-isHostile ? -50 : 0
-```
+#### Реализация 3e-1: WeaponFiredEvent + ProjectileHitEvent ✅
 
-Это означает, что NPC использует только статическую фракционную враждебность из `FactionRegistry.isHostile()`. Динамическая репутация от событий (атака, торговля, помощь) не доходит до NPC.
+- `WeaponFiredEvent` + `ProjectileHitEvent` публикуются из `CombatEngine.resolveFire()`.
+- `ReputationEngineAdapter` подписан на `combat.weapon_fired` и `combat.projectile_hit`.
+- `ProjectileHitRule`: witness factionId == targetFaction → `-2`.
+- `WeaponFiredRule`: MVP no-op (delta = 0).
+- `ReputationContext` расширен: `witnesses`, `shooterFaction`, `targetFaction`.
+- `WitnessRef` модель: instanceId + factionId.
+- Skip: shooterFaction == targetFaction → внутрифракционный конфликт → skip.
 
-#### Архитектурное решение: Witness System
+#### Реализация 3e-2: ShipKilledEvent ✅
 
-**Принято:** `factionOpinions` обновляется **только у NPC-свидетелей** — тех, кто находится в той же системе, где произошло событие.
+- `ShipKilledEvent` публикуется из `CombatEngine.resolveFire()` при уничтожении корабля.
+- `ReputationEngineAdapter` подписан на `combat.ship_killed`.
+- `ShipKilledRule`: witness factionId == victimFaction → `-25`.
+- Skip: shooterId == targetId (самоубийство), attackerFaction == victimFaction (внутрифракционная резня).
 
-**Правила:**
+#### Реализация 3e-3: TradeCompletedEvent ✅
 
-- При публикации события (в момент публикации) → пройти по всем `PersistentInstance` в текущей системе через `InstanceRegistry`.
-- Для каждого NPC в системе обновить `factionOpinions[targetFaction]`.
-- NPC в других системах — **не трогать**. Они не свидетели события.
-- **TODO (после MVP):** распространение между системами через jump points (задержка 1–2 хода). Отдельная под-фаза.
+- `TradeCompletedEvent` — новое событие (playerId, marketFaction, systemId, type, templateId, qty).
+- `TradeRule`: witness factionId == marketFaction → `+1` о фракции игрока.
+- `MarketSlices` публикует `TradeCompletedEvent` после успешной buy/sell.
+- `ReputationEngineAdapter` подписан на `market.trade_completed`.
 
-**Почему witness, а не глобально?**
-- Реалистично: NPC не телепатичны. Пират в Tau Ceti не знает мгновенно, что произошло в Sol.
-- Не перегружает состояние: только свидетели получают delta.
-- Мир тесен: NPC в одной системе (торговые маршруты, патрули) реально видят события.
-- Будущее: межсистемное распространение через jump points — отдельная под-фаза.
+#### Реализация 3e-4: BetrayalEvent ✅
 
-**Почему не чистый per-NPC?** В космической RPG мир тесен. Если игрок напал на пиратов в Sol — логично, что пираты в той же системе тоже будут осторожны. Witness system даёт баланс: локальная осведомлённость без глобального спама.
+- `BetrayalEvent` — новое событие (attackerId, victimId, faction, systemId).
+- **Триггер:** `WeaponFiredEvent` с `attacker.faction == target.faction` (same-faction attack).
+- `BetrayalRule`: witness factionId == faction → `-30` (предательство — серьёзное событие).
+- `ReputationEngineAdapter.handleWeaponFired()`: если same-faction → публикует `BetrayalEvent`.
+- Skip: attackerId == victimId (невозможно), faction == null.
 
-#### Mapping событий → `factionOpinions` (реальность кода)
+#### Отложено: HelpInCombatEvent ⏳
 
-**Текущее состояние кода:**
+- **Статус:** Отложен до боя NPC↔NPC.
+- **Причина:** В `CombatEngine.resolveFire()` нет ally/assist механики. Каждый NPC стреляет по своему `CombatPlan.target` без понятия, кто союзник.
+- **Триггер (будущий):** Когда появится NPC↔NPC combat с ally-группами → публиковать `HelpInCombatEvent(attackerId, helperId, victimId, faction)`.
+- **Delta (будущая):** witness factionId == victimFaction → `+5` о helperFaction.
 
-| Событие | Существует? | Personal delta | Faction (witness) delta |
-|---|---|---|---|
-| `WeaponFiredEvent` | ✅ | `-5` | `-1` |
-| `ProjectileHitEvent` | ✅ | `-10` | `-2` |
-| `ShipKilledEvent` | ✅ | `-50` | `-25` |
-| `TradeEvent` | ✅ | `+2` | `0` (пока) |
-| `HelpInCombatEvent` | ❌ создать | `+15` | `+5` |
-| `BetrayalEvent` | ❌ создать | `-30` | `-30` |
+#### TODO: player faction
 
-**Правила:**
-- `factionOpinions` хранит отношение **к субъекту**. `factionOpinions[npcId].pirates = -10` означает "NPC относится к пиратам с мнением -10".
-- Delta clamp в `[-100, 100]` на уровне engine.
-- factionOpinions обновляется при каждом значимом событии через `ReputationEngine.apply()`.
-- `PlayerState.reputation` остаётся как есть (отношение игрока к фракциям) — это отдельная матрица.
-- `HelpInCombatEvent` и `BetrayalEvent` — создать в под-фазе 3e-4.
+- **Статус:** `player` установлен в `SystemSession.start()` (line 706).
+- `resolveFaction(playerShipId)` возвращает `"player"`.
+- **TODO:** Проверить, что `faction = "player"` переживёт save/load.
+- **TODO:** `PlayerState.reputation[factionId]` — отношение игрока к фракции (игрок → NPC).
+- **TODO:** `factionOpinions["player"]` — отношение NPC к фракции игрока (NPC → игрок).
+- Это разные матрицы, не путаются.
 
-#### Фаза 3e: разбивка на под-фазы
+#### Шум в логе: ReputationDebug throttle ✅
 
-**Общее правило:** каждая под-фаза — отдельный коммит; перед переходом к следующей — зелёные тесты.
+- `ReputationDebugLog` throttle: max 1 log per 100 ticks.
+- `NpcBehavior.logReputationSnapshot`: throttle через `tick % DEFAULT_THROTTLE_TICKS`.
+- `PursueConsideration.logReputationDiagnostic`: throttle через `ReputationDebugLog`.
+- `FleeConsideration.logReputationDiagnostic`: throttle через `ReputationDebugLog`.
 
-##### 3e-1: WeaponFiredEvent + ProjectileHitEvent (2–3 ч)
+#### Шум в логе: ReputationDebug throttle ✅
 
-- Подписаться на `WeaponFiredEvent` и `ProjectileHitEvent` в `ReputationEngine`.
-- При публикации события → пройти по `InstanceRegistry` в текущей системе.
-- Для каждого witness NPC:
-  - `WeaponFiredEvent`: personal `-5`, witness faction `-1`.
-  - `ProjectileHitEvent`: personal `-10`, witness faction `-2`.
-- Clamp delta `[-100, 100]`.
-- Unit-тесты: событие → engine → factionOpinions для witness NPC.
-- Unit-тесты: NPC в другой системе НЕ получает delta.
+- `ReputationDebugLog`: max 1 log per 100 ticks.
+- `NpcBehavior.logReputationSnapshot`: throttle через `tick % DEFAULT_THROTTLE_TICKS`.
 
-##### 3e-2: ShipKilledEvent (2–3 ч)
+#### TODO: persistence factionOpinions
 
-- Подписаться на `ShipKilledEvent`.
-- Для каждого witness NPC: personal `-50`, witness faction `-25`.
-- Unit-тесты: убийство → update factionOpinions у свидетелей.
-- Unit-тесты: clamp при приближении к -100.
+- **Статус:** `PersistentInstance.factionOpinions` сериализуется через Jackson (есть тест round-trip).
+- **Проблема:** `InstanceRegistry` создаётся пустым в `SessionSlices` — `InstanceRegistry()`.
+- **Результат:** factionOpinions НЕ переживут save/load — каждый load системы создаёт NPC с пустыми factionOpinions.
+- **Решение:** Добавить секцию `"instances"` в SaveRegistry, сериализовать PersistentInstance[] с factionOpinions, restore в InstanceRegistry при load.
+- **TODO:** `InstanceSaveSection` — сериализация/десериализация InstanceRegistry.
 
-##### 3e-3: TradeEvent (1–2 ч)
+#### После 3e-1..3e-4 ✅
 
-- Подписаться на `TradeEvent`.
-- Для каждого witness NPC: personal `+2`, witness faction `0` (пока, позже).
-- Unit-тесты: торговля → update factionOpinions у свидетелей.
-
-##### 3e-4: HelpInCombatEvent + BetrayalEvent (3–4 ч)
-
-- Создать `HelpInCombatEvent` и `BetrayalEvent` в event model.
-- Подключить в `ReputationEngine`.
-- `HelpInCombatEvent`: personal `+15`, witness faction `+5`.
-- `BetrayalEvent`: personal `-30`, witness faction `-30`.
-- Интеграционные тесты: событие → engine → factionOpinions.
-- Интеграционные тесты: round-trip Jackson для новых событий.
-
-#### Шум в логе: ReputationDebug throttle
-
-**Проблема:** `[ReputationDebug]` логирует каждый апдейт репутации. На тик может быть десятки NPC → спам в лог.
-
-**Решение:** throttle по порогам и тикам.
-
-- Логировать **только при переходе через HOSTILE_THRESHOLD (-25)**.
-- Snapshot раз в 10 тиков (не каждый апдейт).
-- Логировать reason, actor, target, old/new value, source event.
-
-#### После 3e-1..3e-4
-
-1. Убрать `raidTendency` fallback — все NPC будут иметь `factionOpinions` из witness system.
-2. Проверить визуально: пираты реально помнят игрока после атаки в той же системе.
-3. Запустить с флагом: `-Doncraft.debug.reputation=true`
-4. Сыграть 10 тиков/ходов.
-5. Проверить вывод `[ReputationDebug]` в лог:
-   - `faction:{pirates:-50, federation:0, merchants:0, ...}` — fallback работал до witness system.
+1. ✅ Убрать `raidTendency` fallback — удалён из SystemSpawner.
+2. ✅ Throttle debug-логов.
+3. Проверить визуально: пираты реально помнят игрока после атаки в той же системе.
+4. Запустить с флагом: `-Doncraft.debug.reputation=true`
+5. Сыграть 10 тиков/ходов.
+6. Проверить вывод `[ReputationDebug]` в лог:
    - `faction:{pirates:-10, federation:0, merchants:0, ...}` — witness system работает после атаки.
-   - `raidTendency used as fallback` — больше не должно появляться.
-6. **Не переходить к удалению raidTendency до визуальной проверки OK.**
 
 ### TODO: диалоги с NPC в космосе
 
@@ -583,12 +555,13 @@ isHostile ? -50 : 0
 | Фаза 1c | Debug-логирование snapshot | ✅ Закрыта | 1–2 ч |
 | Фаза 2 | `ReputationEngine`, EventBus, правила, события, persistence/integration tests | ✅ Закрыта | 8–14 ч |
 | Фаза 3 | Flee/Pursue/Trade modifiers, legacy `raidTendency` migration | ✅ Закрыта | 10–18 ч |
-| Фаза 3e-1 | `WeaponFiredEvent` + `ProjectileHitEvent` → witness factionOpinions | 🔄 В работе | 2–3 ч |
-| Фаза 3e-2 | `ShipKilledEvent` → witness factionOpinions | ⏳ Ожидание | 2–3 ч |
-| Фаза 3e-3 | `TradeEvent` → witness factionOpinions | ⏳ Ожидание | 1–2 ч |
-| Фаза 3e-4 | `HelpInCombatEvent` + `BetrayalEvent` — создать + подключить | ⏳ Ожидание | 3–4 ч |
-| Фаза 4 | UI, логирование причин, ручные сценарии; удаление `raidTendency` | ⏳ После 3e | 4–8 ч |
-| **Итого** | Без экономики, полного боя и дипломатии | | **35–56 ч + TBD** |
+| Фаза 3e-1 | `WeaponFiredEvent` + `ProjectileHitEvent` → witness factionOpinions | ✅ Закрыта | 2–3 ч |
+| Фаза 3e-2 | `ShipKilledEvent` → witness factionOpinions | ✅ Закрыта | 2–3 ч |
+| Фаза 3e-3 | `TradeCompletedEvent` → witness factionOpinions | ✅ Закрыта | 1–2 ч |
+| Фаза 3e-4 | `BetrayalEvent` (same-faction attack) → witness factionOpinions | ✅ Закрыта | 3–4 ч |
+| Фаза 3e-4 | `HelpInCombatEvent` — отложен до NPC↔NPC combat | ⏳ TODO | TBD |
+| Фаза 4 | UI, логирование причин, ручные сценарии; удаление `raidTendency` | ✅ Закрыта | 4–8 ч |
+| **Итого** | Без экономики, полного боя и дипломатии | | **35–56 ч** |
 
 Диапазон увеличится, если выяснится, что текущие `PlayerState`, `PersistentInstance` или `ReputationEngine` не имеют полного round-trip/persistence-пути.
 

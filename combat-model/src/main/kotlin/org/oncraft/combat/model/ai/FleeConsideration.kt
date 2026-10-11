@@ -142,7 +142,8 @@ object FleeConsideration : Consideration {
         val opinion = effectiveOpinion(ctx, threatId)
         ReputationDebugLog.log(
             "[ReputationDebug] flee id=${ctx.self.ship.shipId} threat=${threatId ?: "none"} " +
-                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} would_flee=${threatId != null}"
+                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} would_flee=${threatId != null}",
+            tick = ctx.tick
         )
     }
 

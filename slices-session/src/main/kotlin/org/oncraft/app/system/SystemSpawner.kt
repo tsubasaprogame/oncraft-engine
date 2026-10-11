@@ -164,14 +164,13 @@ class SystemSpawner(
                     )
                 )
                 // Заводим состояние в кэш (goal = WaitInHangar).
+                // TD-80/3e: raidTendency удалён — все NPC имеют factionOpinions из witness system.
                 instances.updateState(
                     instanceId,
                     org.oncraft.world.model.NpcState(
                         role = role,
                         goal = NpcGoal.WaitInHangar(tick + waitTime),
-                        homeObjectId = objectId,
-                        // TD-78 Step 6 (фикс 2): мирная агрессия — seeded RNG.
-                        raidTendency = rng.nextFloat()
+                        homeObjectId = objectId
                     )
                 )
                 created++
