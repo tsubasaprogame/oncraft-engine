@@ -39,15 +39,8 @@ object PursueConsideration : Consideration {
         val candidate = findLoneTrader(ctx)
         logReputationDiagnostic(ctx, candidate)
 
-        // TD-80/3d: если нет данных репутации — fallback на raidTendency
-        val hasReputationData = ctx.reputation.factionReputation.isNotEmpty() ||
-            ctx.reputation.personalReputation.isNotEmpty()
-        if (!hasReputationData) {
-            if (state.raidTendency < RAID_TENDENCY_THRESHOLD) {
-                logRaidTendencyFallback(ctx)
-                return 0f
-            }
-        }
+        // TD-80: raidTendency fallback удалён — все NPC имеют factionOpinions из witness system.
+        // Если репутация отсутствует — используем default opinion = 0 (neutral).
 
         // TD-80/3c: не атакуем друзей — репутация > NEUTRAL_THRESHOLD
         val targetShip = candidate?.let { targetId -> ctx.nearby.find { it.shipId == targetId } }
@@ -67,7 +60,6 @@ object PursueConsideration : Consideration {
 
     override fun propose(ctx: NpcContext): NpcGoal? {
         val state = ctx.self.state
-        if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return null
         val ship = ctx.self.ship
         val tick = ctx.tick
 
@@ -109,13 +101,6 @@ object PursueConsideration : Consideration {
             "[ReputationDebug] pursue id=${ctx.self.ship.shipId} target=${targetId ?: "none"} " +
                 "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} " +
                 "would_pursue=${targetId != null}"
-        )
-    }
-
-    private fun logRaidTendencyFallback(ctx: NpcContext) {
-        if (!ReputationDebugLog.enabled()) return
-        ReputationDebugLog.log(
-            "[ReputationDebug] raidTendency used as fallback for ${ctx.self.ship.shipId}"
         )
     }
 

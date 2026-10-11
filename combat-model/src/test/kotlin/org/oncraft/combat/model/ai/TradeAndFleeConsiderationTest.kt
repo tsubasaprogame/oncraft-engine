@@ -174,7 +174,8 @@ class TradeAndFleeConsiderationTest {
     }
 
     @Test
-    fun `Flee ignores peaceful pirate`() {
+    fun `Flee scores 0_9 from hostile pirate (no raidTendency)`() {
+        // TD-80/3e: raidTendency удалён — trader flees from any hostile pirate (score = 0.9).
         val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
         val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
         val reg = registryWith(
@@ -182,7 +183,7 @@ class TradeAndFleeConsiderationTest {
             Triple("p1", NpcRole.PIRATE, 0.1f)
         )
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
-        assertEquals(0f, FleeConsideration.score(c))
+        assertEquals(0.9f, FleeConsideration.score(c))
     }
 
     @Test

@@ -356,12 +356,13 @@ class NpcBehaviorPirateTest {
     ): ShipInSpace = ship(id, x, y, controller).copy(faction = faction)
 
     @Test
-    fun `PIRATE with raidTendency below 0_5 flies like TRADER`() {
+    fun `PIRATE pursues without reputation data`() {
+        // TD-80/3e: raidTendency удалён — pirate pursues based on lone trader detection.
         val reg = registryWith(
             "pirate-1" to NpcRole.PIRATE,
             "trader-1" to NpcRole.TRADER
         )
-        // Мирный пират: raidTendency < 0.5
+        // raidTendency не используется, только для совместимости.
         reg.updateState("pirate-1", NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.2f))
         val state = SystemState(
             systemId = "test-system",
@@ -384,15 +385,18 @@ class NpcBehaviorPirateTest {
         )
 
         val goal = reg.getState("pirate-1")!!.goal
-        assertTrue(goal !is NpcGoal.Pursue, "Peaceful pirate (raidTendency<0.5) must not pursue. Got: $goal")
+        // Без raidTendency pirate pursues lone trader (score = 1.0).
+        assertTrue(goal is NpcGoal.Pursue, "Pirate must pursue lone trader. Got: $goal")
     }
 
     @Test
-    fun `TRADER does not flee from peaceful pirate`() {
+    fun `TRADER flees from hostile pirate (no raidTendency)`() {
+        // TD-80/3e: raidTendency удалён — trader flees based on FactionRegistry.isHostile.
         val reg = registryWith(
             "pirate-1" to NpcRole.PIRATE,
             "trader-1" to NpcRole.TRADER
         )
+        // raidTendency не используется, только для совместимости.
         reg.updateState("pirate-1", NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.1f))
         val state = SystemState(
             systemId = "test-system",
@@ -415,7 +419,8 @@ class NpcBehaviorPirateTest {
         )
 
         val goal = reg.getState("trader-1")!!.goal
-        assertTrue(goal !is NpcGoal.FleeFrom, "Trader must NOT flee from peaceful pirate. Got: $goal")
+        // Без raidTendency trader flees from any hostile pirate (isHostile = true).
+        assertTrue(goal is NpcGoal.FleeFrom, "Trader must flee from hostile pirate. Got: $goal")
     }
 
     @Test
