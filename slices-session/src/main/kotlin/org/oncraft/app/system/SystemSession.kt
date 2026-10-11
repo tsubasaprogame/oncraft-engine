@@ -24,6 +24,7 @@ import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.HangarLocation
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
+import org.oncraft.world.model.ReputationResolver
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcOverrides
 import org.oncraft.world.model.NpcRole
@@ -43,7 +44,8 @@ class SystemSession(
     initialState: SystemState,
     var time: GameTime = GameTime(),
     val instanceRegistry: InstanceRegistry? = null,
-    private val eventBus: org.oncraft.event.model.EventBus? = null
+    private val eventBus: org.oncraft.event.model.EventBus? = null,
+    private val reputationResolver: ReputationResolver? = null
 ) : FlightSession {
 
     override val gameTime: GameTime get() = time
@@ -355,7 +357,8 @@ class SystemSession(
                         systemMap = map,
                         tick = state.tick,
                         rng = Random(map.id.hashCode().toLong() + state.tick),
-                        isHostile = isHostile
+                        isHostile = isHostile,
+                        reputationResolver = reputationResolver
                     )
 
                     // Получить обновлённое состояние и waypoint

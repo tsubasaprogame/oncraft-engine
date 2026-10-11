@@ -26,6 +26,7 @@ import org.oncraft.ship.model.ShipInstance
 import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
+import org.oncraft.world.model.ReputationResolver
 
 /**
  * TD-6c: SessionSlices — runtime сессии.
@@ -168,7 +169,13 @@ data class SessionSlices(
                                 seed = systemSeed,
                             )
                             val session = SystemSession(
-                                r.value, playerShipId, populated, initial.time, instanceRegistry, eventBus = core.eventBus,
+                                r.value,
+                                playerShipId,
+                                populated,
+                                initial.time,
+                                instanceRegistry,
+                                eventBus = core.eventBus,
+                                reputationResolver = ReputationResolver(registry.faction),
                             )
                             session.weaponResolver = moduleWeaponResolver
                             session.aiProfileResolver = { factionId ->
