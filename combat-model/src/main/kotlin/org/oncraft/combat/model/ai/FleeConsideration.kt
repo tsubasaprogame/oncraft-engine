@@ -158,10 +158,8 @@ object FleeConsideration : Consideration {
             .filter { it.shipId != ship.shipId }
             .filter { roleOf(it, ctx) == NpcRole.PIRATE }
             .filter { other ->
-                val pirateState = ctx.stateOf(other.shipId)
-                // TD-81 Step A: единый источник враждебности — FactionRegistry (data-driven).
-                ctx.hostile(ship.faction, other.faction) &&
-                    (pirateState == null || pirateState.raidTendency >= RAID_TENDENCY_THRESHOLD)
+                // TD-80/3e: raidTendency удалён — используем только FactionRegistry.isHostile.
+                ctx.hostile(ship.faction, other.faction)
             }
             .filter { distanceBetween(ship, it) < radius }
             .minByOrNull { distanceBetween(ship, it) }

@@ -73,14 +73,16 @@ class PursueConsiderationTest {
     // ---- score ----
 
     @Test
-    fun `Pursue scores zero for peaceful pirate`() {
+    fun `Pursue scores one when lone trader (no reputation data)`() {
+        // TD-80/3e: raidTendency удалён — без репутации pirate всё ещё преследует (score = 1.0).
+        // Reputation используется только для фильтрации друзей (opinion > NEUTRAL_THRESHOLD).
         val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
         val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
         val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.2f)
         val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
             Triple("p1", NpcRole.PIRATE, 0.2f), Triple("t1", NpcRole.TRADER, 0f)
         ))
-        assertEquals(0f, PursueConsideration.score(c))
+        assertEquals(1.0f, PursueConsideration.score(c))
     }
 
     @Test
@@ -155,26 +157,15 @@ class PursueConsiderationTest {
         assertEquals(1.0f, PursueConsideration.score(c))
     }
 
-    // ---- TD-80/3d: raidTendency fallback ----
+    // ---- TD-80/3d: raidTendency удалён — все NPC имеют factionOpinions ----
 
     @Test
-    fun `raidTendency used when no reputation data`() {
+    fun `reputation used when no raidTendency fallback`() {
         val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
         val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
-        val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 1.0f)
-        // reputation = empty (default) → fallback на raidTendency
-        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
-            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
-        ))
-        assertEquals(1.0f, PursueConsideration.score(c))
-    }
-
-    @Test
-    fun `raidTendency ignored when reputation exists`() {
-        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
-        val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
+        // raidTendency = 0.2f (не используется, только для совместимости)
         val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.2f)
-        // reputation есть → raidTendency не учитывается
+        // reputation есть → используется репутация, raidTendency игнорируется
         val rep = ReputationSnapshot(
             actorId = "p1",
             factionReputation = mapOf("merchants" to -50)
@@ -281,7 +272,8 @@ class PursueConsiderationTest {
     }
 
     @Test
-    fun `NpcBrain peaceful PIRATE does not pursue`() {
+    fun `NpcBrain pirate pursues without reputation data`() {
+        // TD-80/3e: raidTendency удалён — pirate pursues based on lone trader detection.
         NpcBrain.debugEnabled = false
         val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
         val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
@@ -290,6 +282,6 @@ class PursueConsiderationTest {
             Triple("p1", NpcRole.PIRATE, 0.1f), Triple("t1", NpcRole.TRADER, 0f)
         ))
         val goal = NpcBrain.decide(c)
-        assertTrue(goal !is NpcGoal.Pursue, "Peaceful pirate must not pursue. Got: $goal")
+        assertTrue(goal is NpcGoal.Pursue, "Pirate must pursue lone trader. Got: $goal")
     }
 }
