@@ -110,6 +110,16 @@ class CombatEngine(
                     toY = target.positionFloat.second,
                     initiative = w.initiative
                 )
+                eventBus?.publish(
+                    org.oncraft.event.model.WeaponFiredEvent(
+                        eventId = org.oncraft.event.model.EventFactory.nextId(),
+                        timestampMs = org.oncraft.event.model.EventFactory.now(),
+                        shooterId = shooterId,
+                        weaponId = w.moduleId,
+                        targetId = targetId,
+                        slotIndex = w.slotIndex,
+                    )
+                )
             }
         }
 
@@ -124,6 +134,17 @@ class CombatEngine(
             val wasAlive = target.ship.isAlive
             val damaged = target.withShip(target.ship.takeDamage(s.damage))
             newState = newState.withShip(damaged)
+            eventBus?.publish(
+                org.oncraft.event.model.ProjectileHitEvent(
+                    eventId = org.oncraft.event.model.EventFactory.nextId(),
+                    timestampMs = org.oncraft.event.model.EventFactory.now(),
+                    shooterId = s.shooterId,
+                    targetId = s.targetId,
+                    damage = s.damage,
+                    shieldAbsorbed = target.ship.shieldHp - damaged.ship.shieldHp,
+                    hullDamage = target.ship.hullHp - damaged.ship.hullHp,
+                )
+            )
             // TD-21: публикация ShipKilledEvent при уничтожении.
             if (wasAlive && !damaged.ship.isAlive) {
                 eventBus?.publish(

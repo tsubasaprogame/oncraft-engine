@@ -82,6 +82,16 @@ class InMemoryEventBus(
         is org.oncraft.event.model.ActivityCompletedEvent -> "activity.completed"
         is org.oncraft.event.model.ActivityFailedEvent -> "activity.failed"
         is org.oncraft.event.model.ActivityAbandonedEvent -> "activity.abandoned"
+        is org.oncraft.event.model.CombatStartedEvent -> "combat.started"
+        is org.oncraft.event.model.CombatEndedEvent -> "combat.ended"
+        is org.oncraft.event.model.WeaponFiredEvent -> "combat.weapon_fired"
+        is org.oncraft.event.model.ProjectileHitEvent -> "combat.projectile_hit"
+        is org.oncraft.event.model.ShieldBrokenEvent -> "combat.shield_broken"
+        is org.oncraft.event.model.HullLowEvent -> "combat.hull_low"
+        is org.oncraft.event.model.ShipKilledEvent -> "combat.ship_killed"
+        is org.oncraft.event.model.ModuleDestroyedEvent -> "combat.module_destroyed"
+        is org.oncraft.event.model.EnergyLowEvent -> "combat.energy_low"
+        is org.oncraft.event.model.OverdriveActivatedEvent -> "combat.overdrive_activated"
         else -> "unknown"
     }
 }

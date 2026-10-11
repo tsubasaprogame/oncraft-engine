@@ -3,6 +3,7 @@ package org.oncraft.event.engine
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.EventStore
 import org.oncraft.event.model.QuestStartedEvent
+import org.oncraft.event.model.WeaponFiredEvent
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -38,6 +39,16 @@ class InMemoryEventBusTest {
 
         assertEquals(1, questCount)
         assertEquals(1, playerCount) // unfiltered listener gets everything
+    }
+
+    @Test
+    fun `combat typed subscription receives weapon fired event`() {
+        var received = 0
+        bus.subscribe("combat.weapon_fired", EventListener { received++ })
+
+        bus.publish(WeaponFiredEvent("e1", 1000L, "ship-1", "laser", "ship-2", 0))
+
+        assertEquals(1, received)
     }
 
     @Test
