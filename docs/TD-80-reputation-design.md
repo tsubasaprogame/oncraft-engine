@@ -179,15 +179,18 @@ effectiveOpinion = factionOpinion * 0.6 + personalOpinion * 0.4
 
 Событие должно содержать достаточно данных для определения субъекта и цели. Если оно содержит только `shipId`, обработчик должен уметь разрешить его в стабильный persistent instance и фракцию либо безопасно проигнорировать событие с диагностикой.
 
+### Семантика `PlayerState.reputation`
+
+`PlayerState.reputation[factionId]` технически хранится в состоянии игрока, но семантически это **репутация игрока у фракции** `factionId`. Это не faction-to-player storage и не личное отношение NPC. В Phase 3 эти faction opinions должны передаваться в `NpcContext`; сейчас `NpcContext` использует только `PersistentInstance.relations`.
+
 ### 3.2. TD-80 Phase 2c — торговая репутация
 
-| Событие | Изменение | Сторона |
-|---|---|---|
-| `TradeEvent` при покупке/продаже игрока с NPC | `+1` только в `npc.relations[playerId]` | NPC (`actor = npcInstanceId`) к игроку (`target = playerId`) |
+| Событие | Actor | Target | Storage | Изменение |
+|---|---|---|---|---|
+| `TradeEvent` при успешной покупке | playerId | factionId из `Market.factionId` | `PlayerState.reputation[factionId]` | `+1` |
+| `TradeEvent` при успешной продаже | playerId | factionId из `Market.factionId` | `PlayerState.reputation[factionId]` | `+1` |
 
-`TradeEvent(actorId, targetId, value, reason)` допустим только при конкретно разрешённых игроке и persistent NPC. Он не меняет `PlayerState.reputation`, faction-level relations, score, AI или `raidTendency`.
-
-**Блокер реализации:** текущий `MarketSlices` принимает только `facilityId`, а `Market` содержит `facilityId` и опциональный `factionId`. В этом потоке отсутствуют `npcInstanceId` владельца рынка и идентификатор игрока; следовательно, нельзя корректно построить `TradeEvent` без выдуманного actor ID. Phase 2c остановлена до появления явного NPC owner/instance context в market flow.
+`TradeEvent(actorId, targetId, value, reason)` публикуется только после успешной сделки. `Market.factionId` — data-driven mapping от `facilityId` к фракции; при пустом или отсутствующем `factionId` событие не публикуется, fallback не применяется. Торговля не меняет personal NPC relation, score, Flee/Pursue/Trade behavior, `raidTendency` или Phase 3 AI.
 
 ### 3.2. Что уже есть
 

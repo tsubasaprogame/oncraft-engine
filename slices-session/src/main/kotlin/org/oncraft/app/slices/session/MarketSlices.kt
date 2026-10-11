@@ -3,6 +3,10 @@ package org.oncraft.app.slices.session
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.oncraft.core.errors.Result
+import org.oncraft.event.model.EventBus
+import org.oncraft.event.model.EventFactory
+import org.oncraft.event.model.TradeEvent
+import org.oncraft.event.model.TradeReason
 import org.oncraft.market.engine.BuyResult
 import org.oncraft.market.engine.MarketEngine
 import org.oncraft.market.engine.SellResult
@@ -25,6 +29,7 @@ class MarketSlices(
     private val markets: Map<String, Market>,
     private val engine: MarketEngine,
     private val playerEngine: PlayerEngine,
+    private val eventBus: EventBus,
 ) {
     private val mutex = Mutex()
 
@@ -44,6 +49,7 @@ class MarketSlices(
             val result = engine.buy(state, market, templateId, qty)
             if (result is BuyResult.Success) {
                 playerEngine.restore(result.newState)
+                publishTrade(market, result.totalPrice, TradeReason.BUY)
             }
             result
         }
@@ -59,9 +65,24 @@ class MarketSlices(
             val result = engine.sell(state, market, instanceId, qty)
             if (result is SellResult.Success) {
                 playerEngine.restore(result.newState)
+                publishTrade(market, result.totalPrice, TradeReason.SELL)
             }
             result
         }
+
+    private fun publishTrade(market: Market, value: Long, reason: TradeReason) {
+        val factionId = market.factionId?.takeIf { it.isNotBlank() } ?: return
+        eventBus.publish(
+            TradeEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                actorId = playerEngine.playerId,
+                targetId = factionId,
+                value = value,
+                reason = reason,
+            )
+        )
+    }
 
     private suspend fun readPlayerState(): PlayerState.Active? {
         val current = playerEngine.current()
