@@ -78,6 +78,16 @@ import org.oncraft.ui.desktop.state.GalaxyLoadState
 import org.oncraft.ui.desktop.state.PlanetUiState
 import org.oncraft.ui.desktop.state.TasksData
 import org.oncraft.event.model.PlayerStateChangedEvent
+import org.oncraft.save.model.GameSaveService
+import org.oncraft.save.model.SaveFormat
+import org.oncraft.save.model.SaveMigrator
+import org.oncraft.save.model.SaveRegistry
+import org.oncraft.app.save.sections.InstanceSaveSection
+import org.oncraft.app.save.sections.InstanceSectionData
+import org.oncraft.app.save.sections.toInstance
+import com.fasterxml.jackson.module.kotlin.KotlinModule
+import java.nio.file.Path
+import java.nio.file.Paths
 
 fun main() = application {
     val windowState = rememberWindowState(
@@ -112,7 +122,46 @@ fun main() = application {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
                     val root = RootSlices.bootstrap(emptyArray())
-                    AppState.Ready(root)
+
+                    // TD-83: save system for UI-desktop
+                    val saveDir = Paths.get(System.getProperty("oncraft.saves.dir") ?: "saves")
+                    val saveRegistry = SaveRegistry().apply {
+                        register(InstanceSaveSection(root.session.instanceRegistry))
+                    }
+                    val gameSaveService = GameSaveService(
+                        saveDir = saveDir,
+                        registry = saveRegistry,
+                        playerNameProvider = { "Ranger" },
+                        migrator = SaveMigrator(emptyList(), SaveFormat.CURRENT_VERSION)
+                    )
+
+                    val onSave: (String) -> Unit = { slot: String ->
+                        when (val result = gameSaveService.save(slot)) {
+                            is Success -> println("[UI-Desktop] Saved to $slot: ${result.value}")
+                            is Failure -> System.err.println("[UI-Desktop] Save failed: ${result.error.message}")
+                        }
+                    }
+                    val onLoad: (String) -> Unit = { slot: String ->
+                        when (val result = gameSaveService.load(slot)) {
+                            is Success -> {
+                                val instancesNode = result.value.sections["instances"]
+                                if (instancesNode != null && !instancesNode.isNull) {
+                                    val instanceData = com.fasterxml.jackson.databind.ObjectMapper()
+                                        .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
+                                        .treeToValue(instancesNode, InstanceSectionData::class.java)
+                                    val loadedInstances = instanceData.instances.map { it.toInstance() }
+                                    root.session.instanceRegistry.load(loadedInstances)
+                                    println("[UI-Desktop] Loaded instances: ${loadedInstances.size}")
+                                } else {
+                                    println("[UI-Desktop] No instances in save: $slot")
+                                }
+                            }
+                            is Failure -> System.err.println("[UI-Desktop] Load failed: ${result.error.message}")
+                        }
+                    }
+
+                    val hasSave = gameSaveService.listSaves().isNotEmpty()
+                    AppState.Ready(root, onSave, onLoad, hasSave)
                 } catch (e: Exception) {
                     AppState.Error("Init failed: ${e.message}")
                 }
@@ -135,7 +184,12 @@ fun main() = application {
 }
 
 @Composable
-private fun OnCraftApp(root: RootSlices) {
+private fun OnCraftApp(
+    root: RootSlices,
+    onSave: (String) -> Unit = {},
+    onLoad: (String) -> Unit = {},
+    hasSave: Boolean = false
+) {
     // TD-74 Шов 3: оболочка приложения (счётчики, флаги, настройки) вынесена.
     // Создаётся с настройками из SettingsStore — читаем один раз при входе.
     val settingsStore = remember { org.oncraft.app.settings.SettingsStore(java.io.File(System.getProperty("oncraft.saves.dir") ?: "saves")) }
@@ -782,11 +836,13 @@ private fun OnCraftApp(root: RootSlices) {
         if (screen is Screen.MainMenu) {
             MainMenu(
                 messages = messages,
-                hasSave = false,
+                hasSave = hasSave,
                 onPlay = { navigateTo(Screen.Galaxy) },
                 onContinue = { navigateTo(Screen.Galaxy) },
                 onSettings = { appState.showSettings = true },
-                onExit = { kotlin.system.exitProcess(0) }
+                onExit = { kotlin.system.exitProcess(0) },
+                onSave = { onSave("slot1") },
+                onLoad = { onLoad("slot1") }
             )
             return
         }

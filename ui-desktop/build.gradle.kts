@@ -30,6 +30,9 @@ dependencies {
     implementation(project(":audio-engine"))
     implementation(project(":session-api"))
     implementation(project(":slices-root"))
+    implementation(project(":save-model"))
+    implementation(project(":world-engine"))
+    implementation(libs.jackson.module.kotlin)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }

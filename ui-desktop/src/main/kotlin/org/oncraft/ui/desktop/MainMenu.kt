@@ -31,6 +31,7 @@ import org.oncraft.ui.desktop.render.AssetResolver
 /**
  * c.9.1: главное меню.
  * Play / Continue / Settings / Exit. Фон — galaxy, версия в углу.
+ * TD-83: Save / Load кнопки.
  */
 @Composable
 fun MainMenu(
@@ -40,6 +41,8 @@ fun MainMenu(
     onContinue: () -> Unit,
     onSettings: () -> Unit,
     onExit: () -> Unit,
+    onSave: () -> Unit = {},
+    onLoad: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -109,6 +112,22 @@ fun MainMenu(
                 primary = !hasSave
             )
             Spacer(Modifier.height(12.dp))
+
+            // TD-83: Save / Load кнопки
+            MenuButton(
+                label = "Save",
+                onClick = onSave,
+                primary = false
+            )
+            Spacer(Modifier.height(12.dp))
+            MenuButton(
+                label = "Load",
+                onClick = onLoad,
+                primary = false,
+                enabled = hasSave
+            )
+            Spacer(Modifier.height(12.dp))
+
             MenuButton(
                 label = messages.get("menu.settings"),
                 onClick = onSettings,
@@ -138,13 +157,15 @@ fun MainMenu(
 private fun MenuButton(
     label: String,
     onClick: () -> Unit,
-    primary: Boolean
+    primary: Boolean,
+    enabled: Boolean = true
 ) {
     SoundButton(
         onClick = onClick,
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
             containerColor = if (primary) Color(0xFF6A5AE0) else Color(0x44FFFFFF)
-        )
+        ),
+        enabled = enabled
     ) {
         Box(
             modifier = Modifier.width(240.dp),
@@ -152,7 +173,7 @@ private fun MenuButton(
         ) {
             Text(
                 text = label,
-                color = Color.White,
+                color = if (enabled) Color.White else Color.Gray,
                 fontSize = 18.sp,
                 fontWeight = if (primary) FontWeight.Bold else FontWeight.Normal
             )
