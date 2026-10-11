@@ -58,7 +58,8 @@ class TradeAndFleeConsiderationTest {
         nearby: List<ShipInSpace> = emptyList(),
         registry: InstanceRegistry? = null,
         fleeing: Boolean = false,
-        system: StarSystem = systemWithStation()
+        system: StarSystem = systemWithStation(),
+        reputation: ReputationSnapshot = ReputationSnapshot.empty()
     ): NpcContext {
         val state = NpcState(role = role, goal = goal, isFleeing = fleeing)
         return NpcContext(
@@ -70,7 +71,8 @@ class TradeAndFleeConsiderationTest {
             currentGoal = goal,
             registry = registry,
             isHostile = org.oncraft.combat.model.TestFactions.isHostile,
-            rng = Random(1)
+            rng = Random(1),
+            reputation = reputation
         )
     }
 
@@ -338,6 +340,40 @@ class TradeAndFleeConsiderationTest {
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
         val goal = FleeConsideration.propose(c)
         assertTrue(goal is NpcGoal.FleeFrom, "No options → FleeFrom. Got: $goal")
+    }
+
+    // ---- TD-80/3b: reputation boost for flee ----
+
+    @Test
+    fun `flee score boosted for hostile opinion below threshold`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val rep = ReputationSnapshot(
+            actorId = "t1",
+            factionReputation = mapOf("pirates" to -50)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, reputation = rep)
+        assertEquals(1.35f, FleeConsideration.score(c), 0.001f)
+    }
+
+    @Test
+    fun `flee score unchanged for neutral opinion`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val rep = ReputationSnapshot(
+            actorId = "t1",
+            factionReputation = mapOf("pirates" to 0)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, reputation = rep)
+        assertEquals(0.9f, FleeConsideration.score(c))
     }
 
     // ---- Фракции (TD-81 Step A) ----
