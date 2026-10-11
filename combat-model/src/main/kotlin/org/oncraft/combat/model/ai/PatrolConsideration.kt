@@ -16,8 +16,8 @@ import kotlin.random.Random
  *  - `Patrol → Patrol` (циклический обход, состояние хранится в goal);
  *  - иначе → `Idle`.
  *
- * Старый `decidePatrol` НЕ реагирует на угрозы — значит и здесь Patrol всегда выигрывает
- * (score фиксирован 1.0; при весе PATROL=0.6 это 0.6 > FLEE max 0.9*0.3=0.27).
+ * Patrol уступает при близкой враждебной угрозе: score снижается до 0.3, поэтому
+ * weighted Patrol 0.18 проигрывает weighted Flee 0.27.
  */
 object PatrolConsideration : Consideration {
 
@@ -26,7 +26,20 @@ object PatrolConsideration : Consideration {
 
     override val type = ConsiderationType.PATROL
 
-    override fun score(ctx: NpcContext): Float = 1.0f
+    override fun score(ctx: NpcContext): Float =
+        if (hasNearbyHostile(ctx)) 0.3f else 1.0f
+
+    private fun hasNearbyHostile(ctx: NpcContext): Boolean =
+        ctx.nearby.any { other ->
+            other.shipId != ctx.self.ship.shipId &&
+                ctx.hostile(ctx.self.ship.faction, other.faction) &&
+                NpcAiMath.distance(
+                    ctx.self.ship.positionFloat.first,
+                    ctx.self.ship.positionFloat.second,
+                    other.positionFloat.first,
+                    other.positionFloat.second
+                ) < FleeConsideration.THREAT_RADIUS
+        }
 
     override fun propose(ctx: NpcContext): NpcGoal? = when (val goal = ctx.self.state.goal) {
         is NpcGoal.Idle -> {

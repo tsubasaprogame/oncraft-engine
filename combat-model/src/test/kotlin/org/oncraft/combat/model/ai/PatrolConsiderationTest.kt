@@ -62,6 +62,22 @@ class PatrolConsiderationTest {
     }
 
     @Test
+    fun `Patrol score reacts to nearby hostile threat`() {
+        val base = ctx(NpcGoal.Idle)
+        val hostile = ship("pirate").copy(
+            ship = ship("pirate").ship.copy(faction = "pirates"),
+            coordinates = Coordinates(100, 0)
+        )
+        val context = base.copy(
+            self = base.self.copy(ship = base.self.ship.copy(ship = base.self.ship.ship.copy(faction = "merchants"))),
+            nearby = listOf(hostile),
+            isHostile = { a, b -> a == "merchants" && b == "pirates" }
+        )
+
+        assertEquals(0.3f, PatrolConsideration.score(context))
+    }
+
+    @Test
     fun `NpcBrain PATROL in system chooses Patrol`() {
         NpcBrain.debugEnabled = false
         val goal = NpcBrain.decide(ctx(NpcGoal.Idle))
