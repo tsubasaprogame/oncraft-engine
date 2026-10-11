@@ -17,6 +17,7 @@ import org.oncraft.world.model.*
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -667,16 +668,20 @@ class SystemSessionNpcEdgeCasesTest {
         session.tick(5)
 
         val ship = session.state.findShip("trader_001")!!
-        // Landing Zone: цель обнулена, скорость = 0, позиция не меняется.
+        // Landing Zone: цель обнулена, скорость небольшая (следует за планетой),
+        // позиция слегка смещена (TD-85: ship follows planet during Landing).
         assertNull(ship.targetCoordinates, "Landing must clear target (autopilot off)")
-        assertEquals(Velocity.ZERO, ship.velocity, "Landing must zero velocity")
-        assertEquals(Coordinates(100, 100), ship.coordinates, "Ship must not move during Landing")
+        // TD-85: velocity не ZERO — корабль следует за планетой (~40 units/тик к станции 500,500).
+        assertNotEquals(Velocity.ZERO, ship.velocity, "Landing ship follows planet (TD-85)")
+        // Позиция смещена к станции (станция 500,500, старт 100,100 → drift ~200 за 5 тиков).
+        assertTrue(ship.coordinates.x > 100 && ship.coordinates.y > 100,
+            "Ship must drift toward station during Landing: got (${ship.coordinates})")
     }
 
     @Test
-    fun `Landing duration is 30 ticks`() {
-        // TD-79b (фикс L2): Landing = 30 тиков (1/3 хода).
-        assertEquals(30L, org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS)
+    fun `Landing duration is 10 ticks`() {
+        // TD-85: уменьшено с 30 до 10 — за 10 тиков планета сдвигается меньше.
+        assertEquals(10L, org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS)
     }
 
     @Test
@@ -842,14 +847,15 @@ class SystemSessionNpcEdgeCasesTest {
 
         val ship = session.state.findShip("trader_001")
         assertNotNull(ship, "Takeoff must create ShipInSpace")
-        // TD-81 (Landing Zone): корабль появляется на границе зоны (радиус 150) вокруг
+        // TD-81 (Landing Zone): корабль появляется на границе зоны (радиус 75) вокруг
         // объекта-ангара (900,100), НЕ в точных координатах и НЕ в центре карты.
+        // TD-85: LANDING_ZONE_RADIUS = 50, TAKEOFF_SPAWN_RADIUS = 75.
         val dx = (ship.coordinates.x - 900).toDouble()
         val dy = (ship.coordinates.y - 100).toDouble()
         val distToPlanet = kotlin.math.sqrt(dx * dx + dy * dy)
         assertTrue(
-            distToPlanet in 100.0..200.0,
-            "Ship must spawn at LANDING_ZONE_RADIUS (~150) from hangar object. Got ${ship.coordinates}, dist=$distToPlanet"
+            distToPlanet in 60.0..90.0,
+            "Ship must spawn at TAKEOFF_SPAWN_RADIUS (~75) from hangar object. Got ${ship.coordinates}, dist=$distToPlanet"
         )
     }
 

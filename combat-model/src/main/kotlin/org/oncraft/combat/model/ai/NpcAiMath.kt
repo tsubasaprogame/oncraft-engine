@@ -11,8 +11,9 @@ object NpcAiMath {
     /**
      * TD-81 (Landing Zone): радиус зоны посадки вокруг цели (КР2-стиль).
      * Корабль «растворяется» в этой зоне, не долетая до точных координат цели.
+     * TD-85: уменьшен с 80 до 50 — при freeze корабль ближе к планете, визуально меньше дрейфа.
      */
-    const val LANDING_ZONE_RADIUS: Double = 80.0
+    const val LANDING_ZONE_RADIUS: Double = 50.0
 
     /** TD-81: спавн при вылете — ВНЕ зоны посадки, чтобы не триггерить Landing сразу. */
     const val TAKEOFF_SPAWN_RADIUS: Double = LANDING_ZONE_RADIUS * 1.5
