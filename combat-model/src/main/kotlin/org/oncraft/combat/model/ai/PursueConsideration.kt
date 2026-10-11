@@ -100,7 +100,8 @@ object PursueConsideration : Consideration {
         ReputationDebugLog.log(
             "[ReputationDebug] pursue id=${ctx.self.ship.shipId} target=${targetId ?: "none"} " +
                 "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} " +
-                "would_pursue=${targetId != null}"
+                "would_pursue=${targetId != null}",
+            tick = ctx.tick
         )
     }
 
