@@ -40,6 +40,10 @@ object PursueConsideration : Consideration {
         val candidate = findLoneTrader(ctx)
         logReputationDiagnostic(ctx, candidate)
         if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return 0f
+        // TD-80/3c: не атакуем друзей — репутация > NEUTRAL_THRESHOLD
+        val targetShip = candidate?.let { targetId -> ctx.nearby.find { it.shipId == targetId } }
+        val opinion = targetShip?.faction?.let { ctx.reputation.factionReputation[it] } ?: 0
+        if (opinion > NpcAiMath.NEUTRAL_THRESHOLD) return 0f
         // TD-81 fix (Баг 2): во время cooldown после catch не выбираем Pursue —
         // иначе NpcBrain сразу вернёт Pursue и WaitAt живёт один тик.
         val goal = state.goal

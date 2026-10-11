@@ -56,7 +56,8 @@ class PursueConsiderationTest {
         state: NpcState,
         nearby: List<ShipInSpace>,
         registry: InstanceRegistry? = null,
-        tick: Long = 0
+        tick: Long = 0,
+        reputation: ReputationSnapshot = ReputationSnapshot.empty()
     ): NpcContext = NpcContext(
         self = NpcSelf(ship = selfShip, state = state, role = NpcRole.PIRATE),
         system = system(),
@@ -65,7 +66,8 @@ class PursueConsiderationTest {
         tick = tick,
         currentGoal = state.goal,
         registry = registry,
-        rng = Random(1)
+        rng = Random(1),
+        reputation = reputation
     )
 
     // ---- score ----
@@ -104,6 +106,53 @@ class PursueConsiderationTest {
             Triple("patrol-1", NpcRole.PATROL, 0f)
         ))
         assertEquals(0f, PursueConsideration.score(c))
+    }
+
+    // ---- TD-80/3c: reputation gate ----
+
+    @Test
+    fun `Pursue score 0 for friendly opinion above threshold`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
+        val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 1.0f)
+        val rep = ReputationSnapshot(
+            actorId = "p1",
+            factionReputation = mapOf("merchants" to 30)
+        )
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
+        ), reputation = rep)
+        assertEquals(0f, PursueConsideration.score(c))
+    }
+
+    @Test
+    fun `Pursue score unchanged for neutral opinion (= 0)`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
+        val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 1.0f)
+        val rep = ReputationSnapshot(
+            actorId = "p1",
+            factionReputation = mapOf("merchants" to 0)
+        )
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
+        ), reputation = rep)
+        assertEquals(1.0f, PursueConsideration.score(c))
+    }
+
+    @Test
+    fun `Pursue score unchanged for hostile opinion below threshold`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
+        val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 1.0f)
+        val rep = ReputationSnapshot(
+            actorId = "p1",
+            factionReputation = mapOf("merchants" to -50)
+        )
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
+        ), reputation = rep)
+        assertEquals(1.0f, PursueConsideration.score(c))
     }
 
     // ---- propose ----
