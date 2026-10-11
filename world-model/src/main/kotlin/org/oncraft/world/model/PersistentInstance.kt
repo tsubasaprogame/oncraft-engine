@@ -20,7 +20,8 @@ data class PersistentInstance(
     @JsonProperty("flags") val flags: Set<NpcFlag> = emptySet(),
     @JsonProperty("lastAttackTick") val lastAttackTick: Long? = null,
     @JsonProperty("lastInteractionTick") val lastInteractionTick: Long? = null,
-    @JsonProperty("relations") val relations: Map<String, NpcRelation> = emptyMap()
+    @JsonProperty("relations") val relations: Map<String, NpcRelation> = emptyMap(),
+    @JsonProperty("factionOpinions") val factionOpinions: Map<String, Int> = emptyMap()
 ) {
     init {
         require(instanceId.isNotBlank()) { "instanceId must not be blank" }

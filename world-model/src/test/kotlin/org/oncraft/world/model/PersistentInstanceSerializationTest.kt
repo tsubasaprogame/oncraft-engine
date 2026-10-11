@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import org.oncraft.entity.model.Coordinates
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PersistentInstanceSerializationTest {
     @Test
@@ -26,5 +27,35 @@ class PersistentInstanceSerializationTest {
             restored.relations["npc-2"]
         )
         assertEquals(-20, restored.relationFor("npc-2").reputation)
+    }
+
+    @Test
+    fun `factionOpinions default empty`() {
+        val instance = PersistentInstance(
+            instanceId = "npc-1",
+            blueprintId = "trader",
+            location = InstanceLocation.InSystem("sol", Coordinates(10, 20)),
+        )
+
+        assertTrue(instance.factionOpinions.isEmpty())
+    }
+
+    @Test
+    fun `factionOpinions round trip`() {
+        val instance = PersistentInstance(
+            instanceId = "npc-1",
+            blueprintId = "trader",
+            location = InstanceLocation.InSystem("sol", Coordinates(10, 20)),
+            factionOpinions = mapOf("rangers" to 30, "bandits" to -40),
+        )
+
+        val restored: PersistentInstance = jacksonObjectMapper().readValue(
+            jacksonObjectMapper().writeValueAsString(instance)
+        )
+
+        assertEquals("npc-1", restored.instanceId)
+        assertEquals(30, restored.factionOpinions["rangers"])
+        assertEquals(-40, restored.factionOpinions["bandits"])
+        assertEquals(2, restored.factionOpinions.size)
     }
 }
