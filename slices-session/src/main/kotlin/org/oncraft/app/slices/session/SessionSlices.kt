@@ -118,6 +118,7 @@ data class SessionSlices(
                 engine = MarketEngine,
                 playerEngine = playerEngine,
                 eventBus = core.eventBus,
+                systemIdResolver = { null } // TODO: resolve from current session
             )
 
             // 2a. Гарантировать наличие корабля у игрока.
