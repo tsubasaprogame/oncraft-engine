@@ -123,13 +123,7 @@ data class SessionSlices(
             }
             val playerShipId = playerShipRef.id
 
-            // 3. dialogueActionApplier через фабрику
-            val dialogueActionApplier = player.dialogueActionApplierFactory(
-                playerEngine,
-                domain.missionEngine,
-            )
-
-            // 4. Простые инстансы
+            // 3. Простые инстансы
             val instanceRegistry = InstanceRegistry()
             val systemSpawner = SystemSpawner(
                 blueprints = registry.blueprint,
@@ -137,6 +131,15 @@ data class SessionSlices(
                 instances = instanceRegistry,
             )
             val moduleWeaponResolver = ModuleWeaponResolver(registry.module)
+
+            // 4. Reputation adapter subscribes synchronously before gameplay publishers.
+            val reputationAdapter = ReputationEngineAdapter(
+                engine = domain.reputationEngine,
+                playerEngine = playerEngine,
+                instances = instanceRegistry,
+                eventBus = core.eventBus,
+            )
+            core.eventBus.subscribe(reputationAdapter)
 
             // 5. sessionLoader — реальный lazy-load систем.
             val systemsDir = config.systemsDir

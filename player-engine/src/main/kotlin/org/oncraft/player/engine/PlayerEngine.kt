@@ -155,7 +155,14 @@ class PlayerEngine(
         return currentState.inventory.totalCount(itemId)
     }
 
-    override suspend fun addReputation(factionId: String, delta: Int): Result<PlayerState> {
+    override suspend fun addReputation(factionId: String, delta: Int): Result<PlayerState> =
+        addReputationWithReason(factionId, delta, "player_reputation_changed")
+
+    suspend fun addReputationWithReason(
+        factionId: String,
+        delta: Int,
+        reason: String,
+    ): Result<PlayerState> {
         return try {
             require(factionId.isNotBlank()) { "Faction id must not be blank" }
             val currentRep = currentState.reputation[factionId] ?: 0
@@ -171,7 +178,7 @@ class PlayerEngine(
                 oldValue = currentRep,
                 newValue = newRep,
                 delta = delta,
-                reason = "player_reputation_changed"
+                reason = reason
             ))
 
             Result.Success(newState)
