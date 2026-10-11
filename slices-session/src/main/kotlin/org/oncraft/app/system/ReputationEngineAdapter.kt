@@ -4,10 +4,12 @@ import org.oncraft.event.model.EventBus
 import org.oncraft.event.model.GameEvent
 import org.oncraft.event.model.ProjectileHitEvent
 import org.oncraft.event.model.ShipKilledEvent
+import org.oncraft.event.model.TradeCompletedEvent
 import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.ProjectileHitRule
 import org.oncraft.reputation.engine.rules.ShipKilledRule
+import org.oncraft.reputation.engine.rules.TradeRule
 import org.oncraft.reputation.engine.rules.WeaponFiredRule
 import org.oncraft.reputation.model.ReputationContext
 import org.oncraft.reputation.model.ReputationDelta
@@ -19,7 +21,8 @@ import org.oncraft.world.model.InstanceLocation
 /**
  * Интеграционный слой: EventBus → ReputationEngine → InstanceRegistry.
  *
- * Подписывается на combat events (WeaponFiredEvent, ProjectileHitEvent, ShipKilledEvent),
+ * Подписывается на combat events (WeaponFiredEvent, ProjectileHitEvent, ShipKilledEvent)
+ * и market events (TradeCompletedEvent),
  * resolve shooter/target faction из SystemState,
  * получает witnesses из InstanceRegistry (только NPC в той же системе),
  * применяет deltas обратно в InstanceRegistry.
@@ -31,6 +34,7 @@ import org.oncraft.world.model.InstanceLocation
  * - WeaponFiredEvent/shooterId, targetId, systemId (добавлен в 3e-1).
  * - ProjectileHitEvent/shooterId, targetId, systemId (добавлен в 3e-1).
  * - ShipKilledEvent/shooterId, targetId, targetFaction, systemId (был, дополнен в 3e-2).
+ * - TradeCompletedEvent/playerId, marketFaction, systemId, type, templateId, qty (добавлен в 3e-3).
  */
 class ReputationEngineAdapter(
     private val engine: ReputationEngine,
@@ -44,6 +48,7 @@ class ReputationEngineAdapter(
         engine.register(WeaponFiredRule())
         engine.register(ProjectileHitRule())
         engine.register(ShipKilledRule())
+        engine.register(TradeRule())
 
         // Subscribe to combat events
         eventBus.subscribe("combat.weapon_fired") { event ->
@@ -61,6 +66,13 @@ class ReputationEngineAdapter(
         eventBus.subscribe("combat.ship_killed") { event ->
             if (event is ShipKilledEvent) {
                 handleShipKilled(event)
+            }
+        }
+
+        // Subscribe to market events
+        eventBus.subscribe("market.trade_completed") { event ->
+            if (event is TradeCompletedEvent) {
+                handleTradeCompleted(event)
             }
         }
     }
@@ -169,6 +181,43 @@ class ReputationEngineAdapter(
     }
 
     /**
+     * Обработать TradeCompletedEvent:
+     * 1. Получить witnesses из InstanceRegistry (NPC в той же системе).
+     * 2. Вызвать engine.process() с witnesses.
+     * 3. Применить deltas к InstanceRegistry.
+     *
+     * Delta: witness faction (той же фракции, что market) → +1 о фракции игрока.
+     */
+    private fun handleTradeCompleted(event: TradeCompletedEvent) {
+        val systemId = event.systemId
+        if (systemId.isEmpty()) return
+
+        val systemState = systemStateProvider(systemId) ?: return
+
+        val marketFaction = event.marketFaction
+
+        // Skip: player faction — игрок не может торговать сам с собой.
+        if (marketFaction == "player") return
+        if (marketFaction == null) return
+
+        // Для торговли witnesses = все NPC в системе (не фильтруем по фракции).
+        // TradeRule сам отфильтрует witnesses.marketFaction == event.marketFaction.
+        val witnesses = resolveWitnessesForTrade(event, systemId)
+
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = systemState.tick,
+            playerId = event.playerId,
+            shooterFaction = null,
+            targetFaction = marketFaction,
+            witnesses = witnesses
+        )
+
+        val deltas = engine.process(event, context)
+        applyDeltas(deltas)
+    }
+
+    /**
      * Resolve faction для shipId из SystemState.
      * Если ship не найден — null.
      */
@@ -224,10 +273,26 @@ class ReputationEngineAdapter(
     }
 
     /**
+     * Resolve witnesses для TradeCompletedEvent.
+     * Все NPC в системе — свидетели торговли.
+     * TradeRule сам отфильтрует по factionId.
+     */
+    private fun resolveWitnessesForTrade(
+        event: TradeCompletedEvent,
+        systemId: String
+    ): List<WitnessRef> {
+        return instanceRegistry.all()
+            .filter { it.isAlive }
+            .filter { it.location is InstanceLocation.InSystem }
+            .filter { (it.location as InstanceLocation.InSystem).systemId == systemId }
+            .map { WitnessRef(it.instanceId, it.factionId ?: "unknown") }
+    }
+
+    /**
      * Применить ReputationDelta к InstanceRegistry.
      * Для каждого actorId → delta: обновить relations (personal reputation).
      *
-     * factionOpinions будет заполнен отдельной под-фазой (3e-3+).
+     * factionOpinions будет заполнен отдельной под-фазой (3e-4+).
      * Сейчас пишем в relations (personal), что является partial implementation.
      */
     private fun applyDeltas(deltas: List<ReputationDelta>) {

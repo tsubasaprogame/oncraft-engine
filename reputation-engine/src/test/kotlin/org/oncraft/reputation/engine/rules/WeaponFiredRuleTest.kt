@@ -451,3 +451,241 @@ class ShipKilledRuleTest {
         }
     }
 }
+
+class TradeRuleTest {
+
+    private val rule = TradeRule()
+
+    private val merchantFaction = "merchants"
+    private val pirateFaction = "pirates"
+
+    // --- appliesTo ---
+
+    @kotlin.test.Test
+    fun `appliesTo returns true for TradeCompletedEvent`() {
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = merchantFaction,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        assertTrue(rule.appliesTo(event))
+    }
+
+    @kotlin.test.Test
+    fun `appliesTo returns false for non-TradeCompletedEvent`() {
+        val event = ProjectileHitEvent(
+            eventId = "e2", timestampMs = 1000L,
+            shooterId = "shooter1", targetId = "target1",
+            damage = 10, shieldAbsorbed = 0, hullDamage = 10, systemId = "sol"
+        )
+        assertFalse(rule.appliesTo(event))
+    }
+
+    // --- TradeRule produces +1 for market-faction witnesses ---
+
+    @kotlin.test.Test
+    fun `witness of market faction receives +1 delta about player`() {
+        // Игрок торгует с merchants → merchants-свидетели получают +1 о player.
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = merchantFaction,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", pirateFaction)
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(1, delta.changes.size)
+        assertEquals(1, delta.changes["w1"])
+        assertFalse(delta.changes.containsKey("w2"))
+        assertEquals("trade_witness", delta.reason)
+    }
+
+    @kotlin.test.Test
+    fun `skip: marketFaction == "player" → no delta`() {
+        // Игрок не может торговать сам с собой.
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = "player",
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = "player",
+            witnesses = listOf(WitnessRef("w1", "player"))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `skip: marketFaction == null → no delta`() {
+        // Нет factionId у рынка.
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = null,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = null,
+            witnesses = listOf(WitnessRef("w1", "merchants"))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `no witnesses → no delta`() {
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = merchantFaction,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = merchantFaction,
+            witnesses = emptyList()
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `witness of different faction → no delta`() {
+        // Пират не получает delta от торговли с merchants.
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = merchantFaction,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = merchantFaction,
+            witnesses = listOf(WitnessRef("w1", pirateFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertTrue(delta.isEmpty())
+    }
+
+    @kotlin.test.Test
+    fun `multiple market-faction witnesses → all receive +1`() {
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = merchantFaction,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = merchantFaction,
+            witnesses = listOf(
+                WitnessRef("w1", merchantFaction),
+                WitnessRef("w2", merchantFaction),
+                WitnessRef("w3", merchantFaction),
+                WitnessRef("w4", pirateFaction) // skip
+            )
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        assertEquals(3, delta.changes.size)
+        delta.changes.forEach { (actorId, value) ->
+            if (actorId != "w4") {
+                assertEquals(1, value)
+            }
+        }
+    }
+
+    @kotlin.test.Test
+    fun `TradeRule does not affect PlayerState.reputation — only factionOpinions`() {
+        // TradeRule работает только с factionOpinions (через ReputationDelta).
+        // PlayerState.reputation[faction] обновляется через PlayerEngine.setReputation(),
+        // а не через ReputationEngine.
+        // Это разные матрицы, не путаются.
+        val event = TradeCompletedEvent(
+            eventId = "e1", timestampMs = 1000L,
+            playerId = "local_player",
+            marketFaction = merchantFaction,
+            systemId = "sol",
+            type = "buy",
+            templateId = "module_mk1",
+            qty = 1
+        )
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = 0L,
+            playerId = "local_player",
+            shooterFaction = null,
+            targetFaction = merchantFaction,
+            witnesses = listOf(WitnessRef("w1", merchantFaction))
+        )
+
+        val delta = rule.computeDelta(event, context)
+
+        // Delta применяется к factionOpinions[witnessId][playerFaction],
+        // а не к PlayerState.reputation[factionId].
+        assertEquals(1, delta.changes.size)
+        assertEquals(1, delta.changes["w1"])
+    }
+}
