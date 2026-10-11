@@ -48,25 +48,36 @@ object FleeConsideration : Consideration {
         val currentGoal = ctx.self.state.goal
 
         // TD-81 (Фикс Landing Bug): если уже в FleeFrom с целью — проверяем прибытие
-        if (currentGoal is NpcGoal.FleeFrom && currentGoal.targetObjectId != null) {
-            when (currentGoal.targetKind) {
-                org.oncraft.world.model.FleeTargetKind.JUMP -> {
-                    // SystemSession обработает прибытие к jump point
-                    return currentGoal
-                }
-                org.oncraft.world.model.FleeTargetKind.HANGAR -> {
-                    val distToTarget = distanceToObject(ship, currentGoal.targetObjectId, ctx)
-                    if (distToTarget != null && distToTarget < NpcAiMath.LANDING_ZONE_RADIUS) {
-                        // Прибыли к СВОЕЙ цели — садимся
-                        if (DEBUG_LANDING_ZONE) {
-                            val role = ctx.self.role
-                            println("[t=${ctx.tick}] LANDING TRIGGER (FLEE): ${ship.shipId.take(8)} role=$role " +
-                                "obj=${currentGoal.targetObjectId} dist=${distToTarget.toInt()} pos=(${ship.positionFloat})")
-                        }
-                        return NpcGoal.DockAt(currentGoal.targetObjectId, reason = DockReason.FLEE)
+        if (currentGoal is NpcGoal.FleeFrom) {
+            val targetObjectId = currentGoal.targetObjectId
+            if (targetObjectId != null) {
+                when (currentGoal.targetKind) {
+                    org.oncraft.world.model.FleeTargetKind.JUMP -> {
+                        // SystemSession обработает прибытие к jump point
+                        return currentGoal
                     }
-                    // Ещё не прибыли — продолжаем flee
-                    return currentGoal
+                    org.oncraft.world.model.FleeTargetKind.HANGAR -> {
+                        val distToTarget = distanceToObject(ship, targetObjectId, ctx)
+                        if (distToTarget != null && distToTarget < NpcAiMath.LANDING_ZONE_RADIUS) {
+                            // Прибыли к СВОЕЙ цели — садимся
+                            if (DEBUG_LANDING_ZONE) {
+                                val role = ctx.self.role
+                                println("[t=${ctx.tick}] LANDING TRIGGER (FLEE): ${ship.shipId.take(8)} role=$role " +
+                                    "obj=$targetObjectId dist=${distToTarget.toInt()} pos=(${ship.positionFloat})")
+                            }
+                            return NpcGoal.DockAt(targetObjectId, reason = DockReason.FLEE)
+                        }
+                        // Ещё не прибыли — продолжаем flee
+                        return currentGoal
+                    }
+                }
+            }
+            // Fallback: FleeFrom без цели, но уже у ангара → DockAt
+            val nearHangar = nearestHangarId(ctx)
+            if (nearHangar != null) {
+                val distToHangar = distanceToObject(ship, nearHangar, ctx)
+                if (distToHangar != null && distToHangar < NpcAiMath.LANDING_ZONE_RADIUS) {
+                    return NpcGoal.DockAt(nearHangar, reason = DockReason.FLEE)
                 }
             }
         }
@@ -85,6 +96,11 @@ object FleeConsideration : Consideration {
         // Приоритет 2: ангар (станция/медленная планета)
         val nearestHangar = nearestHangarId(ctx)
         if (nearestHangar != null) {
+            // Уже у ангара → сразу DockAt
+            val distToHangar = distanceToObject(ship, nearestHangar, ctx)
+            if (distToHangar != null && distToHangar < NpcAiMath.LANDING_ZONE_RADIUS) {
+                return NpcGoal.DockAt(nearestHangar, reason = DockReason.FLEE)
+            }
             return NpcGoal.FleeFrom(
                 shipId = threat,
                 targetObjectId = nearestHangar,

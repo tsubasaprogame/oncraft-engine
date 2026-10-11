@@ -91,6 +91,16 @@ data class StarSystem @JsonCreator constructor(
         planets + planets.flatMap { it.moons }
 
     /**
+     * TD-81 (Фикс 2): период орбиты объекта в тиках (планета/луна).
+     * null — станция или отсутствие орбиты (статичный/неизвестный).
+     */
+    fun periodOf(objectId: String): Long? {
+        findPlanet(objectId)?.let { return it.orbit?.periodTicks }
+        findMoon(objectId)?.let { return it.orbit?.periodTicks }
+        return null
+    }
+
+    /**
      * TD-79b: позиция объекта на данный tick (планета/луна). null — не найден.
      */
     fun positionOf(objectId: String, tick: Long): org.oncraft.entity.model.Coordinates? {

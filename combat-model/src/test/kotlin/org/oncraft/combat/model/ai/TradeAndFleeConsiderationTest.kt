@@ -177,8 +177,8 @@ class TradeAndFleeConsiderationTest {
     @Test
     fun `Flee switches to DockAt when autopilot arrived close to hangar`() {
         // TD-81 fix (Баг 1): target==null И близко к ангару → считаем прибывшим → DockAt.
-        // Торговец в 100 units от станции (1000,1000), threshold=50 → 100 < 150 (threshold*3).
-        val trader = ship("t1", 900, 1000, ControllerType.AI_TRADER, "merchants")
+        // Торговец в 70 units от станции (1000,1000), dist < LANDING_ZONE_RADIUS (80).
+        val trader = ship("t1", 930, 1000, ControllerType.AI_TRADER, "merchants")
             .copy(targetCoordinates = null)
         val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
         val reg = registryWith(
@@ -187,7 +187,7 @@ class TradeAndFleeConsiderationTest {
         )
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
         val goal = FleeConsideration.propose(c)
-        assertTrue(goal is NpcGoal.DockAt, "Arrived near hangar (target null, dist 100) → DockAt. Got: $goal")
+        assertTrue(goal is NpcGoal.DockAt, "Arrived near hangar (target null, dist 70) → DockAt. Got: $goal")
     }
 
     @Test
@@ -203,6 +203,26 @@ class TradeAndFleeConsiderationTest {
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
         val goal = FleeConsideration.propose(c)
         assertTrue(goal is NpcGoal.FleeFrom, "Fresh spawn far away must keep fleeing. Got: $goal")
+    }
+
+    @Test
+    fun `Trade triggers DockAt inside landing zone not at exact position`() {
+        // TD-81 (Landing Zone): dist < 80 → DockAt, хотя до точных координат далеко.
+        val trader = ship("t1", 930, 1000, ControllerType.AI_TRADER, "merchants") // 70 от станции (1000,1000)
+        val goal = NpcGoal.TravelTo("station-1", initialDistance = 900.0)
+        val c = ctx(trader, NpcRole.TRADER, goal = goal)
+        val next = TradeConsideration.propose(c)
+        assertTrue(next is NpcGoal.DockAt, "Inside zone (70 < 80) → DockAt. Got: $next")
+    }
+
+    @Test
+    fun `Trade does not dock outside landing zone`() {
+        // dist = 300 > 150 → продолжаем TravelTo.
+        val trader = ship("t1", 700, 1000, ControllerType.AI_TRADER, "merchants")
+        val goal = NpcGoal.TravelTo("station-1", initialDistance = 900.0)
+        val c = ctx(trader, NpcRole.TRADER, goal = goal)
+        val next = TradeConsideration.propose(c)
+        assertTrue(next is NpcGoal.TravelTo, "Outside zone (300 > 150) → keep TravelTo. Got: $next")
     }
 
     // ---- Фикс 1: flee → jump point ----
@@ -244,6 +264,78 @@ class TradeAndFleeConsiderationTest {
         val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
         val goal = FleeConsideration.propose(c)
         assertTrue(goal !is NpcGoal.JumpTo, "Far jump point → not JumpTo. Got: $goal")
+    }
+
+    // ---- Фикс 2: flee без лун ----
+
+    @Test
+    fun `Flee chooses station as target`() {
+        // Станция есть → она цель побега (отдельно от jump point).
+        val sys = StarSystem(
+            id = "sys", name = "Sys", width = 2000, height = 2000,
+            stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(1000, 1000)))
+        )
+        val trader = ship("t1", 930, 1000, ControllerType.AI_TRADER, "merchants").copy(targetCoordinates = null)
+        val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1.0f))
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.DockAt, "Station near (dist 70 < 80) → DockAt. Got: $goal")
+        assertEquals("station-1", (goal as NpcGoal.DockAt).stationId)
+    }
+
+    @Test
+    fun `Flee ignores fast moon as hangar target`() {
+        // Луна с малым periodTicks (< 2000) — НЕ цель. Станции/медленных планет нет → FleeFrom.
+        val fastMoon = Moon(
+            id = "fast-moon", name = "fast-moon", radius = 10,
+            orbit = Orbit(centerX = 1000.0, centerY = 1000.0, radius = 100.0, periodTicks = 500L),
+            facilities = listOf(Facility(id = "sp", name = "sp", type = FacilityType.SPACEPORT))
+        )
+        val planet = Planet(
+            id = "p-host", name = "p-host", type = PlanetType.GAS_GIANT,
+            coordinates = Coordinates(1000, 1000), radius = 100,
+            orbit = null, facilities = emptyList(), moons = listOf(fastMoon)
+        )
+        val sys = StarSystem(id = "sys", name = "Sys", width = 2000, height = 2000, planets = listOf(planet))
+        val trader = ship("t1", 900, 1000, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1.0f))
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.FleeFrom, "Only fast moon available → must flee, not dock. Got: $goal")
+    }
+
+    @Test
+    fun `Flee uses slow planet as hangar target`() {
+        // Планета periodTicks > 2000 → допустимая цель.
+        val planet = Planet(
+            id = "slow-planet", name = "slow-planet", type = PlanetType.ROCKY,
+            coordinates = Coordinates(1000, 1000), radius = 50,
+            orbit = Orbit(centerX = 1000.0, centerY = 1000.0, radius = 10.0, periodTicks = 5000L),
+            facilities = listOf(Facility(id = "sp", name = "sp", type = FacilityType.SPACEPORT)),
+            moons = emptyList()
+        )
+        val sys = StarSystem(id = "sys", name = "Sys", width = 2000, height = 2000, planets = listOf(planet))
+        val trader = ship("t1", 950, 1000, ControllerType.AI_TRADER, "merchants").copy(targetCoordinates = null)
+        val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1.0f))
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.DockAt, "Slow planet → DockAt. Got: $goal")
+        assertEquals("slow-planet", (goal as NpcGoal.DockAt).stationId)
+    }
+
+    @Test
+    fun `Flee falls back to FleeFrom when no valid hangar and no jump`() {
+        // Ни станций, ни медленных планет, ни jump point → FleeFrom (fallback).
+        val sys = StarSystem(id = "sys", name = "Sys", width = 2000, height = 2000)
+        val trader = ship("t1", 900, 1000, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 850, 1000, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1.0f))
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.FleeFrom, "No options → FleeFrom. Got: $goal")
     }
 
     // ---- Фракции (TD-81 Step A) ----
