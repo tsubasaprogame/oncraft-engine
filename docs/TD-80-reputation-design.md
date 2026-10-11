@@ -179,6 +179,16 @@ effectiveOpinion = factionOpinion * 0.6 + personalOpinion * 0.4
 
 Событие должно содержать достаточно данных для определения субъекта и цели. Если оно содержит только `shipId`, обработчик должен уметь разрешить его в стабильный persistent instance и фракцию либо безопасно проигнорировать событие с диагностикой.
 
+### 3.2. TD-80 Phase 2c — торговая репутация
+
+| Событие | Изменение | Сторона |
+|---|---|---|
+| `TradeEvent` при покупке/продаже игрока с NPC | `+1` только в `npc.relations[playerId]` | NPC (`actor = npcInstanceId`) к игроку (`target = playerId`) |
+
+`TradeEvent(actorId, targetId, value, reason)` допустим только при конкретно разрешённых игроке и persistent NPC. Он не меняет `PlayerState.reputation`, faction-level relations, score, AI или `raidTendency`.
+
+**Блокер реализации:** текущий `MarketSlices` принимает только `facilityId`, а `Market` содержит `facilityId` и опциональный `factionId`. В этом потоке отсутствуют `npcInstanceId` владельца рынка и идентификатор игрока; следовательно, нельзя корректно построить `TradeEvent` без выдуманного actor ID. Phase 2c остановлена до появления явного NPC owner/instance context в market flow.
+
 ### 3.2. Что уже есть
 
 Согласно исходному `docs/TD-80-reputation.md`, в проекте уже присутствуют:
