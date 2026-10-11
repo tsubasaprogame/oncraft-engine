@@ -76,6 +76,7 @@ fun main(args: Array<String>) {
             sessionLoader = root.session.sessionLoader,
             instanceRestoreHook = { instances ->
                 root.session.instanceRegistry.load(instances)
+                root.session.sessionCache.clear()
             }
         )
 

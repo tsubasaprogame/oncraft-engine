@@ -20,9 +20,7 @@ class InstanceSaveSection(
     override val sectionVersion: Int = 1
 
     override fun serialize(): Any {
-        return InstanceSectionData(
-            instances = registry.all().map { it.toSaveDto() }
-        )
+        return registry.all()
     }
 }
 
