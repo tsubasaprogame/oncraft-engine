@@ -3,9 +3,11 @@ package org.oncraft.app.system
 import org.oncraft.event.model.EventBus
 import org.oncraft.event.model.GameEvent
 import org.oncraft.event.model.ProjectileHitEvent
+import org.oncraft.event.model.ShipKilledEvent
 import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.ProjectileHitRule
+import org.oncraft.reputation.engine.rules.ShipKilledRule
 import org.oncraft.reputation.engine.rules.WeaponFiredRule
 import org.oncraft.reputation.model.ReputationContext
 import org.oncraft.reputation.model.ReputationDelta
@@ -17,7 +19,7 @@ import org.oncraft.world.model.InstanceLocation
 /**
  * Интеграционный слой: EventBus → ReputationEngine → InstanceRegistry.
  *
- * Подписывается на combat events (WeaponFiredEvent, ProjectileHitEvent),
+ * Подписывается на combat events (WeaponFiredEvent, ProjectileHitEvent, ShipKilledEvent),
  * resolve shooter/target faction из SystemState,
  * получает witnesses из InstanceRegistry (только NPC в той же системе),
  * применяет deltas обратно в InstanceRegistry.
@@ -28,6 +30,7 @@ import org.oncraft.world.model.InstanceLocation
  * Event structure:
  * - WeaponFiredEvent/shooterId, targetId, systemId (добавлен в 3e-1).
  * - ProjectileHitEvent/shooterId, targetId, systemId (добавлен в 3e-1).
+ * - ShipKilledEvent/shooterId, targetId, targetFaction, systemId (был, дополнен в 3e-2).
  */
 class ReputationEngineAdapter(
     private val engine: ReputationEngine,
@@ -40,6 +43,7 @@ class ReputationEngineAdapter(
         // Register rules
         engine.register(WeaponFiredRule())
         engine.register(ProjectileHitRule())
+        engine.register(ShipKilledRule())
 
         // Subscribe to combat events
         eventBus.subscribe("combat.weapon_fired") { event ->
@@ -51,6 +55,12 @@ class ReputationEngineAdapter(
         eventBus.subscribe("combat.projectile_hit") { event ->
             if (event is ProjectileHitEvent) {
                 handleProjectileHit(event)
+            }
+        }
+
+        eventBus.subscribe("combat.ship_killed") { event ->
+            if (event is ShipKilledEvent) {
+                handleShipKilled(event)
             }
         }
     }
@@ -119,6 +129,46 @@ class ReputationEngineAdapter(
     }
 
     /**
+     * Обработать ShipKilledEvent:
+     * 1. Resolve shooter/victim faction из SystemState.
+     * 2. Получить witnesses из InstanceRegistry (NPC в той же системе).
+     * 3. Вызвать engine.process() с witnesses.
+     * 4. Применить deltas к InstanceRegistry.
+     *
+     * Delta: witness faction (той же фракции, что victim) → -25 о фракции attacker'а.
+     */
+    private fun handleShipKilled(event: ShipKilledEvent) {
+        val systemId = event.systemId
+        if (systemId.isEmpty()) return
+
+        val systemState = systemStateProvider(systemId) ?: return
+
+        // ShooterId == targetId → самоубийство/неизвестный убийца → skip.
+        if (event.shooterId == event.targetId) return
+
+        val shooterFaction = resolveFaction(event.shooterId, systemState)
+        val victimFaction = event.targetFaction
+
+        if (shooterFaction == null || victimFaction == null) return
+
+        val witnesses = resolveWitnessesForShipKilled(
+            event, systemId, shooterFaction, victimFaction
+        )
+
+        val context = ReputationContext(
+            currentReputation = emptyMap(),
+            currentTick = systemState.tick,
+            playerId = "local_player",
+            shooterFaction = shooterFaction,
+            targetFaction = victimFaction,
+            witnesses = witnesses
+        )
+
+        val deltas = engine.process(event, context)
+        applyDeltas(deltas)
+    }
+
+    /**
      * Resolve faction для shipId из SystemState.
      * Если ship не найден — null.
      */
@@ -153,12 +203,32 @@ class ReputationEngineAdapter(
     }
 
     /**
+     * Resolve witnesses для ShipKilledEvent.
+     * Аналогично resolveWitnesses, но использует shooterId/targetId из ShipKilledEvent.
+     */
+    private fun resolveWitnessesForShipKilled(
+        event: ShipKilledEvent,
+        systemId: String,
+        shooterFaction: String,
+        victimFaction: String
+    ): List<WitnessRef> {
+        // Skip: внутрифракционная резня — нет смысла в witnesses.
+        if (shooterFaction == victimFaction) return emptyList()
+
+        return instanceRegistry.all()
+            .filter { it.isAlive }
+            .filter { it.location is InstanceLocation.InSystem }
+            .filter { (it.location as InstanceLocation.InSystem).systemId == systemId }
+            .filter { it.instanceId != event.shooterId && it.instanceId != event.targetId }
+            .map { WitnessRef(it.instanceId, it.factionId ?: "unknown") }
+    }
+
+    /**
      * Применить ReputationDelta к InstanceRegistry.
      * Для каждого actorId → delta: обновить relations (personal reputation).
      *
-     * TODO (3e-2): factionOpinions — отдельное поле в PersistentInstance.
-     * Сейчас: пишем в relations (personal), что является partial implementation.
-     * factionOpinions будет заполнен отдельной под-фазой.
+     * factionOpinions будет заполнен отдельной под-фазой (3e-3+).
+     * Сейчас пишем в relations (personal), что является partial implementation.
      */
     private fun applyDeltas(deltas: List<ReputationDelta>) {
         for (delta in deltas) {
@@ -188,6 +258,7 @@ class ReputationEngineAdapter(
         return when (this) {
             is WeaponFiredEvent -> shooterId
             is ProjectileHitEvent -> shooterId
+            is ShipKilledEvent -> shooterId
             else -> ""
         }
     }
@@ -199,6 +270,7 @@ class ReputationEngineAdapter(
         return when (this) {
             is WeaponFiredEvent -> targetId
             is ProjectileHitEvent -> targetId
+            is ShipKilledEvent -> targetId
             else -> ""
         }
     }
