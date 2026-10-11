@@ -405,6 +405,10 @@ Resolver читает `PersistentInstance.relations`, `PlayerState.reputation` �
 
 UI не должен быть источником истины: только отображать состояние и диагностические snapshots.
 
+### TODO: диалоги с NPC в космосе
+
+Нужно добавить UX для диалогов с NPC в космосе. После этого `DialogueAction.AddReputation` можно будет проверить end-to-end в боевом сценарии. До появления UX-потока Фаза 2a покрыта unit-тестами adapter, `ReputationChangedEvent` и проекции relation; отсутствие визуальной проверки диалогов не блокирует TD-80.
+
 ## 6. Что не входит в TD-80
 
 Не реализуются в рамках этой системы:
