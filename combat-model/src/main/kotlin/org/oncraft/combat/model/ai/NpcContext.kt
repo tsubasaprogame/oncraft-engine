@@ -7,6 +7,7 @@ import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
 import org.oncraft.world.model.NpcState
+import org.oncraft.world.model.ReputationSnapshot
 
 /**
  * TD-81 (Utility AI, этап 6.1): тип «рассмотрения» (consideration).
@@ -44,7 +45,7 @@ data class NpcContext(
     val hp: Int? = null,
     val cargo: Map<String, Int> = self.state.cargo,
     val credits: Int = self.state.credits,
-    val reputation: Map<String, Int> = emptyMap(),
+    val reputation: ReputationSnapshot = ReputationSnapshot.empty(),
     /** Реестр инстансов (для ролей/состояний соседей). Q1: зависимости — через контекст. */
     val registry: InstanceRegistry? = null,
     /** Функция враждебности фракций (data-driven). TD-81 Step A: единый источник. */
