@@ -141,6 +141,11 @@ data class SessionSlices(
             )
             core.eventBus.subscribe(reputationAdapter)
 
+            val dialogueActionApplier = player.dialogueActionApplierFactory(
+                playerEngine,
+                domain.missionEngine,
+            )
+
             // 5. sessionLoader — реальный lazy-load систем.
             val systemsDir = config.systemsDir
             val sessionCache = SessionCacheStore()
