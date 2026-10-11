@@ -22,6 +22,7 @@ import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.AttackRule
 import org.oncraft.reputation.engine.rules.DamageRule
 import org.oncraft.reputation.engine.rules.KillRule
+import org.oncraft.reputation.engine.rules.TradeRule
 
 /**
  * TD-6c: DomainSlices — engines (без UI).
@@ -53,6 +54,7 @@ data class DomainSlices(
                 register(AttackRule())
                 register(DamageRule())
                 register(KillRule())
+                register(TradeRule())
             }
             val itemResolver = ItemResolver(registry.template)
             val blueprintSpawner = BlueprintSpawner(

@@ -109,6 +109,7 @@ data class SessionSlices(
                 markets = registry.market,
                 engine = MarketEngine,
                 playerEngine = playerEngine,
+                eventBus = core.eventBus,
             )
 
             // 2a. Гарантировать наличие корабля у игрока.
