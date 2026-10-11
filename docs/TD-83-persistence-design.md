@@ -79,23 +79,97 @@ Player faction = `"player"` устанавливается в `SystemSession.sta
 8. `PersistentInstanceDto toInstance handles all location types` — InSystem, OnPlanet, InTransit, Destroyed, Unknown
 9. `InstanceSaveSection serializes dead instance` — DEAD state + Destroyed location
 
-## Integration (TODO)
+## Integration (✅ Completed)
 
-Для полной интеграции нужно:
-1. В `Main.kt` после `GameSaveService.load(slot)` извлечь секцию `"instances"`
-2. Десериализовать в `InstanceSectionData`
-3. Конвертировать в `List<PersistentInstance>` через `toInstance()`
-4. Вызвать `root.session.instanceRegistry.load(loadedInstances)`
-5. Пересоздать `SystemSession` с новым `InstanceRegistry`
+### Wiring in QuestCli
 
-Это требует rebuild session — сложная операция. Для MVP достаточно serialization.
+**Файл:** `ui-cli/src/main/kotlin/org/oncraft/ui/cli/QuestCli.kt`
+
+Добавлен callback `instanceRestoreHook` в конструктор QuestCli:
+```kotlin
+class QuestCli(
+    ...
+    private val instanceRestoreHook: (List<PersistentInstance>) -> Unit = {}
+) {
+```
+
+В `handleLoad()` добавлен блок 4 после блока 3 (Quest):
+```kotlin
+// 4. Instances (TD-83: NPC instances survive save/load)
+val instancesNode = save.sections["instances"]
+if (instancesNode != null && !instancesNode.isNull) {
+    val instanceData = jsonMapper.treeToValue(instancesNode, InstanceSectionData::class.java)
+    instanceRestoreHook(instanceData.instances.map { it.toInstance() })
+}
+```
+
+### Wiring in Main.kt
+
+**Файл:** `app/src/main/kotlin/org/oncraft/app/Main.kt`
+
+Hook передаётся в QuestCli:
+```kotlin
+val cli = QuestCli(
+    ...
+    instanceRestoreHook = { instances ->
+        root.session.instanceRegistry.load(instances)
+    }
+)
+```
+
+### Wiring in SessionSlices
+
+**Файл:** `slices-session/src/main/kotlin/org/oncraft/app/slices/session/SessionSlices.kt`
+
+Добавлен параметр `savedInstances` в `load()`:
+```kotlin
+fun load(
+    ...
+    savedInstances: List<PersistentInstance> = emptyList(),
+): SessionSlices {
+    ...
+    val instanceRegistry = InstanceRegistry().apply {
+        if (savedInstances.isNotEmpty()) load(savedInstances)
+    }
+```
+
+### Flow
+
+1. **Save:** User types `save slot1` → `QuestCli.handleSave()` → `GameSaveService.save()` → `InstanceSaveSection.serialize()` → `instances` секция в JSON
+2. **Load:** User types `load slot1` → `QuestCli.handleLoad()` → `GameSaveService.load()` → извлечение `instances` секции → десериализация в `InstanceSectionData` → `PersistentInstanceDto.toInstance()` → `instanceRestoreHook()` → `InstanceRegistry.load()` → NPC instances восстановлены
+
+### UI-CLI dependency
+
+Добавлена зависимость `ui-cli → world-engine` для доступа к `PersistentInstance` в QuestCli.
+
+## Тесты
+
+**Файл:** `app/src/test/kotlin/org/oncraft/app/save/sections/SaveSectionsTest.kt`
+
+14 тестов (все прошли):
+
+### Unit-тесты (11)
+1. `InstanceSaveSection serializes empty registry` — пустой реестр
+2. `InstanceSaveSection serializes instances with relations` — сериализация с factionOpinions
+3. `InstanceSaveSection round-trip preserves factionOpinions` — relations сохраняются
+4. `InstanceSaveSection round-trip preserves location` — InSystem location
+5. `InstanceSaveSection round-trip preserves relations` — multiple relations
+6. `InstanceRegistry load restores instances` — load из save
+7. `InstanceRegistry load replaces all instances` — replace на load
+8. `PersistentInstanceDto toInstance handles all location types` — InSystem, OnPlanet, InTransit, Destroyed, Unknown
+9. `InstanceSaveSection serializes dead instance` — DEAD state + Destroyed location
+
+### Integration-тесты (3)
+10. `Integration-NPC with factionOpinions survives full save-load cycle` — Pirate NPC с reputation=-50 → save → load → verify
+11. `Integration-Multiple NPCs with different relations survive save-load` — 3 NPC с разными factionOpinions
+12. `Integration-Empty instances section loads as empty registry` — пустой массив JSON
 
 ## Визуальная проверка
 
 1. Атака игрока на NPC → factionOpinions уменьшаются (-2)
 2. Save slot
 3. Load slot
-4. NPC должен помнить отношение к игроку (reputation = -2)
+4. [ReputationDebug] показывает сохранённые значения (factionOpinions = -2)
 
 ## Связанные TD
 

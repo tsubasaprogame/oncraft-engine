@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
     implementation(project(":faction-model"))
+    implementation(project(":world-engine"))
     api(project(":session-api"))
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.coroutines.core)

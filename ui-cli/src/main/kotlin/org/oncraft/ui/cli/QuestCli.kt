@@ -53,6 +53,7 @@ import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.mission.model.MissionLog
 import org.oncraft.save.model.GameSaveService
 import org.oncraft.player.model.PlayerSource
+import org.oncraft.world.model.PersistentInstance
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.KotlinModule
@@ -93,7 +94,8 @@ class QuestCli(
     val playerSource: PlayerSource? = null,
     private val factionRegistry: FactionRegistry? = null,
     private val renderer: QuestRenderer = QuestRenderer,
-    private val sessionLoader: ((String) -> FlightSession?)? = null
+    private val sessionLoader: ((String) -> FlightSession?)? = null,
+    private val instanceRestoreHook: (List<org.oncraft.world.model.PersistentInstance>) -> Unit = {}
 ) {
 
     private val ctx: CliContext = CliContext(
@@ -518,6 +520,23 @@ class QuestCli(
                 }
             } catch (e: Exception) {
                 println(AnsiRenderer.render(StyledText.warning(messages.get("cli.quest_restore_failed", e.message ?: "unknown"))))
+            }
+        }
+
+        // 4. Instances (TD-83: NPC instances survive save/load)
+        val instancesNode = save.sections["instances"]
+        if (instancesNode != null && !instancesNode.isNull) {
+            try {
+                val instancesArray = instancesNode.get("instances")
+                if (instancesArray != null && instancesArray.isArray) {
+                    val instances = jsonMapper.treeToValue(
+                        instancesArray,
+                        Array<PersistentInstance>::class.java
+                    ).toList()
+                    instanceRestoreHook(instances)
+                }
+            } catch (e: Exception) {
+                println(AnsiRenderer.render(StyledText.warning("Instances restore failed: ${e.message}")))
             }
         }
 
