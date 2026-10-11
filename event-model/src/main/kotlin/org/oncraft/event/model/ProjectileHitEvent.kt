@@ -11,4 +11,5 @@ data class ProjectileHitEvent @JsonCreator constructor(
     @JsonProperty("damage") val damage: Int,
     @JsonProperty("shieldAbsorbed") val shieldAbsorbed: Int,
     @JsonProperty("hullDamage") val hullDamage: Int,
+    @JsonProperty("systemId") val systemId: String = "",
 ) : GameEvent

@@ -4,6 +4,9 @@ import org.oncraft.combat.model.CombatPlan
 import org.oncraft.combat.model.Shot
 import org.oncraft.combat.model.WeaponResolver
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.event.model.EventFactory
+import org.oncraft.event.model.ProjectileHitEvent
+import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.flight.engine.FlightEngine
 import org.oncraft.space.model.StarSystem
 import org.oncraft.space.model.leadPositionFloat
@@ -132,25 +135,41 @@ class CombatEngine(
             val target = newState.findShip(s.targetId) ?: continue
             if (!target.ship.isAlive) continue
             val wasAlive = target.ship.isAlive
+
+            // TD-80/3e-1: публикация WeaponFiredEvent (оружие выстрелило).
+            eventBus?.publish(
+                WeaponFiredEvent(
+                    eventId = EventFactory.nextId(),
+                    timestampMs = EventFactory.now(),
+                    shooterId = s.shooterId,
+                    weaponId = "",
+                    targetId = s.targetId,
+                    slotIndex = 0,
+                    systemId = systemState.systemId,
+                )
+            )
+
             val damaged = target.withShip(target.ship.takeDamage(s.damage))
             newState = newState.withShip(damaged)
+            // TD-80/3e-1: публикация ProjectileHitEvent (попадание).
             eventBus?.publish(
-                org.oncraft.event.model.ProjectileHitEvent(
-                    eventId = org.oncraft.event.model.EventFactory.nextId(),
-                    timestampMs = org.oncraft.event.model.EventFactory.now(),
+                ProjectileHitEvent(
+                    eventId = EventFactory.nextId(),
+                    timestampMs = EventFactory.now(),
                     shooterId = s.shooterId,
                     targetId = s.targetId,
                     damage = s.damage,
-                    shieldAbsorbed = target.ship.shieldHp - damaged.ship.shieldHp,
-                    hullDamage = target.ship.hullHp - damaged.ship.hullHp,
+                    shieldAbsorbed = 0,
+                    hullDamage = s.damage,
+                    systemId = systemState.systemId,
                 )
             )
             // TD-21: публикация ShipKilledEvent при уничтожении.
             if (wasAlive && !damaged.ship.isAlive) {
                 eventBus?.publish(
                     org.oncraft.event.model.ShipKilledEvent(
-                        eventId = org.oncraft.event.model.EventFactory.nextId(),
-                        timestampMs = org.oncraft.event.model.EventFactory.now(),
+                        eventId = EventFactory.nextId(),
+                        timestampMs = EventFactory.now(),
                         shooterId = s.shooterId,
                         targetId = s.targetId,
                         targetFaction = damaged.faction,
