@@ -34,8 +34,9 @@ object NpcNavigator {
         is NpcGoal.Patrol -> waypointPatrol(goal.waypoints, currentPosition)
         // TD-81 (Фикс Landing Bug): FleeFrom с targetObjectId → летим к цели побега
         is NpcGoal.FleeFrom -> {
-            if (goal.targetObjectId != null) {
-                waypointToObject(goal.targetObjectId, systemMap, tick)
+            val targetObjectId = goal.targetObjectId
+            if (targetObjectId != null) {
+                waypointToObject(targetObjectId, systemMap, tick)
             } else {
                 // Fallback: старое поведение — противоположное от угрозы
                 waypointFlee(goal.shipId, currentPosition, systemState, systemMap, tick)
