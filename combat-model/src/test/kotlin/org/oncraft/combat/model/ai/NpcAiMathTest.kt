@@ -30,4 +30,9 @@ class NpcAiMathTest {
     fun `landing zone radius is 80`() {
         assertEquals(80.0, NpcAiMath.LANDING_ZONE_RADIUS)
     }
+
+    @Test
+    fun `hostile threshold is the TD-80 diagnostic baseline`() {
+        assertEquals(-25, NpcAiMath.HOSTILE_THRESHOLD)
+    }
 }

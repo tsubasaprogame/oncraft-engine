@@ -17,6 +17,12 @@ object NpcAiMath {
     /** TD-81: спавн при вылете — ВНЕ зоны посадки, чтобы не триггерить Landing сразу. */
     const val TAKEOFF_SPAWN_RADIUS: Double = LANDING_ZONE_RADIUS * 1.5
 
+    /**
+     * TD-80: единый diagnostic baseline враждебной репутации.
+     * Пока не влияет на score или выбор цели; это будет сделано в Фазе 3.
+     */
+    internal const val HOSTILE_THRESHOLD: Int = -25
+
     /** Дистанция между двумя точками. */
     fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Double {
         val dx = (x2 - x1).toDouble()

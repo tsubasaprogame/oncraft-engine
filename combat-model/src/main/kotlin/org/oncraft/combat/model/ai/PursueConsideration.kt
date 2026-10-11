@@ -91,10 +91,9 @@ object PursueConsideration : Consideration {
         if (!ReputationDebugLog.enabled()) return
         val opinion = ((ctx.reputation.factionReputation.values.firstOrNull() ?: 0) * 0.6 +
             (targetId?.let { ctx.reputation.personalReputation[it] } ?: 0) * 0.4).toInt()
-        // Flee's debug-only threshold is intentionally reused: it does not affect pursue score until Phase 3.
         ReputationDebugLog.log(
             "[ReputationDebug] pursue id=${ctx.self.ship.shipId} target=${targetId ?: "none"} " +
-                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${FleeConsideration.HOSTILE_THRESHOLD} " +
+                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} " +
                 "would_pursue=${targetId != null}"
         )
     }

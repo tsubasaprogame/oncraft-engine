@@ -34,8 +34,6 @@ object FleeConsideration : Consideration {
     /** TD-81 (Фикс 2): планеты с periodTicks > этого порога считаются «медленными» (посадочными). */
     const val SLOW_PLANET_PERIOD: Long = 2000L
     const val LANDING_TRIGGER_MIN: Double = 50.0
-    /** Debug-only; it does not govern score or threat selection until TD-80 Phase 3. */
-    const val HOSTILE_THRESHOLD: Int = -25
 
     override val type = ConsiderationType.FLEE
 
@@ -139,7 +137,7 @@ object FleeConsideration : Consideration {
         val opinion = effectiveOpinion(ctx, threatId)
         ReputationDebugLog.log(
             "[ReputationDebug] flee id=${ctx.self.ship.shipId} threat=${threatId ?: "none"} " +
-                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=$HOSTILE_THRESHOLD would_flee=${threatId != null}"
+                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} would_flee=${threatId != null}"
         )
     }
 
