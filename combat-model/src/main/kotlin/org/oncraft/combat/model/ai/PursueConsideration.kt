@@ -35,15 +35,25 @@ object PursueConsideration : Consideration {
     override val type = ConsiderationType.PURSUE
 
     override fun score(ctx: NpcContext): Float {
-        // TODO: TD-80 reputation — per-pirate aggression via reputation.
         val state = ctx.self.state
         val candidate = findLoneTrader(ctx)
         logReputationDiagnostic(ctx, candidate)
-        if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return 0f
+
+        // TD-80/3d: если нет данных репутации — fallback на raidTendency
+        val hasReputationData = ctx.reputation.factionReputation.isNotEmpty() ||
+            ctx.reputation.personalReputation.isNotEmpty()
+        if (!hasReputationData) {
+            if (state.raidTendency < RAID_TENDENCY_THRESHOLD) {
+                logRaidTendencyFallback(ctx)
+                return 0f
+            }
+        }
+
         // TD-80/3c: не атакуем друзей — репутация > NEUTRAL_THRESHOLD
         val targetShip = candidate?.let { targetId -> ctx.nearby.find { it.shipId == targetId } }
         val opinion = targetShip?.faction?.let { ctx.reputation.factionReputation[it] } ?: 0
         if (opinion > NpcAiMath.NEUTRAL_THRESHOLD) return 0f
+
         // TD-81 fix (Баг 2): во время cooldown после catch не выбираем Pursue —
         // иначе NpcBrain сразу вернёт Pursue и WaitAt живёт один тик.
         val goal = state.goal
@@ -99,6 +109,13 @@ object PursueConsideration : Consideration {
             "[ReputationDebug] pursue id=${ctx.self.ship.shipId} target=${targetId ?: "none"} " +
                 "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${NpcAiMath.HOSTILE_THRESHOLD} " +
                 "would_pursue=${targetId != null}"
+        )
+    }
+
+    private fun logRaidTendencyFallback(ctx: NpcContext) {
+        if (!ReputationDebugLog.enabled()) return
+        ReputationDebugLog.log(
+            "[ReputationDebug] raidTendency used as fallback for ${ctx.self.ship.shipId}"
         )
     }
 

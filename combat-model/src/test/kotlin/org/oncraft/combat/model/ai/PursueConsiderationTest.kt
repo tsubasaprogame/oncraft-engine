@@ -155,6 +155,36 @@ class PursueConsiderationTest {
         assertEquals(1.0f, PursueConsideration.score(c))
     }
 
+    // ---- TD-80/3d: raidTendency fallback ----
+
+    @Test
+    fun `raidTendency used when no reputation data`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
+        val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 1.0f)
+        // reputation = empty (default) → fallback на raidTendency
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f), Triple("t1", NpcRole.TRADER, 0f)
+        ))
+        assertEquals(1.0f, PursueConsideration.score(c))
+    }
+
+    @Test
+    fun `raidTendency ignored when reputation exists`() {
+        val pirate = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val trader = ship("t1", 200, 100, ControllerType.AI_TRADER, "merchants")
+        val state = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Idle, raidTendency = 0.2f)
+        // reputation есть → raidTendency не учитывается
+        val rep = ReputationSnapshot(
+            actorId = "p1",
+            factionReputation = mapOf("merchants" to -50)
+        )
+        val c = ctx(pirate, state, listOf(pirate, trader), registryWith(
+            Triple("p1", NpcRole.PIRATE, 0.2f), Triple("t1", NpcRole.TRADER, 0f)
+        ), reputation = rep)
+        assertEquals(1.0f, PursueConsideration.score(c))
+    }
+
     // ---- propose ----
 
     @Test
