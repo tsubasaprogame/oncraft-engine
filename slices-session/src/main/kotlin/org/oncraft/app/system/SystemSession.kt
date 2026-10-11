@@ -696,6 +696,22 @@ class SystemSession(
                     )
                     state = state.copy(ships = state.ships + (inst.instanceId to stoppedShip))
                     if (tick >= goal.untilTick) {
+                        val targetPosition = resolveTargetFloat(goal.targetObjectId, tick)
+                        val landingDistance = targetPosition?.let { target ->
+                            org.oncraft.combat.model.ai.NpcAiMath.distance(
+                                ship.positionFloat.first, ship.positionFloat.second,
+                                target.first, target.second
+                            )
+                        }
+                        val landingLimit = org.oncraft.combat.model.ai.NpcAiMath.LANDING_ZONE_RADIUS * 1.5
+                        if (landingDistance == null || landingDistance > landingLimit) {
+                            // Landing freezes movement, but cannot complete outside its target zone.
+                            registry.updateState(
+                                inst.instanceId,
+                                st.copy(goal = NpcGoal.TravelTo(goal.targetObjectId), lastWaypointGoal = null)
+                            )
+                            continue
+                        }
                         // TD-81 DEBUG: логируем завершение посадки
                         if (DEBUG_LANDING_ZONE) {
                             val role = st.role

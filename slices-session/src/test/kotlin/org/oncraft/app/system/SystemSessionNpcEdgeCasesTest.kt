@@ -596,6 +596,41 @@ class SystemSessionNpcEdgeCasesTest {
     }
 
     @Test
+    fun `Landing outside zone does not complete`() {
+        val registry = InstanceRegistry()
+        registry.add(
+            PersistentInstance(
+                instanceId = "trader_001",
+                blueprintId = "trader_template",
+                factionId = "merchants",
+                location = InstanceLocation.InSystem("test_system", Coordinates(0, 0)),
+                state = InstanceState.ALIVE
+            )
+        )
+        registry.updateState(
+            "trader_001",
+            NpcState(role = NpcRole.TRADER, goal = NpcGoal.Landing("station_alpha", untilTick = 0L))
+        )
+        val session = SystemSession(
+            map = hangarSystem(),
+            playerShipId = "player",
+            initialState = SystemState(
+                systemId = "test_system",
+                ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(0, 0)))
+            ),
+            time = GameTime(tick = 1000L),
+            instanceRegistry = registry
+        )
+
+        session.startTurn()
+        session.tick(1)
+
+        assertNotNull(session.state.findShip("trader_001"), "Ship must remain in space outside landing zone")
+        assertTrue(registry.byId("trader_001")!!.location is InstanceLocation.InSystem)
+        assertEquals(NpcGoal.TravelTo("station_alpha"), registry.getState("trader_001")!!.goal)
+    }
+
+    @Test
     fun `Landing freezes ship in zone`() {
         // TD-81 (Landing Zone): при посадке корабль НЕ движется — растворяется в зоне.
         // Автопилот выключен (waypoint=null), velocity обнуляется, цель сбрасывается.
