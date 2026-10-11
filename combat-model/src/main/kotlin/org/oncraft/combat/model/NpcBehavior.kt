@@ -2,6 +2,7 @@ package org.oncraft.combat.model
 
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.SystemState
+import org.oncraft.combat.model.ai.ReputationDebugLog
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
@@ -58,6 +59,8 @@ object NpcBehavior {
             registry.updateState(instanceId, it)
         }
 
+        logReputationSnapshot(instanceId, registry, reputationResolver, tick)
+
         // 3. Throttling с jitter, goal-aware (TD-79b фикс A2):
         //    в TravelTo — раз в 5 тиков (быстрее замечаем прибытие),
         //    иначе — раз в 15.
@@ -102,6 +105,31 @@ object NpcBehavior {
 
     private const val DEFAULT_THROTTLE_TICKS = 15L
     private const val TRAVEL_THROTTLE_TICKS = 5L
+
+    /** Emits at most one stable-instance snapshot per 15-tick diagnostic window. */
+    private fun logReputationSnapshot(
+        instanceId: String,
+        registry: InstanceRegistry,
+        resolver: ReputationResolver?,
+        tick: Long
+    ) {
+        if (!ReputationDebugLog.enabled() || resolver == null || tick % DEFAULT_THROTTLE_TICKS != 0L) return
+        val ids = registry.alive().map { it.instanceId }.sorted()
+        if (ids.isEmpty() || ids[(tick / DEFAULT_THROTTLE_TICKS % ids.size).toInt()] != instanceId) return
+        val instance = registry.byId(instanceId) ?: return
+        val snapshot = resolver.snapshotFor(instanceId, instance.factionId, instance.relations)
+        val values = buildList {
+            snapshot.factionReputation.forEach { (key, value) ->
+                add("faction:$key=$value(${snapshot.factionSourceFor(key).debugLabel})")
+            }
+            snapshot.personalReputation.forEach { (key, value) ->
+                add("personal:$key=$value(${snapshot.personalSourceFor(key).debugLabel})")
+            }
+        }.sortedWith(compareByDescending<String> { entry ->
+            entry.substringAfter('=').substringBefore('(').toInt().absoluteValue
+        }.thenBy { it }).take(3)
+        ReputationDebugLog.log("[ReputationDebug] tick=$tick id=$instanceId snapshot=[${values.joinToString(", ")}]")
+    }
 
     /**
      * TD-81 (6.5): параметры пиратского сканирования/flee переехали в

@@ -150,6 +150,28 @@ class TradeAndFleeConsiderationTest {
     }
 
     @Test
+    fun `reputation debug does not change flee score and emits through sink`() {
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f), Triple("p1", NpcRole.PIRATE, 1f))
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg)
+        val previous = System.getProperty("oncraft.debug.reputation")
+        val lines = mutableListOf<String>()
+        try {
+            System.setProperty("oncraft.debug.reputation", "false")
+            val withoutDebug = FleeConsideration.score(c)
+            ReputationDebugLog.sink = lines::add
+            System.setProperty("oncraft.debug.reputation", "true")
+            val withDebug = FleeConsideration.score(c)
+            assertEquals(withoutDebug, withDebug)
+            assertTrue(lines.single().contains("would_flee=true"))
+        } finally {
+            ReputationDebugLog.sink = null
+            if (previous == null) System.clearProperty("oncraft.debug.reputation") else System.setProperty("oncraft.debug.reputation", previous)
+        }
+    }
+
+    @Test
     fun `Flee ignores peaceful pirate`() {
         val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
         val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")

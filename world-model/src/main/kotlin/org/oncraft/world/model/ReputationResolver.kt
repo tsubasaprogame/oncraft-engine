@@ -21,6 +21,12 @@ class ReputationResolver(private val factions: FactionRegistry? = null) {
         if (factionReputation.isEmpty() && personalReputation.isEmpty()) {
             return ReputationSnapshot.empty(actorId)
         }
-        return ReputationSnapshot(actorId, factionReputation, personalReputation)
+        return ReputationSnapshot(
+            actorId = actorId,
+            factionReputation = factionReputation,
+            personalReputation = personalReputation,
+            factionSources = factionReputation.keys.associateWith { ReputationSource.CONTENT_DEFAULT },
+            personalSources = personalReputation.keys.associateWith { ReputationSource.PERSONAL_RELATION }
+        )
     }
 }

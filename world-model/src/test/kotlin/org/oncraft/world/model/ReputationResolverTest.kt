@@ -28,6 +28,17 @@ class ReputationResolverTest {
         )
 
         assertEquals(mapOf("rangers" to 25), snapshot.factionReputation)
+        assertEquals(ReputationSource.CONTENT_DEFAULT, snapshot.factionSourceFor("rangers"))
         assertTrue(snapshot.personalReputation.isEmpty())
+    }
+
+    @Test
+    fun `marks personal relation sources per key`() {
+        val snapshot = ReputationResolver().snapshotFor(
+            actorId = "npc-1",
+            relations = mapOf("player-1" to NpcRelation("player-1", reputation = -40))
+        )
+
+        assertEquals(ReputationSource.PERSONAL_RELATION, snapshot.personalSourceFor("player-1"))
     }
 }

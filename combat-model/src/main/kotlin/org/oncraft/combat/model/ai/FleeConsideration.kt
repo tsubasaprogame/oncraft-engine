@@ -34,11 +34,16 @@ object FleeConsideration : Consideration {
     /** TD-81 (Фикс 2): планеты с periodTicks > этого порога считаются «медленными» (посадочными). */
     const val SLOW_PLANET_PERIOD: Long = 2000L
     const val LANDING_TRIGGER_MIN: Double = 50.0
+    /** Debug-only; it does not govern score or threat selection until TD-80 Phase 3. */
+    const val HOSTILE_THRESHOLD: Int = -25
 
     override val type = ConsiderationType.FLEE
 
-    override fun score(ctx: NpcContext): Float =
-        if (threatOf(ctx) != null) 0.9f else 0f
+    override fun score(ctx: NpcContext): Float {
+        val threat = threatOf(ctx)
+        logReputationDiagnostic(ctx, threat)
+        return if (threat != null) 0.9f else 0f
+    }
 
     override fun propose(ctx: NpcContext): NpcGoal? = proposeInternal(ctx)
 
@@ -128,6 +133,19 @@ object FleeConsideration : Consideration {
     }
 
     override fun canOwn(goal: NpcGoal): Boolean = goal is NpcGoal.FleeFrom
+
+    private fun logReputationDiagnostic(ctx: NpcContext, threatId: String?) {
+        if (!ReputationDebugLog.enabled()) return
+        val opinion = effectiveOpinion(ctx, threatId)
+        ReputationDebugLog.log(
+            "[ReputationDebug] flee id=${ctx.self.ship.shipId} threat=${threatId ?: "none"} " +
+                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=$HOSTILE_THRESHOLD would_flee=${threatId != null}"
+        )
+    }
+
+    private fun effectiveOpinion(ctx: NpcContext, threatId: String?): Int =
+        ((ctx.reputation.factionReputation.values.firstOrNull() ?: 0) * 0.6 +
+            (threatId?.let { ctx.reputation.personalReputation[it] } ?: 0) * 0.4).toInt()
 
     private fun threatOf(ctx: NpcContext): String? {
         val ship = ctx.self.ship

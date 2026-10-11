@@ -10,7 +10,10 @@ import com.fasterxml.jackson.annotation.JsonProperty
 data class ReputationSnapshot(
     @JsonProperty("actorId") val actorId: String,
     @JsonProperty("factionReputation") val factionReputation: Map<String, Int> = emptyMap(),
-    @JsonProperty("personalReputation") val personalReputation: Map<String, Int> = emptyMap()
+    @JsonProperty("personalReputation") val personalReputation: Map<String, Int> = emptyMap(),
+    /** Provenance parallel to reputation values; absent entries are backwards-compatible. */
+    @JsonProperty("factionSources") val factionSources: Map<String, ReputationSource> = emptyMap(),
+    @JsonProperty("personalSources") val personalSources: Map<String, ReputationSource> = emptyMap()
 ) {
     init {
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -22,6 +25,12 @@ data class ReputationSnapshot(
         }
     }
 
+    fun factionSourceFor(key: String): ReputationSource =
+        factionSources[key] ?: ReputationSource.CONTENT_DEFAULT
+
+    fun personalSourceFor(key: String): ReputationSource =
+        personalSources[key] ?: ReputationSource.PERSONAL_RELATION
+
     companion object {
         const val MIN_VALUE: Int = -100
         const val MAX_VALUE: Int = 100
@@ -29,4 +38,10 @@ data class ReputationSnapshot(
         fun empty(actorId: String = "unknown_actor"): ReputationSnapshot =
             ReputationSnapshot(actorId = actorId)
     }
+}
+
+enum class ReputationSource(val debugLabel: String) {
+    CONTENT_DEFAULT("content default"),
+    FACTION_RELATION("faction relation"),
+    PERSONAL_RELATION("personal relation")
 }

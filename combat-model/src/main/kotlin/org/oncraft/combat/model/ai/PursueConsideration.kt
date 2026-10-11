@@ -37,6 +37,8 @@ object PursueConsideration : Consideration {
     override fun score(ctx: NpcContext): Float {
         // TODO: TD-80 reputation — per-pirate aggression via reputation.
         val state = ctx.self.state
+        val candidate = findLoneTrader(ctx)
+        logReputationDiagnostic(ctx, candidate)
         if (state.raidTendency < RAID_TENDENCY_THRESHOLD) return 0f
         // TD-81 fix (Баг 2): во время cooldown после catch не выбираем Pursue —
         // иначе NpcBrain сразу вернёт Pursue и WaitAt живёт один тик.
@@ -46,7 +48,7 @@ object PursueConsideration : Consideration {
             // Уже преследуем — актуальность высокая (продолжаем/переоцениваем в propose).
             return 1.0f
         }
-        return if (findLoneTrader(ctx) != null) 1.0f else 0f
+        return if (candidate != null) 1.0f else 0f
     }
 
     override fun propose(ctx: NpcContext): NpcGoal? {
@@ -84,6 +86,18 @@ object PursueConsideration : Consideration {
     }
 
     override fun canOwn(goal: NpcGoal): Boolean = goal is NpcGoal.Pursue
+
+    private fun logReputationDiagnostic(ctx: NpcContext, targetId: String?) {
+        if (!ReputationDebugLog.enabled()) return
+        val opinion = ((ctx.reputation.factionReputation.values.firstOrNull() ?: 0) * 0.6 +
+            (targetId?.let { ctx.reputation.personalReputation[it] } ?: 0) * 0.4).toInt()
+        // Flee's debug-only threshold is intentionally reused: it does not affect pursue score until Phase 3.
+        ReputationDebugLog.log(
+            "[ReputationDebug] pursue id=${ctx.self.ship.shipId} target=${targetId ?: "none"} " +
+                "effectiveOpinion=$opinion HOSTILE_THRESHOLD=${FleeConsideration.HOSTILE_THRESHOLD} " +
+                "would_pursue=${targetId != null}"
+        )
+    }
 
     // ---- helpers (1:1 с приватными хелперами NpcBehavior) ----
 
