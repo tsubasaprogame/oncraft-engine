@@ -2,6 +2,7 @@ package org.oncraft.world.model
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import org.oncraft.entity.model.Coordinates
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -11,7 +12,7 @@ class PersistentInstanceSerializationTest {
         val instance = PersistentInstance(
             instanceId = "npc-1",
             blueprintId = "trader",
-            location = InstanceLocation.InSystem("sol"),
+            location = InstanceLocation.InSystem("sol", Coordinates(10, 20)),
             relations = mapOf("npc-2" to NpcRelation(targetId = "npc-2", reputation = -20)),
         )
 
