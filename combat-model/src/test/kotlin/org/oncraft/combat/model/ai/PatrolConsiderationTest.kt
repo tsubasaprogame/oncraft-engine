@@ -65,11 +65,11 @@ class PatrolConsiderationTest {
     fun `Patrol score reacts to nearby hostile threat`() {
         val base = ctx(NpcGoal.Idle)
         val hostile = ship("pirate").copy(
-            ship = ship("pirate").ship.copy(faction = "pirates"),
+            faction = "pirates",
             coordinates = Coordinates(100, 0)
         )
         val context = base.copy(
-            self = base.self.copy(ship = base.self.ship.copy(ship = base.self.ship.ship.copy(faction = "merchants"))),
+            self = base.self.copy(ship = base.self.ship.copy(faction = "merchants")),
             nearby = listOf(hostile),
             isHostile = { a, b -> a == "merchants" && b == "pirates" }
         )
