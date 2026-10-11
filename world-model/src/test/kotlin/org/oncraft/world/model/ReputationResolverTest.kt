@@ -41,4 +41,53 @@ class ReputationResolverTest {
 
         assertEquals(ReputationSource.PERSONAL_RELATION, snapshot.personalSourceFor("player-1"))
     }
+
+    @Test
+    fun `resolver returns hostile fallback -50 for hostile faction`() {
+        val factions = FactionRegistry().apply {
+            register(Faction(id = "rangers", name = "Rangers", startingReputation = 25, hostileTo = listOf("bandits")))
+            register(Faction(id = "bandits", name = "Bandits", startingReputation = -10))
+        }
+
+        val snapshot = ReputationResolver(factions).snapshotFor(
+            actorId = "npc-1",
+            factionId = "rangers",
+            factionOpinions = emptyMap(),
+        )
+
+        assertEquals(-50, snapshot.factionReputation["bandits"])
+    }
+
+    @Test
+    fun `resolver returns neutral fallback 0 for neutral faction`() {
+        val factions = FactionRegistry().apply {
+            register(Faction(id = "rangers", name = "Rangers", startingReputation = 25))
+            register(Faction(id = "merchants", name = "Merchants", startingReputation = 10))
+        }
+
+        val snapshot = ReputationResolver(factions).snapshotFor(
+            actorId = "npc-1",
+            factionId = "rangers",
+            factionOpinions = emptyMap(),
+        )
+
+        assertEquals(0, snapshot.factionReputation["merchants"])
+    }
+
+    @Test
+    fun `resolver prefers explicit factionOpinions over fallback`() {
+        val factions = FactionRegistry().apply {
+            register(Faction(id = "rangers", name = "Rangers", startingReputation = 25, hostileTo = listOf("bandits")))
+            register(Faction(id = "bandits", name = "Bandits", startingReputation = -10))
+        }
+
+        val snapshot = ReputationResolver(factions).snapshotFor(
+            actorId = "npc-1",
+            factionId = "rangers",
+            factionOpinions = mapOf("bandits" to 70),
+        )
+
+        // Явное значение > fallback -50
+        assertEquals(70, snapshot.factionReputation["bandits"])
+    }
 }
