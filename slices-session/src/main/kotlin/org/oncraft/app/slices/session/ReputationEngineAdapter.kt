@@ -34,15 +34,34 @@ class ReputationEngineAdapter(
         val context = ReputationContext(player.reputation, currentTick(), player.playerId)
         engine.process(event, context).forEach { delta ->
             delta.changes.forEach { (targetId, amount) ->
-                if (amount == 0) return@forEach
-                val oldValue = player.reputation[targetId] ?: 0
-                runBlocking { playerEngine.addReputationWithReason(targetId, amount, delta.reason) }
+                if (amount == 0 || targetId == player.playerId) return@forEach
+                val npc = instances.byId(targetId)
+                if (npc != null) {
+                    val oldValue = npc.relationFor(player.playerId).reputation
+                    val newValue = oldValue + amount
+                    instances.update(npc.adjustReputation(player.playerId, amount))
+                    eventBus.publish(
+                        ReputationChangedEvent(
+                            eventId = org.oncraft.event.model.EventFactory.nextId(),
+                            timestampMs = org.oncraft.event.model.EventFactory.now(),
+                            actorId = player.playerId,
+                            targetId = targetId,
+                            oldValue = oldValue,
+                            newValue = newValue,
+                            delta = amount,
+                            reason = delta.reason,
+                        )
+                    )
+                } else {
+                    runBlocking { playerEngine.addReputationWithReason(targetId, amount, delta.reason) }
+                }
             }
         }
     }
 
     private fun projectPlayerFactionChange(event: ReputationChangedEvent) {
-        if (event.actorId != playerEngine.playerId) return
+        if (event.actorId != playerEngine.playerId || event.actorId == event.targetId) return
+        if (instances.byId(event.targetId) != null) return
         instances.byFaction(event.targetId).forEach { npc ->
             instances.update(npc.adjustReputation(event.actorId, event.delta))
         }

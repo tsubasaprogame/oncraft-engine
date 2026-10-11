@@ -8,11 +8,14 @@ import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.model.DialogueCompletedEvent
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.ReputationChangedEvent
+import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.mission.engine.MissionEngine
-import org.oncraft.mission.model.MissionRegistry
+import org.oncraft.mission.engine.MissionRegistry
+import org.oncraft.entity.model.Coordinates
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.reputation.engine.ReputationEngine
+import org.oncraft.reputation.engine.rules.AttackRule
 import org.oncraft.reputation.model.ReputationDelta
 import org.oncraft.reputation.model.ReputationRule
 import org.oncraft.world.engine.InstanceRegistry
@@ -25,7 +28,7 @@ class ReputationEngineAdapterTest {
     @Test
     fun `dialogue event is processed once and emits reputation changed event`() = runBlocking {
         val bus = InMemoryEventBus()
-        val player = PlayerEngine("player-1", playerState())
+        val player = PlayerEngine("player-1", playerState(), bus)
         val engine = ReputationEngine().apply {
             register(object : ReputationRule {
                 override val id = "dialogue"
@@ -56,7 +59,7 @@ class ReputationEngineAdapterTest {
         val bus = InMemoryEventBus()
         val player = PlayerEngine("player-1", playerState(), bus)
         val instances = InstanceRegistry().apply {
-            add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol"), factionId = "traders"))
+            add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol", Coordinates(0, 0)), factionId = "traders"))
         }
         bus.subscribe(ReputationEngineAdapter(ReputationEngine(), player, instances, bus))
         val applier = PlayerDialogueActionApplier(player, MissionEngine(MissionRegistry()))
@@ -71,13 +74,46 @@ class ReputationEngineAdapterTest {
         val bus = InMemoryEventBus()
         val player = PlayerEngine("player-1", playerState(), bus)
         val instances = InstanceRegistry().apply {
-            add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol"), factionId = "traders"))
+            add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol", Coordinates(0, 0)), factionId = "traders"))
         }
         bus.subscribe(ReputationEngineAdapter(ReputationEngine(), player, instances, bus))
 
         player.addReputation("traders", 5)
 
         assertEquals(5, instances.byId("npc-1")!!.relationFor("player-1").reputation)
+    }
+
+    @Test
+    fun `player attack makes targeted npc relation negative and emits relation event`() = runBlocking {
+        val bus = InMemoryEventBus()
+        val player = PlayerEngine("player-1", playerState())
+        val instances = InstanceRegistry().apply {
+            add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol", Coordinates(0, 0))))
+        }
+        val seen = mutableListOf<ReputationChangedEvent>()
+        bus.subscribe(EventListener { if (it is ReputationChangedEvent) seen += it })
+        bus.subscribe(ReputationEngineAdapter(ReputationEngine().apply { register(AttackRule()) }, player, instances, bus))
+
+        bus.publish(WeaponFiredEvent("shot", 1L, "player-1", "laser", "npc-1", 0))
+
+        assertEquals(-5, instances.byId("npc-1")!!.relationFor("player-1").reputation)
+        assertEquals(-5, seen.single().delta)
+        assertEquals("player_attack_npc", seen.single().reason)
+    }
+
+    @Test
+    fun `self target and npc attack are ignored`() = runBlocking {
+        val bus = InMemoryEventBus()
+        val player = PlayerEngine("player-1", playerState())
+        val instances = InstanceRegistry().apply {
+            add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol", Coordinates(0, 0))))
+        }
+        bus.subscribe(ReputationEngineAdapter(ReputationEngine().apply { register(AttackRule()) }, player, instances, bus))
+
+        bus.publish(WeaponFiredEvent("self", 1L, "player-1", "laser", "player-1", 0))
+        bus.publish(WeaponFiredEvent("npc", 2L, "npc-1", "laser", "player-1", 0))
+
+        assertEquals(0, instances.byId("npc-1")!!.relationFor("player-1").reputation)
     }
 
     private fun playerState() = PlayerState.Active(

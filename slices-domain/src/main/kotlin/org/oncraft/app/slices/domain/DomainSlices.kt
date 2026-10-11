@@ -19,6 +19,9 @@ import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.multiplayer.engine.MultiplayerEngine
 import org.oncraft.quest.model.Quest
 import org.oncraft.reputation.engine.ReputationEngine
+import org.oncraft.reputation.engine.rules.AttackRule
+import org.oncraft.reputation.engine.rules.DamageRule
+import org.oncraft.reputation.engine.rules.KillRule
 
 /**
  * TD-6c: DomainSlices — engines (без UI).
@@ -46,7 +49,11 @@ data class DomainSlices(
             val missionEngine = MissionEngine(registry.mission)
             val dialogueEngine = DialogueEngine(registry.dialogue, eventBus = core.eventBus)
             val galaxyEngine = GalaxyEngine(eventBus = core.eventBus)
-            val reputationEngine = ReputationEngine()
+            val reputationEngine = ReputationEngine().apply {
+                register(AttackRule())
+                register(DamageRule())
+                register(KillRule())
+            }
             val itemResolver = ItemResolver(registry.template)
             val blueprintSpawner = BlueprintSpawner(
                 templates = registry.template,
