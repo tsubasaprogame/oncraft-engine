@@ -68,7 +68,7 @@ class InstanceRegistry(
     /**
      * Flush всех dirty состояний обратно в PersistentInstance.overrides.
      * Вызывается в конце хода (после 90 тиков).
-     * 
+     *
      * TODO TD-78 Step 5: Добавить вызов в shutdown hook / автосейв для crash-safety.
      *                    Сейчас при крахе на 89 тике игрок теряет весь ход.
      */
@@ -81,5 +81,16 @@ class InstanceRegistry(
             update(instance.copy(overrides = newOverrides))
             false  // keep in cache
         }
+    }
+
+    /**
+     * Загрузить instances из save (round-trip load).
+     *
+     * Очищает текущее состояние и заполняется из списка.
+     * Используется при load игры для восстановления InstanceRegistry.
+     */
+    fun load(savedInstances: List<PersistentInstance>) {
+        instances.clear()
+        savedInstances.forEach { add(it) }
     }
 }
