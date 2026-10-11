@@ -164,14 +164,51 @@ fun load(
 11. `Integration-Multiple NPCs with different relations survive save-load` — 3 NPC с разными factionOpinions
 12. `Integration-Empty instances section loads as empty registry` — пустой массив JSON
 
+## UI-desktop save/load (✅ Completed)
+
+### UI-desktop wiring (commit `b94d020`)
+
+**ui-desktop/build.gradle.kts:**
+- `implementation(project(":save-model"))`
+- `implementation(project(":world-engine"))`
+- `implementation(libs.jackson.module.kotlin)`
+
+**ui-desktop/Main.kt:**
+- Create `SaveRegistry` with `InstanceSaveSection(root.session.instanceRegistry)`
+- Create `GameSaveService` with save dir from `oncraft.saves.dir`
+- `onSave("slot1")` → `gameSaveService.save("slot1")`
+- `onLoad("slot1")` → `gameSaveService.load("slot1")` → extract instances → `root.session.instanceRegistry.load()`
+
+**ui-desktop/state/AppState.kt:**
+- `AppState.Ready` now includes `onSave`, `onLoad`, `hasSave` fields
+
+**ui-desktop/MainMenu.kt:**
+- Added Save/Load buttons
+- Load button disabled when `hasSave = false`
+- Single slot: "slot1"
+
+**Flow:**
+1. App starts → `RootSlices.bootstrap()` → `SaveRegistry` + `GameSaveService` created
+2. User clicks Save → `GameSaveService.save("slot1")` → instances serialized
+3. User clicks Load → `GameSaveService.load("slot1")` → instances deserialized → `instanceRegistry.load()` → NPC remembers player
+
+### MVP scope
+
+- Single slot: "slot1"
+- No slot selection UI
+- No autosave
+- No fancy UX
+- Full save/load UI — separate TD
+
 ## Визуальная проверка
 
 1. Атака игрока на NPC → factionOpinions уменьшаются (-2)
-2. Save slot
-3. Load slot
+2. Save slot (CLI) или Save button (UI-desktop)
+3. Load slot (CLI) или Load button (UI-desktop)
 4. [ReputationDebug] показывает сохранённые значения (factionOpinions = -2)
 
 ## Связанные TD
 
 - **TD-80** — Reputation system (factionOpinions хранятся в `PersistentInstance.relations`)
 - **TD-6c** — Slices architecture (InstanceRegistry в SessionSlices)
+- **TD-84** — Full save/load UI (multiple slots, slot selection, autosave)
