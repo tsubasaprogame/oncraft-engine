@@ -26,6 +26,7 @@ import org.oncraft.ship.model.ShipInstance
 import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
+import org.oncraft.world.model.PersistentInstance
 import org.oncraft.world.model.ReputationResolver
 
 /**
@@ -76,6 +77,7 @@ data class SessionSlices(
             registry: RegistrySlices,
             domain: DomainSlices,
             player: PlayerSlices,
+            savedInstances: List<org.oncraft.world.model.PersistentInstance> = emptyList(),
         ): SessionSlices {
             // 1. Загрузить PlayerState (suspend через runBlocking — временно)
             val loadResult = runBlocking { content.playerSource.load() }
@@ -125,7 +127,9 @@ data class SessionSlices(
             val playerShipId = playerShipRef.id
 
             // 3. Простые инстансы
-            val instanceRegistry = InstanceRegistry()
+            val instanceRegistry = org.oncraft.world.engine.InstanceRegistry().apply {
+                if (savedInstances.isNotEmpty()) load(savedInstances)
+            }
             val systemSpawner = SystemSpawner(
                 blueprints = registry.blueprint,
                 spawner = domain.blueprintSpawner,

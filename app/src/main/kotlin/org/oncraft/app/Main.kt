@@ -73,7 +73,10 @@ fun main(args: Array<String>) {
             dialogueActionApplier = root.session.dialogueActionApplier,
             playerSource = root.content.playerSource,
             factionRegistry = root.registry.faction,
-            sessionLoader = root.session.sessionLoader
+            sessionLoader = root.session.sessionLoader,
+            instanceRestoreHook = { instances ->
+                root.session.instanceRegistry.load(instances)
+            }
         )
 
         val migrationMapper = ObjectMapper()

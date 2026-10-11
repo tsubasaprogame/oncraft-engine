@@ -9,6 +9,9 @@ import org.oncraft.player.model.PlayerState
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.*
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.save.model.GameSave
+import java.time.Instant
+import com.fasterxml.jackson.databind.node.ObjectNode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -298,5 +301,187 @@ class SaveSectionsTest {
         assertEquals("dead_npc", savedInstance.get("instanceId").asText())
         assertEquals("DEAD", savedInstance.get("state").asText())
         assertEquals("Destroyed", savedInstance.get("locationType").asText())
+    }
+
+    // ========== Integration Test: Full Save → Load Flow ==========
+
+    @Test
+    fun `Integration-NPC with factionOpinions survives full save-load cycle`() {
+        // 1. Create InstanceRegistry with NPC that has factionOpinions
+        val registry = InstanceRegistry()
+        val npc = PersistentInstance(
+            instanceId = "pirate_npc",
+            blueprintId = "frigate_mk1",
+            location = InstanceLocation.InSystem("pirate_harbor", Coordinates(500, 300)),
+            state = InstanceState.ALIVE,
+            factionId = "pirates",
+            relations = mapOf(
+                "player" to NpcRelation("player", reputation = -50, notes = listOf("attacked me"))
+            )
+        )
+        registry.add(npc)
+
+        // Verify initial state
+        assertEquals(1, registry.size())
+        assertEquals(-50, registry.byId("pirate_npc")?.relationFor("player")?.reputation)
+
+        // 2. Serialize via InstanceSaveSection (simulates save)
+        val section = InstanceSaveSection(registry)
+        val sectionJson = mapper.valueToTree<JsonNode>(section.serialize())
+
+        // Verify serialized data
+        assertEquals(1, sectionJson.get("instances").size())
+        val serializedInstance = sectionJson.get("instances").get(0)
+        assertEquals("pirate_npc", serializedInstance.get("instanceId").asText())
+        assertEquals(-50, serializedInstance.get("relations").get(0).get("reputation").asInt())
+
+        // 3. Deserialize via GameSave (simulates load from file)
+        val gameSaveJson: ObjectNode = mapper.createObjectNode()
+        gameSaveJson.put("formatVersion", 1)
+        gameSaveJson.put("savedAt", Instant.now().toString())
+        gameSaveJson.put("playerName", "Ranger")
+        val sectionsNode: ObjectNode = mapper.createObjectNode()
+        sectionsNode.set<JsonNode>("instances", sectionJson)
+        gameSaveJson.set<JsonNode>("sections", sectionsNode)
+
+        val gameSave = mapper.treeToValue(gameSaveJson, GameSave::class.java)
+
+        // 4. Extract instances section and restore registry (simulates QuestCli.handleLoad)
+        val instancesNode = gameSave.sections["instances"]
+        val instanceData = if (instancesNode != null && !instancesNode.isNull) {
+            mapper.treeToValue(instancesNode, InstanceSectionData::class.java)
+        } else {
+            InstanceSectionData(emptyList())
+        }
+        val loadedInstances = instanceData.instances.map { it.toInstance() }
+
+        // 5. Load into new registry (simulates instanceRegistry.load())
+        val restoredRegistry = InstanceRegistry().apply {
+            if (loadedInstances.isNotEmpty()) load(loadedInstances)
+        }
+
+        // 6. Verify factionOpinions survived the cycle
+        assertEquals(1, restoredRegistry.size())
+        val restoredNpc = restoredRegistry.byId("pirate_npc")
+        assertNotNull(restoredNpc)
+        assertEquals("pirate_npc", restoredNpc.instanceId)
+        assertEquals("frigate_mk1", restoredNpc.blueprintId)
+        assertEquals("pirates", restoredNpc.factionId)
+        assertEquals(-50, restoredNpc.relationFor("player").reputation)
+        assertEquals(listOf("attacked me"), restoredNpc.relationFor("player").notes)
+        assertEquals(InstanceLocation.InSystem("pirate_harbor", Coordinates(500, 300)), restoredNpc.location)
+        assertEquals(InstanceState.ALIVE, restoredNpc.state)
+    }
+
+    @Test
+    fun `Integration-Multiple NPCs with different relations survive save-load`() {
+        // 1. Create registry with multiple NPCs
+        val registry = InstanceRegistry()
+        registry.add(PersistentInstance(
+            instanceId = "friendly_npc",
+            blueprintId = "scout_mk1",
+            location = InstanceLocation.OnPlanet("planet_alpha"),
+            state = InstanceState.ALIVE,
+            factionId = "sindain",
+            relations = mapOf(
+                "player" to NpcRelation("player", reputation = 80, notes = listOf("helped in battle"))
+            )
+        ))
+        registry.add(PersistentInstance(
+            instanceId = "hostile_npc",
+            blueprintId = "frigate_mk2",
+            location = InstanceLocation.InTransit("sys1", "sys2", 100L),
+            state = InstanceState.ALIVE,
+            factionId = "karak",
+            relations = mapOf(
+                "player" to NpcRelation("player", reputation = -75, notes = listOf("killed my crew"))
+            )
+        ))
+        registry.add(PersistentInstance(
+            instanceId = "neutral_npc",
+            blueprintId = "cargo_mk1",
+            location = InstanceLocation.InSystem("trade_hub", Coordinates(0, 0)),
+            state = InstanceState.ALIVE,
+            factionId = "sindain"
+            // No relations — neutral
+        ))
+
+        // 2. Serialize and deserialize
+        val section = InstanceSaveSection(registry)
+        val sectionJson = mapper.valueToTree<JsonNode>(section.serialize())
+
+        val gameSaveJson: ObjectNode = mapper.createObjectNode()
+        gameSaveJson.put("formatVersion", 1)
+        gameSaveJson.put("savedAt", Instant.now().toString())
+        gameSaveJson.put("playerName", "Ranger")
+        val sectionsNode: ObjectNode = mapper.createObjectNode()
+        sectionsNode.set<JsonNode>("instances", sectionJson)
+        gameSaveJson.set<JsonNode>("sections", sectionsNode)
+
+        val gameSave = mapper.treeToValue(gameSaveJson, GameSave::class.java)
+
+        val instancesNode = gameSave.sections["instances"]
+        val instanceData = if (instancesNode != null && !instancesNode.isNull) {
+            mapper.treeToValue(instancesNode, InstanceSectionData::class.java)
+        } else {
+            InstanceSectionData(emptyList())
+        }
+        val loadedInstances = instanceData.instances.map { it.toInstance() }
+
+        val restoredRegistry = InstanceRegistry().apply {
+            if (loadedInstances.isNotEmpty()) load(loadedInstances)
+        }
+
+        // 3. Verify all NPCs survived with correct relations
+        assertEquals(3, restoredRegistry.size())
+
+        val friendly = restoredRegistry.byId("friendly_npc")
+        assertNotNull(friendly)
+        assertEquals(80, friendly.relationFor("player").reputation)
+        assertEquals(listOf("helped in battle"), friendly.relationFor("player").notes)
+        assert(friendly.location is InstanceLocation.OnPlanet)
+
+        val hostile = restoredRegistry.byId("hostile_npc")
+        assertNotNull(hostile)
+        assertEquals(-75, hostile.relationFor("player").reputation)
+        assertEquals(listOf("killed my crew"), hostile.relationFor("player").notes)
+        assert(hostile.location is InstanceLocation.InTransit)
+
+        val neutral = restoredRegistry.byId("neutral_npc")
+        assertNotNull(neutral)
+        assertEquals(0, neutral.relationFor("player").reputation)
+        assert(neutral.location is InstanceLocation.InSystem)
+    }
+
+    @Test
+    fun `Integration-Empty instances section loads as empty registry`() {
+        val gameSaveJson: ObjectNode = mapper.createObjectNode()
+        gameSaveJson.put("formatVersion", 1)
+        gameSaveJson.put("savedAt", Instant.now().toString())
+        gameSaveJson.put("playerName", "Ranger")
+        val emptyInstances = mapper.createArrayNode()
+        val sectionsNode: ObjectNode = mapper.createObjectNode()
+        sectionsNode.set<JsonNode>("instances", emptyInstances)
+        gameSaveJson.set<JsonNode>("sections", sectionsNode)
+
+        val gameSave = mapper.treeToValue(gameSaveJson, GameSave::class.java)
+
+        val instancesNode = gameSave.sections["instances"]
+        val loadedInstances = if (instancesNode != null && !instancesNode.isNull) {
+            if (instancesNode.isArray) {
+                emptyList()
+            } else {
+                val instanceData = mapper.treeToValue(instancesNode, InstanceSectionData::class.java)
+                instanceData.instances.map { it.toInstance() }
+            }
+        } else {
+            emptyList()
+        }
+
+        val restoredRegistry = InstanceRegistry().apply {
+            if (loadedInstances.isNotEmpty()) load(loadedInstances)
+        }
+
+        assertEquals(0, restoredRegistry.size())
     }
 }
