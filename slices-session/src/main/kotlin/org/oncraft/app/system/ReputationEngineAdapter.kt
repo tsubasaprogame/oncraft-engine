@@ -10,6 +10,7 @@ import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.ProjectileHitRule
 import org.oncraft.reputation.engine.rules.ShipKilledRule
 import org.oncraft.reputation.engine.rules.TradeRule
+import org.oncraft.reputation.engine.rules.TradeWitnessRule
 import org.oncraft.reputation.engine.rules.WeaponFiredRule
 import org.oncraft.reputation.model.ReputationContext
 import org.oncraft.reputation.model.ReputationDelta
@@ -49,6 +50,7 @@ class ReputationEngineAdapter(
         engine.register(ProjectileHitRule())
         engine.register(ShipKilledRule())
         engine.register(TradeRule())
+        engine.register(TradeWitnessRule())
 
         // Subscribe to combat events
         eventBus.subscribe("combat.weapon_fired") { event ->
