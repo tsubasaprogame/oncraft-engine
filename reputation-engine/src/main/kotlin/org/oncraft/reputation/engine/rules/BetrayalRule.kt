@@ -40,14 +40,9 @@ class BetrayalRule : ReputationRule {
             return ReputationDelta.EMPTY
         }
 
-        // Skip: нет faction.
-        if (e.faction == null) {
-            return ReputationDelta.EMPTY
-        }
-
         // Skip: attackers and victims must be same faction (by definition of betrayal).
         val attackerFaction = context.shooterFaction
-        if (attackerFaction != e.faction) {
+        if (attackerFaction == null || attackerFaction != e.faction) {
             return ReputationDelta.EMPTY
         }
 

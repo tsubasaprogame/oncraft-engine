@@ -12,7 +12,6 @@ import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.BetrayalRule
 import org.oncraft.reputation.engine.rules.ProjectileHitRule
 import org.oncraft.reputation.engine.rules.ShipKilledRule
-import org.oncraft.reputation.engine.rules.TradeRule
 import org.oncraft.reputation.engine.rules.TradeWitnessRule
 import org.oncraft.reputation.engine.rules.WeaponFiredRule
 import org.oncraft.reputation.model.ReputationContext
@@ -53,7 +52,6 @@ class ReputationEngineAdapter(
         engine.register(WeaponFiredRule())
         engine.register(ProjectileHitRule())
         engine.register(ShipKilledRule())
-        engine.register(TradeRule())
         engine.register(TradeWitnessRule())
         engine.register(BetrayalRule())
 
