@@ -1225,8 +1225,6 @@ navState.currentFacilityId = s.facilityId
                                                     // TD-21: BAR → barkeeper (через Screen.Dialogue, остаётся fallback).
                                                     navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
                                                 }
-                                                // SHIP_COMPUTER (tutorial_intro) — только если facility.hubDialogueId != null
-                                                // и указывает на ship-computer диалог. Иначе — no-op.
                                             },
                                             onTasks = {
 navState.currentFacilityId = s.facilityId
