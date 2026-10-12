@@ -34,4 +34,7 @@ class SessionCacheStore {
     }
 
     fun size(): Int = cache.size
+
+    /** Returns the single cached systemId, or null if empty. */
+    fun currentSystemId(): String? = cache.keys.firstOrNull()
 }

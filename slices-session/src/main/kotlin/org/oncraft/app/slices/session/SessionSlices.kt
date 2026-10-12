@@ -113,12 +113,14 @@ data class SessionSlices(
             // TD-80/3e-1: ReputationEngine (создаётся здесь, adapter подключится позже).
             val reputationEngine = ReputationEngine()
 
+            val sessionCache = SessionCacheStore()
+
             val marketSlices = MarketSlices(
                 markets = registry.market,
                 engine = MarketEngine,
                 playerEngine = playerEngine,
                 eventBus = core.eventBus,
-                systemIdResolver = { null } // TODO: resolve from current session
+                systemIdResolver = { sessionCache.currentSystemId() }
             )
 
             // 2a. Гарантировать наличие корабля у игрока.
@@ -151,7 +153,6 @@ data class SessionSlices(
 
             // 5. sessionLoader — реальный lazy-load систем.
             val systemsDir = config.systemsDir
-            val sessionCache = SessionCacheStore()
             val sessionLoader: (String) -> FlightSession? = { systemId: String ->
                 sessionCache.get(systemId) ?: run {
                     when (val r = FileSystemMapSource(systemsDir).load(systemId)) {
