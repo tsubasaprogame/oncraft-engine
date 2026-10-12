@@ -40,3 +40,6 @@ capture*.png
 
 .gigacode_vsc/
 .gigaide/
+
+ui-desktop-err.txt
+ui-desktop-log.txt
