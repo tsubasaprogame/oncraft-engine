@@ -1224,10 +1224,9 @@ navState.currentFacilityId = s.facilityId
                                                 } else if (s.facilityId.contains("bar", ignoreCase = true)) {
                                                     // TD-21: BAR → barkeeper (через Screen.Dialogue, остаётся fallback).
                                                     navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
-                                                } else {
-                                                    // TD-21: остальные → ship computer tutorial.
-                                                    navigateTo(Screen.Dialogue("tutorial_intro", "local_player"))
                                                 }
+                                                // SHIP_COMPUTER (tutorial_intro) — только если facility.hubDialogueId != null
+                                                // и указывает на ship-computer диалог. Иначе — no-op.
                                             },
                                             onTasks = {
 navState.currentFacilityId = s.facilityId
