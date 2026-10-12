@@ -8,8 +8,6 @@ import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.model.DialogueCompletedEvent
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.ReputationChangedEvent
-import org.oncraft.event.model.TradeEvent
-import org.oncraft.event.model.TradeReason
 import org.oncraft.event.model.WeaponFiredEvent
 import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.mission.engine.MissionRegistry
@@ -18,7 +16,7 @@ import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.engine.rules.AttackRule
-import org.oncraft.reputation.engine.rules.TradeRule
+import org.oncraft.reputation.engine.rules.TradeWitnessRule
 import org.oncraft.reputation.model.ReputationDelta
 import org.oncraft.reputation.model.ReputationRule
 import org.oncraft.world.engine.InstanceRegistry
@@ -84,23 +82,6 @@ class ReputationEngineAdapterTest {
         player.addReputation("traders", 5)
 
         assertEquals(5, instances.byId("npc-1")!!.relationFor("player-1").reputation)
-    }
-
-    @Test
-    fun `player trade increases faction reputation and emits reputation changed event`() = runBlocking {
-        val bus = InMemoryEventBus()
-        val player = PlayerEngine("player-1", playerState(), bus)
-        val seen = mutableListOf<ReputationChangedEvent>()
-        bus.subscribe(EventListener { if (it is ReputationChangedEvent) seen += it })
-        bus.subscribe(ReputationEngineAdapter(ReputationEngine().apply { register(TradeRule()) }, player, InstanceRegistry(), bus))
-
-        bus.publish(TradeEvent("trade", 1L, "player-1", "traders", 50, TradeReason.BUY))
-
-        assertEquals(1, player.reputation("traders"))
-        assertEquals(1, seen.size)
-        assertEquals("traders", seen.single().targetId)
-        assertEquals(1, seen.single().delta)
-        assertEquals("player_trade_faction", seen.single().reason)
     }
 
     @Test
