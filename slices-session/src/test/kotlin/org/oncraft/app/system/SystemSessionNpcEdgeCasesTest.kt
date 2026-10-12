@@ -847,15 +847,14 @@ class SystemSessionNpcEdgeCasesTest {
 
         val ship = session.state.findShip("trader_001")
         assertNotNull(ship, "Takeoff must create ShipInSpace")
-        // TD-81 (Landing Zone): корабль появляется на границе зоны (радиус 75) вокруг
-        // объекта-ангара (900,100), НЕ в точных координатах и НЕ в центре карты.
-        // TD-85: LANDING_ZONE_RADIUS = 50, TAKEOFF_SPAWN_RADIUS = 75.
+        // TD-81 (Landing Zone): корабль появляется близко к объекту-ангару (15 units).
+        // TD-85: TAKEOFF_SPAWN_RADIUS = 15 (было 75).
         val dx = (ship.coordinates.x - 900).toDouble()
         val dy = (ship.coordinates.y - 100).toDouble()
         val distToPlanet = kotlin.math.sqrt(dx * dx + dy * dy)
         assertTrue(
-            distToPlanet in 60.0..90.0,
-            "Ship must spawn at TAKEOFF_SPAWN_RADIUS (~75) from hangar object. Got ${ship.coordinates}, dist=$distToPlanet"
+            distToPlanet in 10.0..20.0,
+            "Ship must spawn at TAKEOFF_SPAWN_RADIUS (~15) from hangar object. Got ${ship.coordinates}, dist=$distToPlanet"
         )
     }
 

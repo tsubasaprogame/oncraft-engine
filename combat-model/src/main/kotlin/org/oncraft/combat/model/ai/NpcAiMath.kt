@@ -15,8 +15,9 @@ object NpcAiMath {
      */
     const val LANDING_ZONE_RADIUS: Double = 50.0
 
-    /** TD-81: спавн при вылете — ВНЕ зоны посадки, чтобы не триггерить Landing сразу. */
-    const val TAKEOFF_SPAWN_RADIUS: Double = LANDING_ZONE_RADIUS * 1.5
+    /** TD-85: спавн при вылете — рядом с ангаром (15 units), не в пустоте.
+     * Раньше TAKEOFF_SPAWN_RADIUS = LANDING_ZONE_RADIUS * 1.5 = 75 — NPC появлялись в "пустоте". */
+    const val TAKEOFF_SPAWN_RADIUS: Double = 15.0
 
     /**
      * TD-80: единый diagnostic baseline враждебной репутации.
