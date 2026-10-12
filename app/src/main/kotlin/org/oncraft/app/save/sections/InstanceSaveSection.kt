@@ -100,6 +100,9 @@ fun PersistentInstance.toSaveDto(): PersistentInstanceDto {
             coordsX = loc.coordinates.x
             coordsY = loc.coordinates.y
         }
+        is org.oncraft.world.model.InstanceLocation.InHangar -> {
+            locationType = "InHangar"
+        }
         is org.oncraft.world.model.InstanceLocation.OnPlanet -> {
             locationType = "OnPlanet"
             planetId = loc.planetId
@@ -187,7 +190,7 @@ fun PersistentInstanceDto.toInstance(): PersistentInstance {
 
     val relations = relations.associate { dto ->
         dto.playerId to org.oncraft.world.model.NpcRelation(
-            playerId = dto.playerId,
+            targetId = dto.playerId,
             reputation = dto.reputation,
             lastInteractionTick = dto.lastInteractionTick,
             notes = dto.notes
