@@ -3,8 +3,7 @@ package org.oncraft.app.slices.session
 import kotlinx.coroutines.runBlocking
 import org.oncraft.event.engine.InMemoryEventBus
 import org.oncraft.event.model.EventListener
-import org.oncraft.event.model.TradeEvent
-import org.oncraft.event.model.TradeReason
+import org.oncraft.event.model.TradeCompletedEvent
 import org.oncraft.market.engine.BuyResult
 import org.oncraft.market.engine.MarketEngine
 import org.oncraft.market.engine.SellResult
@@ -20,11 +19,11 @@ import kotlin.test.assertIs
 
 class MarketSlicesTradeEventTest {
     @Test
-    fun `successful buy and sell publish faction trade events`() = runBlocking {
+    fun `successful buy and sell publish trade completed events`() = runBlocking {
         val bus = InMemoryEventBus()
         val player = PlayerEngine("player-1", PlayerState.Active("player-1", credits = 100), bus)
-        val events = mutableListOf<TradeEvent>()
-        bus.subscribe(EventListener { if (it is TradeEvent) events += it })
+        val events = mutableListOf<TradeCompletedEvent>()
+        bus.subscribe(EventListener { if (it is TradeCompletedEvent) events += it })
         val market = Market(
             facilityId = "market-1",
             factionId = "traders",
@@ -32,15 +31,22 @@ class MarketSlicesTradeEventTest {
                 MarketOffer(MarketKind.ITEM, "ore", 10),
             ))),
         )
-        val slices = MarketSlices(mapOf(market.facilityId to market), MarketEngine, player, bus)
+        val slices = MarketSlices(
+            markets = mapOf(market.facilityId to market),
+            engine = MarketEngine,
+            playerEngine = player,
+            eventBus = bus,
+            systemIdResolver = { "sol" }
+        )
 
         assertIs<BuyResult.Success>(slices.buy("market-1", "ore", 1))
         val itemId = (player.current() as org.oncraft.core.errors.Result.Success).value.inventory.all().single().id
         assertIs<SellResult.Success>(slices.sell("market-1", itemId, 1))
 
-        assertEquals(listOf(TradeReason.BUY, TradeReason.SELL), events.map { it.reason })
-        assertEquals(listOf("player-1", "player-1"), events.map { it.actorId })
-        assertEquals(listOf("traders", "traders"), events.map { it.targetId })
-        assertEquals(listOf(10L, 5L), events.map { it.value })
+        assertEquals(listOf("buy", "sell"), events.map { it.type })
+        assertEquals(listOf("local_player", "local_player"), events.map { it.playerId })
+        assertEquals(listOf("traders", "traders"), events.map { it.marketFaction })
+        assertEquals(listOf("sol", "sol"), events.map { it.systemId })
+        assertEquals(listOf("ore", "ore"), events.map { it.templateId })
     }
 }
