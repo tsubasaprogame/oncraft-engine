@@ -143,15 +143,6 @@ data class SessionSlices(
             )
             val moduleWeaponResolver = ModuleWeaponResolver(registry.module)
 
-            // 4. Reputation adapter subscribes synchronously before gameplay publishers.
-            val reputationAdapter = ReputationEngineAdapter(
-                engine = domain.reputationEngine,
-                playerEngine = playerEngine,
-                instances = instanceRegistry,
-                eventBus = core.eventBus,
-            )
-            core.eventBus.subscribe(reputationAdapter)
-
             val dialogueActionApplier = player.dialogueActionApplierFactory(
                 playerEngine,
                 domain.missionEngine,
@@ -224,7 +215,6 @@ data class SessionSlices(
                     sessionCache.get(systemId)?.state
                 }
             )
-
             // 6. Заглушки
             val aggregateTicker = AggregateTicker.NOOP
             val runtimeFactory = SystemRuntimeFactory.ROUND_TRIP_NOOP
