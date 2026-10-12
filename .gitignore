@@ -37,3 +37,6 @@ saves/
 screenshot*.png
 ship_screen.png
 capture*.png
+
+.gigacode_vsc/
+.gigaide/
