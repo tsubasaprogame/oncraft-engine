@@ -3,6 +3,7 @@ package org.oncraft.combat.model
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.SystemState
 import org.oncraft.combat.model.ai.ReputationDebugLog
+import org.oncraft.combat.model.ai.PursueConsideration
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
@@ -85,6 +86,35 @@ object NpcBehavior {
 
         // 5. Update state if goal changed
         if (newGoal != state.goal) {
+            // TD-86: acquire/release reservation (convergence fix).
+            // Release: бросаем Pursue(X) → снимаем reservation с X, если он наш.
+            // Acquire: начинаем Pursue(Y) → ставим reservation на Y.
+            // Игрок-цель: getState вернёт null → пропускаем (инвариант, см. isReservedByOther).
+            // Catch: oldGoal=Pursue, newGoal=WaitAt → release сработает здесь же, спец-код не нужен.
+            val oldGoal = state.goal
+            if (oldGoal is NpcGoal.Pursue) {
+                val oldTargetId = oldGoal.shipId
+                registry.getState(oldTargetId)
+                    ?.takeIf { it.reservedBy == instanceId }
+                    ?.let {
+                        registry.updateState(
+                            oldTargetId,
+                            it.copy(reservedBy = null, reservationExpiresTick = null)
+                        )
+                    }
+            }
+            if (newGoal is NpcGoal.Pursue) {
+                val newTargetId = newGoal.shipId
+                registry.getState(newTargetId)?.let {
+                    registry.updateState(
+                        newTargetId,
+                        it.copy(
+                            reservedBy = instanceId,
+                            reservationExpiresTick = tick + PursueConsideration.PURSUE_TIMEOUT
+                        )
+                    )
+                }
+            }
             // TD-78 Step 6 (фикс 4): берём СВЕЖЕЕ состояние из registry — decideTrader мог
             // обновить isFleeing (гистерезис). Используем stale local только для goal/phaseStartTick.
             val latest = registry.getState(instanceId) ?: state
