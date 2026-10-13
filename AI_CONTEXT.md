@@ -482,9 +482,7 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 🟠 Известные баги (не блокеры)
 - Время идёт в свободном режиме (TD-37).
 - HUD скрывается в MainMenu через if — костыль.
-- Mission accept: silent failure при Result.Failure (только stderr), нет UI-feedback.
-  Race condition: restore(p.snapshot) может перезаписать параллельные изменения.
-  См. TD-110 (Mission accept hardening).
+- Mission accept — часть legacy Mission системы, удаляется в TD-110 (unify missions into activities).
 - Шрифт мерцает первые 3 секунды — Compose Desktop font fallback.
 - Время не сохраняется в save. При перезапуске = 8000-01-01 (TD-59).
 - Пираты отключены из спавна (TD-86 temp) — система мирная.
@@ -494,6 +492,7 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 1. TD-86 permanent — reserve target. 4-6 ч. Приоритет.
 2. TD-82 — flight physics.
 3. Разбор experiment/td-81-transit — 13 файлов WIP.
+4. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
 
 Техдолги:
 - ActivityRegistry: индекс source → activities.
