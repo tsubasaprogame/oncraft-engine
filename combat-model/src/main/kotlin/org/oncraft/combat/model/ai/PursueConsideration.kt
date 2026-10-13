@@ -126,9 +126,27 @@ object PursueConsideration : Consideration {
             val d = distanceBetween(pirate, trader.positionFloat.first, trader.positionFloat.second)
             if (d > SCAN_RADIUS) continue
             if (isEscorted(trader, ctx)) continue
+            if (isReservedByOther(trader.shipId, pirate.shipId, ctx)) continue
             return trader.shipId
         }
         return null
+    }
+
+    /**
+     * TD-86: занята ли цель другим пиратом (convergence fix).
+     *
+     * Читает reservation из [NpcState] жертвы. Если reservedBy != selfId
+     * и reservation не протухла — цель занята, пропускаем.
+     *
+     * Игрок сюда не попадает: у него нет NpcState → registry.getState вернёт null
+     * → хелпер вернёт false → пираты свободно преследуют игрока.
+     */
+    private fun isReservedByOther(targetId: String, selfId: String, ctx: NpcContext): Boolean {
+        val state = ctx.registry?.getState(targetId) ?: return false
+        val reservedBy = state.reservedBy ?: return false
+        val until = state.reservationExpiresTick ?: return false
+        if (until <= ctx.tick) return false
+        return reservedBy != selfId
     }
 
     /** Есть ли рядом с торговцем PATROL/ALLY (1:1 isEscorted). */
