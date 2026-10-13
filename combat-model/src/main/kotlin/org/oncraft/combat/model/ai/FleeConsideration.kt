@@ -62,7 +62,20 @@ object FleeConsideration : Consideration {
             if (targetObjectId != null) {
                 when (currentGoal.targetKind) {
                     org.oncraft.world.model.FleeTargetKind.JUMP -> {
-                        // SystemSession обработает прибытие к jump point
+                        // Прибыли к jump point → уходим через JumpTo
+                        val jp = ctx.system.jumpPoints.find { it.id == targetObjectId }
+                        if (jp != null) {
+                            val dist = NpcAiMath.distance(
+                                ship.positionFloat.first, ship.positionFloat.second,
+                                jp.coordinates.x.toFloat(), jp.coordinates.y.toFloat()
+                            )
+                            if (dist < JUMP_PREFER_RADIUS) {
+                                return NpcGoal.JumpTo(
+                                    targetSystemId = jp.targetSystemId,
+                                    jumpPointId = jp.id
+                                )
+                            }
+                        }
                         return currentGoal
                     }
                     org.oncraft.world.model.FleeTargetKind.HANGAR -> {
@@ -95,6 +108,17 @@ object FleeConsideration : Consideration {
         // Приоритет 1: jump point (ближе 800)
         val jump = nearestJumpPoint(ctx)
         if (jump != null) {
+            // Уже у jump point → сразу JumpTo
+            val distToJump = NpcAiMath.distance(
+                ship.positionFloat.first, ship.positionFloat.second,
+                jump.coordinates.x.toFloat(), jump.coordinates.y.toFloat()
+            )
+            if (distToJump < JUMP_PREFER_RADIUS) {
+                return NpcGoal.JumpTo(
+                    targetSystemId = jump.targetSystemId,
+                    jumpPointId = jump.id
+                )
+            }
             return NpcGoal.FleeFrom(
                 shipId = threat,
                 targetObjectId = jump.id,

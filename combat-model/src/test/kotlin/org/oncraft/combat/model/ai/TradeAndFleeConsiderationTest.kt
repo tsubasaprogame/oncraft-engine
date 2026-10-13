@@ -254,6 +254,26 @@ class TradeAndFleeConsiderationTest {
     // ---- Flee к jump point без transit-перехода ----
 
     @Test
+    fun `TRADER fleeing near jump point uses JumpTo`() {
+        // Jump point рядом (ближе JUMP_PREFER_RADIUS=800) → побег через JumpTo.
+        val sys = StarSystem(
+            id = "sys", name = "Sys", width = 2000, height = 2000,
+            stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(1000, 1000))),
+            jumpPoints = listOf(JumpPoint(id = "jp1", targetSystemId = "other", coordinates = Coordinates(150, 150)))
+        )
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val pirate = ship("p1", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("t1", NpcRole.TRADER, 0f),
+            Triple("p1", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(trader, NpcRole.TRADER, nearby = listOf(trader, pirate), registry = reg, system = sys)
+        val goal = FleeConsideration.propose(c)
+        assertTrue(goal is NpcGoal.JumpTo, "Near jump point → JumpTo. Got: $goal")
+        assertEquals("other", (goal as NpcGoal.JumpTo).targetSystemId)
+    }
+
+    @Test
     fun `TRADER fleeing far from jump point does not use JumpTo`() {
         // Jump point дальше 800 → не приоритет.
         val sys = StarSystem(
