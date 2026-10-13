@@ -1,7 +1,8 @@
-OnCraft — AI Context (2026-10-12, v9.0)
+OnCraft — AI Context (2026-10-13, v9.1)
 Скидывать первым сообщением в новой сессии.
 Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) — temp fix (пираты отключены из спавна).
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
+Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
 Следующее: TD-86 permanent (reserve target) → TD-82 (flight physics) → разбор experiment/td-81-transit.
 
 TL;DR
@@ -481,12 +482,10 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 🟠 Известные баги (не блокеры)
 - Время идёт в свободном режиме (TD-37).
 - HUD скрывается в MainMenu через if — костыль.
-- 500 кредитов из tutorial_intro — награда за диалог.
-- Mission accept может не срабатывать из TaskMission screen.
+- Mission accept: silent failure при Result.Failure (только stderr), нет UI-feedback.
+  Race condition: restore(p.snapshot) может перезаписать параллельные изменения.
+  См. TD-110 (Mission accept hardening).
 - Шрифт мерцает первые 3 секунды — Compose Desktop font fallback.
-- Tutorial_intro запускается из любого facility.
-- HP игрока в HUD не обновляется в бою (TD-20.11).
-- Planet hit-test: вне боя const 8.0, край планеты не кликается.
 - Время не сохраняется в save. При перезапуске = 8000-01-01 (TD-59).
 - Пираты отключены из спавна (TD-86 temp) — система мирная.
 
@@ -499,7 +498,6 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 Техдолги:
 - ActivityRegistry: индекс source → activities.
 - TD-52-ext-linked, TD-52-ext-feedback, TD-52-polish.
-- TD-52-ext-fix-inventory: panelHighlighted не обновляется при drag из inventory.
 - TD-21.6-f-cleanup, TD-21.6-f-unify.
 - TD-76: Canvas-слои экрана системы. ~4-6 ч.
 
