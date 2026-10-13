@@ -1,9 +1,9 @@
-OnCraft — AI Context (2026-10-13, v9.1)
+OnCraft — AI Context (2026-10-13, v9.2)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) — temp fix (пираты отключены из спавна).
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
-Следующее: TD-86 permanent (reserve target) → TD-82 (flight physics).
+Следующее: TD-86b (диагностика пиратов Sol) → TD-82 (flight physics).
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -14,7 +14,7 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86: пираты временно отключены из спавна.
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят.
 
 Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, i18n табов ✅, TD-78..TD-83 ✅, cleanup dead code ✅.
 
@@ -175,6 +175,7 @@ NPC AI (TD-78, TD-81):
 - Детерминированный tie-break: lowest ordinal.
 - Retaliation > targetStrategy.
 - Flee → JumpTo при dist < JUMP_PREFER_RADIUS (rescue-td81-transit, 9e5011f).
+- TD-86: ✅ ЗАКРЫТО (b638b25..1e74dc5). Reservation: reservedBy + reservationExpiresTick в NpcState, acquire/release в NpcBehavior.update при смене goal, read-фильтр в PursueConsideration. Тесты: ReservationTest.kt (4). Playtest: convergence не воспроизвелась естественно — покрыта юнит-тестами.
 - UI обновления: TD-79a (traders target moons), TD-79b (hangars + Land/Takeoff cycle + NPC animation).
 
 Live traffic (TD-79):
@@ -444,6 +445,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v8.18 (2026-10-07): UI рефакторинг Main.kt 2253→1835, SystemMapView 1723→1160.
 - v9.0 (2026-10-12): TD-78 (NPC AI v1), TD-79 (live traffic), TD-80 (reputation 3a→3e-4 witness system), TD-81 (NPC Utility AI + landing zone), TD-83 (persistence InstanceRegistry + UI save/load CLI+desktop), TD-85 (takeoff spawn radius, landing zone fix), git rescue.
 - v9.1 (2026-10-13): Flee→JumpTo при dist < JUMP_PREFER_RADIUS (rescue-td81-transit, 9e5011f), AI_CONTEXT cleanup, TD-113 action registry, TD-115 session/render cleanup.
+- v9.2 (2026-10-13): TD-86 closed (reservation), TD-86b noted (pirates in Sol not catching anyone).
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -478,7 +480,9 @@ TD-82: Flight physics. Ревизия autopilot. docs/TD-82-flight-physics.md.
 
 TD-85 (остаток): takeoff spawn fix применён, corner cases требуют playtest.
 
-TD-86: Pirate convergence — permanent solution. Reserve target в PersistentInstance (reservedTargetId + reservationExpiresTick). Acquire/Release по catch/escape/timeout. Dedup в PursueConsideration через goal executor (НЕ side-effect в consideration — сломает utility AI). ~4-6 ч. Temp fix: пираты отключены из spawn (SystemSpawner фильтр pirates/corsairs). Fallback для PIRATE без цели — снять фильтр пиратов из SystemSpawner.
+TD-86: ✅ ЗАКРЫТО (коммиты b638b25..1e74dc5). Temp fix снят (пираты в спавне), но геймплейно пираты в Sol никого не ловят — см. TD-86b.
+
+TD-86b: Пираты в Sol никого не ловят. В playtest 5 пиратов, 0 catch, 0 Pursue. Причины-кандидаты: TRADER'ы escorted / далеко / уходят через jump point до контакта. Диагностика нужна перед правкой (логи: сколько TRADER в SCAN_RADIUS, сколько escorted). v9.2, 2026-10-13.
 
 TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalRule — оставить до unify nullability.
 
@@ -488,14 +492,13 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 - Mission accept — часть legacy Mission системы, удаляется в TD-110 (unify missions into activities).
 - Шрифт мерцает первые 3 секунды — Compose Desktop font fallback.
 - Время не сохраняется в save. При перезапуске = 8000-01-01 (TD-59).
-- Пираты отключены из спавна (TD-86 temp) — система мирная.
+- Пираты в спавне (TD-86 permanent снят), но в Sol никого не ловят — см. TD-86b.
 
 🔴 СЛЕДУЮЩЕЕ
 Следующая сессия:
-1. TD-86 permanent — reserve target. 4-6 ч. Приоритет.
+1. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
 2. TD-82 — flight physics.
-3. Разбор experiment/td-81-transit — 13 файлов WIP.
-4. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
+3. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
 
 Техдолги:
 - ActivityRegistry: индекс source → activities.
@@ -559,7 +562,7 @@ TD-37 (вся игра пошаговая). Кэш симуляции path. seco
 
 До демо с друзьями: ✅ (можно показывать).
 
-Следующее: TD-86 permanent (reserve target + восстановить пиратов) → TD-82 (flight physics) → AI_CONTEXT v9.x.
+Следующее: TD-86b (pirate diagnostics) → TD-82 (flight physics) → AI_CONTEXT v9.x.
 
 Критические зависимости:
 - TD-4 → 20+ систем. ✅
@@ -1021,7 +1024,7 @@ saves/ — в .gitignore.
 Скидывать первым сообщением в новой сессии.
 
 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
-Следующая сессия: TD-86 permanent (reserve target + восстановить пиратов) → TD-82 (flight physics).
+Следующая сессия: TD-86b (диагностика: почему пираты в Sol не ловят TRADER) → TD-82 (flight physics).
 
 КРИТИЧНЫЕ ПРАВИЛА (после git rescue 2026-10-12)
 1. Один worktree = main. GigaCode worktree — ЗАПРЕЩЕНО. .gigacode_vsc/ в .gitignore.
@@ -1056,7 +1059,7 @@ saves/ — в .gitignore.
 - Маркет: амбивалентность транзакции — spendCredits + addItem двумя restore = окно потери. Фикс — одна составная операция одним restore.
 
 Незакрытое
-- TD-86 permanent — reserve target в PersistentInstance.
+- TD-86b — диагностика: почему пираты в Sol не ловят TRADER (логи SCAN_RADIUS, escorted count).
 - TD-82 — flight physics.
 - experiment/td-81-transit — разобрать 13 файлов WIP.
 - TD-22 Ф2.4 (Market UI) — статус под вопросом. TradeCompletedEvent публикуется, UI требует проверки.
@@ -1082,7 +1085,7 @@ saves/ — в .gitignore.
 
 Демо готово: играбельно. Бой работает. Репутация работает (witness system). Сохранения работают через UI save/load (MVP, single slot).
 
-Открыто для демо: TD-86 permanent (пираты временно отключены), TD-82 (autopilot).
+Открыто для демо: TD-86b (диагностика пиратов Sol), TD-82 (autopilot).
 
 Привычки (для git):
 - Git after each feature.
@@ -1093,7 +1096,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-12 v9.0 (TD-78..TD-83 закрыты, TD-80 reputation 3a→3e-4 witness system, TD-83 persistence, TD-85 partial, TD-86 temp, git rescue — все worktrees удалены, push-дисциплина обязательна).
+Версия: 2026-10-13 v9.2 (TD-86 closed, TD-86b noted, TD-86 permanent removed from queue).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
