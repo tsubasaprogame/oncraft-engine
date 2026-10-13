@@ -385,6 +385,7 @@ Recon перед visual fix. Смотреть RenderState и capturePrev/markTic
 - Не считать бой на клиентах. Не делать автоматических таймаутов.
 - Мир физический — единый, хоста. Миссии per-player.
 - Planning: все жмут «Готов».
+- Action (TD-113) — сетевой контракт для коопа. Клиент → хост → dispatch.
 
 Продуктовые: Не $5. Не DRM. Не ломать tone. Не начинать кооп до боя. Solo-first.
 
@@ -531,7 +532,8 @@ TD-58: WorldClock unification. Отложено до коопа.
 TD-59: Save gameTime. ~3-4 ч.
 TD-60: PAUSED overlay vs CombatPhase. ~30 мин.
 TD-76: Canvas-слои экрана системы (остаток TD-74 Шов 2).
-
+TD-113: Action Registry (UI-agnostic command bus). Один Action — много драйверов (GUI/CLI/test/HTTP/AI/coop). 5 фаз, 4-5 дней. После TD-110.
+ 
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
 Save: Save-1 (автосейв), Save-2 (ротация), Save-3 (content version), Save-4 (UI).
