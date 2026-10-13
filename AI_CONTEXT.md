@@ -533,6 +533,7 @@ TD-59: Save gameTime. ~3-4 ч.
 TD-60: PAUSED overlay vs CombatPhase. ~30 мин.
 TD-76: Canvas-слои экрана системы (остаток TD-74 Шов 2).
 TD-113: Action Registry (UI-agnostic command bus). Один Action — много драйверов (GUI/CLI/test/HTTP/AI/coop). 5 фаз, 4-5 дней. После TD-110.
+TD-115: Session/Render cleanup (B0 prepareCombatTurn waste, B5 runBlocking, B6 returnTo validation). 2-3 ч. После TD-110.
  
 🟡 ФИЗИКА / ГЕЙМПЛЕЙ
 TD-9, TD-10, TD-17, TD-21.
