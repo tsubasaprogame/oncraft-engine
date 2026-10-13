@@ -1,9 +1,9 @@
 OnCraft — AI Context (2026-10-13, v9.1)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) — temp fix (пираты отключены из спавна).
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) — temp fix (пираты отключены из спавна).
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
-Следующее: TD-86 permanent (reserve target) → TD-82 (flight physics) → разбор experiment/td-81-transit.
+Следующее: TD-86 permanent (reserve target) → TD-82 (flight physics).
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -174,6 +174,7 @@ NPC AI (TD-78, TD-81):
 - NpcGoal sealed: WaitAt, TravelTo, JumpTo, WaitInHangar, Idle.
 - Детерминированный tie-break: lowest ordinal.
 - Retaliation > targetStrategy.
+- Flee → JumpTo при dist < JUMP_PREFER_RADIUS (rescue-td81-transit, 9e5011f).
 - UI обновления: TD-79a (traders target moons), TD-79b (hangars + Land/Takeoff cycle + NPC animation).
 
 Live traffic (TD-79):
@@ -442,6 +443,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v8.15 (2026-10-06): TD-63 шаг 5 (слияние боя), TD-64 (UI cleanup), TD-65 шаги 1-4 (управление в космосе), TD-74 швы 1-3 (UI-архитектура).
 - v8.18 (2026-10-07): UI рефакторинг Main.kt 2253→1835, SystemMapView 1723→1160.
 - v9.0 (2026-10-12): TD-78 (NPC AI v1), TD-79 (live traffic), TD-80 (reputation 3a→3e-4 witness system), TD-81 (NPC Utility AI + landing zone), TD-83 (persistence InstanceRegistry + UI save/load CLI+desktop), TD-85 (takeoff spawn radius, landing zone fix), git rescue.
+- v9.1 (2026-10-13): Flee→JumpTo при dist < JUMP_PREFER_RADIUS (rescue-td81-transit, 9e5011f), AI_CONTEXT cleanup, TD-113 action registry, TD-115 session/render cleanup.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -476,7 +478,7 @@ TD-82: Flight physics. Ревизия autopilot. docs/TD-82-flight-physics.md.
 
 TD-85 (остаток): takeoff spawn fix применён, corner cases требуют playtest.
 
-TD-86: Pirate convergence — permanent solution. Reserve target в PersistentInstance (reservedTargetId + reservationExpiresTick). Acquire/Release по catch/escape/timeout. Dedup в PursueConsideration через goal executor (НЕ side-effect в consideration — сломает utility AI). ~4-6 ч. Temp fix: пираты отключены из spawn (SystemSpawner фильтр pirates/corsairs).
+TD-86: Pirate convergence — permanent solution. Reserve target в PersistentInstance (reservedTargetId + reservationExpiresTick). Acquire/Release по catch/escape/timeout. Dedup в PursueConsideration через goal executor (НЕ side-effect в consideration — сломает utility AI). ~4-6 ч. Temp fix: пираты отключены из spawn (SystemSpawner фильтр pirates/corsairs). Fallback для PIRATE без цели — снять фильтр пиратов из SystemSpawner.
 
 TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalRule — оставить до unify nullability.
 
@@ -557,7 +559,7 @@ TD-37 (вся игра пошаговая). Кэш симуляции path. seco
 
 До демо с друзьями: ✅ (можно показывать).
 
-Следующее: TD-86 permanent (reserve target + восстановить пиратов) → TD-82 (flight physics) → разбор experiment/td-81-transit → AI_CONTEXT v9.x.
+Следующее: TD-86 permanent (reserve target + восстановить пиратов) → TD-82 (flight physics) → AI_CONTEXT v9.x.
 
 Критические зависимости:
 - TD-4 → 20+ систем. ✅
@@ -850,7 +852,7 @@ oncraft/
 │   ├── items/.json (12)
 │   ├── markets/earth_market.json
 │   ├── missions/.json (3, legacy)
-│   ├── dialogues/.json (6)
+│   ├── dialogues/.json (2)
 │   ├── factions/.json (8)
 │   ├── activities/.json (6)
 │   ├── quests/ (legacy .qm/.qmm)
@@ -899,7 +901,7 @@ Loaded 33 modules
 Loaded 6 ai profiles
 Loaded 16 asset defaults
 Loaded 3 missions
-Loaded 3 dialogues
+Loaded 2 dialogues
 Loaded 6 activities
 
 text
@@ -1019,7 +1021,7 @@ saves/ — в .gitignore.
 Скидывать первым сообщением в новой сессии.
 
 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
-Следующая сессия: TD-86 permanent (reserve target + восстановить пиратов) → TD-82 (flight physics) → разбор experiment/td-81-transit.
+Следующая сессия: TD-86 permanent (reserve target + восстановить пиратов) → TD-82 (flight physics).
 
 КРИТИЧНЫЕ ПРАВИЛА (после git rescue 2026-10-12)
 1. Один worktree = main. GigaCode worktree — ЗАПРЕЩЕНО. .gigacode_vsc/ в .gitignore.
