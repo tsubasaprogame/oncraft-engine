@@ -438,11 +438,13 @@ fun ShipScreen(
                                                 dragSource = null
                                                 dragPosition = Offset.Zero
                                                 hoverSlot = null
+                                                panelHighlighted = false
                                             },
                                             onDragCancel = {
                                                 dragSource = null
                                                 dragPosition = Offset.Zero
                                                 hoverSlot = null
+                                                panelHighlighted = false
                                             },
                                         ) { change, dragAmount ->
                                             change.consume()
