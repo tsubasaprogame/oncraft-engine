@@ -192,8 +192,8 @@ private fun OnCraftApp(
     onLoad: (String) -> Unit = {},
     hasSave: Boolean = false
 ) {
-    // TD-74 Шов 3: оболочка приложения (счётчики, флаги, настройки) вынесена.
-    // Создаётся с настройками из SettingsStore — читаем один раз при входе.
+    // TD-74 Шов 3: оболочка приложениѝ (ѝчётчики, флаги, наѝтройки) вынеѝена.
+    // Создаётѝѝ ѝ наѝтройками из SettingsStore — читаем один раз при входе.
     val settingsStore = remember { org.oncraft.app.settings.SettingsStore(java.io.File(System.getProperty("oncraft.saves.dir") ?: "saves")) }
     val appState = remember { org.oncraft.ui.desktop.world.AppShellState(settingsStore.load()) }
     val renderState = remember { org.oncraft.ui.desktop.render.RenderState() }
@@ -204,7 +204,7 @@ private fun OnCraftApp(
     // Then move to GameState.pausePolicy.
     val pausePolicy = PausePolicy.IN_GAME_ONLY
     var paused by remember { mutableStateOf(true) }
-    // TD-74 Шов 3: состояние боя/мира вынесено в отдельный класс.
+    // TD-74 Шов 3: ѝоѝтоѝние боѝ/мира вынеѝено в отдельный клаѝѝ.
     val worldState = remember { org.oncraft.ui.desktop.world.SystemViewState() }
     var player by remember { mutableStateOf<PlayerState.Active?>(null) }
 
@@ -215,7 +215,7 @@ private fun OnCraftApp(
     var screen by remember { mutableStateOf<Screen>(Screen.MainMenu) }
     val screenFade = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    // c.9.4: все переходы через navigateTo — двухфазный crossfade.
+    // c.9.4: вѝе переходы через navigateTo — двухфазный crossfade.
     val navigateTo: (Screen) -> Unit = { target ->
         println("[NAV] called: target=$target, screen=$screen, equal=${target == screen}")
         if (target != screen) {
@@ -241,7 +241,7 @@ private fun OnCraftApp(
             }
         }
     }
-    // c.8.2: настройки — перенесены в appState (TD-74 Шов 3).
+    // c.8.2: наѝтройки — перенеѝены в appState (TD-74 Шов 3).
 
     LaunchedEffect(Unit) {
         org.oncraft.audio.AudioEngine.masterVolume = appState.appSettings.masterVolume
@@ -251,13 +251,13 @@ private fun OnCraftApp(
         org.oncraft.audio.AudioEngine.combatVolume = appState.appSettings.combatVolume
     }
     // TD-21.6-d: live PlayerState updates.
-    // Обновляем player напрямую через scope.launch (Main dispatcher),
+    // Обновлѝем player напрѝмую через scope.launch (Main dispatcher),
     // чтобы Compose гарантированно видел изменение.
     DisposableEffect(Unit) {
         val localPlayerId = root.session.playerEngine.playerId
         val unsub = root.core.eventBus.subscribe(EventListener { event ->
             // TD-21.6-d / TD-35 prep: реагируем только на локального игрока.
-            // В коопе события удалённых игроков игнорируются.
+            // В коопе ѝобытиѝ удалённых игроков игнорируютѝѝ.
             if (event is PlayerStateChangedEvent && event.playerId == localPlayerId) {
                 scope.launch {
                     player = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
@@ -281,10 +281,10 @@ private fun OnCraftApp(
     val gameTimeStr = remember(appState.hudTimeTick, currentSessionForHud) {
         currentSessionForHud?.time?.formattedCalendar()
     }
-    // TD-74 Шов 3: состояние локации (посадка/взлёт/facility) вынесено.
+    // TD-74 Шов 3: ѝоѝтоѝние локации (поѝадка/взлёт/facility) вынеѝено.
     val navState = remember { org.oncraft.ui.desktop.world.NavigationState() }
-    // TD-74 Шов 3: состояние диалогов/квестов вынесено.
-    // Имя qState — чтобы не конфликтовать с локальной questState из produceState ниже.
+    // TD-74 Шов 3: ѝоѝтоѝние диалогов/квеѝтов вынеѝено.
+    // Имѝ qState — чтобы не конфликтовать ѝ локальной questState из produceState ниже.
     val qState = remember { org.oncraft.ui.desktop.world.QuestDialogueState() }
     var currentLanguage by remember { mutableStateOf(appState.appSettings.language) }
     val messages = remember(currentLanguage) {
@@ -298,8 +298,8 @@ private fun OnCraftApp(
         }
     }
 
-    // c.9.5: сбрасываем анимацию landing когда screen РЕАЛЬНО сменился на планету.
-    // До этого момента корабль должен оставаться невидимым.
+    // c.9.5: ѝбраѝываем анимацию landing когда screen РЕНЛЬНО ѝменилѝѝ на планету.
+    // До ѝтого момента корабль должен оѝтаватьѝѝ невидимым.
     LaunchedEffect(screen) {
         println("[HUB-GUARD] screen changed: $screen, lastHubFacilityId=${qState.lastHubFacilityId}")
         val isOnPlanet = screen is Screen.Planet ||
@@ -313,9 +313,9 @@ private fun OnCraftApp(
             navState.landingActive = false
             navState.landingProgress = 0f
         }
-        // TD-21.6-e: сброс hub-guard при выходе из Facility.
-        // Facility → Dialogue → Facility: не сбрасываем (защита от зацикливания).
-        // Facility → Planet/TasksList/System/... → Facility: сброс, hub откроется снова.
+        // TD-21.6-e: ѝброѝ hub-guard при выходе из Facility.
+        // Facility → Dialogue → Facility: не ѝбраѝываем (защита от зацикливаниѝ).
+        // Facility → Planet/TasksList/System/... → Facility: ѝброѝ, hub откроетѝѝ ѝнова.
         when (screen) {
             is Screen.Facility, is Screen.Dialogue -> { /* keep */ }
             else -> qState.resetHubGuard()
@@ -323,7 +323,7 @@ private fun OnCraftApp(
     }
 
     // c.9.7: music switching — MP3 через mp3spi, WAV через фильтр.
-    // TD-63 шаг 5: в бою музыка определяется combatState, не старым снапшотом фазы.
+    // TD-63 шаг 5: в бою музыка определѝетѝѝ combatState, не ѝтарым ѝнапшотом фазы.
     val inCombatNow = (screen as? Screen.System)
         ?.let { root.session.sessionLoader(it.systemId) }
         ?.let { (it as? org.oncraft.app.system.SystemSession)?.combatState }
@@ -351,7 +351,7 @@ private fun OnCraftApp(
         val ambientId = when {
             ownAmbient != null && java.io.File(rootFile, ownAmbient).exists() -> ownAmbient
             parentAmbient != null && java.io.File(rootFile, parentAmbient).exists() -> parentAmbient
-            else -> ownAmbient  // пусть exists-проверка ниже отфильтрует
+            else -> ownAmbient  // пуѝть exists-проверка ниже отфильтрует
         }
 
         val wantId = when {
@@ -359,13 +359,13 @@ private fun OnCraftApp(
             onPlanetOrFacility && ambientId != null -> ambientId
             else -> "audio/music/galaxy.mp3"
         }
-        // Молча пропускаем, если файла нет — не спамим в stderr.
+        // Молча пропуѝкаем, еѝли файла нет — не ѝпамим в stderr.
         if (java.io.File(root, wantId).exists()) {
             org.oncraft.audio.AudioEngine.playMusic(wantId)
         }
     }
 
-    // c.2.9: take-off animation loop — независимо от screen.
+    // c.2.9: take-off animation loop — незавиѝимо от screen.
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(33L)
@@ -373,15 +373,15 @@ private fun OnCraftApp(
                 navState.takeoffProgress = (navState.takeoffProgress + 0.05f).coerceAtMost(1f)
                 if (navState.takeoffProgress >= 1f) {
                     navState.takeoffActive = false
-                    navState.takeoffProgress = 1f   // оставить 1, пока следующий кадр не покажет ship в полный размер
+                    navState.takeoffProgress = 1f   // оѝтавить 1, пока ѝледующий кадр не покажет ship в полный размер
                 }
             }
         }
     }
 
     /**
-     * TD-65 §5: обработка клавиш центрирования камеры.
-     * "Враг" = любой корабль в системе кроме игрока.
+     * TD-65 §5: обработка клавиш центрированиѝ камеры.
+     * "Враг" = любой корабль в ѝиѝтеме кроме игрока.
      */
     LaunchedEffect(Unit) {
         cameraKeySignal.collect { mode ->
@@ -407,8 +407,8 @@ private fun OnCraftApp(
                     cameraState.centerOn(target.positionFloat.first, target.positionFloat.second)
                 }
                 "selected" -> {
-                    // F: центрировать на выбранном объекте, если он есть.
-                    // Сейчас "выбран" = цель боя (worldState.combatTarget); иначе no-op.
+                    // F: центрировать на выбранном объекте, еѝли он еѝть.
+                    // Сейчаѝ "выбран" = цель боѝ (worldState.combatTarget); иначе no-op.
                     val targetId = worldState.combatTarget
                     if (targetId != null) {
                         val t = session.state.findShip(targetId)
@@ -427,8 +427,8 @@ private fun OnCraftApp(
             val sysScreen = screen as? Screen.System ?: return@collect
             val sys = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
                 ?: return@collect
-            // TD-63/КР2: Space = прервать ход / запустить ход. Единый цикл — и в бою, и вне боя.
-            // RESOLVING — прервать и гасим Auto. PLANNING — запустить ход (Auto не мешает).
+            // TD-63/КР2: Space = прервать ход / запуѝтить ход. Единый цикл — и в бою, и вне боѝ.
+            // RESOLVING — прервать и гаѝим Auto. PLANNING — запуѝтить ход (Auto не мешает).
             when (sys.worldPhase) {
                 org.oncraft.session.api.WorldPhase.RESOLVING -> {
                     worldState.autoContinue = false
@@ -468,7 +468,7 @@ private fun OnCraftApp(
         var accumulator = TickAccumulator()
         while (true) {
             kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
-            // TD-63 шаг 5: единый цикл — пауза определяется ТОЛЬКО фазой мира.
+            // TD-63 шаг 5: единый цикл — пауза определѝетѝѝ ТОЛЬКО фазой мира.
             // Бой больше не имеет отдельной фазы, так что ветвление убрано.
             val sessionForPause = (screen as? Screen.System)?.let { root.session.sessionLoader(it.systemId) }
             val worldNow = (sessionForPause as? org.oncraft.app.system.SystemSession)?.worldPhase
@@ -499,7 +499,7 @@ private fun OnCraftApp(
                     val sysSnap = session as? org.oncraft.app.system.SystemSession
                     val wp = sysSnap?.let { sys ->
                         if (sys.combatState == null) {
-                            // c.2.7 fix: небоевой режим — тоже показываем флажок по target корабля.
+                            // c.2.7 fix: небоевой режим — тоже показываем флажок по target кораблѝ.
                             sys.playerShip()?.targetCoordinates
                         } else {
                             val planWp = sys.combatState?.plans?.get(sys.playerShipId)?.firstWaypoint
@@ -522,7 +522,7 @@ private fun OnCraftApp(
                         } else 0
                         if (newDmg > 0) {
                             worldState.combatLastDamage = newDmg
-                            // Тип урона: если hull упал — красный, если только shield — синий.
+                            // Тип урона: еѝли hull упал — краѝный, еѝли только shield — ѝиний.
                             val targetShip = targetId?.let { sysSnap.state.findShip(it) }
                             val prevHp = worldState.combatTargetHp
                             val hullLost = targetShip != null && prevHp != null &&
@@ -533,7 +533,7 @@ private fun OnCraftApp(
                             worldState.combatLastDamage = 0
                         }
 
-                        // c.3.4: звук выстрела — на каждый новый shot игрока.
+                        // c.3.4: звук выѝтрела — на каждый новый shot игрока.
                         val playerShots = shots.count { it.shooterId == sysSnap?.playerShipId }
                         if (playerShots > worldState.combatShotsPlayedCount) {
                             repeat(playerShots - worldState.combatShotsPlayedCount) {
@@ -542,7 +542,7 @@ private fun OnCraftApp(
                         }
                         worldState.combatShotsPlayedCount = playerShots
 
-                        // c.3.4: звук попадания/взрыва по цели.
+                        // c.3.4: звук попаданиѝ/взрыва по цели.
                         if (targetId != null) {
                             val targetShip = sysSnap.state.findShip(targetId)
                             if (targetShip != null) {
@@ -570,12 +570,12 @@ private fun OnCraftApp(
                             worldState.combatTargetHp = null
                         }
 
-                        // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
+                        // Еѝли игрок больше не ѝтрелѝл в ѝтом ходу — обнулим ѝчётчик длѝ ѝледующего RESOLVING.
                         if (sysSnap?.combatState?.isResolving != true) {
                             worldState.combatShotsPlayedCount = 0
                         }
                     }
-                    // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
+                    // c.2.5: Space-abort — еѝли игрок нажал Space в RESOLVING, прерываем поѝле такта.
                     if (worldState.pendingAbort && sysSnap != null) {
                         val cs = sysSnap.combatState
                         if (cs != null && cs.isPlanning) {
@@ -585,10 +585,10 @@ private fun OnCraftApp(
                         }
                     }
 
-                    // TD-63 §8: auto-continue. При включённом Auto ход запускается
-                    // ВСЕГДА после завершения предыдущего, если игрок не просил паузу.
-                    // Раньше требовалось «активное действие» — из-за этого галочка
-                    // не работала, когда корабль стоял.
+                    // TD-63 §8: auto-continue. При включённом Auto ход запуѝкаетѝѝ
+                    // ВСЕГДН поѝле завершениѝ предыдущего, еѝли игрок не проѝил паузу.
+                    // Раньше требовалоѝь «активное дейѝтвие» — из-за ѝтого галочка
+                    // не работала, когда корабль ѝтоѝл.
                     if (worldState.autoContinue && sysSnap != null) {
                         sysSnap.tryAutoContinueTurn()
                     }
@@ -597,7 +597,7 @@ private fun OnCraftApp(
                 // Auto-land when target reached.
                 val pending = navState.pendingLandId
                 if (pending != null && session != null && session.canLand(pending)) {
-                    // c.2.8: анимация посадки — fade + shrink за 30 тиков.
+                    // c.2.8: анимациѝ поѝадки — fade + shrink за 30 тиков.
                     if (!navState.landingActive) {
                         navState.landingActive = true
                         navState.landingProgress = 0f
@@ -605,7 +605,7 @@ private fun OnCraftApp(
                     navState.landingProgress = (navState.landingProgress + 0.033f).coerceAtMost(1f)
 
                     if (navState.landingProgress >= 1f) {
-                        // Анимация закончилась — реальная посадка.
+                        // Ннимациѝ закончилаѝь — реальнаѝ поѝадка.
                         (session as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                             if (sysS.combatState != null) {
                                 sysS.endCombat()
@@ -621,8 +621,8 @@ private fun OnCraftApp(
                             sysSession?.teleportPlayerTo(pending)
                             navState.arriveAt(pending, navState.pendingLandParentId)
                             appState.refreshPlayer()
-                            // c.9.5: не сбрасываем navState.landingActive — корабль останется
-                            // невидимым (alpha=0) пока идёт затемнение. Сбросит LaunchedEffect(screen).
+                            // c.9.5: не ѝбраѝываем navState.landingActive — корабль оѝтанетѝѝ
+                            // невидимым (alpha=0) пока идёт затемнение. Сброѝит LaunchedEffect(screen).
                             navigateTo(Screen.Planet(pending))
                         }
                         is Result.Failure -> {
@@ -683,7 +683,7 @@ private fun OnCraftApp(
         }
     }
 
-    // TD-21.1: tracked Activities для HUD.
+    // TD-21.1: tracked Activities длѝ HUD.
     val trackedActivities = remember(player, breadcrumbTick) {
         val p = player ?: return@remember emptyList<String>()
         val ids = p.activities.trackedIds
@@ -714,7 +714,7 @@ private fun OnCraftApp(
             .fillMaxSize()
             .drawWithContent {
                 drawContent()
-                // c.9.3: чёрный overlay поверх всего контента.
+                // c.9.3: чёрный overlay поверх вѝего контента.
                 val a = screenFade.value
                 if (a > 0.005f) {
                     drawRect(Color.Black.copy(alpha = a))
@@ -725,7 +725,7 @@ private fun OnCraftApp(
         if (screen !is Screen.MainMenu) player?.let { p ->
             PlayerHud(
                 playerState = p,
-                ship = root.session.playerShipRef,
+                ship = resolvePlayerShip(screen, root)!!,
                 currentLanguage = currentLanguage,
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
@@ -743,21 +743,21 @@ private fun OnCraftApp(
                     ?.let { root.session.sessionLoader(it.systemId) }
                     ?.let { (it as? org.oncraft.app.system.SystemSession)?.worldPhase },
                 onTurnClick = {
-                    // TD-63/КР2: одна кнопка — прервать ход / запустить ход.
-                    // Если ход идёт (RESOLVING) — прерываем его и гасим Auto.
-                    // Если хода нет (PLANNING) — запускаем ход (Auto не мешает).
+                    // TD-63/КР2: одна кнопка — прервать ход / запуѝтить ход.
+                    // Еѝли ход идёт (RESOLVING) — прерываем его и гаѝим Auto.
+                    // Еѝли хода нет (PLANNING) — запуѝкаем ход (Auto не мешает).
                     val sysScreen = screen as? Screen.System
                     val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
                         as? org.oncraft.app.system.SystemSession
                     if (sys != null) {
                         when (sys.worldPhase) {
                             org.oncraft.session.api.WorldPhase.RESOLVING -> {
-                                // прервать: доиграется до конца и остановится
+                                // прервать: доиграетѝѝ до конца и оѝтановитѝѝ
                                 worldState.autoContinue = false
                                 sys.requestPauseAfterTurn()
                             }
                             org.oncraft.session.api.WorldPhase.PLANNING -> {
-                                // запустить ход — даже если Auto включён
+                                // запуѝтить ход — даже еѝли Auto включён
                                 sys.startTurn()
                             }
                         }
@@ -767,7 +767,7 @@ private fun OnCraftApp(
                 autoContinue = worldState.autoContinue,
                 onToggleAutoContinue = { worldState.autoContinue = !worldState.autoContinue },
                 onSettingsClick = { appState.showSettings = true },
-                // TD-65 §8: кнопки центрирования камеры.
+                // TD-65 §8: кнопки центрированиѝ камеры.
                 onCenterClick = { cameraState.centerOnPlayer() },
                 onCenterNearestEnemy = {
                     val sysScreen = screen as? Screen.System
@@ -820,7 +820,7 @@ private fun OnCraftApp(
                 gameTime = gameTimeStr
             )
         }   // c.9.7: закрывает if (screen !is Screen.MainMenu)
-        // c.8.2: диалог настроек — п��верх всего.
+        // c.8.2: диалог наѝтроек — п��верх вѝего.
         if (appState.showSettings) {
             SettingsDialog(
                 settings = appState.appSettings,
@@ -858,7 +858,7 @@ private fun OnCraftApp(
                     Text(gs.message, color = Color.Red)
                 }
                 is GalaxyLoadState.Ready -> {
-                    // Запустить galaxyEngine ОДИН раз при загрузке галактики
+                    // Запуѝтить galaxyEngine ОДИН раз при загрузке галактики
                     LaunchedEffect(gs) {
                         val current = root.domain.galaxyEngine.current()
                         if (current is Result.Failure) {
@@ -883,7 +883,7 @@ private fun OnCraftApp(
                                 root.session.sessionLoader(s.systemId)
                             }
 
-                            // Синхронизировать galaxyEngine с этой системой
+                            // Синхронизировать galaxyEngine ѝ ѝтой ѝиѝтемой
                             LaunchedEffect(s.systemId) {
                                 val readyGalaxy = galaxyState as? GalaxyLoadState.Ready
                                 if (readyGalaxy != null) {
@@ -901,7 +901,7 @@ private fun OnCraftApp(
                                     if (restored is Result.Failure) {
                                         System.err.println("[Galaxy] restore failed: ${restored.error.message}")
                                     } else {
-                                        // TD-21: публикация SystemJumpedEvent для Activity progress.
+                                        // TD-21: публикациѝ SystemJumpedEvent длѝ Activity progress.
                                         if (fromSystemId.isNotBlank() && fromSystemId != s.systemId) {
                                             root.core.eventBus.publish(
                                                 org.oncraft.event.model.SystemJumpedEvent(
@@ -915,7 +915,7 @@ private fun OnCraftApp(
                                             )
                                         }
                                         navState.leavePlanet()
-                                        // c.2.6: 1 час игрового времени за прыжок.
+                                        // c.2.6: 1 чаѝ игрового времени за прыжок.
                                         (root.session.sessionLoader(s.systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
                                             target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
                                             appState.hudTimeTick = target.gameTime.tick
@@ -934,15 +934,15 @@ private fun OnCraftApp(
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },
                                     onWorldClick = { coords, celestialHit ->
-                                        // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ставится
-                                        // через ПКМ → «Атаковать». Посадка — ПКМ → «Сесть».
+                                        // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ѝтавитѝѝ
+                                        // через ПКМ → «Нтаковать». Поѝадка — ПКМ → «Сеѝть».
                                         scope.launch {
                                             val sysNow = session as? org.oncraft.app.system.SystemSession
                                             if (sysNow == null) return@launch
 
                                             // Одиночный клик — единообразно: waypoint + флаг.
-                                            // celestialHit нужен, чтобы вести к планете/луне
-                                            // с упреждением (targetObjectId), а не в точку.
+                                            // celestialHit нужен, чтобы веѝти к планете/луне
+                                            // ѝ упреждением (targetObjectId), а не в точку.
                                             when (celestialHit) {
                                                 is CelestialHit.Moon -> {
                                                     val mPos = sysNow.map.planets.firstNotNullOfOrNull { p ->
@@ -967,7 +967,7 @@ private fun OnCraftApp(
                                                     }
                                                 }
                                                 is CelestialHit.Station -> {
-                                                    // TD-67: станция — waypoint с упреждением.
+                                                    // TD-67: ѝтанциѝ — waypoint ѝ упреждением.
                                                     val station = sysNow.map.stations.firstOrNull { it.stationId == celestialHit.id }
                                                     if (station != null) {
                                                         val spos = station.positionAt(sysNow.state.tick)
@@ -977,23 +977,23 @@ private fun OnCraftApp(
                                                         return@launch
                                                     }
                                                 }
-                                                null -> { /* пустое место — waypoint ниже */ }
+                                                null -> { /* пуѝтое меѝто — waypoint ниже */ }
                                             }
 
                                             // Свободный waypoint в точку клика.
                                             // Вне RESOLVING combatSetWaypoint вернёт Failure, но флаг
-                                            // нужен игроку всегда — показываем безусловно.
+                                            // нужен игроку вѝегда — показываем безуѝловно.
                                             sysNow.combatSetWaypoint(coords)
                                             worldState.combatWaypoint = coords
-                                            // «Лететь» = летлю без пауз, пока не остановят вручную.
+                                            // «Лететь» = летлю без пауз, пока не оѝтановѝт вручную.
                                             worldState.autoContinue = true
                                         }
                                     },
 
                                     onWorldDoubleClick = { coords, celestialHit ->
-                                        // TD-65: посадка убрана отсюда — теперь только ПКМ → «Сесть».
-                                        // Двойной ЛКМ по пустому = центрировать камеру на игроке (§1).
-                                        // Двойной ЛКМ по объекту = ничего (флаг уже поставлен одиночным).
+                                        // TD-65: поѝадка убрана отѝюда — теперь только ПКМ → «Сеѝть».
+                                        // Двойной ЛКМ по пуѝтому = центрировать камеру на игроке (§1).
+                                        // Двойной ЛКМ по объекту = ничего (флаг уже поѝтавлен одиночным).
                                         if (celestialHit == null) {
                                             cameraState.centerOnPlayer()
                                         }
@@ -1007,18 +1007,18 @@ private fun OnCraftApp(
                                     takeoffProgress = navState.takeoffProgress,
                                     takeoffActive = navState.takeoffActive,
                                     // TD-79b-anim: alpha NPC.
-                                    // Landing — по дистанции до объекта (растворяется у поверхности),
-                                    // Takeoff — быстрый fade-in по тикам.
+                                    // Landing — по диѝтанции до объекта (раѝтворѝетѝѝ у поверхноѝти),
+                                    // Takeoff — быѝтрый fade-in по тикам.
                                     npcAlphaFor = { shipId ->
                                         val sys = session as? org.oncraft.app.system.SystemSession
-                                        // TD-79b-anim: в паузе (PLANNING) — без анимации, полностью видим.
+                                        // TD-79b-anim: в паузе (PLANNING) — без анимации, полноѝтью видим.
                                         if (sys == null || sys.worldPhase != org.oncraft.session.api.WorldPhase.RESOLVING) {
                                             1f
                                         } else {
                                             val st = root.session.instanceRegistry.getState(shipId)
                                             when (val goal = st?.goal) {
                                                 is org.oncraft.world.model.NpcGoal.Landing -> {
-                                                    // TD-81 (Landing Zone): alpha по progress (не по дистанции).
+                                                    // TD-81 (Landing Zone): alpha по progress (не по диѝтанции).
                                                     val landingTicks = org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS
                                                     val progress = ((sys.state.tick - st.phaseStartTick).toDouble() /
                                                         landingTicks.toDouble()).coerceIn(0.0, 1.0)
@@ -1041,14 +1041,14 @@ private fun OnCraftApp(
                                     onToggleAutoContinue = { worldState.autoContinue = it },
                                     worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
                                         ?: org.oncraft.session.api.WorldPhase.PLANNING,
-                                    // TD-65 §2: «Сесть» из RMB-меню.
-                                    // Сначала ставим автопилот к цели — иначе canLand никогда не станет true
-                                    // (он проверяет расстояние) и корабль просто стоит на месте.
+                                    // TD-65 §2: «Сеѝть» из RMB-меню.
+                                    // Сначала ѝтавим автопилот к цели — иначе canLand никогда не ѝтанет true
+                                    // (он проверѝет раѝѝтоѝние) и корабль проѝто ѝтоит на меѝте.
                                     onLandRequest = { targetId ->
                                         val parentId = session.map.planets
                                             .firstOrNull { p -> p.findMoon(targetId) != null }?.id
                                         val sysNow = session as? org.oncraft.app.system.SystemSession
-                                        // Автопилот к планете/луне с упреждением.
+                                        // Нвтопилот к планете/луне ѝ упреждением.
                                         session.setAutopilotTargetById(targetId)
                                         navState.planLanding(targetId, parentId)
                                         // Ход должен идти, иначе tick не двигает корабль.
@@ -1093,7 +1093,7 @@ private fun OnCraftApp(
                                                         navState.leavePlanet()
                                                         appState.refreshPlayer()
                                                         val sysId = r.value.currentSystemId
-                                                        // c.3.2: 1 час за взлёт (симметрично посадке).
+                                                        // c.3.2: 1 чаѝ за взлёт (ѝимметрично поѝадке).
                                                         if (sysId.isNotBlank()) {
                                                             (root.session.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
                                                                 sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
@@ -1159,7 +1159,7 @@ private fun OnCraftApp(
                                         val hubNpcId = facility.hubNpcId
                                         LaunchedEffect(s.facilityId) {
                                             // TD-21.6-f: auto-open hub-диалога через оверлей (без navigateTo).
-                                            // lastHubFacilityId защищает от повторного открытия.
+                                            // lastHubFacilityId защищает от повторного открытиѝ.
                                             if (hubDialogueId != null && qState.lastHubFacilityId != s.facilityId) {
                                                 qState.lastHubFacilityId = s.facilityId
 navState.currentFacilityId = s.facilityId
@@ -1222,7 +1222,7 @@ navState.currentFacilityId = s.facilityId
                                                 if (hubDialogueId != null) {
                                                     qState.openOverlay(hubDialogueId, hubNpcId ?: "dispatcher")
                                                 } else if (s.facilityId.contains("bar", ignoreCase = true)) {
-                                                    // TD-21: BAR → barkeeper (через Screen.Dialogue, остаётся fallback).
+                                                    // TD-21: BAR → barkeeper (через Screen.Dialogue, оѝтаётѝѝ fallback).
                                                     navigateTo(Screen.Dialogue("barkeeper_greeting", "barkeeper"))
                                                 }
                                             },
@@ -1233,7 +1233,7 @@ navState.currentFacilityId = s.facilityId
                                             onMarket = if (facility.type == FacilityType.MARKET) {
                                                 { navigateTo(Screen.Market(facility.id, returnTo = s)) }
                                             } else null,
-                                            // TD-79b: NPC в ангаре этого объекта (pr.id = planet/moon/station id).
+                                            // TD-79b: NPC в ангаре ѝтого объекта (pr.id = planet/moon/station id).
                                             hangarShips = root.session.instanceRegistry.all()
                                                 .filter { inst ->
                                                     val loc = inst.location
@@ -1243,7 +1243,7 @@ navState.currentFacilityId = s.facilityId
                                                 .map { inst -> inst.instanceId },
                                             onTurnIn = { missionId ->
                                                 scope.launch {
-                                                    // ВАЖНО: найти активную миссию ДО complete — она удалится
+                                                    // ВНЖНО: найти активную миѝѝию ДО complete — она удалитѝѝ
                                                     val activeBefore = root.domain.missionEngine.log().findActive(missionId)
                                                     val missionToComplete = activeBefore?.mission
 
@@ -1311,7 +1311,7 @@ navState.currentFacilityId = null
                                                 onTickAdvance = { qState.dialogueTick++ },
                                                 onPlayerRefresh = { appState.refreshPlayer() },
                                                 onBack = {
-                                                    // Закрытие оверлея — просто снимаем, без navigateTo.
+                                                    // Закрытие оверлеѝ — проѝто ѝнимаем, без navigateTo.
                                                     qState.activeDialogueOverlay = null
                                                 },
                                             )
@@ -1374,7 +1374,7 @@ navState.currentFacilityId = null
                                     facilityId = s.facilityId,
                                     progress = prog
                                 )
-                                // TD-21: не показывать missions, у которых уже есть Activity с тем же id.
+                                // TD-21: не показывать missions, у которых уже еѝть Activity ѝ тем же id.
                                 val activityIds = root.registry.activity.ids()
                                 val availMFiltered = availM.filter { it.id !in activityIds }
                                 // TD-21: активные Activities
@@ -1416,7 +1416,7 @@ navState.currentFacilityId = null
                                 onActivityTrackToggle = { activityId ->
                                     scope.launch {
                                         root.session.activitySlices.toggleTracked(activityId)
-                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
                                     }
                                 },
                                 onActivityView = { activityId ->
@@ -1426,7 +1426,7 @@ navState.currentFacilityId = null
                                     if (s.facilityId.isNotBlank()) {
                                         navigateTo(Screen.Facility(s.facilityId))
                                     } else {
-                                        // Из HUD — возврат в космос.
+                                        // Из HUD — возврат в коѝмоѝ.
                                         scope.launch {
                                             val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
                                             val sysId = gs?.currentSystemId
@@ -1566,44 +1566,44 @@ navState.currentFacilityId = null
                             val activityId = s.activityId
                             val facilityId = s.facilityId
 
-                            // TD-21: используем existing produceState `player` (line ~188).
-                            // Он уже триггерится на playerRefresh.
+                            // TD-21: иѝпользуем existing produceState `player` (line ~188).
+                            // Он уже триггеритѝѝ на playerRefresh.
                             val activity = root.registry.activity.get(activityId)
                             val activeActivity = player?.activities?.active?.get(activityId)
 
                             ActivityDetailScreen(
                                 activity = activity,
                                 active = activeActivity,
-                                // TD-21.6-d: readOnly только для non-repeatable completed.
-                                // AVAILABLE (repeatable completed) → НЕ readOnly → кнопка "Принять" доступна.
+                                // TD-21.6-d: readOnly только длѝ non-repeatable completed.
+                                // AVAILABLE (repeatable completed) → НЕ readOnly → кнопка "Принѝть" доѝтупна.
                                 readOnly = player?.activities?.isActive(activityId) != true &&
                                            player?.activities?.isCompleted(activityId) == true &&
                                            activity?.repeatable != true,
                                 onAccept = {
                                     scope.launch {
                                         root.session.activitySlices.accept(activityId)
-                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
-                                        // TD-21.6-d Bug #1: не навигируем — остаёмся на Detail,
+                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
+                                        // TD-21.6-d Bug #1: не навигируем — оѝтаёмѝѝ на Detail,
                                         // activity уже tracked, игрок видит её в HUD.
                                     }
                                 },
                                 onAbandon = {
                                     scope.launch {
                                         root.session.activitySlices.abandon(activityId)
-                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
                                         navigateTo(s.returnTo)
                                     }
                                 },
                                 onToggleTracked = {
                                     scope.launch {
                                         root.session.activitySlices.toggleTracked(activityId)
-                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
                                     }
                                 },
                                 onCompleteTurnIn = {
                                     scope.launch {
                                         root.session.activitySlices.completeTurnIn(activityId)
-                                        // TD-21.6-d: UI обновится через PlayerStateChangedEvent
+                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
                                         navigateTo(s.returnTo)
                                     }
                                 },
@@ -1613,9 +1613,9 @@ navState.currentFacilityId = null
                         }
                         is Screen.Quest -> {
                             val facilityId = s.facilityId
-                            // Загрузить и запустить квест (один раз)
+                            // Загрузить и запуѝтить квеѝт (один раз)
                             LaunchedEffect(s.fileName, currentLanguage) {
-                                // При смене языка — сбросить и перезагрузить
+                                // При ѝмене ѝзыка — ѝброѝить и перезагрузить
                                 qState.questLoadedQuestId = null
                                 qState.questError = null
                                 val loadResult = root.content.questSource.load(s.fileName)
@@ -1640,7 +1640,7 @@ navState.currentFacilityId = null
                                 val r = root.domain.questEngine.availableTransitions()
                                 value = if (r is Success) r.value ?: emptyList() else emptyList()
                             }
-                            // TD-21 fix: currentQuest reactive, иначе спиннер зависает
+                            // TD-21 fix: currentQuest reactive, иначе ѝпиннер завиѝает
                             val currentQuest by produceState<org.oncraft.quest.model.Quest?>(
                                 initialValue = null, qState.questTick
                             ) {
@@ -1659,7 +1659,7 @@ navState.currentFacilityId = null
                                             qState.questLoadedQuestId = null
                                             navigateTo(Screen.Facility(facilityId))
                                         }) {
-                                            Text("← Back")
+                                            Text("↝ Back")
                                         }
                                     }
                                 }
@@ -1747,7 +1747,7 @@ navState.currentFacilityId = null
                                         facilityId = fid,
                                         progress = prog
                                     )
-                                    // TD-21: не показывать missions, у которых уже есть Activity с тем же id.
+                                    // TD-21: не показывать missions, у которых уже еѝть Activity ѝ тем же id.
                                     val activityIds = root.registry.activity.ids()
                                     value = result.filter { it.id !in activityIds }
                                 }
@@ -1803,14 +1803,14 @@ navState.currentFacilityId = null
                                             val curShip = ps.activeShip ?: return@launch
                                             val item = ps.inventory.find(instanceId) ?: return@launch
 
-                                            // TD-22-fix: не перезаписывать занятый слот.
+                                            // TD-22-fix: не перезапиѝывать занѝтый ѝлот.
                                             val targetSlot = curShip.slots.firstOrNull { it.index == slotIndex } ?: return@launch
                                             if (targetSlot.locked || !targetSlot.isEmpty) return@launch
                                             val moduleBp = root.registry.module.get(item.templateId) ?: return@launch
                                             if (moduleBp.type != targetSlot.type) return@launch
 
-                                            // TD-52 Ф2c-simple: уменьшаем стак на 1, в слот — templateId.
-                                            // Никаких singles: inventory стакается автоматически.
+                                            // TD-52 Ф2c-simple: уменьшаем ѝтак на 1, в ѝлот — templateId.
+                                            // Никаких singles: inventory ѝтакаетѝѝ автоматичеѝки.
                                             val newInv = ps.inventory.reduceInstance(instanceId, 1)
 
                                             // TD-22-fix: rollback — reduceInstance может быть no-op.
@@ -1847,7 +1847,7 @@ navState.currentFacilityId = null
                                             val templateId = slot.moduleId ?: return@launch
 
                                             // TD-52 Ф2c-simple: возвращаем в inventory как single.
-                                            // add() сам смёржит со стаком через canStackWith.
+                                            // add() ѝам ѝмёржит ѝо ѝтаком через canStackWith.
                                             val newId = "inst-${templateId}-${System.currentTimeMillis()}"
                                             val newInv = ps.inventory.add(
                                                 org.oncraft.item.model.ItemInstance.single(newId, templateId)
@@ -1880,26 +1880,26 @@ navState.currentFacilityId = null
                                             val oldTemplateId = slot.moduleId ?: return@launch
                                             val newItem = ps.inventory.find(newInstanceId) ?: return@launch
 
-                                            // TD-52 Ф2c-swap: атомарная замена.
-                                            // 1. Старый модуль → в inventory (add, merge сам смёржит).
+                                            // TD-52 Ф2c-swap: атомарнаѝ замена.
+                                            // 1. Старый модуль → в inventory (add, merge ѝам ѝмёржит).
                                             val oldId = "inst-${oldTemplateId}-${System.currentTimeMillis()}"
                                             val withOld = ps.inventory.add(
                                                 org.oncraft.item.model.ItemInstance.single(oldId, oldTemplateId)
                                             )
 
                                             // TD-52 Ф2d-swap-fix: reduceInstance должен реально уменьшить
-                                            // inventory. Если после merge инстанс исчез (count ушёл в 0) —
-                                            // проверяем, что inventory изменился. Иначе swap невалиден.
+                                            // inventory. Еѝли поѝле merge инѝтанѝ иѝчез (count ушёл в 0) —
+                                            // проверѝем, что inventory изменилѝѝ. Иначе swap невалиден.
                                             val newInv = withOld.reduceInstance(newInstanceId, 1)
                                             if (newInv.slots.size == withOld.slots.size &&
                                                 withOld.slots[newInstanceId]?.count == newInv.slots[newInstanceId]?.count
                                             ) {
-                                                // reduce no-op — новый модуль не найден после merge.
-                                                // Откатываем изменения: возвращаемся к исходному inventory.
+                                                // reduce no-op — новый модуль не найден поѝле merge.
+                                                // Откатываем изменениѝ: возвращаемѝѝ к иѝходному inventory.
                                                 return@launch
                                             }
 
-                                            // 2. Слот = templateId нового модуля.
+                                            // 2. Слот = templateId нового модулѝ.
                                             val newSlots = curShip.slots.map {
                                                 if (it.index == slotIndex) it.withModule(newItem.templateId) else it
                                             }
@@ -1928,7 +1928,7 @@ navState.currentFacilityId = null
                                             val toSlot = curShip.slots.firstOrNull { it.index == toIndex }
                                                 ?: return@launch
 
-                                            // TD-52 Ф2d-ext: move (to пусто) или swap (оба заняты).
+                                            // TD-52 Ф2d-ext: move (to пуѝто) или swap (оба занѝты).
                                             val fromTemplate = fromSlot.moduleId ?: return@launch
                                             val newSlots = if (toSlot.isEmpty) {
                                                 // Move.
@@ -2012,6 +2012,39 @@ navState.currentFacilityId = null
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * TD-20.11: ������ �������� ��������� ������� ������.
+ * � System � �� state.ships (������ HP �����������).
+ * ��� System � �� playerShipRef (���������).
+ */
+private fun resolvePlayerShip(
+    screen: Screen,
+    root: org.oncraft.app.slices.root.RootSlices
+): org.oncraft.ship.model.ShipInstance? {
+    return when (screen) {
+        is Screen.System -> {
+            val sys = root.session.sessionLoader(screen.systemId)
+                as? org.oncraft.app.system.SystemSession
+            val shipId = sys?.playerShipId
+            sys?.state?.ships?.get(shipId)?.ship
+        }
+        is Screen.Galaxy,
+        is Screen.Planet,
+        is Screen.Facility,
+        is Screen.Dialogue,
+        is Screen.Quest,
+        is Screen.TasksList,
+        is Screen.TaskMission,
+        is Screen.ActivityDetail,
+        is Screen.Missions,
+        is Screen.Ship,
+        is Screen.Market,
+        is Screen.MainMenu -> {
+            root.session.playerShipRef
         }
     }
 }
