@@ -42,7 +42,22 @@ data class NpcState(
      * true — торговец сейчас убегает от пирата (состояние сохраняется между тиками,
      * чтобы не было flip-flop на границе THREAT_RADIUS).
      */
-    @JsonProperty("isFleeing") val isFleeing: Boolean = false
+    @JsonProperty("isFleeing") val isFleeing: Boolean = false,
+    /**
+     * TD-86: reservation для convergence fix.
+     * Если этот NPC — цель преследования пирата, здесь instanceId пирата.
+     * Читается в PursueConsideration.findLoneTrader: цель, уже зарезервированная
+     * другим пиратом (и reservation не протухла), не выбирается повторно.
+     * null — цель свободна (или это не NPC-цель, напр. игрок).
+     */
+    @JsonProperty("reservedBy") val reservedBy: String? = null,
+    /**
+     * TD-86: тик, до которого reservation валидна.
+     * Истекает сама — страховка на случай, если release не сработал
+     * (NPC сменил goal в обход NpcBehavior, save/load, crash).
+     * Значение: tick + PursueConsideration.PURSUE_TIMEOUT (300) в момент acquire.
+     */
+    @JsonProperty("reservationExpiresTick") val reservationExpiresTick: Long? = null
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.
