@@ -71,6 +71,18 @@ object ShipStatsRecomputer {
         }
         val interactionRadius = locatorAcc.toInt()
 
+        // TD-22a (Scanner): сила сканера — сумма с затуханием, как локаторы.
+        // Сравнивается с damageReduction цели (SHIELD_SPECIAL) — кто выше, тот "видит".
+        val scannerValues = installed
+            .filter { it.type == SlotType.SCANNER }
+            .mapNotNull { it.stats["scannerPercent"] }
+            .sortedDescending()
+        var scannerAcc = 0.0
+        scannerValues.forEachIndexed { i, v ->
+            scannerAcc += v * 0.5.pow(i.toDouble())
+        }
+        val scannerPercent = scannerAcc.toInt()
+
         val newMaxHull   = baseMaxHull + hullBonus
         val newMaxShield = baseMaxShield + shieldBonus
 
@@ -91,6 +103,7 @@ object ShipStatsRecomputer {
             shieldHp = ship.shieldHp.coerceAtMost(newMaxShield),
             cargoCapacity = newMaxHull,
             interactionRadius = interactionRadius,
+            scannerPercent = scannerPercent,
             stats = newStats
         )
     }

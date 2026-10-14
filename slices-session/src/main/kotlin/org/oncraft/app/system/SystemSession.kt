@@ -979,6 +979,20 @@ class SystemSession(
     }
 
     /**
+     * TD-22a (Scanner): можно ли сканировать цель.
+     * Требует canInteract (локатор) + scannerPercent игрока > damageReduction цели.
+     * Урон щита из stats["damageReduction"] — SHIELD_SPECIAL модуль.
+     */
+    fun canScan(playerShipId: String, targetShipId: String): Boolean {
+        if (!canInteract(playerShipId, targetShipId)) return false
+        val player = state.findShip(playerShipId) ?: return false
+        val target = state.findShip(targetShipId) ?: return false
+        val playerScanner = player.ship.scannerPercent
+        val targetShield = target.ship.stats["damageReduction"] ?: 0
+        return playerScanner > targetShield
+    }
+
+    /**
      * Очистить автопилот. TD-66: доступно через FlightSession.
      */
     override fun clearAutopilot(): OnCraftResult<SystemState> {
