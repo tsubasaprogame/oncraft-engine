@@ -1,7 +1,6 @@
 package org.oncraft.flight.engine
 
 import org.oncraft.entity.model.Coordinates
-import org.oncraft.space.model.GridNavigator
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
@@ -10,7 +9,6 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import java.util.Locale
 
 /**
  * Движок полёта в системе.
@@ -33,17 +31,6 @@ class FlightEngine(
 ) {
 
     private val maxDecel = 2.0   // тормозит в 2.5x охотнее, чем ускоряется
-
-    /** TD-79b phase 2.1: радиус, в котором работает arrival mode. */
-    private val arrivalRadius = 30.0
-
-    /** TD-79b phase 2.1: тормозим сильнее при выравнивании прямо на цель. */
-    private val arrivalDecelMultiplier = 2.5
-
-    companion object {
-        /** TD-79b phase 2.1: максимальный угол до цели для прямого торможения (~20°). */
-        const val ARRIVAL_MAX_ANGLE: Double = PI / 9
-    }
 
     /**
      * TD-20.8: скорость корабля масштабируется от ShipInstance.speed.
@@ -102,15 +89,30 @@ class FlightEngine(
     ): ShipInSpace = ship.withTarget(target)
 
     /**
-     * Один шаг автопилота к цели.
+     * TD-82 v3: поворот + гашение боковой скорости.
+     *
+     * Три фазы каждый tick:
+     *  1. Heading плавно поворачивается к цели (dynamic maxTurnRate) — даёт ВИДИМЫЕ развороты.
+     *  2. Velocity "тянется" к направлению heading (sideGrip=0.9) — гасит боковой снос.
+     *  3. Тяга вдоль heading по safeSpeed — управляет скоростью сближения.
+     *
+     * sideGrip: 0.0 = нет гашения (старое поведение, орбиты),
+     *           1.0 = мгновенное выравнивание.
+     *           0.9 = почти мгновенное гашение боковой составляющей.
+     *
+     * turnBoost: динамический множитель maxTurnRate по дистанции.
+     *           1.0 = далеко (плавный полёт), до 16.0 = у цели (мгновенный разворот).
+     */
+    private val sideGrip: Double = 0.9
+
+    /**
+     * Автопилот: один шаг к цели.
      */
     fun autopilotTick(
         ship: ShipInSpace,
         map: StarSystem
     ): ShipInSpace {
-        // Точные Float-координаты корабля (coordinates + fractionalAccum).
         val shipF = ship.positionFloat
-        // Цель: приоритет Float (если есть), fallback на Int targetCoordinates.
         val targetFloatX = ship.targetFloatX ?: ship.targetCoordinates?.x?.toFloat()
         val targetFloatY = ship.targetFloatY ?: ship.targetCoordinates?.y?.toFloat()
         if (targetFloatX == null || targetFloatY == null) return ship
@@ -119,38 +121,8 @@ class FlightEngine(
         val dy = (targetFloatY - shipF.second).toDouble()
         val dist = kotlin.math.sqrt(dx * dx + dy * dy)
 
-        // TD-79b phase 2.1 (arrival mode): вблизи цели, если heading уже смотрит на цель
-        // (малый угол), тормозим ПРЯМО по лучу — сильнее, без дуги.
-        val targetHeading = atan2(dy, dx)
-        val angleToTarget = kotlin.math.abs(normalizeAngle(targetHeading - ship.heading))
-        val aligned = angleToTarget < ARRIVAL_MAX_ANGLE
-        val approachDecel = if (dist < arrivalRadius && aligned) {
-            maxDecel * arrivalDecelMultiplier
-        } else {
-            maxDecel
-        }
-
-        // Формула тормозного пути: v² = 2·a·s → v = sqrt(2·a·s).
-        // s = dist (без вычета stoppingDist) — плавнее, без скачка в 0.
-        val safeSpeed = kotlin.math.sqrt(2.0 * approachDecel * dist)
-            .coerceAtMost(effectiveMaxSpeed(ship))
-
-        // Жёсткий deadzone: остановиться на dist <= 2.0, если скорость невелика,
-        // ИЛИ при overshoot (velocity направлена от цели).
-        val currentSpeed = ship.velocity.magnitude
-        val vxDbg = ship.velocity.vx
-        val vyDbg = ship.velocity.vy
-        val toTargetX = (targetFloatX - shipF.first).toDouble()
-        val toTargetY = (targetFloatY - shipF.second).toDouble()
-        val dot = vxDbg * toTargetX + vyDbg * toTargetY
-        // Overshoot = промах: корабль движется ПРОТИВ цели И уже рядом с ней.
-        // Без проверки dist корабль не сможет развернуться на новую цель,
-        // если его старая velocity направлена не туда (см. combat waypoint 2).
-        val overshoot = dot < 0 && currentSpeed > 0.1 && dist <= 5.0
-
-        if (overshoot || dist <= 2.0) {
-            // TD-20.1 fix: не обнулять fractionalAccum — иначе корабль "снапится" к int-позиции.
-            // Остаток sub-pixel сохраняется, чтобы рендер остался там же, где корабль визуально остановился.
+        // Deadzone: остановка у цели.
+        if (dist <= 2.0) {
             return ship.copy(
                 velocity = Velocity.ZERO,
                 targetCoordinates = null,
@@ -160,33 +132,53 @@ class FlightEngine(
             )
         }
 
-        // TD-79b phase 2: унифицированная интеграция — ускорение ВДОЛЬ текущего heading
-        // (как в applyCommand для игрока), а не вдоль луча к цели.
-        // Поэтому разворот на 180° занимает время: velocity не «телепортируется».
-        val rawTurn = normalizeAngle(targetHeading - ship.heading)
-        val maxTurn = maxTurnRatePerTick * autopilotTurnMultiplier
-        val newHeading = ship.heading + rawTurn.coerceIn(-maxTurn, maxTurn)
+        val maxSpd = effectiveMaxSpeed(ship)
+        val accel = effectiveMaxAccel(ship)
+        if (accel <= 0.0) return ship
 
-        // Продольная скорость = проекция текущей velocity на НОВЫЙ heading.
+        // === 1. HEADING: плавный поворот к цели ===
+        val targetHeading = atan2(dy, dx)
+        val rawTurn = normalizeAngle(targetHeading - ship.heading)
+        // TD-82 v3: динамический turn rate — плавный вдали, быстрый вблизи.
+        // Без этого постоянный PI/48 даёт физическую орбиту R = v/ω.
+        // Приближаясь к цели — резко повышаем turn rate.
+        val baseTurn = maxTurnRatePerTick * autopilotTurnMultiplier
+        val turnBoost = when {
+            dist < 5.0  -> 16.0
+            dist < 20.0 -> 6.0
+            dist < 60.0 -> 3.0
+            else        -> 1.0
+        }
+        val maxTurn = baseTurn * turnBoost
+        val newHeading = ship.heading + rawTurn.coerceIn(-maxTurn, maxTurn)
         val cosH = cos(newHeading)
         val sinH = sin(newHeading)
+
+        // === 2. SIDE GRIP: гасим боковую составляющую velocity ===
+        // Проекция velocity на "вперёд" (heading) и "вбок" (перпендикуляр).
         val vAlong = ship.velocity.vx * cosH + ship.velocity.vy * sinH
+        val perpX = -sinH   // перпендикуляр к heading
+        val perpY = cosH
+        val vSide = ship.velocity.vx * perpX + ship.velocity.vy * perpY
 
-        // thrust регулируется safeSpeed (тормозной путь), в пределах [-1, 1].
-        val accel = effectiveMaxAccel(ship)
-        val thrust = if (accel > 0.0) {
-            ((safeSpeed - vAlong) / accel).coerceIn(-1.0, 1.0)
-        } else 0.0
+        // Боковую компоненту уменьшаем, продольную оставляем.
+        val newVSide = vSide * (1.0 - sideGrip)
+        val vxAfterGrip = vAlong * cosH + newVSide * perpX
+        val vyAfterGrip = vAlong * sinH + newVSide * perpY
 
-        // dt = 1 тик. Ускорение вдоль текущего heading.
-        var newVx = ship.velocity.vx + thrust * accel * cosH
-        var newVy = ship.velocity.vy + thrust * accel * sinH
+        // === 3. THRUST вдоль heading по safeSpeed ===
+        val safeSpeed = kotlin.math.sqrt(2.0 * maxDecel * dist)
+            .coerceAtMost(maxSpd)
 
-        // Клэмп модуля скорости на maxSpeed.
-        val newSpeed = kotlin.math.sqrt(newVx * newVx + newVy * newVy)
-        val maxSpd = effectiveMaxSpeed(ship)
-        if (newSpeed > maxSpd && newSpeed > 0.0) {
-            val k = maxSpd / newSpeed
+        val thrust = ((safeSpeed - vAlong) / accel).coerceIn(-1.0, 1.0)
+
+        var newVx = vxAfterGrip + thrust * accel * cosH
+        var newVy = vyAfterGrip + thrust * accel * sinH
+
+        // Клэмп модуля.
+        val newSpd = kotlin.math.sqrt(newVx * newVx + newVy * newVy)
+        if (newSpd > maxSpd && newSpd > 0.0) {
+            val k = maxSpd / newSpd
             newVx *= k
             newVy *= k
         }
