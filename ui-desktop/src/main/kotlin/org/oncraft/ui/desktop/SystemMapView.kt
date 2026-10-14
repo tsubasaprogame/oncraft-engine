@@ -231,12 +231,6 @@ fun SystemMapView(
         }
     }
 
-    // c.7.2: trail-fade — направление и яркость сохраняются, плавное затухание.
-    var trailDirX by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
-    var trailDirY by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
-    var trailFade by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
-    var trailLen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0f) }
-
     // TD-65 §2.5: hover-тултип. hoveredTooltipId меняется при движении под курсором,
     // показ — через LaunchedEffect с задержкой 200 мс (не мигает при быстром проносе).
     var hoveredTooltipId by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -261,6 +255,11 @@ fun SystemMapView(
     // Без этого LaunchedEffect(rmbMenuVisible) не перезапускается, если меню
     // уже открыто, и показывает устаревший hoveredShip от предыдущего клика.
     var rmbMenuSeq by remember { androidx.compose.runtime.mutableStateOf(0L) }
+
+    // TD-22-engine-visual: cache пламени для плавного fade-in/out.
+    val flameAlphaCache = androidx.compose.runtime.remember {
+        mutableMapOf<String, Float>()
+    }
 
     // Холдеры для построения меню: заполняются внутри BoxWithConstraints,
     // где доступны celestials и размеры вьюпорта.
@@ -307,26 +306,6 @@ fun SystemMapView(
         if (hoveredTooltipId != null) {
             kotlinx.coroutines.delay(200L)
             tooltipVisible = true
-        }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { _ ->
-                val ps = session.playerShip()
-                if (ps != null) {
-                    val speed = ps.velocity.magnitude.toFloat()
-                    if (speed > 0.15f) {
-                        trailDirX = (ps.velocity.vx / speed).toFloat()
-                        trailDirY = (ps.velocity.vy / speed).toFloat()
-                        trailLen = (speed * 40f).coerceAtMost(35f)
-                        trailFade = 1f
-                    } else {
-                        trailFade = (trailFade - 0.06f).coerceAtLeast(0f)
-                        trailLen *= 0.94f
-                    }
-                }
-            }
         }
     }
 
@@ -813,30 +792,12 @@ fun SystemMapView(
                     // c.2.8: при посадке ship сжимается, при take-off растёт из 0.
                     // c.2.9: только прозрачность, без shrink.
                     val shipSize = 11f * pointScale
-                    // c.7.2: trails с плавным затуханием.
-                    if (trailFade > 0.01f && (trailDirX != 0f || trailDirY != 0f)) {
-                        val steps = 6
-                        for (i in 1..steps) {
-                            val f = i.toFloat() / steps
-                            val tx = pos.x - trailDirX * trailLen * f * pointScale
-                            val ty = pos.y - trailDirY * trailLen * f * pointScale
-                            val tr = (5f - i * 0.7f) * pointScale
-                            val ta = ((1f - f) * 0.55f * trailFade)
-                            if (ta > 0.01f) {
-                                drawCircle(
-                                    color = Color(0xFFFFB74D).copy(alpha = ta),
-                                    radius = tr.coerceAtLeast(1f),
-                                    center = androidx.compose.ui.geometry.Offset(tx, ty)
-                                )
-                                // Яркое ядро.
-                                drawCircle(
-                                    color = Color(0xFFFFF59D).copy(alpha = ta * 0.7f),
-                                    radius = (tr * 0.5f).coerceAtLeast(0.5f),
-                                    center = androidx.compose.ui.geometry.Offset(tx, ty)
-                                )
-                            }
-                        }
-                    }
+                    // TD-22-engine-visual: плавное появление/затухание.
+                    val targetFlame = (s.velocity.magnitude / 1.5).toFloat().coerceIn(0f, 1f)
+                    val prevFlame = flameAlphaCache[s.shipId] ?: 0f
+                    val newFlame = prevFlame + (targetFlame - prevFlame) * 0.06f
+                    flameAlphaCache[s.shipId] = newFlame
+                    drawEngineFlames(s, pos, pointScale, newFlame)
                     if (sprite != null) {
                         val headingDegrees = renderState.headingDegreesFor(
                             s.shipId,
@@ -877,6 +838,11 @@ fun SystemMapView(
                     // TD-79b-anim: NPC растворяется при Landing / проявляется при Takeoff.
                     val npcAlpha = npcAlphaFor(s.shipId)
                     if (npcAlpha > 0.01f) {
+                        val targetFlameNpc = (s.velocity.magnitude / 1.5).toFloat().coerceIn(0f, 1f)
+                        val prevFlameNpc = flameAlphaCache[s.shipId] ?: 0f
+                        val newFlameNpc = prevFlameNpc + (targetFlameNpc - prevFlameNpc) * 0.06f
+                        flameAlphaCache[s.shipId] = newFlameNpc
+                        drawEngineFlames(s, pos, pointScale, newFlameNpc)
                         val color = shipColor(s, playerShipId)
                         val radius = 5f * pointScale
                         drawCircle(color = color.copy(alpha = npcAlpha), radius = radius, center = pos)
@@ -1253,6 +1219,66 @@ fun SystemMapView(
                     heightPx = heightPx,
                 )
             }
+        }
+    }
+}
+
+/**
+ * TD-22-engine-visual: пламя из сопел по тиру движка.
+ *  - mk1 -> 1 круг, mk2 -> 2 круга, mk3 -> 3 круга (в линию назад).
+ *  - Цвет: mk1 оранжевый, mk2 голубой, mk3 фиолетовый.
+ *  - Размер/яркость пульсируют от speedRatio (0..1).
+ *  - Несколько движков на борту -> сопла разнесены перпендикулярно курсу.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEngineFlames(
+    ship: org.oncraft.system.state.ShipInSpace,
+    pos: androidx.compose.ui.geometry.Offset,
+    pointScale: Float,
+    speedRatio: Float,
+) {
+    if (speedRatio < 0.05f) return
+    val engines = ship.ship.slots.filter {
+        it.type == org.oncraft.entity.model.SlotType.ENGINE && it.moduleId != null
+    }
+    if (engines.isEmpty()) return
+
+    val speed = ship.velocity.magnitude
+    if (speed < 0.01) return
+
+    val backX = (-ship.velocity.vx / speed).toFloat()
+    val backY = (-ship.velocity.vy / speed).toFloat()
+    val perpX = -backY
+    val perpY = backX
+
+    engines.forEachIndexed { idx, engine ->
+        val tier = (engine.moduleId!!.substringAfterLast("mk", "1").toIntOrNull() ?: 1)
+            .coerceIn(1, 3)
+
+        val sideOffset = if (engines.size > 1) {
+            (idx - (engines.size - 1) / 2f) * 4f * pointScale
+        } else 0f
+
+        val nozzleX = pos.x + backX * 5f * pointScale + perpX * sideOffset
+        val nozzleY = pos.y + backY * 5f * pointScale + perpY * sideOffset
+
+        val baseColor = when (tier) {
+            1 -> androidx.compose.ui.graphics.Color(0xFFFFA726)
+            2 -> androidx.compose.ui.graphics.Color(0xFF42A5F5)
+            else -> androidx.compose.ui.graphics.Color(0xFFAB47BC)
+        }
+
+        for (i in 0 until tier) {
+            val dist = (i + 1) * 2.5f * pointScale
+            val fx = nozzleX + backX * dist
+            val fy = nozzleY + backY * dist
+            val radius = (2.5f - i * 0.4f) * pointScale * (0.4f + speedRatio * 0.5f)
+            val alpha = ((1f - i * 0.22f).coerceAtLeast(0.4f) * speedRatio * 0.9f)
+            if (alpha < 0.05f) continue
+            drawCircle(
+                color = baseColor.copy(alpha = alpha),
+                radius = radius.coerceAtLeast(0.6f),
+                center = androidx.compose.ui.geometry.Offset(fx, fy),
+            )
         }
     }
 }
