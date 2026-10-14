@@ -1,7 +1,7 @@
 {
   "id": "scanner_mk3",
   "name": "Scanner Mk III",
-  "description": "Deep-scan sensor array. 15% scan strength.",
+  "description": "Deep-scan sensor array. 16% scan strength.",
   "type": "SCANNER",
   "tier": 3,
   "hp": 20,
