@@ -9,11 +9,11 @@
     "maxSlots": 5,
     "baseMass": 40,
     "slots": [
-      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk1" },
-      { "type": "WEAPON",  "index": 1, "moduleId": "laser_mk1" },
-      { "type": "SHIELD",  "index": 2, "moduleId": "shield_mk1" },
-      { "type": "ENGINE",  "index": 3, "moduleId": "engine_mk2" },
-      { "type": "LOCATOR", "index": 4, "moduleId": "locator_mk1" }
+      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk1", "x": -1, "y": 0 },
+      { "type": "WEAPON",  "index": 1, "moduleId": "laser_mk1", "x": 1,  "y": 0 },
+      { "type": "SHIELD",  "index": 2, "moduleId": "shield_mk1", "x": 0,  "y": -1 },
+      { "type": "ENGINE",  "index": 3, "moduleId": "engine_mk2", "x": 0,  "y": 1 },
+      { "type": "LOCATOR", "index": 4, "moduleId": "locator_mk1", "x": 0,  "y": 0 }
     ]
   },
   "pilot": {
