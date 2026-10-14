@@ -1,5 +1,8 @@
 package org.oncraft.app.system
 
+import org.oncraft.app.ship.ShipStatsRecomputer
+import org.oncraft.blueprint.model.HullRegistry
+import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.blueprint.engine.BlueprintSpawner
 import org.oncraft.blueprint.model.BlueprintKind
 import org.oncraft.blueprint.model.BlueprintRegistry
@@ -25,7 +28,10 @@ import kotlin.random.Random
 class SystemSpawner(
     private val blueprints: BlueprintRegistry,
     private val spawner: BlueprintSpawner,
-    private val instances: InstanceRegistry
+    private val instances: InstanceRegistry,
+    private val hullRegistry: HullRegistry,
+    private val moduleRegistry: ModuleRegistry,
+    private val templateRegistry: org.oncraft.template.model.TemplateRegistry,
 ) {
 
     fun populate(
@@ -91,8 +97,23 @@ class SystemSpawner(
     ): ShipInSpace? {
         val bp = blueprints.all().find { it.id == inst.blueprintId } ?: return null
         val entity = spawner.spawn(bp, coordinates, rng)
-        val ship = entity.ship ?: return null
-        val shipWithId = ship.copy(id = inst.instanceId)
+        val rawShip = entity.ship ?: return null
+
+        // TD-22-hull-slots: если NPC использует hull — recompute (slots уже из hull,
+        // но нужно посчитать HP/shield/scanner/locator из модулей).
+        val recomputed = if (rawShip.hullId.isNotBlank()) {
+            val hull = hullRegistry.get(rawShip.hullId)
+            val template = templateRegistry.get(rawShip.templateId) as? org.oncraft.template.model.ShipTemplate
+            ShipStatsRecomputer.recompute(
+                ship = rawShip,
+                newSlots = rawShip.slots,
+                modules = moduleRegistry,
+                baseTemplate = template,
+                hull = hull,
+            )
+        } else rawShip
+
+        val shipWithId = recomputed.copy(id = inst.instanceId)
         // TD-78 Step 2: resolve ControllerType from blueprint.behavior
         val role = NpcRole.fromBehavior(bp.behavior) { unknownBehavior ->
             println("WARN: Unknown behavior '$unknownBehavior' for blueprint ${bp.id}, defaulting to CIVILIAN")

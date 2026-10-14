@@ -143,6 +143,9 @@ data class SessionSlices(
                 blueprints = registry.blueprint,
                 spawner = domain.blueprintSpawner,
                 instances = instanceRegistry,
+                hullRegistry = registry.hull,
+                moduleRegistry = registry.module,
+                templateRegistry = registry.template,
             )
             val moduleWeaponResolver = ModuleWeaponResolver(registry.module)
 
