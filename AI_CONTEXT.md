@@ -1,9 +1,9 @@
-OnCraft — AI Context (2026-10-14, v10.2)
+OnCraft — AI Context (2026-10-15, v11.1)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
-Следующее: TD-22-engine-visual → TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
+Следующее: TD-22-engine-visual → TD-22-hull-visual ✅ ЗАКРЫТО (ace71a5). TD-22-hull-slots обсуждается.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -18,7 +18,7 @@ TL;DR
 
 Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, i18n табов ✅, TD-78..TD-83 ✅, cleanup dead code ✅.
 
-Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, календарь, старт с паузы, live HUD time.
+Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, календарь, старт с паузы, live HUD time.
 
 Отменено: TD-5 (@JsonCreator — правило было неверным).
 
@@ -455,6 +455,8 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v10.0 (2026-10-14): TD-82 closed v1 — steering (vectors, no heading).
 - v10.1 (2026-10-14): TD-82 closed — steering→turn+sideGrip(0.9)+dynamic turnBoost(16/6/3/1). Нет орбит, повороты видимы.
 - v10.2 (2026-10-14): TD-82 + TD-22-engine-feel закрыты.
+- v11.0 (2026-10-15): TD-22-engine-visual ✅ (flame sprites, fade-in 0.06/кадр).
+- v11.1 (2026-10-15): TD-22-hull-visual ✅ (9 NPC blueprint'ов + HULL-слот, resolveShipSprite, hullTierOf, hullSizeMul). Timer policy правило (§7.0.1). TD-22-hull-slots обсуждается.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -488,7 +490,9 @@ TD-22c — модуль без механики: Cargo grabber.
 
 TD-22-engine-feel: ✅ ЗАКРЫТО (v10.2). ENGINE модули: speed/accel/turn, mk1/mk2/mk3 дают +10%/+5% за единицу. Ощутимая разница между тирами.
 
-TD-22-engine-visual: ENGINE в ShipScreen — цвет/иконка, hover-превью.
+TD-22-engine-visual: ✅ ЗАКРЫТО (v11.0). Flame sprites по тиру движка, fade-in 0.06/кадр.
+TD-22-hull-visual: ✅ ЗАКРЫТО (v11.1). 9 NPC blueprint'ов + HULL-слот, resolveShipSprite, hullTierOf, hullSizeMul.
+TD-22-hull-slots: обсуждается (4-5 ч). Hull = носитель слотов (SR2-модель). HullBlueprint.providesSlots. ShipBlueprint → лёгкий. ShipStatsRecomputer берёт слоты из hull. ShipScreen UI перестройка сетки. Save-миграция. Совместимо с TD-35-escape-pod.
 TD-22-module-mass: модули влияют на массу (cargoCapacity ≠ масса).
 TD-22-fuel-thrust: fuel_tank → thrust multiplier.
 TD-22-wear: износ модулей со временем.
@@ -517,11 +521,11 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 
 🔴 СЛЕДУЮЩЕЕ
 Следующая сессия:
-1. TD-22c — Cargo Grabber (core: field + recompute + canGrab).
-2. TD-22-npc-modules — раздать NPC модули (shield, scanner, locator, weapon).
-3. TD-22a-ui — ScanOverlay в SystemMapView (RMB-меню + оверлей).
-4. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
-5. TD-82 — flight physics.
+1. TD-22-hull-slots — hull как носитель слотов (SR2-модель). HullBlueprint.providesSlots. ShipBlueprint → лёгкий (identity + faction + pilot). ShipStatsRecomputer берёт слоты из hull. ShipScreen UI перестройка сетки. Save-миграция. Совместимо с TD-35-escape-pod.
+2. TD-22c — Cargo Grabber (core: field + recompute + canGrab).
+3. TD-22-npc-modules — раздать NPC модули (shield, scanner, locator, weapon).
+4. TD-22a-ui — ScanOverlay в SystemMapView (RMB-меню + оверлей).
+5. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
 6. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
 
 Техдолги:
@@ -586,7 +590,7 @@ TD-37 (вся игра пошаговая). Кэш симуляции path. seco
 
 До демо с друзьями: ✅ (можно показывать).
 
-Следующее: TD-86b (pirate diagnostics) → TD-82 (flight physics) → AI_CONTEXT v9.x.
+Следующее: TD-22-hull-slots (hull как носитель слотов, SR2-модель) → TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
 
 Критические зависимости:
 - TD-4 → 20+ систем. ✅
@@ -646,6 +650,9 @@ playerId, PlayerState отдельно, NpcRelation, EventBus, SaveMigrator, sus
 
 7. COMBAT DESIGN
 Полный design doc: docs/TD-20-design.md.
+
+7.0.1 Timer policy (правило до боевых TD)
+Таймер — политика, не механика. Механика: «фаза планирования существует». Политика: «она длится N, auto-pause ON/OFF, require-all-ready ON/OFF». Механику — в код. Политику — в CombatConfig. Никогда System.currentTimeMillis(), только phaseStartTick и tick - phaseStart >= config.planningTimeTicks. planningTimeTicks = null → бесконечное планирование (для реалтайма).
 
 7.0 Философия
 Пошаговый, тактический, инженерный. Энергия, повреждения, кооп.
@@ -1048,7 +1055,7 @@ saves/ — в .gitignore.
 Скидывать первым сообщением в новой сессии.
 
 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
-Следующая сессия: TD-86b (диагностика: почему пираты в Sol не ловят TRADER) → TD-82 (flight physics).
+Следующая сессия: TD-22-hull-slots (hull как носитель слотов, SR2-модель) → TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
 
 КРИТИЧНЫЕ ПРАВИЛА (после git rescue 2026-10-12)
 1. Один worktree = main. GigaCode worktree — ЗАПРЕЩЕНО. .gigacode_vsc/ в .gitignore.
@@ -1125,7 +1132,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v10.2 (TD-82 + TD-22-engine-feel closed).
+Версия: 2026-10-15 v11.1 (TD-22-hull-visual ✅, timer policy, TD-22-hull-slots noted).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
