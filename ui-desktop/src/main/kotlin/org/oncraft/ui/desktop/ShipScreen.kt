@@ -302,8 +302,10 @@ fun ShipScreen(
                 verticalArrangement = Arrangement.Top,
             ) {
                 // Заголовок + Назад
+                if (!readOnly) {
                 SoundButton(onClick = onBack) {
                     Text("\u2190 Назад")
+                }
                 }
                 Spacer(Modifier.height(24.dp))
 
