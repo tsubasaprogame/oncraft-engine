@@ -109,7 +109,8 @@ internal fun RmbMenu(
                     }
             ) {
                 Text(
-                    text = item.label,
+                    text = if (item.disabledReason != null) "${item.label} (${item.disabledReason})"
+                           else item.label,
                     color = if (itemHovered) Color(0xFFFFFFFF) else if (item.enabled) Color(0xFFE0E6F0) else Color(0xFF607080),
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
