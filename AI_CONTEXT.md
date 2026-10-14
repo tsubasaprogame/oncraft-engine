@@ -448,6 +448,8 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v9.2 (2026-10-13): TD-86 closed (reservation), TD-86b noted (pirates in Sol not catching anyone).
 - v9.3 (2026-10-14): TD-22b closed (Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract in SystemSession).
 - v9.4 (2026-10-14): TD-22a closed (Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan in SystemSession).
+- v9.5 (2026-10-14): TD-22a core ✅ / 🟡 UI deferred to npc-modules, TD-22-npc-modules added, scanner_mk3 16 fix.
+- v9.6 (2026-10-14): TD-22-npc-modules closed, TD-22-add-reactor-cargo added, JSON edit rule, locator description fix.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -1104,7 +1106,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v9.5 (TD-22a core ✅ / 🟡 UI deferred to npc-modules, TD-22b closed, TD-22-npc-modules added).
+Версия: 2026-10-14 v9.6 (TD-22-npc-modules closed, TD-22-add-reactor-cargo added, JSON edit rule, locator description fix).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
