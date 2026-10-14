@@ -40,6 +40,11 @@ internal class QuestDialogueState {
      */
     var lastHubFacilityId: String? by mutableStateOf(null)
 
+    // --- Scan ---
+
+    /** id цели для сканирования. null — скан-оверлей закрыт. */
+    var scanTargetId: String? by mutableStateOf(null)
+
     // --- Квесты и миссии ---
 
     /** Инкремент — перечитать состояние квеста (questState, transitions). */

@@ -86,6 +86,7 @@ import org.oncraft.ui.desktop.systemmap.shipColor
 import org.oncraft.ui.desktop.systemmap.toScreen
 import org.oncraft.ui.desktop.systemmap.CombatOverlay
 import org.oncraft.ui.desktop.systemmap.HoverTooltip
+import org.oncraft.ui.desktop.RmbMenuItem
 import org.oncraft.ui.desktop.systemmap.RmbMenu
 import org.oncraft.ui.desktop.systemmap.buildRmbMenuItems
 import org.oncraft.ui.desktop.systemmap.drawSpriteAt
@@ -119,6 +120,7 @@ fun SystemMapView(
     worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING,
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
     onLandRequest: (String) -> Unit = {},
+    onScanRequest: (String) -> Unit = {},
     // TD-79b-anim: alpha NPC во время Landing/Takeoff (1f — вне фаз).
     npcAlphaFor: (shipId: String) -> Float = { 1f },
 ) {
@@ -251,7 +253,7 @@ fun SystemMapView(
     var rmbMenuVisible by remember { androidx.compose.runtime.mutableStateOf(false) }
     var rmbMenuPos by remember { androidx.compose.runtime.mutableStateOf<Offset?>(null) }
     var rmbMenuItems by remember {
-        androidx.compose.runtime.mutableStateOf<List<Pair<String, () -> Unit>>>(emptyList())
+        androidx.compose.runtime.mutableStateOf<List<RmbMenuItem>>(emptyList())
     }
     var rmbMenuSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
 
@@ -284,6 +286,12 @@ fun SystemMapView(
                     heightPx = heightPxForMenu,
                     playerInterp = playerInterpForMenu,
                     onLandRequest = onLandRequest,
+                    onScanRequest = onScanRequest,
+                    canInteract = { playerShipId, targetShipId ->
+                        (session as? org.oncraft.app.system.SystemSession)
+                            ?.canInteract(playerShipId, targetShipId)
+                            ?: false
+                    },
                 )
             }
         }

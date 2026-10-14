@@ -1048,17 +1048,35 @@ private fun OnCraftApp(
                                         val parentId = session.map.planets
                                             .firstOrNull { p -> p.findMoon(targetId) != null }?.id
                                         val sysNow = session as? org.oncraft.app.system.SystemSession
-                                        // Нвтопилот к планете/луне ѝ упреждением.
+                                        // ????????? ? ???????/???? ? ???????????????.
                                         session.setAutopilotTargetById(targetId)
                                         navState.planLanding(targetId, parentId)
-                                        // Ход должен идти, иначе tick не двигает корабль.
+                                        // ??? ?????? ????, ????? tick ?? ??????? ???????.
                                         if (sysNow != null && sysNow.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
                                             sysNow.startTurn()
                                         }
                                         paused = false
                                         appState.refreshPlayer()
                                     },
+                                    onScanRequest = { targetId -> qState.scanTargetId = targetId },
                                 )
+
+                                // TD-22a-ui: ScanOverlay ?????? SystemMapView
+                                qState.scanTargetId?.let { targetId ->
+                                    val sysNow = session as? org.oncraft.app.system.SystemSession
+                                    if (sysNow != null) {
+                                        val npcState = sysNow.instanceRegistry?.getState(targetId)
+                                        val cargo = npcState?.cargo ?: emptyMap()
+                                        val allModules = root.registry.module.all().associateBy { it.id }
+                                        ScanOverlay(
+                                            session = sysNow,
+                                            targetId = targetId,
+                                            modules = allModules,
+                                            cargo = cargo,
+                                            onClose = { qState.scanTargetId = null },
+                                        )
+                                    }
+                                }
                                 }
                             } else {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) {

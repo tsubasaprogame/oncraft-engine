@@ -73,12 +73,13 @@ private sealed interface DragSource {
 fun ShipScreen(
     ship: ShipInstance,
     modules: Map<String, ModuleBlueprint>,
-    inventory: org.oncraft.inventory.model.Inventory,
-    onInstall: (slotIndex: Int, instanceId: String) -> Unit,
-    onUninstall: (slotIndex: Int) -> Unit,
-    onSwap: (slotIndex: Int, newInstanceId: String) -> Unit,
-    onMoveModule: (fromIndex: Int, toIndex: Int) -> Unit,
-    onUnlock: (slotIndex: Int) -> Unit,
+    inventory: org.oncraft.inventory.model.Inventory? = null,
+    onInstall: (slotIndex: Int, instanceId: String) -> Unit = { _, _ -> },
+    onUninstall: (slotIndex: Int) -> Unit = { _ -> },
+    onSwap: (slotIndex: Int, newInstanceId: String) -> Unit = { _, _ -> },
+    onMoveModule: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+    onUnlock: (slotIndex: Int) -> Unit = { _ -> },
+    readOnly: Boolean = false,
     unlockError: String? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -122,7 +123,7 @@ fun ShipScreen(
                     onUnlock(slot.index)
                 } else if (selectedModule != null) {
                     val modInstanceId = selectedModule!!
-                    val moduleBp = inventory.find(modInstanceId)?.templateId?.let { modules[it] }
+                    val moduleBp = inventory?.find(modInstanceId)?.templateId?.let { modules[it] }
                     val typeMatch = moduleBp != null && moduleBp.type == slot.type
                     when {
                         !typeMatch -> selectedModule = null
@@ -153,7 +154,7 @@ fun ShipScreen(
             // TD-52 Ф2d-ext: резолв типа модуля из источника drag.
             val src = dragSource
             val draggedTemplateId: String? = when (src) {
-                is DragSource.FromInventory -> inventory.find(src.instanceId)?.templateId
+                is DragSource.FromInventory -> inventory?.find(src.instanceId)?.templateId
                 is DragSource.FromSlot -> ship.slots.firstOrNull { it.index == src.slotIndex }?.moduleId
                 null -> null
             }
@@ -226,7 +227,7 @@ fun ShipScreen(
                     if (hitIndex != null) {
                         val hitSlot = ship.slots.firstOrNull { it.index == hitIndex }
                         if (hitSlot != null && !hitSlot.locked) {
-                            val moduleBp = inventory.find(src.instanceId)?.templateId?.let { modules[it] }
+                            val moduleBp = inventory?.find(src.instanceId)?.templateId?.let { modules[it] }
                             if (moduleBp != null && moduleBp.type == hitSlot.type) {
                                 if (hitSlot.isEmpty) {
                                     onInstall(hitSlot.index, src.instanceId)
@@ -342,6 +343,7 @@ fun ShipScreen(
                     onSlotDrag = onSlotDrag,
                     onSlotDragEnd = onSlotDragEnd,
                     onSlotDragCancel = onSlotDragCancel,
+                    readOnly = readOnly,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = true)
@@ -361,6 +363,7 @@ fun ShipScreen(
             }
 
             // ПРАВАЯ ЧАСТЬ — inventory panel (TD-52 Ф2b + Ф2c)
+            if (!readOnly) {
             Column(
                 modifier = Modifier
                     .width(320.dp)
@@ -374,7 +377,7 @@ fun ShipScreen(
                     .padding(16.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                val items = inventory.all()
+                val items = (inventory ?: org.oncraft.inventory.model.Inventory.EMPTY).all()
                 val moduleItems = items.filter { modules.containsKey(it.templateId) }
                 val otherItems = items.filterNot { modules.containsKey(it.templateId) }
 
@@ -402,7 +405,8 @@ fun ShipScreen(
                                 fontSize = 13.sp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .pointerInput(item.id) {
+                                    .pointerInput(item.id, readOnly) {
+                                        if (readOnly) return@pointerInput
                                         detectTapGestures(
                                             onTap = {
                                                 selectedModule = if (isSelected) null else item.id
@@ -422,7 +426,8 @@ fun ShipScreen(
                                             },
                                         )
                                     }
-                                    .pointerInput(item.id) {
+                                    .pointerInput(item.id, readOnly) {
+                                        if (readOnly) return@pointerInput
                                         detectDragGestures(
                                             onDragStart = { offset ->
                                                 val itemTopLeft = itemRootPositions[item.id] ?: Offset.Zero
@@ -477,12 +482,13 @@ fun ShipScreen(
                     }
                 }
             }
+            }
         }
 
         // TD-52 Ф2d-ext: ghost рендерится для обоих источников (inventory + slot).
         val ghostName: String? = when (val src = dragSource) {
             is DragSource.FromInventory -> {
-                inventory.find(src.instanceId)?.templateId?.let { tid ->
+                inventory?.find(src.instanceId)?.templateId?.let { tid ->
                     modules[tid]?.name ?: tid
                 }
             }
@@ -541,6 +547,7 @@ private fun ShipCanvas(
     onSlotDrag: (dragAmount: Offset) -> Unit = {},
     onSlotDragEnd: () -> Unit = {},
     onSlotDragCancel: () -> Unit = {},
+    readOnly: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     // Максимальный axial радиус среди слотов — от него зависят размеры сетки.
@@ -657,7 +664,8 @@ private fun ShipCanvas(
                         onSlotBounds(slot.index, coords.boundsInRoot().topLeft)
                     }
                     .clickable { onSlotClick(slot.index) }
-                    .pointerInput(slot.index, slot.moduleId, slot.locked) {
+                    .pointerInput(slot.index, slot.moduleId, slot.locked, readOnly) {
+                        if (readOnly) return@pointerInput
                         detectDragGestures(
                             onDragStart = { offset ->
                                 // TD-52 Ф2d-ext: drag из слота возможен только

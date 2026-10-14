@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import org.oncraft.ui.desktop.RmbMenuItem
 import androidx.compose.ui.unit.sp
 
 /**
@@ -46,7 +47,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun RmbMenu(
     anchor: Offset,
-    items: List<Pair<String, () -> Unit>>,
+    items: List<RmbMenuItem>,
     widthPx: Float,
     heightPx: Float,
     onItemSelected: () -> Unit,
@@ -87,27 +88,29 @@ internal fun RmbMenu(
             .border(1.dp, Color(0xFF3A4A63), RoundedCornerShape(6.dp))
             .padding(vertical = 4.dp)
     ) {
-        items.forEach { (label, action) ->
+        items.forEach { item ->
             // TD-65 §2: подсветка пункта при наведении.
-            val itemInteraction = remember(label) { MutableInteractionSource() }
+            val itemInteraction = remember(item.label) { MutableInteractionSource() }
             val itemHovered by itemInteraction.collectIsHoveredAsState()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(if (itemHovered) Color(0xFF2A3A55) else Color.Transparent)
                     .hoverable(itemInteraction)
-                    .pointerInput(label, anchor) {
+                    .pointerInput(item.label, anchor) {
                         detectTapGestures(
                             onTap = {
-                                action()
+                                if (item.enabled) {
+                                    item.action()
+                                }
                                 onItemSelected()
                             }
                         )
                     }
             ) {
                 Text(
-                    text = label,
-                    color = if (itemHovered) Color(0xFFFFFFFF) else Color(0xFFE0E6F0),
+                    text = item.label,
+                    color = if (itemHovered) Color(0xFFFFFFFF) else if (item.enabled) Color(0xFFE0E6F0) else Color(0xFF607080),
                     fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
