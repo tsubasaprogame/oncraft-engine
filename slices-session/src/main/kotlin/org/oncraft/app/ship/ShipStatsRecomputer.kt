@@ -58,6 +58,19 @@ object ShipStatsRecomputer {
         }
         val reductionInt = reductionAcc.toInt().coerceIn(0, 99)
 
+        // TD-22b (Locator): interaction radius — сумма локаторов с затуханием,
+        // как SHIELD_SPECIAL.damageReduction. База 0 — без локатора игрок не
+        // взаимодействует (только waypoint/флаг).
+        val locatorValues = installed
+            .filter { it.type == SlotType.LOCATOR }
+            .mapNotNull { it.stats["visibilityRadius"] }
+            .sortedDescending()
+        var locatorAcc = 0.0
+        locatorValues.forEachIndexed { i, v ->
+            locatorAcc += v * 0.5.pow(i.toDouble())
+        }
+        val interactionRadius = locatorAcc.toInt()
+
         val newMaxHull   = baseMaxHull + hullBonus
         val newMaxShield = baseMaxShield + shieldBonus
 
@@ -77,6 +90,7 @@ object ShipStatsRecomputer {
             hullHp = ship.hullHp.coerceAtMost(newMaxHull),
             shieldHp = ship.shieldHp.coerceAtMost(newMaxShield),
             cargoCapacity = newMaxHull,
+            interactionRadius = interactionRadius,
             stats = newStats
         )
     }

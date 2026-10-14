@@ -1,12 +1,12 @@
 {
   "id": "locator_mk3",
   "name": "Locator Mk III",
-  "description": "Deep-range system visibility. +400 radius.",
+  "Long-range scanner. Interaction range. +150 radius.",
   "type": "LOCATOR",
   "tier": 3,
   "hp": 20,
   "energyCost": 4,
   "basePrice": 500,
-  "stats": { "visibilityRadius": 400 },
+  "stats": { "visibilityRadius": 150 },
   "image": null
 }

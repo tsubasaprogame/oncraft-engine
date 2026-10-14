@@ -968,6 +968,17 @@ class SystemSession(
     }
 
     /**
+     * TD-22b (Locator): можно ли взаимодействовать с целью (scan, dialogue).
+     * Радиус — ShipInstance.interactionRadius игрока (0 без локатора).
+     */
+    fun canInteract(playerShipId: String, targetShipId: String): Boolean {
+        val player = state.findShip(playerShipId) ?: return false
+        val target = state.findShip(targetShipId) ?: return false
+        val dist = GridNavigator.distance(player.coordinates, target.coordinates)
+        return dist <= player.ship.interactionRadius
+    }
+
+    /**
      * Очистить автопилот. TD-66: доступно через FlightSession.
      */
     override fun clearAutopilot(): OnCraftResult<SystemState> {
