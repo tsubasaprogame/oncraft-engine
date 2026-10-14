@@ -48,6 +48,7 @@ data class DomainSlices(
             val blueprintSpawner = BlueprintSpawner(
                 templates = registry.template,
                 moduleRegistry = registry.module,
+                hullRegistry = registry.hull,
                 lootRoller = LootRoller(),
             )
             val multiplayerEngine = MultiplayerEngine(localPlayerId = "local_player")

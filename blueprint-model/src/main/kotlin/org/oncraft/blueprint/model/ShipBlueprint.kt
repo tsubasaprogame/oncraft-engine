@@ -22,6 +22,8 @@ import org.oncraft.entity.model.Slot
  */
 data class ShipBlueprint @JsonCreator constructor(
     @JsonProperty("templateId") val templateId: String,
+    @JsonProperty("hullId") val hullId: String? = null,
+    @JsonProperty("modules") val modules: List<String> = emptyList(),
     @JsonProperty("customName") val customName: String? = null,
     @JsonProperty("stats") val stats: Map<String, Int> = emptyMap(),
     @JsonProperty("maxSlots") val maxSlots: Int = 0,

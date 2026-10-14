@@ -1,5 +1,6 @@
 package org.oncraft.blueprint.engine
 
+import org.oncraft.blueprint.model.HullRegistry
 import org.oncraft.blueprint.model.EntityBlueprint
 import org.oncraft.character.model.CharacterFactory
 import org.oncraft.entity.model.Coordinates
@@ -22,6 +23,7 @@ import kotlin.random.Random
 class BlueprintSpawner(
     private val templates: TemplateRegistry,
     private val moduleRegistry: org.oncraft.blueprint.model.ModuleRegistry,
+    private val hullRegistry: HullRegistry,
     private val lootRoller: LootRoller = LootRoller()
 ) {
 
@@ -56,6 +58,43 @@ class BlueprintSpawner(
         coordinates: Coordinates,
         rng: Random
     ): org.oncraft.ship.model.ShipInstance {
+        // TD-22-hull-slots: hull-based генерация для NPC.
+        val hullIdNonNull = blueprint.hullId
+        if (hullIdNonNull != null) {
+            val hull = hullRegistry.get(hullIdNonNull)
+            if (hull != null) {
+                val template = templates.get(blueprint.templateId) as? ShipTemplate
+                val baseShip = if (template != null) {
+                    ShipFactory.create(template, customName = blueprint.customName)
+                } else {
+                    org.oncraft.ship.model.ShipInstance(
+                        id = ShipFactory.newId(),
+                        templateId = blueprint.templateId,
+                        name = blueprint.customName ?: blueprint.templateId,
+                        hullHp = hull.baseHullHp, maxHullHp = hull.baseHullHp,
+                        shieldHp = 0, maxShieldHp = 0,
+                        fuel = 20.0, maxFuel = 20.0,
+                        cargoCapacity = hull.baseHullHp, speed = 5,
+                        stats = emptyMap()
+                    )
+                }
+                val slots = hull.providesSlots.mapIndexed { idx, def ->
+                    org.oncraft.entity.model.Slot(
+                        type = def.type,
+                        index = def.index,
+                        x = def.x,
+                        y = def.y,
+                        moduleId = blueprint.modules.getOrNull(idx),
+                    )
+                }
+                return baseShip.copy(
+                    hullId = hullIdNonNull,
+                    slots = slots,
+                )
+                // recompute не здесь — layer violation. Делает SystemSpawner.
+            }
+        }
+
         val template = templates.get(blueprint.templateId) as? ShipTemplate
 
         val base = if (template != null) {
