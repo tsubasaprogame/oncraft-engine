@@ -1,6 +1,6 @@
 OnCraft — AI Context (2026-10-14, v9.7)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) core ✅ / 🟡 UI (deferred to npc-modules).
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
 Следующее: TD-86b (диагностика пиратов Sol) → TD-82 (flight physics).
@@ -450,6 +450,8 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v9.4 (2026-10-14): TD-22a closed (Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan in SystemSession).
 - v9.5 (2026-10-14): TD-22a core ✅ / 🟡 UI deferred to npc-modules, TD-22-npc-modules added, scanner_mk3 16 fix.
 - v9.6 (2026-10-14): TD-22-npc-modules closed, TD-22-add-reactor-cargo added, JSON edit rule, locator description fix.
+- v9.7 (2026-10-14): TD-22a/b closed, TD-22a-ui-fix added, TD-22-starter-ship-cleanup added.
+- v9.8 (2026-10-14): TD-22a closed (x/y hex coords in NPC blueprints, TD-22a-ui-fix closed).
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -476,8 +478,8 @@ TD-22 Ф2.4 — Market UI:
 
 TD-22 Ф3 — экономика. После Ф2.4.
 
-TD-22a: ✅ core / 🟡 UI (deferred to npc-modules). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession.
-TD-22-npc-modules: Раздать NPC модули (shield, scanner, locator, weapon). Без этого: scanner всегда проходит (0 vs 0), ShipScreen для NPC пустой, боевой баланс не проверить. Оценка: 2-3 ч (править blueprint'ы, не код).
+TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession, x/y hex coords в NPC blueprints.
+TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
 TD-22b: ✅ ЗАКРЫТО (v9.3). Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract в SystemSession.
 TD-22c — модуль без механики: Cargo grabber.
 
@@ -1106,7 +1108,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v9.7 (TD-22a/b closed, TD-22-npc-modules closed, TD-22a-ui-fix added, TD-22-starter-ship-cleanup added).
+Версия: 2026-10-14 v9.8 (TD-22a closed, TD-22a-ui-fix closed — x/y hex coords in NPC blueprints, TD-22-npc-modules closed).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
