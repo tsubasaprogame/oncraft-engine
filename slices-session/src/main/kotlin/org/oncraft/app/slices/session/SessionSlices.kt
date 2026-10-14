@@ -128,7 +128,7 @@ data class SessionSlices(
             // Раньше проверялось только legacy `ship`, но withShip() его обнуляет,
             // и на каждом запуске создавался новый корабль (ships[] рос).
             val playerShipRef = (initialPlayer as? PlayerState.Active)?.activeShip ?: run {
-                val starter = createStarterShip(registry.template, registry.module)
+                val starter = createStarterShip(registry.template, registry.module, registry.hull)
                 val updated = initialPlayer.withShip(starter)
                 runBlocking { playerEngine.restore(updated) }
                 starter

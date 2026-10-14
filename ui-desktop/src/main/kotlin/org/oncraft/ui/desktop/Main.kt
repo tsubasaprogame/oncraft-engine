@@ -931,6 +931,7 @@ private fun OnCraftApp(
                                     session = session,
                                     assetRegistry = root.registry.asset,
                                     moduleRegistry = root.registry.module,
+                                    hullRegistry = root.registry.hull,
                                     renderState = renderState,
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },
@@ -1844,7 +1845,8 @@ navState.currentFacilityId = null
                                                 ship = curShip,
                                                 newSlots = newSlots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
+                                                hull = root.registry.hull.get(curShip.hullId),
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -1879,7 +1881,8 @@ navState.currentFacilityId = null
                                                 ship = curShip,
                                                 newSlots = newSlots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
+                                                hull = root.registry.hull.get(curShip.hullId),
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -1926,7 +1929,8 @@ navState.currentFacilityId = null
                                                 ship = curShip,
                                                 newSlots = newSlots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
+                                                hull = root.registry.hull.get(curShip.hullId),
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -1974,7 +1978,8 @@ navState.currentFacilityId = null
                                                 ship = curShip,
                                                 newSlots = newSlots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
+                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
+                                                hull = root.registry.hull.get(curShip.hullId),
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,

@@ -124,6 +124,7 @@ fun SystemMapView(
     // TD-79b-anim: alpha NPC во время Landing/Takeoff (1f — вне фаз).
     npcAlphaFor: (shipId: String) -> Float = { 1f },
     moduleRegistry: org.oncraft.blueprint.model.ModuleRegistry? = null,
+    hullRegistry: org.oncraft.blueprint.model.HullRegistry? = null,
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -783,11 +784,11 @@ fun SystemMapView(
             }
 
                 if (isPlayer) {
-                    val sprite = resolveShipSprite(s, assetRegistry, moduleRegistry)
+                    val sprite = resolveShipSprite(s, assetRegistry, moduleRegistry, hullRegistry)
                         ?: AssetResolver.resolve(assetRegistry, null, "ship:player", "ship", "npc")
                     // c.2.8: при посадке ship сжимается, при take-off растёт из 0.
                     // c.2.9: только прозрачность, без shrink.
-                    val shipSize = 11f * pointScale * hullSizeMul(hullTierOf(s))
+                    val shipSize = 11f * pointScale * hullSizeMul(hullTierOf(s, hullRegistry))
                     // TD-22-engine-visual: плавное появление/затухание.
                     val targetFlame = (s.velocity.magnitude / 1.5).toFloat().coerceIn(0f, 1f)
                     val prevFlame = flameAlphaCache[s.shipId] ?: 0f
@@ -834,10 +835,10 @@ fun SystemMapView(
                     // TD-79b-anim: NPC растворяется при Landing / проявляется при Takeoff.
                     val npcAlpha = npcAlphaFor(s.shipId)
                     if (npcAlpha > 0.01f) {
-                        val npcSprite = resolveShipSprite(s, assetRegistry, moduleRegistry)
+                        val npcSprite = resolveShipSprite(s, assetRegistry, moduleRegistry, hullRegistry)
                         if (npcSprite != null) {
                             val headingDegrees = renderState.headingDegreesFor(s.shipId, s.velocity.vx, s.velocity.vy)
-                            val npcSize = 10f * pointScale * hullSizeMul(hullTierOf(s))
+                            val npcSize = 10f * pointScale * hullSizeMul(hullTierOf(s, hullRegistry))
                             val aspect = npcSprite.width.toFloat() / npcSprite.height.toFloat()
                             val dw = if (aspect >= 1f) npcSize else npcSize * aspect
                             val dh = if (aspect >= 1f) npcSize / aspect else npcSize
@@ -1241,22 +1242,41 @@ private fun resolveShipSprite(
     ship: org.oncraft.system.state.ShipInSpace,
     assetRegistry: org.oncraft.blueprint.engine.AssetRegistry,
     moduleRegistry: org.oncraft.blueprint.model.ModuleRegistry?,
+    hullRegistry: org.oncraft.blueprint.model.HullRegistry?,
 ): androidx.compose.ui.graphics.ImageBitmap? {
-    if (moduleRegistry == null) return null
-    val hullSlot = ship.ship.slots.firstOrNull {
-        it.type == org.oncraft.entity.model.SlotType.HULL && !it.moduleId.isNullOrBlank()
+    // TD-22-hull-slots: приоритет — hull по ship.hullId.
+    val newHullBp = hullRegistry?.get(ship.ship.hullId)
+    if (newHullBp?.image != null) {
+        return org.oncraft.ui.desktop.render.AssetResolver.resolve(
+            registry = assetRegistry,
+            ref = newHullBp.image,
+            "ship:player", "ship",
+        )
     }
-    val hullBp = hullSlot?.moduleId?.let { moduleRegistry.get(it) }
-    return org.oncraft.ui.desktop.render.AssetResolver.resolve(
-        registry = assetRegistry,
-        ref = hullBp?.image,
-        "ship:player",
-        "ship",
-    )
+    // Legacy: HULL-модуль в слоте.
+    if (moduleRegistry != null) {
+        val hullSlot = ship.ship.slots.firstOrNull {
+            it.type == org.oncraft.entity.model.SlotType.HULL && !it.moduleId.isNullOrBlank()
+        }
+        val oldHullBp = hullSlot?.moduleId?.let { moduleRegistry.get(it) }
+        if (oldHullBp?.image != null) {
+            return org.oncraft.ui.desktop.render.AssetResolver.resolve(
+                registry = assetRegistry,
+                ref = oldHullBp.image,
+                "ship:player", "ship",
+            )
+        }
+    }
+    return null
 }
 
 /** TD-22-hull-visual: тир hull (1/2/3) для масштаба. 2 = default. */
-private fun hullTierOf(ship: org.oncraft.system.state.ShipInSpace): Int {
+private fun hullTierOf(
+    ship: org.oncraft.system.state.ShipInSpace,
+    hullRegistry: org.oncraft.blueprint.model.HullRegistry?,
+): Int {
+    val newHullBp = hullRegistry?.get(ship.ship.hullId)
+    if (newHullBp != null) return newHullBp.tier.coerceIn(1, 3)
     val hullSlot = ship.ship.slots.firstOrNull { it.type == org.oncraft.entity.model.SlotType.HULL }
     val id = hullSlot?.moduleId ?: return 2
     return id.substringAfterLast("mk", "2").toIntOrNull()?.coerceIn(1, 3) ?: 2
