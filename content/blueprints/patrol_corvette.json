@@ -6,15 +6,17 @@
     "templateId": "corvette",
     "customName": "Patrol Corvette",
     "stats": { "hullHp": 120, "shieldHp": 50, "speed": 6 },
-    "maxSlots": 6,
+    "maxSlots": 8,
     "baseMass": 60,
     "slots": [
-      { "type": "WEAPON",  "index": 0 },
-      { "type": "WEAPON",  "index": 1 },
-      { "type": "WEAPON",  "index": 2 },
-      { "type": "SHIELD",  "index": 3 },
-      { "type": "ENGINE",  "index": 4 },
-      { "type": "REACTOR", "index": 5 }
+      { "type": "WEAPON",         "index": 0, "moduleId": "laser_mk2" },
+      { "type": "WEAPON",         "index": 1, "moduleId": "laser_mk2" },
+      { "type": "WEAPON",         "index": 2, "moduleId": "missile_mk2" },
+      { "type": "SHIELD",         "index": 3, "moduleId": "shield_mk2" },
+      { "type": "ENGINE",         "index": 4, "moduleId": "engine_mk2" },
+      { "type": "REACTOR",        "index": 5 },
+      { "type": "SHIELD_SPECIAL", "index": 6, "moduleId": "shield_special_mk1" },
+      { "type": "SCANNER",        "index": 7, "moduleId": "scanner_mk2" }
     ]
   },
   "pilot": {
