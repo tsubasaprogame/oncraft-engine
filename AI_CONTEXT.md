@@ -1,4 +1,4 @@
-OnCraft — AI Context (2026-10-14, v9.5)
+OnCraft — AI Context (2026-10-14, v9.7)
 Скидывать первым сообщением в новой сессии.
 Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) core ✅ / 🟡 UI (deferred to npc-modules).
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
@@ -1106,7 +1106,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v9.6 (TD-22-npc-modules closed, TD-22-add-reactor-cargo added, JSON edit rule, locator description fix).
+Версия: 2026-10-14 v9.7 (TD-22a/b closed, TD-22-npc-modules closed, TD-22a-ui-fix added, TD-22-starter-ship-cleanup added).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
