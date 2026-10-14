@@ -1,9 +1,9 @@
-OnCraft — AI Context (2026-10-14, v10.1)
+OnCraft — AI Context (2026-10-14, v10.2)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
-Следующее: TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
+Следующее: TD-22-engine-visual → TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -454,6 +454,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v9.8 (2026-10-14): TD-22a closed (x/y hex coords in NPC blueprints, TD-22a-ui-fix closed).
 - v10.0 (2026-10-14): TD-82 closed v1 — steering (vectors, no heading).
 - v10.1 (2026-10-14): TD-82 closed — steering→turn+sideGrip(0.9)+dynamic turnBoost(16/6/3/1). Нет орбит, повороты видимы.
+- v10.2 (2026-10-14): TD-82 + TD-22-engine-feel закрыты.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -484,6 +485,15 @@ TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ
 TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
 TD-22b: ✅ ЗАКРЫТО (v9.3). Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract в SystemSession.
 TD-22c — модуль без механики: Cargo grabber.
+
+TD-22-engine-feel: ✅ ЗАКРЫТО (v10.2). ENGINE модули: speed/accel/turn, mk1/mk2/mk3 дают +10%/+5% за единицу. Ощутимая разница между тирами.
+
+TD-22-engine-visual: ENGINE в ShipScreen — цвет/иконка, hover-превью.
+TD-22-module-mass: модули влияют на массу (cargoCapacity ≠ масса).
+TD-22-fuel-thrust: fuel_tank → thrust multiplier.
+TD-22-wear: износ модулей со временем.
+
+TD-53: Turn counter (Turn N в HUD).
 
 TD-53: Turn counter (Turn N в HUD).
 
@@ -1074,12 +1084,10 @@ saves/ — в .gitignore.
 
 Незакрытое
 - TD-86b — диагностика: почему пираты в Sol не ловят TRADER (логи SCAN_RADIUS, escorted count).
-- TD-82 — flight physics.
 - experiment/td-81-transit — разобрать 13 файлов WIP.
 - TD-22 Ф2.4 (Market UI) — статус под вопросом. TradeCompletedEvent публикуется, UI требует проверки.
 - TD-85 corner cases — playtest.
 - TD-76 — Canvas-слои (остаток TD-74 Шов 2).
-- AI_CONTEXT v9.x — обновлять по мере закрытия TD-86/82.
 - Dead code warning в BetrayalRule (faction == null всегда false) — оставить, TD на unify nullability.
 
 17. СОСТОЯНИЕ НА 2026-10-12 (v9.0)
@@ -1117,7 +1125,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v10.1 (TD-82 closed: turn+sideGrip+dynamic turnBoost, no orbits).
+Версия: 2026-10-14 v10.2 (TD-82 + TD-22-engine-feel closed).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
