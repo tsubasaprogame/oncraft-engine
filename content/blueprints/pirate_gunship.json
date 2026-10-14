@@ -6,7 +6,7 @@
     "templateId": "starter_ship",
     "customName": "Black Tide",
     "stats": { "hullHp": 150, "shieldHp": 60, "speed": 5 },
-    "maxSlots": 8,
+    "maxSlots": 9,
     "baseMass": 70,
     "slots": [
       { "type": "WEAPON",         "index": 0, "moduleId": "laser_mk2", "x": -2, "y": 0 },
@@ -16,7 +16,8 @@
       { "type": "SHIELD",         "index": 4, "moduleId": "shield_mk2", "x": 0,  "y": -2 },
       { "type": "ENGINE",         "index": 5, "moduleId": "engine_mk2", "x": 0,  "y": 2 },
       { "type": "REACTOR",        "index": 6, "x": -1, "y": 1 },
-      { "type": "SHIELD_SPECIAL", "index": 7, "moduleId": "shield_special_mk1", "x": 1, "y": -1 }
+      { "type": "SHIELD_SPECIAL", "index": 7, "moduleId": "shield_special_mk1", "x": 1, "y": -1 },
+      { "type": "HULL",           "index": 8, "moduleId": "hull_mk2",    "x": 0,  "y": 3 }
     ]
   },
   "pilot": {

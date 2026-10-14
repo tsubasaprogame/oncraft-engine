@@ -6,7 +6,7 @@
     "templateId": "starter_ship",
     "customName": "Ironwall",
     "stats": { "hullHp": 160, "shieldHp": 70, "speed": 5 },
-    "maxSlots": 9,
+    "maxSlots": 10,
     "baseMass": 70,
     "slots": [
       { "type": "WEAPON",         "index": 0, "moduleId": "laser_mk3", "x": -2, "y": 0 },
@@ -17,7 +17,8 @@
       { "type": "ENGINE",         "index": 5, "moduleId": "engine_mk2", "x": 1,  "y": 1 },
       { "type": "REACTOR",        "index": 6, "x": -1, "y": 1 },
       { "type": "SHIELD_SPECIAL", "index": 7, "moduleId": "shield_special_mk2", "x": 1,  "y": -1 },
-      { "type": "SCANNER",        "index": 8, "moduleId": "scanner_mk2", "x": 0,  "y": 0 }
+      { "type": "SCANNER",        "index": 8, "moduleId": "scanner_mk2", "x": 0,  "y": 0 },
+      { "type": "HULL",           "index": 9, "moduleId": "hull_mk3",    "x": 0,  "y": 3 }
     ]
   },
   "pilot": {

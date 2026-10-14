@@ -8,5 +8,5 @@
   "energyCost": 0,
   "basePrice": 350,
   "stats": { "maxHullHp": 180 },
-  "image": null
+  "image": { "custom": "ships/hull_mk3.png" }
 }

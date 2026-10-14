@@ -6,13 +6,14 @@
     "templateId": "raider_ship",
     "customName": "Pirate Raider",
     "stats": { "hullHp": 80, "shieldHp": 30, "speed": 8 },
-    "maxSlots": 4,
+    "maxSlots": 5,
     "baseMass": 40,
     "slots": [
       { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk1", "x": -1, "y": 0 },
       { "type": "WEAPON",  "index": 1, "moduleId": "missile_mk1", "x": 1,  "y": 0 },
       { "type": "SHIELD",  "index": 2, "moduleId": "shield_mk1", "x": 0,  "y": -1 },
-      { "type": "ENGINE",  "index": 3, "moduleId": "engine_mk1", "x": 0,  "y": 1 }
+      { "type": "ENGINE",  "index": 3, "moduleId": "engine_mk1", "x": 0,  "y": 1 },
+      { "type": "HULL",    "index": 4, "moduleId": "hull_mk1",    "x": 0,  "y": 2 }
     ]
   },
   "pilot": {
