@@ -5,20 +5,8 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Cargo Hauler",
-    "stats": { "hullHp": 180, "shieldHp": 40, "speed": 3 },
-    "maxSlots": 9,
-    "baseMass": 70,
-    "slots": [
-      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk1", "x": -1,  "y": 0 },
-      { "type": "SHIELD",  "index": 1, "moduleId": "shield_mk1", "x": 1,   "y": 0 },
-      { "type": "ENGINE",  "index": 2, "moduleId": "engine_mk1", "x": 0,   "y": -1 },
-      { "type": "FUEL",    "index": 3, "moduleId": "fuel_tank_mk1", "x": 0,  "y": 1 },
-      { "type": "CARGO",   "index": 4, "x": -2, "y": 0 },
-      { "type": "CARGO",   "index": 5, "x": 2,  "y": 0 },
-      { "type": "CARGO",   "index": 6, "x": -1, "y": 1 },
-      { "type": "CARGO",   "index": 7, "x": 1,  "y": -1 },
-      { "type": "HULL",    "index": 8, "moduleId": "hull_mk2",    "x": 0,  "y": 3 }
-    ]
+    "hullId": "hull_freighter_mk2",
+    "modules": ["laser_mk1", "shield_mk1", "engine_mk1", "fuel_tank_mk1"]
   },
   "pilot": {
     "templateId": "ranger",

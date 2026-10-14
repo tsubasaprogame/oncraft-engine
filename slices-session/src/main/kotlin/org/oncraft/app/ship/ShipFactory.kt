@@ -34,23 +34,19 @@ fun createStarterShip(
             stats = emptyMap()
         )
     }
-    // TD-22-debug: стартовый корабль со всеми модулями mk1.
-    // ВРЕМЕННО — убрать перед релизом, вернуть locked-слоты ring2.
+    // TD-22-hull-slots: withSlots должен совпадать с hull_mk1.providesSlots (7 слотов).
+    // 12 слотов → 7, лишние модули (shield_mk2, engine_mk2, shield_special, fuel, repair) убраны.
     val withSlots = if (base.slots.isEmpty()) {
         base.copy(
             hullId = "hull_mk1",
             slots = listOf(
-                Slot(type = SlotType.WEAPON,          index = 0,  x =  1, y =  0, moduleId = "laser_mk1"),
-                Slot(type = SlotType.WEAPON,          index = 1,  x = -1, y =  0, moduleId = "missile_mk1"),
-                Slot(type = SlotType.SHIELD,          index = 2,  x =  0, y =  1, moduleId = "shield_mk1"),
-                Slot(type = SlotType.SHIELD,          index = 3,  x =  0, y = -1, moduleId = "shield_mk2"),
-                Slot(type = SlotType.ENGINE,          index = 4,  x =  1, y = -1, moduleId = "engine_mk1"),
-                Slot(type = SlotType.ENGINE,          index = 5,  x = -1, y =  1, moduleId = "engine_mk2"),
-                Slot(type = SlotType.SHIELD_SPECIAL,  index = 7,  x = -2, y =  0, moduleId = "shield_special_mk1"),
-                Slot(type = SlotType.FUEL,            index = 8,  x =  0, y =  2, moduleId = "fuel_tank_mk1"),
-                Slot(type = SlotType.SCANNER,         index = 9,  x =  0, y = -2, moduleId = "scanner_mk1"),
-                Slot(type = SlotType.LOCATOR,         index = 10, x =  2, y = -2, moduleId = "locator_mk1"),
-                Slot(type = SlotType.UTILITY,         index = 11, x = -2, y =  2, moduleId = "repair_droid_mk1"),
+                Slot(type = SlotType.WEAPON,  index = 0, x =  1, y =  0, moduleId = "laser_mk1"),
+                Slot(type = SlotType.WEAPON,  index = 1, x = -1, y =  0, moduleId = "missile_mk1"),
+                Slot(type = SlotType.SHIELD,  index = 2, x =  0, y =  1, moduleId = "shield_mk1"),
+                Slot(type = SlotType.ENGINE,  index = 3, x =  1, y = -1, moduleId = "engine_mk1"),
+                Slot(type = SlotType.REACTOR, index = 4, x =  0, y =  0),
+                Slot(type = SlotType.SCANNER, index = 5, x = -1, y = -1, moduleId = "scanner_mk1"),
+                Slot(type = SlotType.LOCATOR, index = 6, x =  1, y = -1, moduleId = "locator_mk1"),
             )
         )
     } else base

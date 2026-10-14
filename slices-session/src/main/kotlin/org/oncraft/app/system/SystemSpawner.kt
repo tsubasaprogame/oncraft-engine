@@ -113,7 +113,15 @@ class SystemSpawner(
             )
         } else rawShip
 
-        val shipWithId = recomputed.copy(id = inst.instanceId)
+        // TD-22-hull-slots fix: NPC появляется полностью здоровым.
+        // recompute не лечит вверх (для игрока — правильно), но при spawn NPC
+        // hullHp/shieldHp из template = 100/50, а max — из hull+модулей (180/170).
+        val healed = recomputed.copy(
+            hullHp = recomputed.maxHullHp,
+            shieldHp = recomputed.maxShieldHp,
+        )
+
+        val shipWithId = healed.copy(id = inst.instanceId)
         // TD-78 Step 2: resolve ControllerType from blueprint.behavior
         val role = NpcRole.fromBehavior(bp.behavior) { unknownBehavior ->
             println("WARN: Unknown behavior '$unknownBehavior' for blueprint ${bp.id}, defaulting to CIVILIAN")
