@@ -9,14 +9,14 @@
     "maxSlots": 8,
     "baseMass": 70,
     "slots": [
-      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk1" },
-      { "type": "SHIELD",  "index": 1, "moduleId": "shield_mk1" },
-      { "type": "ENGINE",  "index": 2, "moduleId": "engine_mk1" },
-      { "type": "FUEL",    "index": 3, "moduleId": "fuel_tank_mk1" },
-      { "type": "CARGO",   "index": 4 },
-      { "type": "CARGO",   "index": 5 },
-      { "type": "CARGO",   "index": 6 },
-      { "type": "CARGO",   "index": 7 }
+      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk1", "x": -1,  "y": 0 },
+      { "type": "SHIELD",  "index": 1, "moduleId": "shield_mk1", "x": 1,   "y": 0 },
+      { "type": "ENGINE",  "index": 2, "moduleId": "engine_mk1", "x": 0,   "y": -1 },
+      { "type": "FUEL",    "index": 3, "moduleId": "fuel_tank_mk1", "x": 0,  "y": 1 },
+      { "type": "CARGO",   "index": 4, "x": -2, "y": 0 },
+      { "type": "CARGO",   "index": 5, "x": 2,  "y": 0 },
+      { "type": "CARGO",   "index": 6, "x": -1, "y": 1 },
+      { "type": "CARGO",   "index": 7, "x": 1,  "y": -1 }
     ]
   },
   "pilot": {

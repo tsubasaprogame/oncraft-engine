@@ -172,6 +172,64 @@ class BlueprintSerializationTest {
     }
 
     @Test
+    fun `ShipBlueprint with slots round-trip`() {
+        val original = ShipBlueprint(
+            templateId = "starter_ship",
+            customName = "Swift Dart",
+            stats = mapOf("hullHp" to 70, "shieldHp" to 20, "speed" to 12),
+            maxSlots = 5,
+            slots = listOf(
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.WEAPON, index = 0, moduleId = "laser_mk1"
+                ),
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.WEAPON, index = 1, moduleId = "laser_mk1"
+                ),
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.SHIELD, index = 2, moduleId = "shield_mk1"
+                ),
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.ENGINE, index = 3, moduleId = "engine_mk2"
+                ),
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.LOCATOR, index = 4, moduleId = "locator_mk1"
+                )
+            )
+        )
+        val json = mapper.writeValueAsString(original)
+        val restored = mapper.readValue(json, ShipBlueprint::class.java)
+        assertEquals(5, restored.slots.size, "Slots count should be 5")
+        assertEquals("laser_mk1", restored.slots[0].moduleId)
+        assertEquals("locator_mk1", restored.slots[4].moduleId)
+    }
+
+    @Test
+    fun `EntityBlueprint with ship slots from JSON`() {
+        val json = """{
+            "id": "test_courier",
+            "kind": "SHIP",
+            "ship": {
+                "templateId": "starter_ship",
+                "customName": "Swift Dart",
+                "stats": {"hullHp": 70, "shieldHp": 20, "speed": 12},
+                "maxSlots": 5,
+                "slots": [
+                    {"type": "WEAPON", "index": 0, "moduleId": "laser_mk1"},
+                    {"type": "WEAPON", "index": 1, "moduleId": "laser_mk1"},
+                    {"type": "SHIELD", "index": 2, "moduleId": "shield_mk1"},
+                    {"type": "ENGINE", "index": 3, "moduleId": "engine_mk2"},
+                    {"type": "LOCATOR", "index": 4, "moduleId": "locator_mk1"}
+                ]
+            }
+        }"""
+        val bp = mapper.readValue(json, EntityBlueprint::class.java)
+        assertNotNull(bp.ship)
+        assertEquals(5, bp.ship!!.slots.size, "Slots from JSON should be 5")
+        assertEquals("laser_mk1", bp.ship!!.slots[0].moduleId)
+        assertEquals("locator_mk1", bp.ship!!.slots[4].moduleId)
+    }
+
+    @Test
     fun `EntityBlueprint with defaults`() {
         val original = EntityBlueprint(
             id = "minimal",
