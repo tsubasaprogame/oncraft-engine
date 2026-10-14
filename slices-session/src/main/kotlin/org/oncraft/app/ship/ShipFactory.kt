@@ -13,7 +13,8 @@ import org.oncraft.template.model.TemplateRegistry
  * TD-6c: фабрика стартового корабля. Перенесено из :app/Main.kt.
  */
 fun createStarterShip(
-    templateRegistry: TemplateRegistry
+    templateRegistry: TemplateRegistry,
+    modules: ModuleRegistry,
 ): ShipInstance {
     val template = templateRegistry.get("starter_ship")
         as? ShipTemplate
@@ -54,7 +55,6 @@ fun createStarterShip(
 
     // TD-22a/b: recompute — чтобы interactionRadius и scannerPercent были
     // рассчитаны из модулей, а не остались 0.
-    val emptyRegistry = ModuleRegistry()
     val fallbackTemplate = ShipTemplate(
         id = "starter_ship",
         name = "Scout Mk I",
@@ -68,7 +68,7 @@ fun createStarterShip(
     return ShipStatsRecomputer.recompute(
         ship = withSlots,
         newSlots = withSlots.slots,
-        modules = emptyRegistry,
+        modules = modules,
         baseTemplate = template ?: fallbackTemplate
     )
 }

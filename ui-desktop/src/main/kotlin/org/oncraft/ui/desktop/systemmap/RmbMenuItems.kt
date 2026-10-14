@@ -73,6 +73,9 @@ internal fun buildRmbMenuItems(
         // TD-22a (Scanner): сканировать — если в радиусе локатора
         val playerId = session.playerShip()?.shipId
         if (playerId != null && playerId != shipId) {
+            val ciDebug = canInteract(playerId, shipId)
+            val radDebug = session.state.findShip(playerId)?.ship?.interactionRadius
+            println("[RMB-DEBUG] player=$playerId target=$shipId canInteract=$ciDebug radius=$radDebug")
             items += RmbMenuItem(
                 label = "Сканировать",
                 enabled = canInteract(playerId, shipId),
