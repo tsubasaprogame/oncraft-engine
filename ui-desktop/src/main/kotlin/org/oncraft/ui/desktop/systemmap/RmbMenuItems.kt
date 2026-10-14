@@ -7,6 +7,7 @@ import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.space.model.hit.CelestialScreenInfo
 import org.oncraft.space.model.hit.resolveCelestialHit
 import org.oncraft.ui.desktop.render.CameraState
+import org.oncraft.ui.desktop.RmbMenuItem
 
 /**
  * TD-74 Шов 2: построение пунктов RMB-меню. Вынесено из SystemMapView.
@@ -26,7 +27,9 @@ internal fun buildRmbMenuItems(
     heightPx: Float,
     playerInterp: Pair<Float, Float>?,
     onLandRequest: (String) -> Unit,
-): List<Pair<String, () -> Unit>> {
+    onScanRequest: (String) -> Unit = {},
+    canInteract: (playerShipId: String, targetShipId: String) -> Boolean = { _, _ -> false },
+): List<RmbMenuItem> {
     val systemMap = session.map
 
     // Объект под курсором: корабли приоритетнее celestial.
@@ -48,25 +51,35 @@ internal fun buildRmbMenuItems(
 
     hoveredShip?.let { sh ->
         val shipId = sh.shipId
-        val items = mutableListOf<Pair<String, () -> Unit>>()
+        val items = mutableListOf<RmbMenuItem>()
         // «Приблизиться» — waypoint к текущей позиции цели.
-        items += "Приблизиться" to {
+        items += RmbMenuItem("Приблизиться") {
             val p = sh.positionFloat
             session.combatSetWaypoint(
                 Coordinates(p.first.toInt(), p.second.toInt())
             )
         }
         // TD-72: только выбор цели. Бой начинается отдельно, не отсюда.
-        items += "Атаковать" to {
+        items += RmbMenuItem("Атаковать") {
             session.combatSetTarget(shipId)
         }
         // TD-65: «Следовать» убрано — setAutopilotTargetById пишет в targetObjectId,
         // а то же поле использует бой для наведения (конфликт).
         // «Отмена target»
-        items += "Отмена target" to {
+        items += RmbMenuItem("Отмена target") {
             session.combatSetTarget(null)
         }
-        return items.take(6)
+
+        // TD-22a (Scanner): сканировать — если в радиусе локатора
+        val playerId = session.playerShip()?.shipId
+        if (playerId != null && playerId != shipId) {
+            items += RmbMenuItem(
+                label = "Сканировать",
+                enabled = canInteract(playerId, shipId),
+                action = { onScanRequest(shipId) },
+            )
+        }
+        return items.take(7)
     }
 
     val cel = resolveCelestialHit(screenPos.x, screenPos.y, celestials)
@@ -74,15 +87,15 @@ internal fun buildRmbMenuItems(
         is CelestialHit.Planet -> {
             val p = systemMap.findPlanet(cel.id)
             if (p != null) {
-                val items = mutableListOf<Pair<String, () -> Unit>>()
-                items += "Лететь" to {
+                val items = mutableListOf<RmbMenuItem>()
+                items += RmbMenuItem("Лететь") {
                     session.combatSetWaypointObject(cel.id, p.positionAt(session.state.tick))
                 }
                 // TD-65: «Следовать» убрано (см. выше).
-                items += "Сесть" to {
+                items += RmbMenuItem("Сесть") {
                     onLandRequest(cel.id)
                 }
-                items += "Отмена waypoint" to {
+                items += RmbMenuItem("Отмена waypoint") {
                     session.clearAutopilot()
                 }
                 return items.take(6)
@@ -92,12 +105,12 @@ internal fun buildRmbMenuItems(
             val parent = systemMap.findPlanet(cel.parentPlanetId)
             val moon = parent?.moons?.find { it.id == cel.id }
             if (parent != null && moon != null) {
-                val items = mutableListOf<Pair<String, () -> Unit>>()
-                items += "Лететь" to {
+                val items = mutableListOf<RmbMenuItem>()
+                items += RmbMenuItem("Лететь") {
                     session.combatSetWaypointObject(cel.id, parent.positionOfMoon(moon, session.state.tick))
                 }
                 // TD-65: «Следовать» убрано (см. выше).
-                items += "Сесть" to {
+                items += RmbMenuItem("Сесть") {
                     onLandRequest(cel.id)
                 }
                 return items.take(6)
@@ -107,11 +120,11 @@ internal fun buildRmbMenuItems(
             // TD-67: «Стыковаться» отложено в TD-77 — нет API стыковки в FlightSession.
             val station = systemMap.stations.find { it.stationId == cel.id }
             if (station != null) {
-                val items = mutableListOf<Pair<String, () -> Unit>>()
-                items += "Лететь" to {
+                val items = mutableListOf<RmbMenuItem>()
+                items += RmbMenuItem("Лететь") {
                     session.combatSetWaypointObject(cel.id, station.positionAt(session.state.tick))
                 }
-                items += "Инфо" to {
+                items += RmbMenuItem("Инфо") {
                     cameraState.centerOn(
                         station.positionAt(session.state.tick).x.toFloat(),
                         station.positionAt(session.state.tick).y.toFloat(),
@@ -125,14 +138,8 @@ internal fun buildRmbMenuItems(
 
     // По пустому: отмены + центрирование.
     return listOf(
-        "Отмена waypoint" to {
-            session.clearAutopilot()
-        },
-        "Отмена target" to {
-            session.combatSetTarget(null)
-        },
-        "Центрировать камеру" to {
-            cameraState.centerOnPlayer()
-        },
+        RmbMenuItem("Отмена waypoint") { session.clearAutopilot() },
+        RmbMenuItem("Отмена target") { session.combatSetTarget(null) },
+        RmbMenuItem("Центрировать камеру") { cameraState.centerOnPlayer() },
     )
 }
