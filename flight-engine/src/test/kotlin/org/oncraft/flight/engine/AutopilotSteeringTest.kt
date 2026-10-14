@@ -118,6 +118,20 @@ class AutopilotSteeringTest {
     }
 
     @Test
+    fun `higher turn stat turns faster`() {
+        val slow = ship(x = 0, y = 0, vx = 1f, vy = 0f, targetX = 0f, targetY = 50f, speed = 5)
+            .let { it.copy(ship = it.ship.copy(turn = 0)) }
+        val fast = slow.copy(ship = slow.ship.copy(turn = 4))
+        val rSlow = engine.autopilotTick(slow, map)
+        val rFast = engine.autopilotTick(fast, map)
+        // fast повернулся больше за один тик
+        assertTrue(
+            kotlin.math.abs(rFast.heading - fast.heading) >
+            kotlin.math.abs(rSlow.heading - slow.heading)
+        )
+    }
+
+    @Test
     fun `deadzone stops at close range`() {
         // Цель в 1 unit — deadzone 2.0 должен сработать.
         val s = ship(x = 0, y = 0, targetX = 1f, targetY = 0f)

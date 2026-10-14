@@ -43,7 +43,20 @@ class FlightEngine(
 
     private fun effectiveMaxAccel(ship: ShipInSpace): Double {
         val s = ship.ship.speed.coerceAtLeast(1)
-        return maxAccel * (s.toDouble() / 5.0)
+        val base = maxAccel * (s.toDouble() / 5.0)
+        // TD-22-engine-feel: accel-стат даёт +10% за единицу.
+        // mk1 (+1) → 1.1x, mk3 (+4) → 1.4x поверх базовой скорости.
+        val accelBonus = 1.0 + (ship.ship.accel.coerceAtLeast(0) / 10.0)
+        return base * accelBonus
+    }
+
+    /**
+     * TD-22-engine-feel: turn-стат увеличивает максимальный поворот.
+     * +5% за единицу. mk1 (+1) → 1.05x, mk3 (+3) → 1.15x.
+     */
+    private fun effectiveMaxTurnRate(ship: ShipInSpace): Double {
+        val turnBonus = 1.0 + (ship.ship.turn.coerceAtLeast(0) / 20.0)
+        return maxTurnRatePerTick * turnBonus
     }
 
     /**
@@ -69,7 +82,7 @@ class FlightEngine(
         command: ShipCommand,
         map: StarSystem
     ): ShipInSpace {
-        val newHeading = ship.heading + command.turn * maxTurnRatePerTick
+        val newHeading = ship.heading + command.turn * effectiveMaxTurnRate(ship)
         val acceleration = command.thrust * effectiveMaxAccel(ship)
         val newVx = ship.velocity.vx + acceleration * cos(newHeading)
         val newVy = ship.velocity.vy + acceleration * sin(newHeading)
@@ -142,7 +155,7 @@ class FlightEngine(
         // TD-82 v3: динамический turn rate — плавный вдали, быстрый вблизи.
         // Без этого постоянный PI/48 даёт физическую орбиту R = v/ω.
         // Приближаясь к цели — резко повышаем turn rate.
-        val baseTurn = maxTurnRatePerTick * autopilotTurnMultiplier
+        val baseTurn = effectiveMaxTurnRate(ship) * autopilotTurnMultiplier
         val turnBoost = when {
             dist < 5.0  -> 16.0
             dist < 20.0 -> 6.0

@@ -1,12 +1,12 @@
 {
   "id": "engine_mk3",
   "name": "Engine Mk III",
-  "description": "Advanced ion engine. +4 speed.",
+  "description": "Advanced ion engine. +4 speed, +4 accel, +3 turn.",
   "type": "ENGINE",
   "tier": 3,
   "hp": 40,
   "energyCost": 4,
   "basePrice": 350,
-  "stats": { "speed": 4 },
+  "stats": { "speed": 4, "accel": 4, "turn": 3 },
   "image": null
 }

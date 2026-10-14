@@ -16,7 +16,7 @@ import kotlin.math.pow
  *  - base берётся из ShipTemplate (не из ship — иначе двойной счёт при повторном recompute).
  *  - hull/shield: + sum module.stats["maxHullHp"/"maxShieldHp"].
  *  - reduction (SHIELD_SPECIAL): sum v * 0.5^(i-1) по убыванию (15/10/5 -> 15+5+1.25 = 21).
- *  - engine: + sum stats["speed"].
+ *  - engine: + sum stats["speed"], stats["accel"], stats["turn"].
  *  - fuel_tank: + sum stats["maxFuel"].
  *  - cargoCapacity = newMaxHull (правило "100 hull = 100 тонн", КР2-дух).
  *  - hullHp/shieldHp НЕ лечим — только coerceAtMost к новому max.
@@ -41,6 +41,10 @@ object ShipStatsRecomputer {
 
         val speedBonus  = installed.filter { it.type == SlotType.ENGINE }
             .sumOf { it.stats["speed"] ?: 0 }
+        val accelBonus  = installed.filter { it.type == SlotType.ENGINE }
+            .sumOf { it.stats["accel"] ?: 0 }
+        val turnBonus   = installed.filter { it.type == SlotType.ENGINE }
+            .sumOf { it.stats["turn"] ?: 0 }
         val fuelBonus   = installed.filter { it.type == SlotType.FUEL }
             .sumOf { it.stats["maxFuel"] ?: 0 }
         val hullBonus   = installed.filter { it.type == SlotType.HULL }
@@ -96,6 +100,8 @@ object ShipStatsRecomputer {
         return ship.copy(
             slots = newSlots,
             speed = baseSpeed + speedBonus,
+            accel = accelBonus,
+            turn  = turnBonus,
             maxFuel = (baseMaxFuel + fuelBonus).toDouble(),
             maxHullHp = newMaxHull,
             maxShieldHp = newMaxShield,
