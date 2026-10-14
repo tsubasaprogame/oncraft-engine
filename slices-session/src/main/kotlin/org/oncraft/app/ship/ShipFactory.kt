@@ -1,5 +1,7 @@
 package org.oncraft.app.ship
 
+import org.oncraft.app.ship.ShipStatsRecomputer
+import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
 import org.oncraft.entity.model.SlotType
 import org.oncraft.ship.model.ShipFactory
@@ -31,7 +33,7 @@ fun createStarterShip(
     }
     // TD-22-debug: стартовый корабль со всеми модулями mk1.
     // ВРЕМЕННО — убрать перед релизом, вернуть locked-слоты ring2.
-    return if (base.slots.isEmpty()) {
+    val withSlots = if (base.slots.isEmpty()) {
         base.copy(
             slots = listOf(
                 Slot(type = SlotType.WEAPON,          index = 0,  x =  1, y =  0, moduleId = "laser_mk1"),
@@ -49,4 +51,24 @@ fun createStarterShip(
             )
         )
     } else base
+
+    // TD-22a/b: recompute — чтобы interactionRadius и scannerPercent были
+    // рассчитаны из модулей, а не остались 0.
+    val emptyRegistry = ModuleRegistry()
+    val fallbackTemplate = ShipTemplate(
+        id = "starter_ship",
+        name = "Scout Mk I",
+        description = "",
+        hullHp = 100,
+        shieldHp = 50,
+        maxFuel = 20,
+        cargoCapacity = 10,
+        speed = 5
+    )
+    return ShipStatsRecomputer.recompute(
+        ship = withSlots,
+        newSlots = withSlots.slots,
+        modules = emptyRegistry,
+        baseTemplate = template ?: fallbackTemplate
+    )
 }
