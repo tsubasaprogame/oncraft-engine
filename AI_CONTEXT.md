@@ -1,6 +1,6 @@
-OnCraft — AI Context (2026-10-13, v9.2)
+OnCraft — AI Context (2026-10-14, v9.3)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
 Следующее: TD-86b (диагностика пиратов Sol) → TD-82 (flight physics).
@@ -14,7 +14,7 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят.
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт.
 
 Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, i18n табов ✅, TD-78..TD-83 ✅, cleanup dead code ✅.
 
@@ -83,7 +83,7 @@ TD-22 Ф1 — эффекты модулей:
 - Fuel tank: +maxFuel (+10/+20/+40).
 - Hull: +maxHullHp (+50/+100/+180) + +cargo (правило «100 hull = 100 тонн»).
 - Repair droid: repairRate (2/3/5 hull/ход) в CombatEngine.tick.
-- Scanner (6/11/16%), Locator (+200/+300/+400), Cargo grabber (30/60/120) — механики TD-22a/b/c не реализованы.
+- Scanner (6/11/16%), Cargo grabber (30/60/120) — механики TD-22a/c не реализованы.
 
 ShipStatsRecomputer (:slices-session):
 - Чистая функция: ship + newSlots + modules + baseTemplate → newShip.
@@ -446,6 +446,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v9.0 (2026-10-12): TD-78 (NPC AI v1), TD-79 (live traffic), TD-80 (reputation 3a→3e-4 witness system), TD-81 (NPC Utility AI + landing zone), TD-83 (persistence InstanceRegistry + UI save/load CLI+desktop), TD-85 (takeoff spawn radius, landing zone fix), git rescue.
 - v9.1 (2026-10-13): Flee→JumpTo при dist < JUMP_PREFER_RADIUS (rescue-td81-transit, 9e5011f), AI_CONTEXT cleanup, TD-113 action registry, TD-115 session/render cleanup.
 - v9.2 (2026-10-13): TD-86 closed (reservation), TD-86b noted (pirates in Sol not catching anyone).
+- v9.3 (2026-10-14): TD-22b closed (Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract in SystemSession).
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -472,7 +473,8 @@ TD-22 Ф2.4 — Market UI:
 
 TD-22 Ф3 — экономика. После Ф2.4.
 
-TD-22a/b/c — модули без механики: Scanner, Locator, Cargo grabber.
+TD-22b: ✅ ЗАКРЫТО (v9.3). Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract в SystemSession.
+TD-22a/c — модули без механики: Scanner, Cargo grabber.
 
 TD-53: Turn counter (Turn N в HUD).
 
@@ -1096,7 +1098,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-13 v9.2 (TD-86 closed, TD-86b noted, TD-86 permanent removed from queue).
+Версия: 2026-10-14 v9.3 (TD-22b locator closed, TD-86 closed, TD-86b noted).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
