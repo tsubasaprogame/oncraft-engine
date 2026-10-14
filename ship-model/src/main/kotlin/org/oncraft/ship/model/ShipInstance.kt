@@ -19,6 +19,7 @@ data class ShipInstance constructor(
     @JsonProperty("maxFuel") override val maxFuel: Double = 20.0,
     @JsonProperty("cargoCapacity") val cargoCapacity: Int = 10,
     @JsonProperty("speed") val speed: Int = 5,
+    @JsonProperty("interactionRadius") val interactionRadius: Int = 0,
     @JsonProperty("stats") override val stats: Map<String, Int> = emptyMap(),
     @JsonProperty("slots") val slots: List<org.oncraft.entity.model.Slot> = emptyList()
 ) : Ship, HasStats, Typed {

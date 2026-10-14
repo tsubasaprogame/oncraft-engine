@@ -1,12 +1,12 @@
 {
   "id": "locator_mk2",
   "name": "Locator Mk II",
-  "description": "Extended system visibility. +300 radius.",
+  "Medium-range scanner. Interaction range. +100 radius.",
   "type": "LOCATOR",
   "tier": 2,
   "hp": 15,
   "energyCost": 3,
   "basePrice": 300,
-  "stats": { "visibilityRadius": 300 },
+  "stats": { "visibilityRadius": 100 },
   "image": null
 }
