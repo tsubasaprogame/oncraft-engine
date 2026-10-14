@@ -930,6 +930,7 @@ private fun OnCraftApp(
                                 SystemMapView(
                                     session = session,
                                     assetRegistry = root.registry.asset,
+                                    moduleRegistry = root.registry.module,
                                     renderState = renderState,
                                     cameraState = cameraState,
                                     onBack = { navigateTo(Screen.Galaxy) },

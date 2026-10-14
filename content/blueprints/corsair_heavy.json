@@ -6,7 +6,7 @@
     "templateId": "starter_ship",
     "customName": "Revenant",
     "stats": { "hullHp": 200, "shieldHp": 80, "speed": 4 },
-    "maxSlots": 9,
+    "maxSlots": 10,
     "baseMass": 80,
     "slots": [
       { "type": "WEAPON",         "index": 0, "moduleId": "laser_mk2", "x": -2, "y": 0 },
@@ -17,7 +17,8 @@
       { "type": "SHIELD",         "index": 5, "moduleId": "shield_mk2", "x": 0,  "y": 2 },
       { "type": "ENGINE",         "index": 6, "moduleId": "engine_mk2", "x": -1, "y": 0 },
       { "type": "REACTOR",        "index": 7, "x": 1,  "y": 0 },
-      { "type": "SHIELD_SPECIAL", "index": 8, "moduleId": "shield_special_mk1", "x": 0, "y": 0 }
+      { "type": "SHIELD_SPECIAL", "index": 8, "moduleId": "shield_special_mk1", "x": 0, "y": 0 },
+      { "type": "HULL",           "index": 9, "moduleId": "hull_mk3",    "x": 0,  "y": 3 }
     ]
   },
   "pilot": {
