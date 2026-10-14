@@ -186,30 +186,32 @@ class FlightEngineAutopilotTest {
     }
 
     @Test
-    fun `heading converges to target over ticks not instantly`() {
-        // TD-79b phase 2: heading поворачивается к цели постепенно.
+    fun `velocity direction converges to target over ticks not instantly`() {
+        // TD-82: velocity меняется постепенно (steering limited by maxAccel).
+        // Heading теперь производный от velocity, поэтому проверяем velocity direction.
         val engine = FlightEngine()
-        // Цель СЗАДИ (180°) — требует максимального разворота.
+        // Цель СЗАДИ (180°) — требует смены вектора velocity.
         var ship = makeShipInSpace(x = 0, y = 0, target = Coordinates(-100, 0))
         val map = makeMap()
 
-        val startHeading = ship.heading
-        // Один тик — совсем немного повернулся.
+        val startVx = ship.velocity.vx
+        // Один тик — velocity изменилась не полностью (ограничение maxAccel=0.8).
         ship = engine.autopilotTick(ship, map)
-        val afterOne = ship.heading
+        val afterOneVx = ship.velocity.vx
+        // vx не должен сразу стать -maxSpeed — steering ограничен maxAccel.
         assertTrue(
-            kotlin.math.abs(afterOne - startHeading) < kotlin.math.PI / 8,
-            "One tick must NOT turn 180°. heading went $startHeading -> $afterOne"
+            kotlin.math.abs(afterOneVx - startVx) < 0.9,
+            "One tick velocity must NOT fully reverse. vx went $startVx -> $afterOneVx"
         )
 
-        // За много тиков heading сойдётся к PI (направление на -X).
+        // За много тиков velocity сойдётся к направлению на цель (-X).
         ship = makeShipInSpace(x = 0, y = 0, target = Coordinates(-100, 0))
         var ticks = 0
-        while (ticks < 200 && kotlin.math.abs(kotlin.math.abs(ship.heading) - kotlin.math.PI) > 0.05) {
+        while (ticks < 200 && ship.velocity.vx > -0.9) {
             ship = engine.autopilotTick(ship, map)
             ticks++
         }
-        assertTrue(ticks < 200, "Heading should converge to PI within 200 ticks (took $ticks)")
+        assertTrue(ticks < 200, "Velocity should converge to -X within 200 ticks (took $ticks, vx=${ship.velocity.vx})")
     }
 
     @Test
