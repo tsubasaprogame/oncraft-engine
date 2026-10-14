@@ -5,20 +5,8 @@
   "ship": {
     "templateId": "corvette",
     "customName": "Patrol Corvette",
-    "stats": { "hullHp": 120, "shieldHp": 50, "speed": 6 },
-    "maxSlots": 9,
-    "baseMass": 60,
-    "slots": [
-      { "type": "WEAPON",         "index": 0, "moduleId": "laser_mk2", "x": -2, "y": 0 },
-      { "type": "WEAPON",         "index": 1, "moduleId": "laser_mk2", "x": 2,  "y": 0 },
-      { "type": "WEAPON",         "index": 2, "moduleId": "missile_mk2", "x": 0,  "y": -2 },
-      { "type": "SHIELD",         "index": 3, "moduleId": "shield_mk2", "x": 0,  "y": 2 },
-      { "type": "ENGINE",         "index": 4, "moduleId": "engine_mk2", "x": -1, "y": 1 },
-      { "type": "REACTOR",        "index": 5, "x": 1,  "y": -1 },
-      { "type": "SHIELD_SPECIAL", "index": 6, "moduleId": "shield_special_mk1", "x": -1, "y": -1 },
-      { "type": "SCANNER",        "index": 7, "moduleId": "scanner_mk2", "x": 1,  "y": 1 },
-      { "type": "HULL",           "index": 8, "moduleId": "hull_mk2",    "x": 0,  "y": 3 }
-    ]
+    "hullId": "hull_mk2",
+    "modules": ["laser_mk2", "laser_mk2", "missile_mk2", "shield_mk2", "engine_mk2", "scanner_mk2"]
   },
   "pilot": {
     "templateId": "patrol_officer",

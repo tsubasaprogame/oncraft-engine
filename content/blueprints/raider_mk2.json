@@ -5,18 +5,8 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Iron Claw",
-    "stats": { "hullHp": 90, "shieldHp": 25, "speed": 10 },
-    "maxSlots": 7,
-    "baseMass": 60,
-    "slots": [
-      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk2", "x": -2, "y": 0 },
-      { "type": "WEAPON",  "index": 1, "moduleId": "laser_mk1", "x": 2,  "y": 0 },
-      { "type": "WEAPON",  "index": 2, "moduleId": "missile_mk1", "x": 0,  "y": -1 },
-      { "type": "SHIELD",  "index": 3, "moduleId": "shield_mk2", "x": 0,  "y": 1 },
-      { "type": "ENGINE",  "index": 4, "moduleId": "engine_mk2", "x": -1, "y": 1 },
-      { "type": "REACTOR", "index": 5, "x": 1,  "y": -1 },
-      { "type": "HULL",    "index": 6, "moduleId": "hull_mk2",    "x": 0,  "y": 2 }
-    ]
+    "hullId": "hull_mk2",
+    "modules": ["laser_mk2", "laser_mk1", "missile_mk1", "shield_mk2", "engine_mk2", "scanner_mk1"]
   },
   "pilot": {
     "templateId": "pirate_captain",

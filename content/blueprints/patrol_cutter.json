@@ -5,16 +5,8 @@
   "ship": {
     "templateId": "starter_ship",
     "customName": "Lawkeeper",
-    "stats": { "hullHp": 100, "shieldHp": 45, "speed": 8 },
-    "maxSlots": 5,
-    "baseMass": 40,
-    "slots": [
-      { "type": "WEAPON",  "index": 0, "moduleId": "laser_mk2", "x": -1, "y": 0 },
-      { "type": "WEAPON",  "index": 1, "moduleId": "missile_mk2", "x": 1,  "y": 0 },
-      { "type": "SHIELD",  "index": 2, "moduleId": "shield_mk2", "x": 0,  "y": -1 },
-      { "type": "ENGINE",  "index": 3, "moduleId": "engine_mk2", "x": 0,  "y": 1 },
-      { "type": "HULL",    "index": 4, "moduleId": "hull_mk1",    "x": 0,  "y": 2 }
-    ]
+    "hullId": "hull_mk1",
+    "modules": ["laser_mk2", "missile_mk2", "shield_mk2", "engine_mk2"]
   },
   "pilot": {
     "templateId": "ranger",
