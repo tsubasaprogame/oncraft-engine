@@ -1,0 +1,21 @@
+{
+  "id": "hull_mk3",
+  "name": "Heavy Hull Mk III",
+  "description": "Тяжёлый корпус. 9 слотов, +180 HP.",
+  "tier": 3,
+  "baseHullHp": 180,
+  "baseMass": 100,
+  "basePrice": 350,
+  "providesSlots": [
+    { "type": "WEAPON",  "index": 0, "x": -1, "y":  0 },
+    { "type": "WEAPON",  "index": 1, "x":  1, "y":  0 },
+    { "type": "WEAPON",  "index": 2, "x": -1, "y":  1 },
+    { "type": "SHIELD",  "index": 3, "x":  0, "y": -1 },
+    { "type": "SHIELD",  "index": 4, "x":  0, "y":  2 },
+    { "type": "ENGINE",  "index": 5, "x":  0, "y":  1 },
+    { "type": "REACTOR", "index": 6, "x":  0, "y":  0 },
+    { "type": "SCANNER", "index": 7, "x":  1, "y": -1 },
+    { "type": "LOCATOR", "index": 8, "x": -1, "y": -1 }
+  ],
+  "image": { "custom": "ships/hull_mk3.png" }
+}

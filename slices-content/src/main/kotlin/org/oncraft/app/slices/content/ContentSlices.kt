@@ -17,6 +17,7 @@ import org.oncraft.app.source.FileTemplateSource
 import org.oncraft.app.source.FileItemSource
 import org.oncraft.app.source.FileMarketSource
 import org.oncraft.app.source.FileActivitySource
+import org.oncraft.app.source.FileHullSource
 import org.oncraft.engine.action.QuestActionRegistry
 import org.oncraft.formula.FormulaContext
 import org.oncraft.formula.Value
@@ -39,6 +40,7 @@ data class ContentSlices(
     val factionSource: FileFactionSource,
     val blueprintSource: FileBlueprintSource,
     val moduleSource: FileModuleSource,
+    val hullSource: FileHullSource,
     val aiProfileSource: FileAiProfileSource,
     val assetSource: FileAssetDefaultsSource,
     val missionSource: FileMissionSource,
@@ -71,6 +73,9 @@ data class ContentSlices(
             )
             val modulesDir = Paths.get(
                 System.getProperty("oncraft.modules.dir") ?: "content/modules"
+            )
+            val hullsDir = Paths.get(
+                System.getProperty("oncraft.hulls.dir") ?: "content/hulls"
             )
             val aiProfilesDir = Paths.get(
                 System.getProperty("oncraft.aiProfiles.dir") ?: "content/ai_profiles"
@@ -105,6 +110,7 @@ data class ContentSlices(
                 factionSource = FileFactionSource(factionsDir),
                 blueprintSource = FileBlueprintSource(blueprintsDir),
                 moduleSource = FileModuleSource(modulesDir),
+                hullSource = FileHullSource(hullsDir),
                 aiProfileSource = FileAiProfileSource(aiProfilesDir),
                 assetSource = FileAssetDefaultsSource(assetDefaultsDir),
                 missionSource = FileMissionSource(missionsDir),

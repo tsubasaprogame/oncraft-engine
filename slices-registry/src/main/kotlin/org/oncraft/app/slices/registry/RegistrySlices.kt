@@ -7,6 +7,7 @@ import org.oncraft.app.slices.core.CoreSlices
 import org.oncraft.blueprint.engine.AssetRegistry
 import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.blueprint.model.ModuleRegistry
+import org.oncraft.blueprint.model.HullRegistry
 import org.oncraft.combat.model.AiProfileRegistry
 import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueRegistry
@@ -38,6 +39,7 @@ data class RegistrySlices(
     val mission: MissionRegistry,
     val dialogue: DialogueRegistry,
     val module: ModuleRegistry,
+    val hull: HullRegistry,
     val aiProfile: AiProfileRegistry,
     val asset: AssetRegistry,
     val activity: ActivityRegistry,
@@ -55,6 +57,7 @@ data class RegistrySlices(
             val mission = MissionRegistry()
             val dialogue = DialogueRegistry()
             val module = ModuleRegistry()
+            val hull = HullRegistry()
             val aiProfile = AiProfileRegistry()
             val asset = AssetRegistry()
             val activity = ActivityRegistry()
@@ -93,6 +96,13 @@ data class RegistrySlices(
                     ?.forEach { module.register(it) }
             } catch (e: Exception) {
                 System.err.println("Warning: failed to load modules: ${e.message}")
+            }
+            try {
+                (content.hullSource.load() as? Result.Success)?.value
+                    ?.let { filterDuplicates(it, { h -> h.id }, "hull") }
+                    ?.forEach { hull.register(it) }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load hulls: ${e.message}")
             }
             try {
                 (content.aiProfileSource.load() as? Result.Success)?.value
@@ -143,6 +153,7 @@ data class RegistrySlices(
             System.err.println("Loaded ${faction.size()} factions")
             System.err.println("Loaded ${blueprint.size()} blueprints")
             System.err.println("Loaded ${module.size()} modules")
+            System.err.println("Loaded ${hull.size()} hulls")
             System.err.println("Loaded ${aiProfile.size()} ai profiles")
             System.err.println("Loaded ${asset.size()} asset defaults")
             System.err.println("Loaded ${mission.size()} missions")
@@ -166,6 +177,7 @@ data class RegistrySlices(
                 mission = mission,
                 dialogue = dialogue,
                 module = module,
+                hull = hull,
                 aiProfile = aiProfile,
                 asset = asset,
                 activity = activity,

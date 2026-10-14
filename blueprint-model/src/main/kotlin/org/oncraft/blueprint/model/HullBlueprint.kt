@@ -1,0 +1,29 @@
+package org.oncraft.blueprint.model
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonProperty
+import org.oncraft.core.asset.AssetRef
+import org.oncraft.entity.model.SlotDef
+
+/**
+ * TD-22-hull-slots: blueprint корпуса корабля.
+ *
+ * Hull — носитель слотов (SR2-модель). Определяет:
+ *  - какие слоты есть у корабля (providesSlots),
+ *  - базовый HP корпуса (baseHullHp),
+ *  - визуал (image).
+ *
+ * Hull НЕ модуль — не ставится в слот, не занимает место.
+ * ShipInstance.hullId ссылается напрямую.
+ */
+data class HullBlueprint @JsonCreator constructor(
+    @JsonProperty("id") val id: String,
+    @JsonProperty("name") val name: String,
+    @JsonProperty("description") val description: String = "",
+    @JsonProperty("tier") val tier: Int = 1,
+    @JsonProperty("baseHullHp") val baseHullHp: Int = 100,
+    @JsonProperty("baseMass") val baseMass: Int = 40,
+    @JsonProperty("basePrice") val basePrice: Int = 0,
+    @JsonProperty("providesSlots") val providesSlots: List<SlotDef> = emptyList(),
+    @JsonProperty("image") val image: AssetRef? = null,
+)

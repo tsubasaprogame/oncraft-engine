@@ -1,0 +1,19 @@
+{
+  "id": "hull_mk2",
+  "name": "Medium Hull Mk II",
+  "description": "Средний корпус. 7 слотов, +100 HP.",
+  "tier": 2,
+  "baseHullHp": 100,
+  "baseMass": 60,
+  "basePrice": 200,
+  "providesSlots": [
+    { "type": "WEAPON",  "index": 0, "x": -1, "y":  0 },
+    { "type": "WEAPON",  "index": 1, "x":  1, "y":  0 },
+    { "type": "WEAPON",  "index": 2, "x": -1, "y":  1 },
+    { "type": "SHIELD",  "index": 3, "x":  0, "y": -1 },
+    { "type": "ENGINE",  "index": 4, "x":  0, "y":  1 },
+    { "type": "REACTOR", "index": 5, "x":  0, "y":  0 },
+    { "type": "SCANNER", "index": 6, "x":  1, "y": -1 }
+  ],
+  "image": { "custom": "ships/hull_mk2.png" }
+}
