@@ -1,7 +1,7 @@
 {
   "id": "locator_mk2",
   "name": "Locator Mk II",
-  "Medium-range scanner. Interaction range. +100 radius.",
+  "description": "Medium-range scanner. Interaction range. +100 radius.",
   "type": "LOCATOR",
   "tier": 2,
   "hp": 15,

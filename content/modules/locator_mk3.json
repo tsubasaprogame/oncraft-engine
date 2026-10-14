@@ -1,7 +1,7 @@
 {
   "id": "locator_mk3",
   "name": "Locator Mk III",
-  "Long-range scanner. Interaction range. +150 radius.",
+  "description": "Long-range scanner. Interaction range. +150 radius.",
   "type": "LOCATOR",
   "tier": 3,
   "hp": 20,
