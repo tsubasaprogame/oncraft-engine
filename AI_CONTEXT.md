@@ -1,6 +1,6 @@
-OnCraft — AI Context (2026-10-14, v9.4)
+OnCraft — AI Context (2026-10-14, v9.5)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) core ✅ / 🟡 UI (deferred to npc-modules).
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
 Следующее: TD-86b (диагностика пиратов Sol) → TD-82 (flight physics).
@@ -83,7 +83,7 @@ TD-22 Ф1 — эффекты модулей:
 - Fuel tank: +maxFuel (+10/+20/+40).
 - Hull: +maxHullHp (+50/+100/+180) + +cargo (правило «100 hull = 100 тонн»).
 - Repair droid: repairRate (2/3/5 hull/ход) в CombatEngine.tick.
-- Scanner (6/11/15%) ✅ TD-22a: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession.
+- Scanner (6/11/16%) ✅ core (field + recompute + canScan), 🟡 UI отложен до TD-22-npc-modules.
 
 ShipStatsRecomputer (:slices-session):
 - Чистая функция: ship + newSlots + modules + baseTemplate → newShip.
@@ -474,7 +474,8 @@ TD-22 Ф2.4 — Market UI:
 
 TD-22 Ф3 — экономика. После Ф2.4.
 
-TD-22a: ✅ ЗАКРЫТО (v9.4). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession.
+TD-22a: ✅ core / 🟡 UI (deferred to npc-modules). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession.
+TD-22-npc-modules: Раздать NPC модули (shield, scanner, locator, weapon). Без этого: scanner всегда проходит (0 vs 0), ShipScreen для NPC пустой, боевой баланс не проверить. Оценка: 2-3 ч (править blueprint'ы, не код).
 TD-22b: ✅ ЗАКРЫТО (v9.3). Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract в SystemSession.
 TD-22c — модуль без механики: Cargo grabber.
 
@@ -500,9 +501,12 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 
 🔴 СЛЕДУЮЩЕЕ
 Следующая сессия:
-1. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
-2. TD-82 — flight physics.
-3. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
+1. TD-22c — Cargo Grabber (core: field + recompute + canGrab).
+2. TD-22-npc-modules — раздать NPC модули (shield, scanner, locator, weapon).
+3. TD-22a-ui — ScanOverlay в SystemMapView (RMB-меню + оверлей).
+4. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
+5. TD-82 — flight physics.
+6. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
 
 Техдолги:
 - ActivityRegistry: индекс source → activities.
@@ -1100,7 +1104,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v9.4 (TD-22a scanner + TD-22b locator closed, TD-86 closed, TD-86b noted).
+Версия: 2026-10-14 v9.5 (TD-22a core ✅ / 🟡 UI deferred to npc-modules, TD-22b closed, TD-22-npc-modules added).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
