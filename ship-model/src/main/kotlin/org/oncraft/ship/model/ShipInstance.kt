@@ -11,6 +11,7 @@ data class ShipInstance constructor(
     @JsonProperty("id") override val id: String,
     @JsonProperty("templateId") val templateId: String,
     @JsonProperty("name") override val name: String = "Unnamed Ship",
+    @JsonProperty("hullId") val hullId: String = "hull_mk1",
     @JsonProperty("hullHp") override val hullHp: Int = 100,
     @JsonProperty("maxHullHp") override val maxHullHp: Int = 100,
     @JsonProperty("shieldHp") override val shieldHp: Int = 50,

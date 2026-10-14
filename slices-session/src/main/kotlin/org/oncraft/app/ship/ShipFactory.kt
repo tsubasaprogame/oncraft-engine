@@ -1,6 +1,7 @@
 package org.oncraft.app.ship
 
 import org.oncraft.app.ship.ShipStatsRecomputer
+import org.oncraft.blueprint.model.HullRegistry
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
 import org.oncraft.entity.model.SlotType
@@ -15,6 +16,7 @@ import org.oncraft.template.model.TemplateRegistry
 fun createStarterShip(
     templateRegistry: TemplateRegistry,
     modules: ModuleRegistry,
+    hulls: HullRegistry,
 ): ShipInstance {
     val template = templateRegistry.get("starter_ship")
         as? ShipTemplate
@@ -36,6 +38,7 @@ fun createStarterShip(
     // ВРЕМЕННО — убрать перед релизом, вернуть locked-слоты ring2.
     val withSlots = if (base.slots.isEmpty()) {
         base.copy(
+            hullId = "hull_mk1",
             slots = listOf(
                 Slot(type = SlotType.WEAPON,          index = 0,  x =  1, y =  0, moduleId = "laser_mk1"),
                 Slot(type = SlotType.WEAPON,          index = 1,  x = -1, y =  0, moduleId = "missile_mk1"),
@@ -43,7 +46,6 @@ fun createStarterShip(
                 Slot(type = SlotType.SHIELD,          index = 3,  x =  0, y = -1, moduleId = "shield_mk2"),
                 Slot(type = SlotType.ENGINE,          index = 4,  x =  1, y = -1, moduleId = "engine_mk1"),
                 Slot(type = SlotType.ENGINE,          index = 5,  x = -1, y =  1, moduleId = "engine_mk2"),
-                Slot(type = SlotType.HULL,            index = 6,  x =  2, y =  0, moduleId = "hull_mk1"),
                 Slot(type = SlotType.SHIELD_SPECIAL,  index = 7,  x = -2, y =  0, moduleId = "shield_special_mk1"),
                 Slot(type = SlotType.FUEL,            index = 8,  x =  0, y =  2, moduleId = "fuel_tank_mk1"),
                 Slot(type = SlotType.SCANNER,         index = 9,  x =  0, y = -2, moduleId = "scanner_mk1"),
@@ -69,6 +71,7 @@ fun createStarterShip(
         ship = withSlots,
         newSlots = withSlots.slots,
         modules = modules,
-        baseTemplate = template ?: fallbackTemplate
+        baseTemplate = template ?: fallbackTemplate,
+        hull = hulls.get("hull_mk1"),
     )
 }

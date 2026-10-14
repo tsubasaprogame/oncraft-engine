@@ -1,5 +1,6 @@
 package org.oncraft.app.ship
 
+import org.oncraft.blueprint.model.HullBlueprint
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
 import org.oncraft.entity.model.SlotType
@@ -27,16 +28,25 @@ object ShipStatsRecomputer {
         ship: ShipInstance,
         newSlots: List<Slot>,
         modules: ModuleRegistry,
-        baseTemplate: ShipTemplate?
+        baseTemplate: ShipTemplate?,
+        hull: HullBlueprint? = null,
     ): ShipInstance {
-        val installed = newSlots.mapNotNull { slot ->
+        // TD-22-hull-slots: если hull задан — генерируем slots из hull-сетки,
+        // накладывая существующие модули по типам. HULL-слоты отбрасываем,
+        // чтобы не было двойного счёта (hull теперь не модуль).
+        val effectiveSlots = if (hull != null) {
+            generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL })
+        } else {
+            newSlots
+        }
+        val installed = effectiveSlots.mapNotNull { slot ->
             val moduleId = slot.moduleId ?: slot.moduleInstanceId
             moduleId?.let { modules.get(it) }
         }
 
         val baseSpeed     = baseTemplate?.speed    ?: ship.speed
         val baseMaxFuel   = baseTemplate?.maxFuel  ?: ship.maxFuel.toInt()
-        val baseMaxHull   = baseTemplate?.hullHp   ?: ship.maxHullHp
+        val baseMaxHull = hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
         val baseMaxShield = baseTemplate?.shieldHp ?: ship.maxShieldHp
 
         val speedBonus  = installed.filter { it.type == SlotType.ENGINE }
@@ -98,7 +108,7 @@ object ShipStatsRecomputer {
         }
 
         return ship.copy(
-            slots = newSlots,
+            slots = effectiveSlots,
             speed = baseSpeed + speedBonus,
             accel = accelBonus,
             turn  = turnBonus,
@@ -112,5 +122,30 @@ object ShipStatsRecomputer {
             scannerPercent = scannerPercent,
             stats = newStats
         )
+    }
+
+    /**
+     * TD-22-hull-slots: сгенерировать slots из hull-сетки.
+     * Модули из existingSlots переносятся по совпадению типа (первый свободный).
+     * Модули, не поместившиеся — теряются (обработка возврата в UI — отдельно).
+     */
+    private fun generateSlotsFromHull(
+        hull: HullBlueprint,
+        existingSlots: List<Slot>,
+    ): List<Slot> {
+        val pool = existingSlots.toMutableList()
+        return hull.providesSlots.map { def ->
+            val match = pool.firstOrNull { it.type == def.type && !it.isEmpty }
+                ?: pool.firstOrNull { it.type == def.type }
+            if (match != null) pool.remove(match)
+            Slot(
+                type = def.type,
+                index = def.index,
+                x = def.x,
+                y = def.y,
+                moduleId = match?.moduleId,
+                moduleInstanceId = match?.moduleInstanceId,
+            )
+        }
     }
 }
