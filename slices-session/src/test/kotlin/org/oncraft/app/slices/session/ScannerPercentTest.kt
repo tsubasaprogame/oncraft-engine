@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
  *   - no scanner    → 0
  *   - mk1 (6)       → 6
  *   - mk2 + mk1     → 11 + 6×0.5 = 14
- *   - mk3 + mk2 + mk1 → 15 + 11×0.5 + 6×0.25 = 22
+ *   - mk3 + mk2 + mk1 → 16 + 11×0.5 + 6×0.25 = 23
  */
 class ScannerPercentTest {
 
@@ -113,7 +113,7 @@ class ScannerPercentTest {
     }
 
     @Test
-    fun `mk3 + mk2 + mk1 gives 22 scanner percent`() {
+    fun `mk3 + mk2 + mk1 gives 23 scanner percent`() {
         val slots = listOf(
             Slot(
                 type = SlotType.SCANNER, index = 0, x = 0, y = 0,
@@ -133,7 +133,7 @@ class ScannerPercentTest {
                 ModuleBlueprint(
                     id = "scanner_mk3", name = "Scanner Mk III", type = SlotType.SCANNER,
                     tier = 3, hp = 20, energyCost = 4,
-                    stats = mapOf("scannerPercent" to 15),
+                    stats = mapOf("scannerPercent" to 16),
                     image = null, basePrice = 500, weaponSpec = null
                 )
             )
@@ -160,8 +160,8 @@ class ScannerPercentTest {
             modules = registry,
             baseTemplate = defaultTemplate()
         )
-        // 15 + 11 * 0.5 + 6 * 0.25 = 15 + 5.5 + 1.5 = 22.0 → 22
-        assertEquals(22, result.scannerPercent, "mk3+mk2+mk1 → scannerPercent = 22")
+        // 16 + 11 * 0.5 + 6 * 0.25 = 16 + 5.5 + 1.5 = 23.0 → 23
+        assertEquals(23, result.scannerPercent, "mk3+mk2+mk1 → scannerPercent = 23")
     }
 
     private fun baseShip(): ShipInstance {
