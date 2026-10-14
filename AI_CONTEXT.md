@@ -1,9 +1,9 @@
-OnCraft — AI Context (2026-10-14, v9.7)
+OnCraft — AI Context (2026-10-14, v10.1)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-82 (flight physics) открыт. TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
-Следующее: TD-86b (диагностика пиратов Sol) → TD-82 (flight physics).
+Следующее: TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -452,6 +452,8 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v9.6 (2026-10-14): TD-22-npc-modules closed, TD-22-add-reactor-cargo added, JSON edit rule, locator description fix.
 - v9.7 (2026-10-14): TD-22a/b closed, TD-22a-ui-fix added, TD-22-starter-ship-cleanup added.
 - v9.8 (2026-10-14): TD-22a closed (x/y hex coords in NPC blueprints, TD-22a-ui-fix closed).
+- v10.0 (2026-10-14): TD-82 closed v1 — steering (vectors, no heading).
+- v10.1 (2026-10-14): TD-82 closed — steering→turn+sideGrip(0.9)+dynamic turnBoost(16/6/3/1). Нет орбит, повороты видимы.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -485,7 +487,7 @@ TD-22c — модуль без механики: Cargo grabber.
 
 TD-53: Turn counter (Turn N в HUD).
 
-TD-82: Flight physics. Ревизия autopilot. docs/TD-82-flight-physics.md.
+TD-82: ✅ ЗАКРЫТО (v10.1). Autopilot = turn (dynamic: 16×/6×/3×/1× по dist) + sideGrip(0.9) + thrust по safeSpeed. Нет орбит, повороты видимы.
 
 TD-85 (остаток): takeoff spawn fix применён, corner cases требуют playtest.
 
@@ -1097,7 +1099,14 @@ saves/ — в .gitignore.
 
 Демо готово: играбельно. Бой работает. Репутация работает (witness system). Сохранения работают через UI save/load (MVP, single slot).
 
-Открыто для демо: TD-86b (диагностика пиратов Sol), TD-82 (autopilot).
+Открыто для демо: TD-86b (диагностика пиратов Sol), TD-22c (Cargo grabber).
+
+Правила:
+- Физика/game-feel — считать R = v/ω до правки. Steering-модель ≠ turn-модель — не путать.
+- TD-82 (v3): turnBoost динамический (16/6/3/1 по dist), sideGrip=0.9.
+- JSON — после каждого edit проверять Get-Content.
+- 1 bug = 1 commit.
+- Push origin main после каждого TD.
 
 Привычки (для git):
 - Git after each feature.
@@ -1108,7 +1117,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-14 v9.8 (TD-22a closed, TD-22a-ui-fix closed — x/y hex coords in NPC blueprints, TD-22-npc-modules closed).
+Версия: 2026-10-14 v10.1 (TD-82 closed: turn+sideGrip+dynamic turnBoost, no orbits).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
