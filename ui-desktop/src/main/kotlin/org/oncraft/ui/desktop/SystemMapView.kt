@@ -257,6 +257,11 @@ fun SystemMapView(
     }
     var rmbMenuSizePx by remember { androidx.compose.runtime.mutableStateOf(IntSize.Zero) }
 
+    // TD-22a-ui-fix: sequence increment на каждый RMB-клик.
+    // Без этого LaunchedEffect(rmbMenuVisible) не перезапускается, если меню
+    // уже открыто, и показывает устаревший hoveredShip от предыдущего клика.
+    var rmbMenuSeq by remember { androidx.compose.runtime.mutableStateOf(0L) }
+
     // Холдеры для построения меню: заполняются внутри BoxWithConstraints,
     // где доступны celestials и размеры вьюпорта.
     var celestialsForMenu by remember {
@@ -273,7 +278,7 @@ fun SystemMapView(
     // Состав меню зависит от объекта под курсором — строим при открытии.
     // celestials/widthPx/heightPx объявлены ниже (внутри BoxWithConstraints),
     // поэтому читаем их через updated-state-холдеры, заполняемые в теле композиции.
-    androidx.compose.runtime.LaunchedEffect(rmbMenuVisible) {
+    androidx.compose.runtime.LaunchedEffect(rmbMenuSeq) {
         if (rmbMenuVisible) {
             val anchor = rmbMenuPos
             if (anchor != null) {
@@ -388,6 +393,7 @@ fun SystemMapView(
                                             is org.oncraft.ui.desktop.systemmap.InputEffect.OpenMenu -> {
                                                 rmbMenuPos = eff.pos
                                                 rmbMenuVisible = true
+                                                rmbMenuSeq++
                                             }
                                             else -> Unit
                                         }
