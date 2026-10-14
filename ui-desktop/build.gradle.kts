@@ -56,6 +56,7 @@ compose.desktop {
             "-Doncraft.assets.dir=../content/assets",
             "-Doncraft.assetDefaults.dir=../content/blueprints/defaults",
             "-Doncraft.modules.dir=../content/modules",
+            "-Doncraft.hulls.dir=../content/hulls",
             "-Doncraft.aiProfiles.dir=../content/ai_profiles"
         )
     }
