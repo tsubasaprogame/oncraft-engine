@@ -441,10 +441,8 @@ class ActivityEngine(
         activityId: String,
         actions: List<Action>,
     ): ActivityState {
-        println("[QUEST-ACTIONS] activityId=$activityId, actions=${actions.size}, types=${actions.map { it.type }}")
         var s = state
         for (qa in actions) {
-            println("[QUEST-ACT] type=${qa.type}, key=${qa.key}, value=${qa.value}, activityId=$activityId")
             when (qa.type) {
                 ActionType.ADD_QUEST_STAT -> {
                     val key = qa.key ?: continue
@@ -457,9 +455,7 @@ class ActivityEngine(
                 ActionType.SET_QUEST_MODE -> {
                     val mode = qa.value ?: continue
                     val active = s.active[activityId] ?: continue
-                    println("[QUEST-MODE-SET] activityId=$activityId, setting mode=$mode, activeId=${active.activityId}")
                     s = s.withActive(active.copy(questMode = mode))
-                    println("[QUEST-MODE-SET] new questMode=${s.active[activityId]?.questMode}")
                 }
                 else -> {}
             }
