@@ -46,6 +46,7 @@ fun TasksScreen(
     messages: Messages,
     modifier: Modifier = Modifier
 ) {
+    println("[DEBUG-SCREEN] availableActivities.size=${availableActivities.size}, ids=${availableActivities.map { it.id }}")
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
         Column(
             modifier = Modifier
