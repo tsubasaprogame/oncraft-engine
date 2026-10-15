@@ -3,6 +3,7 @@
   "name": "Cargo Grabber Mk II",
   "description": "Picks up floating items. 60 radius.",
   "type": "UTILITY",
+  "mass": 10,
   "tier": 2,
   "hp": 15,
   "energyCost": 2,

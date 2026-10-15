@@ -3,6 +3,7 @@
   "name": "Engine Mk I",
   "description": "Basic ion engine. +1 speed, +1 accel, +1 turn.",
   "type": "ENGINE",
+  "mass": 5,
   "tier": 1,
   "hp": 15,
   "energyCost": 2,

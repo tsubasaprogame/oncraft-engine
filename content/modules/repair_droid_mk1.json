@@ -3,6 +3,7 @@
   "name": "Repair Droid Mk I",
   "description": "Repairs 2 hull per turn.",
   "type": "UTILITY",
+  "mass": 5,
   "tier": 1,
   "hp": 12,
   "energyCost": 3,

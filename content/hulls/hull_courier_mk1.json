@@ -5,6 +5,8 @@
   "tier": 1,
   "baseHullHp": 50,
   "baseMass": 25,
+  "maxMass": 90,
+  "allowOverload": true,
   "basePrice": 100,
   "providesSlots": [
     { "type": "WEAPON",  "index": 0, "x":  0, "y": -1 },

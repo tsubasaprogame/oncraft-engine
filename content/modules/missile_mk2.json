@@ -3,6 +3,7 @@
   "name": "Missile Mk II",
   "description": "Heavier warhead. 30 damage.",
   "type": "WEAPON",
+  "mass": 10,
   "tier": 2,
   "hp": 5,
   "energyCost": 6,

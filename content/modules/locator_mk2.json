@@ -3,6 +3,7 @@
   "name": "Locator Mk II",
   "description": "Medium-range scanner. Interaction range. +100 radius.",
   "type": "LOCATOR",
+  "mass": 10,
   "tier": 2,
   "hp": 15,
   "energyCost": 3,

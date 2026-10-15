@@ -3,6 +3,7 @@
   "name": "Hull Plating Mk II",
   "description": "Heavy hull plating. +100 HP, +100 cargo.",
   "type": "HULL",
+  "mass": 10,
   "tier": 2,
   "hp": 30,
   "energyCost": 0,

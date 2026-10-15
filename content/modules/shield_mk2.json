@@ -3,6 +3,7 @@
   "name": "Shield Mk II",
   "description": "Improved deflector shield. +60 shield.",
   "type": "SHIELD",
+  "mass": 10,
   "tier": 2,
   "hp": 25,
   "energyCost": 3,

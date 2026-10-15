@@ -3,6 +3,7 @@
   "name": "Locator Mk I",
   "description": "Short-range scanner. Interaction range. +50 radius.",
   "type": "LOCATOR",
+  "mass": 5,
   "tier": 1,
   "hp": 10,
   "energyCost": 2,

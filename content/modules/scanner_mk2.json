@@ -3,6 +3,7 @@
   "name": "Scanner Mk II",
   "description": "Improved sensor array. 11% scan strength.",
   "type": "SCANNER",
+  "mass": 10,
   "tier": 2,
   "hp": 15,
   "energyCost": 3,

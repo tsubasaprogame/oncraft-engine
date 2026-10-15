@@ -3,6 +3,7 @@
   "name": "Fuel Tank Mk I",
   "description": "Auxiliary fuel storage. +10 max fuel.",
   "type": "FUEL",
+  "mass": 5,
   "tier": 1,
   "hp": 10,
   "energyCost": 0,

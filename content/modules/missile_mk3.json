@@ -3,6 +3,7 @@
   "name": "Missile Mk III",
   "description": "Heavy warhead. 45 damage.",
   "type": "WEAPON",
+  "mass": 15,
   "tier": 3,
   "hp": 7,
   "energyCost": 8,

@@ -3,6 +3,7 @@
   "name": "Laser Mk II",
   "description": "Improved laser. 15 damage.",
   "type": "WEAPON",
+  "mass": 10,
   "tier": 2,
   "hp": 8,
   "energyCost": 4,
