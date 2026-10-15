@@ -3,6 +3,7 @@
   "name": "Laser Mk III",
   "description": "Military laser. 22 damage.",
   "type": "WEAPON",
+  "mass": 15,
   "tier": 3,
   "hp": 12,
   "energyCost": 5,

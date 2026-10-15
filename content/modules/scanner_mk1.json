@@ -3,6 +3,7 @@
   "name": "Scanner Mk I",
   "description": "Detects enemy modules. 6% scan strength.",
   "type": "SCANNER",
+  "mass": 5,
   "tier": 1,
   "hp": 10,
   "energyCost": 2,

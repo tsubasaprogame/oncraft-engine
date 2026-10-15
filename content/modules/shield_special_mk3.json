@@ -3,6 +3,7 @@
   "name": "Ablative Coating Mk III",
   "description": "Reduces incoming damage by 15%.",
   "type": "SHIELD_SPECIAL",
+  "mass": 15,
   "tier": 3,
   "hp": 30,
   "energyCost": 3,

@@ -905,9 +905,13 @@ class SystemSessionNpcEdgeCasesTest {
             blueprints = org.oncraft.blueprint.model.BlueprintRegistry(),
             spawner = org.oncraft.blueprint.engine.BlueprintSpawner(
                 templates = org.oncraft.template.model.TemplateRegistry(),
-                moduleRegistry = org.oncraft.blueprint.model.ModuleRegistry()
+                moduleRegistry = org.oncraft.blueprint.model.ModuleRegistry(),
+                hullRegistry = org.oncraft.blueprint.model.HullRegistry()
             ),
-            instances = registry
+            instances = registry,
+            hullRegistry = org.oncraft.blueprint.model.HullRegistry(),
+            moduleRegistry = org.oncraft.blueprint.model.ModuleRegistry(),
+            templateRegistry = org.oncraft.template.model.TemplateRegistry()
         )
         val playerShip = tradingShip("player", Coordinates(100, 100))
         val state = SystemState(systemId = "test_system", ships = mapOf("player" to playerShip))
@@ -990,9 +994,13 @@ class SystemSessionNpcEdgeCasesTest {
             blueprints = blueprints,
             spawner = org.oncraft.blueprint.engine.BlueprintSpawner(
                 templates = org.oncraft.template.model.TemplateRegistry(),
-                moduleRegistry = org.oncraft.blueprint.model.ModuleRegistry()
+                moduleRegistry = org.oncraft.blueprint.model.ModuleRegistry(),
+                hullRegistry = org.oncraft.blueprint.model.HullRegistry()
             ),
-            instances = registry
+            instances = registry,
+            hullRegistry = org.oncraft.blueprint.model.HullRegistry(),
+            moduleRegistry = org.oncraft.blueprint.model.ModuleRegistry(),
+            templateRegistry = org.oncraft.template.model.TemplateRegistry()
         )
 
         spawner.populateHangars(map = hangarSystem(), tick = 0L, seed = 42L, npcPerHangar = 4)

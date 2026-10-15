@@ -3,6 +3,7 @@
   "name": "Repair Droid Mk III",
   "description": "Repairs 5 hull per turn.",
   "type": "UTILITY",
+  "mass": 15,
   "tier": 3,
   "hp": 25,
   "energyCost": 5,

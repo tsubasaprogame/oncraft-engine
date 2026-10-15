@@ -3,6 +3,7 @@
   "name": "Laser Mk1",
   "description": "Basic energy weapon.",
   "type": "WEAPON",
+  "mass": 5,
   "tier": 1,
   "hp": 5,
   "energyCost": 3,

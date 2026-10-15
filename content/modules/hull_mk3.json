@@ -3,6 +3,7 @@
   "name": "Hull Plating Mk III",
   "description": "Military-grade hull plating. +180 HP, +180 cargo.",
   "type": "HULL",
+  "mass": 15,
   "tier": 3,
   "hp": 45,
   "energyCost": 0,

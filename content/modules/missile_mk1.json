@@ -3,6 +3,7 @@
   "name": "Missile Mk I",
   "description": "Slow but heavy-hitting missile.",
   "type": "WEAPON",
+  "mass": 5,
   "tier": 1,
   "hp": 3,
   "energyCost": 5,

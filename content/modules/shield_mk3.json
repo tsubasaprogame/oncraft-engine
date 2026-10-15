@@ -3,6 +3,7 @@
   "name": "Shield Mk III",
   "description": "Advanced deflector shield. +100 shield.",
   "type": "SHIELD",
+  "mass": 15,
   "tier": 3,
   "hp": 40,
   "energyCost": 4,
