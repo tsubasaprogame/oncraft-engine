@@ -1,0 +1,198 @@
+{
+  "id": "corelib",
+  "kind": "WORK",
+  "title": "corelib",
+  "description": "Мёртвая сеть. Старый движок. Кто-то ждёт.",
+  "source": "STATION",
+  "giverFacilityId": "earth_bar",
+  "giverNpcId": "barkeeper",
+  "repeatable": false,
+  "version": 1,
+  "authorLines": {
+    "d1": "если ты это читаешь — я не успел. извини.",
+    "d2.lies": "не отдавай. никогда. он не тот, за кого себя выдаёт.",
+    "d2.truth": "он тот, за кого себя выдаёт. отдай. или не отдавай.",
+    "d3.lies": "ты написал ему. ты соврал. я слышу. я тоже врал.",
+    "d3.truth": "ты написал ему. ты не соврал. я — нет.",
+    "d4": "alloc.c — ловушка. Не трогай.",
+    "d5.lies": "ты был честен. снова. ты не я. я — не ты.",
+    "d5.truth": "ты соврал. снова. ты как я."
+  },
+  "steps": [
+    {
+      "id": "d1_start",
+      "day": 1,
+      "sceneText": "Комната. Монитор. Кофе холодный. За окном — корабль на орбите. corelib поднялся с третьего раза.",
+      "condition": { "type": "CHOICE" },
+      "onComplete": [{ "type": "SET_QUEST_MODE", "value": "truth" }],
+      "choices": [
+        { "id": "d1_collect", "text": "Собрать", "nextStepId": "d1_done" },
+        { "id": "d1_read", "text": "Читать лог", "nextStepId": "d1_done" },
+        { "id": "d1_write", "text": "Написать другу", "nextStepId": "d1_done" },
+        { "id": "d1_nosleep", "text": "Ночевать без сна", "nextStepId": "d1_done" }
+      ]
+    },
+    {
+      "id": "d1_done",
+      "day": 1,
+      "sceneText": "День кончился. Монитор серый. n0de пишет в логе впервые за 20 лет.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d1_next", "text": "День 2", "nextStepId": "d2_start" }
+      ]
+    },
+    {
+      "id": "d2_start",
+      "day": 2,
+      "sceneText": "n0de: кто тебя послал?",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d2_honest",
+          "text": "Честно",
+          "nextStepId": "d2_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day2.honest" }]
+        },
+        {
+          "id": "d2_lie",
+          "text": "Соврать",
+          "nextStepId": "d2_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day2.lied" }]
+        },
+        {
+          "id": "d2_silent",
+          "text": "Молчать",
+          "nextStepId": "d2_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day2.silent" }]
+        }
+      ]
+    },
+    {
+      "id": "d2_done",
+      "day": 2,
+      "sceneText": "Ночь. Свет монитора. Ты ждёшь.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_next", "text": "День 3", "nextStepId": "d3_start" }
+      ]
+    },
+    {
+      "id": "d3_start",
+      "day": 3,
+      "sceneText": "аноним: 3/3. Никаких отклонений.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d3_listen",
+          "text": "Слушать",
+          "nextStepId": "d3_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.contact" }]
+        },
+        {
+          "id": "d3_who",
+          "text": "Кто ты",
+          "nextStepId": "d3_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.contact_plus" }]
+        },
+        {
+          "id": "d3_share",
+          "text": "Показать друзьям",
+          "nextStepId": "d3_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.knows_team" }]
+        }
+      ]
+    },
+    {
+      "id": "d3_done",
+      "day": 3,
+      "sceneText": "День кончился. n0de молчит.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_next", "text": "День 4", "nextStepId": "d4_start" }
+      ]
+    },
+    {
+      "id": "d4_start",
+      "day": 4,
+      "sceneText": "n0de: alloc.c — ловушка. Не трогай.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d4_listen",
+          "text": "Слушать",
+          "nextStepId": "d4_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day4.safe" }]
+        },
+        {
+          "id": "d4_silent",
+          "text": "Трогать молча",
+          "nextStepId": "d4_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day4.alloc" }]
+        },
+        {
+          "id": "d4_tell",
+          "text": "Трогать и сказать n0de",
+          "nextStepId": "d4_done",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day4.alloc_told" }]
+        }
+      ]
+    },
+    {
+      "id": "d4_done",
+      "day": 4,
+      "sceneText": "Ночь. Свет монитора. Файл открыт.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_next", "text": "День 5", "nextStepId": "d5_start" }
+      ]
+    },
+    {
+      "id": "d5_start",
+      "day": 5,
+      "sceneText": "Последний день. Заказчик придёт завтра.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d5_submit",
+          "text": "Сдать",
+          "nextStepId": "finale_submit",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day5.submit" }]
+        },
+        {
+          "id": "d5_refuse",
+          "text": "Не сдавать",
+          "nextStepId": "finale_refuse",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day5.refuse" }]
+        },
+        {
+          "id": "d5_desert",
+          "text": "Уйти",
+          "nextStepId": "finale_desert",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day5.desert" }]
+        }
+      ]
+    },
+    {
+      "id": "finale_submit",
+      "day": 5,
+      "sceneText": "corelib.tar.gz принят. Заказчик молчит. Это тоже ответ.",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+    },
+    {
+      "id": "finale_refuse",
+      "day": 5,
+      "sceneText": "Ты не отдал. Дедлайн прошёл. Ветка закрыта.",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+    },
+    {
+      "id": "finale_desert",
+      "day": 5,
+      "sceneText": "Ты вышел. В логе — твой последний коммит. Дата: вчера.",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+    }
+  ],
+  "reward": {
+    "credits": 500,
+    "reputation": { "developers": 15 }
+  }
+}

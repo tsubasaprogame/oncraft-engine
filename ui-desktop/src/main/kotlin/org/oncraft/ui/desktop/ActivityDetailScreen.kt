@@ -119,10 +119,17 @@ fun ActivityDetailScreen(
                     isCurrent -> Color(0xFF4FC3F7)
                     else -> Color(0xFF9E9E9E)
                 }
+                val isActiveStep = active?.currentStepId == step.id
+                val displayText = if (isActiveStep && step.sceneText != null) {
+                    step.sceneText
+                } else {
+                    describeCondition(step.condition)
+                }
                 Text(
-                    text = "  $mark ${describeCondition(step.condition)}",
-                    color = color,
-                    fontSize = 13.sp
+                    "  $mark $displayText",
+                    color = Color(0xFFB0BEC5),
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(vertical = 4.dp),
                 )
                 if (step.id == currentStepId && active != null && active.progress > 0) {
                     Text(
