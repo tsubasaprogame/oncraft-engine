@@ -11,4 +11,7 @@ enum class ActionType {
     UNLOCK_FACILITY, // facilityId
     SET_FLAG,        // key, value
     PUBLISH_EVENT,   // eventType, payload
+    // TD-22-quest-corelib: quest-stats внутри ActivityState.
+    ADD_QUEST_STAT,  // key, amount (delta)
+    SET_QUEST_MODE,  // value (mode name)
 }

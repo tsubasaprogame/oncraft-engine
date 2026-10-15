@@ -5,6 +5,7 @@ import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.activity.model.ActivityState
 import org.oncraft.activity.model.ActiveActivity
+import org.oncraft.activity.model.ActionType
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
 import org.oncraft.activity.model.Reward
@@ -87,7 +88,12 @@ class ActivityEngine(
         val actions = mutableListOf<Action>()
         val rewards = mutableListOf<Reward>()
 
-        actions += step.onComplete
+        // TD-22-quest-corelib: разделяем quest-actions (в ActivityState) и player-actions (в PlayerEngine).
+        val (questActs, playerActs) = step.onComplete.partition {
+            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
+        }
+        val baseState = applyQuestActions(currentState, activityId, questActs)
+        actions += playerActs
         events += ActivityEventFactory.stepCompleted(
             playerId = playerId,
             activityId = activityId,
@@ -98,7 +104,7 @@ class ActivityEngine(
         val state = if (choice.nextStepId == null) {
             // TD-21.6: терминальный выбор.
             if (activity.returnToGiver) {
-                currentState.markReadyToTurnIn(activityId)
+                baseState.markReadyToTurnIn(activityId)
             } else {
                 rewards += activity.reward
                 events += ActivityEventFactory.completed(
@@ -106,10 +112,10 @@ class ActivityEngine(
                     activity = activity,
                     reward = activity.reward,
                 )
-                currentState.withCompleted(activityId)
+                baseState.withCompleted(activityId)
             }
         } else {
-            currentState.withActive(active.copy(
+            baseState.withActive(active.copy(
                 currentStepId = choice.nextStepId!!,
                 progress = 0,
             ))
@@ -167,7 +173,11 @@ class ActivityEngine(
 
             if (newProgress >= requiredCount) {
                 // Шаг завершён. Собрать onComplete.
-                val stepActions = step.onComplete
+                // TD-22-quest-corelib: разделяем quest-actions и player-actions.
+                val (questActs, playerActs) = step.onComplete.partition {
+                    it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
+                }
+                state = applyQuestActions(state, activityId, questActs)
                 val nextStepId = step.nextStepId
                 state = if (nextStepId == null) {
                     // TD-21.6: терминальный шаг.
@@ -182,7 +192,7 @@ class ActivityEngine(
                         progress = 0,
                     ))
                 }
-                allActions += stepActions
+                allActions += playerActs
                 // stepCompleted — только если есть следующий шаг.
                 // Для терминального — только completed/readyToTurnIn.
                 if (nextStepId != null) {
@@ -405,5 +415,39 @@ class ActivityEngine(
         val itemId = condition.itemId ?: return false
         val count = condition.count.coerceAtLeast(1)
         return itemChecker.hasItem(itemId, count)
+    }
+
+    // === TD-22-quest-corelib: quest-stats в ActivityState ===
+
+    /**
+     * Применяет quest-actions (ADD_QUEST_STAT, SET_QUEST_MODE) к ActivityState.
+     * Эти действия мутируют состояние ActiveActivity, а не PlayerState.
+     * Возвращает обновлённый ActivityState.
+     */
+    private fun applyQuestActions(
+        state: ActivityState,
+        activityId: String,
+        actions: List<Action>,
+    ): ActivityState {
+        var s = state
+        for (qa in actions) {
+            when (qa.type) {
+                ActionType.ADD_QUEST_STAT -> {
+                    val key = qa.key ?: continue
+                    val delta = qa.amount.toInt()
+                    val active = s.active[activityId] ?: continue
+                    val cur = active.questStats[key] ?: 0
+                    val newStats = active.questStats + (key to (cur + delta))
+                    s = s.withActive(active.copy(questStats = newStats))
+                }
+                ActionType.SET_QUEST_MODE -> {
+                    val mode = qa.value ?: continue
+                    val active = s.active[activityId] ?: continue
+                    s = s.withActive(active.copy(questMode = mode))
+                }
+                else -> {}
+            }
+        }
+        return s
     }
 }
