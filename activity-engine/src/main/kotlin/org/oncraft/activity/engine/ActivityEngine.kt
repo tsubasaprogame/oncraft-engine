@@ -124,7 +124,10 @@ class ActivityEngine(
                 state.withCompleted(activityId)
             }
         } else {
-            state.withActive(active.copy(
+            // TD-22-quest-corelib: берём СВЕЖИЙ active из state,
+            // а не старый из currentState. Иначе questMode/questStats теряются.
+            val freshActive = state.active[activityId] ?: active
+            state.withActive(freshActive.copy(
                 currentStepId = choice.nextStepId!!,
                 progress = 0,
             ))
