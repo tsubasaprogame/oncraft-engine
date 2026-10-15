@@ -15,6 +15,7 @@ internal data class TasksData(
     val lore: List<Mission>,
     val work: List<Mission>,
     val activeActivities: List<ActivityMeta>,
+    val availableActivities: List<ActivityMeta> = emptyList(),
 )
 
 /**
