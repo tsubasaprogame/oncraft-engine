@@ -168,8 +168,6 @@ fun ActivityDetailScreen(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                // TD-22-quest-corelib: debug + CHOICE-кнопки для активного шага.
-                println("[DEBUG-STEP] id=${step.id}, isActive=${isActiveStep}, choices=${step.choices.size}, readOnly=$readOnly")
                 if (isActiveStep && step.choices.isNotEmpty() && !readOnly) {
                     Spacer(Modifier.height(8.dp))
                     step.choices.forEach { choice ->

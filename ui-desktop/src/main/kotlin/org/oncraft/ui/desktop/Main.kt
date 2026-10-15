@@ -1407,7 +1407,6 @@ navState.currentFacilityId = null
                                 }
                                 // TD-22-quest-corelib: available Activities (?? ????????, ????????? ? facility).
                                 val allActivities = root.registry.activity.all()
-                                println("[DEBUG-AVAIL] registry has ${allActivities.size} activities: ${allActivities.map { it.id }}")
                                 val availableActivities = allActivities
                                     .filter { it.giverFacilityId == s.facilityId }
                                     .filter { it.source == org.oncraft.activity.model.ActivitySource.STATION }
