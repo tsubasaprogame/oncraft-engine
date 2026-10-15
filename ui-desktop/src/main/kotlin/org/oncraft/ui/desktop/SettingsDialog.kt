@@ -1,6 +1,7 @@
 package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -154,6 +155,31 @@ fun SettingsDialog(
                 }
             }
 
+            // TD-22-module-mass: режим перегруза массы.
+            Text(
+                "Масса: перегруз",
+                color = Color(0xFFB0BEC5),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OverloadModeChip(
+                    label = "Строгий",
+                    selected = settings.overloadMode == "strict",
+                    onClick = { onSettingsChange(settings.copy(overloadMode = "strict")) }
+                )
+                OverloadModeChip(
+                    label = "По корпусу",
+                    selected = settings.overloadMode == "hull",
+                    onClick = { onSettingsChange(settings.copy(overloadMode = "hull")) }
+                )
+                OverloadModeChip(
+                    label = "Свободный",
+                    selected = settings.overloadMode == "free",
+                    onClick = { onSettingsChange(settings.copy(overloadMode = "free")) }
+                )
+            }
+
             Spacer(Modifier.height(24.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -164,6 +190,24 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OverloadModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = if (selected) Color(0xFF7E57C2) else Color(0xFF1E293B)
+    val fg = if (selected) Color.White else Color(0xFF90A4AE)
+    Box(
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(6.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(label, color = fg, fontSize = 13.sp)
     }
 }
 
