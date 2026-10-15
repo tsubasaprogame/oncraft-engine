@@ -1,4 +1,4 @@
-OnCraft — AI Context (2026-10-15, v11.3)
+OnCraft — AI Context (2026-10-16, v11.4)
 Скидывать первым сообщением в новой сессии.
 Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО. TD-22-hull-slots ✅ ЗАКРЫТО. TD-22-module-mass ✅ ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
@@ -14,11 +14,11 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings).
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver, CHOICE + flags).
 
-Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, i18n табов ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅.
+Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅.
 
-Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time.
+Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time, TD-22-quest-corelib.
 
 Отменено: TD-5 (@JsonCreator — правило было неверным).
 
@@ -142,6 +142,14 @@ Activities (TD-21):
 - Turn-in flow: Activity.returnToGiver/turnInDialogueId/turnInFacilityId; readyToTurnIn.
 - Hub-диалоги: Facility.hubDialogueId/hubNpcId; DialogueAction.StartActivity/CompleteActivity; auto-open.
 - EVENT matcher: shooterId == playerId + eventFactionId.
+
+Quest-corelib (TD-22-quest-corelib):
+- CHOICE в Activity + Choice.onComplete (SET_FLAG для author-line)
+- Step.day + Step.sceneText + authorLines в Activity
+- ActiveActivity.questMode + questStats (Map<String,Int>)
+- PlayerState.flags + withFlag/withoutFlag/hasFlag
+- AuthorLineResolver: fallback d.day.mode.flag → d.day.mode → d.day.flag → d.day.default → d.day
+- extractFlag сканирует предыдущие дни (author комментирует прошлый выбор)
 
 ShipScreen (TD-52):
 - Screen.Ship + кнопка 🛸 в HUD.
@@ -458,6 +466,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v11.0 (2026-10-15): TD-22-engine-visual ✅ (flame sprites, fade-in 0.06/кадр).
 - v11.2 (2026-10-15): Hull system полная. HullBlueprint (id, baseHullHp, providesSlots, image), HullRegistry, content/hulls/. ShipInstance.hullId. 5 hull: mk1 (7 слотов, HP 100), mk2 (7 слотов, HP 100), mk3 (9 слотов, HP 180), courier_mk1 (6 слотов, HP 50), freighter_mk2 (9 слотов, HP 120). NPC blueprint'ов → hullId + modules. NPC heal on spawn. ShipFactory 12→7 слотов.
 - v11.3 (2026-10-15): TD-22-module-mass ✅. Модули: mass (5/10/15 по тиру). Hull: maxMass + allowOverload. ShipStatsRecomputer: totalMass/massFactor/overloaded. FlightEngine: massFactor × accel/turn. AppSettings: overloadMode (strict/hull/free). 33 модуля + 5 hull JSON обновлены. ModuleMassTest: 5/5.
+- v11.4 (2026-10-16): TD-22-quest-corelib ✅. corelib quest end-to-end: CHOICE + Choice.onComplete, Step.day + Step.sceneText + authorLines, ActiveActivity.questMode + questStats, PlayerState.flags, AuthorLineResolver (fallback d.day.mode.flag → d.day), extractFlag (scans previous days for moral flags honest/lied/silent). 15 commits, 10 pushed.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -483,6 +492,16 @@ TD-22 Ф2.4 — Market UI:
 - Оценка ~2.5 ч.
 
 TD-22 Ф3 — экономика. После Ф2.4.
+
+TD-22-quest-corelib — ✅ ЗАКРЫТО (v11.4). CHOICE в Activity, Choice.onComplete, Step.day, Step.sceneText, authorLines, ActiveActivity.questMode/questStats, PlayerState.flags, AuthorLineResolver (fallback chain), extractFlag (scans previous days for moral flags).
+
+TD-22-detail-hide-future — скрывать будущие шаги в ActivityDetail (сейчас видны все 12).
+
+TD-22-roll-quest-mode — d20 вместо хардкода truth в corelib.
+
+TD-22-quest-endings — разные reward по финалам (сейчас один +500cr).
+
+TD-22-compiler-customer — не реализованы Compiler (1 реплика) и Customer (2 письма).
 
 TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession, x/y hex coords в NPC blueprints.
 TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
@@ -946,11 +965,12 @@ Loaded 17 templates
 Loaded 8 factions
 Loaded 11 blueprints
 Loaded 33 modules
+Loaded 5 hulls
 Loaded 6 ai profiles
-Loaded 16 asset defaults
+Loaded 19 asset defaults
 Loaded 3 missions
 Loaded 2 dialogues
-Loaded 6 activities
+Loaded 8 activities
 
 text
 
@@ -1069,7 +1089,7 @@ saves/ — в .gitignore.
 Скидывать первым сообщением в новой сессии.
 
 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
-Следующая сессия: TD-22-slot-uninstall-return (возврат модулей в inventory) → TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
+Следующая сессия: продолжение corelib (дни 3-5 в деталях через LLM), затем возврат к модулям (cargo grabber).
 
 Правило: при добавлении content-папки — прописать `-Doncraft.<X>.dir` в `ui-desktop/build.gradle.kts`, не только в AppConfig. Иначе `:ui-desktop:run` не найдёт файлы (cwd = ui-desktop, не корень).
 
@@ -1121,7 +1141,7 @@ saves/ — в .gitignore.
 - 33 модуля
 - 12 items
 - 1 market
-- 6 activities
+- 8 activities (6 test + corelib)
 - 8 factions
 - 6 ai profiles
 - 11 blueprints
@@ -1130,7 +1150,7 @@ saves/ — в .gitignore.
 
 Демо готово: играбельно. Бой работает. Репутация работает (witness system). Сохранения работают через UI save/load (MVP, single slot).
 
-Открыто для демо: TD-86b (диагностика пиратов Sol), TD-22c (Cargo grabber).
+Открыто для демо: TD-86b (диагностика пиратов Sol), TD-22-quest-endings (разные rewards по финалам), TD-22-detail-hide-future (скрыть будущие шаги).
 
 Правила:
 - Физика/game-feel — считать R = v/ω до правки. Steering-модель ≠ turn-модель — не путать.
@@ -1148,7 +1168,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-15 v11.3 (TD-22-module-mass ✅: mass 33 modules, maxMass/allowOverload 5 hulls, ShipStatsRecomputer massFactor, FlightEngine accel/turn, overloadMode AppSettings, ModuleMassTest 5/5).
+Версия: 2026-10-16 v11.4 (TD-22-quest-corelib ✅: corelib end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines, AuthorLineResolver, extractFlag scans previous days, ActiveActivity.questMode/questStats, PlayerState.flags, 15 commits pushed).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
