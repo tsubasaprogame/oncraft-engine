@@ -329,11 +329,15 @@ class ActivitySlices(
                     // TODO шаг 4c: флаг доступности.
                 }
                 ActionType.SET_FLAG -> {
-                    // TODO шаг 4c: playerFlags в PlayerState.
+                    // TD-22-quest-corelib: применяем флаг к PlayerState.flags.
+                    val flag = action.key ?: continue
+                    playerEngine.updateActive { it.withFlag(flag) }
                 }
                 ActionType.PUBLISH_EVENT -> {
                     // TODO шаг 4c: маппинг eventType -> GameEvent.
                 }
+                // TD-22-quest-corelib: quest-actions обрабатываются в engine — игнорируем здесь.
+                ActionType.ADD_QUEST_STAT, ActionType.SET_QUEST_MODE -> {}
             }
         }
     }

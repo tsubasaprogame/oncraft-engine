@@ -40,6 +40,8 @@ sealed interface PlayerState {
         @JsonProperty("locale") override val locale: String = "en",
         @JsonProperty("missionLog") override val missionLog: MissionLog = MissionLog.EMPTY,
         @JsonProperty("brokenRefs") override val brokenRefs: List<String> = emptyList(),
+        // TD-22-quest-corelib: флаги игрока (напр. "met_alien", "spared_pirate").
+        @JsonProperty("flags") val flags: Set<String> = emptySet(),
         @JsonProperty("activities")
         override val activities: org.oncraft.activity.model.ActivityState =
             org.oncraft.activity.model.ActivityState.EMPTY,
@@ -58,5 +60,10 @@ sealed interface PlayerState {
             get() = ships.find { it.id == activeShipId }
                 ?: ship
                 ?: ships.firstOrNull()
+
+        // TD-22-quest-corelib: helpers для флагов.
+        fun withFlag(flag: String): Active = copy(flags = flags + flag)
+        fun withoutFlag(flag: String): Active = copy(flags = flags - flag)
+        fun hasFlag(flag: String): Boolean = flag in flags
     }
 }

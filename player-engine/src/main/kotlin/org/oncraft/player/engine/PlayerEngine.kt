@@ -214,4 +214,18 @@ class PlayerEngine(
             Result.Success(state)
         }
     }
+
+    /**
+     * TD-22-quest-corelib: атомарное обновление PlayerState.Active.
+     * Используется для flags и подобных мутаций.
+     */
+    suspend fun updateActive(transform: (PlayerState.Active) -> PlayerState.Active): Result<Unit> {
+        val current = when (val c = current()) {
+            is Result.Success -> c.value
+            is Result.Failure -> return Result.Failure(c.error)
+        }
+        val active = current as? PlayerState.Active ?: return Result.Success(Unit)
+        restore(transform(active))
+        return Result.Success(Unit)
+    }
 }

@@ -15,6 +15,9 @@ data class ActiveActivity @JsonCreator constructor(
     @JsonProperty("registryVersion") val registryVersion: Int = 1,
     @JsonProperty("tracked") val tracked: Boolean = false,
     @JsonProperty("readyToTurnIn") val readyToTurnIn: Boolean = false,
+    // TD-22-quest-corelib: прогресс квестовых шагов (напр. "stability" → 5).
+    @JsonProperty("questStats") val questStats: Map<String, Int> = emptyMap(),
+    @JsonProperty("questMode") val questMode: String? = null,
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }
