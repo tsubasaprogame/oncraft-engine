@@ -1,9 +1,9 @@
-OnCraft — AI Context (2026-10-15, v11.2)
+OnCraft — AI Context (2026-10-15, v11.3)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО. TD-22-hull-slots ✅ ЗАКРЫТО.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО. TD-22-hull-slots ✅ ЗАКРЫТО. TD-22-module-mass ✅ ЗАКРЫТО.
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
-Следующее: TD-22-engine-visual → TD-22-hull-visual ✅ ЗАКРЫТО (ace71a5). TD-22-hull-slots → ✅ ЗАКРЫТО.
+Следующее: TD-22-engine-visual → TD-22-hull-visual ✅ ЗАКРЫТО (ace71a5). TD-22-hull-slots → ✅ ЗАКРЫТО. TD-22-module-mass → ✅ ЗАКРЫТО (884537f).
 
 TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -14,11 +14,11 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт.
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings).
 
-Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, i18n табов ✅, TD-78..TD-83 ✅, cleanup dead code ✅.
+Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, i18n табов ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅.
 
-Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, календарь, старт с паузы, live HUD time.
+Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time.
 
 Отменено: TD-5 (@JsonCreator — правило было неверным).
 
@@ -457,6 +457,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v10.2 (2026-10-14): TD-82 + TD-22-engine-feel закрыты.
 - v11.0 (2026-10-15): TD-22-engine-visual ✅ (flame sprites, fade-in 0.06/кадр).
 - v11.2 (2026-10-15): Hull system полная. HullBlueprint (id, baseHullHp, providesSlots, image), HullRegistry, content/hulls/. ShipInstance.hullId. 5 hull: mk1 (7 слотов, HP 100), mk2 (7 слотов, HP 100), mk3 (9 слотов, HP 180), courier_mk1 (6 слотов, HP 50), freighter_mk2 (9 слотов, HP 120). NPC blueprint'ов → hullId + modules. NPC heal on spawn. ShipFactory 12→7 слотов.
+- v11.3 (2026-10-15): TD-22-module-mass ✅. Модули: mass (5/10/15 по тиру). Hull: maxMass + allowOverload. ShipStatsRecomputer: totalMass/massFactor/overloaded. FlightEngine: massFactor × accel/turn. AppSettings: overloadMode (strict/hull/free). 33 модуля + 5 hull JSON обновлены. ModuleMassTest: 5/5.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -494,7 +495,10 @@ TD-22-engine-visual: ✅ ЗАКРЫТО (v11.0). Flame sprites по тиру д�
 TD-22-hull-visual: ✅ ЗАКРЫТО (v11.1). 9 NPC blueprint'ов + HULL-слот, resolveShipSprite, hullTierOf, hullSizeMul.
 TD-22-hull-slots: ✅ ЗАКРЫТО (v11.2). Hull system полная: HullBlueprint, HullRegistry, content/hulls/, ShipInstance.hullId, 5 hull, NPC blueprint'ов → hullId + modules, NPC heal on spawn, ShipFactory 12→7 слотов.
 TD-22-slot-uninstall-return: обсуждается. При смене hull/удалении модуля возвращать в inventory (не сейчас).
-TD-22-module-mass: модули влияют на массу (cargoCapacity ≠ масса).
+TD-22-module-mass: ✅ ЗАКРЫТО (v11.3). Модули имеют mass (5/10/15 по тиру), hull имеет maxMass+allowOverload, ShipStatsRecomputer считает totalMass/massFactor, overloadMode в AppSettings (strict/hull/free), massFactor влияет на accel и turnRate в FlightEngine.
+TD-22-mass-ui — ShipScreen: строка «Масса 65/100», красный при overload, disabled install в strict.
+TD-22-mass-npc-provider — когда появится UI смены hull у NPC (проброс appSettings.overloadMode в SystemSpawner).
+TD-22-legacy-module-hulls — удалить content/modules/hull_mk1.json, hull_mk2.json, hull_mk3.json (устаревшие с Фазы 1).
 TD-22-fuel-thrust: fuel_tank → thrust multiplier.
 TD-22-wear: износ модулей со временем.
 
@@ -524,10 +528,11 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 Следующая сессия:
 1. TD-22-slot-uninstall-return — при смене hull/удалении модуля возвращать в inventory (не сейчас).
 2. TD-22c — Cargo Grabber (core: field + recompute + canGrab).
-3. TD-22-npc-modules — раздать NPC модули (shield, scanner, locator, weapon).
-4. TD-22a-ui — ScanOverlay в SystemMapView (RMB-меню + оверлей).
-5. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
-6. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
+3. TD-22-fuel-thrust — fuel_tank → thrust multiplier.
+4. TD-22-wear — износ модулей со временем.
+5. TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
+6. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
+7. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
 
 Техдолги:
 - ActivityRegistry: индекс source → activities.
@@ -591,7 +596,7 @@ TD-37 (вся игра пошаговая). Кэш симуляции path. seco
 
 До демо с друзьями: ✅ (можно показывать).
 
-Следующее: TD-22-slot-uninstall-return → TD-22c (Cargo grabber) → TD-86b (диагностика пиратов Sol) → TD-110.
+Следующее: TD-22-slot-uninstall-return → TD-22c (Cargo grabber) → TD-22-fuel-thrust → TD-22-wear → бой.
 
 Критические зависимости:
 - TD-4 → 20+ систем. ✅
@@ -677,6 +682,14 @@ maxSlots, slots: [{type, index, x, y, locked, unlockCost?}].
 Базовые: двигатель, бензобак, щит, радар, сканер.
 Боевые: оружие ×N, реактор, регенератор, робот.
 Специальные: захват, артефакты.
+
+Масса (TD-22-module-mass ✅):
+- Модули: mass (5/10/15 по тиру). Hull: maxMass + allowOverload.
+- totalMass = hull.baseMass + Σ module.mass
+- loadRatio = (totalMass - baseMass) / (maxMass - baseMass)
+- massFactor: 1.0 - ratio*0.6 (≤1.0), 0.4/ratio^1.5 (перегруз)
+- overloadMode: strict/hull/free (AppSettings)
+- Влияет на effectiveMaxAccel и effectiveMaxTurnRate (не maxSpeed)
 
 7.6 Структура боя — Plan/Resolution + Auto-pause
 Формат: такт 3 сек, auto-pause после.
@@ -1135,7 +1148,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-15 v11.2 (Hull system полная: HullBlueprint, HullRegistry, 5 hull, NPC → hullId + modules, NPC heal, ShipFactory 7 слотов).
+Версия: 2026-10-15 v11.3 (TD-22-module-mass ✅: mass 33 modules, maxMass/allowOverload 5 hulls, ShipStatsRecomputer massFactor, FlightEngine accel/turn, overloadMode AppSettings, ModuleMassTest 5/5).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
