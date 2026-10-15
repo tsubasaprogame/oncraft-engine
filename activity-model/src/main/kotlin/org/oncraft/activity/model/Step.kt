@@ -18,6 +18,8 @@ data class Step @JsonCreator constructor(
     @JsonProperty("onComplete") val onComplete: List<Action> = emptyList(),
     @JsonProperty("choices") val choices: List<Choice> = emptyList(),
     @JsonProperty("nextStepId") val nextStepId: String? = null,
+    // TD-22-quest-corelib: день для author-line резолва. 0 = не привязан.
+    @JsonProperty("day") val day: Int = 0,
 ) {
     init {
         require(id.isNotBlank()) { "Step.id must not be blank" }

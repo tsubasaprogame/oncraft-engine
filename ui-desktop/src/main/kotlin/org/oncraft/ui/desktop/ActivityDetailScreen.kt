@@ -40,6 +40,7 @@ fun ActivityDetailScreen(
     onToggleTracked: () -> Unit,
     onCompleteTurnIn: () -> Unit,
     onChooseStep: (choiceId: String) -> Unit = {},
+    playerFlags: Set<String> = emptySet(),
     onBack: () -> Unit,
     messages: Messages,
     readOnly: Boolean = false,
