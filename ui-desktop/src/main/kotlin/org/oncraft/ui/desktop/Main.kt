@@ -1407,6 +1407,7 @@ navState.currentFacilityId = null
                                 }
                                 // TD-22-quest-corelib: available Activities (?? ????????, ????????? ? facility).
                                 val allActivities = root.registry.activity.all()
+                                println("[DEBUG-AVAIL] registry has ${allActivities.size} activities: ${allActivities.map { it.id }}")
                                 val availableActivities = allActivities
                                     .filter { it.giverFacilityId == s.facilityId }
                                     .filter { it.source == org.oncraft.activity.model.ActivitySource.STATION }
@@ -1415,6 +1416,7 @@ navState.currentFacilityId = null
                                     .map { activity ->
                                         org.oncraft.activity.model.ActivityMeta(activity, active = null)
                                     }
+                                println("[DEBUG-AVAIL] facilityId=${s.facilityId}, count=${availableActivities.size}, ids=${availableActivities.map { it.id }}")
                                 value = TasksData(
                                     quests = availQ,
                                     story = availMFiltered.filter { it.isStory },
@@ -1435,6 +1437,7 @@ navState.currentFacilityId = null
                                 loreMissions = td.lore,
                                 workMissions = td.work,
                                 activeActivities = td.activeActivities,
+                                availableActivities = td.availableActivities,
                                 onQuestClick = { fileName ->
                                     navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
                                 },
