@@ -30,6 +30,7 @@ object ShipStatsRecomputer {
         modules: ModuleRegistry,
         baseTemplate: ShipTemplate?,
         hull: HullBlueprint? = null,
+        overloadMode: String = "hull",
     ): ShipInstance {
         // TD-22-hull-slots: если hull задан — генерируем slots из hull-сетки,
         // накладывая существующие модули по типам. HULL-слоты отбрасываем,
@@ -97,6 +98,32 @@ object ShipStatsRecomputer {
         }
         val scannerPercent = scannerAcc.toInt()
 
+        // TD-22-module-mass: масса и massFactor.
+        val modulesMass = installed.sumOf { it.mass }
+        val baseMass = hull?.baseMass ?: 40
+        val maxMass = hull?.maxMass ?: 200
+        val totalMass = baseMass + modulesMass
+
+        // overloadMode: "strict" = никогда, "free" = всегда, "hull" = по флагу hull.
+        val canOverload = when (overloadMode) {
+            "strict" -> false
+            "free" -> true
+            "hull" -> hull?.allowOverload ?: false
+            else -> false
+        }
+
+        val denom = (maxMass - baseMass).coerceAtLeast(1)
+        val loadRatio = (totalMass - baseMass).toDouble() / denom
+        val effectiveRatio = if (!canOverload) loadRatio.coerceAtMost(1.0) else loadRatio
+
+        val massFactor = if (effectiveRatio <= 1.0) {
+            (1.0 - effectiveRatio * 0.6)
+        } else {
+            (0.4 / effectiveRatio.pow(1.5)).coerceAtLeast(0.05)
+        }.toFloat()
+
+        val overloaded = totalMass > maxMass
+
         val newMaxHull   = baseMaxHull + hullBonus
         val newMaxShield = baseMaxShield + shieldBonus
 
@@ -120,6 +147,10 @@ object ShipStatsRecomputer {
             cargoCapacity = newMaxHull,
             interactionRadius = interactionRadius,
             scannerPercent = scannerPercent,
+            mass = totalMass,
+            maxMass = maxMass,
+            massFactor = massFactor,
+            overloaded = overloaded,
             stats = newStats
         )
     }

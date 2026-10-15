@@ -1847,6 +1847,7 @@ navState.currentFacilityId = null
                                                 modules = root.registry.module,
                                                 baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
                                                 hull = root.registry.hull.get(curShip.hullId),
+                                                overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -1883,6 +1884,7 @@ navState.currentFacilityId = null
                                                 modules = root.registry.module,
                                                 baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
                                                 hull = root.registry.hull.get(curShip.hullId),
+                                                overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -1931,6 +1933,7 @@ navState.currentFacilityId = null
                                                 modules = root.registry.module,
                                                 baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
                                                 hull = root.registry.hull.get(curShip.hullId),
+                                                overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -1980,6 +1983,7 @@ navState.currentFacilityId = null
                                                 modules = root.registry.module,
                                                 baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
                                                 hull = root.registry.hull.get(curShip.hullId),
+                                                overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
@@ -2010,12 +2014,14 @@ navState.currentFacilityId = null
                                                         s
                                                     }
                                                 }
-                                                val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
-                                                    ship = curShip,
-                                                    newSlots = newSlots,
-                                                    modules = root.registry.module,
-                                                    baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate
-                                                )
+                                                 val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                                     ship = curShip,
+                                                     newSlots = newSlots,
+                                                     modules = root.registry.module,
+                                                     baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
+                                                     hull = root.registry.hull.get(curShip.hullId),
+                                                     overloadMode = appState.appSettings.overloadMode,
+                                                 )
                                                 val finalState = newState.copy(
                                                     ships = newState.ships.filter { it.id != curShip.id } + newShip,
                                                     activeShipId = curShip.id,

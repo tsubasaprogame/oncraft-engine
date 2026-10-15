@@ -47,7 +47,8 @@ class FlightEngine(
         // TD-22-engine-feel: accel-стат даёт +10% за единицу.
         // mk1 (+1) → 1.1x, mk3 (+4) → 1.4x поверх базовой скорости.
         val accelBonus = 1.0 + (ship.ship.accel.coerceAtLeast(0) / 10.0)
-        return base * accelBonus
+        val massFactor = ship.ship.massFactor.toDouble().coerceIn(0.05, 1.0)
+        return base * accelBonus * massFactor
     }
 
     /**
@@ -56,7 +57,8 @@ class FlightEngine(
      */
     private fun effectiveMaxTurnRate(ship: ShipInSpace): Double {
         val turnBonus = 1.0 + (ship.ship.turn.coerceAtLeast(0) / 20.0)
-        return maxTurnRatePerTick * turnBonus
+        val massFactor = ship.ship.massFactor.toDouble().coerceIn(0.05, 1.0)
+        return maxTurnRatePerTick * turnBonus * massFactor
     }
 
     /**

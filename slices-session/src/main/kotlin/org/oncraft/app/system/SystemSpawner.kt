@@ -32,6 +32,7 @@ class SystemSpawner(
     private val hullRegistry: HullRegistry,
     private val moduleRegistry: ModuleRegistry,
     private val templateRegistry: org.oncraft.template.model.TemplateRegistry,
+    private val overloadModeProvider: () -> String = { "hull" },
 ) {
 
     fun populate(
@@ -110,6 +111,7 @@ class SystemSpawner(
                 modules = moduleRegistry,
                 baseTemplate = template,
                 hull = hull,
+                overloadMode = overloadModeProvider(),
             )
         } else rawShip
 
