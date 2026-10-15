@@ -191,7 +191,28 @@ fun TasksScreen(
                 Spacer(Modifier.height(20.dp))
             }
 
-            if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty() && activeActivities.isEmpty()) {
+            // === ДОСТУПНО ===
+            if (availableActivities.isNotEmpty()) {
+                SectionHeader(messages.get("ui.tag_available", "ДОСТУПНО"), Color(0xFF90A4AE))
+                availableActivities.forEach { meta ->
+                    val tag = when (meta.kind) {
+                        ActivityKind.WORK -> messages.get("ui.tag_work")
+                        ActivityKind.STORY -> messages.get("ui.tag_story")
+                        ActivityKind.LORE -> messages.get("ui.tag_lore")
+                        ActivityKind.EVENT -> messages.get("ui.tag_story")
+                    }
+                    TaskRow(
+                        tag = tag,
+                        tagColor = Color(0xFF90A4AE),
+                        title = meta.title,
+                        subtitle = meta.activity.description.take(100),
+                        onClick = { onActivityClick(meta.id) },
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+
+            if (quests.isEmpty() && storyMissions.isEmpty() && loreMissions.isEmpty() && workMissions.isEmpty() && activeActivities.isEmpty() && availableActivities.isEmpty()) {
                 Text(
                     messages.get("ui.tasks_empty"),
                     color = Color(0xFF9E9E9E),
