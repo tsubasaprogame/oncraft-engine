@@ -267,10 +267,14 @@ class ActivitySlices(
                 currentTick = currentTick,
                 playerId = playerId,
             )
+            println("[SLICES-chooseStep] advanced=${result.advanced}, activityId=$activityId")
+            println("[SLICES-chooseStep] newState.active[$activityId].questMode=${result.newState.active[activityId]?.questMode}")
+            println("[SLICES-chooseStep] newState.active[$activityId].questStats=${result.newState.active[activityId]?.questStats}")
             if (!result.advanced) return@withLock false
             applyRewards(result.pendingRewards)
             applyActions(result.pendingActions)
             writeActivities(result.newState)
+            println("[SLICES-chooseStep] wrote activities, verifying: ${readPlayerState()?.activities?.active?.get(activityId)?.questMode}")
             result.publishedEvents.forEach { eventBus.publish(it) }
             true
         }
