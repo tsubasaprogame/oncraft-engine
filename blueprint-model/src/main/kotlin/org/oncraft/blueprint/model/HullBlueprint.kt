@@ -23,6 +23,8 @@ data class HullBlueprint @JsonCreator constructor(
     @JsonProperty("tier") val tier: Int = 1,
     @JsonProperty("baseHullHp") val baseHullHp: Int = 100,
     @JsonProperty("baseMass") val baseMass: Int = 40,
+    @JsonProperty("maxMass") val maxMass: Int = 100,
+    @JsonProperty("allowOverload") val allowOverload: Boolean = false,
     @JsonProperty("basePrice") val basePrice: Int = 0,
     @JsonProperty("providesSlots") val providesSlots: List<SlotDef> = emptyList(),
     @JsonProperty("image") val image: AssetRef? = null,
