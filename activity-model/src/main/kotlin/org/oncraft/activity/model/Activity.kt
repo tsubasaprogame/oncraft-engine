@@ -35,6 +35,8 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("turnInFacilityId") val turnInFacilityId: String? = null,
     @JsonProperty("turnInNpcId") val turnInNpcId: String? = null,
     @JsonProperty("tags") val tags: List<String> = emptyList(),
+    // TD-22-quest-corelib: author-строки для дня (ключи d{day}...d{day}.{mode}.{flag}).
+    @JsonProperty("authorLines") val authorLines: Map<String, String> = emptyMap(),
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

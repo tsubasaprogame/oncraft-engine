@@ -3,9 +3,15 @@
   "kind": "WORK",
   "title": "Choice Smoke Test",
   "description": "Тест CHOICE-механики: выбери путь — получишь разную награду.",
+  "authorLines": {
+    "d1": "первое сообщение. если ты это читаешь — я не успел.",
+    "d1.lies": "я вижу тебя. впервые.",
+    "d1.truth": "я вижу тебя. впервые."
+  },
   "steps": [
     {
       "id": "start",
+      "day": 1,
       "condition": { "type": "CHOICE" },
       "choices": [
         { "id": "a", "text": "Левый путь (+100 cr)", "nextStepId": "left" },

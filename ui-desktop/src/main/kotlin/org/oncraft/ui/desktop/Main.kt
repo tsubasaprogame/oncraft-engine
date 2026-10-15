@@ -1632,6 +1632,7 @@ navState.currentFacilityId = null
                                         root.session.activitySlices.chooseStep(activityId, choiceId)
                                     }
                                 },
+                                playerFlags = player?.flags ?: emptySet(),
                                 onBack = { navigateTo(s.returnTo) },
                                 messages = messages,
                             )
