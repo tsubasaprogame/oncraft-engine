@@ -1405,12 +1405,23 @@ navState.currentFacilityId = null
                                     val activity = root.registry.activity.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
+                                // TD-22-quest-corelib: available Activities (?? ????????, ????????? ? facility).
+                                val allActivities = root.registry.activity.all()
+                                val availableActivities = allActivities
+                                    .filter { it.giverFacilityId == s.facilityId }
+                                    .filter { it.source == org.oncraft.activity.model.ActivitySource.STATION }
+                                    .filter { !activitiesState.isActive(it.id) }
+                                    .filter { it.repeatable || !activitiesState.isCompleted(it.id) }
+                                    .map { activity ->
+                                        org.oncraft.activity.model.ActivityMeta(activity, active = null)
+                                    }
                                 value = TasksData(
                                     quests = availQ,
                                     story = availMFiltered.filter { it.isStory },
                                     lore = availMFiltered.filter { it.isLore },
                                     work = availMFiltered.filter { it.isContract },
-                                     activeActivities = activeActivities,
+                                    activeActivities = activeActivities,
+                                    availableActivities = availableActivities,
                                  )
                             }
 

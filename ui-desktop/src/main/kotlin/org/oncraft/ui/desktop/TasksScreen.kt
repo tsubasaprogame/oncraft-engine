@@ -36,6 +36,7 @@ fun TasksScreen(
     loreMissions: List<Mission>,
     workMissions: List<Mission>,
     activeActivities: List<ActivityMeta>,
+    availableActivities: List<ActivityMeta> = emptyList(),
     onQuestClick: (fileName: String) -> Unit,
     onMissionClick: (missionId: String) -> Unit,
     onActivityClick: (activityId: String) -> Unit,
