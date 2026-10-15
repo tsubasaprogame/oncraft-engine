@@ -95,6 +95,32 @@ fun ActivityDetailScreen(
                 Spacer(Modifier.height(24.dp))
             }
 
+            // TD-22-quest-corelib: author-строка для текущего дня.
+            val currentStepDay = activity.steps
+                .firstOrNull { it.id == active?.currentStepId }
+                ?.day ?: 0
+            val authorLine = remember(activity.id, active?.currentStepId, active?.questMode, playerFlags) {
+                if (currentStepDay <= 0) null
+                else {
+                    val flag = AuthorLineResolver.extractFlag(playerFlags, currentStepDay)
+                    AuthorLineResolver.resolve(
+                        activity = activity,
+                        day = currentStepDay,
+                        mode = active?.questMode,
+                        flag = flag,
+                    )
+                }
+            }
+            authorLine?.let { line ->
+                Text(
+                    "[author] $line",
+                    color = Color(0xFF78909C),
+                    fontSize = 13.sp,
+                    fontStyle = FontStyle.Italic,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
             // Steps
             Text(
                 text = "Steps",
