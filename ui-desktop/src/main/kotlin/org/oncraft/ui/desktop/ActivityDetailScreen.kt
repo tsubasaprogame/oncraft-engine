@@ -139,6 +139,27 @@ fun ActivityDetailScreen(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
+                // TD-22-quest-corelib: debug + CHOICE-кнопки для активного шага.
+                println("[DEBUG-STEP] id=${step.id}, isActive=${isActiveStep}, choices=${step.choices.size}, readOnly=$readOnly")
+                if (isActiveStep && step.choices.isNotEmpty() && !readOnly) {
+                    Spacer(Modifier.height(8.dp))
+                    step.choices.forEach { choice ->
+                        SoundButton(
+                            onClick = { onChooseStep(choice.id) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                        ) {
+                            Text(
+                                choice.text,
+                                color = Color(0xFFE0E0E0),
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                Spacer(Modifier.height(4.dp))
             }
 
             Spacer(Modifier.height(24.dp))
