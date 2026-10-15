@@ -88,11 +88,11 @@ class ActivityEngine(
         val actions = mutableListOf<Action>()
         val rewards = mutableListOf<Reward>()
 
-        // TD-22-quest-corelib: разделяем quest-actions (в ActivityState) и player-actions (в PlayerEngine).
+        // TD-22-quest-corelib: применяем step.onComplete (quest-actions → ActivityState).
         val (questActs, playerActs) = step.onComplete.partition {
             it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
         }
-        val baseState = applyQuestActions(currentState, activityId, questActs)
+        var state = applyQuestActions(currentState, activityId, questActs)
         actions += playerActs
         events += ActivityEventFactory.stepCompleted(
             playerId = playerId,
@@ -101,10 +101,19 @@ class ActivityEngine(
             nextStepId = choice.nextStepId,
         )
 
-        val state = if (choice.nextStepId == null) {
+        // TD-22-quest-corelib: применяем choice.onComplete (напр. SET_FLAG для author-line).
+        if (choice.onComplete.isNotEmpty()) {
+            val (choiceQuestActs, choicePlayerActs) = choice.onComplete.partition {
+                it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
+            }
+            state = applyQuestActions(state, activityId, choiceQuestActs)
+            actions += choicePlayerActs
+        }
+
+        state = if (choice.nextStepId == null) {
             // TD-21.6: терминальный выбор.
             if (activity.returnToGiver) {
-                baseState.markReadyToTurnIn(activityId)
+                state.markReadyToTurnIn(activityId)
             } else {
                 rewards += activity.reward
                 events += ActivityEventFactory.completed(
@@ -112,10 +121,10 @@ class ActivityEngine(
                     activity = activity,
                     reward = activity.reward,
                 )
-                baseState.withCompleted(activityId)
+                state.withCompleted(activityId)
             }
         } else {
-            baseState.withActive(active.copy(
+            state.withActive(active.copy(
                 currentStepId = choice.nextStepId!!,
                 progress = 0,
             ))
