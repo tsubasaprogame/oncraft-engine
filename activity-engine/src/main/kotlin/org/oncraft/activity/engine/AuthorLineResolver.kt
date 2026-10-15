@@ -35,13 +35,21 @@ object AuthorLineResolver {
     }
 
     /**
-     * Извлечь флаг для дня из PlayerState.flags.
-     * Формат: "{prefix}.day{N}.{flag}". Возвращает последний сегмент.
-     * Если несколько — берётся первый (порядок Set не важен, ставится один на день).
+     * Извлекает "моральный" флаг (honest/lied/silent) из flags.
+     *
+     * Логика: автор-строка дня N комментирует ВЫБОР игрока на предыдущем дне.
+     * Поэтому сканируем ВСЕ corelib.day*.{honest|lied|silent} и берём самый
+     * поздний найденный. Non-moral флаги (safe, alloc, contact_plus) игнорируются.
      */
     fun extractFlag(flags: Set<String>, day: Int, prefix: String = "corelib"): String? {
         if (day <= 0) return null
-        val tag = "$prefix.day$day."
-        return flags.firstOrNull { it.startsWith(tag) }?.substringAfterLast(".")
+        val moralFlags = setOf("honest", "lied", "silent")
+        for (d in day downTo 1) {
+            val tag = "$prefix.day$d."
+            flags.firstOrNull { it.startsWith(tag) && it.substringAfterLast(".") in moralFlags }?.let {
+                return it.substringAfterLast(".")
+            }
+        }
+        return null
     }
 }
