@@ -1623,8 +1623,13 @@ navState.currentFacilityId = null
                                 onCompleteTurnIn = {
                                     scope.launch {
                                         root.session.activitySlices.completeTurnIn(activityId)
-                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
+                                        // TD-21.6-d: UI ????????? ????? PlayerStateChangedEvent
                                         navigateTo(s.returnTo)
+                                    }
+                                },
+                                onChooseStep = { choiceId ->
+                                    scope.launch {
+                                        root.session.activitySlices.chooseStep(activityId, choiceId)
                                     }
                                 },
                                 onBack = { navigateTo(s.returnTo) },

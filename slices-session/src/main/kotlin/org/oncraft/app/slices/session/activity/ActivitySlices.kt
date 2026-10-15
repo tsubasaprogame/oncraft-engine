@@ -253,6 +253,29 @@ class ActivitySlices(
 
     // === Приватная логика ===
 
+    /**
+     * TD-22-quest-corelib: выбор игрока на CHOICE-шаге.
+     * Аналог processEvent, но триггерится не событием, а UI.
+     */
+    suspend fun chooseStep(activityId: String, choiceId: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            val result = engine.chooseStep(
+                activityId = activityId,
+                choiceId = choiceId,
+                currentState = currentState.activities,
+                currentTick = currentTick,
+                playerId = playerId,
+            )
+            if (!result.advanced) return@withLock false
+            applyRewards(result.pendingRewards)
+            applyActions(result.pendingActions)
+            writeActivities(result.newState)
+            result.publishedEvents.forEach { eventBus.publish(it) }
+            true
+        }
+    }
+
     private suspend fun processEvent(event: GameEvent) {
         System.err.println("[Activity] processEvent: ${event::class.simpleName}")
 
