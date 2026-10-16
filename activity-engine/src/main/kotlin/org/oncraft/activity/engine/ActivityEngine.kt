@@ -90,9 +90,9 @@ class ActivityEngine(
 
         // TD-22-quest-corelib: применяем step.onComplete (quest-actions → ActivityState).
         val (questActs, playerActs) = step.onComplete.partition {
-            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
+            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE || it.type == ActionType.ROLL_QUEST_MODE
         }
-        var state = applyQuestActions(currentState, activityId, questActs)
+        var state = applyQuestActions(currentState, activityId, questActs, playerId)
         actions += playerActs
         events += ActivityEventFactory.stepCompleted(
             playerId = playerId,
@@ -104,9 +104,9 @@ class ActivityEngine(
         // TD-22-quest-corelib: применяем choice.onComplete (напр. SET_FLAG для author-line).
         if (choice.onComplete.isNotEmpty()) {
             val (choiceQuestActs, choicePlayerActs) = choice.onComplete.partition {
-                it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
+                it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE || it.type == ActionType.ROLL_QUEST_MODE
             }
-            state = applyQuestActions(state, activityId, choiceQuestActs)
+            state = applyQuestActions(state, activityId, choiceQuestActs, playerId)
             actions += choicePlayerActs
         }
 
@@ -187,9 +187,9 @@ class ActivityEngine(
                 // Шаг завершён. Собрать onComplete.
                 // TD-22-quest-corelib: разделяем quest-actions и player-actions.
                 val (questActs, playerActs) = step.onComplete.partition {
-                    it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE
+                    it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE || it.type == ActionType.ROLL_QUEST_MODE
                 }
-                state = applyQuestActions(state, activityId, questActs)
+                state = applyQuestActions(state, activityId, questActs, playerId)
                 val nextStepId = step.nextStepId
                 state = if (nextStepId == null) {
                     // TD-21.6: терминальный шаг.
@@ -440,6 +440,7 @@ class ActivityEngine(
         state: ActivityState,
         activityId: String,
         actions: List<Action>,
+        playerId: String,
     ): ActivityState {
         var s = state
         for (qa in actions) {
@@ -454,6 +455,13 @@ class ActivityEngine(
                 }
                 ActionType.SET_QUEST_MODE -> {
                     val mode = qa.value ?: continue
+                    val active = s.active[activityId] ?: continue
+                    s = s.withActive(active.copy(questMode = mode))
+                }
+                ActionType.ROLL_QUEST_MODE -> {
+                    val seed = playerId.hashCode() * 31 + activityId.hashCode()
+                    val roll = ((seed % 20) + 20) % 20 + 1  // 1..20
+                    val mode = if (roll <= 10) "lies" else "truth"
                     val active = s.active[activityId] ?: continue
                     s = s.withActive(active.copy(questMode = mode))
                 }

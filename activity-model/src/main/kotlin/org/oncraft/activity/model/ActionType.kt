@@ -14,4 +14,5 @@ enum class ActionType {
     // TD-22-quest-corelib: quest-stats внутри ActivityState.
     ADD_QUEST_STAT,  // key, amount (delta)
     SET_QUEST_MODE,  // value (mode name)
+    ROLL_QUEST_MODE, // d20: 1..10 → "lies", 11..20 → "truth"
 }
