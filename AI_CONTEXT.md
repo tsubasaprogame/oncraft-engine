@@ -515,10 +515,9 @@ TD-22-quest-endings — ✅ ЗАКРЫТО (v11.6). 3 финала: submit (+500
 TD-22-detail-hide-future — ✅ ЗАКРЫТО (v11.6). Будущие шаги скрыты (isDone || isCurrent).
 
 🟠 Отложено:
-- TD-22-customer-memory — мета-флаг customer_remembers_player между партиями (пока нет)
+- TD-22-customer-memory — мета-флаг customer_remembers_player между партиями (реализовано v11.6)
 - TD-22-detail-debug-move — перенести debug-список вниз к кнопкам (закрыто v11.6)
 - TD-22-hud-actions — кнопки Отменить/Снять в HUD вместо Detail (косметика)
-- TD-22-compiler-repeat — Compiler появляется день 3 и 4, должен только один раз за партию
 
 TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession, x/y hex coords в NPC blueprints.
 TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
