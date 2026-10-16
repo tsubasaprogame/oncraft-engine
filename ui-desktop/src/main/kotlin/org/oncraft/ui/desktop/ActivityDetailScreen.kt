@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.activity.engine.AuthorLineResolver
+import org.oncraft.activity.engine.CustomerLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.ConditionType
@@ -115,6 +116,29 @@ fun ActivityDetailScreen(
                 Text(
                     "[author] $line",
                     color = Color(0xFF78909C),
+                    fontSize = 13.sp,
+                    fontStyle = FontStyle.Italic,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
+            // TD-22-customer: customer-строка для текущего дня.
+            val customerLine = remember(activity.id, active?.currentStepId, active?.questMode, playerFlags) {
+                if (currentStepDay <= 0) null
+                else {
+                    val flag = CustomerLineResolver.extractFlag(playerFlags, currentStepDay)
+                    CustomerLineResolver.resolve(
+                        activity = activity,
+                        day = currentStepDay,
+                        mode = active?.questMode,
+                        flag = flag,
+                    )
+                }
+            }
+            customerLine?.let { line ->
+                Text(
+                    "[customer] $line",
+                    color = Color(0xFF80CBC4),
                     fontSize = 13.sp,
                     fontStyle = FontStyle.Italic,
                     modifier = Modifier.padding(bottom = 12.dp),
