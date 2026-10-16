@@ -14,7 +14,7 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver + CustomerLineResolver, CHOICE + flags, ROLL_QUEST_MODE).
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver + CustomerLineResolver + CompilerLineResolver, 3 голоса, CHOICE + flags, ROLL_QUEST_MODE, per-finale rewards, hide-future steps).
 
 Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅.
 
@@ -145,14 +145,18 @@ Activities (TD-21):
 
 Quest-corelib (TD-22-quest-corelib):
 - CHOICE в Activity + Choice.onComplete (SET_FLAG для author-line)
-- Step.day + Step.sceneText + Activity.authorLines + customerLines
+- Step.day + Step.sceneText + Activity.authorLines + customerLines + compilerLines
 - ActiveActivity.questMode + questStats (Map<String,Int>)
 - PlayerState.flags + withFlag/withoutFlag/hasFlag
 - AuthorLineResolver: fallback d.day.mode.flag → d.day.mode → d.day.flag → d.day.default → d.day
 - extractFlag сканирует предыдущие дни (author комментирует прошлый выбор)
-- CustomerLineResolver: extractContext (не-моральные флаги, day-1 downTo 1) + 3-key resolve (d{day}.{context} → d{day}.default → d{day})
-- ROLL_QUEST_MODE: Random.nextInt(1,21), один раз, save-friendly (questMode != null → continue)
+- CustomerLineResolver: extractContext (не-моральные флаги, day-1 downTo 1) + 3-key resolve
+- CompilerLineResolver: 1 реплика из пула, день 3-4, детерминированно по playerId.hashCode()
+- Три голоса: [author] серый #78909C, [customer] бирюзовый #80CBC4, [compiler] фиолетовый #7E57C2
+- ROLL_QUEST_MODE: Random(1..21), save-guard questMode != null → continue
+- Per-finale rewards через Choice.onComplete: submit(+500cr,+15devs), refuse(+100cr,-5devs), desert(-10devs)
 - corelib.json — 5 дней, 12 steps, 3 финала, end-to-end
+- ActivityDetailScreen: скрыты будущие шаги (isDone || isCurrent), debug-список внизу
 
 ShipScreen (TD-52):
 - Screen.Ship + кнопка 🛸 в HUD.
@@ -471,6 +475,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v11.3 (2026-10-15): TD-22-module-mass ✅. Модули: mass (5/10/15 по тиру). Hull: maxMass + allowOverload. ShipStatsRecomputer: totalMass/massFactor/overloaded. FlightEngine: massFactor × accel/turn. AppSettings: overloadMode (strict/hull/free). 33 модуля + 5 hull JSON обновлены. ModuleMassTest: 5/5.
 - v11.4 (2026-10-16): TD-22-quest-corelib ✅. corelib quest end-to-end: CHOICE + Choice.onComplete, Step.day + Step.sceneText + authorLines, ActiveActivity.questMode + questStats, PlayerState.flags, AuthorLineResolver (fallback d.day.mode.flag → d.day), extractFlag (scans previous days for moral flags honest/lied/silent). 15 commits, 10 pushed.
 - v11.5 (2026-10-16): CustomerLineResolver ✅ (extractContext: не-моральные флаги, day-1 downTo 1, 3-key resolve), customerLines в Activity + corelib.json, ROLL_QUEST_MODE fix (Random d20 + save-guard questMode != null → continue), 22 unit tests (AuthorLineResolver + CustomerLineResolver).
+- v11.6 (2026-10-16): TD-22-quest-corelib complete: Author + Customer + Compiler (3 голоса), per-finale rewards через Choice.onComplete, ROLL_QUEST_MODE Random, hide-future steps + debug list внизу.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -497,16 +502,23 @@ TD-22 Ф2.4 — Market UI:
 
 TD-22 Ф3 — экономика. После Ф2.4.
 
-TD-22-quest-corelib — ✅ ЗАКРЫТО (v11.4). CHOICE в Activity, Choice.onComplete, Step.day, Step.sceneText, authorLines, ActiveActivity.questMode/questStats, PlayerState.flags, AuthorLineResolver (fallback chain), extractFlag (scans previous days for moral flags), CustomerLineResolver (extractContext + 3-key resolve), ROLL_QUEST_MODE (Random d20, save-friendly), corelib.json 5-day narrative.
+TD-22-quest-corelib — ✅ ЗАКРЫТО (v11.6). CHOICE в Activity, Choice.onComplete, Step.day, Step.sceneText, authorLines, ActiveActivity.questMode/questStats, PlayerState.flags, AuthorLineResolver (fallback chain), extractFlag (scans previous days for moral flags), CustomerLineResolver (extractContext + 3-key resolve), CompilerLineResolver (1 реплика, день 3-4, playerId.hashCode()), ROLL_QUEST_MODE (Random d20, save-friendly), corelib.json 5-day narrative, 3 голоса [author]/[customer]/[compiler], 3 финала с per-choice rewards, hide-future steps + debug list.
 
-TD-22-roll-quest-mode — ✅ ЗАКРЫТО (v11.4). Random d20 + save-guard.
+TD-22-roll-quest-mode — ✅ ЗАКРЫТО (v11.6). Random d20 + save-guard.
 
-TD-22-detail-hide-future — скрывать будущие шаги в ActivityDetail (сейчас видны все 12).
+TD-22-customer — ✅ ЗАКРЫТО (v11.6). CustomerLineResolver, customerLines в Activity, [customer] рендер бирюзовый.
 
-TD-22-quest-endings — разные reward по финалам (сейчас один +500cr).
+TD-22-compiler — ✅ ЗАКРЫТО (v11.6). CompilerLineResolver, compilerLines в Activity, [compiler] рендер фиолетовый.
 
-TD-22-compiler-customer — не реализованы Compiler (1 реплика) и Customer (2 письма).
-TD-22-customer-memory — мета-флаг customer_remembers_player (пока нет).
+TD-22-quest-endings — ✅ ЗАКРЫТО (v11.6). 3 финала: submit (+500cr/+15rep), refuse (+100cr/-5rep), desert (0/-10rep). Награды через Choice.onComplete.
+
+TD-22-detail-hide-future — ✅ ЗАКРЫТО (v11.6). Будущие шаги скрыты (isDone || isCurrent).
+
+🟠 Отложено:
+- TD-22-customer-memory — мета-флаг customer_remembers_player между партиями (пока нет)
+- TD-22-detail-debug-move — перенести debug-список вниз к кнопкам (закрыто v11.6)
+- TD-22-hud-actions — кнопки Отменить/Снять в HUD вместо Detail (косметика)
+- TD-22-compiler-repeat — Compiler появляется день 3 и 4, должен только один раз за партию
 
 TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession, x/y hex coords в NPC blueprints.
 TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
@@ -1155,7 +1167,7 @@ saves/ — в .gitignore.
 
 Демо готово: играбельно. Бой работает. Репутация работает (witness system). Сохранения работают через UI save/load (MVP, single slot).
 
-Открыто для демо: TD-86b (диагностика пиратов Sol), TD-22-quest-endings (разные rewards по финалам), TD-22-detail-hide-future (скрыть будущие шаги).
+Открыто для демо: TD-86b (диагностика пиратов Sol), TD-22-detail-hide-future (скрыть будущие шаги).
 
 Правила:
 - Физика/game-feel — считать R = v/ω до правки. Steering-модель ≠ turn-модель — не путать.
@@ -1173,7 +1185,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-16 v11.5 (TD-22-quest-corelib ✅: corelib end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines + customerLines, AuthorLineResolver, CustomerLineResolver, extractFlag/extractContext, ActiveActivity.questMode/questStats, PlayerState.flags, ROLL_QUEST_MODE Random d20 save-friendly, 22 unit tests pushed).
+Версия: 2026-10-16 v11.6 (TD-22-quest-corelib ✅ complete: CHOICE + Choice.onComplete, Step.day + sceneText, authorLines + customerLines + compilerLines, AuthorLineResolver + CustomerLineResolver + CompilerLineResolver, 3 голоса [author]/[customer]/[compiler], ActiveActivity.questMode/questStats, PlayerState.flags, ROLL_QUEST_MODE Random d20 save-friendly, per-finale rewards через Choice.onComplete, hide-future steps + debug list, 22 unit tests pushed).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
