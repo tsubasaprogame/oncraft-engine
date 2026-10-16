@@ -74,6 +74,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = ModuleDestroyedEvent::class, name = "combat.module_destroyed"),
     JsonSubTypes.Type(value = EnergyLowEvent::class, name = "combat.energy_low"),
     JsonSubTypes.Type(value = OverdriveActivatedEvent::class, name = "combat.overdrive_activated"),
+    // Loot (TD-22c)
+    JsonSubTypes.Type(value = LootPickedUpEvent::class, name = "loot.picked_up"),
     // Market (TD-21)
     JsonSubTypes.Type(value = MarketOpenedEvent::class, name = "market.opened"),
     JsonSubTypes.Type(value = PriceViewedEvent::class, name = "market.price_viewed"),

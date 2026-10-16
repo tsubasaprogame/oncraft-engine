@@ -118,6 +118,17 @@ data class SessionSlices(
             // TD-22c: LootRoller — генерация лута при уничтожении кораблей.
             val lootRoller = LootRoller()
 
+            // TD-22c: подписка на подбор лута — кладём items в inventory.
+            core.eventBus.subscribe("loot.picked_up") { event ->
+                if (event is org.oncraft.event.model.LootPickedUpEvent) {
+                    runBlocking {
+                        event.items.forEach { item ->
+                            playerEngine.addItem(item.templateId, item.count)
+                        }
+                    }
+                }
+            }
+
             val sessionCache = SessionCacheStore()
 
             val marketSlices = MarketSlices(

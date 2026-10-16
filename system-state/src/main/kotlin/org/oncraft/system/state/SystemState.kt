@@ -53,6 +53,11 @@ data class SystemState(
     fun updateLootDrop(id: String, transform: (LootDrop) -> LootDrop): SystemState =
         copy(lootDrops = lootDrops.map { if (it.id == id) transform(it) else it })
 
+    fun updateShip(shipId: String, transform: (ShipInSpace) -> ShipInSpace): SystemState {
+        val ship = ships[shipId] ?: return this
+        return copy(ships = ships + (shipId to transform(ship)))
+    }
+
     fun advanceTick(): SystemState =
         copy(tick = tick + 1)
 
