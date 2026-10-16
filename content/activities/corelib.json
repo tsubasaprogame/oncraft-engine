@@ -30,6 +30,9 @@
   },
   "customerLines": {
     "d3": "3/3. Никаких отклонений.",
+    "d3.traitor": "3/3. Ты врал. Я знаю как ты врёшь.",
+    "d3.fail": "3/3. В прошлый раз ты не дошёл. Ждём.",
+    "d3.desert": "Ты уходил. Ты вернулся. 3/3.",
     "d5.alloc": "Ты трогал. Я знаю. Объясни.",
     "d5.submit": "3/3. Сдавай.",
     "d5.default": "Ждём."
@@ -181,7 +184,8 @@
             { "type": "SET_FLAG", "key": "corelib.day5.submit" },
             { "type": "GIVE_CREDITS", "amount": 500 },
             { "type": "ADD_REPUTATION", "factionId": "developers", "delta": 15 },
-            { "type": "SET_FLAG", "key": "corelib.ending.submit" }
+            { "type": "SET_FLAG", "key": "corelib.ending.submit" },
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.submit" }
           ]
         },
         {
@@ -190,7 +194,8 @@
             { "type": "SET_FLAG", "key": "corelib.day5.refuse" },
             { "type": "GIVE_CREDITS", "amount": 100 },
             { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -5 },
-            { "type": "SET_FLAG", "key": "corelib.ending.refuse" }
+            { "type": "SET_FLAG", "key": "corelib.ending.refuse" },
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.refuse" }
           ]
         },
         {
@@ -198,7 +203,8 @@
           "onComplete": [
             { "type": "SET_FLAG", "key": "corelib.day5.desert" },
             { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -10 },
-            { "type": "SET_FLAG", "key": "corelib.ending.desert" }
+            { "type": "SET_FLAG", "key": "corelib.ending.desert" },
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.desert" }
           ]
         }
       ]
