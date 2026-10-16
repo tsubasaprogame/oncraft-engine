@@ -5,41 +5,46 @@ import org.oncraft.activity.model.Activity
 /**
  * TD-22-customer: resolve customer-строки для дня.
  *
- * Параллельный резолвер с той же логикой fallback,
- * но читает из customerLines (ключи те же: d{day}, d{day}.{mode}, ...).
+ * Customer комментирует ИГРОВЫЕ решения, не моральные.
+ * extractContext ищет контекстный флаг (alloc, submit, contact_plus, ...)
+ * по предыдущим дням. resolve строит 3 ключа: d{day}.{context} → d{day}.default → d{day}.
  */
 object CustomerLineResolver {
 
-    fun resolve(
-        activity: Activity,
-        day: Int,
-        mode: String?,
-        flag: String?,
-    ): String? {
+    /**
+     * Извлекает контекст для Customer.
+     *
+     * Ищем последний не-moral флаг из corelib.day*.{...}.
+     * Моральные (honest/lied/silent) игнорируем — они для Author.
+     * Идём с day-1 (не смотрим текущий день).
+     * Если несколько — берём последний по сортировке (детерминированно).
+     */
+    fun extractContext(flags: Set<String>, day: Int, prefix: String = "corelib"): String? {
+        if (day <= 0) return null
+        val moralFlags = setOf("honest", "lied", "silent")
+        for (d in (day - 1) downTo 1) {
+            val tag = "$prefix.day$d."
+            val candidates = flags.filter {
+                it.startsWith(tag) && it.substringAfterLast(".") !in moralFlags
+            }
+            if (candidates.isNotEmpty()) {
+                return candidates.sorted().last().substringAfterLast(".")
+            }
+        }
+        return null
+    }
+
+    /**
+     * Резолвит customer-строку по дню и контексту.
+     * Приоритет: d{day}.{context} → d{day}.default → d{day}.
+     */
+    fun resolve(activity: Activity, day: Int, context: String?): String? {
         if (day <= 0) return null
         val keys = buildList {
-            if (!mode.isNullOrBlank() && !flag.isNullOrBlank()) add("d$day.$mode.$flag")
-            if (!mode.isNullOrBlank()) add("d$day.$mode")
-            if (!flag.isNullOrBlank()) add("d$day.$flag")
+            if (!context.isNullOrBlank()) add("d$day.$context")
             add("d$day.default")
             add("d$day")
         }
         return keys.firstNotNullOfOrNull { activity.customerLines[it] }
-    }
-
-    /**
-     * Извлекает "моральный" флаг (honest/lied/silent) из flags.
-     * Сканирует все corelib.day*.{honest|lied|silent} и берёт самый поздний.
-     */
-    fun extractFlag(flags: Set<String>, day: Int, prefix: String = "corelib"): String? {
-        if (day <= 0) return null
-        val moralFlags = setOf("honest", "lied", "silent")
-        for (d in day downTo 1) {
-            val tag = "$prefix.day$d."
-            flags.firstOrNull { it.startsWith(tag) && it.substringAfterLast(".") in moralFlags }?.let {
-                return it.substringAfterLast(".")
-            }
-        }
-        return null
     }
 }
