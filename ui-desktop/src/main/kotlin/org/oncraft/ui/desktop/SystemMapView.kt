@@ -313,6 +313,7 @@ fun SystemMapView(
 
     val systemMap = session.map
     val rawShips = session.state.ships.values.toList()
+    val rawLoot = session.state.lootDrops.toList()
     val playerShipId = session.playerShip()?.shipId
     val tick = session.state.tick
     val density = LocalDensity.current
@@ -864,6 +865,44 @@ fun SystemMapView(
                 }
             }
 
+            // TD-22c: лут — пульсирующий золотой/коричневый кружок + спрайт
+            rawLoot.forEach { loot ->
+                val pos = cameraState.worldToScreenFloat(
+                    loot.x, loot.y,
+                    widthPx, heightPx, systemMap.width, systemMap.height,
+                    playerInterpUpdated
+                )
+                val pulse = 1f + 0.2f * kotlin.math.sin(session.state.tick * 0.15f)
+                // Внешнее кольцо — золотое
+                drawCircle(
+                    color = Color(0xFFFFD54F).copy(alpha = 0.6f),
+                    radius = 10f * pointScale * pulse,
+                    center = pos,
+                    style = Stroke(width = 1.5f)
+                )
+                // Ядро — коричневый crate
+                drawCircle(
+                    color = Color(0xFF8D6E63),
+                    radius = 6f * pointScale * pulse,
+                    center = pos
+                )
+                // Спрайт debris
+                val debrisSprite = AssetLoader.load("loot/debris")
+                if (debrisSprite != null) {
+                    val spriteSize = 14f * pointScale * pulse
+                    drawImage(
+                        image = debrisSprite,
+                        dstOffset = IntOffset(
+                            (pos.x - spriteSize / 2f).toInt(),
+                            (pos.y - spriteSize / 2f).toInt()
+                        ),
+                        dstSize = IntSize(
+                            spriteSize.toInt(), spriteSize.toInt()
+                        )
+                    )
+                }
+            }
+
             // c.4.3: вспышка попадания в точке цели.
             if (combatTarget != null && hitFlashProgress < 1f) {
                 val targetShip = session.state.findShip(combatTarget)
@@ -998,6 +1037,26 @@ fun SystemMapView(
                 modifier = Modifier.offset(
                     x = with(density) { pos.x.toDp() } + 10.dp,
                     y = with(density) { pos.y.toDp() } + (if (isPlayer) 18.dp else (-5).dp)
+                )
+            )
+        }
+
+        // TD-22c: подписи лута
+        rawLoot.forEach { loot ->
+            val pos = cameraState.worldToScreenFloat(
+                loot.x, loot.y,
+                widthPx, heightPx, systemMap.width, systemMap.height,
+                playerInterpUpdated
+            )
+            val itemCount = loot.items.size
+            val label = if (itemCount > 0) "📦 $itemCount" else "📦"
+            Text(
+                text = label,
+                color = Color(0xFFFFD54F),
+                fontSize = 9.sp,
+                modifier = Modifier.offset(
+                    x = with(density) { pos.x.toDp() } + 10.dp,
+                    y = with(density) { pos.y.toDp() } - 12.dp
                 )
             )
         }

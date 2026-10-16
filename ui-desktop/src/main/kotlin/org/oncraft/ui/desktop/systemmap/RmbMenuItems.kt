@@ -96,6 +96,45 @@ internal fun buildRmbMenuItems(
         return items.take(7)
     }
 
+    // TD-22c: лут под курсором
+    val playerShip = session.playerShip()
+    if (playerShip != null) {
+        var hoveredLoot: org.oncraft.system.state.LootDrop? = null
+        var bestLootDist = Float.MAX_VALUE
+        for (loot in session.state.lootDrops) {
+            val sp = cameraState.worldToScreenFloat(
+                loot.x, loot.y,
+                widthPx, heightPx, systemMap.width, systemMap.height, playerInterp
+            )
+            val d = (sp - screenPos).getDistance()
+            if (d <= 25f && d < bestLootDist) {
+                bestLootDist = d
+                hoveredLoot = loot
+            }
+        }
+        hoveredLoot?.let { loot ->
+            val items = mutableListOf<RmbMenuItem>()
+            val grabRadius = playerShip.ship.grabRadius
+            val dx = playerShip.positionFloat.first - loot.x
+            val dy = playerShip.positionFloat.second - loot.y
+            val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+            val canPickup = grabRadius > 0 && dist <= grabRadius
+            items += RmbMenuItem(
+                label = "Подобрать",
+                enabled = canPickup,
+                disabledReason = if (canPickup) null else "слишком далеко (радиус: $grabRadius)",
+                action = {
+                    (session as? org.oncraft.app.system.SystemSession)?.requestPickup(loot.id, playerShip.shipId)
+                }
+            )
+            val itemNames = loot.items.joinToString(", ") { it.templateId }
+            items += RmbMenuItem("Инфо", action = {
+                // TODO: показать тултип с деталями лута
+            })
+            return items.take(6)
+        }
+    }
+
     val cel = resolveCelestialHit(screenPos.x, screenPos.y, celestials)
     when (cel) {
         is CelestialHit.Planet -> {

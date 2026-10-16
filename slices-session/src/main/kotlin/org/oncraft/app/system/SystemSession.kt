@@ -1113,6 +1113,28 @@ class SystemSession(
         return s
     }
 
+    /**
+     * Переместить ship на позицию планеты/луны (после land).
+     * Чтобы при takeoff ship стартовал от планеты, не от старой точки.
+     */
+    fun teleportPlayerTo(targetId: String): OnCraftResult<SystemState> {
+        val ship = playerShip()
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Player ship not found")
+            )
+        val coords = resolveTarget(targetId)
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Target not found: $targetId")
+            )
+        state = state.withShip(ship.copy(
+            coordinates = coords,
+            velocity = Velocity.ZERO,
+            targetCoordinates = null,
+            targetObjectId = null
+        ))
+        return OnCraftResult.Success(state)
+    }
+
     companion object {
         /** TD-22c: расстояние подбора лута. */
         const val PICKUP_DISTANCE: Float = 5f
