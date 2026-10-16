@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -96,6 +97,33 @@ fun ActivityDetailScreen(
                 Spacer(Modifier.height(24.dp))
             }
 
+            val currentStepId = active?.currentStepId
+            val isActive = active != null
+
+            // [DEBUG] полный список шагов — для отладки. Серый, монотипный, мелкий.
+            Text(
+                "[debug] steps (${activity.steps.size})",
+                color = Color(0xFF546E7A),
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            activity.steps.forEach { step ->
+                val mark = when {
+                    step.id == currentStepId -> "◉"
+                    isStepDone(activity, step.id, currentStepId, isActive, readyToTurnIn = active?.readyToTurnIn == true) -> "✓"
+                    else -> "○"
+                }
+                val day = if (step.day > 0) " d${step.day}" else ""
+                val ch = if (step.choices.isNotEmpty()) " ch=${step.choices.size}" else ""
+                Text(
+                    "  $mark ${step.id}$day$ch",
+                    color = Color(0xFF546E7A),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+
             // TD-22-quest-corelib: author-строка для текущего дня.
             val currentStepDay = activity.steps
                 .firstOrNull { it.id == active?.currentStepId }
@@ -149,14 +177,14 @@ fun ActivityDetailScreen(
             )
             Spacer(Modifier.height(8.dp))
 
-            val currentStepId = active?.currentStepId
-            val isActive = active != null
             activity.steps.forEachIndexed { idx, step ->
                 val isDone = if (readOnly) true else isStepDone(
                     activity, step.id, currentStepId, isActive,
                     readyToTurnIn = active?.readyToTurnIn == true,
                 )
                 val isCurrent = !readOnly && step.id == currentStepId
+                // TD-22-detail-hide-future: будущие шаги не показываем в основном списке.
+                if (!isDone && !isCurrent) return@forEachIndexed
                 val mark = when {
                     isDone -> "✓"
                     isCurrent -> "◉"
