@@ -1415,7 +1415,6 @@ navState.currentFacilityId = null
                                     .map { activity ->
                                         org.oncraft.activity.model.ActivityMeta(activity, active = null)
                                     }
-                                println("[DEBUG-AVAIL] facilityId=${s.facilityId}, count=${availableActivities.size}, ids=${availableActivities.map { it.id }}")
                                 value = TasksData(
                                     quests = availQ,
                                     story = availMFiltered.filter { it.isStory },
