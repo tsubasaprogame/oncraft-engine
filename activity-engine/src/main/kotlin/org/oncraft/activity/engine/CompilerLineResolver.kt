@@ -8,7 +8,7 @@ import org.oncraft.activity.model.Activity
  * Seed = playerId.hashCode() * 31 + startedAtTick.
  * startedAtTick меняется при каждом accept → разная реплика между партиями.
  * Внутри одной партии — стабильно (reload save = та же шутка).
- * Показывается только в день 3 или 4.
+ * Показывается только в день 3 — один раз за партию.
  */
 object CompilerLineResolver {
 
@@ -19,7 +19,7 @@ object CompilerLineResolver {
         startedAtTick: Long = 0L,
     ): String? {
         if (activity.compilerLines.isEmpty()) return null
-        if (day !in 3..4) return null
+        if (day != 3) return null
         val size = activity.compilerLines.size
         val seed = playerId.hashCode().toLong() * 31 + startedAtTick
         val idx = ((seed % size) + size) % size

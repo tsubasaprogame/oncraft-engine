@@ -35,11 +35,9 @@ class CompilerLineResolverTest {
     }
 
     @Test
-    fun `day 4 returns a line from pool`() {
-        val lines = listOf("line A", "line B", "line C")
-        val a = activity(lines)
-        val result = CompilerLineResolver.resolve(a, "player1", 4, startedAtTick = 100L)
-        assertTrue(result in lines)
+    fun `day 4 returns null (only day 3)`() {
+        val a = activity(listOf("line A"))
+        assertNull(CompilerLineResolver.resolve(a, "player1", 4, 100L))
     }
 
     @Test
@@ -65,8 +63,8 @@ class CompilerLineResolverTest {
         val lines = listOf("A", "B", "C", "D", "E")
         val a = activity(lines)
         val r1 = CompilerLineResolver.resolve(a, "player1", 3, 100L)
-        val r2 = CompilerLineResolver.resolve(a, "player1", 4, 100L)
-        // Один и тот же playerId + tick → одна и та же реплика
+        val r2 = CompilerLineResolver.resolve(a, "player1", 3, 100L)
+        // Детерминированность: один и тот же вход → одна и та же реплика
         assertEquals(r1, r2)
     }
 
