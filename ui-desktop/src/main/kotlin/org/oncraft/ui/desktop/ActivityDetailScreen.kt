@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.activity.engine.AuthorLineResolver
+import org.oncraft.activity.engine.CompilerLineResolver
 import org.oncraft.activity.engine.CustomerLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
@@ -46,6 +47,7 @@ fun ActivityDetailScreen(
     onCompleteTurnIn: () -> Unit,
     onChooseStep: (choiceId: String) -> Unit = {},
     playerFlags: Set<String> = emptySet(),
+    playerId: String = "",
     onBack: () -> Unit,
     messages: Messages,
     readOnly: Boolean = false,
@@ -165,6 +167,21 @@ fun ActivityDetailScreen(
                     fontSize = 13.sp,
                     fontStyle = FontStyle.Italic,
                     modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+
+            // TD-22-compiler: реплика компилятора (день 3-4, детерминированно по playerId).
+            val compilerLine = remember(activity.id, currentStepDay, playerId) {
+                if (currentStepDay <= 0 || playerId.isBlank()) null
+                else CompilerLineResolver.resolve(activity, playerId, currentStepDay)
+            }
+            compilerLine?.let { line ->
+                Text(
+                    "[compiler] $line",
+                    color = Color(0xFF7E57C2),
+                    fontSize = 13.sp,
+                    fontStyle = FontStyle.Italic,
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
 
