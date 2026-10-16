@@ -192,23 +192,37 @@
       "id": "finale_submit",
       "day": 5,
       "sceneText": "corelib.tar.gz принят. Заказчик молчит. Это тоже ответ.",
-      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
+      "onComplete": [
+        { "type": "GIVE_CREDITS", "amount": 500 },
+        { "type": "ADD_REPUTATION", "factionId": "developers", "delta": 15 },
+        { "type": "SET_FLAG", "key": "corelib.ending.submit" }
+      ]
     },
     {
       "id": "finale_refuse",
       "day": 5,
       "sceneText": "Ты не отдал. Дедлайн прошёл. Ветка закрыта.",
-      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
+      "onComplete": [
+        { "type": "GIVE_CREDITS", "amount": 100 },
+        { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -5 },
+        { "type": "SET_FLAG", "key": "corelib.ending.refuse" }
+      ]
     },
     {
       "id": "finale_desert",
       "day": 5,
       "sceneText": "Ты вышел. В логе — твой последний коммит. Дата: вчера.",
-      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
+      "onComplete": [
+        { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -10 },
+        { "type": "SET_FLAG", "key": "corelib.ending.desert" }
+      ]
     }
   ],
   "reward": {
-    "credits": 500,
-    "reputation": { "developers": 15 }
+    "credits": 0,
+    "reputation": {}
   }
 }
