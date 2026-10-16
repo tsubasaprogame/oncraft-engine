@@ -1645,6 +1645,7 @@ navState.currentFacilityId = null
                                     }
                                 },
                                 playerFlags = player?.flags ?: emptySet(),
+                                playerId = root.session.playerEngine.playerId,
                                 onBack = { navigateTo(s.returnTo) },
                                 messages = messages,
                             )

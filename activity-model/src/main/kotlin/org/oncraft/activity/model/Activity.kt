@@ -39,6 +39,8 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("authorLines") val authorLines: Map<String, String> = emptyMap(),
     // TD-22-customer: customer-строки (те же ключи, другой префикс резолва).
     @JsonProperty("customerLines") val customerLines: Map<String, String> = emptyMap(),
+    // TD-22-compiler: одна реплика из пула (детерминированный выбор по playerId).
+    @JsonProperty("compilerLines") val compilerLines: List<String> = emptyList(),
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }
