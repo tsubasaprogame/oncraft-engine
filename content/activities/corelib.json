@@ -34,7 +34,7 @@
       "day": 1,
       "sceneText": "Комната. Монитор. Кофе холодный. За окном — корабль на орбите. corelib поднялся с третьего раза.",
       "condition": { "type": "CHOICE" },
-      "onComplete": [{ "type": "SET_QUEST_MODE", "value": "truth" }],
+      "onComplete": [{ "type": "ROLL_QUEST_MODE" }],
       "choices": [
         { "id": "d1_collect", "text": "Собрать", "nextStepId": "d1_done" },
         { "id": "d1_read", "text": "Читать лог", "nextStepId": "d1_done" },
