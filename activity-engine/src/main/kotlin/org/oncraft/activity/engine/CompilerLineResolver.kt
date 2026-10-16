@@ -5,16 +5,24 @@ import org.oncraft.activity.model.Activity
 /**
  * TD-22-compiler: одна реплика компилятора за квест.
  *
- * Детерминированный выбор по playerId.hashCode() — при reload та же реплика.
+ * Seed = playerId.hashCode() * 31 + startedAtTick.
+ * startedAtTick меняется при каждом accept → разная реплика между партиями.
+ * Внутри одной партии — стабильно (reload save = та же шутка).
  * Показывается только в день 3 или 4.
  */
 object CompilerLineResolver {
 
-    fun resolve(activity: Activity, playerId: String, day: Int): String? {
+    fun resolve(
+        activity: Activity,
+        playerId: String,
+        day: Int,
+        startedAtTick: Long = 0L,
+    ): String? {
         if (activity.compilerLines.isEmpty()) return null
         if (day !in 3..4) return null
         val size = activity.compilerLines.size
-        val idx = ((playerId.hashCode() % size) + size) % size
-        return activity.compilerLines[idx]
+        val seed = playerId.hashCode().toLong() * 31 + startedAtTick
+        val idx = ((seed % size) + size) % size
+        return activity.compilerLines[idx.toInt()]
     }
 }

@@ -146,10 +146,10 @@ fun ActivityDetailScreen(
                 )
             }
 
-            // TD-22-compiler: реплика компилятора (день 3-4, детерминированно по playerId).
-            val compilerLine = remember(activity.id, currentStepDay, playerId) {
+            // TD-22-compiler: реплика компилятора (день 3-4, детерминированно по playerId + startedAtTick).
+            val compilerLine = remember(activity.id, currentStepDay, playerId, active?.startedAtTick) {
                 if (currentStepDay <= 0 || playerId.isBlank()) null
-                else CompilerLineResolver.resolve(activity, playerId, currentStepDay)
+                else CompilerLineResolver.resolve(activity, playerId, currentStepDay, active?.startedAtTick ?: 0L)
             }
             compilerLine?.let { line ->
                 Text(
