@@ -17,7 +17,8 @@ data class SystemState(
     @JsonProperty("systemId") val systemId: String,
     @JsonProperty("ships") val ships: Map<String, ShipInSpace> = emptyMap(),
     @JsonProperty("tick") val tick: Long = 0,
-    @JsonProperty("paused") val paused: Boolean = true
+    @JsonProperty("paused") val paused: Boolean = true,
+    @JsonProperty("lootDrops") val lootDrops: List<LootDrop> = emptyList()
 ) {
     init {
         require(systemId.isNotBlank()) { "systemId must not be blank" }
@@ -42,6 +43,15 @@ data class SystemState(
 
     fun withoutShip(shipId: String): SystemState =
         copy(ships = ships - shipId)
+
+    fun withLootDrop(drop: LootDrop): SystemState =
+        copy(lootDrops = lootDrops + drop)
+
+    fun withoutLootDrop(id: String): SystemState =
+        copy(lootDrops = lootDrops.filterNot { it.id == id })
+
+    fun updateLootDrop(id: String, transform: (LootDrop) -> LootDrop): SystemState =
+        copy(lootDrops = lootDrops.map { if (it.id == id) transform(it) else it })
 
     fun advanceTick(): SystemState =
         copy(tick = tick + 1)

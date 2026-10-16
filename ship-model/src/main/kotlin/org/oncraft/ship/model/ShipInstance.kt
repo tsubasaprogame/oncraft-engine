@@ -26,6 +26,8 @@ data class ShipInstance constructor(
     @JsonProperty("speed") val speed: Int = 5,
     @JsonProperty("interactionRadius") val interactionRadius: Int = 0,
     @JsonProperty("scannerPercent") val scannerPercent: Int = 0,
+    @JsonProperty("grabRadius") val grabRadius: Int = 0,
+    @JsonProperty("pullSpeed") val pullSpeed: Int = 0,
     @JsonProperty("accel") val accel: Int = 0,
     @JsonProperty("turn")  val turn: Int = 0,
     @JsonProperty("stats") override val stats: Map<String, Int> = emptyMap(),

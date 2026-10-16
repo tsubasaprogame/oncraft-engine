@@ -7,6 +7,7 @@ dependencies {
     api(project(":entity-model"))
     api(project(":space-model"))
     api(project(":ship-model"))
+    api(project(":item-model"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
     testImplementation(libs.kotlin.test)
