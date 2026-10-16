@@ -123,16 +123,11 @@ fun ActivityDetailScreen(
             }
 
             // TD-22-customer: customer-строка для текущего дня.
-            val customerLine = remember(activity.id, active?.currentStepId, active?.questMode, playerFlags) {
+            val customerLine = remember(activity.id, active?.currentStepId, playerFlags) {
                 if (currentStepDay <= 0) null
                 else {
-                    val flag = CustomerLineResolver.extractFlag(playerFlags, currentStepDay)
-                    CustomerLineResolver.resolve(
-                        activity = activity,
-                        day = currentStepDay,
-                        mode = active?.questMode,
-                        flag = flag,
-                    )
+                    val context = CustomerLineResolver.extractContext(playerFlags, currentStepDay)
+                    CustomerLineResolver.resolve(activity, currentStepDay, context)
                 }
             }
             customerLine?.let { line ->
