@@ -42,6 +42,11 @@ data class Activity(
     val version: Int,
     val tags: List<String>,
     val giverFacilityId: String?,  // для STATION
+    val giverNpcId: String?,
+    val returnToGiver: Boolean = false,
+    val turnInDialogueId: String?,
+    val turnInFacilityId: String?,
+    val authorLines: Map<String, String> = emptyMap(),  // TD-22-quest-corelib
 )
 ```
 
@@ -54,6 +59,19 @@ data class Step(
     val onComplete: List<Action>,
     val choices: List<Choice>,     // для ветвлений
     val nextStepId: String?,       // null = terminal
+    val day: Int = 0,              // TD-22: for author-line
+    val sceneText: String? = null, // TD-22: replaces describeCondition
+)
+```
+
+### 2.3 Choice (TD-21 + TD-22)
+
+```kotlin
+data class Choice(
+    val id: String,
+    val text: String,
+    val nextStepId: String?,
+    val onComplete: List<Action> = emptyList(),  // TD-22: SET_FLAG для author-line
 )
 ```
 
@@ -70,15 +88,17 @@ data class Step(
 
 ### 2.4 Action (enum + опциональные поля)
 
-| Type               | Реализация     |
-|--------------------|----------------|
-| GIVE_CREDITS       | ✅             |
-| GIVE_ITEM          | ✅             |
-| ADD_REPUTATION     | ✅             |
-| UNLOCK_ACTIVITY    | 🟡 заглушка    |
-| UNLOCK_FACILITY    | 🟡 заглушка    |
-| SET_FLAG           | 🟡 заглушка    |
-| PUBLISH_EVENT      | 🟡 заглушка    |
+| Type               | Реализация     | Примечание |
+|--------------------|----------------|------------|
+| GIVE_CREDITS       | ✅             |            |
+| GIVE_ITEM          | ✅             |            |
+| ADD_REPUTATION     | ✅             |            |
+| UNLOCK_ACTIVITY    | 🟡 заглушка    |            |
+| UNLOCK_FACILITY    | 🟡 заглушка    |            |
+| SET_FLAG           | 🟡 заглушка    | key, value |
+| PUBLISH_EVENT      | 🟡 заглушка    | eventType, payload |
+| ADD_QUEST_STAT     | ✅ (engine)    | TD-22: key, amount (delta) → ActivityState.questStats |
+| SET_QUEST_MODE     | ✅ (engine)    | TD-22: value (mode) → ActivityState.questMode |
 
 ### 2.5 Reward
 
@@ -822,7 +842,58 @@ fun ActivityEngine.turnIn(
 
 ---
 
-## 11. Ссылки
+## 11. Quest-corelib (TD-22-quest-corelib ✅, v11.4)
+
+### 11.1 Что реализовано
+
+| Компонент | Статус |
+|---|---|
+| CHOICE в Activity + Choice.onComplete | ✅ |
+| Step.day + Step.sceneText | ✅ |
+| Activity.authorLines (Map<String,String>) | ✅ |
+| ActiveActivity.questStats (Map<String,Int>) | ✅ |
+| ActiveActivity.questMode (String?) | ✅ |
+| PlayerState.flags (Set<String>) + helpers | ✅ |
+| AuthorLineResolver (fallback chain) | ✅ |
+| extractFlag (scans previous days) | ✅ |
+| corelib.json (5-дневная narrative) | ✅ |
+
+### 11.2 AuthorLineResolver
+
+**Fallback chain:**
+```
+d{day}.{mode}.{flag}  → самый точный
+d{day}.{mode}         → flag не важен
+d{day}.{flag}         → mode не важен
+d{day}.default
+d{day}
+```
+
+**extractFlag:**
+- Сканирует `corelib.day{N}.{honest|lied|silent}` от `day` до `1`
+- Игнорирует non-moral флаги (safe, alloc, contact_plus)
+- Author комментирует последний моральный выбор игрока
+
+### 11.3 corelib.json
+
+5-дневная narrative activity:
+- 12 steps, 3 endings (submit/refuse/desert)
+- 20 authorLines keys (d1–d5, lies/truth × honest/lied/silent)
+- SET_QUEST_MODE на d1_start (truth)
+- SET_FLAG на d2–d5 (honest/lied/silent, contact, safe, submit/refuse/desert)
+
+### 11.4 Открытые TD
+
+| TD | Что | Оценка |
+|---|---|---|
+| TD-22-detail-hide-future | Скрывать будущие шаги в ActivityDetail | 2–3 ч |
+| TD-22-roll-quest-mode | d20 вместо хардкода truth | 1 ч |
+| TD-22-quest-endings | Разные reward по финалам | 1–2 ч |
+| TD-22-compiler-customer | Compiler (1 реплика) + Customer (2 письма) | 2–3 ч |
+
+---
+
+## 12. Ссылки
 
 - AI_CONTEXT §17.5, §17.14 — базовая модель + Skyrim UX.
 - docs/TD-6c-appcontext-slices.md — slices.

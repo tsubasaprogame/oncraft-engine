@@ -241,6 +241,59 @@ InMemoryEventBus(store: EventStore?) {
 }
 ```
 
+### Activities (TD-21 ✅, v8.0+)
+
+```kotlin
+data class Activity(
+    id, kind, title, description,
+    steps: List<Step>,
+    reward: Reward,
+    source: ActivitySource,    // DIALOGUE, STATION, PLANET, EVENT
+    repeatable: Boolean,
+    version: Int,
+    tags: List<String>,
+    giverFacilityId: String?,  // для STATION
+    authorLines: Map<String, String>,  // TD-22-quest-corelib: author text per day
+)
+
+data class Step(
+    id, condition: Condition,
+    onComplete: List<Action>,
+    choices: List<Choice>,     // TD-21: ветвления
+    nextStepId: String?,       // null = terminal
+    day: Int,                  // TD-22: for author-line
+    sceneText: String?,        // TD-22: replaces describeCondition
+)
+
+data class ActiveActivity(
+    activityId, currentStepId, progress, startedAtTick,
+    tracked: Boolean,
+    readyToTurnIn: Boolean,
+    questStats: Map<String, Int>,   // TD-22: quest progress
+    questMode: String?,             // TD-22: lies/truth
+)
+
+// TD-22-quest-corelib: AuthorLineResolver
+// resolve(activity, day, mode, flag) → fallback chain:
+// d{day}.{mode}.{flag} → d{day}.{mode} → d{day}.{flag} → d{day}.default → d{day}
+// extractFlag(flags, day) — scans previous days for moral flags (honest/lied/silent)
+```
+
+| Компонент | Статус |
+|---|---|
+| Activity (model) | ✅ |
+| Step + Condition + Action + Choice + Reward | ✅ |
+| ActivityEngine (stateless) | ✅ |
+| ActivitySlices (actor) | ✅ |
+| ActivityRegistry + FileActivitySource | ✅ |
+| TasksScreen + ActivityDetailScreen | ✅ |
+| accept / abandon / progress / chooseStep | ✅ |
+| CHOICE + Choice.onComplete | ✅ |
+| AuthorLineResolver | ✅ |
+| 6 condition-types | ✅ |
+| Sources: STATION, DIALOGUE | ✅ |
+| Save persist | ✅ |
+
 ### Immutable Inventory
 
 ```kotlin
