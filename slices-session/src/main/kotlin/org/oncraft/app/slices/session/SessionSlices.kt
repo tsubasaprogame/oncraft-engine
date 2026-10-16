@@ -14,6 +14,7 @@ import org.oncraft.app.slices.registry.RegistrySlices
 import org.oncraft.app.system.ReputationEngineAdapter
 import org.oncraft.app.system.SystemSession
 import org.oncraft.app.system.SystemSpawner
+import org.oncraft.blueprint.engine.LootRoller
 import org.oncraft.core.errors.Result
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.app.slices.session.activity.ActivitySlices
@@ -55,6 +56,7 @@ data class SessionSlices(
     val activitySlices: ActivitySlices,
     val marketSlices: MarketSlices,
     val reputationEngine: ReputationEngine,
+    val lootRoller: LootRoller,
 ) {
     companion object {
         private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
@@ -112,6 +114,9 @@ data class SessionSlices(
 
             // TD-80/3e-1: ReputationEngine (создаётся здесь, adapter подключится позже).
             val reputationEngine = ReputationEngine()
+
+            // TD-22c: LootRoller — генерация лута при уничтожении кораблей.
+            val lootRoller = LootRoller()
 
             val sessionCache = SessionCacheStore()
 
@@ -191,6 +196,8 @@ data class SessionSlices(
                                 instanceRegistry,
                                 eventBus = core.eventBus,
                                 reputationResolver = ReputationResolver(registry.faction),
+                                lootRoller = lootRoller,
+                                blueprintRegistry = registry.blueprint,
                             )
                             session.weaponResolver = moduleWeaponResolver
                             session.aiProfileResolver = { factionId ->
@@ -239,6 +246,7 @@ data class SessionSlices(
                 activitySlices = activitySlices,
                 marketSlices = marketSlices,
                 reputationEngine = reputationEngine,
+                lootRoller = lootRoller,
             )
 }
 }

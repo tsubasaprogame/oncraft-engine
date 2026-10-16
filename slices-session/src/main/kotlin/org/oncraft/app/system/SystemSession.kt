@@ -30,6 +30,9 @@ import org.oncraft.world.model.NpcOverrides
 import org.oncraft.world.model.NpcRole
 import org.oncraft.combat.model.NpcBehavior
 import org.oncraft.combat.model.NpcNavigator
+import org.oncraft.blueprint.engine.LootRoller
+import org.oncraft.blueprint.model.BlueprintRegistry
+import org.oncraft.system.state.LootDrop
 import kotlin.random.Random
 
 /**
@@ -45,7 +48,9 @@ class SystemSession(
     var time: GameTime = GameTime(),
     val instanceRegistry: InstanceRegistry? = null,
     private val eventBus: org.oncraft.event.model.EventBus? = null,
-    private val reputationResolver: ReputationResolver? = null
+    private val reputationResolver: ReputationResolver? = null,
+    private val lootRoller: LootRoller = LootRoller(),
+    private val blueprintRegistry: BlueprintRegistry = BlueprintRegistry(),
 ) : FlightSession {
 
     override val gameTime: GameTime get() = time
@@ -74,6 +79,9 @@ class SystemSession(
 
     /** Резолвер боевого тика. Переиспользует FlightEngine. */
     private val combatEngine = CombatEngine(eventBus = eventBus)
+
+    /** TD-22c: отслеживаем живые корабли для детекта убийств. */
+    private var lastAliveShipIds: Set<String> = emptySet()
 
     /**
      * TD-63: фаза мира вне боя. Боем не управляет — см. CombatPhase.
@@ -284,6 +292,10 @@ class SystemSession(
                     }
                     combatState = updated
                     replaceState(updated.systemState)
+
+                    // TD-22c: spawn loot for ships that died during combat this tick.
+                    spawnLootForDeadShips()
+
                     time = time.advance()
                     return@repeat
                 }
@@ -1007,6 +1019,42 @@ class SystemSession(
             targetFloatY = null
         ))
         return OnCraftResult.Success(state)
+    }
+
+    /**
+     * TD-22c: спавн лута за корабли, убитые в боевом тике.
+     * Вызывается сразу после replaceState(updated.systemState) — корабли уже мёртвы.
+     */
+    private fun spawnLootForDeadShips() {
+        val deadThisTick = state.ships.keys.filter { id ->
+            val prevAlive = id in lastAliveShipIds
+            val ship = state.findShip(id)
+            prevAlive && (ship == null || !ship.ship.isAlive)
+        }
+        if (deadThisTick.isEmpty()) {
+            lastAliveShipIds = state.ships.keys
+            return
+        }
+        println("[TD-22c] Loot spawn: ${deadThisTick.size} ship(s) died at tick ${state.tick}")
+        val rng = Random(map.id.hashCode().toLong() + state.tick)
+        for (shipId in deadThisTick) {
+            val ship = state.findShip(shipId) ?: continue
+            val bp = blueprintRegistry.all().find { it.id == ship.blueprintId } ?: continue
+            if (bp.loot.isEmpty()) continue
+            val items = lootRoller.roll(bp.loot, rng)
+            if (items.isEmpty()) continue
+            val drop = LootDrop(
+                id = "loot-${shipId.take(8)}-${state.tick}",
+                systemId = map.id,
+                x = ship.positionFloat.first,
+                y = ship.positionFloat.second,
+                items = items,
+                originShipId = shipId,
+            )
+            state = state.withLootDrop(drop)
+            println("[TD-22c]   Spawned ${items.size} item(s) at (${drop.x}, ${drop.y})")
+        }
+        lastAliveShipIds = state.ships.keys
     }
 
     /**
