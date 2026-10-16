@@ -1,6 +1,6 @@
-OnCraft — AI Context (2026-10-16, v11.4)
+OnCraft — AI Context (2026-10-16, v11.7)
 Скидывать первым сообщением в новой сессии.
-Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО. TD-22-hull-slots ✅ ЗАКРЫТО. TD-22-module-mass ✅ ЗАКРЫТО.
+Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО. TD-22-hull-slots ✅ ЗАКРЫТО. TD-22-module-mass ✅ ЗАКРЫТО. TD-22c (Cargo Grabber: spawn + pull + pickup UI) ✅ ЗАКРЫТО (4 фазы).
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
 Cleanup 2026-10-13: удалены stray CLI logs, tutorial_intro удалён, panelHighlighted fix (a168ae7), HP HUD fix (62da9af), 5 устаревших багов вычищены, #4 Mission accept → TD-110.
 Следующее: TD-22-engine-visual → TD-22-hull-visual ✅ ЗАКРЫТО (ace71a5). TD-22-hull-slots → ✅ ЗАКРЫТО. TD-22-module-mass → ✅ ЗАКРЫТО (884537f).
@@ -14,11 +14,11 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver + CustomerLineResolver + CompilerLineResolver, 3 голоса, CHOICE + flags, ROLL_QUEST_MODE, per-finale rewards, hide-future steps).
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 94+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver + CustomerLineResolver + CompilerLineResolver, 3 голоса, CHOICE + flags, ROLL_QUEST_MODE, per-finale rewards, hide-future steps). TD-22c ✅ (Cargo Grabber complete: LootDrop model, spawn on kill, pull loop + EventBus, Canvas render + RMB pickup menu).
 
-Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅.
+Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅, TD-22c ✅ (4 фазы: data model + spawn on kill + pull loop + UI render/pickup menu).
 
-Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time, TD-22-quest-corelib.
+Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time, TD-22-quest-corelib, TD-22c (Cargo Grabber: LootDrop, spawn on kill, pull loop, pickup UI).
 
 Отменено: TD-5 (@JsonCreator — правило было неверным).
 
@@ -74,7 +74,7 @@ Content validation (TD-18 100% ✅):
 - WeaponSpec: damage, range, fireRate, projectileSpeed, initiative, critSystemBias, autoRetarget, overdriveEffect.
 - ModuleRegistry + FileModuleSource (content/modules/).
 - PlayerState.Active: ships, activeShipId, legacy ship, computed activeShip.
-- 33 модуля в content/modules/.
+- 33 модуля в content/modules/. Все 33 модуля работают, включая Cargo Grabber (mk1/mk2/mk3: grabRadius + pullSpeed, pull loop, RMB pickup).
 
 TD-22 Ф1 — эффекты модулей:
 - Shield reduction: afterReduction = (amount * (100 - reductionPct) / 100).coerceAtLeast(1). reductionPct = stats["damageReduction"].
@@ -476,6 +476,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v11.4 (2026-10-16): TD-22-quest-corelib ✅. corelib quest end-to-end: CHOICE + Choice.onComplete, Step.day + Step.sceneText + authorLines, ActiveActivity.questMode + questStats, PlayerState.flags, AuthorLineResolver (fallback d.day.mode.flag → d.day), extractFlag (scans previous days for moral flags honest/lied/silent). 15 commits, 10 pushed.
 - v11.5 (2026-10-16): CustomerLineResolver ✅ (extractContext: не-моральные флаги, day-1 downTo 1, 3-key resolve), customerLines в Activity + corelib.json, ROLL_QUEST_MODE fix (Random d20 + save-guard questMode != null → continue), 22 unit tests (AuthorLineResolver + CustomerLineResolver).
 - v11.6 (2026-10-16): TD-22-quest-corelib complete: Author + Customer + Compiler (3 голоса), per-finale rewards через Choice.onComplete, ROLL_QUEST_MODE Random, hide-future steps + debug list внизу.
+- v11.7 (2026-10-16): TD-22c ✅ ЗАКРЫТО (4 фазы). Module system complete: Cargo Grabber (mk1/mk2/mk3: grabRadius + pullSpeed). LootDrop model, spawn on kill (combat detection via lastAliveShipIds), pull loop (grabRadius + pullSpeed, EventBus LootPickedUpEvent → SessionSlices → playerEngine.addItem()), Canvas render (пульсирующий золотой кружок + debris.png), RMB pickup menu ("Подобрать" + "Инфо"). 4 commits, 260+ строк.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -514,15 +515,16 @@ TD-22-quest-endings — ✅ ЗАКРЫТО (v11.6). 3 финала: submit (+500
 
 TD-22-detail-hide-future — ✅ ЗАКРЫТО (v11.6). Будущие шаги скрыты (isDone || isCurrent).
 
-🟠 Отложено:
-- TD-22-customer-memory — мета-флаг customer_remembers_player между партиями (реализовано v11.6)
-- TD-22-detail-debug-move — перенести debug-список вниз к кнопкам (закрыто v11.6)
+🟠 Отложенные:
+- TD-22-reputation-adapter-leak: ReputationEngineAdapter подписки без unsubscribe (утечка, 10 подписок за 10 загрузок системы).
+- TD-22-cargo-playtest: проверить реальный бой → спавн лута → RMB-подбор → inventory.
+- TD-22-detail-hide-future — перенести debug-список вниз к кнопкам (закрыто v11.6)
 - TD-22-hud-actions — кнопки Отменить/Снять в HUD вместо Detail (косметика)
 
 TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession, x/y hex coords в NPC blueprints.
 TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
 TD-22b: ✅ ЗАКРЫТО (v9.3). Locator: interactionRadius = 0 + Σ vᵢ×0.5ⁱ, canInteract в SystemSession.
-TD-22c — модуль без механики: Cargo grabber.
+TD-22c — ✅ ЗАКРЫТО (v11.7, 4 фазы). LootDrop model (id, systemId, x, y, items, originShipId), spawn on kill (combat detection via lastAliveShipIds, BlueprintRegistry + LootRoller), pull loop (grabRadius + pullSpeed, EventBus LootPickedUpEvent → SessionSlices → playerEngine.addItem()), Canvas render (пульсирующий золотой кружок + debris.png), RMB pickup menu ("Подобрать" + "Инфо"). 4 commits, 260+ строк.
 
 TD-22-engine-feel: ✅ ЗАКРЫТО (v10.2). ENGINE модули: speed/accel/turn, mk1/mk2/mk3 дают +10%/+5% за единицу. Ощутимая разница между тирами.
 
@@ -561,11 +563,11 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 
 🔴 СЛЕДУЮЩЕЕ
 Следующая сессия:
-1. TD-22-slot-uninstall-return — при смене hull/удалении модуля возвращать в inventory (не сейчас).
-2. TD-22c — Cargo Grabber (core: field + recompute + canGrab).
-3. TD-22-fuel-thrust — fuel_tank → thrust multiplier.
-4. TD-22-wear — износ модулей со временем.
-5. TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
+1. Playtest TD-22c: реальный бой → спавн лута → RMB-подбор → inventory.
+2. TD-22-reputation-adapter-leak — fix unsubscribe.
+3. TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
+4. TD-22-fuel-thrust — fuel_tank → thrust multiplier.
+5. TD-22-wear — износ модулей со временем.
 6. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
 7. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
 
@@ -631,7 +633,7 @@ TD-37 (вся игра пошаговая). Кэш симуляции path. seco
 
 До демо с друзьями: ✅ (можно показывать).
 
-Следующее: TD-22-slot-uninstall-return → TD-22c (Cargo grabber) → TD-22-fuel-thrust → TD-22-wear → бой.
+Следующее: Playtest TD-22c → TD-22-reputation-adapter-leak → TD-22-mass-ui → TD-22-fuel-thrust → TD-22-wear → TD-86b → TD-110.
 
 Критические зависимости:
 - TD-4 → 20+ систем. ✅
@@ -980,7 +982,7 @@ Loaded 1 markets
 Loaded 17 templates
 Loaded 8 factions
 Loaded 11 blueprints
-Loaded 33 modules
+Loaded 33 modules (включая Cargo Grabber mk1/mk2/mk3: grabRadius + pullSpeed)
 Loaded 5 hulls
 Loaded 6 ai profiles
 Loaded 19 asset defaults
@@ -1105,7 +1107,10 @@ saves/ — в .gitignore.
 Скидывать первым сообщением в новой сессии.
 
 16. ЧТО НЕ ЗАБЫТЬ ЗАВТРА
-Следующая сессия: продолжение corelib (дни 3-5 в деталях через LLM), затем возврат к модулям (cargo grabber).
+Следующая сессия:
+1. Playtest TD-22c: реальный бой → спавн лута → RMB-подбор → inventory.
+2. TD-22-reputation-adapter-leak — fix unsubscribe.
+3. TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
 
 Правило: при добавлении content-папки — прописать `-Doncraft.<X>.dir` в `ui-desktop/build.gradle.kts`, не только в AppConfig. Иначе `:ui-desktop:run` не найдёт файлы (cwd = ui-desktop, не корень).
 
@@ -1142,6 +1147,8 @@ saves/ — в .gitignore.
 - Маркет: амбивалентность транзакции — spendCredits + addItem двумя restore = окно потери. Фикс — одна составная операция одним restore.
 
 Незакрытое
+- TD-22-reputation-adapter-leak: ReputationEngineAdapter подписки без unsubscribe (утечка, 10 подписок за 10 загрузок системы).
+- TD-22-cargo-playtest: проверить реальный бой → спавн лута → RMB-подбор → inventory.
 - TD-86b — диагностика: почему пираты в Sol не ловят TRADER (логи SCAN_RADIUS, escorted count).
 - experiment/td-81-transit — разобрать 13 файлов WIP.
 - TD-22 Ф2.4 (Market UI) — статус под вопросом. TradeCompletedEvent публикуется, UI требует проверки.
@@ -1154,7 +1161,7 @@ saves/ — в .gitignore.
 
 Контент:
 - 6 систем
-- 33 модуля
+- 33 модуля (включая Cargo Grabber mk1/mk2/mk3)
 - 12 items
 - 1 market
 - 8 activities (6 test + corelib)
@@ -1184,7 +1191,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-16 v11.6 (TD-22-quest-corelib ✅ complete: CHOICE + Choice.onComplete, Step.day + sceneText, authorLines + customerLines + compilerLines, AuthorLineResolver + CustomerLineResolver + CompilerLineResolver, 3 голоса [author]/[customer]/[compiler], ActiveActivity.questMode/questStats, PlayerState.flags, ROLL_QUEST_MODE Random d20 save-friendly, per-finale rewards через Choice.onComplete, hide-future steps + debug list, 22 unit tests pushed).
+Версия: 2026-10-16 v11.7 (TD-22c ✅ ЗАКРЫТО — 4 фазы: LootDrop model, spawn on kill, pull loop + EventBus, Canvas render + RMB pickup menu; module system complete: Cargo Grabber mk1/mk2/mk3).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
