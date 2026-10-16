@@ -459,10 +459,11 @@ class ActivityEngine(
                     s = s.withActive(active.copy(questMode = mode))
                 }
                 ActionType.ROLL_QUEST_MODE -> {
-                    val seed = playerId.hashCode() * 31 + activityId.hashCode()
-                    val roll = ((seed % 20) + 20) % 20 + 1  // 1..20
-                    val mode = if (roll <= 10) "lies" else "truth"
                     val active = s.active[activityId] ?: continue
+                    // Если уже роллили — не перекатываем (save-friendly).
+                    if (active.questMode != null) continue
+                    val roll = kotlin.random.Random.nextInt(1, 21)  // 1..20
+                    val mode = if (roll <= 10) "lies" else "truth"
                     s = s.withActive(active.copy(questMode = mode))
                 }
                 else -> {}
