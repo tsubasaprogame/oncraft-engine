@@ -8,6 +8,6 @@
   "hp": 10,
   "energyCost": 1,
   "basePrice": 120,
-  "stats": { "grabRadius": 30 },
+  "stats": { "grabRadius": 30, "pullSpeed": 30 },
   "image": null
 }

@@ -23,7 +23,8 @@ data class ShipInSpace(
     @JsonProperty("targetObjectId") val targetObjectId: String? = null,
     @JsonProperty("fractionalAccum") val fractionalAccum: Velocity = Velocity.ZERO,
     @JsonProperty("targetFloatX") val targetFloatX: Float? = null,
-    @JsonProperty("targetFloatY") val targetFloatY: Float? = null
+    @JsonProperty("targetFloatY") val targetFloatY: Float? = null,
+    @JsonProperty("pullingTowards") val pullingTowards: String? = null
 ) {
     /**
      * Float-позиция корабля: coordinates + fractionalAccum.

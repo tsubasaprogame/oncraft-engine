@@ -98,6 +98,24 @@ object ShipStatsRecomputer {
         }
         val scannerPercent = scannerAcc.toInt()
 
+        // TD-22c: Cargo Grabber — радиус подбора и скорость притяжения.
+        val grabValues = installed
+            .filter { it.type == SlotType.UTILITY }
+            .filter { it.id.startsWith("cargo_grabber") }
+            .mapNotNull { it.stats["grabRadius"] }
+            .sortedDescending()
+        val pullValues = installed
+            .filter { it.type == SlotType.UTILITY }
+            .filter { it.id.startsWith("cargo_grabber") }
+            .mapNotNull { it.stats["pullSpeed"] }
+            .sortedDescending()
+        var grabAcc = 0.0
+        grabValues.forEachIndexed { i, v -> grabAcc += v * 0.5.pow(i.toDouble()) }
+        var pullAcc = 0.0
+        pullValues.forEachIndexed { i, v -> pullAcc += v * 0.5.pow(i.toDouble()) }
+        val grabRadius = grabAcc.toInt()
+        val pullSpeed = pullAcc.toInt()
+
         // TD-22-module-mass: масса и massFactor.
         val modulesMass = installed.sumOf { it.mass }
         val baseMass = hull?.baseMass ?: 40
@@ -147,6 +165,8 @@ object ShipStatsRecomputer {
             cargoCapacity = newMaxHull,
             interactionRadius = interactionRadius,
             scannerPercent = scannerPercent,
+            grabRadius = grabRadius,
+            pullSpeed = pullSpeed,
             mass = totalMass,
             maxMass = maxMass,
             massFactor = massFactor,
