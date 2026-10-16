@@ -14,7 +14,7 @@ TL;DR
 
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver, CHOICE + flags).
+Состояние: 66 модулей (+ world-model, world-engine, reputation-model, reputation-engine, ship-model), 93+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end (witness через InstanceRegistry). TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 (Market UI) — статус под вопросом, требует проверки. TD-86 закрыт (reservation), TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅ (mass 33 modules, massFactor в FlightEngine, overloadMode settings). TD-22-quest-corelib ✅ (corelib quest end-to-end, AuthorLineResolver + CustomerLineResolver, CHOICE + flags, ROLL_QUEST_MODE).
 
 Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅.
 
@@ -145,11 +145,14 @@ Activities (TD-21):
 
 Quest-corelib (TD-22-quest-corelib):
 - CHOICE в Activity + Choice.onComplete (SET_FLAG для author-line)
-- Step.day + Step.sceneText + authorLines в Activity
+- Step.day + Step.sceneText + Activity.authorLines + customerLines
 - ActiveActivity.questMode + questStats (Map<String,Int>)
 - PlayerState.flags + withFlag/withoutFlag/hasFlag
 - AuthorLineResolver: fallback d.day.mode.flag → d.day.mode → d.day.flag → d.day.default → d.day
 - extractFlag сканирует предыдущие дни (author комментирует прошлый выбор)
+- CustomerLineResolver: extractContext (не-моральные флаги, day-1 downTo 1) + 3-key resolve (d{day}.{context} → d{day}.default → d{day})
+- ROLL_QUEST_MODE: Random.nextInt(1,21), один раз, save-friendly (questMode != null → continue)
+- corelib.json — 5 дней, 12 steps, 3 финала, end-to-end
 
 ShipScreen (TD-52):
 - Screen.Ship + кнопка 🛸 в HUD.
@@ -467,6 +470,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v11.2 (2026-10-15): Hull system полная. HullBlueprint (id, baseHullHp, providesSlots, image), HullRegistry, content/hulls/. ShipInstance.hullId. 5 hull: mk1 (7 слотов, HP 100), mk2 (7 слотов, HP 100), mk3 (9 слотов, HP 180), courier_mk1 (6 слотов, HP 50), freighter_mk2 (9 слотов, HP 120). NPC blueprint'ов → hullId + modules. NPC heal on spawn. ShipFactory 12→7 слотов.
 - v11.3 (2026-10-15): TD-22-module-mass ✅. Модули: mass (5/10/15 по тиру). Hull: maxMass + allowOverload. ShipStatsRecomputer: totalMass/massFactor/overloaded. FlightEngine: massFactor × accel/turn. AppSettings: overloadMode (strict/hull/free). 33 модуля + 5 hull JSON обновлены. ModuleMassTest: 5/5.
 - v11.4 (2026-10-16): TD-22-quest-corelib ✅. corelib quest end-to-end: CHOICE + Choice.onComplete, Step.day + Step.sceneText + authorLines, ActiveActivity.questMode + questStats, PlayerState.flags, AuthorLineResolver (fallback d.day.mode.flag → d.day), extractFlag (scans previous days for moral flags honest/lied/silent). 15 commits, 10 pushed.
+- v11.5 (2026-10-16): CustomerLineResolver ✅ (extractContext: не-моральные флаги, day-1 downTo 1, 3-key resolve), customerLines в Activity + corelib.json, ROLL_QUEST_MODE fix (Random d20 + save-guard questMode != null → continue), 22 unit tests (AuthorLineResolver + CustomerLineResolver).
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -493,15 +497,16 @@ TD-22 Ф2.4 — Market UI:
 
 TD-22 Ф3 — экономика. После Ф2.4.
 
-TD-22-quest-corelib — ✅ ЗАКРЫТО (v11.4). CHOICE в Activity, Choice.onComplete, Step.day, Step.sceneText, authorLines, ActiveActivity.questMode/questStats, PlayerState.flags, AuthorLineResolver (fallback chain), extractFlag (scans previous days for moral flags).
+TD-22-quest-corelib — ✅ ЗАКРЫТО (v11.4). CHOICE в Activity, Choice.onComplete, Step.day, Step.sceneText, authorLines, ActiveActivity.questMode/questStats, PlayerState.flags, AuthorLineResolver (fallback chain), extractFlag (scans previous days for moral flags), CustomerLineResolver (extractContext + 3-key resolve), ROLL_QUEST_MODE (Random d20, save-friendly), corelib.json 5-day narrative.
+
+TD-22-roll-quest-mode — ✅ ЗАКРЫТО (v11.4). Random d20 + save-guard.
 
 TD-22-detail-hide-future — скрывать будущие шаги в ActivityDetail (сейчас видны все 12).
-
-TD-22-roll-quest-mode — d20 вместо хардкода truth в corelib.
 
 TD-22-quest-endings — разные reward по финалам (сейчас один +500cr).
 
 TD-22-compiler-customer — не реализованы Compiler (1 реплика) и Customer (2 письма).
+TD-22-customer-memory — мета-флаг customer_remembers_player (пока нет).
 
 TD-22a: ✅ ЗАКРЫТО (v9.8). Scanner: scannerPercent = 0 + Σ vᵢ×0.5ⁱ, canScan в SystemSession, x/y hex coords в NPC blueprints.
 TD-22-npc-modules: ✅ ЗАКРЫТО (v9.6). 9 NPC blueprint'ов с модулями.
@@ -1168,7 +1173,7 @@ saves/ — в .gitignore.
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-16 v11.4 (TD-22-quest-corelib ✅: corelib end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines, AuthorLineResolver, extractFlag scans previous days, ActiveActivity.questMode/questStats, PlayerState.flags, 15 commits pushed).
+Версия: 2026-10-16 v11.5 (TD-22-quest-corelib ✅: corelib end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines + customerLines, AuthorLineResolver, CustomerLineResolver, extractFlag/extractContext, ActiveActivity.questMode/questStats, PlayerState.flags, ROLL_QUEST_MODE Random d20 save-friendly, 22 unit tests pushed).
 
 GUI:
 cd C:\Users\User\IdeaProjects\oncraft
