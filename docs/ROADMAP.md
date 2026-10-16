@@ -10,7 +10,7 @@
 
 - Полёт, посадка, орбиты, луны, автопилот.
 - Магазин (E2E: buy → inventory → install в ShipScreen).
-- 33 модуля, 12 items, 6 систем, 6 activities, 8 фракций.
+- 33 модуля, 12 items, 6 систем, 8 activities (6 test + corelib), 8 фракций.
 - Бой-MVP: пошаговый, инициатива, оружие, урон, щит.
 - Диалоги, hub-диалоги, quests, TasksScreen.
 - Сохранения (format v1), i18n EN+RU, аудио.
@@ -34,6 +34,7 @@
 | 2026-10-04 | Cleanup: dead code, docs/modding/examples, contractMissions | aebcb3e |
 | 2026-10-04 | Docs templates → docs/modding/examples | ec4f727 |
 | 2026-10-04 | AI_CONTEXT v8.13 | 34a85be |
+| 2026-10-16 | TD-22-quest-corelib ✅ (corelib end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines, AuthorLineResolver, extractFlag) | dd63307 |
 
 ## 3. Ближний план — 2–3 недели
 
@@ -164,6 +165,7 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 | TD-20.11 | HP в HUD не синхронизирован с боем | 2–3 ч |
 | TD-21.7 | Flag storage (SetFlag no-op) | 2–3 ч |
 | TD-6c-follow-up | Save после рефакторинга не тестирован | 1–2 дня |
+| TD-22-quest-corelib | ✅ ЗАКРЫТО (v11.4) — corelib quest end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines, AuthorLineResolver, extractFlag | — |
 
 ### Приоритет средний
 
@@ -171,6 +173,10 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 |---|---|---|
 | TD-22.5 | Ship/Inventory hardening: атомарные транзакции, единый сервис | 1–2 дня |
 | TD-22-Ф3a | MarketAccess (Reputation + purchase limits) | 1-1.5 дня |
+| TD-22-detail-hide-future | Скрывать будущие шаги в ActivityDetail (сейчас видны все 12) | 2–3 ч |
+| TD-22-roll-quest-mode | d20 вместо хардкода truth в corelib | 1 ч |
+| TD-22-quest-endings | Разные reward по финалам (сейчас один +500cr) | 1–2 ч |
+| TD-22-compiler-customer | Не реализованы Compiler (1 реплика) и Customer (2 письма) | 2–3 ч |
 | TD-6c-facade | RootSlicesFacade — удалять партиями по 5 | 4–5 ч |
 | TD-6b | QuestCli refactor («работает на костыле») | 4–6 ч |
 | TD-6c-suspend-unify | 2 loader suspend, 11 sync | 2–3 ч |
@@ -242,12 +248,14 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 - [ ] 20.7b — агрегированный симулятор (1–1.5 нед).
 - [ ] Playtest 20.7a+b — потрогать, увидеть NPC, оценить.
+- [ ] TD-22-detail-hide-future — скрыть будущие шаги в ActivityDetail.
 
 Через 3–4 недели:
 
 - [ ] 20.7c — NPC behaviors (1 нед).
 - [ ] 20.7d — WorldEventEngine + news log (1 нед).
 - [ ] Первая волна контента (2–3 дня).
+- [ ] TD-22-quest-endings — разные reward по финалам corelib.
 
 Через 6–9 недель:
 

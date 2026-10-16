@@ -174,12 +174,22 @@ data class RootSlices(
 - `ModuleWeaponResolver` — resolves from slot modules via ModuleRegistry
 
 ### Activities (from :activity-model)
-- `Activity` — id, name, kind, source, steps, rewards
-- `Step` — condition, action, reward
+- `Activity` — id, name, kind, source, steps, rewards, authorLines (Map<String,String>), giverFacilityId, giverNpcId, returnToGiver
+- `Step` — condition, action, reward, choices, nextStepId, day (Int, for author-line), sceneText (String?, replaces describeCondition)
 - `Condition` — type (TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE)
-- `Action` — type (GIVE_CREDITS, GIVE_ITEM, etc.)
-- `ActivityState` — active, tracked, readyToTurnIn
-- `ActiveActivity` — with startedAtTick, tracked, readyToTurnIn
+- `Action` — type (GIVE_CREDITS, GIVE_ITEM, ADD_REPUTATION, UNLOCK_ACTIVITY, UNLOCK_FACILITY, SET_FLAG, PUBLISH_EVENT, ADD_QUEST_STAT, SET_QUEST_MODE)
+- `ActivityState` — active (Map<activityId, ActiveActivity>), completed (Set<activityId>), version
+- `ActiveActivity` — activityId, currentStepId, progress, startedAtTick, tracked, readyToTurnIn, questStats (Map<String,Int>), questMode (String?)
+- `Choice` — id, text, nextStepId, onComplete (List<Action>)
+
+### Quest-corelib (TD-22-quest-corelib ✅, v11.4)
+- CHOICE в Activity + Choice.onComplete (SET_FLAG для author-line)
+- Step.day + Step.sceneText + authorLines в Activity
+- ActiveActivity.questMode + questStats (Map<String,Int>)
+- PlayerState.flags + withFlag/withoutFlag/hasFlag
+- AuthorLineResolver: fallback d.day.mode.flag → d.day.mode → d.day.flag → d.day.default → d.day
+- extractFlag сканирует предыдущие дни (author комментирует прошлый выбор)
+- corelib.json: 5-дневная narrative activity (12 steps, 3 endings, 20 authorLines keys)
 
 ### Dialogue (from :dialogue-model)
 - `Dialogue` — id, npcId, hubDialogueId?, hubNpcId?, actions
