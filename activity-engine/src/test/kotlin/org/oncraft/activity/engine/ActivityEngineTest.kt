@@ -3,6 +3,7 @@ package org.oncraft.activity.engine
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.*
 import org.oncraft.event.model.*
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -397,5 +398,81 @@ class ActivityEngineTest {
         )
         assertTrue(result.advanced)
         assertTrue(result.newState.isCompleted("delivery"))
+    }
+
+    // === TD-22-quest-corelib: ROLL_QUEST_MODE ===
+
+    @Test
+    fun `ROLL_QUEST_MODE sets questMode to lies or truth`() {
+        val activity = Activity(
+            id = "corelib",
+            kind = ActivityKind.WORK,
+            title = "Corelib",
+            steps = listOf(
+                Step(
+                    id = "d1",
+                    condition = Condition(type = ConditionType.CHOICE),
+                    onComplete = listOf(Action(type = ActionType.ROLL_QUEST_MODE)),
+                    choices = listOf(Choice(id = "c1", text = "Go", nextStepId = "d2")),
+                ),
+                Step(
+                    id = "d2",
+                    condition = Condition(type = ConditionType.CHOICE),
+                    choices = listOf(Choice(id = "c2", text = "End", nextStepId = null)),
+                ),
+            ),
+            source = ActivitySource.DIALOGUE,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("corelib", ActivityState.EMPTY, 0L)
+
+        val result = engine.chooseStep("corelib", "c1", state, 1L, "player1")
+        state = result.newState
+
+        val active = state.findActive("corelib")
+        assertTrue(active != null)
+        assertTrue(active?.questMode == "lies" || active?.questMode == "truth")
+    }
+
+    @Test
+    fun `ROLL_QUEST_MODE does not re-roll if questMode already set`() {
+        val activity = Activity(
+            id = "corelib",
+            kind = ActivityKind.WORK,
+            title = "Corelib",
+            steps = listOf(
+                Step(
+                    id = "d1",
+                    condition = Condition(type = ConditionType.CHOICE),
+                    onComplete = listOf(Action(type = ActionType.ROLL_QUEST_MODE)),
+                    choices = listOf(Choice(id = "c1", text = "Go", nextStepId = "d2")),
+                ),
+                Step(
+                    id = "d2",
+                    condition = Condition(type = ConditionType.CHOICE),
+                    onComplete = listOf(Action(type = ActionType.ROLL_QUEST_MODE)),
+                    choices = listOf(Choice(id = "c2", text = "Go2", nextStepId = "d3")),
+                ),
+                Step(
+                    id = "d3",
+                    condition = Condition(type = ConditionType.CHOICE),
+                    choices = listOf(Choice(id = "c3", text = "End", nextStepId = null)),
+                ),
+            ),
+            source = ActivitySource.DIALOGUE,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("corelib", ActivityState.EMPTY, 0L)
+
+        // Первый ролл на d1
+        val result1 = engine.chooseStep("corelib", "c1", state, 1L, "player1")
+        state = result1.newState
+        val firstMode = state.findActive("corelib")?.questMode
+        assertTrue(firstMode != null)
+
+        // Второй ролл на d2 — guard должен сработать, mode тот же
+        val result2 = engine.chooseStep("corelib", "c2", state, 2L, "player1")
+        state = result2.newState
+        assertEquals(firstMode, state.findActive("corelib")?.questMode)
     }
 }
