@@ -32,6 +32,8 @@ import org.oncraft.combat.model.NpcBehavior
 import org.oncraft.combat.model.NpcNavigator
 import org.oncraft.blueprint.engine.LootRoller
 import org.oncraft.blueprint.model.BlueprintRegistry
+import org.oncraft.event.model.EventFactory
+import org.oncraft.event.model.LootPickedUpEvent
 import org.oncraft.system.state.LootDrop
 import kotlin.random.Random
 
@@ -295,6 +297,9 @@ class SystemSession(
 
                     // TD-22c: spawn loot for ships that died during combat this tick.
                     spawnLootForDeadShips()
+
+                    // TD-22c: pull loop — двигает лут к кораблям, публикует pickup.
+                    state = processLootPull(state)
 
                     time = time.advance()
                     return@repeat
@@ -1058,28 +1063,60 @@ class SystemSession(
     }
 
     /**
-     * Переместить ship на позицию планеты/луны (после land).
-     * Чтобы при takeoff ship стартовал от планеты, не от старой точки.
+     * TD-22c: игрок кликнул «Подобрать» на луте.
+     * Проверяет grabRadius, ставит pullingTowards. Pull loop подхватит.
      */
-    fun teleportPlayerTo(targetId: String): OnCraftResult<SystemState> {
-        val ship = playerShip()
-            ?: return OnCraftResult.Failure(
-                OnCraftError.EngineError("Player ship not found")
-            )
-        val coords = resolveTarget(targetId)
-            ?: return OnCraftResult.Failure(
-                OnCraftError.EngineError("Target not found: $targetId")
-            )
-        state = state.withShip(ship.copy(
-            coordinates = coords,
-            velocity = Velocity.ZERO,
-            targetCoordinates = null,
-            targetObjectId = null
-        ))
-        return OnCraftResult.Success(state)
+    fun requestPickup(lootId: String, shipId: String): Boolean {
+        val ship = state.findShip(shipId) ?: return false
+        val loot = state.lootDrops.find { it.id == lootId } ?: return false
+        val dx = ship.positionFloat.first - loot.x
+        val dy = ship.positionFloat.second - loot.y
+        val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+        if (dist > ship.ship.grabRadius) return false
+        state = state.updateShip(shipId) { it.copy(pullingTowards = lootId) }
+        return true
+    }
+
+    /**
+     * TD-22c: pull loop — двигает лут к кораблям с pullingTowards.
+     * При dist < PICKUP_DISTANCE — публикует LootPickedUpEvent, удаляет лут.
+     */
+    private fun processLootPull(initial: SystemState): SystemState {
+        var s = initial
+        for ((shipId, ship) in initial.ships) {
+            val lootId = ship.pullingTowards ?: continue
+            val loot = s.lootDrops.find { it.id == lootId }
+            if (loot == null) {
+                s = s.updateShip(shipId) { it.copy(pullingTowards = null) }
+                continue
+            }
+            val dx = ship.positionFloat.first - loot.x
+            val dy = ship.positionFloat.second - loot.y
+            val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+            if (dist < PICKUP_DISTANCE) {
+                eventBus?.publish(LootPickedUpEvent(
+                    eventId = EventFactory.nextId(),
+                    timestampMs = EventFactory.now(),
+                    systemId = map.id,
+                    playerShipId = shipId,
+                    items = loot.items,
+                ))
+                s = s.withoutLootDrop(lootId)
+                s = s.updateShip(shipId) { it.copy(pullingTowards = null) }
+            } else {
+                val speed = ship.ship.pullSpeed.coerceAtLeast(1).toFloat()
+                val nx = loot.x + (dx / dist).toFloat() * speed
+                val ny = loot.y + (dy / dist).toFloat() * speed
+                s = s.updateLootDrop(lootId) { it.copy(x = nx, y = ny) }
+            }
+        }
+        return s
     }
 
     companion object {
+        /** TD-22c: расстояние подбора лута. */
+        const val PICKUP_DISTANCE: Float = 5f
+
         /** TD-63 §2: длина хода в тиках (3 сек при LOGIC_HZ=30). */
         const val TURN_TICKS: Int = 90
 

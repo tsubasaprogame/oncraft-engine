@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    api(project(":item-model"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
     testImplementation(libs.kotlin.test)
