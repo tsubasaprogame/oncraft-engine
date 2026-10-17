@@ -40,11 +40,14 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "org.oncraft.ui.desktop.MainKt"
+
+        // Для IDE (gradlew run): working dir = ui-desktop/, контент на уровень выше.
+        // Для упакованного EXE: content/ лежит рядом с .exe (OnCraft/content/).
         jvmArgs += listOf(
-            "-Doncraft.templates.dir=../app/src/main/resources/templates",
+            "-Doncraft.templates.dir=../content/templates",
             "-Doncraft.items.dir=../content/items",
             "-Doncraft.markets.dir=../content/markets",
-            "-Doncraft.galaxy.dir=../app/src/main/resources/galaxy",
+            "-Doncraft.galaxy.dir=../content/galaxy",
             "-Doncraft.blueprints.dir=../content/blueprints",
             "-Doncraft.missions.dir=../content/missions",
             "-Doncraft.dialogues.dir=../content/dialogues",
