@@ -8,8 +8,11 @@ import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.ActionType
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
+import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Reward
 import org.oncraft.event.model.GameEvent
+import org.oncraft.stat.engine.StatEngine
+import org.oncraft.stat.model.StatId
 
 /**
  * TD-21: движок Activities.
@@ -90,9 +93,14 @@ class ActivityEngine(
 
         // TD-22-quest-corelib: применяем step.onComplete (quest-actions → ActivityState).
         val (questActs, playerActs) = step.onComplete.partition {
-            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE || it.type == ActionType.ROLL_QUEST_MODE
+            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
+            it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
+            it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
+            it.type == ActionType.NO_SLEEP
         }
         var state = applyQuestActions(currentState, activityId, questActs, playerId)
+        // TD-128: мгновенная смерть при Выгорании > 100
+        state = checkBurnoutDeath(state, activityId, activity)
         actions += playerActs
         events += ActivityEventFactory.stepCompleted(
             playerId = playerId,
@@ -104,9 +112,14 @@ class ActivityEngine(
         // TD-22-quest-corelib: применяем choice.onComplete (напр. SET_FLAG для author-line).
         if (choice.onComplete.isNotEmpty()) {
             val (choiceQuestActs, choicePlayerActs) = choice.onComplete.partition {
-                it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE || it.type == ActionType.ROLL_QUEST_MODE
+                it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
+                it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
+                it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
+                it.type == ActionType.NO_SLEEP
             }
             state = applyQuestActions(state, activityId, choiceQuestActs, playerId)
+            // TD-128: мгновенная смерть при Выгорании > 100
+            state = checkBurnoutDeath(state, activityId, activity)
             actions += choicePlayerActs
         }
 
@@ -127,9 +140,31 @@ class ActivityEngine(
             // TD-22-quest-corelib: берём СВЕЖИЙ active из state,
             // а не старый из currentState. Иначе questMode/questStats теряются.
             val freshActive = state.active[activityId] ?: active
+            var nextStepId = choice.nextStepId!!
+
+            // TD-123: пропускаем вечер, если провалили ролл без сна (can_do_evening == 0 в questStats)
+            if (nextStepId.contains("_evening")) {
+                val canDoEvening = freshActive.questStats["can_do_evening"] ?: 1
+                if (canDoEvening == 0) {
+                    nextStepId = nextStepId.replace("_evening", "_done")
+                }
+            }
+
+            // TD-124: симуляция ботов при переходе на утро нового дня
+            val freshStep = activity.stepById(nextStepId)
+            val newDay = freshStep?.day ?: 0
+            val isMorningTransition = nextStepId.contains("_morning") || nextStepId.contains("_sleep")
+            val dayChanged = isMorningTransition && newDay > 1
+
+            var updatedBotStats = freshActive.botStats
+            if (dayChanged) {
+                updatedBotStats = simulateBotNight(freshActive.botStats, newDay)
+            }
+
             state.withActive(freshActive.copy(
-                currentStepId = choice.nextStepId!!,
+                currentStepId = nextStepId,
                 progress = 0,
+                botStats = updatedBotStats,
             ))
         }
 
@@ -187,9 +222,14 @@ class ActivityEngine(
                 // Шаг завершён. Собрать onComplete.
                 // TD-22-quest-corelib: разделяем quest-actions и player-actions.
                 val (questActs, playerActs) = step.onComplete.partition {
-                    it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE || it.type == ActionType.ROLL_QUEST_MODE
+                    it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
+                    it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
+                    it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
+                    it.type == ActionType.NO_SLEEP
                 }
                 state = applyQuestActions(state, activityId, questActs, playerId)
+                // TD-128: мгновенная смерть при Выгорании > 100
+                state = checkBurnoutDeath(state, activityId, activity)
                 val nextStepId = step.nextStepId
                 state = if (nextStepId == null) {
                     // TD-21.6: терминальный шаг.
@@ -443,20 +483,21 @@ class ActivityEngine(
         playerId: String,
     ): ActivityState {
         var s = state
+        val initialActive = s.active[activityId] ?: return state
+        // Накопление дельт в мутабельную копию questStats
+        val newQuestStats = initialActive.questStats.toMutableMap()
+
         for (qa in actions) {
             when (qa.type) {
                 ActionType.ADD_QUEST_STAT -> {
                     val key = qa.key ?: continue
                     val delta = qa.amount.toInt()
-                    val active = s.active[activityId] ?: continue
-                    val cur = active.questStats[key] ?: 0
-                    val newStats = active.questStats + (key to (cur + delta))
-                    s = s.withActive(active.copy(questStats = newStats))
+                    val cur = newQuestStats[key] ?: 0
+                    newQuestStats[key] = (cur + delta).coerceAtLeast(0)
                 }
                 ActionType.SET_QUEST_MODE -> {
                     val mode = qa.value ?: continue
-                    val active = s.active[activityId] ?: continue
-                    s = s.withActive(active.copy(questMode = mode))
+                    s = s.withActive(s.active[activityId]?.copy(questMode = mode) ?: continue)
                 }
                 ActionType.ROLL_QUEST_MODE -> {
                     val active = s.active[activityId] ?: continue
@@ -469,7 +510,6 @@ class ActivityEngine(
                 ActionType.STAT_ACTION -> {
                     val statId = qa.statId ?: continue
                     val multiplier = qa.multiplier
-                    val active = s.active[activityId] ?: continue
                     // d20 roll с бонусами
                     val rollRaw = kotlin.random.Random.nextInt(1, 21)
                     val bonus = when {
@@ -477,15 +517,116 @@ class ActivityEngine(
                         rollRaw >= 19 -> 25      // крит. успех
                         else -> 8 + (rollRaw - 2) * 10 / 17  // ~8..18
                     }
-                    val deltaAmount = bonus * multiplier
-                    val currentVal = active.questStats[statId] ?: 15
-                    val newVal = currentVal + deltaAmount
-                    val newStats = active.questStats + (statId to newVal)
-                    s = s.withActive(active.copy(questStats = newStats))
+                    var deltaAmount = bonus * multiplier
+
+                    // TD-127: половинное действие (Поздно) — делим эффект пополам
+                    val isHalf = newQuestStats["is_half_action"] == 1
+                    if (isHalf) {
+                        deltaAmount /= 2
+                    }
+
+                    // Берём из накопленной мапы — если 2 действия на один стат, они сложатся
+                    val currentVal = newQuestStats[statId] ?: 15
+                    newQuestStats[statId] = (currentVal + deltaAmount).coerceAtLeast(0)
+                }
+                ActionType.SET_RESOURCE -> {
+                    val resourceId = qa.resourceId ?: continue
+                    val value = qa.resourceAmount.coerceIn(0, 100)
+                    newQuestStats[resourceId] = value
+                }
+                ActionType.ADD_RESOURCE -> {
+                    val resourceId = qa.resourceId ?: continue
+                    val current = newQuestStats[resourceId] ?: 0
+                    newQuestStats[resourceId] = (current + qa.resourceAmount).coerceIn(0, 100)
+                }
+                ActionType.NO_SLEEP -> {
+                    // TD-123: ролл stability для «Без сна»
+                    val threshold = qa.threshold
+                    val currentStab = newQuestStats["stability"] ?: 15
+                    val currentBurnout = newQuestStats["burnout"] ?: 0
+                    val noSleepNights = newQuestStats["no_sleep_nights"] ?: 0
+
+                    if (noSleepNights >= 3) {
+                        // Лимит 3 ночи — принудительное сгорание
+                        newQuestStats["burnout"] = 101
+                        newQuestStats["energy"] = 0
+                        newQuestStats["can_do_evening"] = 0
+                    } else {
+                        // Ролл: stability >= threshold
+                        if (currentStab >= threshold) {
+                            // УСПЕХ
+                            newQuestStats["energy"] = 30
+                            newQuestStats["burnout"] = currentBurnout + 25
+                            newQuestStats["can_do_evening"] = 1
+                        } else {
+                            // ПРОВАЛ
+                            newQuestStats["energy"] = 60
+                            newQuestStats["burnout"] = currentBurnout
+                            newQuestStats["can_do_evening"] = 0
+                        }
+                        newQuestStats["no_sleep_nights"] = noSleepNights + 1
+                    }
                 }
                 else -> {}
             }
         }
-        return s
+
+        // Применяем накопленные questStats один раз
+        val updated = s.active[activityId]?.copy(questStats = newQuestStats.toMap())
+            ?: return s
+        return s.withActive(updated)
+    }
+
+    /**
+     * TD-128: мгновенная смерть при Выгорании > 100.
+     * Если burnout превысил 100 и игрок не на финальном шаге —
+     * принудительно переводим на FINALE шаг.
+     */
+    private fun checkBurnoutDeath(
+        state: ActivityState,
+        activityId: String,
+        activity: Activity,
+    ): ActivityState {
+        val active = state.active[activityId] ?: return state
+        val burnout = active.questStats["burnout"] ?: 0
+        val currentStep = activity.stepById(active.currentStepId)
+
+        if (burnout > 100 && currentStep?.phase != StepPhase.FINALE) {
+            val finalStep = activity.steps.firstOrNull { it.phase == StepPhase.FINALE }
+            if (finalStep != null) {
+                return state.withActive(active.copy(currentStepId = finalStep.id))
+            }
+        }
+        return state
+    }
+
+    /**
+     * TD-124: симуляция ночи ботов.
+     * Каждый бот делает одно «действие» за ночь:
+     *   - +8 к случайному стату (средний ролл d20)
+     *   - -4 к другому случайному стату (усталость)
+     */
+    private fun simulateBotNight(
+        botStats: Map<String, Map<String, Int>>,
+        day: Int
+    ): Map<String, Map<String, Int>> {
+        val parameters = listOf("stability", "speed", "compat")
+        val rng = kotlin.random.Random.Default
+
+        return botStats.mapValues { (botId, stats) ->
+            val bot = stats.toMutableMap()
+            // Выбираем случайный стат для прокачки
+            val statToGrow = parameters.random(rng)
+            val currentVal = bot[statToGrow] ?: 15
+            bot[statToGrow] = currentVal + 8
+
+            // И немного ослабляем другой стат (усталость)
+            val otherStats = parameters.filter { it != statToGrow }
+            val statToLose = otherStats.random(rng)
+            val loseVal = bot[statToLose] ?: 15
+            bot[statToLose] = (loseVal - 4).coerceAtLeast(0)
+
+            bot.toMap()
+        }
     }
 }

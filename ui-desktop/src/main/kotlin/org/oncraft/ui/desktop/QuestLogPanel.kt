@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -13,6 +16,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import org.oncraft.activity.model.LogEntry
 import org.oncraft.activity.model.Voice
 
@@ -34,9 +38,15 @@ fun QuestLogPanel(
     modifier: Modifier = Modifier
 ) {
     val rows = remember(entries) { buildLogRows(entries) }
+    val scrollState = rememberScrollState()
+
+    // Автоскролл вниз при добавлении новой строки
+    LaunchedEffect(rows.size) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
 
     Column(
-        modifier = modifier,
+        modifier = modifier.verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         rows.forEach { row ->
@@ -101,20 +111,23 @@ private fun DayHeader(day: Int) {
 @Composable
 private fun LogLine(entry: LogEntry) {
     val color = when (entry.voice) {
+        Voice.SYSTEM -> Color(0xFF81C784)
         Voice.AUTHOR -> Color(0xFF78909C)
         Voice.CUSTOMER -> Color(0xFF80CBC4)
         Voice.COMPILER -> Color(0xFF7E57C2)
     }
     val prefix = when (entry.voice) {
+        Voice.SYSTEM -> "[system]"
         Voice.AUTHOR -> "[author]"
         Voice.CUSTOMER -> "[customer]"
         Voice.COMPILER -> "[compiler]"
     }
+    val fontStyle = if (entry.voice == Voice.SYSTEM) FontStyle.Normal else FontStyle.Italic
     Text(
         text = "$prefix ${entry.text}",
         color = color,
         fontSize = 13.sp,
-        fontStyle = FontStyle.Italic,
+        fontStyle = fontStyle,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)

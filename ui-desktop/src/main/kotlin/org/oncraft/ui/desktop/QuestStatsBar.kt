@@ -39,7 +39,8 @@ fun QuestStatsBar(
         Text("── движок ──", color = Color(0xFF616161), fontSize = 11.sp)
         parameters.forEach { spec ->
             val value = questStats[spec.id.raw] ?: spec.start
-            StatRow(shortLabel(spec.id.raw), value)
+            val threshold = spec.threshold ?: statConfig.schema.defaultThreshold
+            StatRow(shortLabel(spec.id.raw), value, threshold)
         }
 
         Spacer(Modifier.padding(top = 4.dp))
@@ -48,7 +49,8 @@ fun QuestStatsBar(
         Text("── ресурсы ──", color = Color(0xFF616161), fontSize = 11.sp)
         resources.forEach { spec ->
             val value = questStats[spec.id.raw] ?: spec.start
-            StatRow(shortLabel(spec.id.raw), value)
+            val max = spec.max ?: 100
+            StatRow(shortLabel(spec.id.raw), value, max)
         }
 
         if (currentDay >= 2) {
@@ -64,14 +66,22 @@ fun QuestStatsBar(
 }
 
 @Composable
-private fun StatRow(label: String, value: Int) {
+private fun StatRow(label: String, value: Int, threshold: Int) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = Color(0xFF9E9E9E), fontSize = 12.sp)
-        Text("$value", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Row {
+            Text(
+                "$value", 
+                color = if (value < threshold) Color(0xFFFFB74D) else Color.White, 
+                fontSize = 13.sp, 
+                fontWeight = FontWeight.Medium
+            )
+            Text(" / $threshold", color = Color.Gray, fontSize = 11.sp)
+        }
     }
 }
 

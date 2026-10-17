@@ -8,6 +8,8 @@ import org.oncraft.social.engine.SocialApplier
 import org.oncraft.social.engine.SocialResult
 import org.oncraft.social.model.SocialActionId
 import org.oncraft.social.model.SocialConfig
+import org.oncraft.stat.model.StatDelta
+import org.oncraft.stat.model.StatId
 import org.oncraft.stat.model.StatConfig
 
 /**
@@ -114,7 +116,14 @@ class SocialSessionOrchestrator(
                     statConfig = statConfig
                 )
                 
-                val newQuestStats = socialApplied.playerStats + (usedKey to 1)
+                // TD-126: поймали с поличным — штраф +20 выгорания
+                val caughtBurnout = if (result.wasCaught) {
+                    mapOf("burnout" to ((act.questStats["burnout"] ?: 0) + 20))
+                } else {
+                    emptyMap()
+                }
+                
+                val newQuestStats = socialApplied.playerStats + (usedKey to 1) + caughtBurnout
                 
                 val updatedActivity = act.copy(
                     questStats = newQuestStats,

@@ -28,6 +28,11 @@ data class Action @JsonCreator constructor(
     // PUBLISH_EVENT
     @JsonProperty("eventType") val eventType: String? = null,
     @JsonProperty("payload") val payload: Map<String, String> = emptyMap(),
+    // SET_RESOURCE / ADD_RESOURCE (TD-121)
+    @JsonProperty("resourceId") val resourceId: String? = null,
+    @JsonProperty("resourceAmount") val resourceAmount: Int = 0,
+    // NO_SLEEP (TD-123)
+    @JsonProperty("threshold") val threshold: Int = 40,
     // STAT_ACTION (TD-120)
     @JsonProperty("statId") val statId: String? = null,
     @JsonProperty("multiplier") val multiplier: Int = 0,

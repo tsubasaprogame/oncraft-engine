@@ -269,6 +269,7 @@ class ActivitySlices(
                 playerId = playerId,
             )
             if (!result.advanced) return@withLock false
+
             applyRewards(result.pendingRewards)
             applyActions(result.pendingActions)
             writeActivities(result.newState)
@@ -306,7 +307,7 @@ class ActivitySlices(
 
     private suspend fun readPlayerState(): PlayerState.Active? {
         val current = playerEngine.current()
-        return (current as? Result.Success)?.value as? PlayerState.Active
+        return (current as? org.oncraft.core.errors.Result.Success)?.value as? PlayerState.Active
     }
 
     private suspend fun writeActivities(newState: ActivityState) {
@@ -333,6 +334,14 @@ class ActivitySlices(
     }
 
     private suspend fun applyActions(actions: List<Action>) {
+        // TD-121: собираем ресурсные действия для накопления
+        val resourceActions = actions.filter {
+            it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE
+        }
+        // Берём activeActivity один раз — нужен и для STAT_ACTION, и для ресурсов
+        val currentState = readPlayerState() ?: return
+        val activeActivity = currentState.activities.active.values.firstOrNull() ?: return
+
         for (action in actions) {
             when (action.type) {
                 ActionType.GIVE_CREDITS -> {
@@ -367,8 +376,6 @@ class ActivitySlices(
                     val multiplier = action.multiplier
                     
                     // Найти StatConfig для текущей activity
-                    val currentState = readPlayerState() ?: continue
-                    val activeActivity = currentState.activities.active.values.firstOrNull() ?: continue
                     val activity = registry.get(activeActivity.activityId)
                     val statConfigId = activity?.statConfigId ?: continue
                     val statConfig = statConfigs[statConfigId] ?: continue
@@ -398,8 +405,41 @@ class ActivitySlices(
                     
                     System.err.println("[StatAction] Roll d20=${ roll.raw}, bonus=${roll.bonus}, total=${roll.total}, multiplier=$multiplier, delta=$deltaAmount, $statIdRaw: $currentVal → $newVal")
                 }
+                // TD-121: SET_RESOURCE / ADD_RESOURCE — накапливаем в newQuestStats, применяем один раз
+                ActionType.SET_RESOURCE, ActionType.ADD_RESOURCE -> {
+                    // Уже обработаны в ресурсном блоке ниже
+                }
+                // TD-123: NO_SLEEP обрабатывается в ActivityEngine — игнорируем здесь
+                ActionType.NO_SLEEP -> {}
                 // TD-22-quest-corelib: quest-actions обрабатываются в engine — игнорируем здесь.
                 ActionType.ADD_QUEST_STAT, ActionType.SET_QUEST_MODE, ActionType.ROLL_QUEST_MODE -> {}
+            }
+        }
+
+        // TD-121: применяем накопленные изменения ресурсов один раз
+        if (resourceActions.isNotEmpty()) {
+            val newQuestStats: MutableMap<String, Int> = activeActivity.questStats.toMutableMap()
+            for (action in resourceActions) {
+                when (action.type) {
+                    ActionType.SET_RESOURCE -> {
+                        val rid: String = action.resourceId ?: continue
+                        newQuestStats[rid] = action.resourceAmount.coerceIn(0, 100)
+                    }
+                    ActionType.ADD_RESOURCE -> {
+                        val rid: String = action.resourceId ?: continue
+                        val current = newQuestStats[rid] ?: 0
+                        newQuestStats[rid] = (current + action.resourceAmount).coerceIn(0, 100)
+                    }
+                    else -> {}
+                }
+            }
+            val updatedActivity = activeActivity.copy(questStats = newQuestStats.toMap())
+            playerEngine.updateActive { playerState ->
+                playerState.copy(
+                    activities = playerState.activities.copy(
+                        active = playerState.activities.active + (activeActivity.activityId to updatedActivity)
+                    )
+                )
             }
         }
     }
