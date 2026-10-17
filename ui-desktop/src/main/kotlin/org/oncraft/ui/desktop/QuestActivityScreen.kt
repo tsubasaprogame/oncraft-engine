@@ -2,10 +2,14 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +49,8 @@ fun QuestActivityScreen(
     onConfirmSocial: (String?, org.oncraft.social.model.SocialActionSpec) -> Unit,
     finaleResult: FinaleResult?
 ) {
+    val showLoreArchive = remember { mutableStateOf(false) }
+
     // ── Финальный экран (показывается после завершения квеста) ──
     if (finaleResult != null) {
         Box(
@@ -104,43 +110,67 @@ fun QuestActivityScreen(
             .background(Color(0xFF0B1020))
     ) {
         // ═══════════════════════════════════════════
-        // ВЕРХНЯЯ ЧАСТЬ (Лог + Сцена)
+        // ВЕРХНЯЯ ЧАСТЬ (Сцена + Статус)
         // ═══════════════════════════════════════════
+        val currentDay = active?.let { act -> activity.steps.firstOrNull { it.id == act.currentStepId } }?.day ?: 1
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // ЛЕВО: Лог (35%)
-            Column(modifier = Modifier.weight(0.35f).fillMaxHeight().padding(16.dp)) {
-                SoundButton(
-                    onClick = onBack,
-                    modifier = Modifier.padding(bottom = 16.dp)
-                ) {
-                    Text("← Назад", color = Color(0xFF80CBC4), fontSize = 14.sp)
-                }
-                
-                Text(activity.title, color = Color(0xFFFFD54F), fontSize = 22.sp,
-                    modifier = Modifier.padding(bottom = 4.dp))
-                Text(activity.kind.name, color = Color.Gray, fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 16.dp))
-                
-                QuestLogPanel(entries = entries, modifier = Modifier.weight(1f).fillMaxWidth())
-            }
-
-            // ПРАВО: Сцена (65%)
+            
+            // ЛЕВО: ОСНОВНОЙ ЭКРАН (Сцена) - 65%
             Column(
                 modifier = Modifier
                     .weight(0.65f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
                     .padding(16.dp)
+                    .background(Color(0xFF0D111A), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .border(1.dp, Color(0xFF3E5063), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .padding(24.dp)
             ) {
-                Text(activity.description, color = Color.LightGray, fontSize = 14.sp,
-                    modifier = Modifier.padding(bottom = 24.dp))
-
                 val currentStep = active?.let { act -> activity.steps.firstOrNull { it.id == act.currentStepId } }
-                val sceneText = currentStep?.sceneText
-                if (sceneText != null && sceneText.isNotBlank()) {
-                    Text(sceneText, color = Color.White, fontSize = 15.sp,
-                        modifier = Modifier.padding(bottom = 24.dp))
+                val currentDay = currentStep?.day ?: 1
+                val displayDay = if (currentStep == null) "?" else currentDay.toString()
+
+                // Заголовок в стиле терминала
+                Text(
+                    "[ CORE_TERMINAL : day $displayDay ]",
+                    color = Color(0xFF5C7C9E),
+                    fontSize = 12.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+
+                // Сама сцена (КР2 атмосфера - крупный текст, моноширинный шрифт)
+                Text(
+                    text = activity.description,
+                    color = Color(0xFFB0C4DE), // Светло-стальной
+                    fontSize = 15.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.padding(bottom = 24.dp)
+                )
+
+                if (currentStep?.phase == StepPhase.DEBRIEF && statConfig != null) {
+                    TeamDebriefPanel(
+                        botStats = active?.botStats ?: emptyMap(),
+                        statConfig = statConfig
+                    )
+                    Spacer(Modifier.height(24.dp))
+                } else {
+                    val sceneText = currentStep?.sceneText
+                    if (sceneText != null && sceneText.isNotBlank()) {
+                        TypewriterText(
+                            text = sceneText,
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            modifier = Modifier.padding(bottom = 24.dp)
+                        )
+                    }
                 }
+                
+                Spacer(Modifier.weight(1f))
+            }
+
+            // ПРАВО: СТАТУС - 35%
+            Column(modifier = Modifier.weight(0.35f).fillMaxHeight().padding(top = 16.dp, end = 16.dp)) {
+                StatusPanel(active = active, currentDay = currentDay)
             }
         }
 
@@ -171,6 +201,7 @@ fun QuestActivityScreen(
                         StepPhase.SLEEP -> "СОН"
                         StepPhase.FORK -> "ВЫБОР"
                         StepPhase.FINALE -> "ФИНАЛ"
+                        StepPhase.DEBRIEF -> "СБОРКА"
                         StepPhase.NEUTRAL, null -> null
                     }
                     if (phaseLabel != null) {
@@ -178,41 +209,71 @@ fun QuestActivityScreen(
                             modifier = Modifier.padding(bottom = 6.dp))
                     }
 
-                    // Рендер choices
+                    val isSleepPhase = currentStep.phase == StepPhase.SLEEP
+                    val mustDoSocial = isSleepPhase && !isSocialUsedToday
+
+                    if (mustDoSocial) {
+                        Text("⚠️ Сначала сделайте социальное действие", color = Color.Red, fontSize = 12.sp,
+                            modifier = Modifier.padding(bottom = 8.dp))
+                    }
+
                     currentStep.choices.forEach { choice ->
-                        val label = if (currentStep.phase == StepPhase.SLEEP &&
-                                         choice.text.contains("Без сна")) {
-                            val current = active?.questStats?.get("stability")
-                                ?: statConfig?.schema?.findParameter(StatId.STABILITY)?.start
-                                ?: 15
-                            "${choice.text} · 🛡 $current/40"
+                        var isDisabled = mustDoSocial
+                        val isReadLog = choice.text.contains("Читать лог", ignoreCase = true)
+                        val label = if (currentStep.phase == StepPhase.SLEEP) {
+                            val text = choice.text
+                            if (text.contains("Рано")) {
+                                "$text · +100E, -10🔥"
+                            } else if (text.contains("Норма")) {
+                                "$text · +80E, -5🔥"
+                            } else if (text.contains("Поздно")) {
+                                "$text · +50E, полудействие"
+                            } else if (text.contains("Без сна")) {
+                                val stability = active?.questStats?.get("stability") ?: 15
+                                val noSleepNights = active?.noSleepNights ?: 0
+                                "$text · 🛡 $stability/40, +30E, +25🔥"
+                            } else {
+                                text
+                            }
                         } else {
                             choice.text
                         }
+
+                        // TD-122: «Без сна» — блокируем при noSleepNights >= 3
+                        if (currentStep.phase == StepPhase.SLEEP && choice.text.contains("Без сна")) {
+                            val noSleepNights = active?.noSleepNights ?: 0
+                            if (noSleepNights >= 3) isDisabled = true
+                        }
                         SoundButton(
-                            onClick = { onChooseChoice(choice.id) },
+                            onClick = {
+                                if (isReadLog) {
+                                    showLoreArchive.value = true
+                                } else if (!isDisabled) {
+                                    onChooseChoice(choice.id)
+                                }
+                            },
+                            enabled = !isDisabled || isReadLog,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                         ) {
-                            Text(label, color = Color.White)
+                            Text(label, color = if (isDisabled && !isReadLog) Color.Gray else Color.White)
                         }
                     }
-                }
-                
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoundButton(onClick = onAbandon) {
-                        Text("Отменить", color = Color(0xFFE57373))
-                    }
-                    SoundButton(onClick = onToggleTracked) {
-                        val text = if (active?.tracked == true) "Снять" else "Отслеживать"
-                        Text(text, color = Color(0xFF80CBC4))
+                } else {
+                    // Квест завершён, но мы всё ещё на экране
+                    Text("Квест завершён.", color = Color.LightGray, fontSize = 14.sp)
+                    SoundButton(onClick = onBack, modifier = Modifier.padding(top = 16.dp)) {
+                        Text("Вернуться в список заданий")
                     }
                 }
             }
 
             // ЦЕНТР: Социальные взаимодействия (35%)
             Column(modifier = Modifier.weight(0.35f).fillMaxHeight()) {
-                if (socialConfig != null && statConfig != null) {
+                val isPrologue = active?.currentStepId == "d0_prologue"
+                if (isPrologue) {
+                    Text("Команда появится после принятия контракта", color = Color.Gray, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
+                } else if (socialConfig != null && statConfig != null) {
                     SocialWizardPanel(
                         socialConfig = socialConfig,
                         statConfig = statConfig,
@@ -250,4 +311,55 @@ fun QuestActivityScreen(
             }
         }
     }
+
+    // ── Оверлей: Архив логов ──
+    if (showLoreArchive.value) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showLoreArchive.value = false }) {
+            androidx.compose.material3.Surface(
+                color = Color(0xFF0D111A),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+            ) {
+                Column(Modifier.width(700.dp).height(600.dp).padding(24.dp)) {
+                    Text("АРХИВ ЛОГОВ", color = Color(0xFFFFD54F),
+                        fontSize = 18.sp, modifier = Modifier.padding(bottom = 12.dp))
+                    QuestLogPanel(entries = entries, modifier = Modifier.weight(1f).fillMaxWidth())
+                    SoundButton(
+                        onClick = { showLoreArchive.value = false },
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                    ) {
+                        Text("Закрыть архив")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Эффект печатной машинки: текст появляется по одной букве.
+ */
+@Composable
+fun TypewriterText(
+    text: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier
+) {
+    val displayedText = remember { mutableStateOf("") }
+    
+    LaunchedEffect(text) {
+        displayedText.value = ""
+        for (char in text) {
+            displayedText.value += char
+            kotlinx.coroutines.delay(15)
+        }
+    }
+
+    Text(
+        text = displayedText.value,
+        color = color,
+        fontSize = fontSize,
+        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+        modifier = modifier
+    )
 }

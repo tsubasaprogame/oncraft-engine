@@ -94,6 +94,7 @@ import org.oncraft.activity.engine.QuestLogBuilder
 import org.oncraft.activity.engine.FinaleResolver
 import org.oncraft.activity.model.FinaleResult
 import org.oncraft.activity.model.StepPhase
+import org.oncraft.activity.model.FinaleType
 
 fun main() = application {
     val windowState = rememberWindowState(
@@ -1631,17 +1632,44 @@ navState.currentFacilityId = null
                                     
                                 val isSocialUsedToday = activeActivity?.questStats?.get("social_used_day_$currentStepDay") == 1
 
-                                val logEntries = QuestLogBuilder.build(
-                                    activity = activity,
-                                    flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
-                                    questMode = activeActivity?.questMode,
-                                    playerId = root.session.playerEngine.playerId,
-                                    startedAtTick = activeActivity?.startedAtTick ?: 0L,
-                                    currentDay = currentStepDay
-                                )
+                                // TD-125: вынести entries перед QuestActivityScreen
+                                val entries = remember(activeActivity, player?.flags, root.session.playerEngine.playerId, activeActivity?.currentStepId) {
+                                    if (activity != null) {
+                                        QuestLogBuilder.build(
+                                            activity = activity,
+                                            flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
+                                            questMode = activeActivity?.questMode,
+                                            playerId = root.session.playerEngine.playerId,
+                                            startedAtTick = activeActivity?.startedAtTick ?: 0L,
+                                            currentDay = currentStepDay
+                                        )
+                                    } else emptyList()
+                                }
 
                                 // TD-125: состояние финала квеста
-                                var finaleResult by remember { mutableStateOf<FinaleResult?>(null) }
+                                // Восстанавливаем финал из флагов игрока при повторном входе
+                                val activePlayer = player as? org.oncraft.player.model.PlayerState.Active
+                                val flags = activePlayer?.flags ?: emptySet()
+                                val restoredFinaleType = flags
+                                    .filter { it.startsWith("finale_") }
+                                    .firstOrNull()
+                                    ?.removePrefix("finale_")
+                                    ?.let { FinaleType.valueOf(it) }
+                                
+                                var finaleResult by remember(activityId, activeActivity?.currentStepId, restoredFinaleType) {
+                                    val activeAct = activeActivity
+                                    val curStep = activeAct?.let { act ->
+                                        activity.steps.firstOrNull { step -> step.id == act.currentStepId }
+                                    }
+                                    
+                                    // Если квест завершён (activeActivity == null) ИЛИ мы на финальном шаге —
+                                    // восстанавливаем финал из флагов
+                                    val savedType = if (activeAct == null || curStep?.phase == StepPhase.FINALE) {
+                                        restoredFinaleType
+                                    } else null
+                                    
+                                    mutableStateOf(savedType?.let { FinaleResolver.createResultByType(it) })
+                                }
 
                                 // Текущий шаг для проверки финала
                                 val currentStep = activeActivity?.let { act ->
@@ -1651,7 +1679,7 @@ navState.currentFacilityId = null
                                 QuestActivityScreen(
                                     activity = activity,
                                     active = activeActivity,
-                                    entries = logEntries,
+                                    entries = entries,
                                     statConfig = statConfig,
                                     socialConfig = socialConfig,
                                     socialCandidates = socialCandidates,
@@ -1666,9 +1694,17 @@ navState.currentFacilityId = null
                                         // Проверяем, не финальный ли шаг — считаем финал ДО закрытия
                                         if (currentStep?.phase == StepPhase.FINALE &&
                                             activeActivity != null && statConfig != null) {
-                                            val threshold = statConfig.schema.teamThreshold(1) ?: 240
+                                            val threshold = statConfig.schema.teamThreshold(4) ?: 930
                                             val result = FinaleResolver.resolve(activeActivity, statConfig, threshold)
                                             finaleResult = result
+                                            
+                                            // СОХРАНЯЕМ ФИНАЛ В ФЛАГИ, ЧТОБЫ ОН НЕ ПОТЕРЯЛСЯ
+                                            val finaleFlag = "finale_${result.type.name}"
+                                            scope.launch {
+                                                root.session.playerEngine.updateActive { state ->
+                                                    state.copy(flags = state.flags + finaleFlag)
+                                                }
+                                            }
                                         }
                                         scope.launch {
                                             root.session.activitySlices.chooseStep(activityId, choiceId)

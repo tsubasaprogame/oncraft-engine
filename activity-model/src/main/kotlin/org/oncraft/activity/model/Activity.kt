@@ -53,7 +53,9 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("socialConfigId") val socialConfigId: String? = null,
     @JsonProperty("sleepOptions")   val sleepOptions: List<SleepOption> = emptyList(),
     @JsonProperty("bidSpec")        val bidSpec: BidSpec? = null,
-    @JsonProperty("maxSleepDebt")   val maxSleepDebt: Int = 3
+    @JsonProperty("maxSleepDebt")   val maxSleepDebt: Int = 3,
+    // TD-125: подсказки системы, выбираются детерминированно по playerId+day
+    @JsonProperty("tips")           val tips: List<String> = emptyList()
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

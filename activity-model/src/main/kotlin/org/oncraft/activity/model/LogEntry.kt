@@ -17,9 +17,10 @@ data class LogEntry(
 
 /**
  * Голос реплики. Порядок ordinal определяет порядок отображения
- * внутри одного дня: author → customer → compiler.
+ * внутри одного дня: system → author → customer → compiler.
  */
 enum class Voice {
+    SYSTEM,
     AUTHOR,
     CUSTOMER,
     COMPILER

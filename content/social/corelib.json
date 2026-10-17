@@ -26,7 +26,8 @@
         "requiresTarget": true,
         "cost": {
           "deltas": [
-            {"id": "bid", "amount": 5}
+            {"id": "bid", "amount": 5},
+            {"id": "burnout", "amount": 5}
           ]
         },
         "effects": [
@@ -45,7 +46,8 @@
         "requiresTarget": true,
         "cost": {
           "deltas": [
-            {"id": "bid", "amount": -5}
+            {"id": "bid", "amount": -5},
+            {"id": "burnout", "amount": 10}
           ]
         },
         "effects": [

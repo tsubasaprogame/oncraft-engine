@@ -8,7 +8,7 @@
       "1": 240,
       "2": 440,
       "3": 690,
-      "4": 930
+      "4": 400
     },
     "active": [
       "stability",
@@ -18,7 +18,7 @@
     "parameters": [
       {
         "id": "stability",
-        "name": "Stability",
+        "name": "Стабильность",
         "icon": "1",
         "displayOrder": 1,
         "start": 15,
@@ -26,7 +26,7 @@
       },
       {
         "id": "speed",
-        "name": "Speed",
+        "name": "Скорость",
         "icon": "2",
         "displayOrder": 2,
         "start": 15,
@@ -34,7 +34,7 @@
       },
       {
         "id": "compat",
-        "name": "Compatibility",
+        "name": "Совместимость",
         "icon": "3",
         "displayOrder": 3,
         "start": 15,

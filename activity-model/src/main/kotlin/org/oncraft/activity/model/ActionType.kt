@@ -17,4 +17,9 @@ enum class ActionType {
     ROLL_QUEST_MODE, // d20: 1..10 → "lies", 11..20 → "truth"
     // TD-120: stat-action (d20 roll * multiplier → questStats)
     STAT_ACTION,     // statId, multiplier
+    // TD-121: resource actions (energy/burnout — без кубика)
+    SET_RESOURCE,    // resourceId, value (жестко)
+    ADD_RESOURCE,    // resourceId, amount (прибавка)
+    // TD-123: no-sleep roll (stability check)
+    NO_SLEEP         // threshold (default 40)
 }

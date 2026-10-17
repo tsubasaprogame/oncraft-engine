@@ -54,7 +54,15 @@ object QuestLogBuilder {
         val entries = mutableListOf<LogEntry>()
 
         for (day in 1..currentDay) {
-            // Author
+            // 1. Подсказка системы (раз в день, детерминированно)
+            val tips = activity.tips
+            if (tips.isNotEmpty()) {
+                val tipIndex = kotlin.math.abs((playerId.hashCode() + day * 31)) % tips.size
+                val tip = tips[tipIndex]
+                entries += LogEntry(day, Voice.SYSTEM, tip)
+            }
+
+            // 2. Author
             val flag = AuthorLineResolver.extractFlag(flags, day)
             val authorLine = AuthorLineResolver.resolve(activity, day, mode, flag)
             if (!authorLine.isNullOrBlank()) {
