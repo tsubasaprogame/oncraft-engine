@@ -5,6 +5,7 @@ plugins {
 dependencies {
     api(project(":core"))
     api(project(":entity-model"))
+    api(project(":stat-model"))
     api(libs.jackson.databind)
     implementation(libs.jackson.module.kotlin)
     testImplementation(libs.kotlin.test)

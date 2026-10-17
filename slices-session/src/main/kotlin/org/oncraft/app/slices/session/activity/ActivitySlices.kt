@@ -48,6 +48,7 @@ class ActivitySlices(
     private val eventBus: EventBus,
     private val playerId: String,
     private val itemChecker: ItemChecker,
+    private val statConfigs: Map<String, org.oncraft.stat.model.StatConfig>,
 ) {
 
     private val channel = Channel<GameEvent>(Channel.UNLIMITED)
@@ -358,6 +359,44 @@ class ActivitySlices(
                 }
                 ActionType.PUBLISH_EVENT -> {
                     // TODO шаг 4c: маппинг eventType -> GameEvent.
+                }
+                ActionType.STAT_ACTION -> {
+                    // TD-120: d20 roll + multiplier -> questStats
+                    val statIdRaw = action.statId ?: continue
+                    val statId = org.oncraft.stat.model.StatId(statIdRaw)
+                    val multiplier = action.multiplier
+                    
+                    // Найти StatConfig для текущей activity
+                    val currentState = readPlayerState() ?: continue
+                    val activeActivity = currentState.activities.active.values.firstOrNull() ?: continue
+                    val activity = registry.get(activeActivity.activityId)
+                    val statConfigId = activity?.statConfigId ?: continue
+                    val statConfig = statConfigs[statConfigId] ?: continue
+                    
+                    // Бросок d20
+                    val rng = kotlin.random.Random.Default  // MVP: unseed random
+                    val roll = org.oncraft.stat.engine.StatEngine.roll(statId, statConfig.roll, rng)
+                    
+                    // Дельта = бросок * множитель
+                    val deltaAmount = roll.total * multiplier
+                    
+                    // Применить к questStats
+                    val currentVal = activeActivity.questStats[statIdRaw] 
+                        ?: statConfig.schema.parameters.find { it.id == statId }?.start ?: 0
+                    val newVal = currentVal + deltaAmount
+                    
+                    val newQuestStats = activeActivity.questStats + (statIdRaw to newVal)
+                    val updatedActivity = activeActivity.copy(questStats = newQuestStats)
+                    
+                    playerEngine.updateActive { playerState ->
+                        playerState.copy(
+                            activities = playerState.activities.copy(
+                                active = playerState.activities.active + (activeActivity.activityId to updatedActivity)
+                            )
+                        )
+                    }
+                    
+                    System.err.println("[StatAction] Roll d20=${ roll.raw}, bonus=${roll.bonus}, total=${roll.total}, multiplier=$multiplier, delta=$deltaAmount, $statIdRaw: $currentVal → $newVal")
                 }
                 // TD-22-quest-corelib: quest-actions обрабатываются в engine — игнорируем здесь.
                 ActionType.ADD_QUEST_STAT, ActionType.SET_QUEST_MODE, ActionType.ROLL_QUEST_MODE -> {}

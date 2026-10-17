@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -177,6 +178,40 @@ fun SettingsDialog(
                     label = "Свободный",
                     selected = settings.overloadMode == "free",
                     onClick = { onSettingsChange(settings.copy(overloadMode = "free")) }
+                )
+            }
+
+            // TD-22-quest-corelib: debug-панель для резолверов.
+            Text(
+                "Debug-панель",
+                color = Color(0xFFB0BEC5),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val checked = settings.debugMode
+                val color = if (checked) Color(0xFF4CAF50) else Color(0xFF757575)
+                Box(
+                    modifier = Modifier
+                        .width(32.dp)
+                        .height(20.dp)
+                        .background(color, RoundedCornerShape(10.dp))
+                        .clickable { onSettingsChange(settings.copy(debugMode = !checked)) }
+                        .padding(2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.White, RoundedCornerShape(8.dp))
+                            .align(Alignment.CenterStart)
+                            .offset(x = if (checked) 10.dp else 0.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (checked) "ВКЛ" else "ВЫКЛ",
+                    color = Color(0xFF90A4AE),
+                    fontSize = 12.sp,
                 )
             }
 

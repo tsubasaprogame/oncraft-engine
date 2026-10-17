@@ -31,6 +31,8 @@ dependencies {
     api(project(":event-model"))
     api(project(":event-engine"))
     api(project(":reputation-engine"))
+    implementation(project(":social-engine"))
+    implementation(project(":stat-engine"))
     implementation(libs.kotlin.coroutines.core)
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

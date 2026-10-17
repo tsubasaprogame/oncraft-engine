@@ -28,4 +28,7 @@ data class Action @JsonCreator constructor(
     // PUBLISH_EVENT
     @JsonProperty("eventType") val eventType: String? = null,
     @JsonProperty("payload") val payload: Map<String, String> = emptyMap(),
+    // STAT_ACTION (TD-120)
+    @JsonProperty("statId") val statId: String? = null,
+    @JsonProperty("multiplier") val multiplier: Int = 0,
 )

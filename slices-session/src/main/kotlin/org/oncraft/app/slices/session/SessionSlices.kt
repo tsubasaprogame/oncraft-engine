@@ -57,6 +57,7 @@ data class SessionSlices(
     val marketSlices: MarketSlices,
     val reputationEngine: ReputationEngine,
     val lootRoller: LootRoller,
+    val socialOrchestrator: SocialSessionOrchestrator,
 ) {
     companion object {
         private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
@@ -107,6 +108,7 @@ data class SessionSlices(
                 eventBus = core.eventBus,
                 playerId = "local_player",
                 itemChecker = itemChecker,
+                statConfigs = registry.statConfigs,
             )
             core.eventBus.subscribe(EventListener { event ->
                 activitySlices.enqueue(event)
@@ -238,6 +240,14 @@ data class SessionSlices(
                     sessionCache.get(systemId)?.state
                 }
             )
+
+            // TD-119: SocialSessionOrchestrator — оркестратор социальных действий.
+            // candidateProvider = default (solo bots). В coop — переопределить.
+            val socialOrchestrator = SocialSessionOrchestrator(
+                playerEngine = playerEngine,
+                eventBus = core.eventBus
+            )
+
             // 6. Заглушки
             val aggregateTicker = AggregateTicker.NOOP
             val runtimeFactory = SystemRuntimeFactory.ROUND_TRIP_NOOP
@@ -258,6 +268,7 @@ data class SessionSlices(
                 marketSlices = marketSlices,
                 reputationEngine = reputationEngine,
                 lootRoller = lootRoller,
+                socialOrchestrator = socialOrchestrator,
             )
 }
 }

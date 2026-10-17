@@ -105,7 +105,11 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = TimeDayPassedEvent::class, name = "world.time_day_passed"),
     JsonSubTypes.Type(value = FactionControlChangedEvent::class, name = "world.faction_control_changed"),
     JsonSubTypes.Type(value = SystemDiscoveredEvent::class, name = "world.system_discovered"),
-    JsonSubTypes.Type(value = WorldEventOccurredEvent::class, name = "world.event_occurred")
+    JsonSubTypes.Type(value = WorldEventOccurredEvent::class, name = "world.event_occurred"),
+    // Social (TD-119)
+    JsonSubTypes.Type(value = SocialActionAppliedEvent::class, name = "social.action_applied"),
+    JsonSubTypes.Type(value = CaughtLyingEvent::class,         name = "social.caught_lying"),
+    JsonSubTypes.Type(value = CaughtStealingEvent::class,      name = "social.caught_stealing")
 )
 sealed interface GameEvent {
     val eventId: String

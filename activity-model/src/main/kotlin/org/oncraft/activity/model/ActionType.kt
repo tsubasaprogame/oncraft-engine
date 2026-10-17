@@ -15,4 +15,6 @@ enum class ActionType {
     ADD_QUEST_STAT,  // key, amount (delta)
     SET_QUEST_MODE,  // value (mode name)
     ROLL_QUEST_MODE, // d20: 1..10 → "lies", 11..20 → "truth"
+    // TD-120: stat-action (d20 roll * multiplier → questStats)
+    STAT_ACTION,     // statId, multiplier
 }

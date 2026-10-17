@@ -14,7 +14,8 @@ data class AppSettings @JsonCreator constructor(
     @JsonProperty("uiVolume") val uiVolume: Float = 0.8f,
     @JsonProperty("combatVolume") val combatVolume: Float = 0.8f,
     @JsonProperty("language") val language: String = "en",
-    @JsonProperty("overloadMode") val overloadMode: String = "hull"
+    @JsonProperty("overloadMode") val overloadMode: String = "hull",
+    @JsonProperty("debugMode") val debugMode: Boolean = false
 ) {
     init {
         require(masterVolume in 0f..1f) { "masterVolume must be in [0,1]" }

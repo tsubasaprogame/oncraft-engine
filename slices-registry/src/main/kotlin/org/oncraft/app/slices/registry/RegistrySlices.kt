@@ -15,6 +15,8 @@ import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.market.model.Market
+import org.oncraft.social.model.SocialConfig
+import org.oncraft.stat.model.StatConfig
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
 import org.oncraft.content.validator.BlueprintValidator
@@ -44,6 +46,8 @@ data class RegistrySlices(
     val asset: AssetRegistry,
     val activity: ActivityRegistry,
     val market: Map<String, Market>,
+    val statConfigs: Map<String, StatConfig>,
+    val socialConfigs: Map<String, SocialConfig>,
 ) {
     companion object {
         fun load(
@@ -149,6 +153,24 @@ data class RegistrySlices(
             }
             System.err.println("Loaded ${market.size} markets")
 
+            val statConfigs: Map<String, StatConfig> = try {
+                (content.statConfigSource.load() as? Result.Success)?.value
+                    ?: emptyMap()
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load stat configs: ${e.message}")
+                emptyMap()
+            }
+            System.err.println("Loaded ${statConfigs.size} stat configs")
+
+            val socialConfigs: Map<String, SocialConfig> = try {
+                (content.socialConfigSource.load() as? Result.Success)?.value
+                    ?: emptyMap()
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load social configs: ${e.message}")
+                emptyMap()
+            }
+            System.err.println("Loaded ${socialConfigs.size} social configs")
+
             System.err.println("Loaded ${template.size()} templates")
             System.err.println("Loaded ${faction.size()} factions")
             System.err.println("Loaded ${blueprint.size()} blueprints")
@@ -182,6 +204,8 @@ data class RegistrySlices(
                 asset = asset,
                 activity = activity,
                 market = market,
+                statConfigs = statConfigs,
+                socialConfigs = socialConfigs,
             )
         }
 
