@@ -61,6 +61,16 @@ compose.desktop {
             "-Doncraft.stats.dir=../content/stats",
             "-Doncraft.social.dir=../content/social"
         )
+
+        nativeDistributions {
+            targetFormats(
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe,
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi
+            )
+            packageName = "OnCraft"
+            packageVersion = "1.0.0"
+            description = "OnCraft - Space RPG"
+        }
     }
 }
 
