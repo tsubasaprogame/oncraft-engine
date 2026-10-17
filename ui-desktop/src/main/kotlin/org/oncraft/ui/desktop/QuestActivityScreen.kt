@@ -41,6 +41,7 @@ fun QuestActivityScreen(
     socialConfig: org.oncraft.social.model.SocialConfig?,
     socialCandidates: List<String>,
     isSocialUsedToday: Boolean,
+    playerId: String,
     onAccept: () -> Unit,
     onChooseChoice: (choiceId: String) -> Unit,
     onBack: () -> Unit,
@@ -127,7 +128,7 @@ fun QuestActivityScreen(
             ) {
                 val currentStep = active?.let { act -> activity.steps.firstOrNull { it.id == act.currentStepId } }
                 val currentDay = currentStep?.day ?: 1
-                val displayDay = if (currentStep == null) "?" else currentDay.toString()
+                val displayDay = if (currentStep == null) "5" else currentDay.toString()
 
                 // Заголовок в стиле терминала
                 Text(
@@ -146,6 +147,23 @@ fun QuestActivityScreen(
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     modifier = Modifier.padding(bottom = 24.dp)
                 )
+
+                // Атмосферное событие
+                val ambientPool = activity.ambientEvents[currentStep?.phase?.name] ?: emptyList()
+                val ambientText = if (ambientPool.isNotEmpty()) {
+                    val index = kotlin.math.abs((playerId.hashCode() + currentDay * 17)) % ambientPool.size
+                    ambientPool[index]
+                } else null
+
+                if (ambientText != null) {
+                    Text(
+                        text = "> $ambientText",
+                        color = Color(0xFF5C7C9E),
+                        fontSize = 12.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
 
                 if (currentStep?.phase == StepPhase.DEBRIEF && statConfig != null) {
                     TeamDebriefPanel(
@@ -170,7 +188,8 @@ fun QuestActivityScreen(
 
             // ПРАВО: СТАТУС - 35%
             Column(modifier = Modifier.weight(0.35f).fillMaxHeight().padding(top = 16.dp, end = 16.dp)) {
-                StatusPanel(active = active, currentDay = currentDay)
+                val displayDay = if (active == null) 5 else currentDay
+                StatusPanel(active = active, currentDay = displayDay)
             }
         }
 
@@ -274,11 +293,13 @@ fun QuestActivityScreen(
                     Text("Команда появится после принятия контракта", color = Color.Gray, fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
                 } else if (socialConfig != null && statConfig != null) {
+                    val currentEnergy = active?.questStats?.get("energy") ?: 100
                     SocialWizardPanel(
                         socialConfig = socialConfig,
                         statConfig = statConfig,
                         candidates = socialCandidates,
                         isUsedToday = isSocialUsedToday,
+                        currentEnergy = currentEnergy,
                         onConfirm = onConfirmSocial
                     )
                 } else {

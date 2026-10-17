@@ -578,9 +578,9 @@ class ActivityEngine(
     }
 
     /**
-     * TD-128: мгновенная смерть при Выгорании > 100.
-     * Если burnout превысил 100 и игрок не на финальном шаге —
-     * принудительно переводим на FINALE шаг.
+     * TD-128: смертельный предел при Выгорании > 120.
+     * Сон может снизить burnout (до -15), но если после всех действий
+     * он превысил 120 — игрок сгорает и попадает на финал.
      */
     private fun checkBurnoutDeath(
         state: ActivityState,
@@ -591,7 +591,7 @@ class ActivityEngine(
         val burnout = active.questStats["burnout"] ?: 0
         val currentStep = activity.stepById(active.currentStepId)
 
-        if (burnout > 100 && currentStep?.phase != StepPhase.FINALE) {
+        if (burnout > 120 && currentStep?.phase != StepPhase.FINALE) {
             val finalStep = activity.steps.firstOrNull { it.phase == StepPhase.FINALE }
             if (finalStep != null) {
                 return state.withActive(active.copy(currentStepId = finalStep.id))

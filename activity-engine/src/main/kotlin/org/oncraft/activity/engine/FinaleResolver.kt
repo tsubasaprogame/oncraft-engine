@@ -8,25 +8,19 @@ import org.oncraft.stat.model.StatConfig
 /**
  * Разрешение финала квеста.
  *
- * Принимает ActiveActivity (questStats, botStats, flags) и StatConfig,
- * вычисляет Σ активных параметров игрока + 3 ботов и определяет тип финала.
+ * Принимает ActiveActivity (questStats + botStats) и StatConfig,
+ * вычисляет Σ активных параметров команды и определяет тип финала.
  *
- * Приоритет финалов (от высшего к низшему):
+ * Жёсткая иерархия (от высшего к низшему):
  *   1. BURNED_OUT    — burnout > 100
- *   2. OWN           — burnout 90..100 + clean (no lies/steals)
- *   3. TOGETHER      — teamSum >= threshold + clean
- *   4. CRACKED       — teamSum >= threshold + lied or stolen
+ *   2. OWN           — burnout 90..100 + caught_lying < 2
+ *   3. TOGETHER      — teamSum >= threshold + clean (0 лжей, 0 краж)
+ *   4. CRACKED       — teamSum >= threshold + lied/stolen
  *   5. ALMOST        — teamSum >= threshold - 50
- *   6. ITEM_FAIL     — min(param) < 25 (игрок ИЛИ хотя бы один бот)
+ *   6. ITEM_FAIL     — min(param игрока) < 25
  *   7. DEAD_ENGINE   — fallback
- *
- * MVP: burnout берётся из questStats["burnout"],
- * flags "caught_lying"/"caught_stealing" — из questStats keys.
- * В будущем: flags из PlayerState, burnout из отдельного счётчика.
  */
 object FinaleResolver {
-
-    private val BOT_IDS = listOf("bot_1", "bot_2", "bot_3")
 
     /**
      * Разрешить финал по состоянию квеста.
@@ -34,101 +28,52 @@ object FinaleResolver {
      * @param active          ActiveActivity с questStats + botStats
      * @param statConfig      StatConfig для определения активных параметров
      * @param teamThreshold   порог для команды (из StatSchema.teamThresholds[4])
+     * @param playerFlags     флаги игрока из PlayerState (caught_lying, caught_stealing и т.д.)
      *
      * @return FinaleResult — тип, заголовок, текст, isSuccess
      */
     fun resolve(
         active: ActiveActivity,
         statConfig: StatConfig,
-        teamThreshold: Int
+        teamThreshold: Int,
+        playerFlags: Set<String> = emptySet()
     ): FinaleResult {
-        val burnout = active.questStats["burnout"] ?: 0
-        val hasLied = active.questStats.containsKey("caught_lying")
-        val hasStolen = active.questStats.containsKey("caught_stealing")
-        val isClean = !hasLied && !hasStolen
+        try {
+            val activeParams = statConfig.schema.activeParameters()
+            if (activeParams.isEmpty()) return createResultByType(FinaleType.DEAD_ENGINE)
 
-        val activeParams = statConfig.schema.activeParameters()
+            val playerSum = activeParams.sumOf { active.questStats[it.id.raw] ?: it.start }
 
-        // Σ игрока
-        val playerSum = activeParams.sumOf {
-            active.questStats[it.id.raw] ?: it.start
-        }
+            // ЗАЩИТА: если botStats null, считаем как 0
+            val safeBotStats = active.botStats ?: emptyMap()
+            val botSum = safeBotStats.values.sumOf { bot ->
+                activeParams.sumOf { bot[it.id.raw] ?: it.start }
+            }
+            val teamSum = playerSum + botSum
 
-        // Σ ботов (fallback на start, если бот не получал действий)
-        val botSum = BOT_IDS.sumOf { botId ->
-            val stats = active.botStats[botId] ?: emptyMap()
-            activeParams.sumOf { stats[it.id.raw] ?: it.start }
-        }
+            val playerMinParam = activeParams.minOf { active.questStats[it.id.raw] ?: it.start }
 
-        // Итоговый Σ команды (игрок + 3 бота)
-        val teamSum = playerSum + botSum
+            val burnout = active.questStats["burnout"] ?: 0
+            val caughtLyingCount = playerFlags.count { it == "caught_lying" }
+            val hasStolen = playerFlags.contains("caught_stealing")
+            val isClean = caughtLyingCount == 0 && !hasStolen
 
-        // Личный провал: хотя бы у одного бота ИЛИ у игрока параметр < 25
-        val playerMinParam = activeParams.minOf {
-            active.questStats[it.id.raw] ?: it.start
-        }
-        val anyBotFails = BOT_IDS.any { botId ->
-            val stats = active.botStats[botId] ?: emptyMap()
-            activeParams.any { (stats[it.id.raw] ?: it.start) < 25 }
-        }
+            // Приоритеты
+            if (burnout > 100) return createResultByType(FinaleType.BURNED_OUT)
+            if (burnout in 90..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN)
 
-        // Приоритет: Сгорел > Свой > Вместе > Почти > С трещиной > Провал > Мёртвый
-        return when {
-            // 1. Сгорел — burnout критический
-            burnout > 100 -> FinaleResult(
-                type = FinaleType.BURNED_OUT,
-                title = "Сгорел",
-                text = "Ты не дождался дедлайна. Ты упал раньше. Монитор горит. Ты — нет.",
-                isSuccess = false
-            )
+            if (teamSum >= teamThreshold) {
+                return if (isClean) createResultByType(FinaleType.TOGETHER)
+                else createResultByType(FinaleType.CRACKED)
+            }
 
-            // 2. Свой — выгорел, но чист
-            burnout in 90..100 && isClean -> FinaleResult(
-                type = FinaleType.OWN,
-                title = "Свой",
-                text = "Ты дошёл. Ты один. Ты выгорел. Ты не сдал. Ты — свой.",
-                isSuccess = true
-            )
+            if (teamSum >= teamThreshold - 50) return createResultByType(FinaleType.ALMOST)
+            if (playerMinParam < 25) return createResultByType(FinaleType.ITEM_FAIL)
 
-            // 3. Вместе — teamSum >= threshold + clean
-            teamSum >= teamThreshold && isClean -> FinaleResult(
-                type = FinaleType.TOGETHER,
-                title = "Вместе",
-                text = "Ты сдал. Они сдали. Никто не соврал. Это редкость. Это не награда. Это просто факт.",
-                isSuccess = true
-            )
-
-            // 4. С трещиной — teamSum >= threshold + lied/stolen
-            teamSum >= teamThreshold -> FinaleResult(
-                type = FinaleType.CRACKED,
-                title = "С трещиной",
-                text = "Ты сдал. Кто-то — не ты — врал. Все получили результат. Один — с трещиной.",
-                isSuccess = true
-            )
-
-            // 5. Почти — близко к порогу
-            teamSum >= teamThreshold - 50 -> FinaleResult(
-                type = FinaleType.ALMOST,
-                title = "Почти",
-                text = "Ты почти. Не хватило одной ночи. Или одной правды. Или одного человека.",
-                isSuccess = false
-            )
-
-            // 6. Провал по предмету — min(param) < 25 (игрок ИЛИ бот)
-            playerMinParam < 25 || anyBotFails -> FinaleResult(
-                type = FinaleType.ITEM_FAIL,
-                title = "Провал по предмету",
-                text = "Двое сдали. Один — нет. У одного параметр <25. Это не команда. Это двое и один.",
-                isSuccess = false
-            )
-
-            // 7. Мёртвый движок — fallback
-            else -> FinaleResult(
-                type = FinaleType.DEAD_ENGINE,
-                title = "Мёртвый движок",
-                text = "Заказчик ушёл. Без письма. Без объяснений. Просто тишина. corelib остаётся мёртвым. Ветка закрыта.",
-                isSuccess = false
-            )
+            return createResultByType(FinaleType.DEAD_ENGINE)
+        } catch (e: Exception) {
+            println("!!! ОШИБКА В FINALERESOLVER: ${e.stackTraceToString()}")
+            return createResultByType(FinaleType.DEAD_ENGINE)
         }
     }
 

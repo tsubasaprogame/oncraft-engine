@@ -1676,6 +1676,36 @@ navState.currentFacilityId = null
                                     activity.steps.firstOrNull { it.id == act.currentStepId }
                                 }
 
+                                // АВТО-ФИНАЛ: если шаг потерян (квест завершён) или мы на финале —
+                                // но результат ещё не посчитан и не сохранён в флагах
+                                LaunchedEffect(currentStep?.id, activeActivity?.currentStepId) {
+                                    try {
+                                        if (activeActivity != null && finaleResult == null) {
+                                            if (currentStep == null || currentStep.phase == StepPhase.FINALE) {
+                                                val config = statConfig
+                                                if (config != null && activity != null) {
+                                                    val threshold = config.schema.teamThreshold(4) ?: 400
+                                                    val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
+
+                                                    val result = FinaleResolver.resolve(activeActivity, config, threshold, flags)
+                                                    finaleResult = result
+
+                                                    if (flags.none { it.startsWith("finale_") }) {
+                                                        scope.launch {
+                                                            root.session.playerEngine.updateActive { state ->
+                                                                state.copy(flags = state.flags + "finale_${result.type.name}")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        println("!!! ОШИБКА В LAUNCHEDEFFECT: ${e.stackTraceToString()}")
+                                        finaleResult = FinaleResolver.createResultByType(FinaleType.DEAD_ENGINE)
+                                    }
+                                }
+
                                 QuestActivityScreen(
                                     activity = activity,
                                     active = activeActivity,
@@ -1684,6 +1714,7 @@ navState.currentFacilityId = null
                                     socialConfig = socialConfig,
                                     socialCandidates = socialCandidates,
                                     isSocialUsedToday = isSocialUsedToday,
+                                    playerId = root.session.playerEngine.playerId,
                                     finaleResult = finaleResult,
                                     onAccept = {
                                         scope.launch {
@@ -1692,10 +1723,15 @@ navState.currentFacilityId = null
                                     },
                                     onChooseChoice = { choiceId ->
                                         // Проверяем, не финальный ли шаг — считаем финал ДО закрытия
-                                        if (currentStep?.phase == StepPhase.FINALE &&
+                                        val choice = currentStep?.choices?.firstOrNull { it.id == choiceId }
+                                        val isFinalStep = currentStep?.phase == StepPhase.FINALE ||
+                                            choice?.nextStepId == null
+                                        
+                                        if (isFinalStep &&
                                             activeActivity != null && statConfig != null) {
                                             val threshold = statConfig.schema.teamThreshold(4) ?: 930
-                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold)
+                                            val playerFlags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
+                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold, playerFlags)
                                             finaleResult = result
                                             
                                             // СОХРАНЯЕМ ФИНАЛ В ФЛАГИ, ЧТОБЫ ОН НЕ ПОТЕРЯЛСЯ
