@@ -18,10 +18,10 @@ data class AppConfig(
     companion object {
         fun default(): AppConfig {
             val saveDir = Paths.get(
-                System.getProperty("oncraft.saves.dir") ?: "saves"
+                System.getProperty("oncraft.saves.dir") ?: "../saves"
             )
             val systemsDir = Paths.get(
-                System.getProperty("oncraft.systems.dir") ?: "content/systems"
+                System.getProperty("oncraft.systems.dir") ?: "../content/systems"
             )
             return AppConfig(
                 baseDir = Paths.get("."),
@@ -39,15 +39,15 @@ data class AppConfig(
             val baseDir = try {
                 val argPath = args.getOrElse(0) { "" }
                 if (argPath.isNotBlank()) Paths.get(argPath)
-                else Paths.get(System.getProperty("oncraft.quests.dir") ?: "quests")
+                else Paths.get(System.getProperty("oncraft.quests.dir") ?: "../quests")
             } catch (e: Exception) {
-                Paths.get("quests")
+                Paths.get("../quests")
             }
             val saveDir = Paths.get(
-                System.getProperty("oncraft.saves.dir") ?: "saves"
+                System.getProperty("oncraft.saves.dir") ?: "../saves"
             )
             val systemsDir = Paths.get(
-                System.getProperty("oncraft.systems.dir") ?: "content/systems"
+                System.getProperty("oncraft.systems.dir") ?: "../content/systems"
             )
             return AppConfig(
                 baseDir = baseDir,

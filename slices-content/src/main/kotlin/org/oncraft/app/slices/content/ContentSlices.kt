@@ -61,7 +61,7 @@ data class ContentSlices(
         fun load(config: AppConfig, core: CoreSlices): ContentSlices {
             val templatesDir = Paths.get(
                 System.getProperty("oncraft.templates.dir")
-                    ?: "app/src/main/resources/templates"
+                    ?: "../content/templates"
             )
             val itemsDir = Paths.get(
                 System.getProperty("oncraft.items.dir") ?: "content/items"
@@ -95,7 +95,7 @@ data class ContentSlices(
                 System.getProperty("oncraft.dialogues.dir") ?: "content/dialogues"
             )
             val galaxyDir = Paths.get(
-                System.getProperty("oncraft.galaxy.dir") ?: "app/src/main/resources/galaxy"
+                System.getProperty("oncraft.galaxy.dir") ?: "content/galaxy"
             )
             val systemsDir = Paths.get(
                 System.getProperty("oncraft.systems.dir") ?: "content/systems"
