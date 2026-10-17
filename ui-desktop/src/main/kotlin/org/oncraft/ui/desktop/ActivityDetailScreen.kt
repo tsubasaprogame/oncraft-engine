@@ -25,9 +25,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.oncraft.activity.engine.AuthorLineResolver
-import org.oncraft.activity.engine.CompilerLineResolver
-import org.oncraft.activity.engine.CustomerLineResolver
+import org.oncraft.activity.engine.QuestLogBuilder
+import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.ConditionType
@@ -51,6 +50,7 @@ fun ActivityDetailScreen(
     onBack: () -> Unit,
     messages: Messages,
     readOnly: Boolean = false,
+    debugMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -100,64 +100,58 @@ fun ActivityDetailScreen(
             }
 
             val currentStepId = active?.currentStepId
+            val currentStep = activity.steps.firstOrNull { it.id == currentStepId }
             val isActive = active != null
 
-            // TD-22-quest-corelib: author-строка для текущего дня.
+            // Вычисляем текущий день из activeStep
             val currentStepDay = activity.steps
                 .firstOrNull { it.id == active?.currentStepId }
                 ?.day ?: 0
-            val authorLine = remember(activity.id, active?.currentStepId, active?.questMode, playerFlags) {
-                if (currentStepDay <= 0) null
-                else {
-                    val flag = AuthorLineResolver.extractFlag(playerFlags, currentStepDay)
-                    AuthorLineResolver.resolve(
-                        activity = activity,
-                        day = currentStepDay,
-                        mode = active?.questMode,
-                        flag = flag,
-                    )
-                }
-            }
-            authorLine?.let { line ->
-                Text(
-                    "[author] $line",
-                    color = Color(0xFF78909C),
-                    fontSize = 13.sp,
-                    fontStyle = FontStyle.Italic,
-                    modifier = Modifier.padding(bottom = 12.dp),
+
+            // TD-122: QuestLogPanel — полный лог реплик за все дни.
+            // Заменяет inline-рендер author/customer/compiler.
+            val logEntries = remember(activity.id, active?.currentStepId, active?.questMode, playerFlags, playerId, active?.startedAtTick) {
+                QuestLogBuilder.build(
+                    activity = activity,
+                    flags = playerFlags,
+                    questMode = active?.questMode,
+                    playerId = playerId,
+                    startedAtTick = active?.startedAtTick ?: 0L,
+                    currentDay = currentStepDay
                 )
             }
-
-            // TD-22-customer: customer-строка для текущего дня.
-            val customerLine = remember(activity.id, active?.currentStepId, playerFlags) {
-                if (currentStepDay <= 0) null
-                else {
-                    val context = CustomerLineResolver.extractContext(playerFlags, currentStepDay)
-                    CustomerLineResolver.resolve(activity, currentStepDay, context)
-                }
-            }
-            customerLine?.let { line ->
-                Text(
-                    "[customer] $line",
-                    color = Color(0xFF80CBC4),
-                    fontSize = 13.sp,
-                    fontStyle = FontStyle.Italic,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
+            if (logEntries.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                QuestLogPanel(entries = logEntries)
+                Spacer(Modifier.height(24.dp))
             }
 
-            // TD-22-compiler: реплика компилятора (день 3-4, детерминированно по playerId + startedAtTick).
-            val compilerLine = remember(activity.id, currentStepDay, playerId, active?.startedAtTick) {
-                if (currentStepDay <= 0 || playerId.isBlank()) null
-                else CompilerLineResolver.resolve(activity, playerId, currentStepDay, active?.startedAtTick ?: 0L)
+            // TD-22-quest-corelib: сцена дня по флагам (variant-строки).
+            val sceneText: String? = remember(activity.id, active?.currentStepId, playerFlags) {
+                if (currentStepDay > 0) {
+                    SceneLineResolver.resolve(activity, currentStepDay, playerFlags)
+                } else null
             }
-            compilerLine?.let { line ->
+
+            // TEMP DEBUG — убрать после проверки
+            if (debugMode) {
+                val flagSuffixesForDay = playerFlags
+                    .filter { it.startsWith("corelib.day") }
+                    .mapNotNull { f ->
+                        val parts = f.split('.')
+                        val flagDay = parts.getOrNull(1)?.removePrefix("day")?.toIntOrNull() ?: return@mapNotNull null
+                        if (flagDay >= currentStepDay) null else parts.last()
+                    }
+                    .toSet()
+                val resolvedKey = activity.daySceneVariants.keys.firstOrNull { key ->
+                    key.startsWith("d$currentStepDay.") &&
+                    key.removePrefix("d$currentStepDay.") != "default" &&
+                    key.removePrefix("d$currentStepDay.") in flagSuffixesForDay
+                } ?: "d$currentStepDay.default (fallback)"
                 Text(
-                    "[compiler] $line",
-                    color = Color(0xFF7E57C2),
-                    fontSize = 13.sp,
-                    fontStyle = FontStyle.Italic,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    "DBG scene: $resolvedKey | flags: $flagSuffixesForDay",
+                    fontSize = 10.sp,
+                    color = Color.Yellow
                 )
             }
 
@@ -189,10 +183,10 @@ fun ActivityDetailScreen(
                     else -> Color(0xFF9E9E9E)
                 }
                 val isActiveStep = active?.currentStepId == step.id
-                val displayText = if (isActiveStep && step.sceneText != null) {
-                    step.sceneText
-                } else {
-                    describeCondition(step.condition)
+                val displayText = when {
+                    isActiveStep && sceneText != null -> sceneText
+                    isActiveStep && step.sceneText != null -> step.sceneText
+                    else -> describeCondition(step.condition)
                 }
                 Text(
                     "  $mark $displayText",
@@ -227,6 +221,51 @@ fun ActivityDetailScreen(
                     Spacer(Modifier.height(4.dp))
                 }
                 Spacer(Modifier.height(4.dp))
+            }
+
+            // TEMP DEBUG — показывается на финальных шагах (finale_*)
+            if (debugMode && currentStep?.id?.startsWith("finale_") == true) {
+                val corelibFlags = playerFlags
+                    .filter { it.startsWith("corelib.") }
+                    .sorted()
+                val suffixesForDay = { d: Int ->
+                    corelibFlags
+                        .mapNotNull { f ->
+                            val parts = f.split('.')
+                            val flagDay = parts.getOrNull(1)?.removePrefix("day")?.toIntOrNull() ?: return@mapNotNull null
+                            if (flagDay >= d) null else parts.last()
+                        }
+                        .toSet()
+                }
+
+                val lines = buildList {
+                    add("=== QUEST DEBUG ===")
+                    add("flags (${corelibFlags.size}):")
+                    corelibFlags.forEach { add("  $it") }
+                    add("")
+                    add("resolved scene per day:")
+                    (1..5).forEach { d ->
+                        val sfx = suffixesForDay(d)
+                        val key = activity.daySceneVariants.keys
+                            .firstOrNull { k ->
+                                k.startsWith("d$d.") &&
+                                k.removePrefix("d$d.") != "default" &&
+                                k.removePrefix("d$d.") in sfx
+                            } ?: "d$d.default"
+                        add("  day $d → $key")
+                    }
+                    add("")
+                    add("questMode: ${active?.questMode ?: "<null>"}")
+                    add("finale step: ${currentStep.id}")
+                }
+
+                Text(
+                    lines.joinToString("\n"),
+                    fontSize = 10.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = androidx.compose.ui.graphics.Color(0xFF00FF00),
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
 
             Spacer(Modifier.height(24.dp))

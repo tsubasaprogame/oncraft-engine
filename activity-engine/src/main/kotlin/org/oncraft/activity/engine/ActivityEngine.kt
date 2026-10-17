@@ -466,6 +466,23 @@ class ActivityEngine(
                     val mode = if (roll <= 10) "lies" else "truth"
                     s = s.withActive(active.copy(questMode = mode))
                 }
+                ActionType.STAT_ACTION -> {
+                    val statId = qa.statId ?: continue
+                    val multiplier = qa.multiplier
+                    val active = s.active[activityId] ?: continue
+                    // d20 roll с бонусами
+                    val rollRaw = kotlin.random.Random.nextInt(1, 21)
+                    val bonus = when {
+                        rollRaw <= 2 -> -5       // крит. провал
+                        rollRaw >= 19 -> 25      // крит. успех
+                        else -> 8 + (rollRaw - 2) * 10 / 17  // ~8..18
+                    }
+                    val deltaAmount = bonus * multiplier
+                    val currentVal = active.questStats[statId] ?: 15
+                    val newVal = currentVal + deltaAmount
+                    val newStats = active.questStats + (statId to newVal)
+                    s = s.withActive(active.copy(questStats = newStats))
+                }
                 else -> {}
             }
         }

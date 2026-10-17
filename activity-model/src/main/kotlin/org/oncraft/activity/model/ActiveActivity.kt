@@ -18,6 +18,9 @@ data class ActiveActivity @JsonCreator constructor(
     // TD-22-quest-corelib: прогресс квестовых шагов (напр. "stability" → 5).
     @JsonProperty("questStats") val questStats: Map<String, Int> = emptyMap(),
     @JsonProperty("questMode") val questMode: String? = null,
+    // TD-119: прогресс ботов в social-действиях.
+    // Map<botId, Map<statId, value>> — чтобы отличать "stability игрока" от "stability бота".
+    @JsonProperty("botStats") val botStats: Map<String, Map<String, Int>> = emptyMap(),
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }

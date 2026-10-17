@@ -41,6 +41,19 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("customerLines") val customerLines: Map<String, String> = emptyMap(),
     // TD-22-compiler: одна реплика из пула (детерминированный выбор по playerId).
     @JsonProperty("compilerLines") val compilerLines: List<String> = emptyList(),
+    // TD-22-quest-corelib: variant-строки сцены по дням (ключ: "d3.author_trusts").
+    // linkedMapOf() — Jackson сохраняет порядок ключей JSON (LinkedHashMap по умолчанию).
+    @JsonProperty("daySceneVariants") val daySceneVariants: Map<String, String> = linkedMapOf(),
+    // TD-22-quest-corelib: финальные спецификации для author-line endings.
+    @JsonProperty("internalFinales") val internalFinales: List<FinaleSpec> = emptyList(),
+    // TD-22-quest-corelib: world-хуки — влияние на мир (репутация, предметы, NPC).
+    @JsonProperty("worldHooks") val worldHooks: WorldHooks? = null,
+    // ── Фаза 2 (TD-118) ──
+    @JsonProperty("statConfigId")   val statConfigId: String? = null,
+    @JsonProperty("socialConfigId") val socialConfigId: String? = null,
+    @JsonProperty("sleepOptions")   val sleepOptions: List<SleepOption> = emptyList(),
+    @JsonProperty("bidSpec")        val bidSpec: BidSpec? = null,
+    @JsonProperty("maxSleepDebt")   val maxSleepDebt: Int = 3
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

@@ -25,3 +25,17 @@ data class Reward @JsonCreator constructor(
         val EMPTY = Reward()
     }
 }
+
+/**
+ * TD-22-quest-corelib: упрощённая награда для finale-спецификаций.
+ * Аналог Reward, но без nextActivities (финал — конец цепочки).
+ */
+data class RewardSpec @JsonCreator constructor(
+    @JsonProperty("credits") val credits: Long = 0,
+    @JsonProperty("items") val items: List<ItemReward> = emptyList(),
+    @JsonProperty("reputation") val reputation: Map<String, Int> = emptyMap(),
+) {
+    companion object {
+        val EMPTY = RewardSpec()
+    }
+}

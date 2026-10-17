@@ -22,6 +22,8 @@ data class Step @JsonCreator constructor(
     @JsonProperty("day") val day: Int = 0,
     // TD-22-quest-corelib: сценографический текст для активного шага (заменяет describeCondition).
     @JsonProperty("sceneText") val sceneText: String? = null,
+    // TD-118 Фаза 2: фаза дня (MORNING/EVENING/SLEEP/FORK/FINALE/NEUTRAL).
+    @JsonProperty("phase") val phase: StepPhase? = null
 ) {
     init {
         require(id.isNotBlank()) { "Step.id must not be blank" }

@@ -1,0 +1,85 @@
+{
+  "schema": {
+    "actions": [
+      {
+        "id": "help",
+        "name": "Помочь",
+        "icon": "🤝",
+        "displayOrder": 1,
+        "requiresTarget": true,
+        "cost": {
+          "deltas": [
+            {"id": "energy", "amount": -15},
+            {"id": "bid",    "amount": -5}
+          ]
+        },
+        "effects": [
+          {"target": "TARGET", "statId": null, "minAmount": 15, "maxAmount": 15}
+        ],
+        "risk": {}
+      },
+      {
+        "id": "lie",
+        "name": "Соврать",
+        "icon": "🎭",
+        "displayOrder": 2,
+        "requiresTarget": true,
+        "cost": {
+          "deltas": [
+            {"id": "bid", "amount": 5}
+          ]
+        },
+        "effects": [
+          {"target": "SELF", "statId": null, "minAmount": 5, "maxAmount": 5}
+        ],
+        "risk": {
+          "caughtFlag": "caught_lying",
+          "requiredWitnesses": 2
+        }
+      },
+      {
+        "id": "steal",
+        "name": "Украсть",
+        "icon": "🖐",
+        "displayOrder": 3,
+        "requiresTarget": true,
+        "cost": {
+          "deltas": [
+            {"id": "bid", "amount": -5}
+          ]
+        },
+        "effects": [
+          {"target": "SELF",   "statId": null, "minAmount": -10, "maxAmount": 15},
+          {"target": "TARGET", "statId": null, "minAmount": -5,  "maxAmount": -5}
+        ],
+        "risk": {
+          "caughtFlag": "caught_stealing",
+          "requiredWitnesses": 2
+        }
+      },
+      {
+        "id": "silent",
+        "name": "Молчать",
+        "icon": "…",
+        "displayOrder": 4,
+        "requiresTarget": false,
+        "cost": {"deltas": []},
+        "effects": [],
+        "risk": {}
+      },
+      {
+        "id": "witness",
+        "name": "Свидетельствовать",
+        "icon": "👁",
+        "displayOrder": 5,
+        "requiresTarget": true,
+        "cost": {"deltas": []},
+        "effects": [],
+        "risk": {},
+        "specialRole": "witness"
+      }
+    ]
+      },
+      "defaultWitnessCount": 2,
+      "defaultWitnessProbability": 0.5
+    }

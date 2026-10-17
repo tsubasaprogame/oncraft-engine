@@ -44,142 +44,394 @@
     "Ты как Крикун — красивый, но ни у кого не запускается.",
     "Ты как Р.Э. Движок. Лицензия есть. Игры — нет."
   ],
+  "daySceneVariants": {
+    "d1.stability_low": "Сборка падает на первом `make`. Ты не удивлён.",
+    "d1.stability_high": "Сборка прошла с первого раза. Ты пересобрал. Всё равно прошла.",
+    "d1.speed_low": "`make` идёт 14 минут. Ты смотришь в стену.",
+    "d1.speed_high": "`make` идёт 40 секунд. Ты не успеваешь отойти.",
+    "d1.compat_low": "Зависимости мертвы. Все. Ты знал.",
+    "d1.compat_high": "Зависимости живые. Все. Ты не веришь.",
+    "d1.default": "Кофе холодный. Монитор серый. corelib поднялся с третьего раза.",
+    "d3.author_trusts": "Утро. Кофе. В логе — n0de ответил. Впервые за 20 лет. Строка короткая. Ты перечитываешь её трижды.",
+    "d3.author_suspects": "Утро. Кофе. n0de молчит. Курсор стоит на строке 1. Ты не двигаешь его. Он не двигается.",
+    "d3.author_waits": "Утро. Кофе. Тишина в логе. Ты знаешь, что он ждёт. Он знает, что ты знаешь. Никто не пишет.",
+    "d3.default": "Утро. Кофе. Монитор серый.",
+    "d4.default": "Ночь. Свет монитора. Файл открыт. Курсор на строке 17. Ты не помнишь, как его туда поставил.",
+    "d5.alloc_touched": "Ночь. Свет монитора. Файл скомпилирован. Ты не помнишь как. Ошибок нет. Это хуже, чем если бы были.",
+    "d5.alloc_avoided": "Ночь. Свет монитора. Файл закрыт. Ты не трогал. Курсор там же, где ты его оставил.",
+    "d5.deserted": "Ты вышел. В логе — твой последний коммит. Дата: вчера. Больше ты не пишешь.",
+    "d5.default": "Последний день до сдачи. Заказчик придёт завтра. Монитор горит ровно. В логе — две новые записи, обе без имени."
+  },
   "steps": [
     {
-      "id": "d1_start",
+      "id": "d1_morning",
       "day": 1,
+      "phase": "MORNING",
       "sceneText": "Комната. Монитор. Кофе холодный. За окном — корабль на орбите. corelib поднялся с третьего раза.",
       "condition": { "type": "CHOICE" },
       "onComplete": [{ "type": "ROLL_QUEST_MODE" }],
       "choices": [
-        { "id": "d1_collect", "text": "Собрать", "nextStepId": "d1_done" },
-        { "id": "d1_read", "text": "Читать лог", "nextStepId": "d1_done" },
-        { "id": "d1_write", "text": "Написать другу", "nextStepId": "d1_done" },
-        { "id": "d1_nosleep", "text": "Ночевать без сна", "nextStepId": "d1_done" }
+        {
+          "id": "d1_collect",
+          "text": "Собрать",
+          "nextStepId": "d1_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d1_read", "text": "Читать лог", "nextStepId": "d1_sleep" },
+        { "id": "d1_write", "text": "Написать другу", "nextStepId": "d1_sleep" }
+      ]
+    },
+    {
+      "id": "d1_sleep",
+      "day": 1,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Монитор горит ровно. Пора спать.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d1_sleep_early", "text": "Рано (100 E)", "nextStepId": "d1_done" },
+        { "id": "d1_sleep_normal", "text": "Норма (80 E)", "nextStepId": "d1_done" },
+        { "id": "d1_sleep_late", "text": "Поздно (50 E)", "nextStepId": "d1_done" },
+        { "id": "d1_nosleep", "text": "Без сна", "nextStepId": "d1_evening" }
+      ]
+    },
+    {
+      "id": "d1_evening",
+      "day": 1,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d1_evening_collect", "text": "Собрать", "nextStepId": "d1_done",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d1_evening_read", "text": "Читать лог", "nextStepId": "d1_done" },
+        { "id": "d1_evening_write", "text": "Написать другу", "nextStepId": "d1_done" }
       ]
     },
     {
       "id": "d1_done",
       "day": 1,
+      "phase": "NEUTRAL",
       "sceneText": "День кончился. Монитор серый. n0de пишет в логе впервые за 20 лет.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d1_next", "text": "День 2", "nextStepId": "d2_start" }
+        { "id": "d1_continue", "text": "Продолжить", "nextStepId": "d2_morning" }
       ]
     },
     {
-      "id": "d2_start",
+      "id": "d2_morning",
       "day": 2,
+      "phase": "MORNING",
+      "sceneText": "Утро. Кофе. Монитор серый.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_collect", "text": "Собрать", "nextStepId": "d2_fork",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d2_read", "text": "Читать лог", "nextStepId": "d2_fork" },
+        { "id": "d2_write", "text": "Написать другу", "nextStepId": "d2_fork" },
+        { "id": "d2_answer", "text": "Ответить n0de", "nextStepId": "d2_fork" }
+      ]
+    },
+    {
+      "id": "d2_fork",
+      "day": 2,
+      "phase": "FORK",
       "sceneText": "n0de: кто тебя послал?",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
           "id": "d2_honest",
           "text": "Честно",
-          "nextStepId": "d2_done",
-          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day2.honest" }]
+          "nextStepId": "d2_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day2.honest" },
+            { "type": "SET_FLAG", "key": "corelib.day2.author_trusts" }
+          ]
         },
         {
           "id": "d2_lie",
           "text": "Соврать",
-          "nextStepId": "d2_done",
-          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day2.lied" }]
+          "nextStepId": "d2_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day2.lied" },
+            { "type": "SET_FLAG", "key": "corelib.day2.author_suspects" }
+          ]
         },
         {
           "id": "d2_silent",
           "text": "Молчать",
-          "nextStepId": "d2_done",
-          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day2.silent" }]
+          "nextStepId": "d2_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day2.silent" },
+            { "type": "SET_FLAG", "key": "corelib.day2.author_waits" }
+          ]
         }
+      ]
+    },
+    {
+      "id": "d2_sleep",
+      "day": 2,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Свет монитора. Ты ждёшь.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_sleep_early", "text": "Рано (100 E)", "nextStepId": "d2_done" },
+        { "id": "d2_sleep_normal", "text": "Норма (80 E)", "nextStepId": "d2_done" },
+        { "id": "d2_sleep_late", "text": "Поздно (50 E)", "nextStepId": "d2_done" },
+        { "id": "d2_nosleep", "text": "Без сна", "nextStepId": "d2_evening" }
+      ]
+    },
+    {
+      "id": "d2_evening",
+      "day": 2,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_evening_collect", "text": "Собрать", "nextStepId": "d2_done",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d2_evening_read", "text": "Читать лог", "nextStepId": "d2_done" },
+        { "id": "d2_evening_write", "text": "Написать другу", "nextStepId": "d2_done" }
       ]
     },
     {
       "id": "d2_done",
       "day": 2,
-      "sceneText": "Ночь. Свет монитора. Ты ждёшь.",
+      "phase": "NEUTRAL",
+      "sceneText": "День 2 закрыт.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d2_next", "text": "День 3", "nextStepId": "d3_start" }
+        { "id": "d2_continue", "text": "Продолжить", "nextStepId": "d3_morning" }
       ]
     },
     {
-      "id": "d3_start",
+      "id": "d3_morning",
       "day": 3,
+      "phase": "MORNING",
+      "sceneText": "Утро. Кофе. Монитор серый.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_collect", "text": "Собрать", "nextStepId": "d3_contact",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d3_read", "text": "Читать лог", "nextStepId": "d3_contact" },
+        { "id": "d3_write", "text": "Написать другу", "nextStepId": "d3_contact" }
+      ]
+    },
+    {
+      "id": "d3_contact",
+      "day": 3,
+      "phase": "FORK",
       "sceneText": "аноним: 3/3. Никаких отклонений.",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
           "id": "d3_listen",
           "text": "Слушать",
-          "nextStepId": "d3_done",
+          "nextStepId": "d3_sleep",
           "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.contact" }]
         },
         {
           "id": "d3_who",
           "text": "Кто ты",
-          "nextStepId": "d3_done",
+          "nextStepId": "d3_sleep",
           "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.contact_plus" }]
         },
         {
           "id": "d3_share",
           "text": "Показать друзьям",
-          "nextStepId": "d3_done",
+          "nextStepId": "d3_sleep",
           "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.knows_team" }]
         }
       ]
     },
     {
-      "id": "d3_done",
+      "id": "d3_sleep",
       "day": 3,
-      "sceneText": "День кончился. n0de молчит.",
+      "phase": "SLEEP",
+      "sceneText": "Ночь. n0de молчит.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d3_next", "text": "День 4", "nextStepId": "d4_start" }
+        { "id": "d3_sleep_early", "text": "Рано (100 E)", "nextStepId": "d3_done" },
+        { "id": "d3_sleep_normal", "text": "Норма (80 E)", "nextStepId": "d3_done" },
+        { "id": "d3_sleep_late", "text": "Поздно (50 E)", "nextStepId": "d3_done" },
+        { "id": "d3_nosleep", "text": "Без сна", "nextStepId": "d3_evening" }
       ]
     },
     {
-      "id": "d4_start",
+      "id": "d3_evening",
+      "day": 3,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_evening_collect", "text": "Собрать", "nextStepId": "d3_done",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d3_evening_read", "text": "Читать лог", "nextStepId": "d3_done" },
+        { "id": "d3_evening_write", "text": "Написать другу", "nextStepId": "d3_done" }
+      ]
+    },
+    {
+      "id": "d3_done",
+      "day": 3,
+      "phase": "NEUTRAL",
+      "sceneText": "День 3 закрыт.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_continue", "text": "Продолжить", "nextStepId": "d4_morning" }
+      ]
+    },
+    {
+      "id": "d4_morning",
       "day": 4,
+      "phase": "MORNING",
+      "sceneText": "Утро. Кофе. Файл открыт.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_collect", "text": "Собрать", "nextStepId": "d4_alloc",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d4_read", "text": "Читать лог", "nextStepId": "d4_alloc" },
+        { "id": "d4_write", "text": "Написать другу", "nextStepId": "d4_alloc" }
+      ]
+    },
+    {
+      "id": "d4_alloc",
+      "day": 4,
+      "phase": "FORK",
       "sceneText": "n0de: alloc.c — ловушка. Не трогай.",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
           "id": "d4_listen",
           "text": "Слушать",
-          "nextStepId": "d4_done",
-          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day4.safe" }]
+          "nextStepId": "d4_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day4.safe" },
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_avoided" }
+          ]
         },
         {
           "id": "d4_silent",
           "text": "Трогать молча",
-          "nextStepId": "d4_done",
-          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day4.alloc" }]
+          "nextStepId": "d4_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc" },
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_touched" }
+          ]
         },
         {
           "id": "d4_tell",
           "text": "Трогать и сказать n0de",
-          "nextStepId": "d4_done",
-          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day4.alloc_told" }]
+          "nextStepId": "d4_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_told" },
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_touched" }
+          ]
         }
+      ]
+    },
+    {
+      "id": "d4_sleep",
+      "day": 4,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Свет монитора. Файл открыт.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_sleep_early", "text": "Рано (100 E)", "nextStepId": "d4_done" },
+        { "id": "d4_sleep_normal", "text": "Норма (80 E)", "nextStepId": "d4_done" },
+        { "id": "d4_sleep_late", "text": "Поздно (50 E)", "nextStepId": "d4_done" },
+        { "id": "d4_nosleep", "text": "Без сна", "nextStepId": "d4_evening" }
+      ]
+    },
+    {
+      "id": "d4_evening",
+      "day": 4,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_evening_collect", "text": "Собрать", "nextStepId": "d4_done",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d4_evening_read", "text": "Читать лог", "nextStepId": "d4_done" },
+        { "id": "d4_evening_write", "text": "Написать другу", "nextStepId": "d4_done" }
       ]
     },
     {
       "id": "d4_done",
       "day": 4,
-      "sceneText": "Ночь. Свет монитора. Файл открыт.",
+      "phase": "NEUTRAL",
+      "sceneText": "День 4 закрыт.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d4_next", "text": "День 5", "nextStepId": "d5_start" }
+        { "id": "d4_continue", "text": "Продолжить", "nextStepId": "d5_morning" }
       ]
     },
     {
-      "id": "d5_start",
+      "id": "d5_morning",
       "day": 5,
+      "phase": "MORNING",
       "sceneText": "Последний день. Заказчик придёт завтра.",
       "condition": { "type": "CHOICE" },
       "choices": [
+        { "id": "d5_collect", "text": "Собрать", "nextStepId": "d5_final",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 1 }
+          ]
+        },
+        { "id": "d5_read", "text": "Читать лог", "nextStepId": "d5_final" },
+        { "id": "d5_write", "text": "Написать другу", "nextStepId": "d5_final" }
+      ]
+    },
+    {
+      "id": "d5_final",
+      "day": 5,
+      "phase": "FINALE",
+      "sceneText": "Финал. Выбор.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
         {
-          "id": "d5_submit", "text": "Сдать", "nextStepId": "finale_submit",
+          "id": "d5_submit",
+          "text": "Сдать",
+          "nextStepId": "finale_submit",
           "onComplete": [
             { "type": "SET_FLAG", "key": "corelib.day5.submit" },
             { "type": "GIVE_CREDITS", "amount": 500 },
@@ -189,7 +441,9 @@
           ]
         },
         {
-          "id": "d5_refuse", "text": "Не сдавать", "nextStepId": "finale_refuse",
+          "id": "d5_refuse",
+          "text": "Не сдавать",
+          "nextStepId": "finale_refuse",
           "onComplete": [
             { "type": "SET_FLAG", "key": "corelib.day5.refuse" },
             { "type": "GIVE_CREDITS", "amount": 100 },
@@ -199,12 +453,15 @@
           ]
         },
         {
-          "id": "d5_desert", "text": "Уйти", "nextStepId": "finale_desert",
+          "id": "d5_desert",
+          "text": "Уйти",
+          "nextStepId": "finale_desert",
           "onComplete": [
             { "type": "SET_FLAG", "key": "corelib.day5.desert" },
             { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -10 },
             { "type": "SET_FLAG", "key": "corelib.ending.desert" },
-            { "type": "SET_FLAG", "key": "corelib.meta.finished.desert" }
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.desert" },
+            { "type": "SET_FLAG", "key": "corelib.day5.deserted" }
           ]
         }
       ]
@@ -212,18 +469,21 @@
     {
       "id": "finale_submit",
       "day": 5,
+      "phase": "NEUTRAL",
       "sceneText": "corelib.tar.gz принят. Заказчик молчит. Это тоже ответ.",
       "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
     },
     {
       "id": "finale_refuse",
       "day": 5,
+      "phase": "NEUTRAL",
       "sceneText": "Ты не отдал. Дедлайн прошёл. Ветка закрыта.",
       "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
     },
     {
       "id": "finale_desert",
       "day": 5,
+      "phase": "NEUTRAL",
       "sceneText": "Ты вышел. В логе — твой последний коммит. Дата: вчера.",
       "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
     }
@@ -231,5 +491,29 @@
   "reward": {
     "credits": 0,
     "reputation": {}
+  },
+  "statConfigId": "corelib",
+  "socialConfigId": "corelib",
+  "maxSleepDebt": 3,
+  "sleepOptions": [
+    {"id": "early",  "name": "Рано",   "displayOrder": 1, "energyTomorrow": 100},
+    {"id": "normal", "name": "Норма",  "displayOrder": 2, "energyTomorrow": 80},
+    {"id": "late",   "name": "Поздно", "displayOrder": 3, "energyTomorrow": 50,
+     "extraActionHalf": true},
+    {"id": "none",   "name": "Без сна","displayOrder": 4, "energyTomorrow": 30,
+     "extraActionFull": true, "requiresRoll": true,
+     "rollStat": "stability", "rollBonusDivisor": 2, "rollThreshold": 20,
+     "burnoutGain": 25, "failureEnergy": 60}
+  ],
+  "bidSpec": {
+    "start": 20,
+    "min": 0,
+    "finalSpendCost": -5,
+    "finalSpendGain": 5,
+    "hoarderPenalties": [
+      {"minBid": 30, "penalty": -5},
+      {"minBid": 50, "penalty": -10},
+      {"minBid": 80, "penalty": -15}
+    ]
   }
 }

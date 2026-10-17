@@ -22,6 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -87,6 +90,10 @@ import org.oncraft.world.model.PersistentInstance
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import java.nio.file.Path
 import java.nio.file.Paths
+import org.oncraft.activity.engine.QuestLogBuilder
+import org.oncraft.activity.engine.FinaleResolver
+import org.oncraft.activity.model.FinaleResult
+import org.oncraft.activity.model.StepPhase
 
 fun main() = application {
     val windowState = rememberWindowState(
@@ -1603,7 +1610,107 @@ navState.currentFacilityId = null
                             val activity = root.registry.activity.get(activityId)
                             val activeActivity = player?.activities?.active?.get(activityId)
 
-                            ActivityDetailScreen(
+                            // TD-118 Фаза 2б: если statConfigId != null — используем новый экран
+                            if (activity?.statConfigId != null) {
+                                // Загружаем StatConfig
+                                val statConfig = activity.statConfigId?.let { id ->
+                                    root.registry.statConfigs[id]
+                                }
+                                
+                                // Загружаем SocialConfig
+                                val socialConfig = activity.socialConfigId?.let { id ->
+                                    root.registry.socialConfigs[id]
+                                }
+                                
+                                val socialCandidates = root.session.socialOrchestrator.socialCandidates
+
+                                // Вычисляем текущий день из activeStep
+                                val currentStepDay = activity.steps
+                                    .firstOrNull { it.id == activeActivity?.currentStepId }
+                                    ?.day ?: 1
+                                    
+                                val isSocialUsedToday = activeActivity?.questStats?.get("social_used_day_$currentStepDay") == 1
+
+                                val logEntries = QuestLogBuilder.build(
+                                    activity = activity,
+                                    flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
+                                    questMode = activeActivity?.questMode,
+                                    playerId = root.session.playerEngine.playerId,
+                                    startedAtTick = activeActivity?.startedAtTick ?: 0L,
+                                    currentDay = currentStepDay
+                                )
+
+                                // TD-125: состояние финала квеста
+                                var finaleResult by remember { mutableStateOf<FinaleResult?>(null) }
+
+                                // Текущий шаг для проверки финала
+                                val currentStep = activeActivity?.let { act ->
+                                    activity.steps.firstOrNull { it.id == act.currentStepId }
+                                }
+
+                                QuestActivityScreen(
+                                    activity = activity,
+                                    active = activeActivity,
+                                    entries = logEntries,
+                                    statConfig = statConfig,
+                                    socialConfig = socialConfig,
+                                    socialCandidates = socialCandidates,
+                                    isSocialUsedToday = isSocialUsedToday,
+                                    finaleResult = finaleResult,
+                                    onAccept = {
+                                        scope.launch {
+                                            root.session.activitySlices.accept(activityId)
+                                        }
+                                    },
+                                    onChooseChoice = { choiceId ->
+                                        // Проверяем, не финальный ли шаг — считаем финал ДО закрытия
+                                        if (currentStep?.phase == StepPhase.FINALE &&
+                                            activeActivity != null && statConfig != null) {
+                                            val threshold = statConfig.schema.teamThreshold(1) ?: 240
+                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold)
+                                            finaleResult = result
+                                        }
+                                        scope.launch {
+                                            root.session.activitySlices.chooseStep(activityId, choiceId)
+                                        }
+                                    },
+                                    onBack = {
+                                        finaleResult = null
+                                        navigateTo(s.returnTo)
+                                    },
+                                    onAbandon = {
+                                        scope.launch {
+                                            root.session.activitySlices.abandon(activityId)
+                                            navigateTo(s.returnTo)
+                                        }
+                                    },
+                                    onToggleTracked = {
+                                        scope.launch {
+                                            root.session.activitySlices.toggleTracked(activityId)
+                                        }
+                                    },
+                                    onConfirmSocial = { targetId, action ->
+                                        scope.launch {
+                                            if (socialConfig != null && statConfig != null) {
+                                                root.session.socialOrchestrator.applySocialAction(
+                                                    actionId = action.id,
+                                                    socialConfig = socialConfig,
+                                                    statConfig = statConfig,
+                                                    actorId = root.session.playerEngine.playerId,
+                                                    activityId = activity.id,
+                                                    targetId = targetId,
+                                                    currentDay = currentStepDay,
+                                                    systemId = null,
+                                                    tick = root.core.worldClock.currentTick(),
+                                                    rng = kotlin.random.Random.Default
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            } else {
+                                // Легаси-экран для старых activities без statConfigId
+                                ActivityDetailScreen(
                                 activity = activity,
                                 active = activeActivity,
                                 // TD-21.6-d: readOnly только длѝ non-repeatable completed.
@@ -1648,7 +1755,9 @@ navState.currentFacilityId = null
                                 playerId = root.session.playerEngine.playerId,
                                 onBack = { navigateTo(s.returnTo) },
                                 messages = messages,
+                                debugMode = appState.appSettings.debugMode,
                             )
+                            }
                         }
                         is Screen.Quest -> {
                             val facilityId = s.facilityId
@@ -2066,9 +2175,9 @@ navState.currentFacilityId = null
 }
 
 /**
- * TD-20.11: ������ �������� ��������� ������� ������.
- * � System � �� state.ships (������ HP �����������).
- * ��� System � �� playerShipRef (���������).
+ * TD-20.11: ������ �������� ��������� ������� ������.
+ * � System � �� state.ships (������ HP �����������).
+ * ��� System � �� playerShipRef (���������).
  */
 private fun resolvePlayerShip(
     screen: Screen,

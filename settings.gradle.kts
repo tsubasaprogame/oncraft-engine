@@ -59,6 +59,12 @@ include(":slices-root")
 
 // TD-21: Activities
 include(":activity-model")
+include(":stat-model")
+include(":stat-engine")
+include(":social-model")
+include(":social-engine")
+include(":social-model")
+include(":social-engine")
 include(":market-model")
 include(":market-engine")
 include(":activity-engine")
