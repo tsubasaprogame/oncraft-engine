@@ -27,6 +27,7 @@ fun SocialWizardPanel(
     statConfig: StatConfig,
     candidates: List<String>,
     isUsedToday: Boolean,
+    currentEnergy: Int,
     onConfirm: (targetId: String?, action: SocialActionSpec) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,11 +69,14 @@ fun SocialWizardPanel(
             is WizardStep.SelectAction -> {
                 Text("Что делаешь с ${current.targetId ?: "всеми"}?", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
                 socialConfig.schema.actions.sortedBy { it.displayOrder }.forEach { action ->
+                    val cost = action.cost.deltas.find { it.id.raw == "energy" }?.amount?.times(-1) ?: 0
+                    val canAfford = currentEnergy >= cost
                     SoundButton(
-                        onClick = { step = WizardStep.Confirm(current.targetId, action) },
+                        onClick = { if (canAfford) step = WizardStep.Confirm(current.targetId, action) },
+                        enabled = canAfford,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {
-                        Text(action.name, color = Color.White)
+                        Text(action.name, color = if (canAfford) Color.White else Color.Gray)
                     }
                 }
                 SoundButton(
