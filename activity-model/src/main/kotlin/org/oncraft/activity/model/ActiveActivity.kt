@@ -28,6 +28,8 @@ data class ActiveActivity @JsonCreator constructor(
     @JsonProperty("lastMessage") val lastMessage: String? = null,
     // TD-124: лог действий ботов (симуляция ночи)
     @JsonProperty("botActionsLog") val botActionsLog: List<String> = emptyList(),
+    // TD-170: уже использованные фразы соцдействий — чтобы не повторяться.
+    @JsonProperty("usedSocialPhrases") val usedSocialPhrases: Set<String> = emptySet(),
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }

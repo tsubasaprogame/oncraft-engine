@@ -39,6 +39,47 @@ class SocialSessionOrchestrator(
     private val socialAdapter = SocialAdapter(eventBus) { socialCandidates }
 
     /**
+     * TD-169: двухфазный чат.
+     *
+     * Результат последнего применённого соцдействия в виде готовой фразы
+     * игрока и реакций ботов. UI сначала «набирает» фразу через ChatInputBar,
+     * и только потом вызывает [appendChatMessages] — так сообщение попадает
+     * в чат ПОСЛЕ анимации, а не до неё (раньше поле догоняло уже готовый пузырь).
+     */
+    data class PendingChat(
+        val activityId: String,
+        val phrase: String,
+        val botReactions: List<String>,
+    )
+
+    @Volatile
+    var pendingChat: PendingChat? = null
+        private set
+
+    /**
+     * Записать отложенные сообщения в лог (вызывается UI после анимации).
+     */
+    suspend fun appendChatMessages(messages: List<String>): Boolean =
+        appendChatMessages(pendingChat?.activityId, messages)
+
+    suspend fun appendChatMessages(activityId: String?, messages: List<String>): Boolean {
+        if (activityId == null || messages.isEmpty()) return false
+        var ok = false
+        playerEngine.updateActive { state ->
+            val act = state.activities.active[activityId] ?: return@updateActive state
+            ok = true
+            val newLog = (act.botActionsLog + messages).takeLast(50)
+            state.copy(
+                activities = state.activities.copy(
+                    active = state.activities.active + (activityId to act.copy(botActionsLog = newLog))
+                )
+            )
+        }
+        pendingChat = null
+        return ok
+    }
+
+    /**
      * Разрешить, применить и опубликовать социальное действие.
      *
      * @param actionId       id действия из SocialConfig
@@ -149,83 +190,165 @@ class SocialSessionOrchestrator(
                 if (result.action == SocialActionId.STEAL) extraFlags.add("stole_something")
                 if (result.action == SocialActionId.LIE) extraFlags.add("lied_something")
                 
-                // TD-124: пулы фраз для игрока
+                // TD-165: пулы фраз для игрока.
+                // Тон — археология 8000-х: люди копают софт 2003 года и комментируют
+                // его ритуалы, а не свои рабочие будни. Мемы 2020-х убраны.
                 val helpPhrases = listOf(
-                    "Держи, я поправил твой код в стабильности. Вроде должно собраться.",
-                    "Я глянул твой коммит. Там была одна ошибка, я её закомментировал. Работай.",
-                    "Не благодари. Просто в следующий раз проверяй код перед пушем в main."
+                    "Держи, я поправил твой код. Он теперь собирается. Не спрашивай, почему — я сам не понял.",
+                    "Я глянул твой коммит. Там была одна ошибка, и, судя по комментарию, она была там с 2003-го.",
+                    "Не благодари. Просто в следующий раз смотри, что пушишь. Хотя бы раз в двадцать лет.",
+                    "Забрал твой баг себе. У меня их много, ещё один не испортит статистику.",
+                    "Починил. Комментарий не менял — он мне нравится больше, чем код под ним.",
+                    "Твой тест падал двадцать лет. Я его выключил. Теперь не падает. Ты доволен?",
+                    "Держи патч. Внутри ничего не поменялось, но теперь оно хотя бы не шумит.",
+                    "Помог. Записал в лог. Лог ведётся с 2003-го, ты в нём триста сорок первый.",
+                    "Отдал тебе свою стабильность. Мне она всё равно не нужна — я и так не падаю."
                 )
                 val liePhrases = listOf(
-                    "Я всё сделал, но мой код не компилируется. Наверное, проблема в компиляторе.",
-                    "Я работал всю ночь. Результат? Ну... почти.",
-                    "Я не трогал твой код. Это был кто-то другой. Точно."
+                    "Я всё сделал. Код не компилируется. Наверное, компилятор устал.",
+                    "Работал всю ночь. Результат? Почти. Считай, что готово.",
+                    "Я не трогал твой код. Он сам сломался. Так бывает со старыми вещами.",
+                    "У меня всё зелёное. Ну, было зелёным. Потом стало не зелёным.",
+                    "Я прочитал документацию. Там нет ничего. Я тоже ничего не сделал. Мы квиты.",
+                    "Мой коммит в ветке. Какой ветке? Той самой.",
+                    "Не я. Честно. Я вообще спал. Технически — не просыпался.",
+                    "Это не баг, это поведение. Оно унаследовано. От предков.",
+                    "Всё под контролем. Контроль немного отвернулся."
                 )
                 val stealPhrases = listOf(
-                    "Я на секунду возьму твой код. Мне для референса. Верну, наверное.",
-                    "Твой алгоритм такой изящный. Я просто скопирую его себе. Для вдохновения.",
-                    "Я не ворую. Я провожу аудит твоего кода. И забираю лучшие части."
+                    "Я на секунду возьму твой код. Для референса. Верну. Наверное.",
+                    "Твой алгоритм такой изящный. Я его скопирую. Для вдохновения. И для релиза.",
+                    "Я не ворую. Я провожу аудит. Аудит показал, что мне нужна эта функция.",
+                    "Забрал твою функцию. У тебя их две, у меня ни одной. Справедливо.",
+                    "Твой код лучше моего. Это не комплимент, это причина.",
+                    "Я одолжил. Слово «одолжил» пишется без кавычек. Пока.",
+                    "Перенёс твой модуль к себе. Он там прижился. Больше не отдам.",
+                    "Копирую не код, а подход. Подход оказался лучше кода.",
+                    "Взял. Не украл — оптимизировал распределение кода в команде."
                 )
                 val witnessPhrases = listOf(
-                    "Я видел, как он копировал мой код. Это было вчера в 3 часа ночи.",
-                    "Он сказал, что поможет, а сам просто сидел и смотрел. Я всё видел.",
-                    "Я не сплетник. Но этот человек не тот, за кого себя выдаёт."
+                    "Я видел, как он копировал чужой код. В три ночи. Тихо.",
+                    "Он сказал, что поможет, а сам сидел и смотрел. Я всё видел.",
+                    "Я не сплетник. Но этот человек не тот, за кого себя выдаёт.",
+                    "Фиксирую: он трогал то, что трогать не велели. Я запомнил.",
+                    "У меня всё в логе. Лог ведётся двадцать лет. К нему нет вопросов.",
+                    "Не обвиняю. Просто рассказываю. Разница в том, что мне верят.",
+                    "Он взял. Я промолчал. Это было вчера. Сегодня я не молчу.",
+                    "Свидетельствую: код был, кода нет. Остальное — догадки."
                 )
                 val silentPhrases = listOf(
-                    "Черемша.",
-                    "6-7.",
-                    "Я просто оставлю это здесь. (мем)",
-                    "Мне нечего сказать. Я просто хочу, чтобы вы знали: я всё вижу.",
-                    "Тишина — это тоже ответ. Особенно в 2026."
+                    "...",
+                    "Я ничего не сказал. Запомните это — потом пригодится.",
+                    "Тишина — это тоже ответ. Просто его долго расшифровывать.",
+                    "Мне нечего добавить. Всё, что нужно, уже в логе.",
+                    "Я промолчу. В этом проекте молчание уже почти достижение.",
+                    "Без комментариев. Я буквально без комментариев — их удалили в 2003-м.",
+                    "Прочитал. Не ответил. Оба действия считаю работой.",
+                    "Не буду мешать. Вы и без меня справляетесь. Пока."
                 )
 
                 val rng = kotlin.random.Random.Default
-                var playerMessage = when (result.action.raw) {
-                    "help" -> "[player] \"@${targetId ?: "всем"} ${helpPhrases.random(rng)}\""
-                    "lie" -> "[player] \"@${targetId ?: "всем"} ${liePhrases.random(rng)}\""
-                    "steal" -> "[player] \"@${targetId ?: "всем"} ${stealPhrases.random(rng)}\""
-                    "witness" -> "[player] \"@${targetId ?: "всем"} ${witnessPhrases.random(rng)}\""
-                    "silent" -> "[player] \"${silentPhrases.random(rng)}\""
-                    else -> "[player] \"@${targetId ?: "всем"} ${result.action.raw}\""
+
+                // TD-170: выбор фразы без повторов.
+                // Раньше был просто random(rng): при 9 фразах и 3-4 одинаковых
+                // действиях за партию повторы почти гарантированы — чат выглядел
+                // так, будто пул один и тот же.
+                // Теперь исключаем те фразы, что уже звучали в этом Activity.
+                fun pickFresh(candidates: List<String>, used: Set<String>): String {
+                    val fresh = candidates.filter { it !in used }
+                    // Все перебрали — начинаем заново, но берём не последнюю.
+                    return if (fresh.isNotEmpty()) fresh.random(rng) else candidates.random(rng)
                 }
 
-                // Проверка на дубликат
-                val lastMessage = act.botActionsLog.lastOrNull() ?: ""
-                if (playerMessage == lastMessage) {
-                    playerMessage = when (result.action.raw) {
-                        "help" -> "[player] \"@${targetId ?: "всем"} ${helpPhrases.random(rng)}\""
-                        "lie" -> "[player] \"@${targetId ?: "всем"} ${liePhrases.random(rng)}\""
-                        "steal" -> "[player] \"@${targetId ?: "всем"} ${stealPhrases.random(rng)}\""
-                        "witness" -> "[player] \"@${targetId ?: "всем"} ${witnessPhrases.random(rng)}\""
-                        "silent" -> "[player] \"${silentPhrases.random(rng)}\""
-                        else -> "[player] \"@${targetId ?: "всем"} ${result.action.raw}\""
-                    }
+                val usedPhrases = act.usedSocialPhrases
+
+                var playerMessage = when (result.action.raw) {
+                    "help" -> pickFresh(helpPhrases, usedPhrases)
+                    "lie" -> pickFresh(liePhrases, usedPhrases)
+                    "steal" -> pickFresh(stealPhrases, usedPhrases)
+                    "witness" -> pickFresh(witnessPhrases, usedPhrases)
+                    "silent" -> pickFresh(silentPhrases, usedPhrases)
+                    else -> result.action.raw
+                }.let { phrase ->
+                    // silent идёт без адресата — у него своя форма строки.
+                    if (result.action.raw == "silent") "[player] \"$phrase\""
+                    else "[player] \"@${targetId ?: "всем"} $phrase\""
                 }
 
                 // Реакция ботов
+                // TD-165: пулы реакций — раньше на каждое действие была одна фраза,
+                // из-за чего чат быстро становился предсказуемым.
                 val botReactions = mutableListOf<String>()
                 if (result.action.raw == "witness") {
                     val allBots = listOf("bot_1", "bot_2", "bot_3")
                     val accuser = allBots.filter { it != targetId }.random(rng)
                     val accused = targetId ?: allBots.random(rng)
-                    botReactions += "[$accuser] \"@player, я подтверждаю. Он врал. Я тоже это видел.\""
-                    botReactions += "[$accused] \"@player, да ты что? Я вообще не при делах. Это он всё.\""
+                    val accusations = listOf(
+                        "@player, я подтверждаю. Он врал. Я тоже это видел.",
+                        "@player, свидетельствую то же самое. Слово в слово.",
+                        "@player, да, было. Не хотел говорить первым."
+                    )
+                    val denials = listOf(
+                        "@player, да ты что? Я вообще не при делах. Это он всё.",
+                        "@player, клевета. У меня есть логи. Где-то есть.",
+                        "@player, ну спасибо. Просто спасибо. Записал.",
+                        "@player, я вообще не знаю, о чём речь. И знать не хочу."
+                    )
+                    botReactions += "[$accuser] \"${accusations.random(rng)}\""
+                    botReactions += "[$accused] \"${denials.random(rng)}\""
                 } else if (rng.nextInt(100) < 20) {
                     val reply = when (result.action.raw) {
-                        "help" -> "Спасибо за помощь. Записал в лог."
-                        "lie" -> "Ты что-то недоговариваешь? Ладно."
-                        "steal" -> "У меня странное чувство, что мой код уменьшился..."
-                        else -> "Принято."
+                        "help" -> pickFresh(listOf(
+                            "Спасибо за помощь. Записал в лог. В тот же, что и всё остальное.",
+                            "Принял. Ты первый, кто помог за двадцать лет.",
+                            "Спасибо. Теперь мой код собирается. Это странное чувство.",
+                            "Записал. Не в благодарность — в отчётность."
+                        ), usedPhrases)
+                        "lie" -> pickFresh(listOf(
+                            "Ты что-то недоговариваешь? Ладно. Я тоже.",
+                            "Хорошо. Поверим. Пока поверим.",
+                            "Записал. С пометкой. Пометку не покажу.",
+                            "Ну да. Ну конечно. Ну разумеется."
+                        ), usedPhrases)
+                        "steal" -> pickFresh(listOf(
+                            "У меня странное чувство, что мой код уменьшился.",
+                            "Кто-то трогал мою ветку. Я вижу по датам.",
+                            "Ладно. Бери. Но в следующий раз спрашивай. Хотя бы вслух.",
+                            "Это был мой лучший модуль. Был."
+                        ), usedPhrases)
+                        "silent" -> pickFresh(listOf(
+                            "Тишина. Нормально. Мы к ней привыкли.",
+                            "Молчание засчитано. Записал как действие.",
+                            "Хорошо, что не соврал. Плохо, что не помог.",
+                            "Принято. Ничего не произошло. Как обычно."
+                        ), usedPhrases)
+                        else -> listOf("Принято.", "Понял.", "Записал.").random(rng)
                     }
                     botReactions += "[$targetId] \"$reply\""
                 }
                 
                 val newQuestStats = socialApplied.playerStats + (usedKey to 1) + caughtBurnout
-                val newChatLog = (act.botActionsLog + playerMessage + botReactions).takeLast(50)
+
+                // TD-169: сообщение игрока и реакции ботов НЕ пишем сразу —
+                // UI сначала их «набирает» в поле ввода, и только потом
+                // вызывает appendChatMessages. Раньше пузырь появлялся раньше
+                // окончания анимации набора.
+                pendingChat = PendingChat(
+                    activityId = activityId,
+                    phrase = playerMessage,
+                    botReactions = botReactions.toList(),
+                )
+
+                // TD-170: запоминаем использованные фразы (без префиксов),
+                // чтобы pickFresh() не выдавал их повторно.
+                val usedNow = usedPhrases +
+                    playerMessage.substringAfter("]").trim().removeSurrounding("\"")
+                        .removePrefix("@$targetId ").removePrefix("@всем ")
 
                 val updatedActivity = act.copy(
                     questStats = newQuestStats,
                     botStats = socialApplied.botStats,
-                    botActionsLog = newChatLog
+                    usedSocialPhrases = usedNow
                 )
 
                 applied = true

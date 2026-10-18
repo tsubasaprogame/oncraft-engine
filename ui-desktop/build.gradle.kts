@@ -48,28 +48,33 @@ compose.desktop {
     application {
         mainClass = "org.oncraft.ui.desktop.MainKt"
 
-        // IDE-пути ТОЛЬКО для gradlew :ui-desktop:run (cwd = ui-desktop/).
-        if (!isPackaging) {
-            jvmArgs += listOf(
-                "-Doncraft.templates.dir=../content/templates",
-                "-Doncraft.items.dir=../content/items",
-                "-Doncraft.markets.dir=../content/markets",
-                "-Doncraft.galaxy.dir=../content/galaxy",
-                "-Doncraft.blueprints.dir=../content/blueprints",
-                "-Doncraft.dialogues.dir=../content/dialogues",
-                "-Doncraft.activities.dir=../content/activities",
-                "-Doncraft.systems.dir=../content/systems",
-                "-Doncraft.factions.dir=../content/factions",
-                "-Doncraft.saves.dir=../saves",
-                "-Doncraft.assets.dir=../content/assets",
-                "-Doncraft.assetDefaults.dir=../content/blueprints/defaults",
-                "-Doncraft.modules.dir=../content/modules",
-                "-Doncraft.hulls.dir=../content/hulls",
-                "-Doncraft.aiProfiles.dir=../content/ai_profiles",
-                "-Doncraft.stats.dir=../content/stats",
-                "-Doncraft.social.dir=../content/social"
-            )
-        }
+        // TD-162: Compose Desktop при :ui-desktop:run берёт nativeDistributions.jvmArgs,
+        // если они заданы, и игнорирует application.jvmArgs. Держать их раздельно нельзя:
+        // IDE-запуск получал $APPDIR-строки без развёртывания (Loaded 0 markets,
+        // [AssetLoader] not found: ...\ui-desktop\$APPDIR\..\content\assets\...).
+        // Решение: ОДИН список в application.jvmArgs с условными значениями.
+        val contentBase = if (isPackaging) "\$APPDIR/../content" else "../content"
+        val savesBase = if (isPackaging) "\$APPDIR/../saves" else "../saves"
+
+        jvmArgs += listOf(
+            "-Doncraft.templates.dir=$contentBase/templates",
+            "-Doncraft.items.dir=$contentBase/items",
+            "-Doncraft.markets.dir=$contentBase/markets",
+            "-Doncraft.galaxy.dir=$contentBase/galaxy",
+            "-Doncraft.blueprints.dir=$contentBase/blueprints",
+            "-Doncraft.dialogues.dir=$contentBase/dialogues",
+            "-Doncraft.activities.dir=$contentBase/activities",
+            "-Doncraft.systems.dir=$contentBase/systems",
+            "-Doncraft.factions.dir=$contentBase/factions",
+            "-Doncraft.saves.dir=$savesBase",
+            "-Doncraft.assets.dir=$contentBase/assets",
+            "-Doncraft.assetDefaults.dir=$contentBase/blueprints/defaults",
+            "-Doncraft.modules.dir=$contentBase/modules",
+            "-Doncraft.hulls.dir=$contentBase/hulls",
+            "-Doncraft.aiProfiles.dir=$contentBase/ai_profiles",
+            "-Doncraft.stats.dir=$contentBase/stats",
+            "-Doncraft.social.dir=$contentBase/social"
+        )
 
         nativeDistributions {
             targetFormats(
@@ -79,32 +84,9 @@ compose.desktop {
             packageName = "OnCraft"
             packageVersion = "14.0.0"
             description = "OnCraft - Space RPG"
-
-            // TD-142: для упакованного .exe.
-            // $APPDIR = каталог с .cfg (OnCraft/app), поэтому $APPDIR/../ = OnCraft/,
-            // то есть $APPDIR/../content = OnCraft/content.
-            // $APPDIR разворачивается JPackage в абсолютный путь → не зависит от cwd.
-            // В Kotlin-строке экранируется как \$APPDIR, иначе Kotlin подставит
-            // пустую переменную при сборке. В .cfg попадает буквальный $APPDIR.
-            jvmArgs += listOf(
-                "-Doncraft.templates.dir=\$APPDIR/../content/templates",
-                "-Doncraft.items.dir=\$APPDIR/../content/items",
-                "-Doncraft.markets.dir=\$APPDIR/../content/markets",
-                "-Doncraft.galaxy.dir=\$APPDIR/../content/galaxy",
-                "-Doncraft.blueprints.dir=\$APPDIR/../content/blueprints",
-                "-Doncraft.dialogues.dir=\$APPDIR/../content/dialogues",
-                "-Doncraft.activities.dir=\$APPDIR/../content/activities",
-                "-Doncraft.systems.dir=\$APPDIR/../content/systems",
-                "-Doncraft.factions.dir=\$APPDIR/../content/factions",
-                "-Doncraft.saves.dir=\$APPDIR/../saves",
-                "-Doncraft.assets.dir=\$APPDIR/../content/assets",
-                "-Doncraft.assetDefaults.dir=\$APPDIR/../content/blueprints/defaults",
-                "-Doncraft.modules.dir=\$APPDIR/../content/modules",
-                "-Doncraft.hulls.dir=\$APPDIR/../content/hulls",
-                "-Doncraft.aiProfiles.dir=\$APPDIR/../content/ai_profiles",
-                "-Doncraft.stats.dir=\$APPDIR/../content/stats",
-                "-Doncraft.social.dir=\$APPDIR/../content/social"
-            )
+            // TD-162: jvmArgs здесь БОЛЬШЕ НЕТ.
+            // Они наследуются из application.jvmArgs в .cfg;
+            // при packaging contentBase = $APPDIR/../content.
         }
     }
 }
