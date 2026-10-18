@@ -58,6 +58,9 @@ object FinaleResolver {
             val hasStolen = playerFlags.contains("caught_stealing")
             val isClean = caughtLyingCount == 0 && !hasStolen
 
+            println("[FinaleResolver] Called! PlayerMinParam: $playerMinParam, TeamSum: $teamSum, Burnout: $burnout, Threshold: $teamThreshold, ActiveParams: ${activeParams.map { it.id.raw }}")
+            println("[FinaleResolver] playerSum=$playerSum, botSum=$botSum, caughtLying=$caughtLyingCount, hasStolen=$hasStolen, isClean=$isClean")
+
             // Приоритеты
             if (burnout > 100) return createResultByType(FinaleType.BURNED_OUT)
             if (burnout in 90..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN)

@@ -178,51 +178,10 @@ class DialogueValidator {
     ) {
         actions.forEachIndexed { index, action ->
             when (action) {
-                is DialogueAction.StartMission -> {
-                    if (action.missionId !in snapshot.missionIds) {
-                        issues += ValidationIssue(
-                            severity = Severity.ERROR,
-                            source = source,
-                            field = "$fieldPrefix[$index].missionId",
-                            value = action.missionId,
-                            message = "Mission '${action.missionId}' not found",
-                            fix = FixHint(
-                                field = "id",
-                                action = FixAction.SKIP
-                            )
-                        )
-                    }
-                }
-                is DialogueAction.CompleteMission -> {
-                    if (action.missionId !in snapshot.missionIds) {
-                        issues += ValidationIssue(
-                            severity = Severity.ERROR,
-                            source = source,
-                            field = "$fieldPrefix[$index].missionId",
-                            value = action.missionId,
-                            message = "Mission '${action.missionId}' not found",
-                            fix = FixHint(
-                                field = "id",
-                                action = FixAction.SKIP
-                            )
-                        )
-                    }
-                }
-                is DialogueAction.FailMission -> {
-                    if (action.missionId !in snapshot.missionIds) {
-                        issues += ValidationIssue(
-                            severity = Severity.ERROR,
-                            source = source,
-                            field = "$fieldPrefix[$index].missionId",
-                            value = action.missionId,
-                            message = "Mission '${action.missionId}' not found",
-                            fix = FixHint(
-                                field = "id",
-                                action = FixAction.SKIP
-                            )
-                        )
-                    }
-                }
+                // Legacy mission actions removed — skip validation
+                is DialogueAction.StartMission -> {}
+                is DialogueAction.CompleteMission -> {}
+                is DialogueAction.FailMission -> {}
                 is DialogueAction.UnlockSystem -> {
                     if (action.systemId !in snapshot.systemIds) {
                         issues += ValidationIssue(

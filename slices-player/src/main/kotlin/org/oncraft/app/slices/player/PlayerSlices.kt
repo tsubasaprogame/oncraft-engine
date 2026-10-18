@@ -4,9 +4,7 @@ import org.oncraft.app.dialogue.PlayerDialogueActionApplier
 import org.oncraft.app.settings.SettingsStore
 import org.oncraft.app.slices.core.AppConfig
 import org.oncraft.app.slices.core.CoreSlices
-import org.oncraft.app.slices.domain.DomainSlices
 import org.oncraft.app.slices.registry.RegistrySlices
-import org.oncraft.mission.engine.MissionEngine
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 
@@ -15,13 +13,13 @@ import org.oncraft.player.model.PlayerState
  *
  * Правило: PlayerSlices — НЕ владелец состояния. Только фабрики.
  * Инстансы PlayerEngine живут в SessionSlices (или PlayerSession).
- *
- * Для MVP — фабрики. Instance создаётся в SessionSlices.load().
+ * 
+ * Удалено: MissionEngine (переход на Activity system).
  */
 data class PlayerSlices(
     val settingsStore: SettingsStore,
     val playerFactory: (playerId: String, initial: PlayerState) -> PlayerEngine,
-    val dialogueActionApplierFactory: (PlayerEngine, MissionEngine) -> PlayerDialogueActionApplier,
+    val dialogueActionApplierFactory: (PlayerEngine) -> PlayerDialogueActionApplier,
 ) {
     companion object {
         fun load(
@@ -29,15 +27,14 @@ data class PlayerSlices(
             core: CoreSlices,
             playerSource: org.oncraft.player.model.PlayerSource,
             registry: RegistrySlices,
-            domain: DomainSlices,
         ): PlayerSlices {
             val settingsStore = SettingsStore(config.saveDir.toFile())
 
             val playerFactory: (String, PlayerState) -> PlayerEngine =
                 { playerId, initial -> PlayerEngine(playerId, initial, eventBus = core.eventBus, playerSource = playerSource) }
 
-            val dialogueActionApplierFactory: (PlayerEngine, MissionEngine) -> PlayerDialogueActionApplier =
-                { playerEngine, missionEngine -> PlayerDialogueActionApplier(playerEngine, missionEngine) }
+            val dialogueActionApplierFactory: (PlayerEngine) -> PlayerDialogueActionApplier =
+                { playerEngine -> PlayerDialogueActionApplier(playerEngine) }
 
             return PlayerSlices(
                 settingsStore = settingsStore,

@@ -1,8 +1,6 @@
 package org.oncraft.app
 
 import kotlinx.coroutines.runBlocking
-import org.oncraft.app.ai.StubQuestGenerator
-import org.oncraft.quest.model.QuestGenerator
 import org.oncraft.template.model.TemplateRegistry
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -13,27 +11,21 @@ import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.app.save.sections.PlayerSaveSection
 import org.oncraft.app.save.sections.MultiplayerSaveSection
-import org.oncraft.app.save.sections.QuestSaveSection
 import org.oncraft.app.save.sections.GalaxySaveSection
 import org.oncraft.app.save.sections.RngSaveSection
 import org.oncraft.app.save.sections.InstanceSaveSection
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.app.slices.root.*
-import org.oncraft.ui.cli.QuestCli
 import org.oncraft.app.settings.SettingsStore
-import org.oncraft.core.settings.AppSettings
 import org.oncraft.audio.AudioEngine
 import java.io.File
 import java.io.PrintStream
 
 /**
- * Main entry point for OnCraft Quest Manager.
- *
- * Assembles the dependency graph:
- *   QuestActionRegistry -> QuestEngine -> QuestCli
- *   FileQuestSource -> QuestSource (via LoadableQuestSource adapter)
- *   SaveRegistry + GameSaveService -> save system
- *   StubQuestGenerator -> QuestGenerator (TODO: replace with real AI)
+ * Main entry point for OnCraft CLI.
+ * 
+ * После удаления legacy quest/mission system — минимальный bootstrap.
+ * Основной UI — :ui-desktop.
  */
 
 fun main(args: Array<String>) {
@@ -54,32 +46,6 @@ fun main(args: Array<String>) {
 
         val root = RootSlices.bootstrap(args)
 
-        val cli = QuestCli(
-            engine = root.domain.questEngine,
-            questSource = root.content.questSource,
-            galaxyEngine = root.domain.galaxyEngine,
-            galaxySource = root.content.galaxySource,
-            playerEngine = root.session.playerEngine,
-            multiplayerEngine = root.domain.multiplayerEngine,
-            templateRegistry = root.registry.template,
-            itemResolver = root.domain.itemResolver,
-            eventBusHolder = root.core.eventBusHolder,
-            blueprintRegistry = root.registry.blueprint,
-            blueprintSpawner = root.domain.blueprintSpawner,
-            missionEngine = root.domain.missionEngine,
-            missionRegistry = root.registry.mission,
-            dialogueEngine = root.domain.dialogueEngine,
-            dialogueRegistry = root.registry.dialogue,
-            dialogueActionApplier = root.session.dialogueActionApplier,
-            playerSource = root.content.playerSource,
-            factionRegistry = root.registry.faction,
-            sessionLoader = root.session.sessionLoader,
-            instanceRestoreHook = { instances ->
-                root.session.instanceRegistry.load(instances)
-                root.session.sessionCache.clear()
-            }
-        )
-
         val migrationMapper = ObjectMapper()
             .registerModule(KotlinModule.Builder().build())
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
@@ -91,8 +57,7 @@ fun main(args: Array<String>) {
 
         val saveRegistry = SaveRegistry().apply {
             register(PlayerSaveSection(root.session.playerEngine))
-            register(QuestSaveSection(root.domain.questEngine) { cli.currentQuestFile })
-            register(GalaxySaveSection(root.domain.galaxyEngine) { cli.currentGalaxyFile })
+            register(GalaxySaveSection(root.domain.galaxyEngine) { null })
             register(RngSaveSection { root.config.gameSeed })
             register(MultiplayerSaveSection(root.domain.multiplayerEngine))
             register(InstanceSaveSection(root.session.instanceRegistry))
@@ -105,7 +70,7 @@ fun main(args: Array<String>) {
             migrator = saveMigrator
         )
 
-        cli.attachSaveService(gameSaveService)
-        cli.run()
-}
+        println("[CLI] OnCraft CLI initialized. Use :ui-desktop for the main UI.")
+        println("[CLI] Save system ready at: ${root.config.saveDir}")
+    }
 }

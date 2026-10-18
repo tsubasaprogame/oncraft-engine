@@ -48,37 +48,31 @@ fun QuestActivityScreen(
     onAbandon: () -> Unit,
     onToggleTracked: () -> Unit,
     onConfirmSocial: (String?, org.oncraft.social.model.SocialActionSpec) -> Unit,
-    finaleResult: FinaleResult?
+    finaleResult: FinaleResult?,
+    extraLogEntries: List<LogEntry> = emptyList()
 ) {
-    val showLoreArchive = remember { mutableStateOf(false) }
-
-    // ── Финальный экран (показывается после завершения квеста) ──
+    // ── Финальный экран: показываем СРАЗУ, даже если active уже null ──
     if (finaleResult != null) {
         Box(
             Modifier.fillMaxSize().background(Color(0xFF0B1020)),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(600.dp)
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val color = if (finaleResult.isSuccess) Color(0xFF66BB6A) else Color(0xFFEF5350)
                 Text(finaleResult.title, color = color, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    finaleResult.text,
-                    color = Color.LightGray,
-                    fontSize = 16.sp,
-                    textAlign = TextAlign.Center
-                )
+                Spacer(Modifier.height(16.dp))
+                Text(finaleResult.text, color = Color.LightGray, fontSize = 16.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(32.dp))
-                SoundButton(onClick = onBack) {
-                    Text("Вернуться к заданиям", color = Color.White)
-                }
+                SoundButton(onClick = onBack) { Text("Вернуться к заданиям") }
             }
         }
         return
     }
+
+    val showLoreArchive = remember { mutableStateOf(false) }
+    
+    // TD-130: блокировка кнопок пока движок обрабатывает шаг
+    val isProcessing = remember { mutableStateOf(false) }
 
     if (active == null) {
         Box(
@@ -105,6 +99,13 @@ fun QuestActivityScreen(
         return
     }
 
+    val currentStep = active?.let { act -> activity.steps.firstOrNull { it.id == act.currentStepId } }
+    
+    // Сброс блокировки при смене шага
+    LaunchedEffect(currentStep?.id) {
+        isProcessing.value = false
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -113,7 +114,7 @@ fun QuestActivityScreen(
         // ═══════════════════════════════════════════
         // ВЕРХНЯЯ ЧАСТЬ (Сцена + Статус)
         // ═══════════════════════════════════════════
-        val currentDay = active?.let { act -> activity.steps.firstOrNull { it.id == act.currentStepId } }?.day ?: 1
+        val currentDay = currentStep?.day ?: 1
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             
             // ЛЕВО: ОСНОВНОЙ ЭКРАН (Сцена) - 65%
@@ -126,8 +127,6 @@ fun QuestActivityScreen(
                     .border(1.dp, Color(0xFF3E5063), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
                     .padding(24.dp)
             ) {
-                val currentStep = active?.let { act -> activity.steps.firstOrNull { it.id == act.currentStepId } }
-                val currentDay = currentStep?.day ?: 1
                 val displayDay = if (currentStep == null) "5" else currentDay.toString()
 
                 // Заголовок в стиле терминала
@@ -183,12 +182,36 @@ fun QuestActivityScreen(
                     }
                 }
                 
+                // TD-126 Task 3: Bot replies (extra log entries)
+                if (extraLogEntries.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    Text("── БОТЫ ──", color = Color(0xFF616161), fontSize = 11.sp,
+                        modifier = Modifier.padding(bottom = 8.dp))
+                    extraLogEntries.forEach { entry ->
+                        TypewriterText(
+                            text = entry.text,
+                            color = Color(0xFF80CBC4),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+                }
+                
                 Spacer(Modifier.weight(1f))
             }
 
             // ПРАВО: СТАТУС - 35%
             Column(modifier = Modifier.weight(0.35f).fillMaxHeight().padding(top = 16.dp, end = 16.dp)) {
-                val displayDay = if (active == null) 5 else currentDay
+                val displayDay = if (currentStep == null) 5 else currentDay
+                // TD-123: сообщение о результате NO_SLEEP
+                active?.lastMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = Color(0xFFFFB74D),
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
                 StatusPanel(active = active, currentDay = displayDay)
             }
         }
@@ -221,7 +244,7 @@ fun QuestActivityScreen(
                         StepPhase.FORK -> "ВЫБОР"
                         StepPhase.FINALE -> "ФИНАЛ"
                         StepPhase.DEBRIEF -> "СБОРКА"
-                        StepPhase.NEUTRAL, null -> null
+                        StepPhase.NEUTRAL, StepPhase.NIGHT_LORE, null -> null
                     }
                     if (phaseLabel != null) {
                         Text(phaseLabel, color = Color(0xFFFFD54F), fontSize = 11.sp,
@@ -267,14 +290,15 @@ fun QuestActivityScreen(
                             onClick = {
                                 if (isReadLog) {
                                     showLoreArchive.value = true
-                                } else if (!isDisabled) {
+                                } else if (!isDisabled && !isProcessing.value) {
+                                    isProcessing.value = true
                                     onChooseChoice(choice.id)
                                 }
                             },
-                            enabled = !isDisabled || isReadLog,
+                            enabled = !isDisabled && !isProcessing.value || isReadLog,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                         ) {
-                            Text(label, color = if (isDisabled && !isReadLog) Color.Gray else Color.White)
+                            Text(label, color = if ((isDisabled && !isReadLog) || isProcessing.value) Color.Gray else Color.White)
                         }
                     }
                 } else {
@@ -367,11 +391,12 @@ fun TypewriterText(
     modifier: Modifier = Modifier
 ) {
     val displayedText = remember { mutableStateOf("") }
+    val key = text.hashCode()
     
-    LaunchedEffect(text) {
+    LaunchedEffect(key) {
         displayedText.value = ""
-        for (char in text) {
-            displayedText.value += char
+        for (i in text.indices) {
+            displayedText.value = text.substring(0, i + 1)
             kotlinx.coroutines.delay(15)
         }
     }

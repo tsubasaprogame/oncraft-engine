@@ -5,7 +5,6 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.oncraft.inventory.model.Inventory
-import org.oncraft.mission.model.MissionLog
 import org.oncraft.ship.model.ShipInstance
 
 @JsonTypeInfo(

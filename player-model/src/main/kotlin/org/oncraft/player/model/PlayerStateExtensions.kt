@@ -1,7 +1,6 @@
 package org.oncraft.player.model
 
 import org.oncraft.inventory.model.Inventory
-import org.oncraft.mission.model.MissionLog
 import org.oncraft.ship.model.ShipInstance
 
 fun PlayerState.withCredits(newCredits: Long): PlayerState.Active {

@@ -2,11 +2,15 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,11 +55,7 @@ import org.oncraft.core.errors.Result.Failure
 import org.oncraft.core.errors.Result.Success
 import org.oncraft.i18n.MessagesRegistry
 import org.oncraft.player.model.PlayerState
-import org.oncraft.player.model.withMissionLog
 import org.oncraft.dialogue.model.DialogueAction
-import org.oncraft.quest.model.QuestTriggerContext
-import org.oncraft.quest.model.matches
-import org.oncraft.mission.model.MissionObjective
 import org.oncraft.tick.model.PausePolicy
 import org.oncraft.tick.model.TickConfig
 import org.oncraft.space.model.CelestialBody
@@ -73,8 +74,6 @@ import org.oncraft.ui.desktop.dialogue.DialogueHost
 import org.oncraft.ui.desktop.input.cameraKeySignal
 import org.oncraft.ui.desktop.input.installKeyboardDispatcher
 import org.oncraft.ui.desktop.input.spaceAbortSignal
-import org.oncraft.ui.desktop.missions.computeMissionDestination
-import org.oncraft.ui.desktop.missions.missionNextSystem
 import org.oncraft.ui.desktop.nav.Screen
 import org.oncraft.ui.desktop.state.AppState
 import org.oncraft.ui.desktop.state.GalaxyLoadState
@@ -313,10 +312,7 @@ private fun OnCraftApp(
         val isOnPlanet = screen is Screen.Planet ||
             screen is Screen.Facility ||
             screen is Screen.Dialogue ||
-            screen is Screen.Quest ||
-            screen is Screen.TasksList ||
-            screen is Screen.TaskMission ||
-            screen is Screen.Missions
+            screen is Screen.TasksList
         if (isOnPlanet && navState.landingActive) {
             navState.landingActive = false
             navState.landingProgress = 0f
@@ -346,10 +342,7 @@ private fun OnCraftApp(
         val onPlanetOrFacility = screen is Screen.Planet ||
             screen is Screen.Facility ||
             screen is Screen.Dialogue ||
-            screen is Screen.Quest ||
-            screen is Screen.TasksList ||
-            screen is Screen.TaskMission ||
-            screen is Screen.Missions
+            screen is Screen.TasksList
 
         val planetId = navState.currentPlanetId
         val parentId = navState.currentParentPlanetId
@@ -682,14 +675,8 @@ private fun OnCraftApp(
         value = parts.joinToString(" > ")
     }
 
-    val activeMissions = remember(breadcrumbTick, qState.missionTick, galaxyState) {
-        val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy
-        root.domain.missionEngine.log().active.map { active ->
-            val dest = computeMissionDestination(active, galaxy)
-            val line = "📋 ${active.mission.title} (${active.progressPercent}%)"
-            if (dest != null) "$line — $dest" else line
-        }
-    }
+    // Legacy missions removed — using Activity system instead
+    val activeMissions = emptyList<String>()
 
     // TD-21.1: tracked Activities длѝ HUD.
     val trackedActivities = remember(player, breadcrumbTick) {
@@ -703,19 +690,8 @@ private fun OnCraftApp(
         }
     }
 
-    val missionMarkers = remember(breadcrumbTick, qState.missionTick, galaxyState) {
-        val galaxy = (galaxyState as? GalaxyLoadState.Ready)?.galaxy ?: return@remember emptyMap<String, Int>()
-        val log = root.domain.missionEngine.log()
-
-        val markers = mutableMapOf<String, Int>()
-        log.active.forEach { active ->
-            val sysId = missionNextSystem(active, galaxy)
-            if (sysId != null) {
-                markers[sysId] = (markers[sysId] ?: 0) + 1
-            }
-        }
-        markers
-    }
+    // Legacy missions removed — no markers
+    val missionMarkers = emptyMap<String, Int>()
 
     Column(
         Modifier
@@ -737,13 +713,12 @@ private fun OnCraftApp(
                 currentLanguage = currentLanguage,
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
-                    root.content.questSource.language = newLang
                 },
                 breadcrumb = breadcrumb,
                 activeMissions = activeMissions,
                 trackedActivities = trackedActivities,
                 onMissionsClick = if (screen !is Screen.TasksList) {
-                    { navigateTo(Screen.TasksList("")) }
+                    { navigateTo(Screen.TasksList(null)) }
                 } else null,
                 onShipClick = { navigateTo(Screen.Ship(returnTo = screen)) },
                 messages = messages,
@@ -838,7 +813,6 @@ private fun OnCraftApp(
                     appState.appSettings = newSettings
                     settingsStore.save(newSettings)
                     currentLanguage = newSettings.language
-                    root.content.questSource.language = newSettings.language
                 },
                 onClose = { appState.showSettings = false }
             )
@@ -1194,46 +1168,15 @@ navState.currentFacilityId = s.facilityId
                                                 qState.activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
                                             }
                                         }
-                                        val log = root.domain.missionEngine.log()
-                                        val readyToTurnIn = log.active.filter { a ->
-                                            a.allObjectivesDone && a.mission.returnToGiver
-                                                && a.mission.giverFacilityId == facility.id
-                                        }
-                                        val objectiveHere = log.active.filter { a ->
-                                            val next = a.nextObjective
-                                            next is org.oncraft.mission.model.MissionObjective.VisitFacility
-                                                && next.facilityId == facility.id
-                                        }
+                                        // Legacy missions removed — no readyToTurnIn/objectiveHere
+                                        val readyToTurnIn = emptyList<Any>()
+                                        val objectiveHere = emptyList<Any>()
 
-                                        // Available missions here - get player inventory
-                                        val playerInv = (player?.inventory ?: org.oncraft.inventory.model.Inventory.EMPTY)
-                                        val progress = org.oncraft.mission.engine.PlayerProgress(
-                                            items = playerInv.all()
-                                                .groupBy { it.templateId }
-                                                .mapValues { entry -> entry.value.sumOf { it.count } },
-                                            reputation = (player?.reputation ?: emptyMap()),
-                                            completedMissionIds = (player as? org.oncraft.player.model.PlayerState.Active)
-                                                ?.missionLog?.completed?.map { it.mission.id }?.toSet() ?: emptySet()
-                                        )
-                                        val availableMissions = root.domain.missionEngine.availableAt(
-                                            systemId = systemId ?: "",
-                                            planetId = planetId ?: "",
-                                            facilityId = facility.id,
-                                            progress = progress
-                                        )
-                                        val storyMissions = availableMissions.filter { it.isStory }
+                                        // Legacy missions removed — using Activity system instead
+                                        val storyMissions = emptyList<Any>()
 
-                                        // Available quests here
-                                        val allQuests = root.content.questIndexSource.scan(currentLanguage)
-                                        val context = org.oncraft.quest.model.QuestTriggerContext(
-                                            systemId = systemId,
-                                            planetId = planetId,
-                                            facilityId = facility.id,
-                                            npcId = null
-                                        )
-                                        val availableQuests = allQuests.filter { q ->
-                                            q.triggers.isEmpty() || q.triggers.any { it.matches(context) }
-                                        }
+                                        // Legacy quests removed — use Activity system instead
+                                        val availableQuests = emptyList<Any>()
 
                                         Box(modifier = Modifier.fillMaxSize()) {
                                         FacilityScreen(
@@ -1269,47 +1212,10 @@ navState.currentFacilityId = s.facilityId
                                                         loc.hangar.objectId == pr.id
                                                 }
                                                 .map { inst -> inst.instanceId },
-                                            onTurnIn = { missionId ->
-                                                scope.launch {
-                                                    // ВНЖНО: найти активную миѝѝию ДО complete — она удалитѝѝ
-                                                    val activeBefore = root.domain.missionEngine.log().findActive(missionId)
-                                                    val missionToComplete = activeBefore?.mission
-
-                                                    val completeResult = root.domain.missionEngine.complete(missionId)
-                                                    when (completeResult) {
-                                                        is Result.Success -> {
-                                                            val ps = (root.session.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
-                                                            if (ps != null) {
-                                                                root.session.playerEngine.restore(ps.withMissionLog(completeResult.value))
-
-                                                                if (missionToComplete != null) {
-                                                                    val reward = missionToComplete.reward
-                                                                    System.err.println("[Mission] turn in '$missionId': reward=${reward.credits}cr, items=${reward.items.size}, rep=${reward.reputation.size}")
-                                                                    if (reward.credits > 0) {
-                                                                        val cr = root.session.playerEngine.addCredits(reward.credits)
-                                                                        if (cr is Result.Failure) System.err.println("[Mission] addCredits failed: ${cr.error.message}")
-                                                                    }
-                                                                    reward.reputation.forEach { (f, d) ->
-                                                                        val rr = root.session.playerEngine.addReputation(f, d)
-                                                                        if (rr is Result.Failure) System.err.println("[Mission] addReputation failed: ${rr.error.message}")
-                                                                    }
-                                                                    reward.items.forEach { item ->
-                                                                        val ri = root.session.playerEngine.addItem(item, 1)
-                                                                        if (ri is Result.Failure) System.err.println("[Mission] addItem failed: ${ri.error.message}")
-                                                                    }
-                                                                } else {
-                                                                    System.err.println("[Mission] activeBefore not found for $missionId")
-                                                                }
-                                                                appState.refreshPlayer()
-                                                                qState.refreshMissions()
-                                                            }
-                                                        }
-                                                        is Result.Failure -> {
-                                                            System.err.println("[Mission] complete failed: ${completeResult.error.message}")
-                                                        }
-                                                    }
-                                                }
-                                            },
+                                             onTurnIn = { missionId ->
+                                                 // Legacy missions removed — no-op
+                                                 System.err.println("[Mission] turn-in removed — use Activity system instead")
+                                             },
                                             onBack = {
                                                 scope.launch {
                                                     root.domain.galaxyEngine.exitFacility()
@@ -1379,44 +1285,31 @@ navState.currentFacilityId = null
                             )
                         }
                         is Screen.TasksList -> {
+                            val facilityId = s.facilityId
                             // c.11.1: suspend-вызовы через produceState.
                             val tasksData by produceState<TasksData?>(initialValue = null, screen, qState.missionTick, appState.playerRefresh) {
-                                val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
-                                val allQ = root.content.questIndexSource.scan(currentLanguage)
-                                val qctx = org.oncraft.quest.model.QuestTriggerContext(
-                                    systemId = gs?.currentSystemId,
-                                    planetId = gs?.currentPlanetId,
-                                    facilityId = s.facilityId,
-                                    npcId = null
-                                )
-                                val availQ = allQ.filter { q ->
-                                    q.triggers.isEmpty() || q.triggers.any { it.matches(qctx) }
-                                }
-                                val p = (root.session.playerEngine.current() as? Result.Success)?.value as? org.oncraft.player.model.PlayerState.Active
-                                val prog = org.oncraft.mission.engine.PlayerProgress(
-                                    completedMissionIds = p?.missionLog?.completed?.map { it.mission.id }?.toSet() ?: emptySet()
-                                )
-                                val availM = root.domain.missionEngine.availableAt(
-                                    systemId = gs?.currentSystemId ?: "",
-                                    planetId = gs?.currentPlanetId ?: "",
-                                    facilityId = s.facilityId,
-                                    progress = prog
-                                )
-                                // TD-21: не показывать missions, у которых уже еѝть Activity ѝ тем же id.
-                                val activityIds = root.registry.activity.ids()
-                                val availMFiltered = availM.filter { it.id !in activityIds }
+                                // Legacy quests and missions removed — using Activity system only
+                                
                                 // TD-21: активные Activities
-                                val p2 = (root.session.playerEngine.current() as? Result.Success)
+                                val p = (root.session.playerEngine.current() as? Result.Success)
                                     ?.value as? org.oncraft.player.model.PlayerState.Active
-                                val activitiesState = p2?.activities ?: org.oncraft.activity.model.ActivityState.EMPTY
+                                val activitiesState = p?.activities ?: org.oncraft.activity.model.ActivityState.EMPTY
                                 val activeActivities = activitiesState.active.values.mapNotNull { active ->
                                     val activity = root.registry.activity.get(active.activityId) ?: return@mapNotNull null
                                     org.oncraft.activity.model.ActivityMeta(activity, active)
                                 }
-                                // TD-22-quest-corelib: available Activities (?? ????????, ????????? ? facility).
+                                // TD-22-quest-corelib: available Activities.
+                                // Если facilityId == null (из HUD) — показываем ВСЕ доступные.
+                                // Если facilityId != null — фильтруем по станции.
                                 val allActivities = root.registry.activity.all()
                                 val availableActivities = allActivities
-                                    .filter { it.giverFacilityId == s.facilityId }
+                                    .filter { activity ->
+                                        if (facilityId != null) {
+                                            activity.giverFacilityId == facilityId
+                                        } else {
+                                            true // из HUD — все доступные
+                                        }
+                                    }
                                     .filter { it.source == org.oncraft.activity.model.ActivitySource.STATION }
                                     .filter { !activitiesState.isActive(it.id) }
                                     .filter { it.repeatable || !activitiesState.isCompleted(it.id) }
@@ -1424,12 +1317,13 @@ navState.currentFacilityId = null
                                         org.oncraft.activity.model.ActivityMeta(activity, active = null)
                                     }
                                 value = TasksData(
-                                    quests = availQ,
-                                    story = availMFiltered.filter { it.isStory },
-                                    lore = availMFiltered.filter { it.isLore },
-                                    work = availMFiltered.filter { it.isContract },
+                                    quests = emptyList(),
+                                    story = emptyList(),
+                                    lore = emptyList(),
+                                    work = emptyList(),
                                     activeActivities = activeActivities,
                                     availableActivities = availableActivities,
+                                    hasFinale = (p?.flags ?: emptySet()).any { it.startsWith("finale_") },
                                  )
                             }
 
@@ -1437,49 +1331,121 @@ navState.currentFacilityId = null
                             if (td == null) {
                                 Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                             } else {
-                            TasksScreen(
-                                quests = td.quests,
-                                storyMissions = td.story,
-                                loreMissions = td.lore,
-                                workMissions = td.work,
-                                activeActivities = td.activeActivities,
-                                availableActivities = td.availableActivities,
-                                onQuestClick = { fileName ->
-                                    navigateTo(Screen.Quest(s.facilityId, fileName, returnTo = s))
-                                },
-                                onMissionClick = { missionId ->
-                                    navigateTo(Screen.TaskMission(s.facilityId, missionId))
-                                },
-                                onActivityClick = { activityId ->
-                                    navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
-                                },
-                                onActivityTrackToggle = { activityId ->
-                                    scope.launch {
-                                        root.session.activitySlices.toggleTracked(activityId)
-                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
-                                    }
-                                },
-                                onActivityView = { activityId ->
-                                    navigateTo(Screen.ActivityDetail(s.facilityId, activityId, returnTo = s))
-                                },
-                                onBack = {
-                                    if (s.facilityId.isNotBlank()) {
-                                        navigateTo(Screen.Facility(s.facilityId))
-                                    } else {
-                                        // Из HUD — возврат в коѝмоѝ.
-                                        scope.launch {
-                                            val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
-                                            val sysId = gs?.currentSystemId
-                                            if (sysId != null) {
-                                                navigateTo(Screen.System(sysId))
-                                            } else {
-                                                navigateTo(Screen.Galaxy)
+                                // Activities-only tasks list (missions/quests removed)
+                                val activeStory = td.activeActivities.filter { it.kind == org.oncraft.activity.model.ActivityKind.STORY || it.kind == org.oncraft.activity.model.ActivityKind.EVENT }
+                                val activeLore = td.activeActivities.filter { it.kind == org.oncraft.activity.model.ActivityKind.LORE }
+                                val activeWork = td.activeActivities.filter { it.kind == org.oncraft.activity.model.ActivityKind.WORK }
+                                
+                                // Определяем, куда ведёт кнопка "Назад"
+                                val backScreen = if (facilityId != null) {
+                                    Screen.Facility(facilityId)
+                                } else {
+                                    // Из HUD — возвращаемся в Galaxy (безопасно)
+                                    Screen.Galaxy
+                                }
+
+                                Box(Modifier.fillMaxSize().background(Color(0xFF0B1020))) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(32.dp).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.Top
+                                    ) {
+                                        SoundButton(onClick = { navigateTo(backScreen) }, modifier = Modifier.align(Alignment.Start)) {
+                                            Text("\u2190 Back")
+                                        }
+                                        Spacer(Modifier.height(24.dp))
+                                        Text("Tasks (${td.activeActivities.size + td.availableActivities.size})", color = Color(0xFFFFD54F), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(20.dp))
+                                        
+                                         // Helper: navigate to ActivityDetail
+                                        fun navigateToActivity(activityId: String) {
+                                            navigateTo(Screen.ActivityDetail(facilityId, activityId, returnTo = s))
+                                        }
+                                        
+                                        // TD-126 Task 2: Replay function
+                                        fun replayActivity(activityId: String, activity: org.oncraft.activity.model.Activity) {
+                                            scope.launch {
+                                                root.session.playerEngine.updateActive { state ->
+                                                    val firstStepId = activity.steps.firstOrNull()?.id ?: "d0_prologue"
+                                                    val reset = state.activities.active.mapValues { (id, a) ->
+                                                        if (id == activityId) {
+                                                            a.copy(
+                                                                questStats = emptyMap(),
+                                                                botStats = emptyMap(),
+                                                                currentStepId = firstStepId
+                                                            )
+                                                        } else a
+                                                    }
+                                                    state.copy(
+                                                        flags = state.flags.filter { !it.startsWith("finale_") }.toSet(),
+                                                        activities = state.activities.copy(active = reset)
+                                                    )
+                                                }
+                                                root.session.activitySlices.accept(activityId)
                                             }
                                         }
+                                        
+                                        // Helper: get activity by id
+                                        fun getActivityById(activityId: String): org.oncraft.activity.model.Activity? {
+                                            return root.registry.activity.get(activityId)
+                                        }
+                                        
+                                        // TD-126: anyFinale hoisted outside sections
+                                        val anyFinale = td.hasFinale
+                                        
+                                        // STORY section
+                                        if (activeStory.isNotEmpty()) {
+                                            Text("STORY", color = Color(0xFFFFC107), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(8.dp))
+                                            activeStory.forEach { meta ->
+                                                val replayAction = if (anyFinale) {
+                                                    { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                                                } else null
+                                                ActivityRow(meta, onActivityClick = { navigateToActivity(meta.id) }, onTrack = { scope.launch { root.session.activitySlices.toggleTracked(meta.id) } }, onReplay = replayAction)
+                                            }
+                                            Spacer(Modifier.height(20.dp))
+                                        }
+                                        
+                                        // LORE section
+                                        if (activeLore.isNotEmpty()) {
+                                            Text("LORE", color = Color(0xFF80CBC4), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(8.dp))
+                                            activeLore.forEach { meta ->
+                                                val replayAction = if (anyFinale) {
+                                                    { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                                                } else null
+                                                ActivityRow(meta, onActivityClick = { navigateToActivity(meta.id) }, onTrack = { scope.launch { root.session.activitySlices.toggleTracked(meta.id) } }, onReplay = replayAction)
+                                            }
+                                            Spacer(Modifier.height(20.dp))
+                                        }
+                                        
+                                        // WORK section
+                                        if (activeWork.isNotEmpty()) {
+                                            Text("WORK", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(8.dp))
+                                            activeWork.forEach { meta ->
+                                                val replayAction = if (anyFinale) {
+                                                    { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                                                } else null
+                                                ActivityRow(meta, onActivityClick = { navigateToActivity(meta.id) }, onTrack = { scope.launch { root.session.activitySlices.toggleTracked(meta.id) } }, onReplay = replayAction)
+                                            }
+                                            Spacer(Modifier.height(20.dp))
+                                        }
+                                        
+                                        // Available section
+                                        if (td.availableActivities.isNotEmpty()) {
+                                            Text("AVAILABLE", color = Color(0xFF90A4AE), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(8.dp))
+                                            td.availableActivities.forEach { meta ->
+                                                ActivityRow(meta, onActivityClick = { navigateToActivity(meta.id) }, onTrack = null)
+                                            }
+                                            Spacer(Modifier.height(20.dp))
+                                        }
+                                        
+                                        if (td.activeActivities.isEmpty() && td.availableActivities.isEmpty()) {
+                                            Text("No tasks available", color = Color(0xFF9E9E9E), fontSize = 13.sp)
+                                        }
                                     }
-                                },
-                                messages = messages
-                            )
+                                }
                             }
                         }
                         is Screen.Market -> {
@@ -1540,8 +1506,8 @@ navState.currentFacilityId = null
                                                         qty         = item.count,
                                                         unitPrice   = ((offer?.price ?: 0L) * market.sellMultiplier).roundToLong(),
                                                     )
-                                                }
-                                        }
+    }
+}
 
                                         MarketScreen(
                                             facilityName   = facility.name,
@@ -1572,36 +1538,6 @@ navState.currentFacilityId = null
                                 }
                             }
                         }
-                        is Screen.TaskMission -> {
-                            val mId = s.missionId
-                            val mission = root.registry.mission.get(mId)
-                            MissionScreen(
-                                available = if (mission != null) listOf(mission) else emptyList(),
-                                active = root.domain.missionEngine.log().active,
-                                completed = root.domain.missionEngine.log().completed,
-                                showAvailable = true,
-                                onAccept = { missionId ->
-                                    scope.launch {
-                                        val p = (root.session.playerEngine.current() as? Result.Success)?.value
-                                        if (p is org.oncraft.player.model.PlayerState.Active) {
-                                            val prog = org.oncraft.mission.engine.PlayerProgress(
-                                                completedMissionIds = p.missionLog.completed.map { it.mission.id }.toSet()
-                                            )
-                                            val r = root.domain.missionEngine.accept(missionId, prog)
-                                            if (r is Result.Success) {
-                                                root.session.playerEngine.restore(p.withMissionLog(r.value))
-                                                appState.refreshPlayer()
-                                                qState.missionTick++
-                                            } else if (r is Result.Failure) {
-                                                System.err.println("[Mission] accept failed: ${r.error.message}")
-                                            }
-                                        }
-                                    }
-                                },
-                                onBack = { navigateTo(Screen.TasksList(s.facilityId)) },
-                                messages = messages
-                            )
-                        }
                         is Screen.ActivityDetail -> {
                             val activityId = s.activityId
                             val facilityId = s.facilityId
@@ -1610,6 +1546,10 @@ navState.currentFacilityId = null
                             // Он уже триггеритѝѝ на playerRefresh.
                             val activity = root.registry.activity.get(activityId)
                             val activeActivity = player?.activities?.active?.get(activityId)
+
+                            // TD-125: мгновенная проверка выгорания — перехватить ДО рендера
+                            val currentBurnout = activeActivity?.questStats?.get("burnout") ?: 0
+                            val isBurnedOut = currentBurnout > 100
 
                             // TD-118 Фаза 2б: если statConfigId != null — используем новый экран
                             if (activity?.statConfigId != null) {
@@ -1633,7 +1573,7 @@ navState.currentFacilityId = null
                                 val isSocialUsedToday = activeActivity?.questStats?.get("social_used_day_$currentStepDay") == 1
 
                                 // TD-125: вынести entries перед QuestActivityScreen
-                                val entries = remember(activeActivity, player?.flags, root.session.playerEngine.playerId, activeActivity?.currentStepId) {
+                                val entries = remember(activeActivity?.currentStepId, player?.flags) {
                                     if (activity != null) {
                                         QuestLogBuilder.build(
                                             activity = activity,
@@ -1642,11 +1582,52 @@ navState.currentFacilityId = null
                                             playerId = root.session.playerEngine.playerId,
                                             startedAtTick = activeActivity?.startedAtTick ?: 0L,
                                             currentDay = currentStepDay
-                                        )
-                                    } else emptyList()
-                                }
+                                 )
+                                     } else emptyList()
+                                 }
 
-                                // TD-125: состояние финала квеста
+                                  // TD-126 Task 3: Bot reactions via EventBus
+                                  val botReplies = remember { mutableStateListOf<org.oncraft.activity.model.LogEntry>() }
+                                  
+                                  // Subscribe to SocialActionAppliedEvent
+                                  LaunchedEffect(activityId) {
+                                      val subscription = root.core.eventBus.subscribe("social.action_applied") { event ->
+                                          val socialEvent = event as? org.oncraft.event.model.SocialActionAppliedEvent
+                                          if (socialEvent != null && socialEvent.actorId == root.session.playerEngine.playerId) {
+                                              val action = socialEvent.actionId
+                                              val target = socialEvent.targetId
+                                              val key = "$action.$target"
+                                              val reply = when (key) {
+                                                  "help.bot_1" -> "[bot_1 (k0s)] \"Спасибо. Я не спал 2 дня.\""
+                                                  "help.bot_2" -> "[bot_2 (mur1)] \"Принял. Работаю.\""
+                                                  "help.bot_3" -> "[bot_3 (gr1m)] \"Код собран. Спасибо.\""
+                                                  "lie.bot_1" -> "[bot_1 (k0s)] \"Ты врешь. Я чувствую.\""
+                                                  "lie.bot_2" -> "[bot_2 (mur1)] \"Ложь. Я знаю.\""
+                                                  "steal.bot_1" -> "[bot_1 (k0s)] \"Ты взял. Я запомнил.\""
+                                                  else -> null
+                                              }
+                                              if (reply != null) {
+                                                  botReplies.add(
+                                                      org.oncraft.activity.model.LogEntry(
+                                                          day = currentStepDay,
+                                                          text = reply,
+                                                          voice = org.oncraft.activity.model.Voice.SYSTEM
+                                                      )
+                                                  )
+                                              }
+                                          }
+                                      }
+                                      // Cleanup: clear on activity change
+                                      val origActivityId = activityId
+                                      val cleanup = {
+                                          if (activityId == origActivityId) {
+                                              botReplies.clear()
+                                          }
+                                      }
+                                      // Store cleanup for later — in MVP just clear on next activityId change
+                                  }
+
+                                 // TD-125: состояние финала квеста
                                 // Восстанавливаем финал из флагов игрока при повторном входе
                                 val activePlayer = player as? org.oncraft.player.model.PlayerState.Active
                                 val flags = activePlayer?.flags ?: emptySet()
@@ -1676,9 +1657,8 @@ navState.currentFacilityId = null
                                     activity.steps.firstOrNull { it.id == act.currentStepId }
                                 }
 
-                                // АВТО-ФИНАЛ: если шаг потерян (квест завершён) или мы на финале —
-                                // но результат ещё не посчитан и не сохранён в флагах
-                                LaunchedEffect(currentStep?.id, activeActivity?.currentStepId) {
+                                // АВТО-ФИНАЛ: если шаг потерян (null) ИЛИ это финал — считаем результат
+                                LaunchedEffect(activeActivity?.currentStepId, currentStep?.id) {
                                     try {
                                         if (activeActivity != null && finaleResult == null) {
                                             if (currentStep == null || currentStep.phase == StepPhase.FINALE) {
@@ -1694,62 +1674,96 @@ navState.currentFacilityId = null
                                                         scope.launch {
                                                             root.session.playerEngine.updateActive { state ->
                                                                 state.copy(flags = state.flags + "finale_${result.type.name}")
-                                                            }
-                                                        }
+    }
+}
+
                                                     }
                                                 }
                                             }
                                         }
                                     } catch (e: Exception) {
                                         println("!!! ОШИБКА В LAUNCHEDEFFECT: ${e.stackTraceToString()}")
-                                        finaleResult = FinaleResolver.createResultByType(FinaleType.DEAD_ENGINE)
+                                        finaleResult = FinaleResolver.createResultByType(FinaleType.DEAD_ENGINE) 
                                     }
                                 }
 
-                                QuestActivityScreen(
-                                    activity = activity,
-                                    active = activeActivity,
-                                    entries = entries,
-                                    statConfig = statConfig,
-                                    socialConfig = socialConfig,
-                                    socialCandidates = socialCandidates,
-                                    isSocialUsedToday = isSocialUsedToday,
-                                    playerId = root.session.playerEngine.playerId,
-                                    finaleResult = finaleResult,
-                                    onAccept = {
+                                // TD-125: принудительный финал при выгорании > 100
+                                // Игнорируем фазу — если сгорели, мы сгорели
+                                val isBurnedOut = (activeActivity?.questStats?.get("burnout") ?: 0) > 100
+                                
+                                val forcedFinale = if (isBurnedOut) {
+                                    val result = FinaleResolver.createResultByType(FinaleType.BURNED_OUT)
+                                    // Сохраняем флаг финала (иначе "Переиграть" не появится)
+                                    val playerFlags = (player as? PlayerState.Active)?.flags ?: emptySet()
+                                    if (playerFlags.none { it.startsWith("finale_") }) {
+                                        scope.launch {
+                                            root.session.playerEngine.updateActive { state ->
+                                                state.copy(flags = state.flags + "finale_${result.type.name}")
+                                            }
+                                        }
+                                    }
+                                    result
+                                } else if (activeActivity != null && currentStep == null) {
+                                    // Шаг потерялся, но игрок не сгорел и это не 5-й день — баг JSON.
+                                    // Не выдаём финал, чтобы не пугать игрока.
+                                    val isDay5 = activeActivity.currentStepId.startsWith("d5")
+                                    if (isDay5) {
+                                        val threshold = statConfig?.schema?.teamThreshold(4) ?: 400
+                                        val flags = (player as? PlayerState.Active)?.flags ?: emptySet()
+                                        statConfig?.let { FinaleResolver.resolve(activeActivity, it, threshold, flags) }
+                                    } else null
+                                } else {
+                                    null
+                                }
+
+                                val finalToDisplay = forcedFinale ?: finaleResult
+
+                                 QuestActivityScreen(
+                                     activity = activity,
+                                     active = activeActivity,
+                                     entries = entries,
+                                     statConfig = statConfig,
+                                     socialConfig = socialConfig,
+                                     socialCandidates = socialCandidates,
+                                     isSocialUsedToday = isSocialUsedToday,
+                                     playerId = root.session.playerEngine.playerId,
+                                     finaleResult = finalToDisplay,
+                                     extraLogEntries = botReplies,
+                                     onAccept = {
                                         scope.launch {
                                             root.session.activitySlices.accept(activityId)
                                         }
                                     },
                                     onChooseChoice = { choiceId ->
-                                        // Проверяем, не финальный ли шаг — считаем финал ДО закрытия
-                                        val choice = currentStep?.choices?.firstOrNull { it.id == choiceId }
-                                        val isFinalStep = currentStep?.phase == StepPhase.FINALE ||
-                                            choice?.nextStepId == null
-                                        
-                                        if (isFinalStep &&
-                                            activeActivity != null && statConfig != null) {
-                                            val threshold = statConfig.schema.teamThreshold(4) ?: 930
-                                            val playerFlags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
-                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold, playerFlags)
+                                        println(">>> [UI] Clicked choice: '$choiceId' on step: '${activeActivity?.currentStepId}'")
+                                        // Считаем финал СИНХРОННО ДО вызова движка
+                                        if (currentStep?.phase == StepPhase.FINALE && activeActivity != null && statConfig != null) {
+                                            val threshold = statConfig.schema.teamThreshold(4) ?: 400
+                                            val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
+                                            
+                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold, flags)
                                             finaleResult = result
                                             
-                                            // СОХРАНЯЕМ ФИНАЛ В ФЛАГИ, ЧТОБЫ ОН НЕ ПОТЕРЯЛСЯ
-                                            val finaleFlag = "finale_${result.type.name}"
-                                            scope.launch {
-                                                root.session.playerEngine.updateActive { state ->
-                                                    state.copy(flags = state.flags + finaleFlag)
+                                            // Сохраняем в флаги (чтобы выжить после перезапуска)
+                                            if (flags.none { it.startsWith("finale_") }) {
+                                                scope.launch {
+                                                    root.session.playerEngine.updateActive { state ->
+                                                        state.copy(flags = state.flags + "finale_${result.type.name}")
+                                                    }
                                                 }
                                             }
                                         }
+
+                                        // Вызываем движок (он закроет квест)
                                         scope.launch {
                                             root.session.activitySlices.chooseStep(activityId, choiceId)
                                         }
                                     },
-                                    onBack = {
-                                        finaleResult = null
-                                        navigateTo(s.returnTo)
-                                    },
+                                     onBack = {
+                                         finaleResult = null
+                                         botReplies.clear()
+                                         navigateTo(s.returnTo)
+                                     },
                                     onAbandon = {
                                         scope.launch {
                                             root.session.activitySlices.abandon(activityId)
@@ -1830,178 +1844,6 @@ navState.currentFacilityId = null
                                 debugMode = appState.appSettings.debugMode,
                             )
                             }
-                        }
-                        is Screen.Quest -> {
-                            val facilityId = s.facilityId
-                            // Загрузить и запуѝтить квеѝт (один раз)
-                            LaunchedEffect(s.fileName, currentLanguage) {
-                                // При ѝмене ѝзыка — ѝброѝить и перезагрузить
-                                qState.questLoadedQuestId = null
-                                qState.questError = null
-                                val loadResult = root.content.questSource.load(s.fileName)
-                                if (loadResult is Success) {
-                                    val startResult = root.domain.questEngine.start(loadResult.value)
-                                    if (startResult is Success) {
-                                        qState.questLoadedQuestId = startResult.value.questId
-                                        qState.questTick++
-                                    } else if (startResult is Failure) {
-                                        qState.questError = startResult.error.message
-                                    }
-                                } else if (loadResult is Failure) {
-                                    qState.questError = loadResult.error.message
-                                }
-                            }
-
-                            val questState by produceState<org.oncraft.quest.model.QuestState?>(initialValue = null, qState.questTick) {
-                                val r = root.domain.questEngine.current()
-                                value = if (r is Success) r.value else null
-                            }
-                            val transitions by produceState<List<org.oncraft.quest.model.Transition>>(initialValue = emptyList(), qState.questTick) {
-                                val r = root.domain.questEngine.availableTransitions()
-                                value = if (r is Success) r.value ?: emptyList() else emptyList()
-                            }
-                            // TD-21 fix: currentQuest reactive, иначе ѝпиннер завиѝает
-                            val currentQuest by produceState<org.oncraft.quest.model.Quest?>(
-                                initialValue = null, qState.questTick
-                            ) {
-                                value = root.domain.questEngine.currentQuestSync()
-                            }
-
-                            if (qState.questError != null) {
-                                Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text("Quest error:", color = Color.Red, fontWeight = FontWeight.Bold)
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(qState.questError!!, color = Color.Red, fontSize = 12.sp)
-                                        Spacer(Modifier.height(16.dp))
-                                        SoundButton(onClick = { 
-                                            qState.questError = null
-                                            qState.questLoadedQuestId = null
-                                            navigateTo(Screen.Facility(facilityId))
-                                        }) {
-                                            Text("↝ Back")
-                                        }
-                                    }
-                                }
-                            } else if (questState == null || currentQuest == null) {
-                                Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
-                            } else {
-                                val location = currentQuest!!.locations[questState!!.currentLocationId]
-                                if (location == null) {
-                                    Box(Modifier.fillMaxSize(), Alignment.Center) {
-                                        Text("Location not found: ${questState!!.currentLocationId}", color = Color.Red)
-                                    }
-                                } else {
-                                    val status = when (questState) {
-                                        is org.oncraft.quest.model.ActiveQuestState -> "ACTIVE"
-                                        is org.oncraft.quest.model.CompletedQuestState -> "COMPLETED"
-                                        is org.oncraft.quest.model.FailedQuestState -> "FAILED"
-                                        else -> "UNKNOWN"
-                                    }
-                                    QuestScreen(
-                                        questTitle = currentQuest!!.title,
-                                        location = location,
-                                        availableTransitions = transitions,
-                                        parameters = questState!!.parameters,
-                                        questStatus = status,
-                                        onTransitionClick = { transitionId ->
-                                            scope.launch {
-                                                val r = root.domain.questEngine.choose(transitionId)
-                                                if (r is Success) {
-                                                    qState.questTick++
-                                                } else if (r is Failure) {
-                                                    System.err.println("[Quest] choose failed: ${r.error.message}")
-                                                }
-                                            }
-                                        },
-                                        onClose = {
-                                            qState.questLoadedQuestId = null
-                                            navigateTo(s.returnTo)
-                                        },
-                                        messages = messages
-                                    )
-                                }
-                            }
-                        }
-                        is Screen.Missions -> {
-                            val galaxyState by produceState<org.oncraft.galaxy.model.GalaxyState?>(
-                                initialValue = null, qState.missionTick
-                            ) {
-                                value = (root.domain.galaxyEngine.current() as? Result.Success)?.value
-                            }
-
-                            val progress by produceState<org.oncraft.mission.engine.PlayerProgress>(
-                                initialValue = org.oncraft.mission.engine.PlayerProgress.EMPTY
-                            ) {
-                                val ps = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState
-                                if (ps == null || ps !is PlayerState.Active) {
-                                    value = org.oncraft.mission.engine.PlayerProgress.EMPTY
-                                } else {
-                                    val items = ps.inventory.all()
-                                        .groupBy { it.templateId }
-                                        .mapValues { entry -> entry.value.sumOf { it.count } }
-                                    value = org.oncraft.mission.engine.PlayerProgress(
-                                        items = items,
-                                        reputation = ps.reputation,
-                                        completedMissionIds = ps.missionLog.completed.map { it.mission.id }.toSet()
-                                    )
-                                }
-                            }
-
-                            val available by produceState<List<org.oncraft.mission.model.Mission>>(
-                                initialValue = emptyList(), qState.missionTick
-                            ) {
-                                val gs = galaxyState
-                                val prog = progress
-                                if (gs == null) {
-                                    value = emptyList()
-                                } else {
-                                    val sid = gs.currentSystemId ?: ""
-                                    val pid = gs.currentPlanetId ?: ""
-                                    val fid = gs.currentFacilityId ?: ""
-                                    val result = root.domain.missionEngine.availableAt(
-                                        systemId = sid,
-                                        planetId = pid,
-                                        facilityId = fid,
-                                        progress = prog
-                                    )
-                                    // TD-21: не показывать missions, у которых уже еѝть Activity ѝ тем же id.
-                                    val activityIds = root.registry.activity.ids()
-                                    value = result.filter { it.id !in activityIds }
-                                }
-                            }
-
-                            val log by produceState<org.oncraft.mission.model.MissionLog>(
-                                initialValue = org.oncraft.mission.model.MissionLog.EMPTY, qState.missionTick
-                            ) {
-                                value = root.domain.missionEngine.log()
-                            }
-
-                            val showAvailable = s.returnTo is Screen.Facility
-
-                            MissionScreen(
-                                available = available,
-                                active = log.active,
-                                completed = log.completed,
-                                showAvailable = showAvailable,
-                                onAccept = { missionId ->
-                                    scope.launch {
-                                        val prog = progress
-                                        val r = root.domain.missionEngine.accept(missionId, prog)
-                                        if (r is Success) {
-                                            val updatedPlayer = (root.session.playerEngine.current() as? Result.Success)?.value as? PlayerState.Active
-                                                ?: return@launch
-                                            val updated = updatedPlayer.withMissionLog(r.value)
-                                            root.session.playerEngine.restore(updated)
-                                            qState.missionTick++
-                                        }
-                                    }
-                                },
-                                onBack = { navigateTo(s.returnTo) },
-                                messages = messages
-                            )
                         }
                         is Screen.Ship -> {
                             // TD-52 Ф2: live ship из player (mutableState), не snapshot.
@@ -2266,15 +2108,68 @@ private fun resolvePlayerShip(
         is Screen.Planet,
         is Screen.Facility,
         is Screen.Dialogue,
-        is Screen.Quest,
         is Screen.TasksList,
-        is Screen.TaskMission,
         is Screen.ActivityDetail,
-        is Screen.Missions,
         is Screen.Ship,
         is Screen.Market,
         is Screen.MainMenu -> {
             root.session.playerShipRef
+        }
+    }
+}
+
+/**
+ * ActivityRow: отображает одну активность в списке задач.
+ */
+@Composable
+private fun ActivityRow(
+    meta: org.oncraft.activity.model.ActivityMeta,
+    onActivityClick: () -> Unit,
+    onTrack: (() -> Unit)?,
+    onReplay: (() -> Unit)? = null
+) {
+    val isReadyToTurnIn = meta.active?.readyToTurnIn == true
+    val prefix = when {
+        isReadyToTurnIn -> "★"
+        meta.active?.tracked == true -> "◉"
+        else -> "○"
+    }
+    val subtitle = if (isReadyToTurnIn) {
+        "Готово к сдаче"
+    } else {
+        "${meta.completedSteps}/${meta.totalSteps} steps"
+    }
+    SoundButton(
+        onClick = onActivityClick,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(text = "$prefix ${meta.title}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(text = subtitle, color = Color(0xFFB0C4DE), fontSize = 11.sp)
+        }
+    }
+    if (onTrack != null) {
+        SoundButton(
+            onClick = onTrack,
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+        ) {
+            Text(
+                text = if (meta.active?.tracked == true) "Untrack" else "Track",
+                fontSize = 10.sp,
+                color = Color(0xFF90A4AE)
+            )
+        }
+    }
+    if (onReplay != null) {
+        SoundButton(
+            onClick = onReplay,
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+        ) {
+            Text(
+                text = "⟳ Переиграть",
+                fontSize = 10.sp,
+                color = Color(0xFFFFD54F) // Yellow
+            )
         }
     }
 }

@@ -1,4 +1,4 @@
-OnCraft — AI Context (2026-10-17, v12.0)
+OnCraft — AI Context (2026-10-17, v13.0)
 Скидывать первым сообщением в новой сессии.
 Обновлён: TD-78 (NPC AI v1) ЗАКРЫТО. TD-79 (live traffic: moons + hangars) ЗАКРЫТО. TD-80 (reputation 3a→3e-4 witness system) ЗАКРЫТО. TD-81 (NPC Utility AI + landing zone) ЗАКРЫТО. Flee→JumpTo через rescue-td81-transit (9e5011f). TD-83 (persistence InstanceRegistry + UI save/load) ЗАКРЫТО. TD-85 (takeoff spawn radius, landing zone fix) частично. TD-86 (pirate convergence) ЗАКРЫТО (reservation). TD-86b: пираты в Sol никого не ловят — нужна диагностика. TD-22b (Locator: interactionRadius) ЗАКРЫТО. TD-22a (Scanner: scannerPercent) ЗАКРЫТО. TD-82 (flight physics) ЗАКРЫТО. TD-22-engine-feel ЗАКРЫТО. TD-22-engine-visual ЗАКРЫТО. TD-22-hull-visual ✅ ЗАКРЫТО. TD-22-hull-slots ✅ ЗАКРЫТО. TD-22-module-mass ✅ ЗАКРЫТО. TD-22c (Cargo Grabber: spawn + pull + pickup UI) ✅ ЗАКРЫТО (4 фазы).
 Git rescue 2026-10-12: восстановлены 5 TD из worktree/branches/unreachable. Все worktrees удалены. Push после каждого TD — обязательно.
@@ -16,9 +16,9 @@ TL;DR
 
 Состояние: 72 модуля (+ world-model, world-engine, reputation-model, reputation-engine, ship-model, stat-model, stat-engine, social-model, social-engine, activity-model, activity-engine), 94+ события. Демка играбельна. TD-78..TD-83 закрыты. Reputation system работает end-to-end. TD-22 Ф2.1-Ф2.3 закрыты; Ф2.4 pending. TD-86 закрыт, TD-86b: пираты в Sol никого не ловят. TD-22b (Locator interactionRadius) закрыт, TD-22a (Scanner scannerPercent) закрыт. TD-22-module-mass ✅. TD-22c ✅ (4 фазы). TD-116..TD-128 ✅. Фаза 2 завершена.
 
-Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅, TD-22c ✅ (4 фазы: data model + spawn on kill + pull loop + UI render/pickup menu), TD-116 ✅, TD-117 ✅, TD-118 ✅, TD-119 ✅, TD-120 ✅, TD-121 ✅, TD-122 ✅, TD-123 ✅, TD-124 ✅, TD-125 ✅.
+Фазы: 0 ✅, 1 ✅, 2 ✅, 3 ✅ (бой работает), 4 ✅ (Activities E2E), TD-22 Ф2.1-Ф2.3 ✅, Ф2.4 pending, TD-22-quest-corelib ✅, TD-78..TD-83 ✅, cleanup dead code ✅, TD-22-module-mass ✅, TD-22c ✅ (4 фазы: data model + spawn on kill + pull loop + UI render/pickup menu),    TD-116 ✅, TD-117 ✅, TD-118 ✅, TD-119 ✅, TD-120 ✅, TD-121 ✅, TD-122 ✅, TD-123 ✅, TD-124 ✅, TD-125 ✅, TD-110 ✅.
 
-Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time, TD-22-quest-corelib, TD-22c (Cargo Grabber: LootDrop, spawn on kill, pull loop, pickup UI), TD-116 (social-model: 10 файлов, 24 теста), TD-117 (stat-model + stat-engine), TD-118 (Activity.statConfigId/socialConfigId/sleepOptions/bidSpec/maxSleepDebt, 2 новых типа), TD-119 (SocialSessionOrchestrator), TD-120 (LogEntry + QuestLogBuilder), TD-121 (QuestLogPanel), TD-122 (QuestLogPanel integrated), TD-123 (STAT_ACTION engine: d20 roll * multiplier → questStats), TD-124 (FinaleResult + FinaleResolver: 7 типов финалов), TD-125 (finale UI в QuestActivityScreen).
+Закрыто: TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, TD-20.0a/b/c.1/d/e/g/h, TD-20.1 MVP, TD-21 MVP, TD-21.1, TD-21.2, TD-21.6-d/e/f, TD-22 Ф1, TD-22 Ф2.1-Ф2.3, TD-27, TD-29, TD-30, TD-31, TD-52 полностью, TD-63 шаг 5, TD-64, TD-65 шаги 1-4, TD-66, TD-67, TD-70, TD-72, TD-73 шаги 1-4, TD-74 швы 1-3, TD-75, TD-78, TD-79, TD-80, TD-81, TD-83, TD-82, TD-22-engine-feel, TD-22-engine-visual, TD-22-hull-visual, TD-22-hull-slots, TD-22-module-mass, календарь, старт с паузы, live HUD time, TD-22-quest-corelib, TD-22c (Cargo Grabber: LootDrop, spawn on kill, pull loop, pickup UI),    TD-116 (social-model: 10 файлов, 24 теста), TD-117 (stat-model + stat-engine), TD-118 (Activity.statConfigId/socialConfigId/sleepOptions/bidSpec/maxSleepDebt, 2 новых типа), TD-119 (SocialSessionOrchestrator), TD-120 (LogEntry + QuestLogBuilder), TD-121 (QuestLogPanel), TD-122 (QuestLogPanel integrated), TD-123 (STAT_ACTION engine: d20 roll * multiplier → questStats), TD-124 (FinaleResult + FinaleResolver: 7 типов финалов), TD-125 (finale UI в QuestActivityScreen, synchronous compute), TD-110 (legacy quest/mission system removed).
 
 Отменено: TD-5 (@JsonCreator — правило было неверным).
 
@@ -477,38 +477,7 @@ TD-1b, TD-1c, TD-2, TD-3, TD-6a, TD-6c, TD-8 (95%), TD-15, TD-16, TD-18, TD-19, 
 - v11.5 (2026-10-16): CustomerLineResolver ✅ (extractContext: не-моральные флаги, day-1 downTo 1, 3-key resolve), customerLines в Activity + corelib.json, ROLL_QUEST_MODE fix (Random d20 + save-guard questMode != null → continue), 22 unit tests (AuthorLineResolver + CustomerLineResolver).
 - v11.6 (2026-10-16): TD-22-quest-corelib complete: Author + Customer + Compiler (3 голоса), per-finale rewards через Choice.onComplete, ROLL_QUEST_MODE Random, hide-future steps + debug list внизу.
 - v11.7 (2026-10-16): TD-22c ✅ ЗАКРЫТО (4 фазы). Module system complete: Cargo Grabber (mk1/mk2/mk3: grabRadius + pullSpeed). LootDrop model, spawn on kill (combat detection via lastAliveShipIds), pull loop (grabRadius + pullSpeed, EventBus LootPickedUpEvent → SessionSlices → playerEngine.addItem()), Canvas render (пульсирующий золотой кружок + debris.png), RMB pickup menu ("Подобрать" + "Инфо"). 4 commits, 260+ строк.
-- v12.0 (2026-10-17): Фаза 2 завершена. corelib quest E2E, 7 финалов, социалка, сон/выгорание, Typewriter UI, амбиент-ивенты, финал в flags, дистрибутив OnCraft.exe.
- Фаза 2 инфраструктура.
-
-  **ЗАКРЫТО:**
-  - TD-116 ✅ :social-model — 10 файлов, 24 теста
-  - TD-117 ✅ :stat-model + :stat-engine — 15 файлов, 38 тестов
-  - TD-118 ✅ Activity +5 полей (statConfigId, socialConfigId, sleepOptions, bidSpec, maxSleepDebt); ActiveActivity +botStats
-  - TD-119 ✅ 7/7 — SocialSessionOrchestrator в :slices-session
-  - TD-120 ✅ LogEntry + Voice + QuestLogBuilder (pure Kotlin)
-  - TD-121 ✅ QuestLogPanel (Compose, LazyColumn, КР2-стиль)
-  - TD-122 ✅ QuestLogPanel интегрирован в ActivityDetailScreen
-
-  **Новые модули:**
-  - :stat-model (13 файлов) — Jackson, content-agnostic
-  - :stat-engine (2 файла: StatEngine, StatMapConverter)
-  - :social-model (10 файлов) — зависит от :stat-model
-  - :social-engine (5 файлов) — зависит от :social-model, :event-model
-
-  **JSON-конфиги:**
-  - content/stats/corelib.json — 3 параметра, 3 ресурса, d20
-  - content/social/corelib.json — 5 действий (help/lie/steal/silent/witness)
-
-  **ДОЛГ:**
-  - candidateProvider в :slices-session = `listOf("bot_1","bot_2","bot_3")` в solo. Заменить на session.players в TD-35.
-  - InstanceRegistry — только для reputation (TD-80), НЕ для social-witness.
-  - race condition questStats↔flags между playerEngine и activityEngine. MVP — две транзакции.
-  - ReputationEngineAdapter leak — отдельный TD-22-reputation-adapter-leak.
-
-  **Следующее:**
-  1. SocialSessionOrchestrator → закрывает TD-119.
-  2. TD-122 QuestLogPanel + КР2-layout (~4 часа).
-  3. TD-124 playtest corelib (30 мин).
+- v13.0 (2026-10-17): Phase 2 Complete. TD-125 closed (3 bugs: ui.tasks text, burnout 105 threshold, synchronous finale). TD-110 closed (legacy quest/mission system removed: 5 modules, 4 UI screens, content). FinaleResolver synchronous in onChooseChoice.
 
 ❌ ОТМЕНЕНО
 TD-5 — правило про @JsonCreator было неверным.
@@ -524,9 +493,10 @@ TD-5 — правило про @JsonCreator было неверным.
 - TD-120 ✅ LogEntry + Voice + QuestLogBuilder (pure Kotlin)
 - TD-121 ✅ QuestLogPanel (Compose, Column, КР2-стиль)
 - TD-122 ✅ QuestLogPanel интегрирован в ActivityDetailScreen
-- TD-123 ✅ STAT_ACTION в ActivityEngine (d20 roll * multiplier → questStats)
-- TD-124 ✅ FinaleResult + FinaleResolver (7 типов финалов)
-- TD-125 ✅ UI финального экрана (FinaleResult в QuestActivityScreen)
+   - TD-123 ✅ STAT_ACTION в ActivityEngine (d20 roll * multiplier → questStats)
+   - TD-124 ✅ FinaleResult + FinaleResolver (7 типов финалов)
+   - TD-125 ✅ UI финального экрана (FinaleResult в QuestActivityScreen, synchronous compute)
+   - TD-110 ✅ Legacy quest/mission system удалён (quest-model, parser-qm, parser-qmm, mission-model, mission-engine, ui-cli)
 
 **Новые модули:**
 - :stat-model (13 файлов) — Jackson, content-agnostic
@@ -539,10 +509,10 @@ TD-5 — правило про @JsonCreator было неверным.
 - content/social/corelib.json — 5 действий (help/lie/steal/silent/witness)
 
 **ДОЛГ (записать, не забыть):**
-- candidateProvider в :slices-session = константа `listOf("bot_1","bot_2","bot_3")` в solo. Заменить на session.players в TD-35 (coop).
-- InstanceRegistry — только для reputation (TD-80), НЕ для social-witness.
-- race condition questStats↔flags между playerEngine и activityEngine. MVP — две транзакции, задокументировать.
-- ReputationEngineAdapter leak — отдельный TD-22-reputation-adapter-leak (в AI_CONTEXT уже есть).
+   - candidateProvider в :slices-session = `listOf("bot_1","bot_2","bot_3")` в solo. Заменить на session.players в TD-35.
+   - InstanceRegistry — только для reputation (TD-80), НЕ для social-witness.
+   - race condition questStats↔flags между playerEngine и activityEngine. MVP — две транзакции.
+   - ReputationEngineAdapter leak — отдельный TD-22-reputation-adapter-leak.
 
 **Следующее:**
 1. TD-126 — SocialAction кнопки в ActivityDetailScreen (help/lie/steal/silent/witness).
@@ -627,42 +597,40 @@ TD-22 Ф1.14-follow: warning «faction == null всегда false» в BetrayalR
 🟠 Известные баги (не блокеры)
 - Время идёт в свободном режиме (TD-37).
 - HUD скрывается в MainMenu через if — костыль.
-- Mission accept — часть legacy Mission системы, удаляется в TD-110 (unify missions into activities).
 - Шрифт мерцает первые 3 секунды — Compose Desktop font fallback.
 - Время не сохраняется в save. При перезапуске = 8000-01-01 (TD-59).
 - Пираты в спавне (TD-86 permanent снят), но в Sol никого не ловят — см. TD-86b.
 
-## v12.0 — Фаза 2 ЗАВЕРШЕНА (2026-10-17)
+## v13.0 — Phase 2 Complete (2026-10-17)
 
-- **Статус:** Работающий прототип квеста corelib с 7 финалами и социальным движком.
-- **Собрано:** OnCraft.exe (Compose Desktop, встроенная Java 17). Дистрибутив включает папку content.
-- **Новые модули:** :stat-model, :stat-engine, :social-model, :social-engine.
-- **Механики:**
-  - STAT_ACTION (d20 + модификаторы, криты, фейлы).
-  - Социальный движок (помощь, ложь, кража) с защитой от спама (1 раз в день).
-  - Симуляция ботов (начисление статов в конце дня).
-  - Выгорание: сон снижает burnout (Рано -15, Норма -10, Поздно -5), сгорание при >120.
-  - 7 финалов (Вместе, Свой, Почти, Сгорел, С трещиной, Провал, Мёртвый движок).
-  - Финал сохраняется в PlayerState.flags -> восстанавливается при повторном входе.
-  - Жёсткая иерархия финалов: Сгорел > Свой > Вместе > С трещиной > Почти > Провал > Мёртвый.
-  - Флаги caught_lying/caught_stealing влияют на доступные финалы.
-- **UI:** Терминал в стиле КР2 (моноширинный шрифт, Typewriter-эффект, амбиентные события по phase).
-- **Статус-панель:** День + алерты (стабильность <20, выгорание >75, энергия <20).
-- **Соцдействия:** SocialWizardPanel с проверкой энергии.
-- **Сон:** 4 варианта (Рано/Норма/Поздно/Без сна), каждый с уникальными эффектами.
-- **Следующий шаг:** TD-124 (Слепой плейтест на живом человеке)
+- **Статус:** Фаза 2 завершена. Legacy quest/mission system полностью удалён. FinaleResolver работает синхронно.
+- **TD-125 ✅ ЗАКРЫТО:** Финальный экран квеста. Три бага исправлены:
+  1. `[ui.tasks]` вместо текста → `"Задания"` в FacilityScreen.kt
+  2. Софт-лок при выгорании 105 → threshold >100 (было >120) в ActivityEngine.kt
+  3. Экран "Завершение квеста..." → финал вычисляется СИНХРОННО в `onChooseChoice` (Main.kt), `finaleResult` проверяется в строке 54 QuestActivityScreen.kt
+- **TD-110 ✅ ЗАКРЫТО:** Legacy quest/mission system удалён полностью.
+  - Удалены модули: `quest-model`, `parser-qm`, `parser-qmm`, `mission-model`, `mission-engine`, `engine`, `ui-cli`
+  - Удалены UI экраны: `QuestScreen.kt`, `MissionScreen.kt`, `TasksScreen.kt`, `MissionRouting.kt`
+  - Удалены тесты: `MissionValidatorTest.kt`, `SaveGameManagerTest.kt`
+  - Удалён контент: `content/missions/*.json`
+  - Починены: Main.kt (9 ссылок на missionEngine), ReputationEngineAdapterTest, Screen.kt (убраны Quest/TaskMission/Missions)
+  - Добавлены: `TasksData`, `PlanetUiState`, `GalaxyLoadState` в AppState.kt, `ActivityRow` Composable
+- **FinaleResolver:** Синхронное вычисление в `onChooseChoice` → мгновенный показ финала без спиннера.
+- **Собрано:** OnCraft.exe (Compose Desktop, встроенная Java 17).
+
+  **Следующее:**
+  1. TD-126 — SocialAction кнопки в QuestActivityScreen (help/lie/steal/silent/witness).
+  2. TD-127 — playtest corelib (финалы + соц-действия + квест-лог).
+  3. TD-128 — SocialEngine resolve integration test.
 🔴 СЛЕДУЮЩЕЕ
 Следующая сессия:
 1. TD-126 (SocialAction кнопки в QuestActivityScreen) -> TD-127 (playtest corelib) -> TD-128 (SocialEngine resolve integration test).
-2. SocialSessionAdapter в :slices-session — SocialAdapter + SocialApplier integration (закрывает TD-119).
-2. TD-122 (QuestLogPanel + КР2-layout, ~4 часа).
-3. TD-124 (playtest corelib, 30 мин).
-4. TD-22-reputation-adapter-leak — fix unsubscribe.
-5. TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
-6. TD-22-fuel-thrust — fuel_tank → thrust multiplier.
-7. TD-22-wear — износ модулей со временем.
-8. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
-9. TD-110 — unify missions into activities (5-8 ч, 3 фазы).
+2. SocialSessionAdapter в :slices-session — SocialAdapter + SocialApplier integration.
+3. TD-22-reputation-adapter-leak — fix unsubscribe.
+4. TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
+5. TD-22-fuel-thrust — fuel_tank → thrust multiplier.
+6. TD-22-wear — износ модулей со временем.
+7. TD-86b — диагностика: почему пираты в Sol не ловят TRADER.
 
 Техдолги:
 - ActivityRegistry: индекс source → activities.
