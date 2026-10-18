@@ -128,29 +128,28 @@
       "choices": [
         { "id": "d1_sleep_early", "text": "Рано", "nextStepId": "d1_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d1_sleep_normal", "text": "Норма", "nextStepId": "d1_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d1_sleep_late", "text": "Поздно", "nextStepId": "d1_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 50 },
-            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -5 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 1 }
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
           ]
         },
         { "id": "d1_nosleep", "text": "Без сна", "nextStepId": "d1_evening",
           "onComplete": [
             { "type": "NO_SLEEP", "threshold": 40 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
       ]
@@ -290,29 +289,28 @@
       "choices": [
         { "id": "d2_sleep_early", "text": "Рано", "nextStepId": "d2_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d2_sleep_normal", "text": "Норма", "nextStepId": "d2_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d2_sleep_late", "text": "Поздно", "nextStepId": "d2_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 50 },
-            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -5 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 1 }
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
           ]
         },
         { "id": "d2_nosleep", "text": "Без сна", "nextStepId": "d2_evening",
           "onComplete": [
             { "type": "NO_SLEEP", "threshold": 40 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
       ]
@@ -453,29 +451,28 @@
       "choices": [
         { "id": "d3_sleep_early", "text": "Рано", "nextStepId": "d3_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d3_sleep_normal", "text": "Норма", "nextStepId": "d3_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d3_sleep_late", "text": "Поздно", "nextStepId": "d3_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 50 },
-            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -5 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 1 }
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
           ]
         },
         { "id": "d3_nosleep", "text": "Без сна", "nextStepId": "d3_evening",
           "onComplete": [
             { "type": "NO_SLEEP", "threshold": 40 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
       ]
@@ -627,29 +624,28 @@
       "choices": [
         { "id": "d4_sleep_early", "text": "Рано", "nextStepId": "d4_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d4_sleep_normal", "text": "Норма", "nextStepId": "d4_night",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d4_sleep_late", "text": "Поздно", "nextStepId": "d4_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 50 },
-            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -5 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 1 }
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
           ]
         },
         { "id": "d4_nosleep", "text": "Без сна", "nextStepId": "d4_evening",
           "onComplete": [
             { "type": "NO_SLEEP", "threshold": 40 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
       ]
@@ -763,29 +759,28 @@
       "choices": [
         { "id": "d5_sleep_early", "text": "Рано", "nextStepId": "d5_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d5_sleep_normal", "text": "Норма", "nextStepId": "d5_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
         { "id": "d5_sleep_late", "text": "Поздно", "nextStepId": "d5_evening",
           "onComplete": [
-            { "type": "SET_RESOURCE", "resourceId": "energy", "value": 50 },
-            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -5 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 1 }
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
           ]
         },
         { "id": "d5_nosleep", "text": "Без сна", "nextStepId": "d5_evening",
           "onComplete": [
             { "type": "NO_SLEEP", "threshold": 40 },
-            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
       ]
