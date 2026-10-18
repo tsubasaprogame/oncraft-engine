@@ -1,6 +1,15 @@
 package org.oncraft.ui.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -14,12 +23,22 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +46,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.activity.engine.QuestLogBuilder
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
@@ -175,6 +197,9 @@ fun QuestActivityScreen(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // ЛЕВО: ТЕРМИНАЛ (65%)
+            // TD-172-fix: здесь НЕТ verticalScroll. Скролл живёт внутри
+            // TerminalStream — два вложенных вертикальных скролла дают
+            // "infinite maximum height constraints" и роняют экран.
             Column(
                 modifier = Modifier
                     .weight(0.65f)
@@ -182,11 +207,27 @@ fun QuestActivityScreen(
                     .background(Color(0xFF0D111A), RoundedCornerShape(8.dp))
                     .border(1.dp, Color(0xFF3E5063), RoundedCornerShape(8.dp))
                     .padding(24.dp)
-                    .verticalScroll(rememberScrollState())
             ) {
-                // Берем только текущий день и чистим дубликаты
-                // TD-163b: sceneText тоже участвует в дедупе — раньше n0de говорил
-                // дважды (из sceneText и из authorLines) в одном окне.
+                // TD-172: терминал — ПОТОК блоков.
+                // Внутри дня блоки копятся снизу вверх: новая сцена и новые голоса
+                // добавляются, старые уезжают выше и остаются видимыми.
+                // При смене ДНЯ весь день уезжает вверх и исчезает (fadeOut),
+                // а новый день начинается с чистого листа.
+                //
+                // Ключевой инвариант: блок с одинаковым id НЕ добавляется дважды.
+                // Именно поэтому память по "уже показано" живёт в remember(currentDay).
+
+                // 1. Амбиент — один на весь день, попадает в поток первым.
+                val ambientPool = activity?.ambientEvents?.get(currentStep?.phase?.name) ?: emptyList()
+                val ambientText = if (ambientPool.isEmpty()) null else {
+                    val idx = Math.abs((playerId.hashCode() + currentDay * 17)) % ambientPool.size
+                    "> ${ambientPool[idx]}"
+                }
+
+                // 2. Сцена (variant-строка по флагам приоритетнее Step.sceneText).
+                val sceneText = (resolvedScene ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
+
+                // 3. Голоса: n0de + compiler. Аноним отключён (TD-171).
                 val sceneForDedupe = resolvedScene ?: currentStep?.sceneText
                 val currentDayEntries = QuestLogBuilder.withoutDuplicatesOf(
                     entries
@@ -194,57 +235,39 @@ fun QuestActivityScreen(
                         .distinctBy { "${it.voice}_${it.text.trim()}" },
                     sceneForDedupe
                 )
-
-                val fullDayText = buildString {
-                    // 1. Амбиент
-                    val ambientPool = activity?.ambientEvents?.get(currentStep?.phase?.name) ?: emptyList()
-                    if (ambientPool.isNotEmpty()) {
-                        val ambientText = ambientPool[Math.abs((playerId.hashCode() + currentDay * 17)) % ambientPool.size]
-                        append("> $ambientText\n\n")
-                    }
-
-                    // 2. Сцена (variant-строка по флагам приоритетнее Step.sceneText)
-                    val sceneText = resolvedScene ?: currentStep?.sceneText
-                    if (sceneText?.isNotBlank() == true) {
-                        append("$sceneText\n\n")
-                    }
-
-                    // 3. Реплики n0de, анонима и компилятора
-                    currentDayEntries.forEach { entry ->
+                val voiceText = currentDayEntries
+                    .filter { it.voice != Voice.CUSTOMER }
+                    .joinToString("\n\n") { entry ->
                         val prefix = when (entry.voice) {
                             Voice.AUTHOR -> "n0de:"
-                            Voice.CUSTOMER -> "аноним:"
                             Voice.COMPILER -> "compiler:"
                             else -> ""
                         }
-                        append("$prefix ${entry.text}\n\n")
+                        "$prefix ${entry.text}"
                     }
+                    .takeIf { it.isNotBlank() }
 
-                    // 4. Сообщение о результате сна.
-                    // TD-134: раньше показывали только провал; успешный ролл и принудительное
-                    // сгорание были невидимы — игрок не понимал, почему выгорание не растёт.
-                    if (currentStep?.phase == StepPhase.NIGHT_LORE) {
-                        when {
-                            active?.questStats?.get("sleep_failed") == 1 ->
-                                append("[system] Ролл провален (стабильность ниже порога). Ты уснул на 4 часа. Второе действие пропущено, выгорание не выросло.\n\n")
-                            (active?.questStats?.get("no_sleep_nights") ?: 0) >= 3 ->
-                                append("[system] Четвёртая ночь без сна. Выгорание достигло предела.\n\n")
-                            active?.questStats?.get("can_do_evening") == 1 ->
-                                append("[system] Ролл успешен. Ночь без сна засчитана: +25🔥, вечернее действие доступно.\n\n")
-                        }
+                // 4. Системное сообщение о результате сна (TD-134).
+                val systemText = if (currentStep?.phase == StepPhase.NIGHT_LORE) {
+                    when {
+                        active?.questStats?.get("sleep_failed") == 1 ->
+                            "[system] Ролл провален (стабильность ниже порога). Ты уснул на 4 часа. Второе действие пропущено, выгорание не выросло."
+                        (active?.questStats?.get("no_sleep_nights") ?: 0) >= 3 ->
+                            "[system] Четвёртая ночь без сна. Выгорание достигло предела."
+                        active?.questStats?.get("can_do_evening") == 1 ->
+                            "[system] Ролл успешен. Ночь без сна засчитана: +25🔥, вечернее действие доступно."
+                        else -> null
                     }
-                }.trim()
+                } else null
 
-                // Выводим единым блоком с анимацией
-                // TD-164: blockId — ключ анимации. При смене шага ВНУТРИ дня текст
-                // другой и печатается заново; повтор того же блока (например, при
-                // перерисовке без смены шага) не перепечатывается.
-                TypewriterText(
-                    text = fullDayText,
-                    blockId = "${activity.id}:${currentStep?.id ?: "none"}",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    modifier = Modifier.fillMaxWidth()
+                TerminalStream(
+                    activityId = activity.id,
+                    currentDay = currentDay,
+                    stepId = currentStep?.id,
+                    ambientText = ambientText,
+                    sceneText = sceneText,
+                    voiceText = voiceText,
+                    systemText = systemText,
                 )
             }
 
@@ -504,6 +527,405 @@ fun TypewriterText(
 }
 
 /**
+ * TD-171: один блок терминала.
+ *
+ * В отличие от TypewriterText, здесь блок живёт по своему [blockId] и умеет:
+ *  - появиться с анимацией (fadeIn + slideIn), если раньше его не было;
+ *  - сменить текст с коротким fade, если blockId тот же (например, сцена дня);
+ *  - исчезнуть (fadeOut), когда текст стал null.
+ *
+ * Так весь терминал больше не перепечатывается одной простынёй:
+ * амбиент остаётся на месте, пока меняются сцена и голоса.
+ */
+@Composable
+fun TerminalBlock(
+    blockId: String,
+    text: String?,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    AnimatedVisibility(
+        visible = text != null,
+        enter = fadeIn(animationSpec = tween(220)) +
+            slideInVertically(animationSpec = tween(220)) { it / 3 },
+        exit = fadeOut(animationSpec = tween(160)) +
+            shrinkVertically(animationSpec = tween(160)),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            if (text != null) {
+                key(blockId) {
+                    // Смена blockId = новый блок = новая печать.
+                    TypewriterText(
+                        text = text,
+                        blockId = blockId,
+                        color = color,
+                        fontSize = fontSize,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * TD-172: поток блоков терминала.
+ *
+ * Внутри дня блоки КОПЯТСЯ: новая сцена/голоса добавляются вниз,
+ * старые остаются выше и не исчезают.
+ * При смене дня — весь день уезжает вверх и растворяется.
+ *
+ * Реализация: два списка в состоянии.
+ *  - [blocks] — то, что видно сейчас (в порядке добавления);
+ *  - предыдущий день хранится отдельно и живёт ровно на время exit-анимации.
+ *
+ * Ключевое: одинаковый id не добавляется дважды — именно поэтому
+ * возврат на тот же шаг не дублирует блок.
+ */
+@Composable
+fun TerminalStream(
+    activityId: String,
+    currentDay: Int,
+    stepId: String?,
+    ambientText: String?,
+    sceneText: String?,
+    voiceText: String?,
+    systemText: String?,
+) {
+    // Блоки текущего дня — в порядке появления.
+    // TD-179: remember БЕЗ currentDay — иначе при смене дня список
+    // пересоздаётся МГНОВЕННО, и LaunchedEffect(currentDay) видит уже
+    // пустой blocks.value. Именно поэтому не было анимации ухода:
+    // в leaving копировался пустой список.
+    val blocks = remember { mutableStateOf<List<TerminalEntry>>(emptyList()) }
+    // TD-173: id уже показанных блоков — защита от двойного добавления.
+    val seenIds = remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Блоки прошлого дня, которые прямо сейчас доигрывают exit-анимацию.
+    val leaving = remember { mutableStateOf<List<TerminalEntry>>(emptyList()) }
+    val leavingVisible = remember { mutableStateOf(false) }
+
+    // Следим за сменой дня: СТАРЫЕ блоки отправляем в «уезжающий» список.
+    val lastDay = remember { mutableStateOf(currentDay) }
+    LaunchedEffect(currentDay) {
+        if (currentDay != lastDay.value) {
+            leaving.value = blocks.value      // здесь ещё старые блоки
+            leavingVisible.value = true
+            lastDay.value = currentDay
+            blocks.value = emptyList()
+            seenIds.value = emptySet()
+        }
+    }
+
+    // Какие блоки относятся к текущему шагу.
+    val newEntries = buildList {
+        if (ambientText != null) add(TerminalEntry("$currentDay:ambient", ambientText, Color(0xFF8FA3B8), 15.sp))
+        if (sceneText != null) add(TerminalEntry("$currentDay:${stepId ?: "?"}:scene", sceneText, Color.White, 16.sp))
+        if (voiceText != null) add(TerminalEntry("$currentDay:${stepId ?: "?"}:voices", voiceText, Color(0xFFB0C4DE), 15.sp))
+        if (systemText != null) add(TerminalEntry("$currentDay:${stepId ?: "?"}:system", systemText, Color(0xFFFFB74D), 14.sp))
+    }
+
+    // TD-177: блоки добавляются ОЧЕРЕДЬЮ, по одному.
+    //
+    // Раньше все новые блоки шага вставлялись одним списком. Если их приходило
+    // два и больше (сцена + голоса), они появлялись одновременно — игрок
+    // не успевал их прочитать, а скролл недокручивал до низа.
+    //
+    // Теперь newEntries складывается в очередь, и появившийся блок ждёт,
+    // пока предыдущий допечатается (грубая оценка: см. PRINT_MS_PER_CHAR).
+    val pending = remember { mutableStateOf<List<TerminalEntry>>(emptyList()) }
+    // TD-179: флаг «идёт печать» — по нему крутится автоскролл.
+    // Раньше скролл был привязан к pending.size, и при каждом
+    // изменении очереди эффект перезапускался и обрывался.
+    val isPrinting = remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentDay, stepId, ambientText, sceneText, voiceText, systemText) {
+        val fresh = newEntries.filter { entry ->
+            entry.id !in seenIds.value && blocks.value.none { it.text == entry.text }
+        }
+        if (fresh.isNotEmpty()) {
+            seenIds.value = seenIds.value + fresh.map { it.id }
+            pending.value = pending.value + fresh
+        }
+    }
+
+    // Разбираем очередь — по одному блоку за раз.
+    // TD-180: флаг поднимаем СИНХРОННО до первого delay, а не в начале
+    // корутины — иначе LaunchedEffect(pending.value) не успевает запуститься,
+    // и автоскролл видит isPrinting = false в первый кадр («застревает»).
+    LaunchedEffect(pending.value) {
+        while (pending.value.isNotEmpty()) {
+            isPrinting.value = true
+            val next = pending.value.first()
+            pending.value = pending.value.drop(1)
+            blocks.value = blocks.value + next
+            // Ждём, пока блок напечатается, чтобы следующий появился после.
+            val printMs = (next.text.length * 20L).coerceIn(350L, 2600L)
+            kotlinx.coroutines.delay(printMs)
+        }
+        isPrinting.value = false
+    }
+
+    // TD-180: скролл привязан к РЕАЛЬНОМУ низу, а не к таймеру.
+    //
+    // Главная причина «застревает»: maxValue обновляется НЕСКОЛЬКО КАДРОВ
+    // после добавления блока и после каждого напечатанного символа.
+    // Опрос раз в 50 мс просто проскакивал моменты, когда лента успевала
+    // вырасти между двумя проверками.
+    //
+    // Теперь: scrollTo вызывается на КАЖДОМ кадре, пока идёт печать.
+    // Это дёшево (scrollTo идемпотентен, если уже внизу) и не проскакивает.
+    val scrollState = rememberScrollState()
+    LaunchedEffect(Unit) {
+        snapshotFlow { isPrinting.value || leavingVisible.value }
+            .collectLatest { active ->
+                if (!active) return@collectLatest
+                while (isActive) {
+                    scrollState.scrollTo(scrollState.maxValue)
+                    withFrameNanos { }
+                }
+            }
+    }
+
+    // TD-176: никаких появления-анимаций у блоков.
+    // Блоки просто живут в Column и сдвигаются вверх при добавлении нового —
+    // новый блок появляется снизу и печатается машинкой. Это и даёт
+    // ощущение «новые сообщения прилетают снизу».
+    // Удаление дня по-прежнему анимировано — оно редкое и должно быть заметным.
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(scrollState),
+    ) {
+        // 1. Уезжающий прошлый день — «стирается» по буквам сверху.
+        // TD-181: каскад 90 мс на блок — блоки исчезают по очереди, а не одновременно.
+        leaving.value.forEachIndexed { index, entry ->
+            TerminalEntryView(
+                activityId = activityId,
+                entry = entry,
+                dimmed = true,
+                animate = false,
+                erasing = true,
+                eraseDelayMs = index * 90L,
+            )
+        }
+
+        // 2. Блоки текущего дня — старые выше и приглушённые, последний — ЯРКИЙ.
+        // TD-186: shiftKey = «сколько уходящих блоков осталось наверху».
+        // Пока хотя бы один уезжает, новые всплывают — и не прыгают, когда
+        // оно в конце совсем исчезает из раскладки.
+        val leavingCount = leaving.value.size
+        blocks.value.forEachIndexed { index, entry ->
+            val isLast = index == blocks.value.lastIndex
+            key(entry.id) {
+                RiseWhenShifted(shiftKey = leavingCount + index) {
+                    TerminalEntryView(
+                        activityId = activityId,
+                        entry = entry,
+                        dimmed = !isLast,
+                        animate = isLast,
+                    )
+                }
+            }
+        }
+    }
+
+    // Гасим «уезжающий» список после того, как анимация доиграла.
+    // TD-181: блоки стираются последовательно (каскад 90 мс на блок),
+    // плюс 8 мс на символ самого длинного блока — ждём с запасом.
+    LaunchedEffect(leaving.value) {
+        if (leaving.value.isEmpty()) return@LaunchedEffect
+        val blocks = leaving.value
+        val cascade = blocks.size * 90L
+        val longest = blocks.maxOfOrNull { it.text.length } ?: 0
+        val printOut = longest * 8L
+        kotlinx.coroutines.delay(cascade + printOut + 160)
+        leavingVisible.value = false
+        leaving.value = emptyList()
+    }
+}
+
+/**
+ * TD-186: блок «всплывает» вверх, когда меняется раскладка.
+ *
+ * Column не анимирует смещение соседей. Когда сверху исчезают уезжающие
+ * блоки, нижние ПРЫГАЮТ на их место — это видно как раз в момент
+ * завершения ухода дня.
+ *
+ * Ключевое: анимация запускается на ЛЮБОЕ изменение shiftKey, включая
+ * переход в 0 (когда уходящие блоки убраны из раскладки).
+ * Раньше был early-return на 0 — из-за него финальный прыжок оставался.
+ */
+@Composable
+private fun RiseWhenShifted(
+    shiftKey: Int,
+    content: @Composable () -> Unit,
+) {
+    val rise = remember { Animatable(0f) }
+    val lastKey = remember { mutableIntStateOf(-1) }
+
+    LaunchedEffect(shiftKey) {
+        if (lastKey.value == shiftKey) return@LaunchedEffect
+        val first = lastKey.value == -1
+        lastKey.value = shiftKey
+        if (first) return@LaunchedEffect          // первому появлению без дёрганья
+        // Старт чуть ниже и выезд вверх с замедлением.
+        rise.snapTo(16f)
+        rise.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        )
+    }
+
+    Box(modifier = Modifier.offset(y = rise.value.dp)) { content() }
+}
+
+/** Один блок терминала.
+ *
+ * TD-173: оформлен пузырём — фон + левая цветная полоска + скруглённые углы.
+ * Последний блok (свежий) — яркий, старые — приглушённые.
+ */
+@Composable
+private fun TerminalEntryView(
+    activityId: String,
+    entry: TerminalEntry,
+    dimmed: Boolean,
+    animate: Boolean,
+    erasing: Boolean = false,
+    eraseDelayMs: Long = 0L,
+) {
+    // TD-181: одна машина состояний для текста — печать и стирание.
+    //
+    // Раньше при erasing рендерился обычный Text(visible.value), и печатная
+    // машинка пропадала совсем — блок появлялся сразу целым.
+    // Теперь ОБА режима идут через один visible:
+    //  - обычный блок: печатается по 18 мс на символ (только при первом появлении);
+    //  - erasing: стирается по буквам с конца, ПОСЛЕДОВАТЕЛЬНО по блокам.
+    val visible = remember(entry.id) { mutableStateOf("") }
+    // Насколько блок уже показывался — чтобы при рекомпозиции не печатать заново.
+    val printedOnce = remember(entry.id) { mutableStateOf(false) }
+    // TD-182: 0..1 — насколько блок «уехал вверх и растворился» при уходе дня.
+    val lift = remember(entry.id) { mutableStateOf(0f) }
+    // TD-183: 1 → 0 — «въезд» блока снизу с замедлением (разгон + плавная остановка).
+    val enter = remember(entry.id) { mutableStateOf(1f) }
+
+    LaunchedEffect(entry.id) {
+        // Анимируем въезд только для нового блока: 260 мс на ease-out.
+        val steps = 16
+        repeat(steps) { i ->
+            // ease-out cubic: быстро в начале, плавно в конце — «разгон»
+            val t = (i + 1).toFloat() / steps
+            enter.value = 1f - (1f - (1f - t) * (1f - t) * (1f - t))
+            kotlinx.coroutines.delay(16)
+        }
+        enter.value = 0f
+    }
+
+    LaunchedEffect(entry.id) {
+        if (printedOnce.value) return@LaunchedEffect
+        printedOnce.value = true
+        val chars = entry.text
+        var i = 0
+        while (i < chars.length) {
+            visible.value = chars.substring(0, i + 1)
+            i++
+            kotlinx.coroutines.delay(18)
+        }
+    }
+
+    LaunchedEffect(erasing) {
+        if (!erasing) return@LaunchedEffect
+        // TD-187: блок УЕЗЖАЕТ ВВЕРХ с растворением и одновременно стирает текст.
+        //
+        // Две ловушки, которые здесь были:
+        //  1) perFrame считался ОДИН раз до цикла по неполному тексту —
+        //     если печать ещё не закончилась, стирание проваливалась за 2 кадра;
+        //  2) длина бралась от visible.value, а он КОРОЧЕ полного текста
+        //     в момент старта стирания.
+        // Теперь шаг пересчитывается на каждом кадре от РЕАЛЬНОЙ длины full текста.
+        if (eraseDelayMs > 0) kotlinx.coroutines.delay(eraseDelayMs)
+
+        // Сначала дописываем то, что не успело напечататься — иначе стирать нечего.
+        if (visible.value.length < entry.text.length) {
+            visible.value = entry.text
+        }
+
+        // Ровно 16 шагов полёта, на каждом — своя порция символов.
+        val totalSteps = 16
+        val full = visible.value.length
+        var step = 0
+        while (lift.value < 1f) {
+            step++
+            val targetLen = (full * (totalSteps - step) / totalSteps).coerceAtLeast(0)
+            if (visible.value.length > targetLen) {
+                visible.value = visible.value.substring(0, targetLen)
+            }
+            lift.value = (lift.value + 1f / totalSteps).coerceAtMost(1f)
+            kotlinx.coroutines.delay(16)
+        }
+        visible.value = ""
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            // TD-182: блок УЕЗЖАЕТ ВВЕРХ и растворяется при уходе дня —
+            // как воздушный шарик. lift идёт 0..1.
+            // TD-183: плюс въезд снизу с разгоном для нового блока (enter 1→0).
+            .offset(y = (-lift.value * 120 + enter.value * 40).dp)
+            .graphicsLayer { alpha = (1f - lift.value) * (1f - enter.value * 0.7f) }
+            .background(
+                color = Color(0xFF121A26),
+                shape = RoundedCornerShape(6.dp),
+            )
+            .border(
+                width = 1.dp,
+                color = if (dimmed) Color(0xFF232F40) else Color(0xFF2F4A66),
+                shape = RoundedCornerShape(6.dp),
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(
+                    color = if (dimmed) entry.color.copy(alpha = 0.35f) else entry.color,
+                    shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
+                )
+        )
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            // TD-182: высота блока РЕЗЕРВИРУЕТСЯ полным текстом сразу,
+            // а печатная машинка рисуется поверх. Раньше пузырь рос посимвольно,
+            // из-за чего maxValue уезжал и автоскролл не докручивал.
+            Box {
+                Text(
+                    text = entry.text,
+                    color = Color.Transparent,
+                    fontSize = entry.fontSize,
+                    lineHeight = entry.fontSize * 1.15f,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = visible.value,
+                    color = if (dimmed) entry.color.copy(alpha = 0.55f) else entry.color,
+                    fontSize = entry.fontSize,
+                    lineHeight = entry.fontSize * 1.15f,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+/** Строка потока терминала. */
+data class TerminalEntry(
+    val id: String,
+    val text: String,
+    val color: Color,
+    val fontSize: androidx.compose.ui.unit.TextUnit,
+)
+
+/**
  * Мессенджер-чат: системные — слева, игрок — слева, боты — справа.
  * Разные звуки для игрока и ботов, жёсткий парсинг sender.
  * Анимация появления сообщений: мгновенно для игрока/системы, с задержкой для ботов.
@@ -540,17 +962,23 @@ fun ChatLog(
     val visibleCount = remember { mutableIntStateOf(0) }
     val isInitialLoad = remember { mutableStateOf(true) }
 
+    // TD-175: окно последних сообщений — старое не копится бесконечно,
+    // а уезжает вверх и выпадает из окна списка.
+    val windowSize = 40
+    val firstVisible = (allMessages.size - windowSize).coerceAtLeast(0)
+    val windowed = allMessages.drop(firstVisible)
+
     LaunchedEffect(allMessages.size) {
         // 1. При первой загрузке — показываем всю историю мгновенно (без анимаций)
         if (isInitialLoad.value) {
-            visibleCount.value = allMessages.size
+            visibleCount.value = windowed.size
             isInitialLoad.value = false
             return@LaunchedEffect
         }
 
         // 2. Для новых сообщений — показываем по одному с задержкой
-        while (visibleCount.value < allMessages.size) {
-            val msg = allMessages[visibleCount.value]
+        while (visibleCount.value < windowed.size) {
+            val msg = windowed[visibleCount.value]
             val sender = msg.substringBefore("]").removePrefix("[").trim().substringBefore(" ")
 
             if (sender == "player" || sender == "system") {
@@ -577,7 +1005,7 @@ fun ChatLog(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         items(visibleCount.value) { index ->
-            val raw = allMessages[index]
+            val raw = windowed[index]
             val senderRaw = raw.substringBefore("]").removePrefix("[").trim()
             val senderId = senderRaw.substringBefore(" ")
             // TD-131: bot_1/2/3 — внутренние ID (ключи сейва), в UI показываем k0s/mur1/gr1m.
@@ -594,6 +1022,14 @@ fun ChatLog(
         // Индикатор "печатает..."
         if (isTyping.value) {
             item { TypingIndicator() }
+        }
+    }
+
+    // TD-175: автоскролл к последнему сообщению.
+    // Без него при накоплении сообщений новые оказывались за нижней границей.
+    LaunchedEffect(visibleCount.value) {
+        if (visibleCount.value > 0) {
+            listState.animateScrollToItem(visibleCount.value - 1)
         }
     }
 

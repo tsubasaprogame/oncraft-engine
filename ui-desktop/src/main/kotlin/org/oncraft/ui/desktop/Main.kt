@@ -1621,20 +1621,44 @@ navState.currentFacilityId = null
                                                    )
                                                }
 
-                                               // TD-126: запись в лог при поимке
+                                               // TD-174: поимка теперь озвучена БОТОМ из пула, а не
+                                               // системной строкой. Игрок видит живую реакцию команды,
+                                               // а не техническое «Выгорание +20».
                                                if (socialEvent.wasCaught) {
-                                                   val caughtMessage = when (socialEvent.caughtFlag) {
-                                                       "caught_lying" -> "[system] Тебя поймали на лжи! Выгорание +20."
-                                                       "caught_stealing" -> "[system] Тебя поймали на краже! Выгорание +20."
-                                                       else -> "[system] Тебя поймали с поличным! Выгорание +20."
+                                                   // В событии нет списка свидетелей — берём случайного
+                                                   // участника команды: того, кто «рядом оказался».
+                                                   val watcher = listOf("bot_1", "bot_2", "bot_3")
+                                                       .filter { it != socialEvent.targetId }
+                                                       .random()
+                                                   val catchLines = when (socialEvent.caughtFlag) {
+                                                       "caught_lying" -> listOf(
+                                                           "@player, ты соврал. Я видел лог, а не лицо — и этого хватило.",
+                                                           "@player, ложь видна по датам коммитов. Ты не первый, кто пробует.",
+                                                           "@player, я не следил. Просто рядом оказался. Не повезло тебе.",
+                                                           "@player, записал. Не в обиду — в отчётность.",
+                                                           "@player, знаешь, что самое глупое? Я бы поверил. Если бы не проверил."
+                                                       )
+                                                       "caught_stealing" -> listOf(
+                                                           "@player, моя ветка стала короче. Я заметил. Я всегда замечаю.",
+                                                           "@player, ты взял. Я молчал два часа. Дольше не смог.",
+                                                           "@player, у меня есть логи. У тебя есть объяснение. Начнём с логов.",
+                                                           "@player, это был мой лучший модуль. Был. До твоего рефакторинга.",
+                                                           "@player, я не против делиться. Но спрашивать — это базовое."
+                                                       )
+                                                       else -> listOf(
+                                                           "@player, я всё видел. Не спрашивай, как.",
+                                                           "@player, ты попался. Бывает. Я тоже когда-то попадался."
+                                                       )
                                                    }
+                                                   val catchLine = catchLines.random()
                                                    botReplies.add(
                                                        org.oncraft.activity.model.LogEntry(
                                                            day = currentStepDay,
-                                                           text = caughtMessage,
+                                                           text = "[$watcher] \"$catchLine\"",
                                                            voice = org.oncraft.activity.model.Voice.SYSTEM
                                                        )
                                                    )
+                                                   // Штраф остаётся в статах — игрок увидит на панели справа.
                                                }
                                           }
                                       }
