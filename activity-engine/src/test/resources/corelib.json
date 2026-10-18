@@ -1,0 +1,922 @@
+{
+  "id": "corelib",
+  "kind": "WORK",
+  "title": "corelib",
+  "description": "Мёртвая сеть. Старый движок. Кто-то ждёт.",
+  "source": "STATION",
+  "giverFacilityId": "earth_bar",
+  "giverNpcId": "barkeeper",
+  "repeatable": false,
+  "version": 1,
+  "daySceneVariants": {
+    "d1.stability_low": "Сборка падает на первом `make`. Ты не удивлён.",
+    "d1.stability_high": "Сборка прошла с первого раза. Ты пересобрал. Всё равно прошла.",
+    "d1.speed_low": "`make` идёт 14 минут. Ты смотришь в стену.",
+    "d1.speed_high": "`make` идёт 40 секунд. Ты не успеваешь отойти.",
+    "d1.compat_low": "Зависимости мертвы. Все. Ты знал.",
+    "d1.compat_high": "Зависимости живые. Все. Ты не веришь.",
+    "d1.default": "Кофе холодный. Монитор серый. corelib поднялся с третьего раза.",
+    "d3.author_trusts": "Утро. Кофе. В логе — n0de ответил. Впервые за 20 лет. Строка короткая. Ты перечитываешь её трижды.",
+    "d3.author_suspects": "Утро. Кофе. n0de молчит. Курсор стоит на строке 1. Ты не двигаешь его. Он не двигается.",
+    "d3.author_waits": "Утро. Кофе. Тишина в логе. Ты знаешь, что он ждёт. Он знает, что ты знаешь. Никто не пишет.",
+    "d3.default": "Утро. Кофе. Монитор серый.",
+    "d2.author_trusts": "Ты закрываешь глаза. В логе — ответ на твой ответ: 'Тогда работаем вдвоём. Не подведи'. n0de впервые написал не код. Он написал тебе.",
+    "d2.author_suspects": "Ты закрываешь глаза. Свет монитора не гаснет. n0de молчит. Дольше обычного. В логе — только твои строки. Он читает их. Ты знаешь, что читает.",
+    "d2.author_waits": "Ты закрываешь глаза. В логе — пусто. Ни вопроса, ни ответа. Он ждёт, чтобы ты сказал первым. Ты не сказал. Он тоже.",
+    "d4.default": "Ночь. Свет монитора. Файл открыт. Курсор на строке 17. Ты не помнишь, как его туда поставил.",
+    "d4.alloc_avoided": "Ты закрываешь глаза. В тишине — вентилятор. n0de ничего не пишет. Но в логе позже мелькнуло: 'Спасибо'. Одно слово. Не про код.",
+    "d4.alloc_told": "Ты закрываешь глаза. В логе — ответ: 'Знал, что тронешь. Все трогают. Хорошо, что сказал'. Это почти уважение. Почти.",
+    "d4.alloc_touched": "Ты закрываешь глаза. В тишине — тишина. n0de замолчал. В логе последняя запись: 'Ну да'. Больше ничего. Ты трогал молча — он тоже молчит.",
+    "d5.alloc_touched": "Ночь. Свет монитора. Файл скомпилирован. Ты не помнишь как. Ошибок нет. Это хуже, чем если бы были.",
+    "d5.alloc_told": "Ночь. Свет монитора. Сборка прошла чисто. Слишком чисто. n0de не комментирует — в логе от него одна строка: 'Договорились'.",
+    "d5.alloc_avoided": "Ночь. Свет монитора. Файл закрыт. Ты не трогал. Курсор там же, где ты его оставил.",
+    "d5.deserted": "Ты вышел. В логе — твой последний коммит. Дата: вчера. Больше ты не пишешь.",
+    "d5.default": "Последний день до сдачи. Заказчик придёт завтра. Монитор горит ровно. В логе — две новые записи, обе без имени."
+  },
+  "steps": [
+    {
+      "id": "d0_prologue",
+      "day": 1,
+      "phase": "NEUTRAL",
+      "sceneText": "Экран загорается. Курсор мигает в пустоте мёртвой сети. Пришло первое сообщение за 20 лет.\n\n[customer] Нашёл движок. 2003 год. corelib. Нужен порт. Дедлайн — 5 дней.\n\nЯ нанял трёх разработчиков. Они в сети. Ты — четвёртый. Работаем.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d0_accept",
+          "text": "Принять контракт",
+          "nextStepId": "d1_morning"
+        }
+      ]
+    },
+    {
+      "id": "d1_morning",
+      "day": 1,
+      "phase": "MORNING",
+      "sceneText": "Комната. Монитор. Кофе холодный. За окном — корабль на орбите. corelib поднялся с третьего раза.",
+      "condition": { "type": "CHOICE" },
+      "onComplete": [{ "type": "ROLL_QUEST_MODE" }],
+      "choices": [
+        {
+          "id": "d1_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d1_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d1_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d1_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d1_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d1_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d1_sleep",
+      "day": 1,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Монитор горит ровно. Пора спать.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d1_sleep_early", "text": "Рано", "nextStepId": "d1_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d1_sleep_normal", "text": "Норма", "nextStepId": "d1_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d1_sleep_late", "text": "Поздно", "nextStepId": "d1_evening",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
+          ]
+        },
+        { "id": "d1_nosleep", "text": "Без сна", "nextStepId": "d1_evening",
+          "onComplete": [
+            { "type": "NO_SLEEP", "threshold": 25 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d1_evening",
+      "day": 1,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d1_evening_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d1_night",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d1_evening_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d1_night",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d1_evening_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d1_night",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d1_night",
+      "day": 1,
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — тихий стук. Кто-то печатает в соседнем модуле. Коммит от n0de: '// TODO: починить этот мир'.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d1_night_done", "text": "Проснуться", "nextStepId": "d2_morning" }
+      ]
+    },
+    {
+      "id": "d2_morning",
+      "day": 2,
+      "phase": "MORNING",
+      "sceneText": "Утро. Кофе. Монитор серый.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d2_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d2_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d2_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d2_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d2_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d2_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2_trigger",
+      "day": 2,
+      "phase": "FORK",
+      "sceneText": "n0de: кто тебя послал?\n\nТы знаешь, что он уже видел твой коммит вчера.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d2_honest",
+          "text": "Ответить честно",
+          "nextStepId": "d2_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day2.honest" },
+            { "type": "SET_FLAG", "key": "corelib.day2.author_trusts" }
+          ]
+        },
+        {
+          "id": "d2_lie",
+          "text": "Соврать",
+          "nextStepId": "d2_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day2.lied" },
+            { "type": "SET_FLAG", "key": "corelib.day2.author_suspects" }
+          ]
+        },
+        {
+          "id": "d2_silent",
+          "text": "Молчать",
+          "nextStepId": "d2_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day2.silent" },
+            { "type": "SET_FLAG", "key": "corelib.day2.author_waits" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2_sleep",
+      "day": 2,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Свет монитора. Ты ждёшь.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_sleep_early", "text": "Рано", "nextStepId": "d2_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d2_sleep_normal", "text": "Норма", "nextStepId": "d2_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d2_sleep_late", "text": "Поздно", "nextStepId": "d2_evening",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
+          ]
+        },
+        { "id": "d2_nosleep", "text": "Без сна", "nextStepId": "d2_evening",
+          "onComplete": [
+            { "type": "NO_SLEEP", "threshold": 25 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2_evening",
+      "day": 2,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d2_evening_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d2_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d2_evening_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d2_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d2_evening_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d2_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d2_evening_trigger",
+      "day": 2,
+      "phase": "EVENING",
+      "sceneText": "Ты закрываешь ноутбук. Экран гаснет. В темноте — звук клавиш. Кто-то ещё работает.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_evening_trigger_done", "text": "Продолжить", "nextStepId": "d2_night" }
+      ]
+    },
+    {
+      "id": "d2_night",
+      "day": 2,
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — звук вентилятора. n0de не спит.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d2_night_done", "text": "Проснуться", "nextStepId": "d3_morning" }
+      ]
+    },
+    {
+      "id": "d3_morning",
+      "day": 3,
+      "phase": "MORNING",
+      "sceneText": "Утро. Кофе. Монитор серый.\n\nаноним: 3/3. Никаких отклонений.\nk0s: третий день сижу на кофеине. норм.\nmur1: кто-нибудь видел мой бэкап?\ncompiler: Ты как DOOM. Работает на всём. Но никто не знает, зачем.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d3_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d3_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d3_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d3_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d3_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d3_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3_trigger",
+      "day": 3,
+      "phase": "FORK",
+      "sceneText": "аноним: 3/3.\n\nk0s: я запушил то, что просили. Не благодари.\nmur1: тесты зелёные. пока.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d3_listen",
+          "text": "Слушать",
+          "nextStepId": "d3_sleep",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.contact" }]
+        },
+        {
+          "id": "d3_who",
+          "text": "Кто ты",
+          "nextStepId": "d3_sleep",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.contact_plus" }]
+        },
+        {
+          "id": "d3_share",
+          "text": "Показать друзьям",
+          "nextStepId": "d3_sleep",
+          "onComplete": [{ "type": "SET_FLAG", "key": "corelib.day3.knows_team" }]
+        }
+      ]
+    },
+    {
+      "id": "d3_sleep",
+      "day": 3,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. n0de молчит.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_sleep_early", "text": "Рано", "nextStepId": "d3_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d3_sleep_normal", "text": "Норма", "nextStepId": "d3_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d3_sleep_late", "text": "Поздно", "nextStepId": "d3_evening",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
+          ]
+        },
+        { "id": "d3_nosleep", "text": "Без сна", "nextStepId": "d3_evening",
+          "onComplete": [
+            { "type": "NO_SLEEP", "threshold": 25 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3_evening",
+      "day": 3,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d3_evening_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d3_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d3_evening_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d3_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d3_evening_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d3_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d3_evening_trigger",
+      "day": 3,
+      "phase": "EVENING",
+      "sceneText": "Ты закрываешь ноутбук. Экран гаснет. В темноте — звук клавиш. Кто-то ещё работает.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_evening_trigger_done", "text": "Продолжить", "nextStepId": "d3_night" }
+      ]
+    },
+    {
+      "id": "d3_night",
+      "day": 3,
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — стук клавиш. n0de печатает. Коммит: 'Исправил мир. Теперь он не мёртвый. Просто спит'.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d3_night_done", "text": "Проснуться", "nextStepId": "d4_morning" }
+      ]
+    },
+    {
+      "id": "d4_morning",
+      "day": 4,
+      "phase": "MORNING",
+      "sceneText": "Утро. Кофе. Файл открыт.\n\nn0de: alloc.c — ловушка. Не трогай.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d4_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d4_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d4_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d4_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d4_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d4_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4_trigger",
+      "day": 4,
+      "phase": "FORK",
+      "sceneText": "n0de: то, что я сказал утром, — правда. Решай сам.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d4_listen",
+          "text": "Слушать",
+          "nextStepId": "d4_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day4.safe" },
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_avoided" }
+          ]
+        },
+        {
+          "id": "d4_silent",
+          "text": "Трогать молча",
+          "nextStepId": "d4_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc" },
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_touched" },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": 15 }
+          ]
+        },
+        {
+          "id": "d4_tell",
+          "text": "Трогать и сказать n0de",
+          "nextStepId": "d4_sleep",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_told" },
+            { "type": "SET_FLAG", "key": "corelib.day4.alloc_touched" },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": 15 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4_sleep",
+      "day": 4,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Свет монитора. Файл открыт.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_sleep_early", "text": "Рано", "nextStepId": "d4_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d4_sleep_normal", "text": "Норма", "nextStepId": "d4_night",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d4_sleep_late", "text": "Поздно", "nextStepId": "d4_evening",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
+          ]
+        },
+        { "id": "d4_nosleep", "text": "Без сна", "nextStepId": "d4_evening",
+          "onComplete": [
+            { "type": "NO_SLEEP", "threshold": 25 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4_evening",
+      "day": 4,
+      "phase": "EVENING",
+      "sceneText": "Ночь. Ты не спишь. Второе действие.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d4_evening_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d4_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d4_evening_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d4_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d4_evening_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d4_evening_trigger",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d4_evening_trigger",
+      "day": 4,
+      "phase": "EVENING",
+      "sceneText": "Ты закрываешь ноутбук. Экран гаснет. В темноте — звук клавиш. Кто-то ещё работает.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_evening_trigger_done", "text": "Продолжить", "nextStepId": "d4_night" }
+      ]
+    },
+    {
+      "id": "d4_night",
+      "day": 4,
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — тишина.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d4_night_done", "text": "Проснуться", "nextStepId": "d5_morning" }
+      ]
+    },
+    {
+      "id": "d5_morning",
+      "day": 5,
+      "phase": "MORNING",
+      "sceneText": "Последний день. Заказчик придёт завтра.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d5_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d5_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d5_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d5_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d5_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d5_sleep",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5_sleep",
+      "day": 5,
+      "phase": "SLEEP",
+      "sceneText": "Ночь. Завтра финальная сдача. Пора спать.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d5_sleep_early", "text": "Рано", "nextStepId": "d5_assembly",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d5_sleep_normal", "text": "Норма", "nextStepId": "d5_assembly",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
+            { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        },
+        { "id": "d5_sleep_late", "text": "Поздно", "nextStepId": "d5_evening",
+          "onComplete": [
+            { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 50 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 1 }
+          ]
+        },
+        { "id": "d5_nosleep", "text": "Без сна", "nextStepId": "d5_evening",
+          "onComplete": [
+            { "type": "NO_SLEEP", "threshold": 25 },
+            { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5_evening",
+      "day": 5,
+      "phase": "EVENING",
+      "sceneText": "Последнее действие перед сдачей. Время решить.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d5_evening_collect_speed",
+          "text": "Собрать (Скорость)",
+          "nextStepId": "d5_assembly",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d5_evening_collect_stability",
+          "text": "Собрать (Стабильность)",
+          "nextStepId": "d5_assembly",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": 0 }
+          ]
+        },
+        {
+          "id": "d5_evening_collect_compat",
+          "text": "Собрать (Совместимость)",
+          "nextStepId": "d5_assembly",
+          "onComplete": [
+            { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
+            { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
+            { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "d5_assembly",
+      "day": 5,
+      "phase": "DEBRIEF",
+      "sceneText": "Время собирать финальный билд. В логе — три уведомления. k0s, mur1 и gr1m прислали свои коммиты. Ты объединяешь код.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "d5_go_final", "text": "Перейти к сдаче", "nextStepId": "d5_trigger" }
+      ]
+    },
+    {
+      "id": "d5_trigger",
+      "day": 5,
+      "phase": "FINALE",
+      "sceneText": "Финал. Выбор.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "d5_submit",
+          "text": "Сдать",
+          "nextStepId": null,
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day5.submit" },
+            { "type": "GIVE_CREDITS", "amount": 500 },
+            { "type": "ADD_REPUTATION", "factionId": "developers", "delta": 15 },
+            { "type": "SET_FLAG", "key": "corelib.ending.submit" },
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.submit" }
+          ]
+        },
+        {
+          "id": "d5_refuse",
+          "text": "Не сдавать",
+          "nextStepId": null,
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day5.refuse" },
+            { "type": "GIVE_CREDITS", "amount": 100 },
+            { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -5 },
+            { "type": "SET_FLAG", "key": "corelib.ending.refuse" },
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.refuse" }
+          ]
+        },
+        {
+          "id": "d5_desert",
+          "text": "Уйти",
+          "nextStepId": null,
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "corelib.day5.desert" },
+            { "type": "ADD_REPUTATION", "factionId": "developers", "delta": -10 },
+            { "type": "SET_FLAG", "key": "corelib.ending.desert" },
+            { "type": "SET_FLAG", "key": "corelib.meta.finished.desert" },
+            { "type": "SET_FLAG", "key": "corelib.day5.deserted" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "finale_submit",
+      "day": 5,
+      "phase": "NEUTRAL",
+      "sceneText": "corelib.tar.gz принят. Заказчик молчит. Это тоже ответ.",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+    },
+    {
+      "id": "finale_refuse",
+      "day": 5,
+      "phase": "NEUTRAL",
+      "sceneText": "Ты не отдал. Дедлайн прошёл. Ветка закрыта.",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+    },
+    {
+      "id": "finale_desert",
+      "day": 5,
+      "phase": "NEUTRAL",
+      "sceneText": "Ты вышел. В логе — твой последний коммит. Дата: вчера.",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" }
+    }
+  ],
+  "reward": {
+    "credits": 0,
+    "reputation": {}
+  },
+  "statConfigId": "corelib",
+  "socialConfigId": "corelib",
+  "maxSleepDebt": 3,
+  "tips": [
+    "Сон восстанавливает энергию. Энергия нужна для социальных действий.",
+    "Сборка усиливает один параметр, но ослабляет другой. Выбирай тактику.",
+    "Параметр ниже 25 к концу квеста — личный провал.",
+    "Author может врать. Сверяй его слова с логом.",
+    "Помощь ботам увеличивает их вклад в финальную сборку.",
+    "Без сна дает второе действие, но требует высокой Стабильности.",
+    "Выгорание выше 100 — сгорание. Следи за выносливостью.",
+    "Ставка (bid) тратится на помощь, но копится за ложь."
+  ],
+  "sleepOptions": [
+    {"id": "early",  "name": "Рано",   "displayOrder": 1, "energyTomorrow": 100},
+    {"id": "normal", "name": "Норма",  "displayOrder": 2, "energyTomorrow": 80},
+    {"id": "late",   "name": "Поздно", "displayOrder": 3, "energyTomorrow": 50,
+     "extraActionHalf": true},
+    {"id": "none",   "name": "Без сна","displayOrder": 4, "energyTomorrow": 30,
+     "extraActionFull": true, "requiresRoll": true,
+     "rollStat": "stability", "rollThreshold": 25,
+     "burnoutGain": 25, "failureEnergy": 60}
+  ],
+  "bidSpec": {
+    "start": 20,
+    "min": 0,
+    "finalSpendCost": -5,
+    "finalSpendGain": 5,
+    "hoarderPenalties": [
+      {"minBid": 30, "penalty": -5},
+      {"minBid": 50, "penalty": -10},
+      {"minBid": 80, "penalty": -15}
+    ]
+  },
+  "ambientEvents": {
+    "MORNING": [
+      "В новостях передают: на орбите Юпитера замечена необычная активность.",
+      "Комета Галлея проходит мимо. Твой корабль слегка потряхивает.",
+      "По телевизору крутят старую рекламу 2003 года. Никто не выключил.",
+      "Соседний модуль опять сверлит стену. Ты не один в этой пустоте."
+    ],
+    "EVENING": [
+      "Ночь. За окном пролетает метеорный поток. Красиво. Ты один.",
+      "В логе сети появился странный пинг. Кто-то ещё жив?",
+      "Кофе кончился. Придётся пить воду из-под крана.",
+      "Диодная лампа мигает. Ты моргаешь в ответ."
+    ],
+    "SLEEP": [
+      "Ты закрываешь глаза. В голове всё ещё крутятся строки кода.",
+      "Сон. Завтра будет новый день. Или не будет.",
+      "Перед сном ты смотришь на звезды. Они холодные и далекие."
+    ]
+  }
+}

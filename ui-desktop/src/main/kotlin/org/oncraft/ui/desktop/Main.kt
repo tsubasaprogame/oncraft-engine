@@ -1311,8 +1311,12 @@ navState.currentFacilityId = null
                                         }
                                     }
                                     .filter { it.source == org.oncraft.activity.model.ActivitySource.STATION }
+                                    // TD-137: hidden скрывает служебные Activity из списка задач.
+                                    .filter { !it.hidden }
+                                    // TD-138: активные — в WORK, не дублируем.
                                     .filter { !activitiesState.isActive(it.id) }
-                                    .filter { it.repeatable || !activitiesState.isCompleted(it.id) }
+                                    // завершённые НЕ отсекаем: они остаются в AVAILABLE
+                                    // с кнопкой «Переиграть» (см. ActivityRow.isCompleted).
                                     .map { activity ->
                                         org.oncraft.activity.model.ActivityMeta(activity, active = null)
                                     }
@@ -1324,6 +1328,7 @@ navState.currentFacilityId = null
                                     activeActivities = activeActivities,
                                     availableActivities = availableActivities,
                                     hasFinale = (p?.flags ?: emptySet()).any { it.startsWith("finale_") },
+                                    completedIds = activitiesState.completed,
                                  )
                             }
 
@@ -1364,24 +1369,11 @@ navState.currentFacilityId = null
                                         // TD-126 Task 2: Replay function
                                         fun replayActivity(activityId: String, activity: org.oncraft.activity.model.Activity) {
                                             scope.launch {
-                                                root.session.playerEngine.updateActive { state ->
-                                                    val firstStepId = activity.steps.firstOrNull()?.id ?: "d0_prologue"
-                                                    val reset = state.activities.active.mapValues { (id, a) ->
-                                                        if (id == activityId) {
-                                                            a.copy(
-                                                                questStats = emptyMap(),
-                                                                botStats = emptyMap(),
-                                                                currentStepId = firstStepId,
-                                                                botActionsLog = emptyList()
-                                                            )
-                                                        } else a
-                                                    }
-                                                    state.copy(
-                                                        flags = state.flags.filter { !it.startsWith("finale_") }.toSet(),
-                                                        activities = state.activities.copy(active = reset)
-                                                    )
-                                                }
-                                                root.session.activitySlices.accept(activityId)
+                                                // TD-136: ручной state.copy + accept не работали для завершённого
+                                                // квеста — mapValues по пустому active ничего не создавал,
+                                                // а accept отбивался проверкой isCompleted. restart снимает
+                                                // completed и пересоздаёт ActiveActivity атомарно.
+                                                root.session.activitySlices.restart(activityId, activity)
                                             }
                                         }
                                         
@@ -1437,7 +1429,17 @@ navState.currentFacilityId = null
                                             Text("AVAILABLE", color = Color(0xFF90A4AE), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                             Spacer(Modifier.height(8.dp))
                                             td.availableActivities.forEach { meta ->
-                                                ActivityRow(meta, onActivityClick = { navigateToActivity(meta.id) }, onTrack = null)
+                                                // TD-138: завершённые остаются в AVAILABLE, но с «Переиграть».
+                                                val done = meta.id in td.completedIds
+                                                ActivityRow(
+                                                    meta,
+                                                    onActivityClick = { navigateToActivity(meta.id) },
+                                                    onTrack = null,
+                                                    onReplay = if (done) {
+                                                        { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                                                    } else null,
+                                                    isCompleted = done,
+                                                )
                                             }
                                             Spacer(Modifier.height(20.dp))
                                         }
@@ -1653,19 +1655,35 @@ navState.currentFacilityId = null
                                     ?.removePrefix("finale_")
                                     ?.let { FinaleType.valueOf(it) }
                                 
-                                var finaleResult by remember(activityId, activeActivity?.currentStepId, restoredFinaleType) {
+                                // TD-135: restoredFinaleType НЕ в ключах remember — иначе флаг,
+                                // прилетающий асинхронно, пересоздаёт state и экран мигает.
+                                // Восстановление для перезапуска закрыто LaunchedEffect ниже.
+                                var finaleResult by remember(activityId) {
                                     val activeAct = activeActivity
                                     val curStep = activeAct?.let { act ->
                                         activity.steps.firstOrNull { step -> step.id == act.currentStepId }
                                     }
-                                    
-                                    // Если квест завершён (activeActivity == null) ИЛИ мы на финальном шаге —
-                                    // восстанавливаем финал из флагов
-                                    val savedType = if (activeAct == null || curStep?.phase == StepPhase.FINALE) {
+
+                                    // Если квест завершён (activeActivity == null) ИЛИ мы на терминальном шаге finale_*.
+                                    // TD-134: phase == FINALE у d5_trigger — это шаг с кнопками, а не завершение.
+                                    val isSavedTerminal = curStep?.id?.startsWith("finale_") == true
+                                    val savedType = if (activeAct == null || isSavedTerminal) {
                                         restoredFinaleType
                                     } else null
 
                                     mutableStateOf(savedType?.let { FinaleResolver.createResultByType(it) })
+                                }
+
+                                // TD-134: страховка от гонки — если флаг finale_ успел появиться
+                                // после того, как клик присвоил finaleResult, ничего не перетираем;
+                                // нужно только восстановление для перезапуска (finaleResult == null).
+                                // TD-136: поднимаем финал ТОЛЬКО для закрытого квеста (activeActivity == null).
+                                // Иначе игрок, вышедший в HUD посреди квеста, вернётся к чужому экрану финала.
+                                // Ключ — пара, чтобы эффект сработал и на переход в null после клика «Сдать».
+                                LaunchedEffect(restoredFinaleType, activeActivity == null) {
+                                    if (finaleResult == null && restoredFinaleType != null && activeActivity == null) {
+                                        finaleResult = FinaleResolver.createResultByType(restoredFinaleType)
+                                    }
                                 }
 
                                 // Текущий шаг для проверки финала
@@ -1673,11 +1691,16 @@ navState.currentFacilityId = null
                                     act.steps.firstOrNull { it.id == a.currentStepId }
                                 }
 
-                                // АВТО-ФИНАЛ: если шаг потерян (null) ИЛИ это финал — считаем результат
+                                // TD-134: финал НЕ считается автоматически по фазе FINALE.
+                                // d5_trigger имеет phase = FINALE, но это CHOICE-шаг с кнопками
+                                // «Сдать / Не сдавать / Уйти» — игрок обязан нажать кнопку.
+                                // Финал разрешается в onChooseChoice; здесь — только восстановление
+                                // потерянного шага на терминальном finale_*, чтобы экран не показал CHOICE без кнопок.
                                 LaunchedEffect(activeActivity?.currentStepId, currentStep?.id) {
                                     try {
                                         if (activeActivity != null && finaleResult == null) {
-                                            if (currentStep == null || currentStep.phase == StepPhase.FINALE) {
+                                            val isTerminalStep = activeActivity.currentStepId.startsWith("finale_")
+                                            if (isTerminalStep && currentStep == null) {
                                                 val config = statConfig
                                                 if (config != null) {
                                                     val threshold = config.schema.teamThreshold(4) ?: 400
@@ -1703,10 +1726,16 @@ navState.currentFacilityId = null
                                     }
                                 }
 
+                                // TD-134: d5_trigger — это CHOICE-шаг с фазой FINALE и кнопками
+                                // «Сдать / Не сдавать / Уйти». Раньше резолв шёл по одной фазе FINALE,
+                                // то есть экран финала выглядывал ДО клика игрока.
+                                // Теперь финал считается только на терминальных шагах (finale_*).
+                                val isTerminalStep = currentStep?.id?.startsWith("finale_") == true
+
                                 // TD-125: принудительный финал при выгорании > 100
                                 // Игнорируем фазу — если сгорели, мы сгорели
                                 val isBurnedOut = (activeActivity?.questStats?.get("burnout") ?: 0) > 100
-                                
+
                                 val forcedFinale = if (isBurnedOut) {
                                     val result = FinaleResolver.createResultByType(FinaleType.BURNED_OUT)
                                     // Сохраняем флаг финала (иначе "Переиграть" не появится)
@@ -1719,15 +1748,13 @@ navState.currentFacilityId = null
                                         }
                                     }
                                     result
-                                } else if (activeActivity != null && currentStep == null) {
-                                    // Шаг потерялся, но игрок не сгорел и это не 5-й день — баг JSON.
-                                    // Не выдаём финал, чтобы не пугать игрока.
-                                    val isDay5 = activeActivity.currentStepId.startsWith("d5")
-                                    if (isDay5) {
-                                        val threshold = statConfig?.schema?.teamThreshold(4) ?: 400
-                                        val flags = (player as? PlayerState.Active)?.flags ?: emptySet()
-                                        statConfig?.let { FinaleResolver.resolve(activeActivity, it, threshold, flags) }
-                                    } else null
+                                } else if (activeActivity != null && currentStep == null && isTerminalStep) {
+                                    // Шаг потерялся на терминальном шаге — баг JSON.
+                                    // Обычный путь d5_* уже не использует авторезолв (TD-134):
+                                    // финал разрешается в onChooseChoice по клику.
+                                    val threshold = statConfig?.schema?.teamThreshold(4) ?: 400
+                                    val flags = (player as? PlayerState.Active)?.flags ?: emptySet()
+                                    statConfig?.let { FinaleResolver.resolve(activeActivity, it, threshold, flags) }
                                 } else {
                                     null
                                 }
@@ -1743,21 +1770,33 @@ navState.currentFacilityId = null
                                      socialCandidates = socialCandidates,
                                      isSocialUsedToday = isSocialUsedToday,
                                      playerId = root.session.playerEngine.playerId,
+                                     playerFlags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
                                      finaleResult = finalToDisplay,
                                      extraLogEntries = botReplies,
-                                     onAccept = {
+                                    onAccept = {
                                         scope.launch {
+                                            // TD-136: снимаем старый финальный флаг при повторном приёме.
+                                            // Иначе LaunchedEffect поднимет финал прошлого прогона.
+                                            root.session.playerEngine.updateActive { state ->
+                                                state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
+                                            }
                                             root.session.activitySlices.accept(activityId)
                                         }
                                     },
                                     onChooseChoice = { choiceId ->
                                         println(">>> [UI] Clicked choice: '$choiceId' on step: '${activeActivity?.currentStepId}'")
-                                        // Считаем финал СИНХРОННО ДО вызова движка
-                                        if (currentStep?.phase == StepPhase.FINALE) {
-                                            val threshold = statConfig!!.schema.teamThreshold(4) ?: 400
+                                        
+                                        // Считаем финал ТОЛЬКО если нажата финальная кнопка
+                                        val isFinalChoice = choiceId.contains("submit") || 
+                                                            choiceId.contains("refuse") || 
+                                                            choiceId.contains("desert") || 
+                                                            choiceId.contains("d5_final")
+
+                                        if (isFinalChoice && activeActivity != null && statConfig != null) {
+                                            val threshold = statConfig.schema.teamThreshold(4) ?: 400
                                             val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
                                             
-                                            val result = FinaleResolver.resolve(activeActivity, statConfig!!, threshold, flags)
+                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold, flags)
                                             finaleResult = result
                                             
                                             // Сохраняем в флаги (чтобы выжить после перезапуска)
@@ -1770,7 +1809,7 @@ navState.currentFacilityId = null
                                             }
                                         }
 
-                                        // Вызываем движок (он закроет квест)
+                                        // Вызываем движок (он перекинет на следующий шаг)
                                         scope.launch {
                                             root.session.activitySlices.chooseStep(activityId, choiceId)
                                         }
@@ -1778,11 +1817,24 @@ navState.currentFacilityId = null
                                      onBack = {
                                          finaleResult = null
                                          botReplies.clear()
+                                         // TD-135: без очистки флага finale_* он остаётся в
+                                         // PlayerState.flags, restoredFinaleType снова не-null,
+                                         // и LaunchedEffect поднимает финал при следующем входе.
+                                         scope.launch {
+                                             root.session.playerEngine.updateActive { state ->
+                                                 state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
+                                             }
+                                         }
                                          navigateTo(s.returnTo)
                                      },
                                     onAbandon = {
                                         scope.launch {
                                             root.session.activitySlices.abandon(activityId)
+                                            // TD-136: бросок квеста — тоже выход. Без снятия finale_*
+                                            // флаг всплывёт при следующем заходе (Риск 1).
+                                            root.session.playerEngine.updateActive { state ->
+                                                state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
+                                            }
                                             navigateTo(s.returnTo)
                                         }
                                     },
@@ -2143,26 +2195,38 @@ private fun ActivityRow(
     meta: org.oncraft.activity.model.ActivityMeta,
     onActivityClick: () -> Unit,
     onTrack: (() -> Unit)?,
-    onReplay: (() -> Unit)? = null
+    onReplay: (() -> Unit)? = null,
+    isCompleted: Boolean = false
 ) {
     val isReadyToTurnIn = meta.active?.readyToTurnIn == true
     val prefix = when {
         isReadyToTurnIn -> "★"
         meta.active?.tracked == true -> "◉"
+        isCompleted -> "✓"
         else -> "○"
     }
-    val subtitle = if (isReadyToTurnIn) {
-        "Готово к сдаче"
-    } else {
-        "${meta.completedSteps}/${meta.totalSteps} steps"
+    val subtitle = when {
+        isReadyToTurnIn -> "Готово к сдаче"
+        isCompleted -> "Завершено"
+        else -> "${meta.completedSteps}/${meta.totalSteps} steps"
     }
-    SoundButton(
-        onClick = onActivityClick,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+    // TD-138: для завершённого квеста клик по строке бессмысленен —
+    // ActiveActivity нет, ActivityDetail покажет только «Принять», которое
+    // отобьётся isCompleted. Единственное действие — явная кнопка «Переиграть».
+    if (!isCompleted) {
+        SoundButton(
+            onClick = onActivityClick,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(text = "$prefix ${meta.title}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(text = subtitle, color = Color(0xFFB0C4DE), fontSize = 11.sp)
+            }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             Text(text = "$prefix ${meta.title}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text(text = subtitle, color = Color(0xFFB0C4DE), fontSize = 11.sp)
+            Text(text = subtitle, color = Color(0xFF90A4AE), fontSize = 11.sp)
         }
     }
     if (onTrack != null) {

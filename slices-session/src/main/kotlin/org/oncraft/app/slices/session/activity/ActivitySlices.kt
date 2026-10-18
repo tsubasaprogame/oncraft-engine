@@ -13,8 +13,10 @@ import org.oncraft.activity.engine.ActivityEventFactory
 import org.oncraft.activity.engine.ItemChecker
 import org.oncraft.activity.model.Action
 import org.oncraft.activity.model.ActionType
+import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.activity.model.ActivityState
+import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.Reward
 import org.oncraft.core.errors.Result
 import org.oncraft.event.model.EventBus
@@ -54,6 +56,14 @@ class ActivitySlices(
     private val channel = Channel<GameEvent>(Channel.UNLIMITED)
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    companion object {
+        /** TD-133: burnout живёт до 200 (docs/QUESTS.md), остальные ресурсы — до 100. */
+        private const val BURNOUT_CAP = 200
+
+        private fun resourceMax(resourceId: String): Int =
+            if (resourceId == "burnout") BURNOUT_CAP else 100
+    }
 
     @Volatile
     var currentTick: Long = 0L
@@ -195,6 +205,58 @@ class ActivitySlices(
             )
             true
         }
+    }
+
+    /**
+     * TD-136: принудительный рестарт Activity.
+     *
+     * Отличие от accept(): не отбивается проверкой isCompleted — completed
+     * снимается явно, а активная запись пересоздаётся с полным сбросом полей.
+     * Нужен для кнопки «Переиграть»: corelib имеет repeatable = false, и
+     * accept после прохождения молча ничего не делает.
+     *
+     * Мутации идут одним updateActive (внутри PlayerEngine под restoreMutex),
+     * событие публикуется СНАРУЖИ — иначе подписчик на started(), зашедший в
+     * ActivitySlices, упрётся в тот же mutex.
+     */
+    suspend fun restart(activityId: String, activity: Activity): Boolean {
+        val fresh = ActiveActivity(
+            activityId = activityId,
+            currentStepId = activity.firstStep.id,
+            progress = 0,
+            startedAtTick = currentTick,
+            registryVersion = activity.version,
+            tracked = false,
+            readyToTurnIn = false,
+            questStats = emptyMap(),
+            questMode = null,
+            botStats = emptyMap(),
+            noSleepNights = 0,
+            canDoEvening = true,
+            lastMessage = null,
+            botActionsLog = emptyList(),
+        )
+
+        var changed = false
+        playerEngine.updateActive { state ->
+            changed = true
+            state.copy(
+                // TD-136: снимаем финальный флаг, иначе при следующем входе
+                // LaunchedEffect(restoredFinaleType) поднимет старый финал.
+                flags = state.flags.filterNot { it.startsWith("finale_") }.toSet(),
+                activities = state.activities.copy(
+                    active = state.activities.active + (activityId to fresh),
+                    completed = state.activities.completed - activityId,
+                ),
+            )
+        }
+
+        // Событие — только если updateActive реально применился (в трансформе стоял changed).
+        // Ошибка "player is not active" даёт Result.Failure и changed = false.
+        if (changed) {
+            eventBus.publish(ActivityEventFactory.started(playerId = playerId, activity = activity))
+        }
+        return changed
     }
 
     /**
@@ -419,15 +481,15 @@ class ActivitySlices(
             val newQuestStats: MutableMap<String, Int> = activeActivity.questStats.toMutableMap()
             for (action in resourceActions) {
                 when (action.type) {
-                    ActionType.SET_RESOURCE -> {
-                        val rid: String = action.resourceId ?: continue
-                        newQuestStats[rid] = action.resourceAmount.coerceIn(0, 100)
-                    }
-                    ActionType.ADD_RESOURCE -> {
-                        val rid: String = action.resourceId ?: continue
-                        val current = newQuestStats[rid] ?: 0
-                        newQuestStats[rid] = (current + action.resourceAmount).coerceIn(0, 100)
-                    }
+                ActionType.SET_RESOURCE -> {
+                    val rid: String = action.resourceId ?: continue
+                    newQuestStats[rid] = action.resourceAmount.coerceIn(0, resourceMax(rid))
+                }
+                ActionType.ADD_RESOURCE -> {
+                    val rid: String = action.resourceId ?: continue
+                    val current = newQuestStats[rid] ?: 0
+                    newQuestStats[rid] = (current + action.resourceAmount).coerceIn(0, resourceMax(rid))
+                }
                     else -> {}
                 }
             }

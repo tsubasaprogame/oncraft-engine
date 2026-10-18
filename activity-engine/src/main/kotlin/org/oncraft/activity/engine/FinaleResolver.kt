@@ -13,7 +13,7 @@ import org.oncraft.stat.model.StatConfig
  *
  * Жёсткая иерархия (от высшего к низшему):
  *   1. BURNED_OUT    — burnout > 100
- *   2. OWN           — burnout 90..100 + caught_lying < 2
+ *   2. OWN           — burnout 75..100 + caught_lying < 2
  *   3. TOGETHER      — teamSum >= threshold + clean (0 лжей, 0 краж)
  *   4. CRACKED       — teamSum >= threshold + lied/stolen
  *   5. ALMOST        — teamSum >= threshold - 50
@@ -67,7 +67,11 @@ object FinaleResolver {
 
             // Приоритеты
             if (burnout > 100) return createResultByType(FinaleType.BURNED_OUT).copy(details = statsDetails)
-            if (burnout in 90..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN).copy(details = statsDetails)
+        // TD-133: порог OWN 90..100 был структурно недостижим:
+        // единственные источники burnout — NO_SLEEP (+25/ночь, max 3 → 75)
+        // и поимка (+20). Между 75 и 105 нет ни одного шага. Окно 75..100:
+        // OWN = «три ночи без сна и без двойной поимки».
+        if (burnout in 75..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN).copy(details = statsDetails)
 
             if (teamSum >= teamThreshold) {
                 return if (isClean) createResultByType(FinaleType.TOGETHER).copy(details = statsDetails)

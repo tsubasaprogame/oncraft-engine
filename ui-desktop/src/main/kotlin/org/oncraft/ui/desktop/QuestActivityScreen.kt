@@ -20,13 +20,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.FinaleResult
+import org.oncraft.activity.model.FinaleType
 import org.oncraft.activity.model.LogEntry
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Voice
@@ -58,6 +61,7 @@ fun QuestActivityScreen(
     onToggleTracked: () -> Unit,
     onConfirmSocial: (String?, org.oncraft.social.model.SocialActionSpec) -> Unit,
     finaleResult: FinaleResult?,
+    playerFlags: Set<String> = emptySet(),
     extraLogEntries: List<LogEntry> = emptyList()
 ) {
     // ── Финальный экран: показываем СРАЗУ, даже если active уже null ──
@@ -71,7 +75,20 @@ fun QuestActivityScreen(
                 Text(finaleResult.title, color = color, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 Text(finaleResult.text, color = Color.LightGray, fontSize = 16.sp, textAlign = TextAlign.Center)
-                
+
+                // TD-134: объяснение причины финала — игрок не должен гадать, за что вылетел.
+                finaleExplanation(finaleResult.type)?.let { why ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = why,
+                        color = Color(0xFF9E9E9E),
+                        fontSize = 13.sp,
+                        fontStyle = FontStyle.Italic,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
+
                 val details = finaleResult.details
                 if (details != null) {
                     Spacer(Modifier.height(16.dp))
@@ -129,6 +146,11 @@ fun QuestActivityScreen(
 
     val currentDay = currentStep?.day ?: 1
 
+    // TD-132: сцена дня по флагам (daySceneVariants) — приоритетнее Step.sceneText.
+    val resolvedScene: String? = remember(activity.id, currentStep?.id, playerFlags) {
+        if (currentDay > 0) SceneLineResolver.resolve(activity, currentDay, playerFlags) else null
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -167,9 +189,10 @@ fun QuestActivityScreen(
                         append("> $ambientText\n\n")
                     }
 
-                    // 2. Сцена
-                    if (currentStep?.sceneText?.isNotBlank() == true) {
-                        append("${currentStep.sceneText}\n\n")
+                    // 2. Сцена (variant-строка по флагам приоритетнее Step.sceneText)
+                    val sceneText = resolvedScene ?: currentStep?.sceneText
+                    if (sceneText?.isNotBlank() == true) {
+                        append("$sceneText\n\n")
                     }
 
                     // 3. Реплики n0de, анонима и компилятора
@@ -183,9 +206,18 @@ fun QuestActivityScreen(
                         append("$prefix ${entry.text}\n\n")
                     }
 
-                    // 4. Сообщение о провале сна
-                    if (active?.questStats?.get("sleep_failed") == 1 && currentStep?.phase == StepPhase.NIGHT_LORE) {
-                        append("[system] Вы не выдержали и уснули на 4 часа. Второе действие пропущено.\n\n")
+                    // 4. Сообщение о результате сна.
+                    // TD-134: раньше показывали только провал; успешный ролл и принудительное
+                    // сгорание были невидимы — игрок не понимал, почему выгорание не растёт.
+                    if (currentStep?.phase == StepPhase.NIGHT_LORE) {
+                        when {
+                            active?.questStats?.get("sleep_failed") == 1 ->
+                                append("[system] Ролл провален (стабильность ниже порога). Ты уснул на 4 часа. Второе действие пропущено, выгорание не выросло.\n\n")
+                            (active?.questStats?.get("no_sleep_nights") ?: 0) >= 3 ->
+                                append("[system] Четвёртая ночь без сна. Выгорание достигло предела.\n\n")
+                            active?.questStats?.get("can_do_evening") == 1 ->
+                                append("[system] Ролл успешен. Ночь без сна засчитана: +25🔥, вечернее действие доступно.\n\n")
+                        }
                     }
                 }.trim()
 
@@ -291,7 +323,9 @@ fun QuestActivityScreen(
                             choice.text.contains("Поздно") -> "${choice.text} · +50E, полудействие"
                             choice.text.contains("Без сна") -> {
                                 val current = active?.questStats?.get("stability") ?: 15
-                                "${choice.text} · 🛡 $current/40, +30E, +25🔥"
+                                val threshold = activity.sleepOptions
+                                    .firstOrNull { it.requiresRoll }?.rollThreshold ?: 25
+                                "${choice.text} · 🛡 $current/$threshold, +30E, +25🔥"
                             }
                             else -> choice.text
                         }
@@ -333,6 +367,11 @@ fun QuestActivityScreen(
                         candidates = socialCandidates,
                         isUsedToday = isSocialUsedToday,
                         currentEnergy = active?.questStats?.get("energy") ?: 100,
+                        // TD-139: fallback из resourceSchema (bid.start = 20 в corelib.json),
+                        // а не хардкод — questStats не инициализируется до первого изменения.
+                        currentBid = active?.questStats?.get("bid")
+                            ?: statConfig?.resources?.findResource(StatId("bid"))?.start
+                            ?: 20,
                         onConfirm = onConfirmSocial
                     )
                 } else {
@@ -488,12 +527,14 @@ fun ChatLog(
         items(visibleCount.value) { index ->
             val raw = allMessages[index]
             val senderRaw = raw.substringBefore("]").removePrefix("[").trim()
-            val sender = senderRaw.substringBefore(" ")
+            val senderId = senderRaw.substringBefore(" ")
+            // TD-131: bot_1/2/3 — внутренние ID (ключи сейва), в UI показываем k0s/mur1/gr1m.
+            val sender = BotNames.display(senderId)
             val text = raw.substringAfter("]").trim().removeSurrounding("\"")
 
             when {
-                sender == "system" -> SystemBubble(text)
-                sender == "player" -> PlayerBubble(text)
+                senderId == "system" -> SystemBubble(text)
+                senderId == "player" -> PlayerBubble(text)
                 else -> BotBubble(sender, text)
             }
         }
@@ -607,4 +648,25 @@ private fun BotBubble(sender: String, text: String) {
             )
         }
     }
+}
+
+/**
+ * TD-134: почему игра закончилась именно так.
+ * Без этой строки игрок видит заголовок и текст, но не причину.
+ */
+private fun finaleExplanation(type: FinaleType): String? = when (type) {
+    FinaleType.BURNED_OUT ->
+        "Причина: выгорание > 100. Четыре ночи без сна подряд или накопленное выгорание от ложей и поимок."
+    FinaleType.OWN ->
+        "Причина: выгорание 75–100 при менее чем двух поимках. Ты дошёл сам, но уже на пределе."
+    FinaleType.ITEM_FAIL ->
+        "Причина: один из твоих параметров (стабильность / скорость / совместимость) упал до 0."
+    FinaleType.ALMOST ->
+        "Причина: команда недобрала до порога сдачи. Смотри математику ниже — Σ команды и порог."
+    FinaleType.TOGETHER ->
+        "Причина: команда взяла порог, ни одной ложи и ни одной кражи. Так бывает редко."
+    FinaleType.CRACKED ->
+        "Причина: команда взяла порог, но кто-то врал или крал. Результат есть, трещина осталась."
+    FinaleType.DEAD_ENGINE ->
+        "Причина: ни порог не взят, ни параметры не провалены. Заказчик просто ушёл."
 }

@@ -36,6 +36,65 @@ class ActivityEngineTest {
         assertEquals(0, state.findActive("bounty_1")?.progress)
     }
 
+    // === TD-133: BURNED_OUT достижим в движке ===
+
+    /**
+     * Test-anchor: три успешных NO_SLEEP накапливают 75 burnout,
+     * четвёртый обязан дать 105 — иначе BURNED_OUT (burnout > 100) мёртв.
+     * Если этот тест упадёт — сломано сохранение burnout, и правки
+     * симулятора бессмысленны.
+     */
+    @Test
+    fun `4 nosleep give burnout 105`() {
+        val activity = Activity(
+            id = "corelib",
+            kind = ActivityKind.WORK,
+            title = "Corelib",
+            steps = listOf(
+                Step(
+                    id = "sleep",
+                    condition = Condition(type = ConditionType.CHOICE),
+                    choices = listOf(
+                        Choice(
+                            id = "nosleep",
+                            text = "Без сна",
+                            // Цикл на самого себя — 4 нажатия подряд.
+                            nextStepId = "sleep",
+                            onComplete = listOf(Action(type = ActionType.NO_SLEEP, threshold = 25)),
+                        ),
+                        Choice(id = "end", text = "Спать", nextStepId = null),
+                    ),
+                ),
+            ),
+            source = ActivitySource.STATION,
+        )
+        val engine = ActivityEngine(makeRegistry(activity))
+        var state = engine.start("corelib", ActivityState.EMPTY, 0L)
+        // Стартовый стаб ≥ порога 25 — все четыре ролла успешны.
+        state = state.withActive(
+            state.findActive("corelib")!!.copy(questStats = mapOf("stability" to 50))
+        )
+
+        repeat(3) {
+            val r = engine.chooseStep("corelib", "nosleep", state, 1L, "player1")
+            assertTrue(r.advanced, "nosleep-выбор #${it + 1} не применился")
+            state = r.newState
+        }
+        // Три успешных ночи: 25 * 3 = 75
+        assertEquals(75, state.findActive("corelib")?.questStats?.get("burnout"))
+
+        // Четвёртая ночь: правило noSleepNights >= 3 → 105
+        val fourth = engine.chooseStep("corelib", "nosleep", state, 1L, "player1")
+        assertTrue(fourth.advanced, "четвёртый nosleep-выбор не применился")
+        state = fourth.newState
+
+        assertEquals(
+            105,
+            state.findActive("corelib")?.questStats?.get("burnout"),
+            "После 4 ночей без сна burnout обязан быть 105 (иначе BURNED_OUT недостижим)",
+        )
+    }
+
     @Test
     fun `start unknown activity is noop`() {
         val engine = ActivityEngine(makeRegistry())

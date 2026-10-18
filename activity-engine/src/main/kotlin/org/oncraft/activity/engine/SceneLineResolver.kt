@@ -11,9 +11,10 @@ import org.oncraft.activity.model.Activity
  *     а не в коде. Первый совпавший ключ побеждает.
  *   - Fallback: d{day}.default → d{day} → null (тогда UI берёт Step.sceneText).
  *
- * Фильтр по дню: флаги текущего и будущих дней НЕ участвуют.
+ * Фильтр по дню: флаги будущих дней НЕ участвуют, флаги текущего дня — участвуют.
  * Формат флага: "corelib.day2.honest" → day=2, suffix="honest".
- * Для d3.scene берём только флаги с day < 3.
+ * Для d3.scene берём флаги с day <= 3 (нужно для ночных сцен d4_night, d2_night,
+ * которые обязаны реагировать на выбор того же дня: alloc_avoided, author_trusts).
  *
  * Формат ключей в activity.daySceneVariants:
  *   "d3.author_trusts"     — флаг author_trusts установлен
@@ -35,7 +36,7 @@ object SceneLineResolver {
                 val parts = flag.split('.')
                 if (parts.size < 3) return@mapNotNull null
                 val flagDay = parts[1].removePrefix("day").toIntOrNull() ?: return@mapNotNull null
-                if (flagDay >= day) return@mapNotNull null
+                if (flagDay > day) return@mapNotNull null
                 parts.last()
             }
             .toSet()

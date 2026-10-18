@@ -35,5 +35,6 @@
   "giverFacilityId": "earth_bar",
   "repeatable": true,
   "version": 1,
+  "hidden": true,
   "tags": ["smoke", "test"]
 }

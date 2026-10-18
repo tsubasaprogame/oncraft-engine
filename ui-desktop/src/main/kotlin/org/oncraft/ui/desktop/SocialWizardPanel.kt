@@ -29,6 +29,7 @@ fun SocialWizardPanel(
     candidates: List<String>,
     isUsedToday: Boolean,
     currentEnergy: Int,
+    currentBid: Int,
     onConfirm: (targetId: String?, action: SocialActionSpec) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -87,9 +88,14 @@ fun SocialWizardPanel(
                 socialConfig.schema.ordered()
                     .filter { it.id != SocialActionId.SILENT } // Убираем Молчание из этого списка
                     .forEach { action ->
-                        val cost = action.cost.deltas.find { it.id.raw == "energy" }?.amount?.times(-1) ?: 0
-                        val canAfford = currentEnergy >= cost
-                        
+                        // TD-139: проверяем ВСЕ расходуемые ресурсы, не только энергию.
+                        // У help это energy -15 + bid -5.
+                        val energyCost = action.cost.deltas
+                            .find { it.id.raw == "energy" }?.amount?.let { -it } ?: 0
+                        val bidCost = action.cost.deltas
+                            .find { it.id.raw == "bid" }?.amount?.let { -it } ?: 0
+                        val canAfford = currentEnergy >= energyCost && currentBid >= bidCost
+
                         SoundButton(
                             onClick = { if (canAfford) step = WizardStep.Confirm(current.targetId, action) },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
@@ -99,11 +105,21 @@ fun SocialWizardPanel(
                                 horizontalAlignment = Alignment.Start
                             ) {
                                 Text(action.name, color = if (canAfford) Color.White else Color.Gray, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = formatActionDetails(action),
-                                    color = if (canAfford) Color(0xFF9E9E9E) else Color(0xFFEF5350),
-                                    fontSize = 11.sp
-                                )
+                                Row {
+                                    Text(
+                                        text = formatActionDetails(action),
+                                        color = if (canAfford) Color(0xFF9E9E9E) else Color(0xFFEF5350),
+                                        fontSize = 11.sp
+                                    )
+                                    if (!canAfford) {
+                                        Text(
+                                            text = " · НЕ ХВАТАЕТ",
+                                            color = Color(0xFFEF5350),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

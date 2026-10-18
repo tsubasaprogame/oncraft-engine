@@ -35,5 +35,6 @@
   "giverNpcId": "barkeeper",
   "repeatable": true,
   "version": 1,
+  "hidden": true,
   "tags": ["test", "choice"]
 }

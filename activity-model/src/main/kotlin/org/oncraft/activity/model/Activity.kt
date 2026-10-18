@@ -57,7 +57,10 @@ data class Activity @JsonCreator constructor(
     // TD-125: подсказки системы, выбираются детерминированно по playerId+day
     @JsonProperty("tips")           val tips: List<String> = emptyList(),
     // TD-129: атмосферные события для терминала (ключ = phase name)
-    @JsonProperty("ambientEvents")  val ambientEvents: Map<String, List<String>> = emptyMap()
+    @JsonProperty("ambientEvents")  val ambientEvents: Map<String, List<String>> = emptyMap(),
+    // TD-137: скрыть служебную Activity из списка задач (smoke-тесты, заглушки контента).
+    // Влияет только на UI-список — auto-accept по событию/планете не затрагивает.
+    @JsonProperty("hidden")         val hidden: Boolean = false
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

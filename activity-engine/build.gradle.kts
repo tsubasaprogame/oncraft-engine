@@ -13,4 +13,6 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.jackson.databind)
+    testImplementation(libs.jackson.module.kotlin)
 }

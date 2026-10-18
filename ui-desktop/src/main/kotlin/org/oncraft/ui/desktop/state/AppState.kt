@@ -31,6 +31,8 @@ internal data class TasksData(
     val activeActivities: List<ActivityMeta>,
     val availableActivities: List<ActivityMeta> = emptyList(),
     val hasFinale: Boolean = false,
+    // TD-138: завершённые Activity — нужны, чтобы AVAILABLE показал «Переиграть».
+    val completedIds: Set<String> = emptySet(),
 )
 
 /**
