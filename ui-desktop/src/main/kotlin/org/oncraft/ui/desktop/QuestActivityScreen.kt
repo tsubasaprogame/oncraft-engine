@@ -297,8 +297,9 @@ fun QuestActivityScreen(
                             },
                             enabled = !isDisabled && !isProcessing.value || isReadLog,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            // TD-130: убираем изменение цвета при isProcessing — визуальное мигание
                         ) {
-                            Text(label, color = if ((isDisabled && !isReadLog) || isProcessing.value) Color.Gray else Color.White)
+                            Text(label, color = Color.White)
                         }
                     }
                 } else {
@@ -382,6 +383,11 @@ fun QuestActivityScreen(
 
 /**
  * Эффект печатной машинки: текст появляется по одной букве.
+ *
+ * TD-130: защита от лишних рекомпозиций.
+ * - remember(text) — ключ по содержимому, не hashcode.
+ * - LaunchedEffect(text) — перезапускает анимацию только при смене текста.
+ * - 20ms задержка — CPU не захлёбывается.
  */
 @Composable
 fun TypewriterText(
@@ -390,14 +396,15 @@ fun TypewriterText(
     fontSize: androidx.compose.ui.unit.TextUnit,
     modifier: Modifier = Modifier
 ) {
-    val displayedText = remember { mutableStateOf("") }
-    val key = text.hashCode()
-    
-    LaunchedEffect(key) {
+    val displayedText = remember(text) { mutableStateOf("") }
+
+    LaunchedEffect(text) {
+        if (text.isEmpty()) return@LaunchedEffect
         displayedText.value = ""
-        for (i in text.indices) {
-            displayedText.value = text.substring(0, i + 1)
-            kotlinx.coroutines.delay(15)
+        val chars = text.toCharArray()
+        for (i in chars.indices) {
+            displayedText.value += chars[i]
+            kotlinx.coroutines.delay(20)
         }
     }
 
