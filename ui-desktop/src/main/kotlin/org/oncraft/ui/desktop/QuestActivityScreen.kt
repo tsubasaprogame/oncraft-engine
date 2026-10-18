@@ -731,15 +731,17 @@ fun TerminalStream(
     }
 
     // Гасим «уезжающий» список после того, как анимация доиграла.
-    // TD-181: блоки стираются последовательно (каскад 90 мс на блок),
-    // плюс 8 мс на символ самого длинного блока — ждём с запасом.
+    // TD-193: три фазы на блок (стирание + пауза 180 + уход 260) плюс каскад.
+    // Стирание самого длинного блока ограничено 900 мс сверху —
+    // поэтому длина текста больше не участвует в расчёте.
     LaunchedEffect(leaving.value) {
         if (leaving.value.isEmpty()) return@LaunchedEffect
         val blocks = leaving.value
         val cascade = blocks.size * 90L
-        val longest = blocks.maxOfOrNull { it.text.length } ?: 0
-        val printOut = longest * 8L
-        kotlinx.coroutines.delay(cascade + printOut + 160)
+        val longestErase = blocks.maxOfOrNull { (900L / it.text.length.coerceAtLeast(1)).coerceIn(6L, 16L) * it.text.length }
+            ?: 900L
+        val perBlock = longestErase.coerceAtMost(900L) + 180L + 260L + 120L
+        kotlinx.coroutines.delay(cascade + perBlock)
         leavingVisible.value = false
         leaving.value = emptyList()
     }
@@ -835,39 +837,38 @@ private fun TerminalEntryView(
     // Печать и стирание — ОДИН цикл на курсоре.
     LaunchedEffect(entry.id, erasing) {
         if (erasing) {
-            // Каскад: блоки улетают по очереди.
+            // Каскад: блоки начинают стираться по очереди.
             if (eraseDelayMs > 0) kotlinx.coroutines.delay(eraseDelayMs)
 
-            // TD-189: стирание должно быть ВИДНО.
+            // TD-193: три ФАЗЫ вместо одновременного стирания и подъёма.
             //
-            // Раньше курсор уменьшался пропорционально (startLen * (16-step)/16)
-            // с целочисленным делением — на тексте в 200 символов это
-            // выедало всё за 3-4 кадра, и блок улетал уже пустым.
-            //
-            // Теперь стирание идёт с ФИКСИРОВАННОЙ скоростью —
-            // примерно 12 мс на символ, но не дольше 900 мс на блок,
-            // а подъём подстраивается под фактическое время стирания.
-            // TD-190: у уходящего блока курсор должен быть ПОЛНЫМ.
-            // Если Compose поднял слот раньше, чем блок допечатался,
-            // cursor может быть 0 — тогда начинаем с полного текста.
+            // Фаза 1 — СТИРАНИЕ (блок стоит на месте, lift = 0).
+            //   Скорость фиксированная: 900 мс на блок, но не быстрее 6 мс
+            //   и не медленнее 16 мс на символ.
+            // Фаза 2 — ПАУЗА: пустой пузырь висит чуть-чуть, чтобы глаз успел
+            //   заметить, что текст кончился.
+            // Фаза 3 — УХОД: блок улетает вверх и растворяется.
             if (cursor.intValue == 0) cursor.intValue = entry.text.length
             val startLen = cursor.intValue
+
             if (startLen > 0) {
-                val perChar = (900L / startLen).coerceIn(6L, 14L)
-                val totalMs = perChar * startLen
-                var elapsed = 0L
+                val perChar = (900L / startLen).coerceIn(6L, 16L)
                 while (cursor.intValue > 0) {
                     cursor.intValue--
-                    elapsed += perChar
-                    // lift догоняет прогресс стирания — блок улетает ровно
-                    // за то же время, что исчезают буквы.
-                    lift.value = (elapsed.toFloat() / totalMs).coerceIn(0f, 1f)
                     kotlinx.coroutines.delay(perChar)
                 }
             }
+
+            // Фаза 2: пауза на пустом пузыре.
+            kotlinx.coroutines.delay(180)
+
+            // Фаза 3: уход вверх. 16 шагов по 16 мс = ~260 мс.
+            val steps = 16
+            repeat(steps) {
+                lift.value = (lift.value + 1f / steps).coerceAtMost(1f)
+                kotlinx.coroutines.delay(16)
+            }
             lift.value = 1f
-            kotlinx.coroutines.delay(16)
-            cursor.intValue = 0
         } else {
             // Обычная печать по 18 мс на символ.
             val full = entry.text.length
