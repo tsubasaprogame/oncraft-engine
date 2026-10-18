@@ -158,8 +158,9 @@ fun QuestActivityScreen(
                     )
                 }
 
-                // Реплики Author/Customer/Compiler (QuestLogBuilder уже отфильтровал)
-                entries.forEach { entry ->
+                // Реплики только текущего дня (QuestLogBuilder уже убрал SYSTEM)
+                val currentDayEntries = entries.filter { it.day == currentDay && it.voice != org.oncraft.activity.model.Voice.SYSTEM }
+                currentDayEntries.forEach { entry ->
                     val prefix = when (entry.voice) {
                         org.oncraft.activity.model.Voice.AUTHOR -> "n0de:"
                         org.oncraft.activity.model.Voice.CUSTOMER -> "аноним:"
@@ -176,9 +177,9 @@ fun QuestActivityScreen(
                     Text(
                         text = "$prefix ${entry.text}",
                         color = color,
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        modifier = Modifier.padding(bottom = 16.dp)
                     )
                 }
 
@@ -411,7 +412,7 @@ fun ChatLog(
         }
         // 2. Затем историю чата (там уже лежат сообщения игрока и ботов в формате [sender] "text")
         list.addAll(chatHistory)
-        list
+        list.distinct()
     }
 
     // Автоскролл и звуки
