@@ -22,7 +22,6 @@ class ContentSnapshotTest {
             planetIds = setOf("earth", "mars"),
             facilityIds = emptySet(),
             factionIds = setOf("federation"),
-            missionIds = emptySet(),
             blueprintIds = emptySet(),
             dialogueIds = emptySet()
         )

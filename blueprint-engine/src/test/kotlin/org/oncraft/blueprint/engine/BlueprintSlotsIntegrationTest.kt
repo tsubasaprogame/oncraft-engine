@@ -104,7 +104,7 @@ class BlueprintSlotsIntegrationTest {
                 speed = 5
             ))
         }
-        val spawner = BlueprintSpawner(templates, org.oncraft.blueprint.model.ModuleRegistry())
+        val spawner = BlueprintSpawner(templates, org.oncraft.blueprint.model.ModuleRegistry(), org.oncraft.blueprint.model.HullRegistry())
         val result = spawner.spawn(bp, rng = Random(42))
 
         assertNotNull(result.ship)

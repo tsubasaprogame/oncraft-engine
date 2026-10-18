@@ -58,7 +58,6 @@ class DialogueValidatorTest {
         planetIds = emptySet(),
         facilityIds = facilities,
         factionIds = factions,
-        missionIds = missions,
         blueprintIds = blueprints,
         dialogueIds = emptySet()
     )
@@ -195,6 +194,8 @@ class DialogueValidatorTest {
 
     @Test
     fun missing_mission_in_start_mission_action_is_error_with_skip() {
+        // TD-145: StartMission — legacy-действие, удалённое вместе с mission-системой
+        // в TD-110. DialogueValidator намеренно его не валидирует (см. validateActionList).
         val report = DialogueValidator().validate(
             listOf(
                 dialogue(
@@ -208,10 +209,8 @@ class DialogueValidatorTest {
             ),
             snapshot(missions = setOf("m_y"))
         )
-        assertEquals(1, report.errorCount)
-        val issue = report.issues.first()
-        assertEquals("nodes.n1.onEnterActions[0].missionId", issue.field)
-        assertEquals(FixAction.SKIP, issue.fix?.action)
+        assertEquals(0, report.errorCount)
+        assertTrue(report.isValid)
     }
 
     @Test
@@ -285,6 +284,8 @@ class DialogueValidatorTest {
             ),
             snapshot(systems = setOf("sol"), missions = setOf("m_y"))
         )
-        assertEquals(3, report.errorCount)
+        // TD-145: ожидали 3 (missing nextNodeId + StartMission + missing system).
+        // StartMission больше не валидируется (TD-110) → 2.
+        assertEquals(2, report.errorCount)
     }
 }

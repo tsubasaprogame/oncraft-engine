@@ -13,6 +13,7 @@
 | [CLI.md](CLI.md) | CLI commands reference (LEGACY) |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
 | [ROADMAP.md](ROADMAP.md) | Project roadmap (v14.0) |
+| [COMBAT-MAP.md](COMBAT-MAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
 | [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
 | [TD-20.1-design.md](TD-20.1-design.md) | Combat MVP: fire resolution, weapons, targeting |
 | [TD-21-activities-design.md](TD-21-activities-design.md) | Unified Activity model (MVP v8.0) |
@@ -34,8 +35,9 @@
 4. **[QUESTS.md](QUESTS.md)** — create your first activity
 5. **[GALAXY.md](GALAXY.md)** — create a galaxy
 6. **[ROADMAP.md](ROADMAP.md)** — project roadmap
-7. **[TD-20-design.md](TD-20-design.md)** — combat system design
-8. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
+7. **[COMBAT-MAP.md](COMBAT-MAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
+8. **[TD-20-design.md](TD-20-design.md)** — combat system design
+9. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
 
 ## For Contributors
 

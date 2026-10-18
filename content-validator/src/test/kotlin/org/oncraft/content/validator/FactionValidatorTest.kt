@@ -23,7 +23,6 @@ class FactionValidatorTest {
         planetIds = emptySet(),
         facilityIds = emptySet(),
         factionIds = factionIds,
-        missionIds = emptySet(),
         blueprintIds = emptySet(),
         dialogueIds = emptySet()
     )

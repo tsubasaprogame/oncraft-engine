@@ -2,6 +2,7 @@ package org.oncraft.blueprint.engine
 
 import org.oncraft.blueprint.model.BlueprintKind
 import org.oncraft.blueprint.model.EntityBlueprint
+import org.oncraft.blueprint.model.HullRegistry
 import org.oncraft.blueprint.model.ItemRef
 import org.oncraft.blueprint.model.LootEntry
 import org.oncraft.blueprint.model.ModuleRegistry
@@ -45,7 +46,7 @@ class BlueprintSpawnerTest {
         ))
     }
 
-    private val spawner = BlueprintSpawner(templates, ModuleRegistry())
+    private val spawner = BlueprintSpawner(templates, ModuleRegistry(), HullRegistry())
 
     @Test
     fun `spawn SHIP blueprint creates ship`() {
