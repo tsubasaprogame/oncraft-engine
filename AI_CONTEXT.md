@@ -8,6 +8,7 @@ Git rescue 2026-10-12: восстановлены 5 TD. Push после кажд
 Боевой код проаудирован → [`docs/COMBAT-MAP.md`](docs/COMBAT-MAP.md) (бой не покрыт тестами).
 Все 58 TD проверены по коду → [`docs/TD-REGISTRY.md`](docs/TD-REGISTRY.md) (9 расхождений «заявлено vs факт»).
 План от слотов к WC3-герою → [`docs/INVENTORY-ROADMAP.md`](docs/INVENTORY-ROADMAP.md) — идёт РАНЬШЕ боя.
+UI квеста переделан (TD-164..TD-189): живой терминал с пузырями, печатной машинкой и анимацией ухода дня.
 
 ## TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -50,6 +51,21 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 - **Регенерация hull:** раз в `regenIntervalTicks` (= `resolutionTicksTotal`) — TD-161.
 - **Оружие:** `ModuleWeaponResolver` + `instanceTemplateId` резолвер (TD-154, теста нет).
 - **Не сделано:** энергия/overdrive (20.2/20.4), повреждения модулей (20.3), effect-слой (TD-108a), per-weapon targeting (`weaponTargets` — заглушка).
+
+**ТЕРМИНАЛ КВЕСТА — UI (TD-164..TD-189)**
+Все в `ui-desktop/.../QuestActivityScreen.kt` + `ActivitySlices` / `SocialSessionOrchestrator`.
+- **Живой лог (`ChatLog`)** — пузыри с цветной левой полосой, окно 40 сообщений, автоскролл.
+- **Поле ввода** — игрок может писать в лог (0 механики, антураж). `onSendChatMessage` → `botActionsLog`.
+- **Двухфазная фраза соцдействия (TD-169):** движок пишет `pendingChat` (`PendingChat(phrase, botReactions)`), UI сначала **печатает** фразу в поле ввода (8 мс/симв), и только потом `appendChatMessages()` кладёт её в лог. Пузырь не появляется раньше анимации.
+- **Реплики ботов вместо системных сообщений (TD-174):** поимка на лжи/краже — не `[system]`, а реплика свидетеля из пула (5 lie + 5 steal + 2 generic). Свидетель выбирается из `bot_1/2/3` минус цель.
+- **Терминал = поток блоков (`TerminalStream`):** внутри дня блоки **накапливаются** (новые снизу, старые выше и приглушены alpha 0.55), при смене дня — уезжают (см. ниже).
+- **Голоса:** `authorLines` (n0de), `compilerLines`, `ambientEvents`. Ключи **по шагу** (`{stepId}.{mode}`) с fallback на `d{day}.*` (`QuestLogBuilder.build(..., stepId)`). `withoutDuplicatesOf()` не даёт реплике повторить `sceneText`. **Голос анонима (`customerLines`) удалён** — не вписывался.
+- **Единый курсор (TD-188/189):** у блока ОДНА переменная `cursor: Int` (0..text.length) и ОДИН `LaunchedEffect(entry.id, erasing)`:
+  - печать: `cursor++` по 18 мс;
+  - уход дня: `cursor--` с фиксированной скоростью (`900 / len` мс, зажато 6..14 мс), `lift` догоняет прогресс стирания — буквы кончаются ровно с подъёмом. **Каскад** — `eraseDelayMs = index * 90`.
+  - Анимации блока: `enter` (въезд снизу, ease-out cubic 260 мс), `lift` (уезд вверх 120 dp + fade), `RiseWhenShifted` (всплытие соседей 300 мс `FastOutSlowInEasing` при смене раскладки — ключ `leavingCount + index`).
+- **Высота блока РЕЗЕРВИРУЕТСЯ** невидимым «призраком» полного текста — иначе `maxValue` уезжает во время печати и автоскролл не докручивает.
+- **Не покрыто тестами:** весь `ui-desktop` (0 файлов), `CombatEngine.tick`, `ModuleWeaponResolver` — TD-146/TD-151.
 
 **ТЕХДОЛГ**
 - **Реестр всех TD — [`docs/TD-REGISTRY.md`](docs/TD-REGISTRY.md).** Ревизия 2026-10-18, 58 документов, статус каждого проверен по коду. Итог: ЗАКРЫТ — 18, ЧАСТИЧНО — 7, НЕ НАЧАТ — 11, ФИЧА НА БУДУЩЕЕ — 17, УСТАРЕЛ — 5. Главное там — раздел «Расхождения заявлено vs факт» (9 шт.). Перед любой работой по старому TD — сначала проверить его в реестре.
