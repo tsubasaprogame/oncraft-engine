@@ -791,26 +791,26 @@ private fun TerminalEntryView(
     erasing: Boolean = false,
     eraseDelayMs: Long = 0L,
 ) {
-    // TD-181: одна машина состояний для текста — печать и стирание.
+    // TD-188: единый курсор вместо трёх независимых эффектов.
     //
-    // Раньше при erasing рендерился обычный Text(visible.value), и печатная
-    // машинка пропадала совсем — блок появлялся сразу целым.
-    // Теперь ОБА режима идут через один visible:
-    //  - обычный блок: печатается по 18 мс на символ (только при первом появлении);
-    //  - erasing: стирается по буквам с конца, ПОСЛЕДОВАТЕЛЬНО по блокам.
-    val visible = remember(entry.id) { mutableStateOf("") }
-    // Насколько блок уже показывался — чтобы при рекомпозиции не печатать заново.
-    val printedOnce = remember(entry.id) { mutableStateOf(false) }
-    // TD-182: 0..1 — насколько блок «уехал вверх и растворился» при уходе дня.
+    // Раньше было три LaunchedEffect (въезд, печать, стирание), и они
+    // конфликтовали: печать могла затереть стирание, стирание — не найти
+    // текста, а пересчёт длины до цикла давал рывки.
+    //
+    // Теперь ОДНА переменная cursor (0..text.length) и ОДИН цикл:
+    //  - печать: cursor растёт до конца текста;
+    //  - уход: cursor сразу идёт НАЗАД с текущей позиции — символы
+    //    возвращаются, как отменённый ввод, а блок одновременно улетает вверх.
+    val cursor = remember(entry.id) { mutableIntStateOf(0) }
+    // 0..1 — насколько блок «уехал вверх и растворился» при уходе дня.
     val lift = remember(entry.id) { mutableStateOf(0f) }
-    // TD-183: 1 → 0 — «въезд» блока снизу с замедлением (разгон + плавная остановка).
+    // 1 → 0 — «въезд» блока снизу с замедлением.
     val enter = remember(entry.id) { mutableStateOf(1f) }
 
+    // Въезд — отдельным коротким эффектом: он не зависит от текста.
     LaunchedEffect(entry.id) {
-        // Анимируем въезд только для нового блока: 260 мс на ease-out.
         val steps = 16
         repeat(steps) { i ->
-            // ease-out cubic: быстро в начале, плавно в конце — «разгон»
             val t = (i + 1).toFloat() / steps
             enter.value = 1f - (1f - (1f - t) * (1f - t) * (1f - t))
             kotlinx.coroutines.delay(16)
@@ -818,49 +818,46 @@ private fun TerminalEntryView(
         enter.value = 0f
     }
 
-    LaunchedEffect(entry.id) {
-        if (printedOnce.value) return@LaunchedEffect
-        printedOnce.value = true
-        val chars = entry.text
-        var i = 0
-        while (i < chars.length) {
-            visible.value = chars.substring(0, i + 1)
-            i++
-            kotlinx.coroutines.delay(18)
-        }
-    }
+    // Печать и стирание — ОДИН цикл на курсоре.
+    LaunchedEffect(entry.id, erasing) {
+        if (erasing) {
+            // Каскад: блоки улетают по очереди.
+            if (eraseDelayMs > 0) kotlinx.coroutines.delay(eraseDelayMs)
 
-    LaunchedEffect(erasing) {
-        if (!erasing) return@LaunchedEffect
-        // TD-187: блок УЕЗЖАЕТ ВВЕРХ с растворением и одновременно стирает текст.
-        //
-        // Две ловушки, которые здесь были:
-        //  1) perFrame считался ОДИН раз до цикла по неполному тексту —
-        //     если печать ещё не закончилась, стирание проваливалась за 2 кадра;
-        //  2) длина бралась от visible.value, а он КОРОЧЕ полного текста
-        //     в момент старта стирания.
-        // Теперь шаг пересчитывается на каждом кадре от РЕАЛЬНОЙ длины full текста.
-        if (eraseDelayMs > 0) kotlinx.coroutines.delay(eraseDelayMs)
-
-        // Сначала дописываем то, что не успело напечататься — иначе стирать нечего.
-        if (visible.value.length < entry.text.length) {
-            visible.value = entry.text
-        }
-
-        // Ровно 16 шагов полёта, на каждом — своя порция символов.
-        val totalSteps = 16
-        val full = visible.value.length
-        var step = 0
-        while (lift.value < 1f) {
-            step++
-            val targetLen = (full * (totalSteps - step) / totalSteps).coerceAtLeast(0)
-            if (visible.value.length > targetLen) {
-                visible.value = visible.value.substring(0, targetLen)
+            // TD-189: стирание должно быть ВИДНО.
+            //
+            // Раньше курсор уменьшался пропорционально (startLen * (16-step)/16)
+            // с целочисленным делением — на тексте в 200 символов это
+            // выедало всё за 3-4 кадра, и блок улетал уже пустым.
+            //
+            // Теперь стирание идёт с ФИКСИРОВАННОЙ скоростью —
+            // примерно 12 мс на символ, но не дольше 900 мс на блок,
+            // а подъём подстраивается под фактическое время стирания.
+            val startLen = cursor.intValue
+            if (startLen > 0) {
+                val perChar = (900L / startLen).coerceIn(6L, 14L)
+                val totalMs = perChar * startLen
+                var elapsed = 0L
+                while (cursor.intValue > 0) {
+                    cursor.intValue--
+                    elapsed += perChar
+                    // lift догоняет прогресс стирания — блок улетает ровно
+                    // за то же время, что исчезают буквы.
+                    lift.value = (elapsed.toFloat() / totalMs).coerceIn(0f, 1f)
+                    kotlinx.coroutines.delay(perChar)
+                }
             }
-            lift.value = (lift.value + 1f / totalSteps).coerceAtMost(1f)
+            lift.value = 1f
             kotlinx.coroutines.delay(16)
+            cursor.intValue = 0
+        } else {
+            // Обычная печать по 18 мс на символ.
+            val full = entry.text.length
+            while (cursor.intValue < full) {
+                cursor.intValue++
+                kotlinx.coroutines.delay(18)
+            }
         }
-        visible.value = ""
     }
 
     Row(
@@ -905,7 +902,7 @@ private fun TerminalEntryView(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = visible.value,
+                    text = entry.text.take(cursor.intValue),
                     color = if (dimmed) entry.color.copy(alpha = 0.55f) else entry.color,
                     fontSize = entry.fontSize,
                     lineHeight = entry.fontSize * 1.15f,
