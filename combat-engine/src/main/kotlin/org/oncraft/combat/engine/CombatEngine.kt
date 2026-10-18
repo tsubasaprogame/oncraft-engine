@@ -23,7 +23,13 @@ class CombatEngine(
     private val flightEngine: FlightEngine = FlightEngine(),
     private val eventBus: org.oncraft.event.model.EventBus? = null
 ) {
-    fun tick(systemState: SystemState, map: StarSystem): SystemState {
+    fun tick(
+        systemState: SystemState,
+        map: StarSystem,
+        // TD-161: регенерация должна применяться по интервалу, а не каждый тик.
+        // null — старый режим (применить сейчас), используется вне боевого цикла.
+        regenIntervalTicks: Int? = null,
+    ): SystemState {
         // 0. c.2.7: retarget каждый тик для движущихся целей (планеты/луны).
         // Без этого корабль летит в фиксированную точку, а луна уходит.
         val retargeted = systemState.ships.mapValues { (_, ship) ->
@@ -63,7 +69,14 @@ class CombatEngine(
         )
         // 2. Глобальный tick
         val afterFlight = flightEngine.tick(withAutopilot, map)
-        // 3. TD-22: repair_droid — регенерация hull за ход.
+        // 3. TD-22 / TD-161: repair_droid — регенерация hull.
+        // БАГ (до TD-161): применялась КАЖДЫЙ тик, то есть 90 раз за боевой
+        // ход (90 × repairRate). При repair_droid_mk3 (rate 5) и hull_mk3
+        // (180 HP) это 450 HP за ход — корабль практически бессмертен.
+        // Теперь — раз в regenIntervalTicks тиков; regenIntervalTicks = null
+        // сохраняет старое поведение для вызовов вне боевого цикла.
+        val shouldRegen = regenIntervalTicks?.let { systemState.tick % it.toLong() == 0L } ?: true
+        if (!shouldRegen) return afterFlight
         return afterFlight.copy(
             ships = afterFlight.ships.mapValues { (_, ship) ->
                 val rate = ship.ship.stats["repairRate"] ?: 0
