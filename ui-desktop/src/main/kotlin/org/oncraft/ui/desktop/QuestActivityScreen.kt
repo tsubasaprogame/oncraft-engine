@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -70,6 +71,18 @@ fun QuestActivityScreen(
                 Text(finaleResult.title, color = color, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 Text(finaleResult.text, color = Color.LightGray, fontSize = 16.sp, textAlign = TextAlign.Center)
+                
+                val details = finaleResult.details
+                if (details != null) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = details,
+                        color = Color(0xFF9E9E9E),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                
                 Spacer(Modifier.height(32.dp))
                 SoundButton(onClick = onBack) { Text("Вернуться к заданиям") }
             }
@@ -139,60 +152,50 @@ fun QuestActivityScreen(
                     .background(Color(0xFF0D111A), RoundedCornerShape(8.dp))
                     .border(1.dp, Color(0xFF3E5063), RoundedCornerShape(8.dp))
                     .padding(24.dp)
-                    .verticalScroll(rememberScrollState()) // Скролл для текста
+                    .verticalScroll(rememberScrollState())
             ) {
-                val ambientPool = activity.ambientEvents[currentStep?.phase?.name] ?: emptyList()
-                if (ambientPool.isNotEmpty()) {
-                    val ambientText = ambientPool[Math.abs((playerId.hashCode() + currentDay * 17)) % ambientPool.size]
-                    Text("> $ambientText", color = Color(0xFF5C7C9E), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                    Spacer(Modifier.height(16.dp))
-                }
+                // Берем только текущий день и чистим дубликаты
+                val currentDayEntries = entries
+                    .filter { it.day == currentDay && it.voice != Voice.SYSTEM }
+                    .distinctBy { "${it.voice}_${it.text.trim()}" } // <-- Убираем дубликаты прямо здесь
 
-                val sceneText = currentStep?.sceneText
-                if (sceneText != null && sceneText.isNotBlank()) {
-                    TypewriterText(
-                        text = sceneText,
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        modifier = Modifier.padding(bottom = 24.dp)
-                    )
-                }
-
-                // Реплики только текущего дня (QuestLogBuilder уже убрал SYSTEM)
-                val currentDayEntries = entries.filter { it.day == currentDay && it.voice != org.oncraft.activity.model.Voice.SYSTEM }
-                currentDayEntries.forEach { entry ->
-                    val prefix = when (entry.voice) {
-                        org.oncraft.activity.model.Voice.AUTHOR -> "n0de:"
-                        org.oncraft.activity.model.Voice.CUSTOMER -> "аноним:"
-                        org.oncraft.activity.model.Voice.COMPILER -> "compiler:"
-                        else -> ""
-                    }
-                    val color = when (entry.voice) {
-                        org.oncraft.activity.model.Voice.AUTHOR -> Color(0xFF90A4AE)
-                        org.oncraft.activity.model.Voice.CUSTOMER -> Color(0xFF80CBC4)
-                        org.oncraft.activity.model.Voice.COMPILER -> Color(0xFFB39DDB)
-                        else -> Color.White
+                val fullDayText = buildString {
+                    // 1. Амбиент
+                    val ambientPool = activity?.ambientEvents?.get(currentStep?.phase?.name) ?: emptyList()
+                    if (ambientPool.isNotEmpty()) {
+                        val ambientText = ambientPool[Math.abs((playerId.hashCode() + currentDay * 17)) % ambientPool.size]
+                        append("> $ambientText\n\n")
                     }
 
-                    Text(
-                        text = "$prefix ${entry.text}",
-                        color = color,
-                        fontSize = 16.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
-                }
+                    // 2. Сцена
+                    if (currentStep?.sceneText?.isNotBlank() == true) {
+                        append("${currentStep.sceneText}\n\n")
+                    }
 
-                // Вывод провала сна
-                if (active?.questStats?.get("sleep_failed") == 1 && currentStep?.phase == StepPhase.NIGHT_LORE) {
-                    Text(
-                        text = "[system] Вы не выдержали и уснули на 4 часа. Второе действие пропущено.",
-                        color = Color(0xFFFFB74D),
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
-                }
+                    // 3. Реплики n0de, анонима и компилятора
+                    currentDayEntries.forEach { entry ->
+                        val prefix = when (entry.voice) {
+                            Voice.AUTHOR -> "n0de:"
+                            Voice.CUSTOMER -> "аноним:"
+                            Voice.COMPILER -> "compiler:"
+                            else -> ""
+                        }
+                        append("$prefix ${entry.text}\n\n")
+                    }
+
+                    // 4. Сообщение о провале сна
+                    if (active?.questStats?.get("sleep_failed") == 1 && currentStep?.phase == StepPhase.NIGHT_LORE) {
+                        append("[system] Вы не выдержали и уснули на 4 часа. Второе действие пропущено.\n\n")
+                    }
+                }.trim()
+
+                // Выводим единым блоком с анимацией
+                TypewriterText(
+                    text = fullDayText,
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             // ПРАВО: ЖИВОЙ ЛОГ (35%)
@@ -255,10 +258,32 @@ fun QuestActivityScreen(
                     Text(phaseLabel, color = Color(0xFFFFD54F), fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
                 }
 
+                // Проверяем, не нужно ли сделать соцдействие (блокируем Вечер, Ночь и Сон)
+                val isSocialRequiredPhase = currentStep?.id?.contains("_sleep") == true || 
+                                            currentStep?.id?.contains("_evening") == true || 
+                                            currentStep?.id?.contains("_night") == true || 
+                                            currentStep?.phase == StepPhase.SLEEP || 
+                                            currentStep?.phase == StepPhase.EVENING || 
+                                            currentStep?.phase == StepPhase.NIGHT_LORE
+
+                val mustDoSocial = isSocialRequiredPhase && !isSocialUsedToday
+
+                if (mustDoSocial) {
+                    Text(
+                        text = "⚠️ Сначала сделайте социальное действие (даже если это «Молчать»)",
+                        color = Color(0xFFFFB74D),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+
                 currentStep?.choices?.forEach { choice ->
-                    val isSleep = currentStep.phase == StepPhase.SLEEP
+                    val isSleep = currentStep.phase == StepPhase.SLEEP || 
+                                  choice.text.contains("Рано") || 
+                                  choice.text.contains("Норма") || 
+                                  choice.text.contains("Поздно") || 
+                                  choice.text.contains("Без сна")
                     
-                    // Формируем красивый текст с эффектами
                     val label = if (isSleep) {
                         when {
                             choice.text.contains("Рано") -> "${choice.text} · +100E, -10🔥"
@@ -268,22 +293,27 @@ fun QuestActivityScreen(
                                 val current = active?.questStats?.get("stability") ?: 15
                                 "${choice.text} · 🛡 $current/40, +30E, +25🔥"
                             }
-                            else -> choice.text // Фоллбек
+                            else -> choice.text
                         }
                     } else {
                         choice.text
                     }
 
+                    // Блокируем КНОПКУ, если не сделано соцдействие
+                    val isDisabled = mustDoSocial 
+
                     SoundButton(
                         onClick = {
-                            if (!isProcessing.value) {
+                            // Жесткая проверка в самом клике
+                            if (!isProcessing.value && !isDisabled) {
                                 isProcessing.value = true
                                 onChooseChoice(choice.id)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = if (isDisabled) androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E)) else androidx.compose.material3.ButtonDefaults.buttonColors()
                     ) {
-                        Text(label, color = Color.White)
+                        Text(label, color = if (isDisabled) Color.Gray else Color.White)
                     }
                 }
             }
@@ -394,6 +424,7 @@ fun TypewriterText(
 /**
  * Мессенджер-чат: системные — слева, игрок — слева, боты — справа.
  * Разные звуки для игрока и ботов, жёсткий парсинг sender.
+ * Анимация появления сообщений: мгновенно для игрока/системы, с задержкой для ботов.
  */
 @Composable
 fun ChatLog(
@@ -402,37 +433,50 @@ fun ChatLog(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val isTyping = remember { mutableStateOf(false) }
 
+    // Полная история (то, что есть в данных)
     val allMessages = remember(systemEvents, chatHistory) {
         val list = mutableListOf<String>()
-
-        // 1. Сначала добавляем системные события (только те, что реально от системы, а не боты)
-        systemEvents.filter { it.voice == Voice.SYSTEM && !it.text.startsWith("[bot_") }.forEach {
-            list.add("[system] \"${it.text}\"")
+        systemEvents.filter { it.voice == Voice.SYSTEM && !it.text.startsWith("[bot_") }.forEach { 
+            list.add("[system] \"${it.text}\"") 
         }
-        // 2. Затем историю чата (там уже лежат сообщения игрока и ботов в формате [sender] "text")
         list.addAll(chatHistory)
-        list.distinct()
+        list
     }
 
-    // Автоскролл и звуки
-    LaunchedEffect(allMessages.size) {
-        if (allMessages.isNotEmpty()) {
-            listState.animateScrollToItem(allMessages.size - 1)
+    // Сколько сообщений РЕАЛЬНО показано на экране
+    val visibleCount = remember { mutableIntStateOf(0) }
+    val isInitialLoad = remember { mutableStateOf(true) }
 
-            // Воспроизводим звук только если это не первое сообщение
-            if (allMessages.size > 1) {
-                val lastMsg = allMessages.last()
-                try {
-                    if (lastMsg.startsWith("[player]")) {
-                        // Звук отправки твоего сообщения
-                        AudioEngine.play("audio/ui/Bubble_Outburst.mp3")
-                    } else {
-                        // Звук получения сообщения от бота/системы
-                        AudioEngine.play("audio/ui/Bubble_Paff.mp3")
-                    }
-                } catch (_: Exception) { /* Игнорируем ошибки звука */ }
+    LaunchedEffect(allMessages.size) {
+        // 1. При первой загрузке — показываем всю историю мгновенно (без анимаций)
+        if (isInitialLoad.value) {
+            visibleCount.value = allMessages.size
+            isInitialLoad.value = false
+            return@LaunchedEffect
+        }
+
+        // 2. Для новых сообщений — показываем по одному с задержкой
+        while (visibleCount.value < allMessages.size) {
+            val msg = allMessages[visibleCount.value]
+            val sender = msg.substringBefore("]").removePrefix("[").trim().substringBefore(" ")
+
+            if (sender == "player" || sender == "system") {
+                // Сообщения игрока и системные — мгновенно
+                visibleCount.value++
+                try { AudioEngine.play("audio/ui/Bubble_Outburst.mp3") } catch (e: Exception) {}
+            } else {
+                // Сообщения ботов — с анимацией "печатает..."
+                isTyping.value = true
+                kotlinx.coroutines.delay(1500)
+                isTyping.value = false
+                visibleCount.value++
+                try { AudioEngine.play("audio/ui/Bubble_Paff.mp3") } catch (e: Exception) {}
             }
+
+            // Автоскролл после каждого добавления
+            listState.animateScrollToItem((visibleCount.value - 1).coerceAtLeast(0))
         }
     }
 
@@ -441,13 +485,10 @@ fun ChatLog(
         modifier = modifier.fillMaxSize().padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(allMessages.size) { index ->
+        items(visibleCount.value) { index ->
             val raw = allMessages[index]
-
-            // ЖЁСТКИЙ ПАРСИНГ: берём всё между [ и ], обрезаем лишние пробелы и слова в скобках
             val senderRaw = raw.substringBefore("]").removePrefix("[").trim()
-            val sender = senderRaw.substringBefore(" ") // Это отрежет "(k0s)" от "bot_1"
-
+            val sender = senderRaw.substringBefore(" ")
             val text = raw.substringAfter("]").trim().removeSurrounding("\"")
 
             when {
@@ -456,6 +497,36 @@ fun ChatLog(
                 else -> BotBubble(sender, text)
             }
         }
+
+        // Индикатор "печатает..."
+        if (isTyping.value) {
+            item { TypingIndicator() }
+        }
+    }
+}
+
+@Composable
+fun TypingIndicator() {
+    val dots = remember { mutableStateOf(".") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            dots.value = when (dots.value) {
+                "." -> ".."
+                ".." -> "..."
+                else -> "."
+            }
+            kotlinx.coroutines.delay(400)
+        }
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Text(
+            text = "печатает${dots.value}",
+            color = Color.Gray,
+            fontSize = 12.sp,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+            modifier = Modifier.padding(end = 16.dp, top = 4.dp)
+        )
     }
 }
 

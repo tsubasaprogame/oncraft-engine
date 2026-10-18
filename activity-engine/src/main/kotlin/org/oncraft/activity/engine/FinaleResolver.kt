@@ -63,19 +63,21 @@ object FinaleResolver {
             println("[FinaleResolver] Called! PlayerMinParam: $playerMinParam, TeamSum: $teamSum, Burnout: $burnout, Threshold: $teamThreshold, ActiveParams: ${activeParams.map { it.id.raw }}")
             println("[FinaleResolver] playerSum=$playerSum, botSum=$botSum, caughtLying=$caughtLyingCount, hasStolen=$hasStolen, isClean=$isClean")
 
+            val statsDetails = "Команда: $teamSum / $teamThreshold | Мин. параметр: $playerMinParam | Выгорание: $burnout"
+
             // Приоритеты
-            if (burnout > 100) return createResultByType(FinaleType.BURNED_OUT)
-            if (burnout in 90..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN)
+            if (burnout > 100) return createResultByType(FinaleType.BURNED_OUT).copy(details = statsDetails)
+            if (burnout in 90..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN).copy(details = statsDetails)
 
             if (teamSum >= teamThreshold) {
-                return if (isClean) createResultByType(FinaleType.TOGETHER)
-                else createResultByType(FinaleType.CRACKED)
+                return if (isClean) createResultByType(FinaleType.TOGETHER).copy(details = statsDetails)
+                else createResultByType(FinaleType.CRACKED).copy(details = statsDetails)
             }
 
-            if (teamSum >= teamThreshold - 50) return createResultByType(FinaleType.ALMOST)
-            if (playerMinParam < 25) return createResultByType(FinaleType.ITEM_FAIL)
+            if (teamSum >= teamThreshold - 50) return createResultByType(FinaleType.ALMOST).copy(details = statsDetails)
+            if (playerMinParam <= 0) return createResultByType(FinaleType.ITEM_FAIL).copy(details = statsDetails)
 
-            return createResultByType(FinaleType.DEAD_ENGINE)
+            return createResultByType(FinaleType.DEAD_ENGINE).copy(details = statsDetails)
         } catch (e: Exception) {
             println("!!! ОШИБКА В FINALERESOLVER: ${e.stackTraceToString()}")
             return createResultByType(FinaleType.DEAD_ENGINE)

@@ -21,7 +21,7 @@ object CompilerLineResolver {
         if (activity.compilerLines.isEmpty()) return null
         if (day != 3) return null
         val size = activity.compilerLines.size
-        val seed = playerId.hashCode().toLong() * 31 + startedAtTick
+        val seed = playerId.hashCode() + day * 31
         val idx = ((seed % size) + size) % size
         return activity.compilerLines[idx.toInt()]
     }

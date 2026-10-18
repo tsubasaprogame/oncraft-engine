@@ -132,7 +132,7 @@ class SocialSessionOrchestrator(
                 val playerMessage = "[player] \"@${targetId ?: "всем"} ${result.action.raw}\""
 
                 val botReactions = mutableListOf<String>()
-                if (kotlin.random.Random.nextInt(100) < 50) {
+                if (kotlin.random.Random.nextInt(100) < 20) {
                     val reply = when (result.action.raw) {
                         "help" -> "Спасибо за помощь. Записал в лог."
                         "lie" -> "Ты что-то недоговариваешь? Ладно."

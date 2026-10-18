@@ -32,5 +32,6 @@ data class FinaleResult(
     val type: FinaleType,
     val title: String,
     val text: String,
-    val isSuccess: Boolean
+    val isSuccess: Boolean,
+    val details: String? = null
 )
