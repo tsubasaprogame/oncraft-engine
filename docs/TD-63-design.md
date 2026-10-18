@@ -1,5 +1,7 @@
 # TD-63 — Turn-based everywhere (variant A)
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `WorldPhase` (57 вхождений), `startTurn()` в `SystemSession.kt:486`, `tryAutoContinueTurn()` в `:617`. Шаг 5 (слияние боя) выполнен: `class CombatSession` — 0 вхождений, `worldPhase` живёт в `SystemSession`. В документе ошибочно указано «шаг 5 не начат».
+
 Дата: 2026-10-06 (обновлено 2026-10-07)
 Статус: in progress — шаги 1-4 сделаны, шаг 5 не начат
 Связанные: TD-54 (NPC AI), TD-60 (PAUSED overlay), TD-64 (UI cleanup),

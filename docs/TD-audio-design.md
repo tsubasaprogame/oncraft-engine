@@ -1,5 +1,7 @@
 # TD-audio — Звук
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `AudioEngine` есть, используется в `QuestActivityScreen` и `SoundButton`.
+
 ## Философия
 Sound = feedback + atmosphere. Не «вау-саундтрек», а поддержка действий игрока.
 

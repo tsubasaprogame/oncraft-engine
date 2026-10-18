@@ -1,5 +1,7 @@
 # TD-108b: Combat Effect Logic
 
+> **Статус (ревизия 2026-10-18):** НЕ НАЧАТ — `applyEffects`/`checkEffects` в `WeaponResolver` отсутствуют; зависит от TD-108a (не начат).
+
 **Приоритет:** P2
 **Зависит от:** TD-108a
 

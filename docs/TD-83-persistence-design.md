@@ -1,5 +1,7 @@
 # TD-83 — Persistence InstanceRegistry
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `InstanceRegistry` + `PersistentInstance` (138 вхождений), сохраняются в save.
+
 **Статус:** ✅ Completed (3e-1)
 **Время:** 4-6ч (выполнено)
 

@@ -1,5 +1,7 @@
 # TD-65 — Управление в космосе (Sims/RTS-стиль)
 
+> **Статус (ревизия 2026-10-18):** ЧАСТИЧНО — база есть (`WorldPhase`, приказы в PLANNING, `ui-desktop/.../input/`). Не сделано: полный Sims/RTS-стиль приказов.
+
 Дата: 2026-10-07
 Статус: design
 Связанные: TD-63 (turn-based everywhere), TD-64 (UI cleanup),

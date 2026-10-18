@@ -1,5 +1,7 @@
 # TD-81 — Utility AI для NPC
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `NpcBrain`, `Consideration`, `RoleWeights`, `StubConsiderations` в `:combat-model` + тесты. В документе было «design (v1 — на ревью)».
+
 Дата: 2026-10-08
 Статус: design (v1 — на ревью)
 Связанные: TD-78 (NPC AI), TD-79 (живой трафик / ангары), TD-80 (репутация)

@@ -1,5 +1,7 @@
 # TD-113 — Action Registry (UI-agnostic command bus)
 
+> **Статус (ревизия 2026-10-18):** НЕ НАЧАТ — `class ActionRegistry` — 0, `interface GameAction` — 0. Есть только `QuestActionRegistry` (другая сущность, activity-система).
+
 **Статус:** open
 **Создан:** 2026-10-13
 **Оценка:** 4-5 дней (5 фаз)

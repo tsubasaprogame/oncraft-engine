@@ -3,6 +3,7 @@ package org.oncraft.app.combat
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.combat.model.ResolvedWeapon
 import org.oncraft.combat.model.WeaponResolver
+import org.oncraft.entity.model.Slot
 import org.oncraft.ship.model.ShipInstance
 
 /**
@@ -10,17 +11,29 @@ import org.oncraft.ship.model.ShipInstance
  *
  * :combat-engine не знает про :blueprint-engine — резолвер живёт тут, в :app.
  *
- * MVP: возвращает оружие из всех слотов с moduleId.
+ * Поддерживает обе модели ссылки на модуль (TD-52 Ф2c):
+ *  - `moduleId` — legacy, id шаблона напрямую (старые сейвы, стартовый корабль);
+ *  - `moduleInstanceId` — id `ItemInstance` в inventory, шаблон ищется через
+ *    переданный `instanceTemplateId`.
+ *
+ * Раньше резолвер читал только `moduleId`, из-за чего оружие, установленное
+ * из инвентаря, в бою не стреляло (TD-154).
+ *
+ * @param instanceTemplateId резолвер `instanceId -> templateId`. Нужен потому,
+ *   что `ShipInstance` не хранит inventory: слот знает только id инстанса.
+ *   `null` — режим без поддержки инстансов (legacy-путь).
+ *
  * Post-MVP: проверять HP слота, энергопотребление, перезарядку.
  */
 class ModuleWeaponResolver(
-    private val moduleRegistry: ModuleRegistry
+    private val moduleRegistry: ModuleRegistry,
+    private val instanceTemplateId: ((String) -> String?)? = null,
 ) : WeaponResolver {
 
     override fun weaponsFor(ship: ShipInstance): List<ResolvedWeapon> {
         val result = mutableListOf<ResolvedWeapon>()
         for (slot in ship.slots) {
-            val moduleId = slot.moduleId ?: continue
+            val moduleId = slot.templateIdOf(instanceTemplateId) ?: continue
             val bp = moduleRegistry.get(moduleId) ?: continue
             val spec = bp.weaponSpec ?: continue
             result += ResolvedWeapon(
@@ -33,4 +46,14 @@ class ModuleWeaponResolver(
         }
         return result
     }
+
+    /**
+     * TD-154: id шаблона модуля в слоте независимо от модели ссылки.
+     * `moduleId` уже является templateId. Для `moduleInstanceId` шаблон
+     * достаётся через `instanceTemplateId`; если резолвер не передан —
+     * такой слот пропускается.
+     */
+    private fun Slot.templateIdOf(
+        resolver: ((String) -> String?)?,
+    ): String? = moduleId ?: moduleInstanceId?.let { resolver?.invoke(it) }
 }

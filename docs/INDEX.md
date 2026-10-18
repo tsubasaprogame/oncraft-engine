@@ -13,15 +13,16 @@
 | [CLI.md](CLI.md) | CLI commands reference (LEGACY) |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
 | [ROADMAP.md](ROADMAP.md) | Project roadmap (v14.0) |
+| [TD-REGISTRY.md](TD-REGISTRY.md) | **Реестр всех TD** — фактический статус каждого, проверенный по коду |
 | [COMBAT-MAP.md](COMBAT-MAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
+| [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (читать до боя) |
 | [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
 | [TD-20.1-design.md](TD-20.1-design.md) | Combat MVP: fire resolution, weapons, targeting |
 | [TD-21-activities-design.md](TD-21-activities-design.md) | Unified Activity model (MVP v8.0) |
-| [TD-21-quests-as-activities.md](TD-21-quests-as-activities.md) | Quests → Activities migration design |
 | [TD-22-content-cleanup.md](TD-22-content-cleanup.md) | Content cleanup tasks |
 | [TD-50-blueprint-composition.md](TD-50-blueprint-composition.md) | Blueprint composition (celestial + systems) |
 | [TD-6-design.md](TD-6-design.md) | QuestCli refactor + slices bootstrap |
-| [TD-6с-design.md](TD-6с-design.md) | Slices architecture design (TD-6c) |
+| [TD-6c-design.md](TD-6c-design.md) | Slices architecture design (TD-6c) |
 | [TD-15-design.md](TD-15-design.md) | Tick/FPS separation |
 | [TD-18-design.md](TD-18-design.md) | Content validation (referential integrity) |
 | [TD-audio-design.md](TD-audio-design.md) | Sound design |
@@ -35,9 +36,11 @@
 4. **[QUESTS.md](QUESTS.md)** — create your first activity
 5. **[GALAXY.md](GALAXY.md)** — create a galaxy
 6. **[ROADMAP.md](ROADMAP.md)** — project roadmap
-7. **[COMBAT-MAP.md](COMBAT-MAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
-8. **[TD-20-design.md](TD-20-design.md)** — combat system design
-9. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
+7. **[TD-REGISTRY.md](TD-REGISTRY.md)** — фактический статус всех TD (что закрыто, что нет)
+8. **[COMBAT-MAP.md](COMBAT-MAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
+9. **[INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md)** — слоты/модули → WC3-герой (идёт РАНЬШЕ боя)
+10. **[TD-20-design.md](TD-20-design.md)** — combat system design
+11. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
 
 ## For Contributors
 

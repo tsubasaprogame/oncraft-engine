@@ -1,5 +1,7 @@
 # TD-18 — Content Referential Integrity
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `ContentSnapshot` + `runValidators` в `:content-validator`, 44 теста.
+
 **Дата:** 2026-09-22
 **Статус:** дизайн
 **Автор:** техлид + Claude
