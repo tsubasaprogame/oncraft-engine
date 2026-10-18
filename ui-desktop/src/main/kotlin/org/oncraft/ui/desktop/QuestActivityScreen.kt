@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.activity.engine.QuestLogBuilder
 import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
@@ -62,7 +64,13 @@ fun QuestActivityScreen(
     onConfirmSocial: (String?, org.oncraft.social.model.SocialActionSpec) -> Unit,
     finaleResult: FinaleResult?,
     playerFlags: Set<String> = emptySet(),
-    extraLogEntries: List<LogEntry> = emptyList()
+    extraLogEntries: List<LogEntry> = emptyList(),
+    // TD-166: отправка свободного сообщения в живой лог (без механики).
+    onSendChatMessage: ((String) -> Unit)? = null,
+    // TD-169: фраза от движка, которую надо набрать в поле и отправить.
+    pendingPhrase: String? = null,
+    // TD-169: анимация набора закончилась → теперь можно писать в лог.
+    onPendingPhraseTyped: () -> Unit = {},
 ) {
     // ── Финальный экран: показываем СРАЗУ, даже если active уже null ──
     if (finaleResult != null) {
@@ -177,9 +185,15 @@ fun QuestActivityScreen(
                     .verticalScroll(rememberScrollState())
             ) {
                 // Берем только текущий день и чистим дубликаты
-                val currentDayEntries = entries
-                    .filter { it.day == currentDay && it.voice != Voice.SYSTEM }
-                    .distinctBy { "${it.voice}_${it.text.trim()}" } // <-- Убираем дубликаты прямо здесь
+                // TD-163b: sceneText тоже участвует в дедупе — раньше n0de говорил
+                // дважды (из sceneText и из authorLines) в одном окне.
+                val sceneForDedupe = resolvedScene ?: currentStep?.sceneText
+                val currentDayEntries = QuestLogBuilder.withoutDuplicatesOf(
+                    entries
+                        .filter { it.day == currentDay && it.voice != Voice.SYSTEM }
+                        .distinctBy { "${it.voice}_${it.text.trim()}" },
+                    sceneForDedupe
+                )
 
                 val fullDayText = buildString {
                     // 1. Амбиент
@@ -222,8 +236,12 @@ fun QuestActivityScreen(
                 }.trim()
 
                 // Выводим единым блоком с анимацией
+                // TD-164: blockId — ключ анимации. При смене шага ВНУТРИ дня текст
+                // другой и печатается заново; повтор того же блока (например, при
+                // перерисовке без смены шага) не перепечатывается.
                 TypewriterText(
                     text = fullDayText,
+                    blockId = "${activity.id}:${currentStep?.id ?: "none"}",
                     color = Color.White,
                     fontSize = 16.sp,
                     modifier = Modifier.fillMaxWidth()
@@ -249,7 +267,12 @@ fun QuestActivityScreen(
                 ChatLog(
                     systemEvents = extraLogEntries,
                     chatHistory = active?.botActionsLog ?: emptyList(),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onSendMessage = onSendChatMessage,
+                    // TD-169: фраза от движка ещё НЕ в логе — ChatInputBar
+                    // сначала её набирает, потом зовёт onPhraseTyped.
+                    pendingPlayerPhrase = pendingPhrase,
+                    onPhraseTyped = { onPendingPhraseTyped() },
                 )
             }
         }
@@ -431,18 +454,34 @@ fun QuestActivityScreen(
  * - remember(text) — ключ по содержимому, не hashcode.
  * - LaunchedEffect(text) — перезапускает анимацию только при смене текста.
  * - 20ms задержка — CPU не захлёбывается.
+ *
+ * TD-164: параметр [blockId] — ключ блока (activityId:stepId).
+ * Если блок уже печатался в этой сессии экрана (например, рекомпозиция
+ * или возврат на тот же шаг) — текст показывается сразу, без анимации.
+ * При смене шага blockId другой → печать заново.
  */
 @Composable
 fun TypewriterText(
     text: String,
+    blockId: String,
     color: Color,
     fontSize: androidx.compose.ui.unit.TextUnit,
     modifier: Modifier = Modifier
 ) {
-    val displayedText = remember(text) { mutableStateOf("") }
+    val displayedText = remember { mutableStateOf("") }
+    // Набор уже проигранных блоков — переживает смену шага внутри экрана.
+    val playedBlocks = remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    LaunchedEffect(text) {
+    LaunchedEffect(text, blockId) {
         if (text.isEmpty()) return@LaunchedEffect
+
+        if (blockId in playedBlocks.value) {
+            // Повтор — без анимации, сразу целым текстом.
+            displayedText.value = text
+            return@LaunchedEffect
+        }
+
+        playedBlocks.value = playedBlocks.value + blockId
         displayedText.value = ""
         val chars = text.toCharArray()
         for (i in chars.indices) {
@@ -455,6 +494,10 @@ fun TypewriterText(
         text = displayedText.value,
         color = color,
         fontSize = fontSize,
+        // TD-168: плотный межстрочный интервал (1.15 вместо дефолтных ~1.4).
+        // Тогда пустая строка между абзацами читается как разрыв, а не как
+        // ещё одна строка текста. Ставить здесь больше — абзацы разъезжаются.
+        lineHeight = fontSize * 1.15f,
         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
         modifier = modifier
     )
@@ -469,7 +512,16 @@ fun TypewriterText(
 fun ChatLog(
     systemEvents: List<LogEntry>,
     chatHistory: List<String>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // TD-166: поле ввода — «0 механики, только антураж».
+    // null — поле не показывается (обратная совместимость).
+    onSendMessage: ((String) -> Unit)? = null,
+    // TD-167: фраза, которую надо «набрать» в поле и отправить.
+    // Приходит из пула соцдействия; поле при этом НЕ блокируется.
+    pendingPlayerPhrase: String? = null,
+    // TD-169: вызывается, когда анимация набора закончилась —
+    // именно тогда сообщение реально попадает в чат.
+    onPhraseTyped: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val isTyping = remember { mutableStateOf(false) }
@@ -542,6 +594,85 @@ fun ChatLog(
         // Индикатор "печатает..."
         if (isTyping.value) {
             item { TypingIndicator() }
+        }
+    }
+
+    if (onSendMessage != null) {
+        ChatInputBar(
+            onSendMessage = onSendMessage,
+            // TD-169: фраза из пула соцдействия — набирается в поле,
+            // и только после окончания анимации зовётся onPhraseTyped().
+            pendingText = pendingPlayerPhrase,
+            onTyped = onPhraseTyped,
+        )
+    }
+}
+
+/**
+ * TD-166: одна строка ввода под логом.
+ * Ничего не делает кроме отправки — одна механика не затрагивается.
+ *
+ * TD-167: поле НЕ блокируется. Когда приходит [pendingText] (фраза из пула
+ * соцдействия), она допечатывается в поле быстрой печатной машинкой и уходит
+ * в чат — так игрок видит «как будто сам набрал». Свой ввод при этом не теряется:
+ * игрок может продолжать писать, его текст восстанавливается после отправки.
+ */
+@Composable
+private fun ChatInputBar(
+    onSendMessage: (String) -> Unit,
+    pendingText: String? = null,
+    onTyped: (() -> Unit)? = null,
+) {
+    // Явный state: локальная функция submit + делегат var в Compose конфликтуют.
+    val input = remember { mutableStateOf("") }
+    // Что уже отыграно печатной машинкой — чтобы не повторять при рекомпозиции.
+    val played = remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingText) {
+        if (pendingText == null) return@LaunchedEffect
+        if (played.value == pendingText) return@LaunchedEffect
+        played.value = pendingText
+
+        // Сохраняем то, что игрок набрал сам — вернём после анимации.
+        val draft = input.value
+        input.value = ""
+
+        for (ch in pendingText) {
+            input.value += ch
+            kotlinx.coroutines.delay(8)
+        }
+        // Пауза «перед отправкой», чтобы было видно, что сообщение ушло.
+        kotlinx.coroutines.delay(120)
+        input.value = draft
+        // TD-169: только теперь сообщение реально идёт в чат.
+        onTyped?.invoke()
+    }
+
+    val submit: () -> Unit = {
+        val trimmed = input.value.trim()
+        if (trimmed.isNotEmpty()) {
+            onSendMessage(trimmed)
+            input.value = ""
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = input.value,
+            onValueChange = { input.value = it },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, color = Color.White),
+            placeholder = {
+                Text("введите сообщение", fontSize = 12.sp, color = Color(0xFF5C7C9E))
+            },
+        )
+        Spacer(Modifier.width(6.dp))
+        SoundButton(onClick = { submit() }) {
+            Text(">", color = Color.White, fontSize = 14.sp)
         }
     }
 }

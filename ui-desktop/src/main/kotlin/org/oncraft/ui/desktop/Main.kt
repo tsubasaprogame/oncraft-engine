@@ -1577,6 +1577,8 @@ navState.currentFacilityId = null
                                 val isSocialUsedToday = activeActivity?.questStats?.get("social_used_day_$currentStepDay") == 1
 
                                 // TD-125: вынести entries перед QuestActivityScreen
+                                // TD-163: передаём stepId — иначе реплики голосов дублируются
+                                // во всех окнах одного дня (резолв шёл по дню, не по шагу).
                                 val entries = remember(activeActivity?.currentStepId, player?.flags) {
                                     QuestLogBuilder.build(
                                         activity = act,
@@ -1584,7 +1586,8 @@ navState.currentFacilityId = null
                                         questMode = activeActivity?.questMode,
                                         playerId = root.session.playerEngine.playerId,
                                         startedAtTick = activeActivity?.startedAtTick ?: 0L,
-                                        currentDay = currentStepDay
+                                        currentDay = currentStepDay,
+                                        stepId = activeActivity?.currentStepId
                                     )
                                 }
 
@@ -1761,6 +1764,14 @@ navState.currentFacilityId = null
 
                                 val finalToDisplay = forcedFinale ?: finaleResult
 
+                                // TD-169: фраза от движка, ожидающая анимации набора.
+                                // pendingChat выставляется SocialSessionOrchestrator после
+                                // применения действия; в лог пишется только после onPhraseTyped.
+                                val pendingChatNow = root.session.socialOrchestrator.pendingChat
+                                val pendingPhrase = pendingChatNow
+                                    ?.phrase
+                                    ?.substringAfter("]")?.trim()?.removeSurrounding("\"")
+
                                   QuestActivityScreen(
                                       activity = act,
                                       active = activeActivity,
@@ -1773,6 +1784,35 @@ navState.currentFacilityId = null
                                      playerFlags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
                                      finaleResult = finalToDisplay,
                                      extraLogEntries = botReplies,
+                                     // TD-169: фраза для анимации набора в поле ввода.
+                                     pendingPhrase = pendingPhrase,
+                                     onPendingPhraseTyped = {
+                                         val pc = root.session.socialOrchestrator.pendingChat
+                                         if (pc != null) {
+                                             scope.launch {
+                                                 root.session.socialOrchestrator.appendChatMessages(
+                                                     pc.activityId,
+                                                     listOf(pc.phrase) + pc.botReactions
+                                                 )
+                                             }
+                                         }
+                                     },
+                                     onSendChatMessage = { text ->
+                                         scope.launch {
+                                             root.session.playerEngine.updateActive { state ->
+                                                 val act = state.activities.active[activityId]
+                                                     ?: return@updateActive state
+                                                 val msg = "[player] \"$text\""
+                                                 val newLog = (act.botActionsLog + msg).takeLast(50)
+                                                 state.copy(
+                                                     activities = state.activities.copy(
+                                                         active = state.activities.active +
+                                                             (activityId to act.copy(botActionsLog = newLog))
+                                                     )
+                                                 )
+                                             }
+                                         }
+                                     },
                                     onAccept = {
                                         scope.launch {
                                             // TD-136: снимаем старый финальный флаг при повторном приёме.
