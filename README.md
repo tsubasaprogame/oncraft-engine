@@ -1,33 +1,35 @@
 # OnCraft — космическая RPG в духе Space Rangers 2
 
-Модульный Kotlin/Gradle проект: галактическая песочница, квесты, полёт, симуляция мира.
-40+ модулей, 800+ тестов, играбельный CLI. Фаза 2 — 25%.
+Модульный Kotlin/Gradle проект: галактическая песочница, квесты (Activity/JSON), полёт, симуляция мира.
+**70 модулей**, 300+ тестов, играбельный EXE. **Фаза 2 завершена** (v14.0).
 
 ## Возможности
 
 - **Галактика**: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
 - **Полёт в системе**: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
 - **Спавн NPC**: детерминированный (seed), по зонам безопасности, LRU-кэш систем
-- **Системная карта в CLI**: ASCII-рендер (игрок, звёзды, планеты, станции, jump points, NPC)
-- **Квесты** в формате .qm/.qmm (JSON) с локациями, переходами, условиями, действиями
-- **Язык формул** для условий и действий
+- **Системная карта**: ASCII-рендер (игрок, звёзды, планеты, станции, jump points, NPC)
+- **Квесты (Activity/JSON)**: 5 дней, 31 шаг, 7 финалов, d20 броски, социалка
+- **Статы**: d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200)
+- **Социалка**: help (+15), lie (+5 self, risk caught), steal (-10..+15, risk), silent, witness
+- **Финалы**: 7 endings (burned, own, together, crack, almost, item, dead)
+- **Author Lines**: [author], [customer], [compiler] — 3 голоса, fallback chain
+- **Боты**: passive stat growth simulation per day
 - **Миссии и диалоги** (JSON, data-driven)
 - **Blueprints**: один JSON — целый корабль/персонаж (ship, pilot, inventory, loot, faction, behavior)
 - **Планеты** с 7 типами заведений (космопорт, рынок, бар, верфь, больница, банк, правительство)
 - **Персонажи, корабли, предметы**: factory + resolver, override stats
 - **Инвентарь**: immutable stacking
-- **События** (EventBus): 18+ типов, авто-append в EventStore
+- **События** (EventBus): 100+ типов, авто-append в EventStore
 - **Сохранение/загрузка**: атомарные записи, миграции v1→v2→v3→v4, fallback FAT32
 - **i18n**: EN + RU полностью, 8 языков-заглушек (zh, es, de, fr, pt-BR, ja, ko, it)
 - **Мультиплеер**: модель + engine (заглушка для offline)
-
 - **Симуляция мира** ✅ (Фаза 2):
   - LOD-тиры: NEAR / MID / FAR / DORMANT с разными интервалами тиков
   - PersistentInstance + InstanceRegistry — NPC переживают enter/leave
   - NpcFlag (16 флагов) + NpcPriorityScorer — приоритет симуляции
   - NpcRelation — персональная репутация per-NPC, per-player
   - Fractional velocity accumulation (position при thrust < 1.0)
-
 - **Репутация** ✅ (Фаза 2):
   - ReputationEngine — чистая логика (event + context → deltas)
   - QuestCompletedRule → faction rep (+20 за квест)
@@ -67,42 +69,63 @@ chcp 65001
 > status
 > exit
 
-Структура проекта
-Ядро
-Модуль	Назначение
-:core	Result<T>, OnCraftError, JsonUtil
-:i18n	Локализация (EN, RU + 8 заглушек)
-Модели данных
-Модуль	Назначение
-:entity-model	Базовые сущности, Coordinates
-:template-model	Шаблоны (Ship, Character, Item)
-:item-model, :inventory-model	Предметы, инвентарь
-:character-model, :ship-model	Персонажи, корабли
-:quest-model, :formula	Квесты, язык формул
-:galaxy-model	Галактика, системы, планеты
-:player-model	Состояние игрока
-:mission-model, :dialogue-model	Миссии, диалоги
-:blueprint-model	Blueprint'ы (JSON-сущности)
-:grid-model, :system-state, :tick-model	Пространство, состояние системы, время
-Движки
-Модуль	Назначение
-:parser-qm, :parser-qmm	Парсеры квестов
-:engine	QuestEngine
-:galaxy-engine	GalaxyEngine (travel, land, takeoff)
-:player-engine	PlayerEngine
-:flight-engine	FlightEngine (thrust, autopilot, tick)
-:blueprint-engine	BlueprintSpawner, LootRoller
-:mission-engine, :dialogue-engine	Логика миссий и диалогов
-:event-model, :event-engine	EventBus, EventStore
-:multiplayer-model, :multiplayer-engine	Мультиплеер (stub)
-:world-model, :world-engine	LOD-тиры, persistent instances, NPC priority
-:reputation-model, :reputation-engine	Репутация (faction + personal)
-Сохранение, UI, приложение
-Модуль	Назначение
-:save-model	GameSaveService, миграции, атомарные записи
-:ui-cli	CLI (JLine), рендер, команды
-:app	Main.kt, FileSource'ы, сборка движков
-app/.../system/	SystemSession, SystemSpawner, SystemMapRenderer
+## Структура проекта
+
+### Ядро
+| Модуль | Назначение |
+|--------|------------|
+| :core | Result<T>, OnCraftError, JsonUtil |
+| :i18n | Локализация (EN, RU + 8 заглушек) |
+
+### Модели данных
+| Модуль | Назначение |
+|--------|------------|
+| :entity-model | Базовые сущности, Coordinates |
+| :template-model | Шаблоны (Ship, Character, Item) |
+| :item-model, :inventory-model | Предметы, инвентарь |
+| :character-model, :ship-model | Персонажи, корабли |
+| :activity-model | Квесты (Activity, Step, Choice, Condition) ✅ |
+| :activity-engine | Движок квестов (ActivityEngine, FinaleResolver) ✅ |
+| :stat-model | Параметры, ресурсы, пороги ✅ TD-117 |
+| :stat-engine | d20 броски, криты, фейлы ✅ TD-120 |
+| :social-model | Социальные действия ✅ TD-116 |
+| :social-engine | Социальный движок ✅ TD-119 |
+| :galaxy-model | Галактика, системы, планеты |
+| :player-model | Состояние игрока |
+| :dialogue-model | Диалоги |
+| :blueprint-model | Blueprint'ы (JSON-сущности) |
+| :grid-model, :system-state, :tick-model | Пространство, состояние системы, время |
+
+### Движки
+| Модуль | Назначение |
+|--------|------------|
+| :formula | Язык формул |
+| :galaxy-engine | GalaxyEngine (travel, land, takeoff) |
+| :player-engine | PlayerEngine |
+| :flight-engine | FlightEngine (thrust, autopilot, tick) |
+| :blueprint-engine | BlueprintSpawner, LootRoller |
+| :dialogue-engine | Логика диалогов |
+| :event-model, :event-engine | EventBus, EventStore |
+| :multiplayer-model, :multiplayer-engine | Мультиплеер (stub) |
+| :world-model, :world-engine | LOD-тиры, persistent instances, NPC priority |
+| :reputation-model, :reputation-engine | Репутация (faction + personal) |
+
+### Сохранение, UI, приложение
+| Модуль | Назначение |
+|--------|------------|
+| :save-model | GameSaveService, миграции, атомарные записи |
+| :ui-desktop | Compose Desktop UI ✅ |
+| :app | Main.kt, FileSource'ы, сборка движков |
+| slices-core | EventBus, WorldClock, RNG, TickConfig ✅ |
+| slices-content | 14 FileXxxSource (JSON loading) ✅ |
+| slices-registry | Index/registry layer, content validation ✅ |
+| slices-domain | Game engines (dialogue, galaxy, reputation) ✅ |
+| slices-player | Player factories, settings ✅ |
+| slices-session | Runtime session, flight, combat, activities ✅ |
+| slices-root | Root facade ✅ |
+| session-api | Interface for UI (FlightSession) ✅ |
+
+**LEGACY (удалено TD-110):** :quest-model, :parser-qm, :parser-qmm, :mission-model, :mission-engine, :ui-cli
 Архитектура
 Проект строго модулярен. Каждый модуль зависит только от нижестоящих.
 
@@ -154,12 +177,15 @@ docs/CLI.md — справочник команд
 
 docs/SAVE_FORMAT.md — формат сохранений
 
-Статус
-Фаза 1 (Blueprint + Пространство) — закрыта ✅
-Фаза 2 (Actions + World) — 25% ⚪
+## Статус
+
+**Фаза 2 (Stat/Social/Finales) — завершена ✅ (v14.0)**
 
 Работает:
-- Квесты (.qm/.qmm), формулы, миссии, диалоги
+- Activity-квесты (JSON): 5 дней, 31 шаг, 7 финалов, d20 броски, социалка
+- Статы: d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200)
+- Социалка: help, lie, steal, silent, witness — 3 бота (k0s, mur1, gr1m)
+- Author Lines: [author], [customer], [compiler] — 3 голоса, fallback chain
 - Галактика: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
 - Полёт: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
 - Спавн NPC: детерминированный (seed), по зонам
@@ -167,11 +193,13 @@ docs/SAVE_FORMAT.md — формат сохранений
 - Blueprint'ы (11): ship + pilot + inventory + loot + faction
 - Save/load + миграции v1→v4, атомарные записи
 - i18n: EN + RU + 8 заглушек
-- EventBus (18+ типов)
+- EventBus (100+ типов)
 - LOD-тиры: NEAR/MID/FAR/DORMANT, persistent NPC
 - Репутация: QuestCompletedRule → faction rep
+- Compose Desktop UI: терминальный стиль КР2, 3 колонки, SocialWizardPanel
+- EXE собран: `./gradlew :ui-desktop:createDistributable`
 
-Дальше: контент (missions, dialogues, .qm quests), combat, NPC brain.
+Дальше: расширение контента corelib, TD-22-reputation-adapter-leak, ShipScreen mass UI.
 
 Лицензия
 Уточняется.

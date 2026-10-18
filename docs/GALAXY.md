@@ -120,7 +120,7 @@
 - Routes двусторонние (если sol->alpha, то и alpha->sol)
 - Fuel проверяется перед переходом
 
-## CLI Commands
+## CLI Commands [LEGACY — ui-cli removed TD-110]
 
 ```
 > map              # Показать карту
@@ -131,6 +131,8 @@
 > takeoff          # Взлететь
 > visit 1          # Посетить заведение 1
 ```
+
+**Примечание:** CLI удалён в v14.0 (TD-110). Используйте Compose Desktop UI.
 
 ## Flow
 

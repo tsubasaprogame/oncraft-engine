@@ -17,9 +17,9 @@ OnCraft — модульный Kotlin-проект для создания ко�
 | :slices-core | EventBus, WorldClock, RNG, TickConfig |
 | :slices-content | 14 FileXxxSource (JSON loading) |
 | :slices-registry | Index/registry layer, content validation |
-| :slices-domain | Game engines (mission, dialogue, galaxy, etc.) |
+| :slices-domain | Game engines (dialogue, galaxy, reputation, etc.) |
 | :slices-player | Player factories, settings |
-| :slices-session | Runtime session, flight, combat, activities |
+| :slices-session | Runtime session, flight, combat, activities, social |
 | :slices-root | Root facade |
 | :session-api | Interface for UI (FlightSession) |
 
@@ -52,17 +52,79 @@ core (OnCraftError, Result<T>, AssetRef)
   |     |     |
   |     |     +-> ship-model (ShipInstance, ShipFactory)
   |     |
+  |     +-> player-model (PlayerState, ShipInstance, MissionLog)
+  |           |
+  |           +-> player-engine (PlayerEngine)
+  |
+  +-> event-model (GameEvent ~100+ подтипов, EventType)
+  |     |
+  |     +-> event-engine (InMemoryEventBus, EventStore)
+  |
+  +-> activity-model (Activity, Step, Condition, Action, Choice, StepPhase)
+  |     |
+  |     +-> activity-engine (ActivityEngine, FinaleResolver, QuestLogBuilder)
+  |
+  +-> stat-model (Stat, StatConfig, StatMapConverter) ✅
+  |     |
+  |     +-> stat-engine (StatEngine) ✅
+  |
+  +-> social-model (SocialAction, SocialResult, SocialConfig) ✅
+  |     |
+  |     +-> social-engine (SocialEngine, SocialApplier, SocialSessionOrchestrator) ✅
+  |
+  +-> multiplayer-model (MultiplayerState)
+        |
+        +-> multiplayer-engine (MultiplayerEngine)
+```
+
+**Slices layer (TD-6c, v8.0+):**
+```
+:slices-root
+  ├── :slices-core → :core, :tick-model, :event-model, :event-engine
+  ├── :slices-content → :slices-core + 17 model modules
+  ├── :slices-registry → :slices-content + :content-validator
+  ├── :slices-domain → :slices-registry + 8 engine modules
+  ├── :slices-player → :slices-domain + :player-engine, :player-model
+  ├── :slices-session → :slices-player + runtime modules + :session-api
+  └── :session-api → :core, :entity-model, :system-state, :space-model, :tick-model, :flight-engine
+```
+core (OnCraftError, Result<T>, AssetRef)
+  |
+  +-> entity-model (Entity, LivingEntity, Ship, Character, Slot)
+  |     |
+  |     +-> template-model (Template, CharacterTemplate, ShipTemplate, ItemTemplate)
+  |     |     |
+  |     |     +-> item-model (ItemInstance, ItemFactory)
+  |     |     |     |
+  |     |     |     +-> inventory-model (Inventory)
+  |     |     |
+  |     |     +-> character-model (CharacterInstance, CharacterFactory)
+  |     |     |
+  |     |     +-> ship-model (ShipInstance, ShipFactory)
+  |     |
   |     +-> player-model (PlayerState, ShipInstance)
   |           |
   |           +-> player-engine (PlayerEngine)
   |
-  +-> quest-model (Quest, Location, Transition)
+  +-> quest-model (Quest, Location, Transition) [LEGACY, removed TD-110]
   |     |
-  |     +-> parser-qm / parser-qmm
+  |     +-> parser-qm / parser-qmm [LEGACY, removed TD-110]
   |     |
   |     +-> formula (lexer, parser, evaluator)
   |           |
-  |           +-> engine (QuestEngine)
+  |           +-> engine (QuestEngine) [LEGACY, removed TD-110]
+  |
+  +-> activity-model (Activity, Step, Condition, Choice, Action) ✅
+  |     |
+  |     +-> activity-engine (ActivityEngine, FinaleResolver) ✅
+  |
+  +-> stat-model (Stat, StatConfig) ✅
+  |     |
+  |     +-> stat-engine (StatEngine) ✅
+  |
+  +-> social-model (SocialAction, SocialResult) ✅
+  |     |
+  |     +-> social-engine (SocialEngine, SocialApplier) ✅
   |
   +-> galaxy-model (Galaxy, StarSystem, Planet, Facility)
   |     |
@@ -241,7 +303,7 @@ InMemoryEventBus(store: EventStore?) {
 }
 ```
 
-### Activities (TD-21 ✅, v8.0+)
+### Activities (TD-21 ✅, v8.0+) → TD-116..125 (v14.0)
 
 ```kotlin
 data class Activity(
@@ -253,7 +315,11 @@ data class Activity(
     version: Int,
     tags: List<String>,
     giverFacilityId: String?,  // для STATION
-    authorLines: Map<String, String>,  // TD-22-quest-corelib: author text per day
+    authorLines: Map<String, String>,  // TD-22: author text per day
+    customerLines: Map<String, String>,
+    compilerLines: Map<String, String>,
+    statConfigId: String?,     // TD-117: stat thresholds
+    socialConfigId: String?,   // TD-116: social actions
 )
 
 data class Step(
@@ -269,14 +335,20 @@ data class ActiveActivity(
     activityId, currentStepId, progress, startedAtTick,
     tracked: Boolean,
     readyToTurnIn: Boolean,
-    questStats: Map<String, Int>,   // TD-22: quest progress
+    questStats: Map<String, Int>,   // TD-22: quest progress, energy, burnout
     questMode: String?,             // TD-22: lies/truth
+    botStats: Map<String, Map<String, Int>>, // TD-125: bot progress
 )
 
 // TD-22-quest-corelib: AuthorLineResolver
 // resolve(activity, day, mode, flag) → fallback chain:
 // d{day}.{mode}.{flag} → d{day}.{mode} → d{day}.{flag} → d{day}.default → d{day}
 // extractFlag(flags, day) — scans previous days for moral flags (honest/lied/silent)
+
+// TD-117: StatEngine — d20 rolls, crits (19-20), fails (1-2), thresholds
+// TD-116: SocialEngine — help (+15), lie (+5 self, risk caught), steal (-10..+15, risk)
+// TD-121: FinaleResolver — 7 endings (burned, own, together, crack, almost, item, dead)
+// TD-125: burnout system (max 200, forced finale >100), sleep stability rolls
 ```
 
 | Компонент | Статус |
@@ -290,9 +362,17 @@ data class ActiveActivity(
 | accept / abandon / progress / chooseStep | ✅ |
 | CHOICE + Choice.onComplete | ✅ |
 | AuthorLineResolver | ✅ |
+| CustomerLineResolver | ✅ |
+| CompilerLineResolver | ✅ |
 | 6 condition-types | ✅ |
 | Sources: STATION, DIALOGUE | ✅ |
 | Save persist | ✅ |
+| StatEngine (d20, thresholds) | ✅ TD-117 |
+| SocialEngine (help/lie/steal/silent/witness) | ✅ TD-116 |
+| FinaleResolver (7 endings) | ✅ TD-121 |
+| Burnout system (max 200, forced finale) | ✅ TD-125 |
+| Bot stats simulation | ✅ TD-125 |
+| corelib.json (31 steps, 5 days, 7 endings) | ✅ v14.0 |
 
 ### Immutable Inventory
 

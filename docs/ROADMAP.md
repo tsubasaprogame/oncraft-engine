@@ -1,20 +1,25 @@
 # OnCraft — Roadmap
 
-Дата: 2026-10-05
-Версия: v8.13+
-Статус: рабочее ядро замкнуто (магазин, корабли, бой-MVP, activities). Разрыв цикла — Living World / Бой / Экономика.
+Дата: 2026-10-18
+Версия: v14.0
+Статус: **Фаза 2 завершена** (TD-110..TD-125). EXE собран, квесты работают end-to-end.
 
 ## 1. Где мы сейчас
 
 Работает:
 
-- Полёт, посадка, орбиты, луны, автопилот.
-- Магазин (E2E: buy → inventory → install в ShipScreen).
-- 33 модуля, 12 items, 6 систем, 8 activities (6 test + corelib), 8 фракций.
-- Бой-MVP: пошаговый, инициатива, оружие, урон, щит.
-- Диалоги, hub-диалоги, quests, TasksScreen.
-- Сохранения (format v1), i18n EN+RU, аудио.
-- 7 slices, EventBus 93+ события, content-validator, LayerRulesTest.
+- Activity-квесты: 5 дней, 31 шаг, 7 финалов, d20 броски, социалка
+- Статы: d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200)
+- Социалка: help, lie, steal, silent, witness — 3 бота (k0s, mur1, gr1m)
+- Author Lines: [author], [customer], [compiler] — 3 голоса, fallback chain
+- Bot stats simulation per day
+- Галактика: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
+- Полёт: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
+- Спавн NPC: детерминированный (seed), по зонам
+- Blueprint'ы (11), диалоги, save/load, i18n EN+RU, аудио
+- 70 модулей, 300+ тестов
+- Compose Desktop UI: терминальный стиль КР2, 3 колонки, SocialWizardPanel
+- EXE собран: `./gradlew :ui-desktop:createDistributable`
 
 Не работает / не замкнуто:
 
@@ -29,68 +34,50 @@
 
 | Дата | Что | Коммит |
 |---|---|---|
-| 2026-10-04 | TD-22 Ф2.4 Market UI (MarketSlices + MarketScreen) | 5c1ad99 |
-| 2026-10-04 | i18n табов маркета (en+ru) | внутри 5c1ad99 |
-| 2026-10-04 | Cleanup: dead code, docs/modding/examples, contractMissions | aebcb3e |
-| 2026-10-04 | Docs templates → docs/modding/examples | ec4f727 |
-| 2026-10-04 | AI_CONTEXT v8.13 | 34a85be |
-| 2026-10-16 | TD-22-quest-corelib ✅ (corelib end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines, AuthorLineResolver, extractFlag) | dd63307 |
+| 2026-10-18 | **v14.0: Фаза 2 завершена** ✅ | 56b6797 |
+| 2026-10-18 | TD-110: legacy quests (quest-model, parser-qm, parser-qmm, mission-model, mission-engine, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ | 56b6797 |
+| 2026-10-18 | TD-116: social-model + social-engine (help, lie, steal, silent, witness) | 56b6797 |
+| 2026-10-18 | TD-117: stat-model + stat-engine (d20 rolls, crits, fails, thresholds) | 56b6797 |
+| 2026-10-18 | TD-118: Activity fields extended (statConfigId, socialConfigId, botStats) | 56b6797 |
+| 2026-10-18 | TD-119: SocialEngine, SocialApplier, SocialSessionOrchestrator | 56b6797 |
+| 2026-10-18 | TD-120: StatEngine (d20 rolls, stat deltas, aggregation) | 56b6797 |
+| 2026-10-18 | TD-121: FinaleResolver (7 endings with strict priority) | 56b6797 |
+| 2026-10-18 | TD-122: UI QuestLog/Row (terminal KR2 style, 3 columns) | 56b6797 |
+| 2026-10-18 | TD-123: UI Stats/Sleep (StatusPanel, burnout alerts) | 56b6797 |
+| 2026-10-18 | TD-124: Playtest (corelib end-to-end verified) | 56b6797 |
+| 2026-10-18 | TD-125: Lore/Replay/HUD (night lore, replay feature, HUD access) | 56b6797 |
+| 2026-10-18 | EXE собран: `./gradlew :ui-desktop:createDistributable` | 56b6797 |
+| 2026-10-18 | `*.zip` добавлен в `.gitignore` | 56b6797 |
 
 ## 3. Ближний план — 2–3 недели
 
-### 3.1. Design doc TD-20.7 — финализировать (0.5 дня)
+### 3.1. TD-22-reputation-adapter-leak (2–3 ч)
 
-Что: внести решённые вопросы в docs/TD-20.7-design.md.
+Что: ReputationEngineAdapter подписки без unsubscribe.
 
-Решения этой сессии, которые надо зафиксировать:
+Коммит: TD-22-reputation-adapter-leak — fix unsubscribe.
 
-- Event vs state: state мутирует только владелец. Событие — факт для внешних подписчиков. Правило одного владельца.
-- Warm-радиус: 1 прыжок ∪ система-источник миссии ∪ система-цель миссии.
-- Cold-тик: 1 игровой ход (90 тиков, 3 реальных сек при speed=1). Совпадает с Warm.
-- Формула агрег. боя: side_power = Σ (dmgPerSec × effectiveHp × armorFactor). RNG ±15%, seeded (tick, actorA, actorB).
-- Масштаб системы: 3000 px. Active 40–60 комфортно, 100 — хардлимит.
-- Скорость vs пространство: с ростом скорости пересечение сжимается. Это норма — переход «контент в пространстве → контент в точках». Hyperjump — потом.
-- Blueprint-границы NPC: «трогаем что болит». Data-driven после 3 паттернов.
-- Мировая угроза: не сейчас. Hook GLOBAL_THREAT в WorldEventEngine.
+### 3.2. TD-22-mass-ui — ShipScreen (2–3 ч)
 
-Коммит: docs/TD-20.7-design.md.
+Что: строка «Масса 65/100», красный при overload, disabled install в strict.
 
-### 3.2. TD-21.7 — Dialogue flag storage (2–3 ч)
+Коммит: TD-22-mass-ui — ShipScreen mass indicator.
 
-Что: PlayerState.flags: Map<String, Boolean> + реализация SetFlag в PlayerDialogueActionApplier (сейчас no-op, // TODO: flag storage).
+### 3.3. TD-86b — диагностика пиратов (1–2 ч)
 
-Зачем:
+Что: почему пираты в Sol не ловят TRADER.
 
-- Разблокирует guard для tutorial_intro (сейчас лезет из каждой facility).
-- Разблокирует условные диалоги и actions.
-- Простая победа, много открывает.
+Коммит: TD-86b — pirate convergence diagnostics.
 
-Коммит: TD-21.7: dialogue flag storage.
+### 3.4. Расширение контента corelib (1–2 дня)
 
-### 3.3. TD-20.11 — HP игрока в HUD в бою (2–3 ч)
+Что: второй квест, новые реплики, новые ночные лоры.
 
-Что: HUD читает playerShipRef (снапшот bootstrap), бой пишет в SystemState.ships. Расхождение.
+Коммит: content — expand corelib quest.
 
-Зачем: видимый баг каждый бой. Игрок не видит свой урон.
-
-Коммит: TD-20.11: HUD reads ship from SystemState.
-
-### 3.4. TD-73 шаг 1+2 — Main.kt navigation + shell (3 ч) — СДЕЛАНО
-
-Что: вынести sealed Screen + navigateTo → Navigation.kt, DialogueHost overlay + HUD вызов + подписки → AppShell.kt.
-
-Зачем: Main.kt = 2291 строк, правится руками в IDE. GigaCode ломает кириллицу. Снижаем до ~1500 за один заход.
-
-**Статус: СДЕЛАНО** в рамках TD-73/TD-74 (Main.kt 2253→1835): Screen/AppState вынесены, DialogueHost вынесен, сигналы ввода вынесены.
-Осталось: tick loop и роутинг экранов (см. TD-73).
-
-Коммит: faf4227, 1cd1734, c07ede9, 9adbd2f.
-
-Итого ближний план: 1.5–2 дня работы.
+Итого ближний план: 2–3 дня работы.
 
 ## 4. Средний план — 6–9 недель
-
-Порядок — цикл по кусочку, не всё подряд.
 
 ### Блок A — Living World MVP (3–4 недели)
 
@@ -134,25 +121,20 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 После блока C — цикл замкнут.
 
-## 5. Решения, принятые в этой сессии
+## 5. Решения, принятые в сессии v14.0
 
 | Вопрос | Решение |
 |---|---|
-| Event vs State | State — только владелец. Событие — факт для подписчиков. Правило одного владельца |
-| Тик Cold | 1 игровой ход (90 тиков = 3 сек). Совпадает с Warm |
-| Тик Warm | 1 игровой ход, агрегированная симуляция без рендера |
-| Радиус Warm | 1 прыжок ∪ система-источник ∪ система-цель активной миссии |
-| Формула агрег. боя | Σ (dmgPerSec × effectiveHp × armorFactor), RNG ±15% seeded |
-| Warm-радиус | 1 прыжок + буфер миссий |
-| Масштаб системы | 3000 px. Active: 40–60 комфорт, 100 хардлимит |
-| Скорость vs система | Сжатие с ростом скорости — норма. Hyperjump — потом |
-| Blueprint NPC | «Трогаем что болит» + правило трёх |
-| Мировая угроза | Не сейчас. Hook GLOBAL_THREAT |
-| Рынок модулей | Барахолка (б/у, Public) + Официальный магазин (access по репутации). Текущий MarketEngine не переделывается |
-| Миссии | Личные / групповые / мировые |
-| Save | world.json (хост) + player.json (каждый) |
-| Кооп | Solo-first. 3 интерфейса (HostAuthority, ClientView, Intent) заложить |
-| Main.kt | Разбивать на Уровень 2 (15–16 файлов). Шаги 1+2 — сейчас, шаг 3 — по мере |
+| Legacy квесты | ПОЛНОСТЬЮ УДАЛЕНЫ (TD-110). Осталась только Activity-система |
+| Статы | d20 rolls, crits (19-20), fails (1-2), thresholds (stat-config) |
+| Социалка | help (+15), lie (+5 self, risk caught), steal (-10..+15, risk), silent, witness |
+| Выгорание | max 200, forced finale >100, sleep stability rolls |
+| Финалы | 7 endings с strict priority в FinaleResolver |
+| Author Lines | 3 голоса: [author], [customer], [compiler] с fallback chain |
+| Боты | passive stat growth per day, botStats в ActiveActivity |
+| UI | terminal KR2 style, 3-column layout, SocialWizardPanel, StatusPanel |
+| EXE | `./gradlew :ui-desktop:createDistributable`, content/ alongside .exe |
+| *.zip | Добавлен в .gitignore |
 
 ## 6. Технический долг
 
@@ -160,28 +142,18 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 | TD | Что | Оценка |
 |---|---|---|
-| TD-73 | Main.kt decompose — СДЕЛАНО частично (шаги 1-4, 2253→1835). Осталось: tick loop + роутинг | — |
-| TD-74 | SystemMapView decompose — СДЕЛАНО (1723→1160, 7 коммитов). Осталось: Canvas-слой (TD-76) | — |
-| TD-20.11 | HP в HUD не синхронизирован с боем | 2–3 ч |
-| TD-21.7 | Flag storage (SetFlag no-op) | 2–3 ч |
-| TD-6c-follow-up | Save после рефакторинга не тестирован | 1–2 дня |
-| TD-22-quest-corelib | ✅ ЗАКРЫТО (v11.4) — corelib quest end-to-end, CHOICE + Choice.onComplete, Step.day + sceneText, authorLines, AuthorLineResolver, extractFlag | — |
+| TD-22-reputation-adapter-leak | ReputationEngineAdapter подписки без unsubscribe | 2–3 ч |
+| TD-22-mass-ui | ShipScreen: масса, overload indicator, strict mode guard | 2–3 ч |
+| TD-86b | Пираты в Sol никого не ловят — диагностика | 1–2 ч |
 
 ### Приоритет средний
 
 | TD | Что | Оценка |
 |---|---|---|
-| TD-22.5 | Ship/Inventory hardening: атомарные транзакции, единый сервис | 1–2 дня |
-| TD-22-Ф3a | MarketAccess (Reputation + purchase limits) | 1-1.5 дня |
-| TD-22-detail-hide-future | Скрывать будущие шаги в ActivityDetail (сейчас видны все 12) | 2–3 ч |
-| TD-22-roll-quest-mode | d20 вместо хардкода truth в corelib | 1 ч |
-| TD-22-quest-endings | Разные reward по финалам (сейчас один +500cr) | 1–2 ч |
-| TD-22-compiler-customer | Не реализованы Compiler (1 реплика) и Customer (2 письма) | 2–3 ч |
+| TD-22-cargo-playtest | Проверить реальный бой → спавн лута → RMB-подбор → inventory | 1–2 ч |
+| TD-22 Ф2.4 (Market UI) | Статус под вопросом | 1–2 ч |
+| TD-76 | Canvas-слои экрана системы | 4–6 ч |
 | TD-6c-facade | RootSlicesFacade — удалять партиями по 5 | 4–5 ч |
-| TD-6b | QuestCli refactor («работает на костыле») | 4–6 ч |
-| TD-6c-suspend-unify | 2 loader suspend, 11 sync | 2–3 ч |
-| TD-21-dialogue-playerId | DialogueSession не хранит playerId | 2 ч |
-| TD-61 | canLand дублирует старые формулы. SystemSession.canLand использует (planet.radius*0.52+2) в МИРОВЫХ единицах, клик — в ЭКРАННЫХ. При scale != 1 расходятся. Унифицировать через CelestialHit. | 1–2 ч |
 
 ### Приоритет низкий
 
@@ -190,19 +162,15 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 | TD-6c-session-cache | MutableMap в data class | 1 ч |
 | TD-6c-layer-test | LayerRulesTest не проверяет .gradle.kts | 30 мин |
 | TD-4.6 | Galaxy.systems: Map → List | 4 ч |
-| TD-8.4a-gui | GUI не задаёт oncraft.modules.dir | 30 мин |
-| TD-XX | AI_CONTEXT.md — реорганизация в markdown-разделы | 1–2 ч |
 
 ## 7. Известные баги
 
 | Баг | Критичность | Оценка |
 |---|---|---|
-| tutorial_intro из любого facility | средняя | заблокирован TD-21.7 |
-| HP в HUD не обновляется в бою | высокая | TD-20.11 |
-| Время в паузе идёт | средняя | recon нужен |
-| Mission accept из TaskMission screen | средняя | 1 ч |
+| Шрифт мерцает первые 3 секунды | низкая | Compose Desktop font fallback |
+| Время не сохраняется в save | средняя | TD-59 |
+| Пираты в Sol никого не ловят | средняя | TD-86b |
 | HUD скрыт в MainMenu через if | низкая | оставить как есть |
-| Font flicker 3 сек | низкая | Compose Desktop, не чинибельно |
 
 ## 8. Отложено (сознательно)
 
@@ -215,7 +183,6 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 | Мировая угроза (Доминаторы) | Фаза 8+. Hook заложен |
 | LLM-директор | После ядра |
 | Hyperjump | После Living World. Место в дизайне есть |
-| TD-22a/b/c (Scanner/Locator/Grabber) | Механики модулей, не сейчас |
 | TD-52-polish (ShipScreen визуал) | Перед демо друзьям |
 | TD-22-Ф2.6 (Market визуал) | Перед демо друзьям |
 
@@ -232,30 +199,26 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 Сегодня / завтра:
 
-- [ ] Финализировать docs/TD-20.7-design.md (правки из §5).
-- [ ] Коммит + push.
-- [ ] TD-21.7 — flag storage (2–3 ч).
-- [ ] TD-20.11 — HP в HUD (2–3 ч).
+- [ ] Playtest TD-22c: реальный бой → спавн лута → RMB-подбор → inventory.
+- [ ] TD-22-reputation-adapter-leak — fix unsubscribe.
+- [ ] TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
+- [ ] TD-86b — диагностика пиратов.
 - [ ] Коммиты по одному.
 
 Через 2–3 дня:
 
-- [x] TD-73 шаг 1+2 — Navigation + AppShell (СДЕЛАНО).
-- [ ] Recon под 20.7a: InTransit, :multiplayer-model, :system-state, InstanceRegistry.
-- [ ] Start TD-20.7a — LOD skeleton (3–5 дней).
+- [ ] Расширение контента corelib (второй квест, новые реплики, новые ночные лоры).
+- [ ] Playtest — потрогать, увидеть квест, оценить финалы.
 
 Через 1–2 недели:
 
-- [ ] 20.7b — агрегированный симулятор (1–1.5 нед).
-- [ ] Playtest 20.7a+b — потрогать, увидеть NPC, оценить.
-- [ ] TD-22-detail-hide-future — скрыть будущие шаги в ActivityDetail.
+- [ ] Блок A — Living World MVP (3–4 нед).
+- [ ] Первая волна контента (2–3 дня).
 
 Через 3–4 недели:
 
 - [ ] 20.7c — NPC behaviors (1 нед).
 - [ ] 20.7d — WorldEventEngine + news log (1 нед).
-- [ ] Первая волна контента (2–3 дня).
-- [ ] TD-22-quest-endings — разные reward по финалам corelib.
 
 Через 6–9 недель:
 

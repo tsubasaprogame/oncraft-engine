@@ -2,12 +2,14 @@
 
 ## Обзор
 
-OnCraft состоит из 40+ модулей, организованных в 4 слоя:
+OnCraft состоит из 70+ модулей, организованных в 4 слоя:
 
 1. **Core** — ядро (ошибки, утилиты)
 2. **Models** — модели данных
 3. **Engines** — бизнес-логика
 4. **UI & App** — интерфейс и интеграция
+
+**v14.0 (2026-10-18):** +4 модуля (stat-model, stat-engine, social-model, social-engine). Удалены legacy (quest-model, parser-qm, parser-qmm, mission-model, mission-engine, ui-cli).
 
 ---
 
@@ -117,40 +119,96 @@ Entity (id, name, type)
 
 **Зависимости:** `:core`, `:item-model`
 
-### :quest-model
+### :quest-model [LEGACY — removed TD-110]
 
 **Пакет:** `org.oncraft.quest.model`
 
-**Назначение:** Модели квестов.
+**Статус:** УДАЛЕНО в v14.0 (TD-110). Заменено на `:activity-model`.
+
+### :parser-qm [LEGACY — removed TD-110]
+
+**Пакет:** `org.oncraft.parser.qm`
+
+**Статус:** УДАЛЕНО в v14.0 (TD-110).
+
+### :parser-qmm [LEGACY — removed TD-110]
+
+**Пакет:** `org.oncraft.parser.qmm`
+
+**Статус:** УДАЛЕНО в v14.0 (TD-110).
+
+### :engine [LEGACY — removed TD-110]
+
+**Пакет:** `org.oncraft.engine`
+
+**Статус:** УДАЛЕНО в v14.0 (TD-110). QuestEngine заменён на ActivityEngine.
+
+---
+
+## v14.0: Новые модули (TD-116..125)
+
+### :stat-model
+
+**Пакет:** `org.oncraft.stat.model`
+
+**Назначение:** Параметры, ресурсы, пороги для квестов.
 
 **Классы:**
-- `Quest` (id, name, description, locations: Map<String, Location>)
-- `Location` (id, name, description, exits: List<Exit>)
-- `Exit` (id, text, targetLocation, condition, actions)
-- `Parameter` (name, value)
-- `QuestState` (questId, state, currentLocation, parameters, visitedLocations)
+- `Stat` — параметр (id, name, value, thresholds)
+- `StatConfig` — конфигурация статов (id, stats: List<Stat>)
+- `StatMapConverter` — сериализация Map<String, Int>
 
 **Зависимости:** `:core`
 
-### :formula
+### :stat-engine
 
-**Пакет:** `org.oncraft.formula`
+**Пакет:** `org.oncraft.stat.engine`
 
-**Назначение:** Язык формул.
+**Назначение:** d20 rolls, криты, фейлы, дельты статов.
 
-**Компоненты:**
-- Lexer — токенизация
-- Parser — AST
-- Evaluator — вычисление
+**Классы:**
+- `StatEngine` — stateless, чистые функции
+  - `rollD20(modifier: Int) → Int` — бросок d20 + модификатор
+  - `isCrit(result: Int) → Boolean` — 19-20 = крит
+  - `isFail(result: Int) → Boolean` — 1-2 = фейл
+  - `applyDelta(stats: Map<String, Int>, stat: String, delta: Int) → Map<String, Int>`
+  - `coerceAtLeast(stats: Map<String, Int>, min: Int) → Map<String, Int>`
 
-**Использование:**
-```kotlin
-Formula.evaluate("hp - 10", context, random)
-```
+**Зависимости:** `:core`, `:stat-model`
+
+### :social-model
+
+**Пакет:** `org.oncraft.social.model`
+
+**Назначение:** Социальные действия (help, lie, steal, silent, witness).
+
+**Классы:**
+- `SocialAction` — действие (id, type, effects, risks)
+- `SocialResult` — результат (success, caught, deltas)
+- `SocialConfig` — конфигурация социалки (id, actions: List<SocialAction>)
+
+**Типы действий:**
+- `HELP` — +15 цели, нет риска
+- `LIE` — +5 себе, риск caught_lying
+- `STEAL` — вилка -10..+15, риск caught_stealing
+- `SILENT` — нет эффекта, нет риска
+- `WITNESS` — свидетель действия
 
 **Зависимости:** `:core`
 
-### :galaxy-model
+### :social-engine
+
+**Пакет:** `org.oncraft.social.engine`
+
+**Назначение:** Применение социальных действий, оркестрация сессии.
+
+**Классы:**
+- `SocialApplier` — pure function (применяет SocialResult к Map)
+- `SocialSessionOrchestrator` — связывает SocialAdapter, Applier и PlayerEngine
+  - Атомарно обновляет флаги и ActiveActivity
+- `WitnessResolver` — разрешение свидетелей
+
+**Зависимости:** `:core`, `:social-model`, `:stat-model`
 
 **Пакет:** `org.oncraft.galaxy.model`
 
@@ -505,16 +563,16 @@ Formula.evaluate("hp - 10", context, random)
 **Назначение:** Точка входа, интеграция.
 
 **Ключевые файлы:**
-- `Main.kt` — dependency graph, CLI entry point
-- `FileQuestSource` — load .qm files
+- `Main.kt` — dependency graph, bootstrap RootSlices
+- `FileActivitySource` — load activity JSON files
 - `FileGalaxySource` — load galaxy JSON
 - `FilePlayerSource` — load PlayerState
 - `FileTemplateSource` — load templates
-- `StubQuestGenerator` — AI stub
+- `StubQuestGenerator` — AI stub [LEGACY, removed TD-110]
 
 **SaveSections:**
 - `PlayerSaveSection`
-- `QuestSaveSection`
+- [LEGACY] `QuestSaveSection` — удалено TD-110
 - `GalaxySaveSection`
 - `RngSaveSection`
 - `MultiplayerSaveSection`

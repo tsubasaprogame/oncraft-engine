@@ -4,6 +4,41 @@
 
 ---
 
+## [v14.0] — 2026-10-18 — Фаза 2 завершена
+
+### Добавлено
+- **`:stat-model` + `:stat-engine`** ✅ TD-117, TD-120 — d20 rolls, crits (19-20), fails (1-2), stat thresholds, energy/burnout resources
+- **`:social-model` + `:social-engine`** ✅ TD-116, TD-119 — help (+15), lie (+5 self, risk caught), steal (-10..+15, risk), silent, witness — 3 бота (k0s, mur1, gr1m)
+- **`:activity-engine` FinaleResolver** ✅ TD-121 — 7 endings (burned, own, together, crack, almost, item, dead) with strict priority
+- **Burnout system** ✅ TD-125 — max 200, forced finale >100, sleep stability rolls (30 energy +25🔥 success / 60 energy 0🔥 fail)
+- **Bot stats simulation** ✅ TD-125 — passive stat growth per day, `botStats` in ActiveActivity
+- **Author/Customer/Compiler Lines** ✅ — 3 voices, fallback chain, authorLines/customerLines/compilerLines in Activity
+- **corelib.json v14.0** ✅ — 31 steps, 5 days, 7 endings, 20 authorLines keys
+- **Compose Desktop UI** ✅ — terminal KR2 style, 3-column layout, SocialWizardPanel, StatusPanel, TeamDebriefPanel
+- **EXE distribution** ✅ — `./gradlew :ui-desktop:createDistributable`, content/ copied alongside .exe
+
+### Удалено (TD-110)
+- **`:quest-model`** — legacy quest system removed
+- **`:parser-qm`** — .qm parser removed
+- **`:parser-qmm`** — .qmm parser removed
+- **`:mission-model`** — mission definitions removed
+- **`:mission-engine`** — mission engine removed
+- **`:ui-cli`** — CLI interface removed
+- **Legacy content:** `content/missions/`, `quests/` (old .qm/.qmm)
+
+### Изменено
+- **Activity system** — extended with stat/social configs, botStats, burnout
+- **TasksScreen** — rewritten inline, HUD access without station binding
+- **PlayerState** — added MissionLog, botStats, burnout tracking
+- **Module count** — 70 modules (+4: stat-model, stat-engine, social-model, social-engine)
+
+### Известные проблемы
+- TD-22-reputation-adapter-leak: unsubscribe needed
+- TD-86b: pirates in Sol not catching TRADER
+- TD-22-cargo-playtest: verify loot pickup in real combat
+
+---
+
 ## [Unreleased] — Фаза 2 (Actions + World)
 
 Планируется:
