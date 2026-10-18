@@ -1552,39 +1552,38 @@ navState.currentFacilityId = null
                             val isBurnedOut = currentBurnout > 100
 
                             // TD-118 Фаза 2б: если statConfigId != null — используем новый экран
-                            if (activity?.statConfigId != null) {
+                            activity?.let { act ->
+                                if (act.statConfigId != null) {
                                 // Загружаем StatConfig
-                                val statConfig = activity.statConfigId?.let { id ->
+                                val statConfig = act.statConfigId?.let { id ->
                                     root.registry.statConfigs[id]
                                 }
-                                
+
                                 // Загружаем SocialConfig
-                                val socialConfig = activity.socialConfigId?.let { id ->
+                                val socialConfig = act.socialConfigId?.let { id ->
                                     root.registry.socialConfigs[id]
                                 }
-                                
+
                                 val socialCandidates = root.session.socialOrchestrator.socialCandidates
 
                                 // Вычисляем текущий день из activeStep
-                                val currentStepDay = activity.steps
+                                val currentStepDay = act.steps
                                     .firstOrNull { it.id == activeActivity?.currentStepId }
                                     ?.day ?: 1
-                                    
+
                                 val isSocialUsedToday = activeActivity?.questStats?.get("social_used_day_$currentStepDay") == 1
 
                                 // TD-125: вынести entries перед QuestActivityScreen
                                 val entries = remember(activeActivity?.currentStepId, player?.flags) {
-                                    if (activity != null) {
-                                        QuestLogBuilder.build(
-                                            activity = activity,
-                                            flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
-                                            questMode = activeActivity?.questMode,
-                                            playerId = root.session.playerEngine.playerId,
-                                            startedAtTick = activeActivity?.startedAtTick ?: 0L,
-                                            currentDay = currentStepDay
-                                 )
-                                     } else emptyList()
-                                 }
+                                    QuestLogBuilder.build(
+                                        activity = act,
+                                        flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
+                                        questMode = activeActivity?.questMode,
+                                        playerId = root.session.playerEngine.playerId,
+                                        startedAtTick = activeActivity?.startedAtTick ?: 0L,
+                                        currentDay = currentStepDay
+                                    )
+                                }
 
                                   // TD-126 Task 3: Bot reactions via EventBus
                                   val botReplies = remember { mutableStateListOf<org.oncraft.activity.model.LogEntry>() }
@@ -1648,13 +1647,13 @@ navState.currentFacilityId = null
                                     val savedType = if (activeAct == null || curStep?.phase == StepPhase.FINALE) {
                                         restoredFinaleType
                                     } else null
-                                    
+
                                     mutableStateOf(savedType?.let { FinaleResolver.createResultByType(it) })
                                 }
 
                                 // Текущий шаг для проверки финала
-                                val currentStep = activeActivity?.let { act ->
-                                    activity.steps.firstOrNull { it.id == act.currentStepId }
+                                val currentStep = activeActivity?.let { a ->
+                                    act.steps.firstOrNull { it.id == a.currentStepId }
                                 }
 
                                 // АВТО-ФИНАЛ: если шаг потерян (null) ИЛИ это финал — считаем результат
@@ -1663,7 +1662,7 @@ navState.currentFacilityId = null
                                         if (activeActivity != null && finaleResult == null) {
                                             if (currentStep == null || currentStep.phase == StepPhase.FINALE) {
                                                 val config = statConfig
-                                                if (config != null && activity != null) {
+                                                if (config != null) {
                                                     val threshold = config.schema.teamThreshold(4) ?: 400
                                                     val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
 
@@ -1718,9 +1717,9 @@ navState.currentFacilityId = null
 
                                 val finalToDisplay = forcedFinale ?: finaleResult
 
-                                 QuestActivityScreen(
-                                     activity = activity,
-                                     active = activeActivity,
+                                  QuestActivityScreen(
+                                      activity = act,
+                                      active = activeActivity,
                                      entries = entries,
                                      statConfig = statConfig,
                                      socialConfig = socialConfig,
@@ -1737,11 +1736,11 @@ navState.currentFacilityId = null
                                     onChooseChoice = { choiceId ->
                                         println(">>> [UI] Clicked choice: '$choiceId' on step: '${activeActivity?.currentStepId}'")
                                         // Считаем финал СИНХРОННО ДО вызова движка
-                                        if (currentStep?.phase == StepPhase.FINALE && activeActivity != null && statConfig != null) {
-                                            val threshold = statConfig.schema.teamThreshold(4) ?: 400
+                                        if (currentStep?.phase == StepPhase.FINALE) {
+                                            val threshold = statConfig!!.schema.teamThreshold(4) ?: 400
                                             val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
                                             
-                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold, flags)
+                                            val result = FinaleResolver.resolve(activeActivity, statConfig!!, threshold, flags)
                                             finaleResult = result
                                             
                                             // Сохраняем в флаги (чтобы выжить после перезапуска)
@@ -1845,7 +1844,8 @@ navState.currentFacilityId = null
                             )
                             }
                         }
-                        is Screen.Ship -> {
+                    }
+                    is Screen.Ship -> {
                             // TD-52 Ф2: live ship из player (mutableState), не snapshot.
                             val ship = player?.activeShip
                             if (ship == null) {
