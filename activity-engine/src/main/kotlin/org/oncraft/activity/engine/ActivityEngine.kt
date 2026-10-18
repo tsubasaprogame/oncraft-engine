@@ -52,6 +52,8 @@ class ActivityEngine(
             progress = 0,
             startedAtTick = currentTick,
             registryVersion = activity.version,
+            questStats = emptyMap(),
+            botStats = emptyMap(),
         )
         return currentState.withActive(active)
     }
@@ -79,6 +81,7 @@ class ActivityEngine(
     ): ProgressResult {
         val active = currentState.findActive(activityId)
             ?: return ProgressResult.noChange(currentState)
+        println("[Engine] Processing choice: '$choiceId' for step: '${active.currentStepId}'")
         val activity = registry.get(activityId)
             ?: return ProgressResult.noChange(currentState)
         val step = activity.stepById(active.currentStepId)
@@ -87,12 +90,23 @@ class ActivityEngine(
         val choice = step.choiceById(choiceId)
             ?: return ProgressResult.noChange(currentState)
 
+        val nextStepId = choice.nextStepId
+        println("[Engine] Choice found: true. Target nextStepId: '$nextStepId'")
+        val nextStepExists = activity.steps.any { it.id == nextStepId }
+        println("[Engine] Does step '$nextStepId' exist in JSON? $nextStepExists")
+        if (!nextStepExists && nextStepId != null) {
+            println("!!! [Engine] CRITICAL ERROR: step '$nextStepId' DOES NOT EXIST in activity.steps! JSON is broken.")
+            println("!!! [Engine] Available steps: ${activity.steps.map { it.id }.joinToString(", ")}")
+        }
+
         val events = mutableListOf<GameEvent>()
         val actions = mutableListOf<Action>()
         val rewards = mutableListOf<Reward>()
 
-        // TD-22-quest-corelib: применяем step.onComplete (quest-actions → ActivityState).
-        val (questActs, playerActs) = step.onComplete.partition {
+        // TD-22-quest-corelib: применяем choice.onComplete (quest-actions → ActivityState).
+        // Действия сна (NO_SLEEP, STAT_ACTION и т.д.) висят на кнопках — choice.onComplete,
+        // а не на step.onComplete (который пуст для шагов со choices).
+        val (questActs, playerActs) = choice.onComplete.partition {
             it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
             it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
             it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
@@ -108,20 +122,6 @@ class ActivityEngine(
             stepId = step.id,
             nextStepId = choice.nextStepId,
         )
-
-        // TD-22-quest-corelib: применяем choice.onComplete (напр. SET_FLAG для author-line).
-        if (choice.onComplete.isNotEmpty()) {
-            val (choiceQuestActs, choicePlayerActs) = choice.onComplete.partition {
-                it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
-                it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
-                it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-                it.type == ActionType.NO_SLEEP
-            }
-            state = applyQuestActions(state, activityId, choiceQuestActs, playerId)
-            // TD-128: мгновенная смерть при Выгорании > 100
-            state = checkBurnoutDeath(state, activityId, activity)
-            actions += choicePlayerActs
-        }
 
         state = if (choice.nextStepId == null) {
             // TD-21.6: терминальный выбор.
@@ -146,7 +146,7 @@ class ActivityEngine(
             if (nextStepId.contains("_evening")) {
                 val canDoEvening = freshActive.questStats["can_do_evening"] ?: 1
                 if (canDoEvening == 0) {
-                    nextStepId = nextStepId.replace("_evening", "_done")
+                    nextStepId = nextStepId.replace("_evening", "_night")
                 }
             }
 
@@ -486,6 +486,8 @@ class ActivityEngine(
         val initialActive = s.active[activityId] ?: return state
         // Накопление дельт в мутабельную копию questStats
         val newQuestStats = initialActive.questStats.toMutableMap()
+        // TD-123: сообщение о результате NO_SLEEP (отдельно от questStats)
+        var noSleepMessage: String? = null
 
         for (qa in actions) {
             when (qa.type) {
@@ -540,29 +542,30 @@ class ActivityEngine(
                     newQuestStats[resourceId] = (current + qa.resourceAmount).coerceIn(0, 100)
                 }
                 ActionType.NO_SLEEP -> {
-                    // TD-123: ролл stability для «Без сна»
-                    val threshold = qa.threshold
+                    // TD-123: жёсткий фикс — 105 выгорания при >3 ночей
                     val currentStab = newQuestStats["stability"] ?: 15
                     val currentBurnout = newQuestStats["burnout"] ?: 0
                     val noSleepNights = newQuestStats["no_sleep_nights"] ?: 0
 
                     if (noSleepNights >= 3) {
-                        // Лимит 3 ночи — принудительное сгорание
-                        newQuestStats["burnout"] = 101
+                        // Принудительное сгорание
+                        newQuestStats["burnout"] = 105 
                         newQuestStats["energy"] = 0
                         newQuestStats["can_do_evening"] = 0
+                        noSleepMessage = "Ночей без сна: $noSleepNights (≥3). Выгорание критическое (+25🔥)."
                     } else {
-                        // Ролл: stability >= threshold
-                        if (currentStab >= threshold) {
+                        if (currentStab >= qa.threshold) {
                             // УСПЕХ
                             newQuestStats["energy"] = 30
                             newQuestStats["burnout"] = currentBurnout + 25
                             newQuestStats["can_do_evening"] = 1
+                            noSleepMessage = "Ролл успешен ($currentStab ≥ ${qa.threshold}). Не спал (+25🔥)."
                         } else {
                             // ПРОВАЛ
                             newQuestStats["energy"] = 60
-                            newQuestStats["burnout"] = currentBurnout
+                            newQuestStats["burnout"] = currentBurnout // Без выгорания
                             newQuestStats["can_do_evening"] = 0
+                            noSleepMessage = "Ролл провален ($currentStab < ${qa.threshold}). Уснул на 4 часа (+0🔥)."
                         }
                         newQuestStats["no_sleep_nights"] = noSleepNights + 1
                     }
@@ -572,8 +575,9 @@ class ActivityEngine(
         }
 
         // Применяем накопленные questStats один раз
-        val updated = s.active[activityId]?.copy(questStats = newQuestStats.toMap())
-            ?: return s
+        val updated = s.active[activityId]?.let {
+            it.copy(questStats = newQuestStats.toMap(), lastMessage = noSleepMessage)
+        } ?: return s
         return s.withActive(updated)
     }
 
@@ -591,7 +595,7 @@ class ActivityEngine(
         val burnout = active.questStats["burnout"] ?: 0
         val currentStep = activity.stepById(active.currentStepId)
 
-        if (burnout > 120 && currentStep?.phase != StepPhase.FINALE) {
+        if (burnout > 100 && currentStep?.phase != StepPhase.FINALE) {
             val finalStep = activity.steps.firstOrNull { it.phase == StepPhase.FINALE }
             if (finalStep != null) {
                 return state.withActive(active.copy(currentStepId = finalStep.id))

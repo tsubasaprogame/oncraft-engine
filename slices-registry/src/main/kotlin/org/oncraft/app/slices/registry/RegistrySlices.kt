@@ -12,7 +12,6 @@ import org.oncraft.combat.model.AiProfileRegistry
 import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.faction.model.FactionRegistry
-import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.market.model.Market
 import org.oncraft.social.model.SocialConfig
@@ -20,7 +19,6 @@ import org.oncraft.stat.model.StatConfig
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
 import org.oncraft.content.validator.BlueprintValidator
-import org.oncraft.content.validator.MissionValidator
 import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.Severity
 import org.oncraft.galaxy.model.Galaxy
@@ -38,7 +36,6 @@ data class RegistrySlices(
     val template: TemplateRegistry,
     val faction: FactionRegistry,
     val blueprint: BlueprintRegistry,
-    val mission: MissionRegistry,
     val dialogue: DialogueRegistry,
     val module: ModuleRegistry,
     val hull: HullRegistry,
@@ -58,7 +55,6 @@ data class RegistrySlices(
             val template = TemplateRegistry()
             val faction = FactionRegistry()
             val blueprint = BlueprintRegistry()
-            val mission = MissionRegistry()
             val dialogue = DialogueRegistry()
             val module = ModuleRegistry()
             val hull = HullRegistry()
@@ -122,13 +118,6 @@ data class RegistrySlices(
                 System.err.println("Warning: failed to load asset defaults: ${e.message}")
             }
             try {
-                (content.missionSource.load() as? Result.Success)?.value
-                    ?.let { filterDuplicates(it, { m -> m.id }, "mission") }
-                    ?.forEach { mission.register(it) }
-            } catch (e: Exception) {
-                System.err.println("Warning: failed to load missions: ${e.message}")
-            }
-            try {
                 (content.dialogueSource.load() as? Result.Success)?.value
                     ?.let { filterDuplicates(it, { d -> d.id }, "dialogue") }
                     ?.forEach { dialogue.register(it) }
@@ -178,16 +167,15 @@ data class RegistrySlices(
             System.err.println("Loaded ${hull.size()} hulls")
             System.err.println("Loaded ${aiProfile.size()} ai profiles")
             System.err.println("Loaded ${asset.size()} asset defaults")
-            System.err.println("Loaded ${mission.size()} missions")
             System.err.println("Loaded ${dialogue.size()} dialogues")
             System.err.println("Loaded ${activity.size()} activities")
 
             // TD-6c: buildContentSnapshot + валидация контента.
             // Skip битого, warning в stderr (ERROR-only + top warnings).
             try {
-                val snapshot = buildContentSnapshot(content, core, faction, mission,
+                val snapshot = buildContentSnapshot(content, core, faction,
                     blueprint, dialogue)
-                runValidators(blueprint, mission, snapshot)
+                runValidators(blueprint, snapshot)
             } catch (e: Exception) {
                 System.err.println("Warning: content validation failed: ${e.message}")
             }
@@ -196,7 +184,6 @@ data class RegistrySlices(
                 template = template,
                 faction = faction,
                 blueprint = blueprint,
-                mission = mission,
                 dialogue = dialogue,
                 module = module,
                 hull = hull,
@@ -219,7 +206,6 @@ data class RegistrySlices(
             content: ContentSlices,
             core: CoreSlices,
             faction: FactionRegistry,
-            mission: MissionRegistry,
             blueprint: BlueprintRegistry,
             dialogue: DialogueRegistry,
         ): ContentSnapshot {
@@ -253,7 +239,6 @@ data class RegistrySlices(
                 planetIds = planetIds,
                 facilityIds = facilityIds,
                 factionIds = faction.ids(),
-                missionIds = mission.all().map { it.id }.toSet(),
                 blueprintIds = blueprint.all().map { it.id }.toSet(),
                 dialogueIds = dialogue.all().map { it.id }.toSet(),
             )
@@ -265,7 +250,6 @@ data class RegistrySlices(
          */
         private fun runValidators(
             blueprint: BlueprintRegistry,
-            mission: MissionRegistry,
             snapshot: ContentSnapshot,
         ) {
             val allIssues = mutableListOf<org.oncraft.content.validator.ValidationIssue>()
@@ -275,13 +259,6 @@ data class RegistrySlices(
                 allIssues += bpReport.issues
             } catch (e: Exception) {
                 System.err.println("Warning: BlueprintValidator failed: ${e.message}")
-            }
-
-            try {
-                val misReport = MissionValidator().validate(mission.all(), snapshot)
-                allIssues += misReport.issues
-            } catch (e: Exception) {
-                System.err.println("Warning: MissionValidator failed: ${e.message}")
             }
 
             val errors = allIssues.filter { it.severity == Severity.ERROR }

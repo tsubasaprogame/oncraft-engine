@@ -6,12 +6,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.social.model.SocialActionSpec
+import org.oncraft.social.model.SocialEffectTarget
 import org.oncraft.social.model.SocialConfig
 import org.oncraft.stat.model.StatConfig
 
@@ -76,7 +78,20 @@ fun SocialWizardPanel(
                         enabled = canAfford,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {
-                        Text(action.name, color = if (canAfford) Color.White else Color.Gray)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text(action.name, color = if (canAfford) Color.White else Color.Gray)
+                            val details = formatActionDetails(action)
+                            if (details.isNotEmpty()) {
+                                Text(
+                                    text = details,
+                                    color = Color(0xFF9E9E9E),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 }
                 SoundButton(
@@ -92,6 +107,16 @@ fun SocialWizardPanel(
                 Text("Подтвердить:", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
                 Text("Цель: ${current.targetId ?: "—"}", color = Color.LightGray, fontSize = 13.sp)
                 Text("Действие: ${current.action.name}", color = Color.LightGray, fontSize = 13.sp)
+                
+                val details = formatActionDetails(current.action)
+                if (details.isNotEmpty()) {
+                    Text(
+                        text = details,
+                        color = Color(0xFF9E9E9E),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
                 
                 Spacer(Modifier.height(16.dp))
                 
@@ -124,4 +149,36 @@ private fun botProfile(botId: String): String = when (botId) {
     "bot_2" -> "mur1: стабильный, медленный"
     "bot_3" -> "gr1m: автономный, параноик"
     else -> "неизвестный разработчик"
+}
+
+/**
+ * Форматирует стоимость и эффекты действия для отображения на кнопке.
+ * Пример: "-15E, -5💰 | +15 ему"
+ */
+fun formatActionDetails(action: SocialActionSpec): String {
+    val costs = action.cost.deltas.joinToString(", ") { delta ->
+        val icon = when (delta.id.raw) {
+            "energy" -> "E"
+            "bid" -> "💰"
+            "burnout" -> "🔥"
+            else -> delta.id.raw
+        }
+        if (delta.amount < 0) "${delta.amount}$icon" else "+${delta.amount}$icon"
+    }
+
+    val effects = action.effects.joinToString(", ") { eff ->
+        val target = if (eff.target == SocialEffectTarget.SELF) "мне" else "ему"
+        val value = if (eff.isFixed) {
+            if (eff.minAmount >= 0) "+${eff.minAmount}" else "${eff.minAmount}"
+        } else {
+            "${eff.minAmount}..${eff.maxAmount}"
+        }
+        "$value $target"
+    }
+
+    val parts = mutableListOf<String>()
+    if (costs.isNotEmpty()) parts.add(costs)
+    if (effects.isNotEmpty()) parts.add(effects)
+
+    return if (parts.isEmpty()) "" else parts.joinToString(" | ")
 }

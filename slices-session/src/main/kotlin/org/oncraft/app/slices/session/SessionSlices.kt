@@ -70,7 +70,7 @@ data class SessionSlices(
                 ship = null,
                 version = 0L,
                 locale = "en",
-                missionLog = org.oncraft.mission.model.MissionLog.EMPTY,
+                missionLog = org.oncraft.player.model.MissionLog.EMPTY,
                 brokenRefs = emptyList(),
                 activities = org.oncraft.activity.model.ActivityState.EMPTY,
             )
@@ -169,7 +169,6 @@ data class SessionSlices(
 
             val dialogueActionApplier = player.dialogueActionApplierFactory(
                 playerEngine,
-                domain.missionEngine,
             )
 
             // 5. sessionLoader — реальный lazy-load систем.

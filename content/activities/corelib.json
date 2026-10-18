@@ -126,14 +126,14 @@
       "sceneText": "Ночь. Монитор горит ровно. Пора спать.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d1_sleep_early", "text": "Рано", "nextStepId": "d1_done",
+        { "id": "d1_sleep_early", "text": "Рано", "nextStepId": "d1_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
           ]
         },
-        { "id": "d1_sleep_normal", "text": "Норма", "nextStepId": "d1_done",
+        { "id": "d1_sleep_normal", "text": "Норма", "nextStepId": "d1_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
@@ -165,7 +165,7 @@
         {
           "id": "d1_evening_collect_speed",
           "text": "Собрать (Скорость)",
-          "nextStepId": "d1_done",
+          "nextStepId": "d1_night",
           "onComplete": [
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": 2 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": -1 },
@@ -175,7 +175,7 @@
         {
           "id": "d1_evening_collect_stability",
           "text": "Собрать (Стабильность)",
-          "nextStepId": "d1_done",
+          "nextStepId": "d1_night",
           "onComplete": [
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 2 },
             { "type": "STAT_ACTION", "statId": "compat", "multiplier": -1 },
@@ -185,7 +185,7 @@
         {
           "id": "d1_evening_collect_compat",
           "text": "Собрать (Совместимость)",
-          "nextStepId": "d1_done",
+          "nextStepId": "d1_night",
           "onComplete": [
             { "type": "STAT_ACTION", "statId": "compat", "multiplier": 2 },
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
@@ -196,13 +196,13 @@
       ]
     },
     {
-      "id": "d1_done",
+      "id": "d1_night",
       "day": 1,
-      "phase": "NEUTRAL",
-      "sceneText": "День кончился. Монитор серый. n0de пишет в логе впервые за 20 лет.",
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — тихий стук. Кто-то печатает в соседнем модуле. Коммит от n0de: '// TODO: починить этот мир'.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d1_continue", "text": "Продолжить", "nextStepId": "d2_morning" }
+        { "id": "d1_night_done", "text": "Проснуться", "nextStepId": "d2_morning" }
       ]
     },
     {
@@ -288,14 +288,14 @@
       "sceneText": "Ночь. Свет монитора. Ты ждёшь.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d2_sleep_early", "text": "Рано", "nextStepId": "d2_done",
+        { "id": "d2_sleep_early", "text": "Рано", "nextStepId": "d2_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
           ]
         },
-        { "id": "d2_sleep_normal", "text": "Норма", "nextStepId": "d2_done",
+        { "id": "d2_sleep_normal", "text": "Норма", "nextStepId": "d2_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
@@ -364,17 +364,17 @@
       "sceneText": "Ты закрываешь ноутбук. Экран гаснет. В темноте — звук клавиш. Кто-то ещё работает.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d2_evening_trigger_done", "text": "Продолжить", "nextStepId": "d2_done" }
+        { "id": "d2_evening_trigger_done", "text": "Продолжить", "nextStepId": "d2_night" }
       ]
     },
     {
-      "id": "d2_done",
+      "id": "d2_night",
       "day": 2,
-      "phase": "NEUTRAL",
-      "sceneText": "День 2 закрыт.",
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — звук вентилятора. n0de не спит. В логе новая запись: 'Я видел твой код. Он как я. Мёртвый, но работающий'.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d2_continue", "text": "Продолжить", "nextStepId": "d3_morning" }
+        { "id": "d2_night_done", "text": "Проснуться", "nextStepId": "d3_morning" }
       ]
     },
     {
@@ -451,14 +451,14 @@
       "sceneText": "Ночь. n0de молчит.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d3_sleep_early", "text": "Рано", "nextStepId": "d3_done",
+        { "id": "d3_sleep_early", "text": "Рано", "nextStepId": "d3_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
           ]
         },
-        { "id": "d3_sleep_normal", "text": "Норма", "nextStepId": "d3_done",
+        { "id": "d3_sleep_normal", "text": "Норма", "nextStepId": "d3_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
@@ -527,17 +527,17 @@
       "sceneText": "Ты закрываешь ноутбук. Экран гаснет. В темноте — звук клавиш. Кто-то ещё работает.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d3_evening_trigger_done", "text": "Продолжить", "nextStepId": "d3_done" }
+        { "id": "d3_evening_trigger_done", "text": "Продолжить", "nextStepId": "d3_night" }
       ]
     },
     {
-      "id": "d3_done",
+      "id": "d3_night",
       "day": 3,
-      "phase": "NEUTRAL",
-      "sceneText": "День 3 закрыт.",
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — стук клавиш. n0de печатает. Коммит: 'Исправил мир. Теперь он не мёртвый. Просто спит'.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d3_continue", "text": "Продолжить", "nextStepId": "d4_morning" }
+        { "id": "d3_night_done", "text": "Проснуться", "nextStepId": "d4_morning" }
       ]
     },
     {
@@ -625,14 +625,14 @@
       "sceneText": "Ночь. Свет монитора. Файл открыт.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d4_sleep_early", "text": "Рано", "nextStepId": "d4_done",
+        { "id": "d4_sleep_early", "text": "Рано", "nextStepId": "d4_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "value": 0 }
           ]
         },
-        { "id": "d4_sleep_normal", "text": "Норма", "nextStepId": "d4_done",
+        { "id": "d4_sleep_normal", "text": "Норма", "nextStepId": "d4_night",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "value": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
@@ -701,17 +701,17 @@
       "sceneText": "Ты закрываешь ноутбук. Экран гаснет. В темноте — звук клавиш. Кто-то ещё работает.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d4_evening_trigger_done", "text": "Продолжить", "nextStepId": "d4_done" }
+        { "id": "d4_evening_trigger_done", "text": "Продолжить", "nextStepId": "d4_night" }
       ]
     },
     {
-      "id": "d4_done",
+      "id": "d4_night",
       "day": 4,
-      "phase": "NEUTRAL",
-      "sceneText": "День 4 закрыт.",
+      "phase": "NIGHT_LORE",
+      "sceneText": "Ты закрываешь глаза. В тишине — тишина. n0de замолчал. В логе последняя запись: 'alloc.c — ловушка. Не трогай'. Ты помнишь. Но уже поздно.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d4_continue", "text": "Продолжить", "nextStepId": "d5_morning" }
+        { "id": "d4_night_done", "text": "Проснуться", "nextStepId": "d5_morning" }
       ]
     },
     {

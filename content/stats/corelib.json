@@ -61,7 +61,7 @@
         "kind": "RESOURCE",
         "displayOrder": 2,
         "start": 0,
-        "max": 100,
+        "max": 200,
         "min": 0
       },
       {

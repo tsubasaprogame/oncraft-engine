@@ -8,11 +8,8 @@ import org.oncraft.app.source.FileBlueprintSource
 import org.oncraft.app.source.FileDialogueSource
 import org.oncraft.app.source.FileFactionSource
 import org.oncraft.app.source.FileGalaxySource
-import org.oncraft.app.source.FileMissionSource
 import org.oncraft.app.source.FileModuleSource
 import org.oncraft.app.source.FilePlayerSource
-import org.oncraft.app.source.FileQuestIndexSource
-import org.oncraft.app.source.FileQuestSource
 import org.oncraft.app.source.FileTemplateSource
 import org.oncraft.app.source.FileItemSource
 import org.oncraft.app.source.FileMarketSource
@@ -20,20 +17,15 @@ import org.oncraft.app.source.FileActivitySource
 import org.oncraft.app.source.FileHullSource
 import org.oncraft.app.source.FileSocialConfigSource
 import org.oncraft.app.source.FileStatConfigSource
-import org.oncraft.engine.action.QuestActionRegistry
-import org.oncraft.formula.FormulaContext
-import org.oncraft.formula.Value
-import org.oncraft.quest.model.validation.QuestValidator
 import java.nio.file.Paths
 
 /**
  * TD-6c: ContentSlices — источники контента.
  *
  * Правило: Content — только на bootstrap и lazy-load систем.
- *
- * ВАЖНО: FileXxxSource физически живут в :app (пока). Здесь — только
- * ссылки. Перенос в :slices-content — шаг 2c, когда AppContext будет
- * удалён. Сейчас временная зависимость :slices-content → :app.
+ * 
+ * Удалено: questSource, questIndexSource, actionRegistry, formulaFacade
+ * (переход на Activity system).
  */
 data class ContentSlices(
     val templateSource: FileTemplateSource,
@@ -45,17 +37,12 @@ data class ContentSlices(
     val hullSource: FileHullSource,
     val aiProfileSource: FileAiProfileSource,
     val assetSource: FileAssetDefaultsSource,
-    val missionSource: FileMissionSource,
     val dialogueSource: FileDialogueSource,
     val playerSource: FilePlayerSource,
-    val questSource: FileQuestSource,
-    val questIndexSource: FileQuestIndexSource,
     val galaxySource: FileGalaxySource,
     val activitySource: FileActivitySource,
     val statConfigSource: FileStatConfigSource,
     val socialConfigSource: FileSocialConfigSource,
-    val actionRegistry: QuestActionRegistry,
-    val formulaFacade: (String, FormulaContext) -> Value,
 ) {
     companion object {
         fun load(config: AppConfig, core: CoreSlices): ContentSlices {
@@ -110,9 +97,6 @@ data class ContentSlices(
                 System.getProperty("oncraft.social.dir") ?: "content/social"
             )
 
-            val formulaFacade = QuestActions.buildFormulaFacade(config.gameSeed)
-            val actionRegistry = QuestActions.buildRegistry(formulaFacade)
-
             return ContentSlices(
                 templateSource = FileTemplateSource(templatesDir),
                 itemSource = FileItemSource(itemsDir),
@@ -123,22 +107,12 @@ data class ContentSlices(
                 hullSource = FileHullSource(hullsDir),
                 aiProfileSource = FileAiProfileSource(aiProfilesDir),
                 assetSource = FileAssetDefaultsSource(assetDefaultsDir),
-                missionSource = FileMissionSource(missionsDir),
                 dialogueSource = FileDialogueSource(dialoguesDir),
                 playerSource = FilePlayerSource(config.saveDir),
-                questSource = FileQuestSource(
-                    baseDir = config.baseDir,
-                    language = "en",
-                    validator = QuestValidator(),
-                    registeredActionIds = actionRegistry.allIds(),
-                ),
-                questIndexSource = FileQuestIndexSource(config.baseDir),
                 galaxySource = FileGalaxySource(galaxyDir, systemsDir),
                 activitySource = FileActivitySource(activitiesDir),
                 statConfigSource = FileStatConfigSource(statsDir),
                 socialConfigSource = FileSocialConfigSource(socialDir),
-                actionRegistry = actionRegistry,
-                formulaFacade = formulaFacade,
             )
         }
     }

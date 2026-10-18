@@ -1,4 +1,4 @@
-package org.oncraft.app.slices.session.activity
+﻿package org.oncraft.app.slices.session.activity
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -186,8 +186,7 @@ class ActivitySlices(
             val currentState = readPlayerState() ?: return@withLock false
             if (!currentState.activities.isActive(activityId)) return@withLock false
             val newActivitiesState = engine.abandon(activityId, currentState.activities)
-            val updated = currentState.copy(activities = newActivitiesState)
-            playerEngine.restore(updated)
+            playerEngine.updateActive { currentState.copy(activities = newActivitiesState) }
             eventBus.publish(
                 ActivityEventFactory.abandoned(
                     playerId = playerId,
@@ -208,8 +207,7 @@ class ActivitySlices(
             if (!currentState.activities.isActive(activityId)) return@withLock false
             val newActivitiesState = currentState.activities.toggleTracked(activityId)
             if (newActivitiesState == currentState.activities) return@withLock false
-            val updated = currentState.copy(activities = newActivitiesState)
-            playerEngine.restore(updated)
+            playerEngine.updateActive { currentState.copy(activities = newActivitiesState) }
             true
         }
     }
@@ -241,10 +239,10 @@ class ActivitySlices(
 
             // TD-21.6-f-reward-fix: applyRewards мутирует PlayerState через
             // playerEngine.addCredits/addReputation. Читаем state ЗАНОВО,
-            // чтобы credits/reputation не были затёрты старым снимком при restore.
+            // чтобы credits/reputation не были затёрты старым снимком.
+            // Используем updateActive вместо restore — не теряем concurrent flags от SocialOrchestrator.
             val freshState = readPlayerState() ?: return@withLock false
-            val updated = freshState.copy(activities = result.newState)
-            playerEngine.restore(updated)
+            playerEngine.updateActive { freshState.copy(activities = result.newState) }
 
             result.publishedEvents.forEach { eventBus.publish(it) }
 
@@ -311,9 +309,9 @@ class ActivitySlices(
     }
 
     private suspend fun writeActivities(newState: ActivityState) {
-        val current = readPlayerState() ?: return
-        val updated = current.copy(activities = newState)
-        playerEngine.restore(updated)
+        playerEngine.updateActive { current ->
+            current.copy(activities = newState)
+        }
     }
 
     private suspend fun applyRewards(rewards: List<Reward>) {

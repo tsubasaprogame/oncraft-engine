@@ -12,7 +12,6 @@ dependencies {
     api(project(":blueprint-model"))
     api(project(":blueprint-engine"))
     api(project(":combat-model"))
-    api(project(":mission-engine"))
     api(project(":dialogue-engine"))
     api(project(":content-validator"))
     api(project(":galaxy-model"))

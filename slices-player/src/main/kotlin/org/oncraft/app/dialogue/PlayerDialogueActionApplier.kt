@@ -4,19 +4,17 @@ import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueActionApplier
 import org.oncraft.dialogue.model.DialogueAction
-import org.oncraft.mission.engine.MissionEngine
-import org.oncraft.mission.engine.PlayerProgress
 import org.oncraft.player.engine.PlayerEngineAPI
 
 /**
- * Применяет DialogueAction к PlayerEngine + MissionEngine.
- *
- * Реализовано 8 из 13 типов. Остальные (SetFlag, FailMission, TriggerEvent,
- * ModifyShipStat, AddSkill, UnlockSystem) — TODO, ждут своей инфраструктуры.
+ * Применяет DialogueAction к PlayerEngine.
+ * 
+ * После удаления mission-model:
+ * - StartMission/CompleteMission возвращают Success (no-op)
+ * - FailMission возвращает Failure
  */
 class PlayerDialogueActionApplier(
-    private val playerEngine: PlayerEngineAPI,
-    private val missionEngine: MissionEngine
+    private val playerEngine: PlayerEngineAPI
 ) : DialogueActionApplier {
 
     override suspend fun apply(action: DialogueAction): Result<Unit> {
@@ -36,11 +34,12 @@ class PlayerDialogueActionApplier(
             is DialogueAction.AddReputation ->
                 playerEngine.addReputation(action.factionId, action.delta).map { }
 
+            // Старые миссии удалены — no-op
             is DialogueAction.StartMission ->
-                missionEngine.accept(action.missionId, PlayerProgress.EMPTY).map { }
+                Result.Success(Unit)
 
             is DialogueAction.CompleteMission ->
-                missionEngine.complete(action.missionId).map { }
+                Result.Success(Unit)
 
             // TODO: ждут инфраструктуры
             is DialogueAction.SetFlag ->
@@ -48,7 +47,7 @@ class PlayerDialogueActionApplier(
 
             is DialogueAction.FailMission ->
                 Result.Failure(OnCraftError.DialogueActionFailed(
-                    "FailMission not implemented yet: ${action.missionId}"
+                    "FailMission not implemented"
                 ))
 
             is DialogueAction.TriggerEvent ->
@@ -65,7 +64,6 @@ class PlayerDialogueActionApplier(
 
             is DialogueAction.StartActivity -> {
                 // TD-21.6-e: склейка через activitySlices.accept в Main.kt.
-                // Applier намеренно не обрабатывает — граница слоёв.
                 Result.Success(Unit)
             }
 

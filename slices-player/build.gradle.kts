@@ -9,7 +9,6 @@ dependencies {
     api(project(":slices-domain"))
     api(project(":player-engine"))
     api(project(":player-model"))
-    api(project(":mission-engine"))
     api(project(":dialogue-engine"))
     api(project(":combat-model"))
     implementation(libs.jackson.databind)

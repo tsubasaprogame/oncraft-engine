@@ -21,5 +21,6 @@ enum class StepPhase {
     FORK,
     FINALE,
     DEBRIEF,
-    NEUTRAL
+    NEUTRAL,
+    NIGHT_LORE
 }

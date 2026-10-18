@@ -9,8 +9,6 @@ import org.oncraft.event.model.DialogueCompletedEvent
 import org.oncraft.event.model.EventListener
 import org.oncraft.event.model.ReputationChangedEvent
 import org.oncraft.event.model.WeaponFiredEvent
-import org.oncraft.mission.engine.MissionEngine
-import org.oncraft.mission.engine.MissionRegistry
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
@@ -63,7 +61,7 @@ class ReputationEngineAdapterTest {
             add(PersistentInstance("npc-1", "trader", location = InstanceLocation.InSystem("sol", Coordinates(0, 0)), factionId = "traders"))
         }
         bus.subscribe(ReputationEngineAdapter(ReputationEngine(), player, instances, bus))
-        val applier = PlayerDialogueActionApplier(player, MissionEngine(MissionRegistry()))
+        val applier = PlayerDialogueActionApplier(player)
 
         applier.apply(DialogueAction.AddReputation("traders", 5))
 

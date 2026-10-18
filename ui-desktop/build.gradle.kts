@@ -13,15 +13,10 @@ dependencies {
     implementation(project(":player-engine"))
     implementation(project(":player-model"))
     implementation(project(":ship-model"))
-    implementation(project(":ui-cli"))
     implementation(project(":system-state"))
     implementation(project(":galaxy-engine"))
     implementation(project(":dialogue-model"))
     implementation(project(":dialogue-engine"))
-    implementation(project(":quest-model"))
-    implementation(project(":engine"))
-    implementation(project(":mission-model"))
-    implementation(project(":mission-engine"))
     implementation(project(":event-model"))
     implementation(project(":i18n"))
     implementation(project(":tick-model"))
@@ -49,12 +44,10 @@ compose.desktop {
             "-Doncraft.markets.dir=../content/markets",
             "-Doncraft.galaxy.dir=../content/galaxy",
             "-Doncraft.blueprints.dir=../content/blueprints",
-            "-Doncraft.missions.dir=../content/missions",
             "-Doncraft.dialogues.dir=../content/dialogues",
             "-Doncraft.activities.dir=../content/activities",
             "-Doncraft.systems.dir=../content/systems",
             "-Doncraft.factions.dir=../content/factions",
-            "-Doncraft.quests.dir=../quests",
             "-Doncraft.saves.dir=../saves",
             "-Doncraft.assets.dir=../content/assets",
             "-Doncraft.assetDefaults.dir=../content/blueprints/defaults",
