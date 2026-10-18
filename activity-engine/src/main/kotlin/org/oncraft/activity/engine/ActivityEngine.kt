@@ -30,6 +30,17 @@ class ActivityEngine(
     private val registry: ActivityRegistry,
 ) {
 
+    companion object {
+        // TD-133: жизнь выгорания. Lethal — порог, с которого BURNED_OUT гарантирован.
+        private const val BURNOUT_CAP = 200
+        private const val BURNOUT_LETHAL = 105
+        private const val BURNOUT_PER_NIGHT = 25
+
+        /** Потолок ресурса: burnout живёт до 200 (docs/QUESTS.md), остальные — до 100. */
+        private fun resourceMax(resourceId: String): Int =
+            if (resourceId == "burnout") BURNOUT_CAP else 100
+    }
+
     /**
      * Начать Activity у игрока.
      * Возвращает ActivityState с добавленной ActiveActivity.
@@ -106,7 +117,10 @@ class ActivityEngine(
         // TD-124: применяем choice.onComplete (quest-actions → ActivityState).
         // Действия сна (NO_SLEEP, STAT_ACTION и т.д.) висят на кнопках — choice.onComplete,
         // а не на step.onComplete (который пуст для шагов со choices).
-        val (questActs, playerActs) = choice.onComplete.partition {
+        // TD-22-quest-corelib: quest-actions живут В ДВУХ местах — на Step.onComplete
+        // (напр. ROLL_QUEST_MODE на d1_morning) и на Choice.onComplete. Собираем оба.
+        // Раньше step.onComplete в chooseStep игнорировался — флаг оставался в {}.
+        val (questActs, playerActs) = (step.onComplete + choice.onComplete).partition {
             it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
             it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
             it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
@@ -551,34 +565,37 @@ class ActivityEngine(
                 }
                 ActionType.SET_RESOURCE -> {
                     val resourceId = qa.resourceId ?: continue
-                    val value = qa.resourceAmount.coerceIn(0, 100)
+                    val value = qa.resourceAmount.coerceIn(0, resourceMax(resourceId))
                     newQuestStats[resourceId] = value
                 }
                 ActionType.ADD_RESOURCE -> {
                     val resourceId = qa.resourceId ?: continue
                     val current = newQuestStats[resourceId] ?: 0
-                    newQuestStats[resourceId] = (current + qa.resourceAmount).coerceIn(0, 100)
+                    newQuestStats[resourceId] = (current + qa.resourceAmount).coerceIn(0, resourceMax(resourceId))
                 }
                 ActionType.NO_SLEEP -> {
-                    // TD-123: жёсткий фикс — 105 выгорания при >3 ночей
+                    // TD-123: жёсткий фикс — 105 выгорания при >3 ночей.
+                    // TD-133: счётчик ночей живёт в questStats["no_sleep_nights"] и
+                    // должен читаться тем же кодом, который его пишет — иначе правило
+                    // «≥3 ночей → сгорание» мёртво. Пишем В ОБЕИХ ветках.
                     val currentStab = newQuestStats["stability"] ?: 15
                     val currentBurnout = newQuestStats["burnout"] ?: 0
                     val noSleepNights = newQuestStats["no_sleep_nights"] ?: 0
 
                     if (noSleepNights >= 3) {
                         // Принудительное сгорание
-                        newQuestStats["burnout"] = 105 
+                        newQuestStats["burnout"] = BURNOUT_LETHAL
                         newQuestStats["energy"] = 0
                         newQuestStats["can_do_evening"] = 0
-                        noSleepMessage = "Ночей без сна: $noSleepNights (≥3). Выгорание критическое (+25🔥)."
+                        noSleepMessage = "Ночей без сна: $noSleepNights (≥3). Выгорание критическое ($BURNOUT_LETHAL🔥)."
                     } else {
                         if (currentStab >= qa.threshold) {
                             // УСПЕХ
                             newQuestStats["energy"] = 30
-                            newQuestStats["burnout"] = currentBurnout + 25
+                            newQuestStats["burnout"] = currentBurnout + BURNOUT_PER_NIGHT
                             newQuestStats["can_do_evening"] = 1
                             newQuestStats["sleep_failed"] = 0
-                            noSleepMessage = "Ролл успешен ($currentStab ≥ ${qa.threshold}). Не спал (+25🔥)."
+                            noSleepMessage = "Ролл успешен ($currentStab ≥ ${qa.threshold}). Не спал (+$BURNOUT_PER_NIGHT🔥)."
                         } else {
                             // ПРОВАЛ
                             newQuestStats["energy"] = 60
@@ -615,11 +632,13 @@ class ActivityEngine(
         val burnout = active.questStats["burnout"] ?: 0
         val currentStep = activity.stepById(active.currentStepId)
 
+        // TD-133: НЕ перебрасываем на финальный шаг.
+        // Финальный шаг d5_trigger — CHOICE-шаг с кнопками «Сдать / Не сдавать / Уйти».
+        // Телепорт туда при выгорании давал бы игроку возможность «Сдать» и получить
+        // награду с BURNED_OUT на экране. Само выгорание разрешается в FinaleResolver
+        // (burnout > 100 → BURNED_OUT), а Main.kt уже принудительно показывает результат.
         if (burnout > 100 && currentStep?.phase != StepPhase.FINALE) {
-            val finalStep = activity.steps.firstOrNull { it.phase == StepPhase.FINALE }
-            if (finalStep != null) {
-                return state.withActive(active.copy(currentStepId = finalStep.id))
-            }
+            return state.withActive(active.copy(readyToTurnIn = false))
         }
         return state
     }
@@ -658,6 +677,10 @@ class ActivityEngine(
      * TD-124: симуляция действий ботов при переходе на утро нового дня.
      * Каждый бот с шансом 3% пишет другому боту, с шансом 3% делает полезное/вредное действие.
      * 94% — молчит. Возвращает обновлённые questStats и список строк лога.
+     *
+     * TD-131: в живом логе боты подписаны именами (k0s/mur1/gr1m), а не
+     * внутренними ID bot_1/2/3 — иначе игрок видит безымянных ботов и не
+     * связывает их с командой на финальной сборке.
      */
     private fun simulateBotActions(
         currentQuestStats: Map<String, Int>,
@@ -669,15 +692,18 @@ class ActivityEngine(
         val rng = kotlin.random.Random.Default
 
         listOf("bot_1", "bot_2", "bot_3").forEach { botId ->
+            val botName = botDisplayName(botId)
             val roll = rng.nextInt(100) // 0..99
 
             if (roll < 3) {
                 // 3% шанс: Бот пишет другому боту (тупят или спорят)
-                val otherBot = listOf("bot_1", "bot_2", "bot_3").filter { it != botId }.random(rng)
+                val otherName = botDisplayName(
+                    listOf("bot_1", "bot_2", "bot_3").filter { it != botId }.random(rng)
+                )
                 val dumbPhrases = listOf(
-                    "[$botId] \"@$otherBot, ты опять забыл точку с запятой?\"",
-                    "[$botId] \"@$otherBot, я видел твой коммит. Это было ужасно.\"",
-                    "[$botId] \"@$otherBot, у тебя тесты падают. Я не буду это фиксить.\""
+                    "[$botName] \"@$otherName, ты опять забыл точку с запятой?\"",
+                    "[$botName] \"@$otherName, я видел твой коммит. Это было ужасно.\"",
+                    "[$botName] \"@$otherName, у тебя тесты падают. Я не буду это фиксить.\""
                 )
                 val phrase = dumbPhrases.random(rng)
                 if (currentLog.lastOrNull() != phrase) logs += phrase
@@ -689,10 +715,10 @@ class ActivityEngine(
 
                 val phrase = if (isHelp) {
                     newStats[statToChange] = (newStats[statToChange] ?: 15) + 5
-                    "[$botId] \"@player, я пушнул фикс в '$statToChange'. Вроде собралось.\""
+                    "[$botName] \"@player, я пушнул фикс в '$statToChange'. Вроде собралось.\""
                 } else {
                     newStats[statToChange] = ((newStats[statToChange] ?: 15) - 5).coerceAtLeast(0)
-                    "[$botId] \"@player, кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
+                    "[$botName] \"@player, кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
                 }
                 if (currentLog.lastOrNull() != phrase) logs += phrase
             }
@@ -700,6 +726,14 @@ class ActivityEngine(
         }
 
         return newStats to logs
+    }
+
+    /** TD-131: bot_1/2/3 — внутренние ID (ключи сейва), в UI — имена. */
+    private fun botDisplayName(botId: String): String = when (botId) {
+        "bot_1" -> "k0s"
+        "bot_2" -> "mur1"
+        "bot_3" -> "gr1m"
+        else -> botId
     }
 
     /**
@@ -710,25 +744,25 @@ class ActivityEngine(
         val rng = kotlin.random.Random.Default
         return when {
             choiceId.contains("collect_speed") -> listOf(
-                "[bot_1] \"@player, опять гонишься за скоростью? Не забудь про кэш.\""
+                "[k0s] \"@player, опять гонишься за скоростью? Не забудь про кэш.\""
             )
             choiceId.contains("collect_stability") -> listOf(
-                "[bot_2] \"@player, стабильность — это хорошо. Меньше крашей.\""
+                "[mur1] \"@player, стабильность — это хорошо. Меньше крашей.\""
             )
             choiceId.contains("collect_compat") -> listOf(
-                "[bot_3] \"@player, совместимость? Главное, чтобы мой код не сломало.\""
+                "[gr1m] \"@player, совместимость? Главное, чтобы мой код не сломало.\""
             )
             choiceId.contains("nosleep") -> listOf(
-                "[bot_1] \"@player, ты не спишь? Я тоже. Кофе уже не помогает.\""
+                "[k0s] \"@player, ты не спишь? Я тоже. Кофе уже не помогает.\""
             )
             choiceId.contains("sleep_early") -> listOf(
-                "[bot_2] \"@player, спокойной ночи. Я ещё поковыряюсь.\""
+                "[mur1] \"@player, спокойной ночи. Я ещё поковыряюсь.\""
             )
             choiceId.contains("lie") -> listOf(
-                "[bot_3] \"@player, хм. Ты что-то скрываешь? Ладно, не моё дело.\""
+                "[gr1m] \"@player, хм. Ты что-то скрываешь? Ладно, не моё дело.\""
             )
             rng.nextInt(100) < 30 -> listOf( // 30% шанс на фоновое сообщение
-                "[bot_${rng.nextInt(1, 4)}] \"@player, у меня компилятор опять память жрёт. Кто-нибудь спит?\""
+                "[${botDisplayName("bot_${rng.nextInt(1, 4)}")}] \"@player, у меня компилятор опять память жрёт. Кто-нибудь спит?\""
             )
             else -> emptyList()
         }

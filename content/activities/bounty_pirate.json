@@ -38,5 +38,6 @@
   "giverFacilityId": "earth_government",
   "repeatable": false,
   "version": 1,
+  "hidden": true,
   "tags": ["bounty", "patrol"]
 }

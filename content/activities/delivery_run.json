@@ -41,5 +41,6 @@
   "giverFacilityId": "earth_market",
   "repeatable": false,
   "version": 1,
+  "hidden": true,
   "tags": ["delivery", "diplomatic"]
 }

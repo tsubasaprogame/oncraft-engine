@@ -42,5 +42,6 @@
   "turnInNpcId": "barkeeper",
   "repeatable": true,
   "version": 1,
+  "hidden": true,
   "tags": ["patrol", "contract"]
 }

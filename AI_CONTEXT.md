@@ -30,12 +30,20 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 **МЕХАНИКИ КВЕСТА (corelib)**
 - **Цикл дня:** Утро (действие) → Социалка (1 раз) → Сон → Ночной лор → Следующий день.
 - **STAT_ACTION:** Бросок d20 + модификатор. Делится на криты (19-20), фейлы (1-2) и обычные.
-- **NO_SLEEP:** Ролл Стабильности. Успех — 30 энергии, +25🔥. Провал — 60 энергии, 0🔥.
-- **SET_RESOURCE / ADD_RESOURCE:** Прямое изменение ресурсов (энергия при сне, урон от кражи и т.д.).
+- **NO_SLEEP:** Ролл Стабильности (`Action.threshold`, сейчас 25). Успех — 30 энергии, +25🔥. Провал — 60 энергии, 0🔥. **4-я ночь без сна подряд → burnout = 105 (сгорание).**
+- **SET_RESOURCE / ADD_RESOURCE:** Прямое изменение ресурсов (энергия при сне, урон от кражи и т.д.). Потолок: `burnout` — 200, остальные — 100.
 - **Выгорание (🔥):** Максимум 200. При >100 принудительный финал «Сгорел». Снижается сном.
 - **Social Engine:** 3 бота (k0s, mur1, gr1m). Поддержка `help` (+15 цели), `lie` (+5 себе, риск caught_lying), `steal` (вилка -10..+15, риск caught_stealing), `silent`, `witness`.
+- **Оплата соцде­йствия:** UI (`SocialWizardPanel`) блокирует кнопку по `energy` и `bid`; движок (`SocialSessionOrchestrator`) перепроверяет перед `resolve`.
 - **Боты:** Симуляция пассивного роста статов каждый день (чтобы игрок не тащил их в одиночку).
-- **Финалы (7 шт):** Сгорел, Свой, Вместе, С трещиной, Почти, Провал по предмету, Мёртвый движок. Приоритет строго задан в `FinaleResolver`.
+- **Финалы (7 шт):** Сгорел (>100🔥), Свой (75..100🔥 + caught_lying < 2), Вместе, С трещиной, Почти, Провал по предмету, Мёртвый движок. Приоритет строго задан в `FinaleResolver`.
+
+**ТЕХДОЛГ (предсуществующие поломки, к v14 НЕ относятся)**
+- **TD-140: `questStats` не инициализируется при accept/restart.** Клюжи `bid` / `energy` / статы появляются в `questStats` только после первого изменения. Каждое чтение вынуждено писать fallback `?: statConfig.schema.findParameter(id)?.start ?: resources.findResource(id)?.start ?: 0` — сейчас так в двух местах (`SocialWizardPanel` через `QuestActivityScreen` и `SocialSessionOrchestrator`). Фикс: инициализировать `questStats` из `statConfig` при создании `ActiveActivity` (accept/restart). Пока не сделано — кто добавит новое чтение без fallback, получит рассинхрон UI/движка.
+- **TD-141: `cost.deltas` с отрицательным `burnout`.** Валидация TD-139 фильтрует по `amount < 0`. `burnout` сейчас в cost идёт как `+N` (начисление), поэтому проходит. Если добавят `burnout -N` в cost (снятие как цена) — валидация заблокирует действие при нулевом burnout. Решение на v15: разделить cost и risk в `Action`. cost = только расход, risk = последствия (burnout+, flags+).
+- `:blueprint-engine` тесты не компилируются: `BlueprintSlotsIntegrationTest.kt:107`, `BlueprintSpawnerTest.kt:48` — `No value passed for parameter 'hullRegistry'`. Из-за этого `./gradlew test` падает целиком — гонять тесты надо по модулям (`:activity-engine:test`).
+- `:content-validator` тесты не компилируются: `No parameter with name 'missionIds'` в `BlueprintValidatorTest`, `ContentSnapshotTest`, `DialogueValidatorTest`, `FactionValidatorTest`.
+- Это НЕ регрессии текущих правок — фиксируется, чтобы не искать заново.
 
 **UI КВЕСТА (Compose Desktop)**
 - Терминальный стиль КР2 (тёмный фон, моноширинный шрифт, `TypewriterText`).
@@ -43,7 +51,6 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 - `QuestLogPanel` — отображение `[author]`, `[customer]`, `[compiler]`, `[system]`.
 - `SocialWizardPanel` — 3-шаговый мастер (Выбор бота → Действие → Подтверждение).
 - `StatusPanel` — показывает алерты (низкая стабильность, высокое выгорание).
-- `TeamDebriefPanel` — экран финальной сборки перед сдачей квеста.
 - Защита от мультикликов (`isProcessing` в Compose).
 - Доступ к квестам через HUD (кнопка «Задания») без привязки к станции.
 
@@ -228,7 +235,6 @@ oncraft/
 │   ├── QuestActivityScreen.kt        ← 3-колоночный терминал
 │   ├── SocialWizardPanel.kt          ← 3-шаговый мастер
 │   ├── StatusPanel.kt                ← Алерты
-│   ├── TeamDebriefPanel.kt           ← Финальная сборка
 │   └── Main.kt (HUD Задания, Replay, Finale перехват)
 
 ## 13. КОМАНДЫ

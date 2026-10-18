@@ -20,8 +20,15 @@
     "d3.author_suspects": "Утро. Кофе. n0de молчит. Курсор стоит на строке 1. Ты не двигаешь его. Он не двигается.",
     "d3.author_waits": "Утро. Кофе. Тишина в логе. Ты знаешь, что он ждёт. Он знает, что ты знаешь. Никто не пишет.",
     "d3.default": "Утро. Кофе. Монитор серый.",
+    "d2.author_trusts": "Ты закрываешь глаза. В логе — ответ на твой ответ: 'Тогда работаем вдвоём. Не подведи'. n0de впервые написал не код. Он написал тебе.",
+    "d2.author_suspects": "Ты закрываешь глаза. Свет монитора не гаснет. n0de молчит. Дольше обычного. В логе — только твои строки. Он читает их. Ты знаешь, что читает.",
+    "d2.author_waits": "Ты закрываешь глаза. В логе — пусто. Ни вопроса, ни ответа. Он ждёт, чтобы ты сказал первым. Ты не сказал. Он тоже.",
     "d4.default": "Ночь. Свет монитора. Файл открыт. Курсор на строке 17. Ты не помнишь, как его туда поставил.",
+    "d4.alloc_avoided": "Ты закрываешь глаза. В тишине — вентилятор. n0de ничего не пишет. Но в логе позже мелькнуло: 'Спасибо'. Одно слово. Не про код.",
+    "d4.alloc_told": "Ты закрываешь глаза. В логе — ответ: 'Знал, что тронешь. Все трогают. Хорошо, что сказал'. Это почти уважение. Почти.",
+    "d4.alloc_touched": "Ты закрываешь глаза. В тишине — тишина. n0de замолчал. В логе последняя запись: 'Ну да'. Больше ничего. Ты трогал молча — он тоже молчит.",
     "d5.alloc_touched": "Ночь. Свет монитора. Файл скомпилирован. Ты не помнишь как. Ошибок нет. Это хуже, чем если бы были.",
+    "d5.alloc_told": "Ночь. Свет монитора. Сборка прошла чисто. Слишком чисто. n0de не комментирует — в логе от него одна строка: 'Договорились'.",
     "d5.alloc_avoided": "Ночь. Свет монитора. Файл закрыт. Ты не трогал. Курсор там же, где ты его оставил.",
     "d5.deserted": "Ты вышел. В логе — твой последний коммит. Дата: вчера. Больше ты не пишешь.",
     "d5.default": "Последний день до сдачи. Заказчик придёт завтра. Монитор горит ровно. В логе — две новые записи, обе без имени."
@@ -78,8 +85,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d1_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -111,7 +117,7 @@
         },
         { "id": "d1_nosleep", "text": "Без сна", "nextStepId": "d1_evening",
           "onComplete": [
-            { "type": "NO_SLEEP", "threshold": 40 },
+            { "type": "NO_SLEEP", "threshold": 25 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
@@ -153,8 +159,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d1_evening_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -203,15 +208,14 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d2_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
       "id": "d2_trigger",
       "day": 2,
       "phase": "FORK",
-      "sceneText": "n0de: кто тебя послал?",
+      "sceneText": "n0de: кто тебя послал?\n\nТы знаешь, что он уже видел твой коммит вчера.",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
@@ -272,7 +276,7 @@
         },
         { "id": "d2_nosleep", "text": "Без сна", "nextStepId": "d2_evening",
           "onComplete": [
-            { "type": "NO_SLEEP", "threshold": 40 },
+            { "type": "NO_SLEEP", "threshold": 25 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
@@ -314,8 +318,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d2_evening_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -332,7 +335,7 @@
       "id": "d2_night",
       "day": 2,
       "phase": "NIGHT_LORE",
-      "sceneText": "Ты закрываешь глаза. В тишине — звук вентилятора. n0de не спит. В логе новая запись: 'Я видел твой код. Он как я. Мёртвый, но работающий'.",
+      "sceneText": "Ты закрываешь глаза. В тишине — звук вентилятора. n0de не спит.",
       "condition": { "type": "CHOICE" },
       "choices": [
         { "id": "d2_night_done", "text": "Проснуться", "nextStepId": "d3_morning" }
@@ -342,7 +345,7 @@
       "id": "d3_morning",
       "day": 3,
       "phase": "MORNING",
-      "sceneText": "Утро. Кофе. Монитор серый.\n\nаноним: 3/3. Никаких отклонений.\ncompiler: Ты как Звёздный Гражданин. Уже скоро. Уже 12 лет скоро.",
+      "sceneText": "Утро. Кофе. Монитор серый.\n\nаноним: 3/3. Никаких отклонений.\nk0s: третий день сижу на кофеине. норм.\nmur1: кто-нибудь видел мой бэкап?\ncompiler: Ты как DOOM. Работает на всём. Но никто не знает, зачем.",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
@@ -374,15 +377,14 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d3_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
       "id": "d3_trigger",
       "day": 3,
       "phase": "FORK",
-      "sceneText": "аноним: 3/3. Никаких отклонений.",
+      "sceneText": "аноним: 3/3.\n\nk0s: я запушил то, что просили. Не благодари.\nmur1: тесты зелёные. пока.",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
@@ -434,7 +436,7 @@
         },
         { "id": "d3_nosleep", "text": "Без сна", "nextStepId": "d3_evening",
           "onComplete": [
-            { "type": "NO_SLEEP", "threshold": 40 },
+            { "type": "NO_SLEEP", "threshold": 25 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
@@ -476,8 +478,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d3_evening_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -536,15 +537,14 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d4_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
       "id": "d4_trigger",
       "day": 4,
       "phase": "FORK",
-      "sceneText": "n0de: alloc.c — ловушка. Не трогай.",
+      "sceneText": "n0de: то, что я сказал утром, — правда. Решай сам.",
       "condition": { "type": "CHOICE" },
       "choices": [
         {
@@ -607,7 +607,7 @@
         },
         { "id": "d4_nosleep", "text": "Без сна", "nextStepId": "d4_evening",
           "onComplete": [
-            { "type": "NO_SLEEP", "threshold": 40 },
+            { "type": "NO_SLEEP", "threshold": 25 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
@@ -649,8 +649,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d4_evening_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -667,7 +666,7 @@
       "id": "d4_night",
       "day": 4,
       "phase": "NIGHT_LORE",
-      "sceneText": "Ты закрываешь глаза. В тишине — тишина. n0de замолчал. В логе последняя запись: 'alloc.c — ловушка. Не трогай'. Ты помнишь. Но уже поздно.",
+      "sceneText": "Ты закрываешь глаза. В тишине — тишина.",
       "condition": { "type": "CHOICE" },
       "choices": [
         { "id": "d4_night_done", "text": "Проснуться", "nextStepId": "d5_morning" }
@@ -709,8 +708,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d5_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -720,14 +718,14 @@
       "sceneText": "Ночь. Завтра финальная сдача. Пора спать.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d5_sleep_early", "text": "Рано", "nextStepId": "d5_evening",
+        { "id": "d5_sleep_early", "text": "Рано", "nextStepId": "d5_assembly",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 100 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -15 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         },
-        { "id": "d5_sleep_normal", "text": "Норма", "nextStepId": "d5_evening",
+        { "id": "d5_sleep_normal", "text": "Норма", "nextStepId": "d5_assembly",
           "onComplete": [
             { "type": "SET_RESOURCE", "resourceId": "energy", "resourceAmount": 80 },
             { "type": "ADD_RESOURCE", "resourceId": "burnout", "amount": -10 },
@@ -742,7 +740,7 @@
         },
         { "id": "d5_nosleep", "text": "Без сна", "nextStepId": "d5_evening",
           "onComplete": [
-            { "type": "NO_SLEEP", "threshold": 40 },
+            { "type": "NO_SLEEP", "threshold": 25 },
             { "type": "SET_RESOURCE", "resourceId": "is_half_action", "resourceAmount": 0 }
           ]
         }
@@ -784,8 +782,7 @@
             { "type": "STAT_ACTION", "statId": "speed", "multiplier": -1 },
             { "type": "STAT_ACTION", "statId": "stability", "multiplier": 0 }
           ]
-        },
-        { "id": "d5_evening_read", "text": "Читать лог", "nextStepId": null }
+        }
       ]
     },
     {
@@ -889,7 +886,7 @@
      "extraActionHalf": true},
     {"id": "none",   "name": "Без сна","displayOrder": 4, "energyTomorrow": 30,
      "extraActionFull": true, "requiresRoll": true,
-     "rollStat": "stability", "rollBonusDivisor": 2, "rollThreshold": 20,
+     "rollStat": "stability", "rollThreshold": 25,
      "burnoutGain": 25, "failureEnergy": 60}
   ],
   "bidSpec": {
