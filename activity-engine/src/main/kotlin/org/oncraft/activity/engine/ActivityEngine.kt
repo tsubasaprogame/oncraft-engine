@@ -113,13 +113,16 @@ class ActivityEngine(
             it.type == ActionType.NO_SLEEP
         }
         var state = applyQuestActions(currentState, activityId, questActs, playerId)
-        // TD-124: боты реагируют на действие игрока
-        val botReactions = generateBotReactionToAction(choiceId)
-        if (botReactions.isNotEmpty()) {
-            val freshActive = state.active[activityId] ?: active
-            state = state.withActive(freshActive.copy(
-                botActionsLog = (freshActive.botActionsLog + botReactions).takeLast(50)
-            ))
+        // TD-124: боты реагируют на действие игрока (только с шансом 15%)
+        val rng = kotlin.random.Random.Default
+        if (rng.nextInt(100) < 15) {
+            val botReactions = generateBotReactionToAction(choiceId)
+            if (botReactions.isNotEmpty()) {
+                val freshActive = state.active[activityId] ?: active
+                state = state.withActive(freshActive.copy(
+                    botActionsLog = (freshActive.botActionsLog + botReactions).takeLast(50)
+                ))
+            }
         }
         // TD-128: мгновенная смерть при Выгорании > 100
         state = checkBurnoutDeath(state, activityId, activity)
@@ -169,7 +172,7 @@ class ActivityEngine(
             var botLogs = emptyList<String>()
             if (dayChanged) {
                 updatedBotStats = simulateBotNight(freshActive.botStats, newDay)
-                val (qs, logs) = simulateBotActions(freshActive.questStats, newDay)
+                val (qs, logs) = simulateBotActions(freshActive.questStats, newDay, freshActive.botActionsLog)
                 updatedQuestStats = qs
                 botLogs = logs
             }
@@ -658,7 +661,8 @@ class ActivityEngine(
      */
     private fun simulateBotActions(
         currentQuestStats: Map<String, Int>,
-        day: Int
+        day: Int,
+        currentLog: List<String>
     ): Pair<Map<String, Int>, List<String>> {
         val newStats = currentQuestStats.toMutableMap()
         val logs = mutableListOf<String>()
@@ -675,20 +679,22 @@ class ActivityEngine(
                     "[$botId] \"@$otherBot, я видел твой коммит. Это было ужасно.\"",
                     "[$botId] \"@$otherBot, у тебя тесты падают. Я не буду это фиксить.\""
                 )
-                logs += dumbPhrases.random(rng)
+                val phrase = dumbPhrases.random(rng)
+                if (currentLog.lastOrNull() != phrase) logs += phrase
 
             } else if (roll < 6) {
                 // 3% шанс: Бот делает полезное/вредное действие и пишет об этом
                 val isHelp = rng.nextBoolean()
                 val statToChange = listOf("stability", "speed", "compat").random(rng)
 
-                if (isHelp) {
+                val phrase = if (isHelp) {
                     newStats[statToChange] = (newStats[statToChange] ?: 15) + 5
-                    logs += "[$botId] \"@player, я пушнул фикс в '$statToChange'. Вроде собралось.\""
+                    "[$botId] \"@player, я пушнул фикс в '$statToChange'. Вроде собралось.\""
                 } else {
                     newStats[statToChange] = ((newStats[statToChange] ?: 15) - 5).coerceAtLeast(0)
-                    logs += "[$botId] \"@player, кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
+                    "[$botId] \"@player, кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
                 }
+                if (currentLog.lastOrNull() != phrase) logs += phrase
             }
             // В остальных 94% случаев бот просто молчит
         }
