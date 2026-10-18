@@ -85,8 +85,8 @@ object QuestLogBuilder {
             }
         }
 
-        return entries.sortedWith(
-            compareBy({ it.day }, { it.voice.ordinal })
-        )
+        return entries.filter {
+            it.voice == Voice.AUTHOR || it.voice == Voice.CUSTOMER || it.voice == Voice.COMPILER
+        }.sortedWith(compareBy({ it.day }, { it.voice.ordinal }))
     }
 }

@@ -1,29 +1,21 @@
 package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.shape.RoundedCornerShape
 import org.oncraft.player.model.PlayerState
 import org.oncraft.ship.model.ShipInstance
 
@@ -56,195 +48,93 @@ fun PlayerHud(
     hasEnemies: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    // Тонкая полоска на весь экран
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xCC0B1020))
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .height(48.dp)
+            .background(Color(0xFF1E1E1E))
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        // ── ЛЕВАЯ ЧАСТЬ: Навигация и локация ──
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Локация
             Text(
-                text = "${messages.get("ui.pilot")}: ${playerState.name}",
-                color = Color(0xFFB0C4DE),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
+                text = breadcrumb.ifBlank { "${messages.get("ui.pilot")}: ${playerState.name}" },
+                color = Color(0xFF80CBC4),
+                fontSize = 12.sp
             )
-            Text(
-                text = "${ship.name}",
-                color = Color(0xFF4FC3F7),
-                fontSize = 13.sp
-            )
-            Spacer(Modifier.width(8.dp))
+
+            // Компактные кнопки навигации
             if (onMissionsClick != null) {
-                SoundButton(
-                    onClick = onMissionsClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("📋 ${messages.get("ui.missions_short")}", fontSize = 10.sp)
+                SoundButton(onClick = onMissionsClick) {
+                    Text("📋 ${messages.get("ui.missions_short")}", fontSize = 12.sp, color = Color.White)
                 }
-                Spacer(Modifier.width(8.dp))
             }
             if (onShipClick != null) {
-                SoundButton(
-                    onClick = onShipClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("🛸 ${messages.get("ui.ship_short")}", fontSize = 10.sp)
+                SoundButton(onClick = onShipClick) {
+                    Text("🚀 ${messages.get("ui.ship_short")}", fontSize = 12.sp, color = Color.White)
                 }
-                Spacer(Modifier.width(8.dp))
             }
             if (onCenterClick != null) {
-                SoundButton(
-                    onClick = onCenterClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("◎ ${messages.get("ui.center_short")}", fontSize = 10.sp)
-                }
-                Spacer(Modifier.width(4.dp))
-            }
-            if (onCenterNearestEnemy != null) {
-                SoundButton(
-                    onClick = onCenterNearestEnemy,
-                    enabled = hasEnemies,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("▲ ${messages.get("ui.enemy_near_short")}", fontSize = 10.sp)
-                }
-                Spacer(Modifier.width(4.dp))
-            }
-            if (onCenterFarthestEnemy != null) {
-                SoundButton(
-                    onClick = onCenterFarthestEnemy,
-                    enabled = hasEnemies,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text("▼ ${messages.get("ui.enemy_far_short")}", fontSize = 10.sp)
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-            // c.8.3: EN-кнопка убрана — язык в Settings (⚙).
-        }
-        if (onTurnClick != null) {
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val resolving = worldPhase == org.oncraft.session.api.WorldPhase.RESOLVING
-                Text(
-                    text = if (resolving) messages.get("ui.turn_running")
-                    else messages.get("ui.turn_planning"),
-                    color = Color(0xFF9E9E9E),
-                    fontSize = 11.sp
-                )
-                Spacer(Modifier.width(8.dp))
-                SoundButton(
-                    onClick = onTurnClick,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (resolving) messages.get("ui.turn_break")
-                        else messages.get("ui.turn_start"),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (onToggleAutoContinue != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .background(
-                                if (autoContinue) Color(0xFF6A5AE0) else Color(0x33FFFFFF),
-                                androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
-                            )
-                            .pointerInput(Unit) {
-                                detectTapGestures { onToggleAutoContinue() }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (autoContinue) {
-                            Text("✓", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "Auto",
-                        color = Color(0xFFB0C4DE),
-                        fontSize = 12.sp,
-                        modifier = Modifier.pointerInput(Unit) {
-                            detectTapGestures { onToggleAutoContinue() }
-                        }
-                    )
+                SoundButton(onClick = onCenterClick) {
+                    Text("🎯", fontSize = 12.sp, color = Color.White)
                 }
             }
         }
-        // c.3.2: игровое время.
-        if (gameTime != null) {
-            Spacer(Modifier.height(4.dp))
-            androidx.compose.foundation.layout.Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "⏱ $gameTime",
-                    color = Color(0xFFFFD54F),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                if (onSettingsClick != null) {
-                    Spacer(Modifier.width(8.dp))
-                    SoundButton(
-                        onClick = onSettingsClick,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text("\u2699 ${messages.get("ui.settings_short")}", fontSize = 10.sp)
-                    }
-                }
-            }
-        }
-        if (breadcrumb.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = breadcrumb,
-                color = Color(0xFF9E9E9E),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Normal
-            )
-        }
-        if (activeMissions.isNotEmpty()) {
-            Spacer(Modifier.height(2.dp))
-            activeMissions.take(3).forEach { line ->
-                Text(
-                    text = line,
-                    color = Color(0xFF80CBC4),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Normal
-                )
-            }
-            if (activeMissions.size > 3) {
-                Text(
-                    text = "... +${activeMissions.size - 3}",
-                    color = Color(0xFF616161),
-                    fontSize = 10.sp
-                )
-            }
-        }
-        // TD-21.1: tracked Activities (Skyrim-style HUD).
-        if (trackedActivities.isNotEmpty()) {
-            Spacer(Modifier.height(2.dp))
-            trackedActivities.forEach { line ->
-                Text(
-                    text = "◉ $line",
-                    color = Color(0xFFFFD54F),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Normal
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
+
+        // ── ЦЕНТРАЛЬНАЯ ЧАСТЬ: Время и Ход ──
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (gameTime != null) {
+                Text(gameTime, color = Color.White, fontSize = 12.sp)
+            }
+
+            if (onTurnClick != null) {
+                SoundButton(onClick = onTurnClick) {
+                    val resolving = worldPhase == org.oncraft.session.api.WorldPhase.RESOLVING
+                    val text = if (resolving) messages.get("ui.turn_break")
+                               else messages.get("ui.turn_start")
+                    Text(text, fontSize = 12.sp, color = Color(0xFFFFD54F))
+                }
+            }
+
+            if (onToggleAutoContinue != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = autoContinue,
+                        onCheckedChange = { onToggleAutoContinue() },
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = 0.7f
+                            scaleY = 0.7f
+                        },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = Color(0xFF80CBC4),
+                            uncheckedColor = Color.Gray
+                        )
+                    )
+                    Text("Auto", color = Color.Gray, fontSize = 11.sp)
+                }
+            }
+
+            if (onSettingsClick != null) {
+                SoundButton(onClick = onSettingsClick) {
+                    Text("⚙️", fontSize = 12.sp, color = Color.Gray)
+                }
+            }
+        }
+
+        // ── ПРАВАЯ ЧАСТЬ: Ресурсы ──
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
                 text = "${messages.get("ui.credits")}: ${playerState.credits}",
@@ -252,22 +142,19 @@ fun PlayerHud(
                 fontSize = 12.sp
             )
             Text(
-                text = "${messages.get("ui.hp")}: ${ship.hullHp}/${ship.maxHullHp}  ${messages.get("ui.shield")}: ${ship.shieldHp}/${ship.maxShieldHp}",
+                text = "${messages.get("ui.hp")}: ${ship.hullHp}/${ship.maxHullHp}",
+                color = Color(0xFF66BB6A),
+                fontSize = 12.sp
+            )
+            Text(
+                text = "${messages.get("ui.shield")}: ${ship.shieldHp}/${ship.maxShieldHp}",
                 color = Color(0xFF80CBC4),
                 fontSize = 12.sp
             )
             Text(
                 text = "${messages.get("ui.fuel")}: ${"%.1f".format(ship.fuel)}/${"%.1f".format(ship.maxFuel)}",
-                color = Color(0xFFFFA726),
+                color = Color(0xFFFFB74D),
                 fontSize = 12.sp
-            )
-        }
-        if (playerState.reputation.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "${messages.get("ui.rep")}: " + playerState.reputation.entries.joinToString("  ") { "${it.key}: ${it.value}" },
-                color = Color(0xFFCE93D8),
-                fontSize = 11.sp
             )
         }
     }

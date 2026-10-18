@@ -128,11 +128,27 @@ class SocialSessionOrchestrator(
                 if (result.action == SocialActionId.STEAL) extraFlags.add("stole_something")
                 if (result.action == SocialActionId.LIE) extraFlags.add("lied_something")
                 
-                val newQuestStats = socialApplied.playerStats + (usedKey to 1) + caughtBurnout
+                // TD-124: сообщения в чат при социальном действии
+                val playerMessage = "[player] \"@${targetId ?: "всем"} ${result.action.raw}\""
+
+                val botReactions = mutableListOf<String>()
+                if (kotlin.random.Random.nextInt(100) < 50) {
+                    val reply = when (result.action.raw) {
+                        "help" -> "Спасибо за помощь. Записал в лог."
+                        "lie" -> "Ты что-то недоговариваешь? Ладно."
+                        "steal" -> "У меня странное чувство, что мой код уменьшился..."
+                        else -> "Принято."
+                    }
+                    botReactions += "[$targetId] \"$reply\""
+                }
                 
+                val newQuestStats = socialApplied.playerStats + (usedKey to 1) + caughtBurnout
+                val newChatLog = (act.botActionsLog + playerMessage + botReactions).takeLast(50)
+
                 val updatedActivity = act.copy(
                     questStats = newQuestStats,
-                    botStats = socialApplied.botStats
+                    botStats = socialApplied.botStats,
+                    botActionsLog = newChatLog
                 )
 
                 applied = true

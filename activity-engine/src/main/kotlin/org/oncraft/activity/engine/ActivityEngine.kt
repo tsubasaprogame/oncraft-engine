@@ -103,7 +103,7 @@ class ActivityEngine(
         val actions = mutableListOf<Action>()
         val rewards = mutableListOf<Reward>()
 
-        // TD-22-quest-corelib: применяем choice.onComplete (quest-actions → ActivityState).
+        // TD-124: применяем choice.onComplete (quest-actions → ActivityState).
         // Действия сна (NO_SLEEP, STAT_ACTION и т.д.) висят на кнопках — choice.onComplete,
         // а не на step.onComplete (который пуст для шагов со choices).
         val (questActs, playerActs) = choice.onComplete.partition {
@@ -113,6 +113,14 @@ class ActivityEngine(
             it.type == ActionType.NO_SLEEP
         }
         var state = applyQuestActions(currentState, activityId, questActs, playerId)
+        // TD-124: боты реагируют на действие игрока
+        val botReactions = generateBotReactionToAction(choiceId)
+        if (botReactions.isNotEmpty()) {
+            val freshActive = state.active[activityId] ?: active
+            state = state.withActive(freshActive.copy(
+                botActionsLog = (freshActive.botActionsLog + botReactions).takeLast(50)
+            ))
+        }
         // TD-128: мгновенная смерть при Выгорании > 100
         state = checkBurnoutDeath(state, activityId, activity)
         actions += playerActs
@@ -153,18 +161,25 @@ class ActivityEngine(
             // TD-124: симуляция ботов при переходе на утро нового дня
             val freshStep = activity.stepById(nextStepId)
             val newDay = freshStep?.day ?: 0
-            val isMorningTransition = nextStepId.contains("_morning") || nextStepId.contains("_sleep")
+            val isMorningTransition = nextStepId.contains("_morning")
             val dayChanged = isMorningTransition && newDay > 1
 
             var updatedBotStats = freshActive.botStats
+            var updatedQuestStats = freshActive.questStats
+            var botLogs = emptyList<String>()
             if (dayChanged) {
                 updatedBotStats = simulateBotNight(freshActive.botStats, newDay)
+                val (qs, logs) = simulateBotActions(freshActive.questStats, newDay)
+                updatedQuestStats = qs
+                botLogs = logs
             }
 
             state.withActive(freshActive.copy(
                 currentStepId = nextStepId,
                 progress = 0,
                 botStats = updatedBotStats,
+                questStats = updatedQuestStats,
+                botActionsLog = (freshActive.botActionsLog + botLogs).takeLast(50)
             ))
         }
 
@@ -559,12 +574,14 @@ class ActivityEngine(
                             newQuestStats["energy"] = 30
                             newQuestStats["burnout"] = currentBurnout + 25
                             newQuestStats["can_do_evening"] = 1
+                            newQuestStats["sleep_failed"] = 0
                             noSleepMessage = "Ролл успешен ($currentStab ≥ ${qa.threshold}). Не спал (+25🔥)."
                         } else {
                             // ПРОВАЛ
                             newQuestStats["energy"] = 60
-                            newQuestStats["burnout"] = currentBurnout // Без выгорания
+                            newQuestStats["burnout"] = currentBurnout
                             newQuestStats["can_do_evening"] = 0
+                            newQuestStats["sleep_failed"] = 1
                             noSleepMessage = "Ролл провален ($currentStab < ${qa.threshold}). Уснул на 4 часа (+0🔥)."
                         }
                         newQuestStats["no_sleep_nights"] = noSleepNights + 1
@@ -631,6 +648,85 @@ class ActivityEngine(
             bot[statToLose] = (loseVal - 4).coerceAtLeast(0)
 
             bot.toMap()
+        }
+    }
+
+    /**
+     * TD-124: симуляция действий ботов при переходе на утро нового дня.
+     * Каждый бот с шансом 15% помогает/крадёт/шумит.
+     * Возвращает обновлённые questStats и список строк лога.
+     */
+    private fun simulateBotActions(
+        currentQuestStats: Map<String, Int>,
+        day: Int
+    ): Pair<Map<String, Int>, List<String>> {
+        val newStats = currentQuestStats.toMutableMap()
+        val logs = mutableListOf<String>()
+        val rng = kotlin.random.Random.Default
+
+        val genericPhrases = listOf(
+            "[bot_1] \"@player, у меня компилятор опять память жрёт. Кто-нибудь спит?\"",
+            "[bot_2] \"@player, я закоммитил в main. Надеюсь, ничего не сломал.\"",
+            "[bot_3] \"@player, кто трогал мой alloc.c? Признавайтесь.\"",
+            "[bot_1] \"@player, тесты падают. Опять.\"",
+            "[bot_2] \"@player, может, кофе? Я уже третью чашку.\""
+        )
+
+        listOf("bot_1", "bot_2", "bot_3").forEach { botId ->
+            // Шанс активности 15%
+            if (rng.nextInt(100) < 15) {
+                val action = rng.nextInt(3)
+                val statToChange = listOf("stability", "speed", "compat").random(rng)
+
+                when (action) {
+                    0 -> { // Помощь
+                        newStats[statToChange] = (newStats[statToChange] ?: 15) + 5
+                        logs += "[$botId] \"Пушнул фикс в '$statToChange'. Вроде собралось.\""
+                    }
+                    1 -> { // Кража
+                        newStats[statToChange] = ((newStats[statToChange] ?: 15) - 5).coerceAtLeast(0)
+                        logs += "[$botId] \"Кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
+                    }
+                    2 -> { // Фоновое сообщение
+                        logs += genericPhrases.random(rng)
+                    }
+                }
+            }
+        }
+
+        // Не спамим — если все промолчали, оставляем пустой лог
+        return newStats to logs
+    }
+
+    /**
+     * TD-124: генерация реакции ботов на действие игрока.
+     * Возвращает список строк в формате "[bot_X] \"текст\"".
+     */
+    private fun generateBotReactionToAction(choiceId: String): List<String> {
+        val rng = kotlin.random.Random.Default
+        return when {
+            choiceId.contains("collect_speed") -> listOf(
+                "[bot_1] \"@player, опять гонишься за скоростью? Не забудь про кэш.\""
+            )
+            choiceId.contains("collect_stability") -> listOf(
+                "[bot_2] \"@player, стабильность — это хорошо. Меньше крашей.\""
+            )
+            choiceId.contains("collect_compat") -> listOf(
+                "[bot_3] \"@player, совместимость? Главное, чтобы мой код не сломало.\""
+            )
+            choiceId.contains("nosleep") -> listOf(
+                "[bot_1] \"@player, ты не спишь? Я тоже. Кофе уже не помогает.\""
+            )
+            choiceId.contains("sleep_early") -> listOf(
+                "[bot_2] \"@player, спокойной ночи. Я ещё поковыряюсь.\""
+            )
+            choiceId.contains("lie") -> listOf(
+                "[bot_3] \"@player, хм. Ты что-то скрываешь? Ладно, не моё дело.\""
+            )
+            rng.nextInt(100) < 30 -> listOf( // 30% шанс на фоновое сообщение
+                "[bot_${rng.nextInt(1, 4)}] \"@player, у меня компилятор опять память жрёт. Кто-нибудь спит?\""
+            )
+            else -> emptyList()
         }
     }
 }

@@ -1371,7 +1371,8 @@ navState.currentFacilityId = null
                                                             a.copy(
                                                                 questStats = emptyMap(),
                                                                 botStats = emptyMap(),
-                                                                currentStepId = firstStepId
+                                                                currentStepId = firstStepId,
+                                                                botActionsLog = emptyList()
                                                             )
                                                         } else a
                                                     }
@@ -1605,15 +1606,31 @@ navState.currentFacilityId = null
                                                   "steal.bot_1" -> "[bot_1 (k0s)] \"Ты взял. Я запомнил.\""
                                                   else -> null
                                               }
-                                              if (reply != null) {
-                                                  botReplies.add(
-                                                      org.oncraft.activity.model.LogEntry(
-                                                          day = currentStepDay,
-                                                          text = reply,
-                                                          voice = org.oncraft.activity.model.Voice.SYSTEM
-                                                      )
-                                                  )
-                                              }
+                                               if (reply != null) {
+                                                   botReplies.add(
+                                                       org.oncraft.activity.model.LogEntry(
+                                                           day = currentStepDay,
+                                                           text = reply,
+                                                           voice = org.oncraft.activity.model.Voice.SYSTEM
+                                                       )
+                                                   )
+                                               }
+
+                                               // TD-126: запись в лог при поимке
+                                               if (socialEvent.wasCaught) {
+                                                   val caughtMessage = when (socialEvent.caughtFlag) {
+                                                       "caught_lying" -> "[system] Тебя поймали на лжи! Выгорание +20."
+                                                       "caught_stealing" -> "[system] Тебя поймали на краже! Выгорание +20."
+                                                       else -> "[system] Тебя поймали с поличным! Выгорание +20."
+                                                   }
+                                                   botReplies.add(
+                                                       org.oncraft.activity.model.LogEntry(
+                                                           day = currentStepDay,
+                                                           text = caughtMessage,
+                                                           voice = org.oncraft.activity.model.Voice.SYSTEM
+                                                       )
+                                                   )
+                                               }
                                           }
                                       }
                                       // Cleanup: clear on activity change
