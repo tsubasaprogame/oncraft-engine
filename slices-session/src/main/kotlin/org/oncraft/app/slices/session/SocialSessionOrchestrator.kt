@@ -123,6 +123,11 @@ class SocialSessionOrchestrator(
                     emptyMap()
                 }
                 
+                // TD-127: скрытые флаги — запоминаем факт действия (даже если не поймали)
+                val extraFlags = mutableSetOf<String>()
+                if (result.action == SocialActionId.STEAL) extraFlags.add("stole_something")
+                if (result.action == SocialActionId.LIE) extraFlags.add("lied_something")
+                
                 val newQuestStats = socialApplied.playerStats + (usedKey to 1) + caughtBurnout
                 
                 val updatedActivity = act.copy(
@@ -132,7 +137,7 @@ class SocialSessionOrchestrator(
 
                 applied = true
                 state.copy(
-                    flags = socialApplied.flags,
+                    flags = socialApplied.flags + extraFlags,
                     activities = state.activities.copy(
                         active = state.activities.active + (activityId to updatedActivity)
                     )

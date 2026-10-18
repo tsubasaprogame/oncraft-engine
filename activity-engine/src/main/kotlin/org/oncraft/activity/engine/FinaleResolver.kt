@@ -55,8 +55,10 @@ object FinaleResolver {
 
             val burnout = active.questStats["burnout"] ?: 0
             val caughtLyingCount = playerFlags.count { it == "caught_lying" }
-            val hasStolen = playerFlags.contains("caught_stealing")
-            val isClean = caughtLyingCount == 0 && !hasStolen
+            // TD-127: скрытые флаги — даже если не поймали, факт действия считается
+            val hasLied = playerFlags.contains("lied_something") || playerFlags.contains("caught_lying")
+            val hasStolen = playerFlags.contains("stole_something") || playerFlags.contains("caught_stealing")
+            val isClean = !hasLied && !hasStolen
 
             println("[FinaleResolver] Called! PlayerMinParam: $playerMinParam, TeamSum: $teamSum, Burnout: $burnout, Threshold: $teamThreshold, ActiveParams: ${activeParams.map { it.id.raw }}")
             println("[FinaleResolver] playerSum=$playerSum, botSum=$botSum, caughtLying=$caughtLyingCount, hasStolen=$hasStolen, isClean=$isClean")
