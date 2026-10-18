@@ -12,10 +12,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.oncraft.social.model.SocialActionId
 import org.oncraft.social.model.SocialActionSpec
-import org.oncraft.social.model.SocialEffectTarget
 import org.oncraft.social.model.SocialConfig
-import org.oncraft.stat.model.StatConfig
+import org.oncraft.social.model.SocialEffectTarget
 
 sealed interface WizardStep {
     data object SelectTarget : WizardStep
@@ -26,7 +26,6 @@ sealed interface WizardStep {
 @Composable
 fun SocialWizardPanel(
     socialConfig: SocialConfig,
-    statConfig: StatConfig,
     candidates: List<String>,
     isUsedToday: Boolean,
     currentEnergy: Int,
@@ -38,13 +37,9 @@ fun SocialWizardPanel(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(rememberScrollState()) // Скролл на случай, если экран маленький
     ) {
-        Text(
-            "СОЦИАЛЬНОЕ",
-            color = Color.Gray, fontSize = 12.sp,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        Text("СОЦИАЛЬНОЕ", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
 
         if (isUsedToday) {
             Text("✓ использовано сегодня", color = Color(0xFF66BB6A), fontSize = 13.sp)
@@ -52,109 +47,118 @@ fun SocialWizardPanel(
         }
 
         when (val current = step) {
+            // ШАГ 1: ВЫБОР БОТА (или Молчания)
             is WizardStep.SelectTarget -> {
-                Text("Кому пишешь?", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+                Text("Кому пишешь?", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                
+                // Список ботов
                 candidates.forEach { botId ->
-                    val profile = botProfile(botId)
                     SoundButton(
                         onClick = { step = WizardStep.SelectAction(botId) },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(botId, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(profile, color = Color.LightGray, fontSize = 11.sp)
+                        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                            Text(botId, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(botProfile(botId), color = Color.LightGray, fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                // ВЫНОСИМ "МОЛЧАТЬ" СЮДА
+                val silentAction = socialConfig.schema.findAction(SocialActionId.SILENT)
+                if (silentAction != null) {
+                    Spacer(Modifier.height(8.dp))
+                    SoundButton(
+                        onClick = { step = WizardStep.Confirm(null, silentAction) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                            Text(silentAction.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("0 E | 0 💰 | ничего не делать", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }
             }
 
+            // ШАГ 2: ВЫБОР ДЕЙСТВИЯ (без Молчания, оно уже выбрано)
             is WizardStep.SelectAction -> {
-                Text("Что делаешь с ${current.targetId ?: "всеми"}?", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
-                socialConfig.schema.actions.sortedBy { it.displayOrder }.forEach { action ->
-                    val cost = action.cost.deltas.find { it.id.raw == "energy" }?.amount?.times(-1) ?: 0
-                    val canAfford = currentEnergy >= cost
-                    SoundButton(
-                        onClick = { if (canAfford) step = WizardStep.Confirm(current.targetId, action) },
-                        enabled = canAfford,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                            horizontalAlignment = Alignment.Start
+                Text("Что делаешь с ${current.targetId ?: "—"}?", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                
+                socialConfig.schema.ordered()
+                    .filter { it.id != SocialActionId.SILENT } // Убираем Молчание из этого списка
+                    .forEach { action ->
+                        val cost = action.cost.deltas.find { it.id.raw == "energy" }?.amount?.times(-1) ?: 0
+                        val canAfford = currentEnergy >= cost
+                        
+                        SoundButton(
+                            onClick = { if (canAfford) step = WizardStep.Confirm(current.targetId, action) },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                         ) {
-                            Text(action.name, color = if (canAfford) Color.White else Color.Gray)
-                            val details = formatActionDetails(action)
-                            if (details.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(action.name, color = if (canAfford) Color.White else Color.Gray, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = details,
-                                    color = Color(0xFF9E9E9E),
+                                    text = formatActionDetails(action),
+                                    color = if (canAfford) Color(0xFF9E9E9E) else Color(0xFFEF5350),
                                     fontSize = 11.sp
                                 )
                             }
                         }
                     }
-                }
+                
+                // Кнопка Назад (в едином фиолетовом стиле)
                 SoundButton(
                     onClick = { step = WizardStep.SelectTarget },
-                    modifier = Modifier.padding(top = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors()
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                 ) {
-                    Text("← Назад", color = Color.Gray)
+                    Text("← Назад", color = Color.White, fontSize = 13.sp)
                 }
             }
 
+            // ШАГ 3: ПОДТВЕРЖДЕНИЕ
             is WizardStep.Confirm -> {
-                Text("Подтвердить:", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
-                Text("Цель: ${current.targetId ?: "—"}", color = Color.LightGray, fontSize = 13.sp)
-                Text("Действие: ${current.action.name}", color = Color.LightGray, fontSize = 13.sp)
+                Text("Подтвердить:", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                Text("Цель: ${current.targetId ?: "—"}", color = Color.LightGray, fontSize = 12.sp)
+                Text("Действие: ${current.action.name}", color = Color.LightGray, fontSize = 12.sp)
                 
                 val details = formatActionDetails(current.action)
                 if (details.isNotEmpty()) {
                     Text(
                         text = details,
-                        color = Color(0xFF9E9E9E),
+                        color = Color(0xFFFFB74D),
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
                     )
                 }
                 
-                Spacer(Modifier.height(16.dp))
+                SoundButton(
+                    onClick = {
+                        onConfirm(current.targetId, current.action)
+                        step = WizardStep.SelectTarget
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Подтвердить", color = Color.White)
+                }
                 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoundButton(
-                        onClick = {
-                            onConfirm(current.targetId, current.action)
-                            // Сброс произойдёт автоматически, когда isUsedToday станет true.
-                            // Если произойдёт ошибка, игрок останется на экране подтверждения.
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Подтвердить", color = Color.White)
-                    }
-                    SoundButton(
-                        onClick = { step = WizardStep.SelectAction(current.targetId) },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.outlinedButtonColors()
-                    ) {
-                        Text("Отмена", color = Color.Gray)
-                    }
+                // Отмена тоже фиолетовая
+                SoundButton(
+                    onClick = { 
+                        // Если это было "Молчать" (без цели), возвращаем на шаг 1. Иначе на шаг 2.
+                        if (current.targetId == null) step = WizardStep.SelectTarget 
+                        else step = WizardStep.SelectAction(current.targetId)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) {
+                    Text("Отмена", color = Color.White)
                 }
             }
         }
     }
 }
 
-private fun botProfile(botId: String): String = when (botId) {
-    "bot_1" -> "k0s: быстрый, нестабильный"
-    "bot_2" -> "mur1: стабильный, медленный"
-    "bot_3" -> "gr1m: автономный, параноик"
-    else -> "неизвестный разработчик"
-}
-
-/**
- * Форматирует стоимость и эффекты действия для отображения на кнопке.
- * Пример: "-15E, -5💰 | +15 ему"
- */
 fun formatActionDetails(action: SocialActionSpec): String {
     val costs = action.cost.deltas.joinToString(", ") { delta ->
         val icon = when (delta.id.raw) {
@@ -179,6 +183,13 @@ fun formatActionDetails(action: SocialActionSpec): String {
     val parts = mutableListOf<String>()
     if (costs.isNotEmpty()) parts.add(costs)
     if (effects.isNotEmpty()) parts.add(effects)
-
+    
     return if (parts.isEmpty()) "" else parts.joinToString(" | ")
+}
+
+private fun botProfile(botId: String): String = when (botId) {
+    "bot_1" -> "k0s: быстрый, нестабильный"
+    "bot_2" -> "mur1: стабильный, медленный"
+    "bot_3" -> "gr1m: автономный, параноик"
+    else -> "неизвестный разработчик"
 }
