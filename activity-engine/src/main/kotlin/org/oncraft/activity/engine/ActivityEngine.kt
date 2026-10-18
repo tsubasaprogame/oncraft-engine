@@ -675,8 +675,11 @@ class ActivityEngine(
 
     /**
      * TD-124: симуляция действий ботов при переходе на утро нового дня.
-     * Каждый бот с шансом 3% пишет другому боту, с шансом 3% делает полезное/вредное действие.
-     * 94% — молчит. Возвращает обновлённые questStats и список строк лога.
+     * TD-192: болтливость поднята с 3% до 5%:
+     *  - 5% — бот пишет другому боту (раньше 3%);
+     *  - 5% — бот делает полезное/вредное действие (раньше 3%);
+     *  - 90% — молчит (было 94%).
+     * Возвращает обновлённые questStats и список строк лога.
      *
      * TD-131: в живом логе боты подписаны именами (k0s/mur1/gr1m), а не
      * внутренними ID bot_1/2/3 — иначе игрок видит безымянных ботов и не
@@ -691,12 +694,16 @@ class ActivityEngine(
         val logs = mutableListOf<String>()
         val rng = kotlin.random.Random.Default
 
+        // TD-192: пороги болтливости ботов. 5 + 5 = 10% активности, 90% молчания.
+        val chatterThreshold = 5
+        val actionThreshold = 10
+
         listOf("bot_1", "bot_2", "bot_3").forEach { botId ->
             val botName = botDisplayName(botId)
             val roll = rng.nextInt(100) // 0..99
 
-            if (roll < 3) {
-                // 3% шанс: Бот пишет другому боту (тупят или спорят)
+            if (roll < chatterThreshold) {
+                // 5% шанс: Бот пишет другому боту (тупят или спорят)
                 val otherName = botDisplayName(
                     listOf("bot_1", "bot_2", "bot_3").filter { it != botId }.random(rng)
                 )
@@ -708,8 +715,8 @@ class ActivityEngine(
                 val phrase = dumbPhrases.random(rng)
                 if (currentLog.lastOrNull() != phrase) logs += phrase
 
-            } else if (roll < 6) {
-                // 3% шанс: Бот делает полезное/вредное действие и пишет об этом
+            } else if (roll < actionThreshold) {
+                // 5% шанс: Бот делает полезное/вредное действие и пишет об этом
                 val isHelp = rng.nextBoolean()
                 val statToChange = listOf("stability", "speed", "compat").random(rng)
 
@@ -722,7 +729,7 @@ class ActivityEngine(
                 }
                 if (currentLog.lastOrNull() != phrase) logs += phrase
             }
-            // В остальных 94% случаев бот просто молчит
+            // В остальных 90% случаев бот просто молчит
         }
 
         return newStats to logs

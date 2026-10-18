@@ -699,7 +699,10 @@ fun TerminalStream(
         leaving.value.forEachIndexed { index, entry ->
             TerminalEntryView(
                 activityId = activityId,
-                entry = entry,
+                // TD-190: у уходящего блока ДОЛЖЕН быть другой ключ композиции.
+                // Иначе Compose переиспользует слот от живого блока с тем же id,
+                // cursor уже 0 — и пузырь стоит пустым вместо того, чтобы стираться.
+                entry = entry.copy(id = "leaving:${entry.id}"),
                 dimmed = true,
                 animate = false,
                 erasing = true,
@@ -801,7 +804,18 @@ private fun TerminalEntryView(
     //  - печать: cursor растёт до конца текста;
     //  - уход: cursor сразу идёт НАЗАД с текущей позиции — символы
     //    возвращаются, как отменённый ввод, а блок одновременно улетает вверх.
-    val cursor = remember(entry.id) { mutableIntStateOf(0) }
+    // TD-188: единый курсор вместо трёх независимых эффектов.
+    // TD-191: стартовое значение зависит от режима:
+    //  - живой блок — 0, чтобы печатался машинкой;
+    //  - уходящий — полный текст СРАЗУ, иначе первый кадр будет пустым пузырём.
+    val cursor = remember(entry.id) {
+        mutableIntStateOf(if (erasing) entry.text.length else 0)
+    }
+    // TD-190: если Compose отдал слот живому блоку с тем же id,
+    // курсор мог оказаться пустым — добираем при переходе в erasing.
+    LaunchedEffect(erasing) {
+        if (erasing && cursor.intValue == 0) cursor.intValue = entry.text.length
+    }
     // 0..1 — насколько блок «уехал вверх и растворился» при уходе дня.
     val lift = remember(entry.id) { mutableStateOf(0f) }
     // 1 → 0 — «въезд» блока снизу с замедлением.
@@ -833,6 +847,10 @@ private fun TerminalEntryView(
             // Теперь стирание идёт с ФИКСИРОВАННОЙ скоростью —
             // примерно 12 мс на символ, но не дольше 900 мс на блок,
             // а подъём подстраивается под фактическое время стирания.
+            // TD-190: у уходящего блока курсор должен быть ПОЛНЫМ.
+            // Если Compose поднял слот раньше, чем блок допечатался,
+            // cursor может быть 0 — тогда начинаем с полного текста.
+            if (cursor.intValue == 0) cursor.intValue = entry.text.length
             val startLen = cursor.intValue
             if (startLen > 0) {
                 val perChar = (900L / startLen).coerceIn(6L, 14L)
