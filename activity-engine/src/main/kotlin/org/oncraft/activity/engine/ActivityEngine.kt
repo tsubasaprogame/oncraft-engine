@@ -653,8 +653,8 @@ class ActivityEngine(
 
     /**
      * TD-124: симуляция действий ботов при переходе на утро нового дня.
-     * Каждый бот с шансом 15% помогает/крадёт/шумит.
-     * Возвращает обновлённые questStats и список строк лога.
+     * Каждый бот с шансом 3% пишет другому боту, с шансом 3% делает полезное/вредное действие.
+     * 94% — молчит. Возвращает обновлённые questStats и список строк лога.
      */
     private fun simulateBotActions(
         currentQuestStats: Map<String, Int>,
@@ -664,37 +664,35 @@ class ActivityEngine(
         val logs = mutableListOf<String>()
         val rng = kotlin.random.Random.Default
 
-        val genericPhrases = listOf(
-            "[bot_1] \"@player, у меня компилятор опять память жрёт. Кто-нибудь спит?\"",
-            "[bot_2] \"@player, я закоммитил в main. Надеюсь, ничего не сломал.\"",
-            "[bot_3] \"@player, кто трогал мой alloc.c? Признавайтесь.\"",
-            "[bot_1] \"@player, тесты падают. Опять.\"",
-            "[bot_2] \"@player, может, кофе? Я уже третью чашку.\""
-        )
-
         listOf("bot_1", "bot_2", "bot_3").forEach { botId ->
-            // Шанс активности 15%
-            if (rng.nextInt(100) < 15) {
-                val action = rng.nextInt(3)
+            val roll = rng.nextInt(100) // 0..99
+
+            if (roll < 3) {
+                // 3% шанс: Бот пишет другому боту (тупят или спорят)
+                val otherBot = listOf("bot_1", "bot_2", "bot_3").filter { it != botId }.random(rng)
+                val dumbPhrases = listOf(
+                    "[$botId] \"@$otherBot, ты опять забыл точку с запятой?\"",
+                    "[$botId] \"@$otherBot, я видел твой коммит. Это было ужасно.\"",
+                    "[$botId] \"@$otherBot, у тебя тесты падают. Я не буду это фиксить.\""
+                )
+                logs += dumbPhrases.random(rng)
+
+            } else if (roll < 6) {
+                // 3% шанс: Бот делает полезное/вредное действие и пишет об этом
+                val isHelp = rng.nextBoolean()
                 val statToChange = listOf("stability", "speed", "compat").random(rng)
 
-                when (action) {
-                    0 -> { // Помощь
-                        newStats[statToChange] = (newStats[statToChange] ?: 15) + 5
-                        logs += "[$botId] \"Пушнул фикс в '$statToChange'. Вроде собралось.\""
-                    }
-                    1 -> { // Кража
-                        newStats[statToChange] = ((newStats[statToChange] ?: 15) - 5).coerceAtLeast(0)
-                        logs += "[$botId] \"Кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
-                    }
-                    2 -> { // Фоновое сообщение
-                        logs += genericPhrases.random(rng)
-                    }
+                if (isHelp) {
+                    newStats[statToChange] = (newStats[statToChange] ?: 15) + 5
+                    logs += "[$botId] \"@player, я пушнул фикс в '$statToChange'. Вроде собралось.\""
+                } else {
+                    newStats[statToChange] = ((newStats[statToChange] ?: 15) - 5).coerceAtLeast(0)
+                    logs += "[$botId] \"@player, кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
                 }
             }
+            // В остальных 94% случаев бот просто молчит
         }
 
-        // Не спамим — если все промолчали, оставляем пустой лог
         return newStats to logs
     }
 
