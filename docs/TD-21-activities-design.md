@@ -1,5 +1,7 @@
 # TD-21 — Activities: design note
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `ActivityEngine`, `ActivitySlices`, `QuestActivityScreen.kt`; UX-слой сделан (в документе было «не сделан»). 59 тестов в `:activity-engine`.
+
 **Дата:** 2026-09-30
 **Статус:** MVP работает (v8.0). UX-слой не сделан.
 **Образец:** КР2 + Скайрим (журнал + HUD).

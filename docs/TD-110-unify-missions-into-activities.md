@@ -1,5 +1,7 @@
 # TD-110 — Unify missions into activities
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `:mission-model`, `:mission-engine`, `parser-qm`, `parser-qmm`, `ui-cli` удалены; `DialogueValidator.kt:182` явно скипает `StartMission`. В документе стоит «open».
+
 **Статус:** open
 **Создан:** 2026-10-13 (был TD-110-mission-accept-hardening, переформулирован)
 **Оценка:** 5-8 ч (3 фазы)

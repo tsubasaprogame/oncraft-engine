@@ -1,4 +1,6 @@
 TD-22 — Content cleanup
+
+> **Статус (ревизия 2026-10-18):** УСТАРЕЛ — все задачи про content/missions/* и пересмотр mission; missions удалены в TD-110. `find_brother` встречается только в docs.
 Статус: OPEN
 Оценка: 2-3 часа
 Когда: вместе с TD-21

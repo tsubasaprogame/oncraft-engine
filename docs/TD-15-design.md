@@ -1,5 +1,7 @@
 # TD-15 — Разделить LogicTick и RenderFPS
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `object TickConfig` и `TickConfig.LOGIC_HZ` в `:tick-model`; логика отделена от Compose-эффекта.
+
 **Дата:** 2026-09-21
 **Статус:** дизайн
 **Автор:** техлид + Claude

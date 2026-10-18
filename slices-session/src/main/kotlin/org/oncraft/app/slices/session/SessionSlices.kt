@@ -165,7 +165,17 @@ data class SessionSlices(
                 moduleRegistry = registry.module,
                 templateRegistry = registry.template,
             )
-            val moduleWeaponResolver = ModuleWeaponResolver(registry.module)
+            // TD-154: резолвер instanceId → templateId. ShipInstance не хранит
+            // inventory — слот знает только moduleInstanceId, а шаблон лежит
+            // в Inventory игрока (ItemInstance.templateId).
+            val moduleWeaponResolver = ModuleWeaponResolver(
+                moduleRegistry = registry.module,
+                instanceTemplateId = { instanceId ->
+                    val active = (runBlocking { playerEngine.current() } as? Result.Success)
+                        ?.value as? PlayerState.Active
+                    active?.inventory?.find(instanceId)?.templateId
+                },
+            )
 
             val dialogueActionApplier = player.dialogueActionApplierFactory(
                 playerEngine,

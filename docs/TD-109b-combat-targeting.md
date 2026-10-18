@@ -1,5 +1,7 @@
 # TD-109b: Combat Targeting Logic
 
+> **Статус (ревизия 2026-10-18):** НЕ НАЧАТ — `PierceDistributor`/`SplashDistributor`/`ChainDistributor` — 0 вхождений; зависит от TD-108a.
+
 **Приоритет:** P2
 **Зависит от:** TD-108a
 

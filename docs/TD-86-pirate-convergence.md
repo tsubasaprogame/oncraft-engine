@@ -1,5 +1,7 @@
 # TD-86 permanent: Reserve Target
 
+> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `reservedBy` + `reservationExpiresTick` в `NpcState.kt:47-60`, acquire/release в `NpcBehavior.kt:89-113`, `ReservationTest` зелёный.
+
 **Приоритет:** P0 (сразу после TD-82)
 **Оценка:** 4–6 ч
 **Темповое решение:** пираты отключены из spawn (`SystemSpawner` фильтр)

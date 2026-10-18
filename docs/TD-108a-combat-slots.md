@@ -1,5 +1,7 @@
 # TD-108a: Combat Slots (Effects + Targeting + DamageDistributor)
 
+> **Статус (ревизия 2026-10-18):** НЕ НАЧАТ — `EffectSpec`, `ActiveEffect`, `TargetMode`, `DamageDistributor` — 0 вхождений в коде (TD-153, блокер перед TD-20).
+
 **Приоритет:** P0 (до завершения MVP боя)
 **Оценка:** 3–4 ч
 **Блокирует:** TD-108b, TD-108c, TD-109b
