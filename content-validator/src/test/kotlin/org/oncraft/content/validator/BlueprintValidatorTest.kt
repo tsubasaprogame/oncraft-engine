@@ -24,7 +24,6 @@ class BlueprintValidatorTest {
             planetIds = emptySet(),
             facilityIds = emptySet(),
             factionIds = factions,
-            missionIds = emptySet(),
             blueprintIds = emptySet(),
             dialogueIds = emptySet()
         )
