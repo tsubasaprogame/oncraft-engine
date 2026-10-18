@@ -270,7 +270,14 @@ class SystemSession(
                         state
                     }
                     val newTickRemaining = (cs.tickRemaining - 1).coerceAtLeast(0)
-                    val newState = combatEngine.tick(afterFire, map)
+                    // TD-161: регенерация hull — ровно ОДИН раз за боевой ход.
+                    // Боевой ход длится cs.resolutionTicksTotal тиков (90 при 3с и 30 Гц).
+                    // Раньше CombatEngine.tick() лечил каждый тик — 90 × repairRate за ход.
+                    val newState = combatEngine.tick(
+                        systemState = afterFire,
+                        map = map,
+                        regenIntervalTicks = cs.resolutionTicksTotal.coerceAtLeast(1),
+                    )
                     var updated = cs.copy(
                         systemState = newState,
                         tickRemaining = newTickRemaining,
