@@ -28,6 +28,7 @@ import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.FinaleResult
 import org.oncraft.activity.model.LogEntry
 import org.oncraft.activity.model.StepPhase
+import org.oncraft.activity.model.Voice
 import org.oncraft.audio.AudioEngine
 import org.oncraft.stat.model.StatConfig
 import org.oncraft.stat.model.StatId
@@ -391,7 +392,7 @@ fun TypewriterText(
 
 /**
  * Мессенджер-чат: системные — слева, игрок — слева, боты — справа.
- * Жёсткий парсинг: отрезает "(k0s)" и прочий мусор после пробела.
+ * Разные звуки для игрока и ботов, жёсткий парсинг sender.
  */
 @Composable
 fun ChatLog(
@@ -403,20 +404,33 @@ fun ChatLog(
 
     val allMessages = remember(systemEvents, chatHistory) {
         val list = mutableListOf<String>()
-        // Берём ТОЛЬКО системные события
-        systemEvents.filter { it.voice == org.oncraft.activity.model.Voice.SYSTEM }.forEach {
+
+        // 1. Сначала добавляем системные события (только те, что реально от системы, а не боты)
+        systemEvents.filter { it.voice == Voice.SYSTEM && !it.text.startsWith("[bot_") }.forEach {
             list.add("[system] \"${it.text}\"")
         }
-        // И историю ботов
+        // 2. Затем историю чата (там уже лежат сообщения игрока и ботов в формате [sender] "text")
         list.addAll(chatHistory)
         list
     }
 
+    // Автоскролл и звуки
     LaunchedEffect(allMessages.size) {
         if (allMessages.isNotEmpty()) {
             listState.animateScrollToItem(allMessages.size - 1)
+
+            // Воспроизводим звук только если это не первое сообщение
             if (allMessages.size > 1) {
-                try { AudioEngine.play("audio/ui/Bubble_Paff.mp3") } catch (_: Exception) {}
+                val lastMsg = allMessages.last()
+                try {
+                    if (lastMsg.startsWith("[player]")) {
+                        // Звук отправки твоего сообщения
+                        AudioEngine.play("audio/ui/Bubble_Outburst.mp3")
+                    } else {
+                        // Звук получения сообщения от бота/системы
+                        AudioEngine.play("audio/ui/Bubble_Paff.mp3")
+                    }
+                } catch (_: Exception) { /* Игнорируем ошибки звука */ }
             }
         }
     }
@@ -429,9 +443,10 @@ fun ChatLog(
         items(allMessages.size) { index ->
             val raw = allMessages[index]
 
-            // ЖЁСТКИЙ ПАРСИНГ: отрезаем "(k0s)" и прочее после пробела
+            // ЖЁСТКИЙ ПАРСИНГ: берём всё между [ и ], обрезаем лишние пробелы и слова в скобках
             val senderRaw = raw.substringBefore("]").removePrefix("[").trim()
-            val sender = senderRaw.substringBefore(" ") // "bot_1 (k0s)" → "bot_1"
+            val sender = senderRaw.substringBefore(" ") // Это отрежет "(k0s)" от "bot_1"
+
             val text = raw.substringAfter("]").trim().removeSurrounding("\"")
 
             when {
