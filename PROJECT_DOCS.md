@@ -2,13 +2,15 @@
 
 ## Overview
 
-OnCraft is a modular Kotlin-based RPG game engine with quest system, mission tracking, dialogue engine, galaxy exploration, and multiplayer support.
+OnCraft is a modular Kotlin-based RPG game engine with quest system (Activity/JSON), stat/social engines, dialogue engine, galaxy exploration, and multiplayer support.
 
 **Language:** Kotlin 2.1.20  
 **Build System:** Gradle 8.13  
-**Architecture:** Multi-module (34 modules)  
-**Total Code:** 509 files, 22,647 lines of Kotlin  
-**Tests:** 131 test files  
+**Architecture:** Multi-module (70 modules, +4: stat-model, stat-engine, social-model, social-engine)  
+**Total Code:** 509+ files, 22,647+ lines of Kotlin  
+**Tests:** 131+ test files  
+
+**v14.0 (2026-10-18):** Фаза 2 завершена. Legacy-квесты удалены (TD-110). Статы, социалка, 7 финалов, ночной лор, EXE собран.  
 
 ---
 
@@ -36,22 +38,21 @@ OnCraft is a modular Kotlin-based RPG game engine with quest system, mission tra
 | `:character-model` | Character instances, stats, XP, levels |
 | `:ship-model` | Ship instances, hull/shield/fuel stats |
 
-### Quest & Formula System (5 modules)
+### Quest & Activity System (6 modules)
 
 | Module | Purpose |
 |--------|---------|
-| `:quest-model` | Quest definitions, quest state, transitions, parameters |
-| `:formula` | State formula evaluation (conditions, expressions) |
-| `:parser-qm` | Quest file parser (.qm format) |
-| `:parser-qmm` | Mission file parser (.qmm format) |
-| `:engine` | Main quest engine integration |
+| `:activity-model` | Activity definitions, steps, conditions, choices, actions ✅ |
+| `:activity-engine` | ActivityEngine (stateless), FinaleResolver (7 endings) ✅ |
+| `:stat-model` | Stat parameters, resources, thresholds ✅ TD-117 |
+| `:stat-engine` | d20 rolls, crits/fails, stat deltas ✅ TD-120 |
+| `:social-model` | Social actions (help, lie, steal, witness) ✅ TD-116 |
+| `:social-engine` | SocialApplier, SocialSessionOrchestrator ✅ TD-119 |
 
-### Mission System (2 modules)
+### Mission System (LEGACY — removed TD-110)
 
-| Module | Purpose |
-|--------|---------|
-| `:mission-model` | Mission definitions, rewards, objectives, mission log |
-| `:mission-engine` | Mission acceptance, completion, progress tracking |
+**Удалено в v14.0:** `:mission-model`, `:mission-engine`, `:ui-cli`.
+Весь UI переведён на Activity-систему. `TasksScreen` переписан inline.
 
 ### Galaxy & Flight (5 modules)
 
@@ -97,36 +98,37 @@ OnCraft is a modular Kotlin-based RPG game engine with quest system, mission tra
 
 ## Key Features
 
-### 1. Quest System
-- **Format:** `.qm` files (parsed by `:parser-qm`)
-- **State Machine:** QuestState with transitions
-- **Parameters:** Typed parameters (STRING, NUMBER, BOOLEAN)
-- **Conditions:** Formula-based conditions (`hp > 50`, `credits >= 1000`)
-- **Commands:** Transition execution, parameter updates, side effects
+### 1. Activity System (v14.0)
+- **Format:** JSON files in `content/activities/`
+- **State Machine:** Activity → Step → Condition → Action → Choice
+- **Stats:** d20 rolls, crits (19-20), fails (1-2), thresholds (stat-config)
+- **Social:** help (+15), lie (+5 self, risk caught), steal (-10..+15, risk), silent, witness
+- **Burnout:** max 200, forced finale >100, sleep stability rolls
+- **Finales:** 7 endings (burned, own, together, crack, almost, item, dead)
+- **Author Lines:** [author], [customer], [compiler] — 3 voices, fallback chain
+- **Bot Stats:** passive growth simulation per day
 
-**CLI Commands:**
-```
-start <file.qm>     # Start a quest
-choose <n>          # Choose transition (1-indexed)
-status              # Show quest status
-transitions         # List available transitions
-```
-
-### 2. Mission System
-- **Format:** `.json` files in `content/missions/`
-- **Objectives:** Multiple objectives with completion tracking
-- **Rewards:** Credits, items, reputation
-- **Progress:** Auto-tracked via PlayerProgress
-
-**CLI Commands:**
-```
-missions          # List available missions
-take <id>         # Accept a mission
-questlog          # Show active/completed missions
-complete <id>     # Complete a mission (rewards issued in CLI)
+**Activity JSON:**
+```json
+{
+  "id": "corelib",
+  "name": "Corelib Quest",
+  "steps": [...],
+  "choices": [...],
+  "authorLines": {...},
+  "customerLines": {...},
+  "compilerLines": {...},
+  "statConfigId": "corelib",
+  "socialConfigId": "corelib"
+}
 ```
 
-### 3. Dialogue System
+### 2. Dialogue System
+- **Format:** `.json` files in `content/dialogues/`
+- **Nodes:** Dialogue nodes with speaker, text, choices
+- **Triggers:** NPC, ship, facility, system, scanner result, condition
+- **Actions:** Give credits, give item, set flag, start activity, trigger event
+- **Context:** Player state (credits, items, reputation, flags, activity state)
 - **Format:** `.json` files in `content/dialogues/`
 - **Nodes:** Dialogue nodes with speaker, text, choices
 - **Triggers:** NPC, ship, facility, system, scanner result, condition
@@ -202,8 +204,8 @@ initiative      # Show initiative order
 ```
 
 ### 8. Internationalization
-- **Languages:** 10 languages (EN, RU, DE, FR, ES, IT, PT, JA, KO, ZH)
-- **Keys:** 252 keys in EN/RU
+- **Languages:** EN + RU fully, 8 placeholder languages (zh, es, de, fr, pt-BR, ja, ko, it)
+- **Keys:** 252+ keys in EN/RU
 - **Files:** `i18n/src/main/resources/i18n/messages_<lang>.properties`
 
 **CLI Commands:**
@@ -215,7 +217,7 @@ lang <code>     # Change language (en/ru)
 
 ## Command Reference
 
-### Quest Commands
+### Quest Commands [LEGACY — removed TD-110]
 | Command | Description |
 |---------|-------------|
 | `start <file>` | Start quest from file |
@@ -223,29 +225,7 @@ lang <code>     # Change language (en/ru)
 | `status` | Show current quest state |
 | `transitions` | List available transitions |
 
-### Galaxy Commands
-| Command | Description |
-|---------|-------------|
-| `map` | Show galaxy map |
-| `goto <target>` | Travel to system |
-| `system` | Show current system/planet |
-| `land <target>` | Land on planet |
-| `takeoff` | Take off from planet |
-| `visit <target>` | Visit facility |
-| `leave` | Leave facility |
-| `exit` | Exit context (takeoff/leave/quit) |
-
-### Flight Commands
-| Command | Description |
-|---------|-------------|
-| `enter <system>` | Enter space combat |
-| `thrust <amount>` | Apply thrust |
-| `turn <left/right> <amount>` | Turn |
-| `autopilot <target>` | Set autopilot |
-| `tick [n]` | Advance time |
-| `speed <scale>` | Set time scale |
-
-### Mission Commands
+### Mission Commands [LEGACY — removed TD-110]
 | Command | Description |
 |---------|-------------|
 | `missions` | List available missions |
@@ -379,12 +359,16 @@ src/main/kotlin/org/oncraft/<module>/
 | `:event-model` | 3 | Event types |
 | `:formula` | ~10 | Formula evaluation |
 | `:i18n` | 9 | Messages, locales |
-| `:mission-model` | ~20 | Missions, rewards |
-| `:mission-engine` | ~15 | Mission acceptance, completion |
 | `:player-model` | 12 | Player state, serialization |
 | `:save-model` | 52 | Save/load, migrations, metadata |
 | `:ui-cli` | ~10 | CLI commands, parsing |
-| **Total** | **~250+** | All modules |
+| `:activity-model` | ✅ | Activity, Step, Choice, Condition, Action |
+| `:activity-engine` | ✅ | ActivityEngine, FinaleResolver |
+| `:stat-model` | ✅ | Stat, StatConfig, StatMapConverter |
+| `:stat-engine` | ✅ | StatEngine, d20 rolls |
+| `:social-model` | ✅ | SocialAction, SocialResult, SocialConfig |
+| `:social-engine` | ✅ | SocialEngine, SocialApplier |
+| **Total** | **~300+** | All modules |
 
 ---
 
@@ -463,6 +447,7 @@ Used throughout for error handling. Extensions: `map()`, `flatMap()`, `getOrNull
 | v2 | Inventory migration (map → slots) |
 | v3 | Ship migration (shipId → ShipInstance) |
 | v4 | Mission log added to player state |
+| v14.0 (2026-10-18) | **Фаза 2 завершена:** TD-110 legacy quests removed, TD-116..125 (stat/social/finales/burnout) added, 70 modules, EXE built |
 
 ---
 
