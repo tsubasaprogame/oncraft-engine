@@ -49,6 +49,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.launch
 import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.activity.model.Chat
+import org.oncraft.activity.model.ChatMessage
 import org.oncraft.app.slices.root.*
 import org.oncraft.core.errors.Result
 import org.oncraft.core.errors.Result.Failure
@@ -1592,84 +1594,17 @@ navState.currentFacilityId = null
                                 }
 
                                   // TD-126 Task 3: Bot reactions via EventBus
-                                  val botReplies = remember { mutableStateListOf<org.oncraft.activity.model.LogEntry>() }
-                                  
-                                  // Subscribe to SocialActionAppliedEvent
-                                  LaunchedEffect(activityId) {
-                                      val subscription = root.core.eventBus.subscribe("social.action_applied") { event ->
-                                          val socialEvent = event as? org.oncraft.event.model.SocialActionAppliedEvent
-                                          if (socialEvent != null && socialEvent.actorId == root.session.playerEngine.playerId) {
-                                              val action = socialEvent.actionId
-                                              val target = socialEvent.targetId
-                                              val key = "$action.$target"
-                                              val reply = when (key) {
-                                                  "help.bot_1" -> "[bot_1 (k0s)] \"Спасибо. Я не спал 2 дня.\""
-                                                  "help.bot_2" -> "[bot_2 (mur1)] \"Принял. Работаю.\""
-                                                  "help.bot_3" -> "[bot_3 (gr1m)] \"Код собран. Спасибо.\""
-                                                  "lie.bot_1" -> "[bot_1 (k0s)] \"Ты врешь. Я чувствую.\""
-                                                  "lie.bot_2" -> "[bot_2 (mur1)] \"Ложь. Я знаю.\""
-                                                  "steal.bot_1" -> "[bot_1 (k0s)] \"Ты взял. Я запомнил.\""
-                                                  else -> null
-                                              }
-                                               if (reply != null) {
-                                                   botReplies.add(
-                                                       org.oncraft.activity.model.LogEntry(
-                                                           day = currentStepDay,
-                                                           text = reply,
-                                                           voice = org.oncraft.activity.model.Voice.SYSTEM
-                                                       )
-                                                   )
-                                               }
+                                  // TD-200: реакции ботов — это ChatMessage(BOT).
+                                  // Раньше они шли через LogEntry(voice = SYSTEM) и рендерились
+                                  // серыми системными пузырями, а текст содержал сырые "[bot_1 (k0s)]".
+                                  val botReplies = remember { mutableStateListOf<ChatMessage>() }
 
-                                               // TD-174: поимка теперь озвучена БОТОМ из пула, а не
-                                               // системной строкой. Игрок видит живую реакцию команды,
-                                               // а не техническое «Выгорание +20».
-                                               if (socialEvent.wasCaught) {
-                                                   // В событии нет списка свидетелей — берём случайного
-                                                   // участника команды: того, кто «рядом оказался».
-                                                   val watcher = listOf("bot_1", "bot_2", "bot_3")
-                                                       .filter { it != socialEvent.targetId }
-                                                       .random()
-                                                   val catchLines = when (socialEvent.caughtFlag) {
-                                                       "caught_lying" -> listOf(
-                                                           "@player, ты соврал. Я видел лог, а не лицо — и этого хватило.",
-                                                           "@player, ложь видна по датам коммитов. Ты не первый, кто пробует.",
-                                                           "@player, я не следил. Просто рядом оказался. Не повезло тебе.",
-                                                           "@player, записал. Не в обиду — в отчётность.",
-                                                           "@player, знаешь, что самое глупое? Я бы поверил. Если бы не проверил."
-                                                       )
-                                                       "caught_stealing" -> listOf(
-                                                           "@player, моя ветка стала короче. Я заметил. Я всегда замечаю.",
-                                                           "@player, ты взял. Я молчал два часа. Дольше не смог.",
-                                                           "@player, у меня есть логи. У тебя есть объяснение. Начнём с логов.",
-                                                           "@player, это был мой лучший модуль. Был. До твоего рефакторинга.",
-                                                           "@player, я не против делиться. Но спрашивать — это базовое."
-                                                       )
-                                                       else -> listOf(
-                                                           "@player, я всё видел. Не спрашивай, как.",
-                                                           "@player, ты попался. Бывает. Я тоже когда-то попадался."
-                                                       )
-                                                   }
-                                                   val catchLine = catchLines.random()
-                                                   botReplies.add(
-                                                       org.oncraft.activity.model.LogEntry(
-                                                           day = currentStepDay,
-                                                           text = "[$watcher] \"$catchLine\"",
-                                                           voice = org.oncraft.activity.model.Voice.SYSTEM
-                                                       )
-                                                   )
-                                                   // Штраф остаётся в статах — игрок увидит на панели справа.
-                                               }
-                                          }
-                                      }
-                                      // Cleanup: clear on activity change
-                                      val origActivityId = activityId
-                                      val cleanup = {
-                                          if (activityId == origActivityId) {
-                                              botReplies.clear()
-                                          }
-                                      }
-                                      // Store cleanup for later — in MVP just clear on next activityId change
+                                  // TD-197/200: после пимиграции на ChatMessage отдельный
+                                  // EventBus-обработчик больше НЕ НУЖЕН — все реплики пишет
+                                  // SocialSessionOrchestrator через pendingChat. Оставляем
+                                  // только очистку при смене activity.
+                                  LaunchedEffect(activityId) {
+                                      botReplies.clear()
                                   }
 
                                  // TD-125: состояние финала квеста
@@ -1791,10 +1726,21 @@ navState.currentFacilityId = null
                                 // TD-169: фраза от движка, ожидающая анимации набора.
                                 // pendingChat выставляется SocialSessionOrchestrator после
                                 // применения действия; в лог пишется только после onPhraseTyped.
+                                // TD-200: фраза уже готова — текст чистый, не нужно резать префиксы.
                                 val pendingChatNow = root.session.socialOrchestrator.pendingChat
-                                val pendingPhrase = pendingChatNow
-                                    ?.phrase
-                                    ?.substringAfter("]")?.trim()?.removeSurrounding("\"")
+                                val pendingPhrase = pendingChatNow?.phrase?.text
+
+                                // TD-203: страховка. Если поле ввода не отрисовано
+                                // (onSendMessage == null) или анимация почему-то не
+                                // запустилась, фраза игрока и боты не попадут в лог
+                                // никогда. Тогда пишем их напрямую — через
+                                // flushPendingChat: он сам проверит, что это ТОТ ЖЕ
+                                // pendingChat, и не даст задвоиться.
+                                LaunchedEffect(pendingChatNow) {
+                                    val pc = pendingChatNow ?: return@LaunchedEffect
+                                    kotlinx.coroutines.delay(2600)
+                                    root.session.socialOrchestrator.flushPendingChat(pc)
+                                }
 
                                   QuestActivityScreen(
                                       activity = act,
@@ -1807,17 +1753,17 @@ navState.currentFacilityId = null
                                      playerId = root.session.playerEngine.playerId,
                                      playerFlags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet(),
                                      finaleResult = finalToDisplay,
-                                     extraLogEntries = botReplies,
+                                     extraLogEntries = emptyList(),
                                      // TD-169: фраза для анимации набора в поле ввода.
                                      pendingPhrase = pendingPhrase,
                                      onPendingPhraseTyped = {
                                          val pc = root.session.socialOrchestrator.pendingChat
                                          if (pc != null) {
                                              scope.launch {
-                                                 root.session.socialOrchestrator.appendChatMessages(
-                                                     pc.activityId,
-                                                     listOf(pc.phrase) + pc.botReactions
-                                                 )
+                                                 // TD-205: атомарная запись — фраза игрока
+                                                 // и реакции ботов в одном вызове, без дедупа
+                                                 // по тексту (он выбрасывал повторные фразы).
+                                                 root.session.socialOrchestrator.flushPendingChat(pc)
                                              }
                                          }
                                      },
@@ -1826,12 +1772,17 @@ navState.currentFacilityId = null
                                              root.session.playerEngine.updateActive { state ->
                                                  val act = state.activities.active[activityId]
                                                      ?: return@updateActive state
-                                                 val msg = "[player] \"$text\""
-                                                 val newLog = (act.botActionsLog + msg).takeLast(50)
+                                                 // TD-200: игрок пишет в лог через Chat.player().
+                                                 val msg = Chat.player(
+                                                     day = currentStepDay,
+                                                     text = text,
+                                                     stepId = act.currentStepId,
+                                                 )
+                                                 val newLog = (act.chatLog + msg).takeLast(60)
                                                  state.copy(
                                                      activities = state.activities.copy(
                                                          active = state.activities.active +
-                                                             (activityId to act.copy(botActionsLog = newLog))
+                                                             (activityId to act.copy(chatLog = newLog))
                                                      )
                                                  )
                                              }

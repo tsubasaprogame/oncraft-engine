@@ -26,8 +26,12 @@ data class ActiveActivity @JsonCreator constructor(
     @JsonProperty("canDoEvening") val canDoEvening: Boolean = true,
     // TD-123: сообщение о результате NO_SLEEP (успех/провал ролла)
     @JsonProperty("lastMessage") val lastMessage: String? = null,
-    // TD-124: лог действий ботов (симуляция ночи)
-    @JsonProperty("botActionsLog") val botActionsLog: List<String> = emptyList(),
+    // TD-200: единый живой лог (игрок / боты / система / рассказчик).
+    // Заменил botActionsLog: List<String> — строки больше не склеиваются вручную.
+    @JsonProperty("chatLog") val chatLog: List<ChatMessage> = emptyList(),
+    // Легаси-поле: только для чтения старых сейвов. Новый код его НЕ пишет.
+    @JsonProperty("botActionsLog", access = JsonProperty.Access.READ_ONLY)
+    val legacyBotActionsLog: List<String> = emptyList(),
     // TD-170: уже использованные фразы соцдействий — чтобы не повторяться.
     @JsonProperty("usedSocialPhrases") val usedSocialPhrases: Set<String> = emptySet(),
 ) {

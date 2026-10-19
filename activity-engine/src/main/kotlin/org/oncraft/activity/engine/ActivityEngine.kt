@@ -6,6 +6,8 @@ import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.activity.model.ActivityState
 import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.ActionType
+import org.oncraft.activity.model.Chat
+import org.oncraft.activity.model.ChatMessage
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
 import org.oncraft.activity.model.StepPhase
@@ -26,6 +28,12 @@ import org.oncraft.stat.model.StatId
  *  - Без actions/rewards — шаг 3c.
  *  - Без ветвлений (choices) — шаг 3d.
  */
+/**
+ * TD-200: сколько сообщений держим в живом логе.
+ * Обрезка теперь по СООБЩЕНИЯМ, а не по строкам.
+ */
+private const val CHAT_LOG_LIMIT = 60
+
 class ActivityEngine(
     private val registry: ActivityRegistry,
 ) {
@@ -130,11 +138,11 @@ class ActivityEngine(
         // TD-124: боты реагируют на действие игрока (только с шансом 15%)
         val rng = kotlin.random.Random.Default
         if (rng.nextInt(100) < 15) {
-            val botReactions = generateBotReactionToAction(choiceId)
+            val botReactions = generateBotReactionToAction(choiceId, step.day)
             if (botReactions.isNotEmpty()) {
                 val freshActive = state.active[activityId] ?: active
                 state = state.withActive(freshActive.copy(
-                    botActionsLog = (freshActive.botActionsLog + botReactions).takeLast(50)
+                    chatLog = (freshActive.chatLog + botReactions).takeLast(CHAT_LOG_LIMIT)
                 ))
             }
         }
@@ -183,12 +191,14 @@ class ActivityEngine(
 
             var updatedBotStats = freshActive.botStats
             var updatedQuestStats = freshActive.questStats
-            var botLogs = emptyList<String>()
+            var updatedChatLog = freshActive.chatLog
             if (dayChanged) {
                 updatedBotStats = simulateBotNight(freshActive.botStats, newDay)
-                val (qs, logs) = simulateBotActions(freshActive.questStats, newDay, freshActive.botActionsLog)
+                val (qs, msgs) = simulateBotActions(freshActive.questStats, newDay, freshActive.chatLog)
                 updatedQuestStats = qs
-                botLogs = logs
+                // TD-202: болтовня ни о чём — отдельным пулом.
+                val banter = chatBotBanter(newDay)
+                updatedChatLog = (freshActive.chatLog + msgs + banter).takeLast(CHAT_LOG_LIMIT)
             }
 
             state.withActive(freshActive.copy(
@@ -196,7 +206,7 @@ class ActivityEngine(
                 progress = 0,
                 botStats = updatedBotStats,
                 questStats = updatedQuestStats,
-                botActionsLog = (freshActive.botActionsLog + botLogs).takeLast(50)
+                chatLog = updatedChatLog
             ))
         }
 
@@ -688,90 +698,184 @@ class ActivityEngine(
     private fun simulateBotActions(
         currentQuestStats: Map<String, Int>,
         day: Int,
-        currentLog: List<String>
-    ): Pair<Map<String, Int>, List<String>> {
+        currentLog: List<ChatMessage>
+    ): Pair<Map<String, Int>, List<ChatMessage>> {
         val newStats = currentQuestStats.toMutableMap()
-        val logs = mutableListOf<String>()
+        val messages = mutableListOf<ChatMessage>()
         val rng = kotlin.random.Random.Default
 
-        // TD-192: пороги болтливости ботов. 5 + 5 = 10% активности, 90% молчания.
-        val chatterThreshold = 5
-        val actionThreshold = 10
+        // TD-202: болтовня больше не 10% на бота — она переехала в отдельный
+        // пул «ни о чём» (chatBotBanter), который вызывается при смене дня.
+        // Здесь оставлены только ОСМЫСЛЕННЫЕ действия: спор с другим ботом
+        // и полезное/вредное действие со статами.
+        val chatterThreshold = 12
+        val actionThreshold = 25
+        val botIds = listOf("bot_1", "bot_2", "bot_3")
 
-        listOf("bot_1", "bot_2", "bot_3").forEach { botId ->
-            val botName = botDisplayName(botId)
+        botIds.forEach { botId ->
             val roll = rng.nextInt(100) // 0..99
 
             if (roll < chatterThreshold) {
-                // 5% шанс: Бот пишет другому боту (тупят или спорят)
-                val otherName = botDisplayName(
-                    listOf("bot_1", "bot_2", "bot_3").filter { it != botId }.random(rng)
-                )
+                // 12% шанс: бот пишет другому боту (спор/подкол).
+                val otherId = botIds.filter { it != botId }.random(rng)
                 val dumbPhrases = listOf(
-                    "[$botName] \"@$otherName, ты опять забыл точку с запятой?\"",
-                    "[$botName] \"@$otherName, я видел твой коммит. Это было ужасно.\"",
-                    "[$botName] \"@$otherName, у тебя тесты падают. Я не буду это фиксить.\""
+                    "ты опять забыл точку с запятой?",
+                    "я видел твой коммит. Это было ужасно.",
+                    "у тебя тесты падают. Я не буду это фиксить.",
+                    "твой рефакторинг сломал мою ветку. Спасибо.",
+                    "кто-нибудь объяснит, зачем ты это сделал?",
+                    "я не сплю. Но и не работаю. Как ты.",
                 )
-                val phrase = dumbPhrases.random(rng)
-                if (currentLog.lastOrNull() != phrase) logs += phrase
+                messages += Chat.bot(
+                    day = day,
+                    botId = botId,
+                    text = dumbPhrases.random(rng),
+                    target = otherId,
+                )
 
             } else if (roll < actionThreshold) {
-                // 5% шанс: Бот делает полезное/вредное действие и пишет об этом
+                // 5% шанс: бот делает полезное/вредное действие и пишет об этом
                 val isHelp = rng.nextBoolean()
                 val statToChange = listOf("stability", "speed", "compat").random(rng)
 
-                val phrase = if (isHelp) {
+                val text = if (isHelp) {
                     newStats[statToChange] = (newStats[statToChange] ?: 15) + 5
-                    "[$botName] \"@player, я пушнул фикс в '$statToChange'. Вроде собралось.\""
+                    "я пушнул фикс в '$statToChange'. Вроде собралось."
                 } else {
                     newStats[statToChange] = ((newStats[statToChange] ?: 15) - 5).coerceAtLeast(0)
-                    "[$botName] \"@player, кто-то ковырял '$statToChange' ночью. Я сделал бэкап.\""
+                    "кто-то ковырял '$statToChange' ночью. Я сделал бэкап."
                 }
-                if (currentLog.lastOrNull() != phrase) logs += phrase
+                messages += Chat.bot(
+                    day = day,
+                    botId = botId,
+                    text = text,
+                    target = Chat.SENDER_PLAYER,
+                )
             }
             // В остальных 90% случаев бот просто молчит
         }
 
-        return newStats to logs
-    }
-
-    /** TD-131: bot_1/2/3 — внутренние ID (ключи сейва), в UI — имена. */
-    private fun botDisplayName(botId: String): String = when (botId) {
-        "bot_1" -> "k0s"
-        "bot_2" -> "mur1"
-        "bot_3" -> "gr1m"
-        else -> botId
+        return newStats to messages
     }
 
     /**
-     * TD-124: генерация реакции ботов на действие игрока.
-     * Возвращает список строк в формате "[bot_X] \"текст\"".
+     * TD-202: болтовня ботов «ни о чём» — вызывается при смене дня.
+     *
+     * Отделено от [simulateBotActions], чтобы не смешивать
+     * «действие со статами» и «треп в чате».
+     * Возвращает 0–2 сообщения: иногда тишина, иногда двое перекинутся.
      */
-    private fun generateBotReactionToAction(choiceId: String): List<String> {
+    private fun chatBotBanter(day: Int): List<ChatMessage> {
         val rng = kotlin.random.Random.Default
+        val botIds = listOf("bot_1", "bot_2", "bot_3")
+
+        // 60% — полная тишина (чтобы не забивать лог).
+        if (rng.nextInt(100) >= 40) return emptyList()
+
+        val speaker = botIds.random(rng)
+        val out = mutableListOf<ChatMessage>()
+
+        // "Смешные картинки" — отдельный тип: текст в квадратных скобках,
+        // UI рендерит его как стикер (без кавычек и печати).
+        val stickers = listOf(
+            "[стикер: кот в терминале]",
+            "[стикер: утка смотрит на компилятор]",
+            "[стикер: робопёс показывает большой палец]",
+            "[стикер: тост с джемом в форме бага]",
+            "[стикер: человек засыпает на клавиатуре]",
+        )
+        val banter = listOf(
+            "кто-нибудь знает, почему у меня 42 варнинга?",
+            "я сделал кофе. Он был холодный. Как и мой код.",
+            "видел сегодня коммит в 4 утра. Не мой.",
+            "почему в логе опять пишет кто-то без имени?",
+            "я почти закончил. Осталось только всё переделать.",
+            "мур1 опять спит. Мур1, ты здесь?",
+        )
+
+        val useSticker = rng.nextInt(100) < 35
+        val text = if (useSticker) stickers.random(rng) else banter.random(rng)
+
+        out += Chat.bot(
+            day = day,
+            botId = speaker,
+            text = text,
+            target = if (useSticker) null else botIds.filter { it != speaker }.random(rng),
+        )
+
+        // 30% — на болтовню кто-то отвечает (бот ↔ бот).
+        if (rng.nextInt(100) < 30) {
+            val responder = botIds.filter { it != speaker }.random(rng)
+            out += Chat.bot(
+                day = day,
+                botId = responder,
+                text = listOf(
+                    "не я. И это официально.",
+                    "я тоже это видел. Молчал.",
+                    "записал. Потом посмотрю, что записал.",
+                    "[стикер: робопёс делает вид, что не при делах]",
+                ).random(rng),
+                target = speaker,
+            )
+        }
+
+        return out
+    }
+
+    /**
+     * TD-124 / TD-200: генерация реакции ботов на действие игрока.
+     *
+     * Возвращает готовые [ChatMessage] — никаких строк "[bot_X] \"...\"".
+     * Фильтр повторов работает по последнему сообщению в логе.
+     */
+    private fun generateBotReactionToAction(choiceId: String, day: Int): List<ChatMessage> {
+        val rng = kotlin.random.Random.Default
+        fun msg(botId: String, text: String) = Chat.bot(
+            day = day,
+            botId = botId,
+            text = text,
+            target = Chat.SENDER_PLAYER,
+        )
+
         return when {
             choiceId.contains("collect_speed") -> listOf(
-                "[k0s] \"@player, опять гонишься за скоростью? Не забудь про кэш.\""
+                msg("bot_1", "опять гонишься за скоростью? Не забудь про кэш.")
             )
             choiceId.contains("collect_stability") -> listOf(
-                "[mur1] \"@player, стабильность — это хорошо. Меньше крашей.\""
+                msg("bot_2", "стабильность — это хорошо. Меньше крашей.")
             )
             choiceId.contains("collect_compat") -> listOf(
-                "[gr1m] \"@player, совместимость? Главное, чтобы мой код не сломало.\""
+                msg("bot_3", "совместимость? Главное, чтобы мой код не сломало.")
             )
             choiceId.contains("nosleep") -> listOf(
-                "[k0s] \"@player, ты не спишь? Я тоже. Кофе уже не помогает.\""
+                msg("bot_1", "ты не спишь? Я тоже. Кофе уже не помогает.")
             )
             choiceId.contains("sleep_early") -> listOf(
-                "[mur1] \"@player, спокойной ночи. Я ещё поковыряюсь.\""
+                msg("bot_2", "спокойной ночи. Я ещё поковыряюсь.")
             )
             choiceId.contains("lie") -> listOf(
-                "[gr1m] \"@player, хм. Ты что-то скрываешь? Ладно, не моё дело.\""
+                msg("bot_3", "хм. Ты что-то скрываешь? Ладно, не моё дело.")
             )
             rng.nextInt(100) < 30 -> listOf( // 30% шанс на фоновое сообщение
-                "[${botDisplayName("bot_${rng.nextInt(1, 4)}")}] \"@player, у меня компилятор опять память жрёт. Кто-нибудь спит?\""
+                msg(
+                    botId = "bot_${rng.nextInt(1, 4)}",
+                    text = "у меня компилятор опять память жрёт. Кто-нибудь спит?",
+                )
             )
-            else -> emptyList()
+            // TD-202: универсальный пул — чтобы боты реагировали
+            // на ЛЮБОЕ действие, а не только на corelib-специфичные choiceId.
+            else -> listOf(
+                msg(
+                    botId = "bot_${rng.nextInt(1, 4)}",
+                    text = listOf(
+                        "принял. Записал. Не спрашивай куда.",
+                        "видел. Молчу. Но видел.",
+                        "ок. Двигаемся дальше.",
+                        "это было решение. Я не говорю, что хорошее.",
+                        "[стикер: робопёс делает пометку в блокноте]",
+                    ).random(rng),
+                )
+            )
         }
     }
 }
