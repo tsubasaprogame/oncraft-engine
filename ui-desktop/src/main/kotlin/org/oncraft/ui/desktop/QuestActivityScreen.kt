@@ -982,8 +982,15 @@ fun ChatLog(
     // чтобы «скрыть» его до окончания анимации. Это вызывало мерцание:
     // список то укорачивался, то растягивался каждый кадр.
     //
-    // Теперь всё проще: показаны ВСЕ сообщения всегда. Анимация — только
-    // индикатор «печатает…» ПОД последним сообщением и звук.
+    // TD-210: ПОРЯДОК «печатает → сообщение».
+    //
+    // Было: список всегда полный, а индикатор добавлялся ПОД последним
+    // сообщением — поэтому бот сначала «отправлял» и только потом «печатал».
+    //
+    // Стало: последнее сообщение бота СКРЫТО, пока идёт пауза.
+    // Скрываем не урезанием списка (это давало мерцание), а фильтром
+    // последнего индекса: список той же длины, просто последний элемент
+    // не рендерится, пока isTyping = true.
     val windowedFinal = chatMessages.takeLast(windowSize)
     val targetSize = windowedFinal.size
 
@@ -996,15 +1003,21 @@ fun ChatLog(
         lastSeenSize.intValue = targetSize
     }
 
-    // Индикатор «печатает…» — только для ботов и только на время.
+    // Индекс, который ещё не показан (бот «печатает»).
+    val hiddenIndex = remember { mutableIntStateOf(-1) }
+
     LaunchedEffect(revealingIndex.intValue) {
         val idx = revealingIndex.intValue
         if (idx < 0) return@LaunchedEffect
         val msg = windowedFinal.getOrNull(idx) ?: return@LaunchedEffect
         if (msg.author == ChatAuthor.BOT) {
+            // Скрываем сообщение ДО паузы и показываем индикатор.
+            hiddenIndex.intValue = idx
             isTyping.value = true
             kotlinx.coroutines.delay(1500)
             isTyping.value = false
+            // Индикатор убирается — теперь появляется само сообщение.
+            hiddenIndex.intValue = -1
             try { AudioEngine.play("audio/ui/Bubble_Paff.mp3") } catch (e: Exception) {}
         } else {
             try { AudioEngine.play("audio/ui/Bubble_Outburst.mp3") } catch (e: Exception) {}
@@ -1018,9 +1031,9 @@ fun ChatLog(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         items(targetSize) { index ->
-            // TD-209: список всегда полный — ничего не скрывается,
-            // поэтому мерцания быть не может.
             val msg = windowedFinal.getOrNull(index) ?: return@items
+            // TD-210: пока бот «печатает», само сообщение не рендерится.
+            if (index == hiddenIndex.intValue) return@items
             when (msg.author) {
                 ChatAuthor.PLAYER -> PlayerBubble(msg.text)
                 ChatAuthor.BOT -> BotBubble(BotNames.display(msg.senderId), msg.text)
@@ -1029,7 +1042,7 @@ fun ChatLog(
             }
         }
 
-        // Индикатор «печатает...» — только пока бот готовит реплику
+        // Индикатор «печатает...» — на месте ещё не показанного сообщения
         if (isTyping.value) {
             item { TypingIndicator() }
         }
