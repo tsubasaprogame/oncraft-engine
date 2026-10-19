@@ -234,7 +234,7 @@ class ActivitySlices(
             noSleepNights = 0,
             canDoEvening = true,
             lastMessage = null,
-            botActionsLog = emptyList(),
+            chatLog = emptyList(),
         )
 
         var changed = false

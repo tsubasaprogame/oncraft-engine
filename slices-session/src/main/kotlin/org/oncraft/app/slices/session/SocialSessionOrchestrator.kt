@@ -1,6 +1,8 @@
 package org.oncraft.app.slices.session
 
 import kotlin.random.Random
+import org.oncraft.activity.model.Chat
+import org.oncraft.activity.model.ChatMessage
 import org.oncraft.event.model.EventBus
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.social.engine.SocialAdapter
@@ -11,6 +13,9 @@ import org.oncraft.social.model.SocialConfig
 import org.oncraft.stat.model.StatDelta
 import org.oncraft.stat.model.StatId
 import org.oncraft.stat.model.StatConfig
+
+/** TD-200: сколько сообщений держим в живом логе. */
+private const val CHAT_LOG_LIMIT = 60
 
 /**
  * Оркестратор социального действия в :slices-session.
@@ -48,8 +53,8 @@ class SocialSessionOrchestrator(
      */
     data class PendingChat(
         val activityId: String,
-        val phrase: String,
-        val botReactions: List<String>,
+        val phrase: ChatMessage,
+        val botReactions: List<ChatMessage>,
     )
 
     @Volatile
@@ -59,24 +64,48 @@ class SocialSessionOrchestrator(
     /**
      * Записать отложенные сообщения в лог (вызывается UI после анимации).
      */
-    suspend fun appendChatMessages(messages: List<String>): Boolean =
+    suspend fun appendChatMessages(messages: List<ChatMessage>): Boolean =
         appendChatMessages(pendingChat?.activityId, messages)
 
-    suspend fun appendChatMessages(activityId: String?, messages: List<String>): Boolean {
+    suspend fun appendChatMessages(activityId: String?, messages: List<ChatMessage>): Boolean {
         if (activityId == null || messages.isEmpty()) return false
         var ok = false
         playerEngine.updateActive { state ->
             val act = state.activities.active[activityId] ?: return@updateActive state
             ok = true
-            val newLog = (act.botActionsLog + messages).takeLast(50)
+            // TD-205: НИКАКОГО дедупа по тексту.
+            //
+            // Раньше здесь стоял фильтр по (author + senderId + text) —
+            // и игрок мог три раза подряд сказать «…» или одну и ту же фразу
+            // (pickFresh после исчерпания пула возвращает старые), а второе
+            // и третье сообщения молча выбрасывались. Игрок видел анимацию
+            // набора, но своего пузыря в чате не было.
+            //
+            // От двойной записи защищает не текст, а pendingChat:
+            // записываем только если он ещё не обнулён (см. вызов с передачей
+            // PendingChat ниже).
+            val newLog = (act.chatLog + messages).takeLast(CHAT_LOG_LIMIT)
             state.copy(
                 activities = state.activities.copy(
-                    active = state.activities.active + (activityId to act.copy(botActionsLog = newLog))
+                    active = state.activities.active + (activityId to act.copy(chatLog = newLog))
                 )
             )
         }
         pendingChat = null
         return ok
+    }
+
+    /**
+     * TD-205: атомарная запись pendingChat в лог.
+     *
+     * Проверяет, что [pending] — всё ещё ТОТ САМЫЙ pendingChat (а не следующий),
+     * и обнуляет его в том же вызове. Двойная запись невозможна по построению:
+     * второй вызов найдёт pendingChat == null и выйдет без действий.
+     */
+    suspend fun flushPendingChat(pending: PendingChat): Boolean {
+        if (pendingChat !== pending) return false   // уже записано или заменено
+        pendingChat = null
+        return appendChatMessages(pending.activityId, listOf(pending.phrase) + pending.botReactions)
     }
 
     /**
@@ -262,77 +291,116 @@ class SocialSessionOrchestrator(
 
                 val usedPhrases = act.usedSocialPhrases
 
-                var playerMessage = when (result.action.raw) {
+                val phraseText = when (result.action.raw) {
                     "help" -> pickFresh(helpPhrases, usedPhrases)
                     "lie" -> pickFresh(liePhrases, usedPhrases)
                     "steal" -> pickFresh(stealPhrases, usedPhrases)
                     "witness" -> pickFresh(witnessPhrases, usedPhrases)
                     "silent" -> pickFresh(silentPhrases, usedPhrases)
                     else -> result.action.raw
-                }.let { phrase ->
-                    // silent идёт без адресата — у него своя форма строки.
-                    if (result.action.raw == "silent") "[player] \"$phrase\""
-                    else "[player] \"@${targetId ?: "всем"} $phrase\""
                 }
+                // TD-200: текст чистый, адресат — в target.
+                val playerMessage = Chat.player(
+                    day = currentDay,
+                    text = phraseText,
+                    target = if (result.action.raw == "silent") null else targetId,
+                )
 
                 // Реакция ботов
-                // TD-165: пулы реакций — раньше на каждое действие была одна фраза,
-                // из-за чего чат быстро становился предсказуемым.
-                val botReactions = mutableListOf<String>()
-                if (result.action.raw == "witness") {
+                // TD-204: ЕДИНАЯ МОДЕЛЬ ДЛЯ ВСЕХ ДЕЙСТВИЙ.
+                //
+                // Раньше help шёл по ветке else и давал ОДНУ реплику,
+                // а lie/steal могли дать ещё и свидетеля — и в лог уходило
+                // 2–3 сообщения подряд, которые чат показывал по 1.5 с каждое.
+                // Выглядело так, будто сообщения пишутся «то через раз».
+                //
+                // Теперь всегда: 1 реплика адресата (+ 1 свидетель при поимке).
+                val botReactions = mutableListOf<ChatMessage>()
+
+                // 1) Реплика адресата — для ЛЮБОГО действия, включая witness/silent.
+                val targetReply = when (result.action.raw) {
+                    "help" -> pickFresh(listOf(
+                        "Спасибо за помощь. Записал в лог. В тот же, что и всё остальное.",
+                        "Принял. Ты первый, кто помог за двадцать лет.",
+                        "Спасибо. Теперь мой код собирается. Это странное чувство.",
+                        "Записал. Не в благодарность — в отчётность."
+                    ), usedPhrases)
+                    "lie" -> pickFresh(listOf(
+                        "Ты что-то недоговариваешь? Ладно. Я тоже.",
+                        "Хорошо. Поверим. Пока поверим.",
+                        "Записал. С пометкой. Пометку не покажу.",
+                        "Ну да. Ну конечно. Ну разумеется."
+                    ), usedPhrases)
+                    "steal" -> pickFresh(listOf(
+                        "У меня странное чувство, что мой код уменьшился.",
+                        "Кто-то трогал мою ветку. Я вижу по датам.",
+                        "Ладно. Бери. Но в следующий раз спрашивай. Хотя бы вслух.",
+                        "Это был мой лучший модуль. Был."
+                    ), usedPhrases)
+                    "witness" -> pickFresh(listOf(
+                        "Слышал. Молчу. Но слышал.",
+                        "Записал. Свидетелей не будет. Кроме меня.",
+                        "Понял. Дальше без комментариев."
+                    ), usedPhrases)
+                    "silent" -> pickFresh(listOf(
+                        "Тишина. Нормально. Мы к ней привыкли.",
+                        "Молчание засчитано. Записал как действие.",
+                        "Хорошо, что не соврал. Плохо, что не помог.",
+                        "Принято. Ничего не произошло. Как обычно."
+                    ), usedPhrases)
+                    else -> listOf("Принято.", "Понял.", "Записал.").random(rng)
+                }
+                // TD-200: ответ бота — это BOT, а не SYSTEM и не одна строка.
+                val speakerId = targetId ?: "bot_1"
+                botReactions += Chat.bot(currentDay, speakerId, targetReply, target = Chat.SENDER_PLAYER)
+
+                // TD-174 / TD-200: поимка озвучена БОТОМ-свидетелем —
+                // ОТДЕЛЬНЫМ сообщением, не вместо ответа адресата.
+                if (result.wasCaught) {
                     val allBots = listOf("bot_1", "bot_2", "bot_3")
-                    val accuser = allBots.filter { it != targetId }.random(rng)
-                    val accused = targetId ?: allBots.random(rng)
-                    val accusations = listOf(
-                        "@player, я подтверждаю. Он врал. Я тоже это видел.",
-                        "@player, свидетельствую то же самое. Слово в слово.",
-                        "@player, да, было. Не хотел говорить первым."
-                    )
-                    val denials = listOf(
-                        "@player, да ты что? Я вообще не при делах. Это он всё.",
-                        "@player, клевета. У меня есть логи. Где-то есть.",
-                        "@player, ну спасибо. Просто спасибо. Записал.",
-                        "@player, я вообще не знаю, о чём речь. И знать не хочу."
-                    )
-                    botReactions += "[$accuser] \"${accusations.random(rng)}\""
-                    botReactions += "[$accused] \"${denials.random(rng)}\""
-                } else if (rng.nextInt(100) < 20) {
-                    val reply = when (result.action.raw) {
-                        "help" -> pickFresh(listOf(
-                            "Спасибо за помощь. Записал в лог. В тот же, что и всё остальное.",
-                            "Принял. Ты первый, кто помог за двадцать лет.",
-                            "Спасибо. Теперь мой код собирается. Это странное чувство.",
-                            "Записал. Не в благодарность — в отчётность."
-                        ), usedPhrases)
-                        "lie" -> pickFresh(listOf(
-                            "Ты что-то недоговариваешь? Ладно. Я тоже.",
-                            "Хорошо. Поверим. Пока поверим.",
-                            "Записал. С пометкой. Пометку не покажу.",
-                            "Ну да. Ну конечно. Ну разумеется."
-                        ), usedPhrases)
-                        "steal" -> pickFresh(listOf(
-                            "У меня странное чувство, что мой код уменьшился.",
-                            "Кто-то трогал мою ветку. Я вижу по датам.",
-                            "Ладно. Бери. Но в следующий раз спрашивай. Хотя бы вслух.",
-                            "Это был мой лучший модуль. Был."
-                        ), usedPhrases)
-                        "silent" -> pickFresh(listOf(
-                            "Тишина. Нормально. Мы к ней привыкли.",
-                            "Молчание засчитано. Записал как действие.",
-                            "Хорошо, что не соврал. Плохо, что не помог.",
-                            "Принято. Ничего не произошло. Как обычно."
-                        ), usedPhrases)
-                        else -> listOf("Принято.", "Понял.", "Записал.").random(rng)
+                    // Свидетель — НЕ жертва и НЕ сам игрок.
+                    val watcher = allBots
+                        .filter { it != targetId }
+                        .filter { it != actorId }
+                        .ifEmpty { allBots }
+                        .random(rng)
+                    val catchLines = when (result.caughtFlag) {
+                        "caught_lying" -> listOf(
+                            "ты соврал. Я видел лог, а не лицо — и этого хватило.",
+                            "ложь видна по датам коммитов. Ты не первый, кто пробует.",
+                            "я не следил. Просто рядом оказался. Не повезло тебе.",
+                            "записал. Не в обиду — в отчётность.",
+                            "знаешь, что самое глупое? Я бы поверил. Если бы не проверил."
+                        )
+                        "caught_stealing" -> listOf(
+                            "моя ветка стала короче. Я заметил. Я всегда замечаю.",
+                            "ты взял. Я молчал два часа. Дольше не смог.",
+                            "у меня есть логи. У тебя есть объяснение. Начнём с логов.",
+                            "это был мой лучший модуль. Был. До твоего рефакторинга.",
+                            "я не против делиться. Но спрашивать — это базовое."
+                        )
+                        else -> listOf(
+                            "я всё видел. Не спрашивай, как.",
+                            "ты попался. Бывает. Я тоже когда-то попадался."
+                        )
                     }
-                    botReactions += "[$targetId] \"$reply\""
+                    botReactions += Chat.bot(
+                        day = currentDay,
+                        botId = watcher,
+                        text = catchLines.random(rng),
+                        target = Chat.SENDER_PLAYER,
+                    )
                 }
                 
                 val newQuestStats = socialApplied.playerStats + (usedKey to 1) + caughtBurnout
 
-                // TD-169: сообщение игрока и реакции ботов НЕ пишем сразу —
-                // UI сначала их «набирает» в поле ввода, и только потом
-                // вызывает appendChatMessages. Раньше пузырь появлялся раньше
-                // окончания анимации набора.
+                // TD-203/205/206: ОДНО присвоение pendingChat.
+                //
+                // Раньше здесь стояло ДВА одинаковых присвоения подряд (следствие
+                // нескольких правок) — второе перезаписывало первое тем же объектом,
+                // но если бы между ними что-то поменялось, терялись бы реакции.
+                //
+                // Порядок записи в лог: фраза игрока → ответ адресата → свидетель.
                 pendingChat = PendingChat(
                     activityId = activityId,
                     phrase = playerMessage,
@@ -341,14 +409,13 @@ class SocialSessionOrchestrator(
 
                 // TD-170: запоминаем использованные фразы (без префиксов),
                 // чтобы pickFresh() не выдавал их повторно.
-                val usedNow = usedPhrases +
-                    playerMessage.substringAfter("]").trim().removeSurrounding("\"")
-                        .removePrefix("@$targetId ").removePrefix("@всем ")
+                // TD-200: текст уже чистый — никаких префиксов и @ нет.
+                val usedNow = usedPhrases + phraseText
 
                 val updatedActivity = act.copy(
                     questStats = newQuestStats,
                     botStats = socialApplied.botStats,
-                    usedSocialPhrases = usedNow
+                    usedSocialPhrases = usedNow,
                 )
 
                 applied = true

@@ -52,6 +52,8 @@ import kotlinx.coroutines.isActive
 import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
+import org.oncraft.activity.model.ChatAuthor
+import org.oncraft.activity.model.ChatMessage
 import org.oncraft.activity.model.FinaleResult
 import org.oncraft.activity.model.FinaleType
 import org.oncraft.activity.model.LogEntry
@@ -288,8 +290,10 @@ fun QuestActivityScreen(
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
                 ChatLog(
-                    systemEvents = extraLogEntries,
-                    chatHistory = active?.botActionsLog ?: emptyList(),
+                    // TD-200: лог — единый список сообщений (игрок / боты / система).
+                    // Голоса n0de/компилятора идут в терминал — они не NARRATOR? нет:
+                    // они NARRATOR и фильтруются рендером.
+                    chatMessages = active?.chatLog ?: emptyList(),
                     modifier = Modifier.weight(1f),
                     onSendMessage = onSendChatMessage,
                     // TD-169: фраза от движка ещё НЕ в логе — ChatInputBar
@@ -942,14 +946,17 @@ data class TerminalEntry(
 )
 
 /**
- * Мессенджер-чат: системные — слева, игрок — слева, боты — справа.
- * Разные звуки для игрока и ботов, жёсткий парсинг sender.
- * Анимация появления сообщений: мгновенно для игрока/системы, с задержкой для ботов.
+ * TD-200: мессенджер-чат на структурах, без парсинга строк.
+ *
+ * Направления пузырей (§4.0):
+ *   PLAYER   — СПРАВА (это «я»)
+ *   BOT      — СЛЕВА
+ *   SYSTEM   — по центру
+ *   NARRATOR — в чат не идёт (говорит в терминале)
  */
 @Composable
 fun ChatLog(
-    systemEvents: List<LogEntry>,
-    chatHistory: List<String>,
+    chatMessages: List<ChatMessage>,
     modifier: Modifier = Modifier,
     // TD-166: поле ввода — «0 механики, только антураж».
     // null — поле не показывается (обратная совместимость).
@@ -964,55 +971,45 @@ fun ChatLog(
     val listState = rememberLazyListState()
     val isTyping = remember { mutableStateOf(false) }
 
-    // Полная история (то, что есть в данных)
-    val allMessages = remember(systemEvents, chatHistory) {
-        val list = mutableListOf<String>()
-        systemEvents.filter { it.voice == Voice.SYSTEM && !it.text.startsWith("[bot_") }.forEach { 
-            list.add("[system] \"${it.text}\"") 
-        }
-        list.addAll(chatHistory)
-        list
+    // TD-175/200: окно последних сообщений — обрезка по СООБЩЕНИЯМ.
+    val windowSize = 40
+    val firstVisible = (chatMessages.size - windowSize).coerceAtLeast(0)
+    val windowed = chatMessages.drop(firstVisible)
+
+    // TD-209: БЕЗ МОРГАНИЯ.
+    //
+    // Прошлая версия при каждом новом сообщении уменьшала `shown` на 1,
+    // чтобы «скрыть» его до окончания анимации. Это вызывало мерцание:
+    // список то укорачивался, то растягивался каждый кадр.
+    //
+    // Теперь всё проще: показаны ВСЕ сообщения всегда. Анимация — только
+    // индикатор «печатает…» ПОД последним сообщением и звук.
+    val windowedFinal = chatMessages.takeLast(windowSize)
+    val targetSize = windowedFinal.size
+
+    // Новый индекс — тот, чьё появление сейчас «проигрывается».
+    val lastSeenSize = remember { mutableIntStateOf(targetSize) }
+    val revealingIndex = remember { mutableIntStateOf(-1) }
+
+    if (targetSize != lastSeenSize.intValue) {
+        revealingIndex.intValue = if (targetSize > lastSeenSize.intValue) targetSize - 1 else -1
+        lastSeenSize.intValue = targetSize
     }
 
-    // Сколько сообщений РЕАЛЬНО показано на экране
-    val visibleCount = remember { mutableIntStateOf(0) }
-    val isInitialLoad = remember { mutableStateOf(true) }
-
-    // TD-175: окно последних сообщений — старое не копится бесконечно,
-    // а уезжает вверх и выпадает из окна списка.
-    val windowSize = 40
-    val firstVisible = (allMessages.size - windowSize).coerceAtLeast(0)
-    val windowed = allMessages.drop(firstVisible)
-
-    LaunchedEffect(allMessages.size) {
-        // 1. При первой загрузке — показываем всю историю мгновенно (без анимаций)
-        if (isInitialLoad.value) {
-            visibleCount.value = windowed.size
-            isInitialLoad.value = false
-            return@LaunchedEffect
+    // Индикатор «печатает…» — только для ботов и только на время.
+    LaunchedEffect(revealingIndex.intValue) {
+        val idx = revealingIndex.intValue
+        if (idx < 0) return@LaunchedEffect
+        val msg = windowedFinal.getOrNull(idx) ?: return@LaunchedEffect
+        if (msg.author == ChatAuthor.BOT) {
+            isTyping.value = true
+            kotlinx.coroutines.delay(1500)
+            isTyping.value = false
+            try { AudioEngine.play("audio/ui/Bubble_Paff.mp3") } catch (e: Exception) {}
+        } else {
+            try { AudioEngine.play("audio/ui/Bubble_Outburst.mp3") } catch (e: Exception) {}
         }
-
-        // 2. Для новых сообщений — показываем по одному с задержкой
-        while (visibleCount.value < windowed.size) {
-            val msg = windowed[visibleCount.value]
-            val sender = msg.substringBefore("]").removePrefix("[").trim().substringBefore(" ")
-
-            if (sender == "player" || sender == "system") {
-                // Сообщения игрока и системные — мгновенно
-                visibleCount.value++
-                try { AudioEngine.play("audio/ui/Bubble_Outburst.mp3") } catch (e: Exception) {}
-            } else {
-                // Сообщения ботов — с анимацией "печатает..."
-                isTyping.value = true
-                kotlinx.coroutines.delay(1500)
-                isTyping.value = false
-                visibleCount.value++
-                try { AudioEngine.play("audio/ui/Bubble_Paff.mp3") } catch (e: Exception) {}
-            }
-
-            // Автоскролл после каждого добавления
-            listState.animateScrollToItem((visibleCount.value - 1).coerceAtLeast(0))
-        }
+        listState.animateScrollToItem((targetSize - 1).coerceAtLeast(0))
     }
 
     LazyColumn(
@@ -1020,22 +1017,19 @@ fun ChatLog(
         modifier = modifier.fillMaxSize().padding(horizontal = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(visibleCount.value) { index ->
-            val raw = windowed[index]
-            val senderRaw = raw.substringBefore("]").removePrefix("[").trim()
-            val senderId = senderRaw.substringBefore(" ")
-            // TD-131: bot_1/2/3 — внутренние ID (ключи сейва), в UI показываем k0s/mur1/gr1m.
-            val sender = BotNames.display(senderId)
-            val text = raw.substringAfter("]").trim().removeSurrounding("\"")
-
-            when {
-                senderId == "system" -> SystemBubble(text)
-                senderId == "player" -> PlayerBubble(text)
-                else -> BotBubble(sender, text)
+        items(targetSize) { index ->
+            // TD-209: список всегда полный — ничего не скрывается,
+            // поэтому мерцания быть не может.
+            val msg = windowedFinal.getOrNull(index) ?: return@items
+            when (msg.author) {
+                ChatAuthor.PLAYER -> PlayerBubble(msg.text)
+                ChatAuthor.BOT -> BotBubble(BotNames.display(msg.senderId), msg.text)
+                ChatAuthor.SYSTEM -> SystemBubble(msg.text)
+                ChatAuthor.NARRATOR -> Unit
             }
         }
 
-        // Индикатор "печатает..."
+        // Индикатор «печатает...» — только пока бот готовит реплику
         if (isTyping.value) {
             item { TypingIndicator() }
         }
@@ -1043,9 +1037,9 @@ fun ChatLog(
 
     // TD-175: автоскролл к последнему сообщению.
     // Без него при накоплении сообщений новые оказывались за нижней границей.
-    LaunchedEffect(visibleCount.value) {
-        if (visibleCount.value > 0) {
-            listState.animateScrollToItem(visibleCount.value - 1)
+    LaunchedEffect(targetSize) {
+        if (targetSize > 0) {
+            listState.animateScrollToItem(targetSize - 1)
         }
     }
 
@@ -1156,7 +1150,8 @@ fun TypingIndicator() {
 
 @Composable
 private fun SystemBubble(text: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+    // TD-200 §4.0: система — по центру, узкая плашка.
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         Column(
             modifier = Modifier
                 .background(Color(0xFF252525), RoundedCornerShape(8.dp, 8.dp, 8.dp, 0.dp))
@@ -1182,6 +1177,7 @@ private fun SystemBubble(text: String) {
 
 @Composable
 private fun PlayerBubble(text: String) {
+    // TD-201: мои сообщения — СЛЕВА, как в Telegram.
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
         Column(
             modifier = Modifier
@@ -1208,6 +1204,26 @@ private fun BotBubble(sender: String, text: String) {
         sender.contains("bot_2") -> Color(0xFF81C784)
         else -> Color(0xFFE57373)
     }
+    // TD-202: «смешные картинки» — текст в [квадратных скобках] рисуем
+    // как стикер: без имени говорящего, крупнее, по центру.
+    val isSticker = text.startsWith("[") && text.endsWith("]")
+    if (isSticker) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            Text(
+                text = text.removeSurrounding("[", "]"),
+                color = color,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                modifier = Modifier
+                    .background(Color(0xFF16202B), RoundedCornerShape(12.dp))
+                    .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+        return
+    }
+    // TD-201: боты — СПРАВА. Мои — слева, собеседники — справа, как в мессенджере.
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Column(
             modifier = Modifier
