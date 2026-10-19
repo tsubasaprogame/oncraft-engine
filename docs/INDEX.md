@@ -16,6 +16,8 @@
 | [TD-REGISTRY.md](TD-REGISTRY.md) | **Реестр всех TD** — фактический статус каждого, проверенный по коду |
 | [COMBAT-MAP.md](COMBAT-MAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (читать до боя) |
+| [TD-200-chat-message-format.md](TD-200-chat-message-format.md) | **Живой лог квеста** — `ChatMessage`, кто что пишет, направления пузырей |
+| [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) | Отчёт серии TD-200..TD-210 (что сделано, что осталось) |
 | [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
 | [TD-20.1-design.md](TD-20.1-design.md) | Combat MVP: fire resolution, weapons, targeting |
 | [TD-21-activities-design.md](TD-21-activities-design.md) | Unified Activity model (MVP v8.0) |
