@@ -5,6 +5,8 @@ import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
 import org.oncraft.entity.model.SlotType
 import org.oncraft.ship.model.ShipInstance
+import org.oncraft.stat.model.StatModifier
+import org.oncraft.stat.model.StatOp
 import org.oncraft.template.model.ShipTemplate
 import kotlin.math.pow
 
@@ -32,145 +34,101 @@ object ShipStatsRecomputer {
         hull: HullBlueprint? = null,
         overloadMode: String = "hull",
     ): ShipInstance {
-        // TD-22-hull-slots: если hull задан — генерируем slots из hull-сетки,
-        // накладывая существующие модули по типам. HULL-слоты отбрасываем,
-        // чтобы не было двойного счёта (hull теперь не модуль).
+        // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
+        // Сигнатура сохранена — все 21 вызов (ShipFactory, SystemSpawner, Main.kt, тесты)
+        // остаются валидными без правок.
+        //
+        // Историческая семантика сохранена полностью:
+        //  - бонусы speed/accel/turn и maxFuel берутся только с модулей своего типа;
+        //  - диминишинг и cargoCapacity считаются в калькуляторе;
+        //  - hullHp/shieldHp не лечатся, только coerceAtMost.
         val effectiveSlots = if (hull != null) {
             generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL })
         } else {
             newSlots
         }
+
+        val baseSpeed = baseTemplate?.speed ?: ship.speed
+        val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
+        val baseMaxHull = hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
+        val baseMaxShield = baseTemplate?.shieldHp ?: ship.maxShieldHp
+        val baseMass = hull?.baseMass ?: 40
+        val maxMass = hull?.maxMass ?: 200
+
+        // Тип-специфичные бонусы остаются здесь: конвейер применяет их как обычные
+        // ADD-модификаторы, а фильтрация по типу слота — правило этого метода.
         val installed = effectiveSlots.mapNotNull { slot ->
             val moduleId = slot.moduleId ?: slot.moduleInstanceId
             moduleId?.let { modules.get(it) }
         }
-
-        val baseSpeed     = baseTemplate?.speed    ?: ship.speed
-        val baseMaxFuel   = baseTemplate?.maxFuel  ?: ship.maxFuel.toInt()
-        val baseMaxHull = hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
-        val baseMaxShield = baseTemplate?.shieldHp ?: ship.maxShieldHp
-
-        val speedBonus  = installed.filter { it.type == SlotType.ENGINE }
-            .sumOf { it.stats["speed"] ?: 0 }
-        val accelBonus  = installed.filter { it.type == SlotType.ENGINE }
-            .sumOf { it.stats["accel"] ?: 0 }
-        val turnBonus   = installed.filter { it.type == SlotType.ENGINE }
-            .sumOf { it.stats["turn"] ?: 0 }
-        val fuelBonus   = installed.filter { it.type == SlotType.FUEL }
-            .sumOf { it.stats["maxFuel"] ?: 0 }
-        val hullBonus   = installed.filter { it.type == SlotType.HULL }
-            .sumOf { it.stats["maxHullHp"] ?: 0 }
-        val shieldBonus = installed.filter { it.type == SlotType.SHIELD }
-            .sumOf { it.stats["maxShieldHp"] ?: 0 }
-
-        val reductions = installed
-            .filter { it.type == SlotType.SHIELD_SPECIAL }
-            .mapNotNull { it.stats["damageReduction"] }
-            .sortedDescending()
-        var reductionAcc = 0.0
-        reductions.forEachIndexed { i, v ->
-            reductionAcc += v * 0.5.pow(i.toDouble())
+        val typeScopedModifiers = buildList {
+            installed.filter { it.type == SlotType.ENGINE }.forEach { m ->
+                m.stats["speed"]?.let { add(StatModifier(m.id, "speed", StatOp.ADD, it)) }
+                m.stats["accel"]?.let { add(StatModifier(m.id, "accel", StatOp.ADD, it)) }
+                m.stats["turn"]?.let { add(StatModifier(m.id, "turn", StatOp.ADD, it)) }
+            }
+            installed.filter { it.type == SlotType.FUEL }.forEach { m ->
+                m.stats["maxFuel"]?.let { add(StatModifier(m.id, "maxFuel", StatOp.ADD, it)) }
+            }
+            installed.filter { it.type == SlotType.HULL }.forEach { m ->
+                m.stats["maxHullHp"]?.let { add(StatModifier(m.id, "maxHullHp", StatOp.ADD, it)) }
+            }
+            installed.filter { it.type == SlotType.SHIELD }.forEach { m ->
+                m.stats["maxShieldHp"]?.let { add(StatModifier(m.id, "maxShieldHp", StatOp.ADD, it)) }
+            }
         }
-        val reductionInt = reductionAcc.toInt().coerceIn(0, 99)
+        val resolved = ShipStatsCalculator.resolve(
+            typeScopedModifiers,
+            base = mapOf(
+                "speed" to baseSpeed.toDouble(),
+                "maxFuel" to baseMaxFuel.toDouble(),
+                "maxHullHp" to baseMaxHull.toDouble(),
+                "maxShieldHp" to baseMaxShield.toDouble(),
+            ),
+        )
 
-        // TD-22b (Locator): interaction radius — сумма локаторов с затуханием,
-        // как SHIELD_SPECIAL.damageReduction. База 0 — без локатора игрок не
-        // взаимодействует (только waypoint/флаг).
-        val locatorValues = installed
-            .filter { it.type == SlotType.LOCATOR }
-            .mapNotNull { it.stats["visibilityRadius"] }
-            .sortedDescending()
-        var locatorAcc = 0.0
-        locatorValues.forEachIndexed { i, v ->
-            locatorAcc += v * 0.5.pow(i.toDouble())
-        }
-        val interactionRadius = locatorAcc.toInt()
+        val derived = ShipStatsCalculator.calculate(
+            slots = effectiveSlots,
+            modules = modules,
+            baseSpeed = baseSpeed,
+            baseMaxHullHp = baseMaxHull,
+            baseMaxShieldHp = baseMaxShield,
+            baseMaxFuel = baseMaxFuel,
+            baseMass = baseMass,
+            maxMass = maxMass,
+            allowOverload = hull?.allowOverload ?: false,
+            overloadMode = overloadMode,
+        )
 
-        // TD-22a (Scanner): сила сканера — сумма с затуханием, как локаторы.
-        // Сравнивается с damageReduction цели (SHIELD_SPECIAL) — кто выше, тот "видит".
-        val scannerValues = installed
-            .filter { it.type == SlotType.SCANNER }
-            .mapNotNull { it.stats["scannerPercent"] }
-            .sortedDescending()
-        var scannerAcc = 0.0
-        scannerValues.forEachIndexed { i, v ->
-            scannerAcc += v * 0.5.pow(i.toDouble())
-        }
-        val scannerPercent = scannerAcc.toInt()
-
-        // TD-22c: Cargo Grabber — радиус подбора и скорость притяжения.
-        val grabValues = installed
-            .filter { it.type == SlotType.UTILITY }
-            .filter { it.id.startsWith("cargo_grabber") }
-            .mapNotNull { it.stats["grabRadius"] }
-            .sortedDescending()
-        val pullValues = installed
-            .filter { it.type == SlotType.UTILITY }
-            .filter { it.id.startsWith("cargo_grabber") }
-            .mapNotNull { it.stats["pullSpeed"] }
-            .sortedDescending()
-        var grabAcc = 0.0
-        grabValues.forEachIndexed { i, v -> grabAcc += v * 0.5.pow(i.toDouble()) }
-        var pullAcc = 0.0
-        pullValues.forEachIndexed { i, v -> pullAcc += v * 0.5.pow(i.toDouble()) }
-        val grabRadius = grabAcc.toInt()
-        val pullSpeed = pullAcc.toInt()
-
-        // TD-22-module-mass: масса и massFactor.
-        val modulesMass = installed.sumOf { it.mass }
-        val baseMass = hull?.baseMass ?: 40
-        val maxMass = hull?.maxMass ?: 200
-        val totalMass = baseMass + modulesMass
-
-        // overloadMode: "strict" = никогда, "free" = всегда, "hull" = по флагу hull.
-        val canOverload = when (overloadMode) {
-            "strict" -> false
-            "free" -> true
-            "hull" -> hull?.allowOverload ?: false
-            else -> false
-        }
-
-        val denom = (maxMass - baseMass).coerceAtLeast(1)
-        val loadRatio = (totalMass - baseMass).toDouble() / denom
-        val effectiveRatio = if (!canOverload) loadRatio.coerceAtMost(1.0) else loadRatio
-
-        val massFactor = if (effectiveRatio <= 1.0) {
-            (1.0 - effectiveRatio * 0.6)
-        } else {
-            (0.4 / effectiveRatio.pow(1.5)).coerceAtLeast(0.05)
-        }.toFloat()
-
-        val overloaded = totalMass > maxMass
-
-        val newMaxHull   = baseMaxHull + hullBonus
-        val newMaxShield = baseMaxShield + shieldBonus
+        val newMaxHull = resolved["maxHullHp"]?.toInt() ?: baseMaxHull
+        val newMaxShield = resolved["maxShieldHp"]?.toInt() ?: baseMaxShield
 
         // TD-22: не оставляем damageReduction: 0 — убираем ключ целиком.
-        val newStats = if (reductionInt > 0) {
-            ship.stats + mapOf("damageReduction" to reductionInt)
+        val newStats = if (derived.damageReduction > 0) {
+            ship.stats + mapOf("damageReduction" to derived.damageReduction)
         } else {
             ship.stats - "damageReduction"
         }
 
         return ship.copy(
             slots = effectiveSlots,
-            speed = baseSpeed + speedBonus,
-            accel = accelBonus,
-            turn  = turnBonus,
-            maxFuel = (baseMaxFuel + fuelBonus).toDouble(),
+            speed = resolved["speed"]?.toInt() ?: baseSpeed,
+            accel = resolved["accel"]?.toInt() ?: 0,
+            turn = resolved["turn"]?.toInt() ?: 0,
+            maxFuel = resolved["maxFuel"] ?: baseMaxFuel.toDouble(),
             maxHullHp = newMaxHull,
             maxShieldHp = newMaxShield,
             hullHp = ship.hullHp.coerceAtMost(newMaxHull),
             shieldHp = ship.shieldHp.coerceAtMost(newMaxShield),
-            cargoCapacity = newMaxHull,
-            interactionRadius = interactionRadius,
-            scannerPercent = scannerPercent,
-            grabRadius = grabRadius,
-            pullSpeed = pullSpeed,
-            mass = totalMass,
-            maxMass = maxMass,
-            massFactor = massFactor,
-            overloaded = overloaded,
+            cargoCapacity = derived.cargoCapacity,
+            interactionRadius = derived.interactionRadius,
+            scannerPercent = derived.scannerPercent,
+            grabRadius = derived.grabRadius,
+            pullSpeed = derived.pullSpeed,
+            mass = derived.totalMass,
+            maxMass = derived.maxMass,
+            massFactor = derived.massFactor,
+            overloaded = derived.overloaded,
             stats = newStats
         )
     }
