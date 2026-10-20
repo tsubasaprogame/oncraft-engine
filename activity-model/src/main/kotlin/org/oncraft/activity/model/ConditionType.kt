@@ -11,4 +11,5 @@ enum class ConditionType {
     DELIVER,   // доставить предмет (itemId, count, facilityId)
     WAIT,      // подождать (ticks)
     CHOICE,    // выбор игрока (в Condition — только type)
+    FLAG_NOT_SET, // пропуск шага, если flag уже установлен (flag)
 }

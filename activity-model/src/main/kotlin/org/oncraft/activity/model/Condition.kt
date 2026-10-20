@@ -26,6 +26,8 @@ data class Condition @JsonCreator constructor(
     @JsonProperty("itemId") val itemId: String? = null,
     // WAIT
     @JsonProperty("ticks") val ticks: Long = 0,
+    // FLAG_NOT_SET (TD-219)
+    @JsonProperty("flag") val flag: String? = null,
 ) {
     @get:JsonIgnore
     val isChoice: Boolean get() = type == ConditionType.CHOICE
