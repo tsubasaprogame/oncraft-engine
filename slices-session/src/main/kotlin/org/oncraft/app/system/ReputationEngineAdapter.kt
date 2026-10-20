@@ -45,7 +45,9 @@ class ReputationEngineAdapter(
     private val eventBus: EventBus,
     private val instanceRegistry: InstanceRegistry,
     private val systemStateProvider: (systemId: String) -> SystemState?
-) {
+) : AutoCloseable {
+
+    private val unsubscribers = mutableListOf<() -> Unit>()
 
     init {
         // Register rules
@@ -56,36 +58,41 @@ class ReputationEngineAdapter(
         engine.register(BetrayalRule())
 
         // Subscribe to combat events
-        eventBus.subscribe("combat.weapon_fired") { event ->
+        unsubscribers.add(eventBus.subscribe("combat.weapon_fired") { event ->
             if (event is WeaponFiredEvent) {
                 handleWeaponFired(event)
             }
-        }
+        })
 
-        eventBus.subscribe("combat.projectile_hit") { event ->
+        unsubscribers.add(eventBus.subscribe("combat.projectile_hit") { event ->
             if (event is ProjectileHitEvent) {
                 handleProjectileHit(event)
             }
-        }
+        })
 
-        eventBus.subscribe("combat.ship_killed") { event ->
+        unsubscribers.add(eventBus.subscribe("combat.ship_killed") { event ->
             if (event is ShipKilledEvent) {
                 handleShipKilled(event)
             }
-        }
+        })
 
-        eventBus.subscribe("combat.betrayal") { event ->
+        unsubscribers.add(eventBus.subscribe("combat.betrayal") { event ->
             if (event is BetrayalEvent) {
                 handleBetrayal(event)
             }
-        }
+        })
 
         // Subscribe to market events
-        eventBus.subscribe("market.trade_completed") { event ->
+        unsubscribers.add(eventBus.subscribe("market.trade_completed") { event ->
             if (event is TradeCompletedEvent) {
                 handleTradeCompleted(event)
             }
-        }
+        })
+    }
+
+    override fun close() {
+        unsubscribers.forEach { it() }
+        unsubscribers.clear()
     }
 
     /**
