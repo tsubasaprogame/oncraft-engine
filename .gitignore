@@ -38,6 +38,10 @@ screenshot*.png
 ship_screen.png
 capture*.png
 
+# Стилевые референсы автора (личные документы, не игровой контент)
+content/assets/example/
+*.docx
+
 .gigacode_vsc/
 .gigaide/
 

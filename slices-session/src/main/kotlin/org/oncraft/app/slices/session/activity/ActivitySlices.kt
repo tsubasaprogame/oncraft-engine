@@ -132,6 +132,7 @@ class ActivitySlices(
             activityId = activityId,
             currentState = currentState.activities,
             currentTick = currentTick,
+            playerFlags = currentState.flags,
         )
         if (newActivitiesState == currentState.activities) {
             System.err.println("[Activity] $activityId no state change — skip")

@@ -58,7 +58,8 @@ data class SessionSlices(
     val reputationEngine: ReputationEngine,
     val lootRoller: LootRoller,
     val socialOrchestrator: SocialSessionOrchestrator,
-) {
+    val reputationAdapter: ReputationEngineAdapter? = null,
+) : AutoCloseable {
     companion object {
         private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
             return org.oncraft.player.model.PlayerState.Active(
@@ -278,7 +279,16 @@ data class SessionSlices(
                 reputationEngine = reputationEngine,
                 lootRoller = lootRoller,
                 socialOrchestrator = socialOrchestrator,
+                reputationAdapter = reputationAdapter,
             )
-}
-}
+        }
+    }
+
+    override fun close() {
+        // Закрываем адаптер при уничтожении сессии.
+        // SessionSlices создаётся один раз при старте игры (RootSlices.bootstrap),
+        // но если архитектура изменится и сессия будет перезагружаться —
+        // адаптер корректно отпишется от EventBus.
+        reputationAdapter?.close()
+    }
 }

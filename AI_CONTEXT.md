@@ -1,8 +1,8 @@
-# OnCraft — AI Context (2026-10-20, v14.1)
+# OnCraft — AI Context (2026-10-20, v14.2)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-10-20. ЗАКРЫТЫ TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix).
-Квестовая система (corelib) отполирована: работает обучение, вкладки/кнопки архива, скроллбар, звук чата.
+Обновлено: 2026-10-20 (v14.2). ЗАКРЫТЫ TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak.
+Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
 1321 тест, 0 падений.
 
 ## TL;DR
@@ -84,6 +84,7 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 
 **ТЕХДОЛГ — ЗАКРЫТО В ЭТОЙ СЕРИИ**
 - **TD-194 (ЗАКРЫТ → вынесен в TD-213): анимации терминала — в опции.** План остаётся актуальным и теперь включает `ChatLog`: задержка 1500 мс на реплику бота тоже должна стать настройкой (TD-213).
+- **TD-22-reputation-adapter-leak (ЗАКРЫТ):** Удален мертвый дубль `app/slices/session/ReputationEngineAdapter`. Рабочий `app/system/ReputationEngineAdapter` теперь реализует `AutoCloseable`, накапливает `unsubscribers` в `init` и отписывается в `close()`. Экземпляр живет в `SessionSlices`, который тоже стал `AutoCloseable` и вызывает `close()` адаптера.
 
 **ТЕХДОЛГ — ОТКРЫТО**
 
@@ -244,12 +245,11 @@ TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 
 ## 5. ПОРЯДОК РАБОТ (СЛЕДУЮЩИЕ ШАГИ)
 1. Расширение контента corelib (второй квест, новые реплики, новые ночные лоры).
-2. TD-22-reputation-adapter-leak — fix unsubscribe (2 экземпляра ReputationEngineAdapter, 6+ подписок leak).
-3. TD-22-cargo-playtest — end-to-end: бой → LootDrop spawn → RMB pickup → inventory.
-4. TD-86b — диагностика Sol/TRADER reservation.
-5. TD-22-Ф3a — reputation gate для MarketSlices.
-6. TD-22-Ф3b — dynamic pricing / used goods (TD-23).
-7. Кооп (TD-35) — после стабилизации соло-контента.
+2. TD-22-cargo-playtest — end-to-end: бой → LootDrop spawn → RMB pickup → inventory.
+3. TD-86b — диагностика Sol/TRADER reservation.
+4. TD-22-Ф3a — reputation gate для MarketSlices.
+5. TD-22-Ф3b — dynamic pricing / used goods (TD-23).
+6. Кооп (TD-35) — после стабилизации соло-контента.
 
 ## 5.1 РЕЗУЛЬТАТЫ РЕВИЗИИ TD (2026-10-18, перепроверка)
 Полная проверка кодовой базы против всех TD:
@@ -264,7 +264,7 @@ TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 - ✅ TD-22 Ф2.4: MarketScreen + MarketSlices + MarketEngine + TradeCompletedEvent.
 - ✅ TD-76: 8 вынесенных файлов из SystemMapView.
 - ✅ TD-22-cargo-playtest: LootDrop.kt + cargo_grabber_mk{1,2,3} + ShipStatsRecomputer.
-- ❌ TD-22-reputation-adapter-leak: 2 экземпляра, 6 подписок, НЕТ unsubscribe.
+- ✅ TD-22-reputation-adapter-leak: удален мёртвый дубль, рабочий адаптер AutoCloseable, SessionSlices AutoCloseable.
 - 🟠 TD-6c-session-cache: mutableMapOf ВНУТРИ SessionCacheStore — архитектурный mutable edge.
 - 🟠 TD-22-Ф3a: НЕТ reputation gate в MarketSlices.
 - 🟠 TD-22-Ф3b: НЕТ dynamic pricing / used goods в MarketEngine.
