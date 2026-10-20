@@ -1,0 +1,356 @@
+# OnCraft — мастер-промт по фазам (v17, объединённый)
+
+> **Роль документа (ревизия согласования 2026-10-21):** ACTIVITY-ROADMAP — **источник правды
+> по активности/квестам**. Фазы 0–7, panel registry, `imageId`, `linked-write` — его зона.
+> Согласование с другими роадмапами — в [Часть 5](#часть-5-согласование-с-другими-roadmap).
+> Вне квестов: бой → [`COMBAT-MAP.md`](COMBAT-MAP.md); слоты/статы → [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md);
+> мир → [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md); общий порядок блоков → [`ROADMAP.md`](ROADMAP.md).
+>
+> **Срез 1.0:** [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §3 и §8. Кратко: в 1.0 входят
+> **фазы 0–3 полностью**, Фаза 4a — частично (инвентарь в квестах полезен уже в Playable Slice),
+> **фазы 4b, 5, 6, 7 — пострелиз** (сеть, LLM, linked-write).
+
+Ниже — единый документ. Сначала обоснования (ViewSwitcher, linked-write, imageId), потом сводка фаз, потом мастер-промт целиком с уже вклеенными правками по imageId, потом «что значит сегодня».
+
+---
+
+## Часть 1. Обоснования решений
+
+### ViewSwitcher — почему в 4a, а не после
+
+Страх про TD-36 снимается: ViewSwitcher — это не сериализация `@Composable` и не «UI в JSON». Тот же panel registry, что в 4a, просто панель-контейнер с табами. Если когда-нибудь захочется позиционирование и стили в данных — это отдельный разговор через год.
+
+В группе на 4 чат становится шумным — игрок захочет переключиться на карту/изображение, пока чат копится. Это базовая эргономика, и она дешевле сейчас, пока 4a всё равно переписывает `QuestActivityScreen`.
+
+Две закрытых sealed-иерархии:
+
+```
+PanelType → ChatLog, TerminalStream, Actions, SocialWizard, Stats,
+            StatusAlerts, Inventory, PlayerList, ViewSwitcher
+ViewType  → ChatView, ImageView, MapView, TerminalView
+```
+
+ViewSwitcher — панель, внутри — табы из ViewType. Незарегистрированный ViewType → ошибка валидации. ImageView берёт `currentStep.imageId` (см. ниже), MapView — `SystemMapView` (TD-76, 8 файлов уже вынесены), ChatView — существующий ChatLog. LLM-генерация картинок — не в этой фазе.
+
+Почему это не раздувает 4a: реестр уже есть, ViewSwitcher — ~80 строк Compose, ImageView — тонкий рендер по `currentStep.imageId` (~40 строк), MapView — встраивание существующего. +1 день к 4a, не больше.
+
+### imageId живёт в шаге, не в панели
+
+Панель одна на весь квест, а картинок — сколько сцен. Если `imageId` в панели, картинка не сменится при шаге. Поэтому `imageId` — поле шага, как `sceneText`:
+
+```json
+{
+  "id": "d1_morning",
+  "sceneText": "…",
+  "imageId": "corelib.d1_morning",
+  "variants": {
+    "group": { "imageId": "corelib.d1_morning_group" }
+  }
+}
+```
+
+Панель декларирует только тип:
+
+```json
+{ "id": "main_view", "type": "ViewSwitcher", "config": {
+    "defaultTab": "chat",
+    "tabs": [
+      { "id": "image", "type": "ImageView", "title": "Сцена" },
+      …
+] } }
+```
+
+ImageView читает `currentStep.imageId` → `content/images/manifest.json` → путь. Никакого конфига, кроме fallback:
+- `imageId` нет на шаге → `content/images/quests/{questId}/default.png` или placeholder;
+- `imageId` есть, файла нет → **ошибка валидатора при сборке контента**, не пустая панель в рантайме.
+
+Почему это дешевле:
+- `imageId` едет через `Activity/Step` как `sceneText`, мержится `variants` автоматически, попадает в сейв и реплей без отдельной работы.
+- Смена картинки при шаге — бесплатно (Compose reactive на `currentStep`). Не нужен EventBus, не нужна синхронизация — это производная от `currentStepId`, которая уже синхронизируется в Фазе 5.
+- `variants` для картинок работает так же, как для choices: мерж по верхнему уровню шага, replace.
+
+```json
+// content/images/manifest.json
+{
+  "corelib.d1_morning": "quests/corelib/d1_morning.png",
+  "corelib.d1_morning_group": "quests/corelib/d1_morning_group.png",
+  "corelib.d2_night": "quests/corelib/d2_night.png"
+}
+```
+
+На будущее: при 200+ картинок манифест сгруппировать по questId (`content/images/quests/corelib/manifest.json`). Валидатор и ImageView это переживут.
+
+### linked-write — место: Фаза 7, после сети
+
+Правильно — после Фазы 5, и вот почему:
+
+1. **Кооп-семантика без сети не решается.** `GrantShipModule` в группе на 4 — кому? Хосту? Каждому? Команде? Пока нет `Participant`+`TeamState` (4b) и сети (5), будешь гадать.
+2. **Каждый PlayerEngine отдельный.** Хост пишет в свой, а клиентские — как? Нужна синхронизация записи (5) до linked-write.
+3. **Транзакции и откат.** linked-write требует transaction log: квест упал на шаге 5 → откатить выдачу шага 2. Без seq и snapshot (5) откатывать некуда.
+4. **Сейв-рассинхрон.** Квест-сейв и player-сейв — разные файлы. Загрузка в порядке: player → ship → quest. Если квест ссылается на награду, которой ещё нет в player — нужен `PendingRewards`. Это дизайн, а не «+строчка».
+
+Итог: quest + linked-read в 4a, linked-write — Фаза 7, Milestone M7.
+
+---
+
+## Часть 2. Обновлённая сводка
+
+| Фаза | Дней | Milestone | Что нового |
+|---|---|---|---|
+| 0. Стабилизация | 1–2 | мерж v0.14.2 | — |
+| 1. Каталог KSP | 2–3 | — | panelTypes, viewTypes, itemSources, @ImageRef |
+| 2. Дни — данные | 2 | M2 | — |
+| 3. Финалы — данные | 3 | M3 | condition tree |
+| 4a. Panel Registry + ItemSource + ViewSwitcher | 4–5 | — | панели, табы, инвентарь quest/ship-read, imageId в шаге |
+| 4b. SOLO/GROUP | 4–5 | M4 | Participant, TeamState |
+| 5. Сеть MVP | 5–7 | M5 | host-authoritative, seq, AutoCloseable |
+| 6. LLM + voices/NPC | 6–8 | M6 | кэш, bible, npcRef, imageId только из манифеста |
+| 7. linked-write | 4–5 | M7 | транзакции, идемпотентность, кооп-награда |
+| **Итого** | **31–40** | | |
+
+После Фазы 3 (~8 дней) — «финалы без кода». После 4a (~13 дней) — «панели/табы/инвентарь/картинки из JSON». Остальное — надстройка.
+
+---
+
+## Часть 3. Мастер-промт v17 (копировать целиком)
+
+```
+# OnCraft — мастер-промт по фазам (v17)
+
+ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 58 модулей, 1321 тест.
+ПУТЬ: C:\Users\User\IdeaProjects\oncraft. Терминал: PowerShell 5.1, UTF-8 (chcp 65001).
+
+## ГЛОБАЛЬНЫЕ ИНВАРИАНТЫ (в каждый промт)
+- Не выдумывать поля/классы. Сверить сигнатуру по коду. GigaCode/flash галлюцинируют.
+- Иммутабельные состояния. ActiveActivity и PlayerState — в одном updateActive.
+- PlayerState.flags — глобальные. Локальные — в questStats. Квестовые групповые — в TeamState.
+- FinaleResolver — чистый, без UI.
+- Новое поле в сериализуемом классе → default value. @get:JsonIgnore на computed getters.
+- После правки data-класса: ./gradlew test --rerun-tasks.
+- 1 баг = 1 коммит. Push после TD. ASCII в CLI/.properties. Не PowerShell для .properties/JSON/.kt/.md.
+- Подписки/сетевые ресурсы — AutoCloseable (образец: SessionSlices). TD-22 закрыт, не повторять.
+- LLM пишет JSON против каталога, НЕ Kotlin. Никакого Kotlin scripting.
+- Логика квеста НЕ подписана на EventBus. EventBus — только UI-нотификации.
+- UI: PanelType/ViewType — закрытые sealed-иерархии в коде, НЕ сериализуются из JSON.
+  Незарегистрированный type → ошибка валидации, не пустая панель.
+- imageId живёт в шаге, НЕ в панели. Панель декларирует тип, шаг — картинку.
+  Мерж через variants работает как для sceneText/choices.
+- ImageView без config. Читает currentStep.imageId → content/images/manifest.json.
+  Валидатор ловит отсутствие файла на сборке контента, не в рантайме.
+
+## ФАЗА 0 — Стабилизация (1–2 дня)
+Закрыть TD-140 (init questStats), TD-216 (ChatMessage — единственное представление голосов,
+QuestLogBuilder на ChatMessage(NARRATOR), withoutDuplicatesOf сохранить), TD-217 (окно 40),
+TD-213 (1500 мс в настройки вместе с TD-194).
+DoD: мерж в main, тег v0.14.2-quest-playable, --rerun-tasks зелёный, тесты на init questStats
+и ChatMessage(NARRATOR), docs/TD-REGISTRY.md обновлён.
+
+## ФАЗА 1 — Каталог примитивов, KSP (2–3 дня)
+1. object Flags — константы для всех флагов, читаемых кодом. FinaleResolver и условия — на константах.
+2. Аннотации: @PrimitiveDoc, @Range, @StatRef, @FlagRef, @ItemRef, @ImageRef,
+   @Ref("content/stats"|"content/social"|"content/voices"|"content/items"|"content/shipStats"|
+        "content/images").
+   @ImageRef — на Step.imageId (включая variants). KSP включает imageId в каталог
+   как валидируемое поле, ссылающееся на content/images/manifest.json.
+3. Новый модуль :primitive-catalog-ksp (KSP, не рефлексия). Генерирует
+   content/catalog/primitives.json в build/. Поле без аннотации → "doc":"MISSING" → валидация падает.
+4. Секции: actions, conditions, flags (read-set из кода), stats, socialActions,
+   characters, itemSources, panelTypes, viewTypes, images.
+5. Diff-тест: перегенерация == закоммиченный файл.
+6. Тест обратной связности: каждый флаг из read-set FinaleResolver кем-то записывается.
+7. catalogVersion в каждом Activity.
+DoD: каталог генерируется, diff-тест, валидатор отвергает неизвестное, FinaleResolver на константах.
+
+## ФАЗА 2 — Дни как данные (2 дня) → M2
+1. Примитив ADVANCE_DAY: инкремент questStats["day"], nights_without_sleep,
+   триггер ночного лора событием (не regex по stepId).
+2. NO_SLEEP читает nights_without_sleep; порог из content/stats, не хардкод 4.
+3. Миграция corelib.json: d0..d5 → граф с ADVANCE_DAY. stepId — ID, не день.
+4. Ночной лор: выбор по day/seed, триггер ADVANCE_DAY.
+DoD: квест за 3/5/7 дней правкой только JSON; NO_SLEEP без d4; тест ADVANCE_DAY x7;
+миграция сейвов.
+
+## ФАЗА 3 — Финалы как данные (3 дня) → M3
+1. Condition sealed: FlagSet, FlagNotSet, StatAbove, StatBelow, StatBetween, And, Or, Not,
+   RandomChance(seeded), StepVisited, ItemHeld (через CHECK_ITEM из Фазы 4a, объявить сейчас).
+2. FinaleSpec в JSON: { id, priority, condition, outcome:{title,text} }. Секция finales
+   в corelib.json.
+3. Generic FinaleResolver: resolve(ctx) — sort by priority desc, first true. Чистый.
+4. Миграция 7 финалов (Сгорел, Свой, Вместе, С трещиной, Почти, Провал по предмету,
+   Мёртвый движок). Приоритет строго.
+5. RandomChance seeded: ключ (questId, day, stepId, rollId, playerId) — как TD-157.
+6. Тест паритета: SOLO с 1 участником == GROUP с 1 участником.
+DoD: 8-й финал = JSON; резолвер без if(burnout>…); тест каждого финала; тест паритета; реплей.
+
+## ФАЗА 4a — Panel Registry + ItemSource + ViewSwitcher + ImageView (4–5 дней). ДО 4b.
+1. ItemSource interface + QuestInventory (Map в questStats) + LinkedInventory (read-only:
+   PlayerEngine.current().inventory + ShipInstance). linked-write НЕ делать — Фаза 7.
+2. Activity.inventorySources: ["quest", "ship"|"player"]. Валидатор: itemId из content/items,
+   statId из content/stats.
+3. Query-примитивы (на входе в шаг, кэш в questStats, детерминизм):
+   CHECK_ITEM(itemId, source), CHECK_SHIP_STAT(statId), CHECK_PLAYER_RESOURCE(resourceId).
+4. Command-примитивы (только quest): GRANT_QUEST_ITEM/TAKE_QUEST_ITEM,
+   атомарно, идемпотентно по stepId.
+5. PanelType sealed: ChatLog, TerminalStream, Actions, SocialWizard, Stats, StatusAlerts,
+   Inventory, PlayerList, ViewSwitcher.
+   ViewType sealed: ChatView, ImageView, MapView, TerminalView.
+   Реестры: Map<PanelType, @Composable(PanelSpec)>, Map<ViewType, @Composable(ViewSpec)>.
+   Незарегистрированный type → ошибка валидации.
+6. content/ui/quest-screen.json: { columns, panels:[{id,type,title,column,order,config}] }.
+   Inventory config: { source: "quest"|"ship"|"player", filter }.
+   ViewSwitcher config: { defaultTab, tabs:[{id,type,title,config}] }.
+   variants для режимов: "variants":{"group":{"panels":[...]}}.
+7. ImageView: БЕЗ config.imageId. Читает currentStep.imageId → content/images/manifest.json → путь.
+   Fallback: нет imageId → content/images/quests/{questId}/default.png или placeholder;
+   imageId есть, файла нет → ОШИБКА ВАЛИДАТОРА при сборке контента (не пустая панель в рантайме).
+   Смена картинки при шаге — автоматически (Compose reactive на currentStep).
+   MapView: встроить SystemMapView (TD-76), source: "system".
+   Валидатор: каждый step.imageId (включая variants) есть в manifest.json.
+8. QuestActivityScreen читает конфиг, рендерит через реестры. Захардкоженные 3 колонки убрать.
+9. EventBus QuestItemGrantedEvent — ТОЛЬКО UI-нотификация. Логика не подписана.
+   Тест: событие не меняет questStats.
+10. Валидатор: type из реестров, statIds/itemId/imageId существуют, column<=columns,
+    order уникален, source:"ship" требует inventorySources.
+DoD: панели/табы из JSON; группа = variants; Inventory quest работает без PlayerEngine/ShipEngine;
+Inventory ship читает и НЕ мутирует (тест); ViewSwitcher переключает chat/image/map;
+картинка меняется при смене шага (тест); CHECK_SHIP_STAT в questStats и реплее;
+EventBus не влияет на логику.
+Риски: runBlocking на горячем пути (как TD-154) — CHECK_* один раз на шаг.
+
+## ФАЗА 4b — SOLO/GROUP (4–5 дней) → M4
+1. Participant sealed (Bot(id)/Player(id)). SocialSessionOrchestrator на List<Participant>.
+   Соло — три Bot, группа — Player. Модель help/lie/steal/silent/witness (TD-204) не менять.
+2. TeamState (flags, агрегаты burnout/caught_lying). FinaleResolver GROUP читает только TeamState,
+   SOLO — только PlayerState. НЕ смешивать.
+3. botStats → participantStats (Map<participantId, Map<statId, Int>>) + миграция сейва.
+4. Inline variants в шагах: мерж по полям верхнего уровня, массивы replace (не append),
+   запрет нового stepId, валидатор обоих режимов. Работает и для imageId.
+5. FinaleResolver.mode: SOLO|GROUP. Приоритет 7 финалов. НЕ вводить сумму stability/speed/compat.
+6. SocialWizardPanel/PlayerList: цели из Participant.
+DoD: один corelib.json в обоих режимах; флаги изолированы; тест паритета (1 участник);
+миграция botStats; WitnessResolver на Participant; панели через 4a.
+
+## ФАЗА 5 — Сеть MVP (5–7 дней) → M5, host-authoritative
+Инварианты: AutoCloseable на RoomSession/NetworkClient (TD-22 не повторять); seq:Long,
+клиент применяет seq==lastSeq+1 иначе snapshot; playerId стабилен между реконнектами
+(snapshot TeamState + PlayerState с диска); LLM-кэш на хосте, клиенты читают;
+pendingChat — событие, flush — подтверждение, hiddenIndex локальный.
+1. RoomSession: комнаты, playerId, host election, seq, snapshot/restore, AutoCloseable.
+2. NetworkClient/NetworkServer интерфейсы (host-authoritative, отдельный :network-server НЕ нужен).
+3. StepChanged(seq, nextStepId): хост шлёт, клиенты chooseStep() без выбора.
+   currentStep.imageId едет как часть StepChanged — отдельной синхронизации не требуется.
+4. ChatMessage по WS; pendingChat/flush отдельными событиями.
+5. SocialSessionOrchestrator на Participant комнаты; lie → WitnessResolver по игрокам
+   на том же stepId → caught_lying.
+6. LLM-кэш: хост пишет, клиенты читают.
+НЕ трогать: бой, общие статы (заглушка), LLM-генерацию, linked-write.
+DoD: 2–4 игрока, шаги+чат синхронны; картинка меняется у всех при смене шага;
+реконнект сохраняет playerId и флаги; seq монотонен; тест close();
+pendingChat синхронен; ViewSwitcher переключается во время активного чата.
+
+## ФАЗА 6 — LLM + voices/NPC (6–8 дней) → M6
+1. Кэш на хосте (saves/llm-cache/ или в сейве), ключ (questId, stepId, day, seed).
+   Клиенты читают, LLM не зовут.
+2. content/voices/{k0s,mur1,gr1m}.json: tone, vocabulary, taboo, 5–10 примеров.
+3. content/voices/corelib.json: participants.solo:[{slotId, voiceId, npcRef}].
+   npcRef → голос из живого NPC (NpcBrain/RoleWeights + voiceProfile).
+   Fallback: npcRef → voiceId → дефолт. Не молчаливый 0.
+4. Контракт LLM-выхода: stepId, day, author, characterId, kind:TEXT|STICKER (TD-212 закрыть здесь),
+   text, maxLen, forbidden (эхо sceneText, спойлер финала, имена статов, выдуманный imageId).
+5. Каталог content/catalog/primitives.json — в промт. Неизвестный примитив → отказ.
+6. :content-validator прогоняет LLM-выход до записи в кэш.
+7. Fallback на рукописный corelib.json при недоступности LLM.
+8. Граф-валидатор: у каждого шага ≥1 достижимый выход, финал достижим.
+9. LLM НЕ генерирует PNG. Только выбирает imageId из манифеста. Валидатор: imageId из манифеста.
+НЕ подключать Kotlin scripting. НЕ звать LLM на клиентах.
+DoD: шаг валидируется, кэшируется, реплей воспроизводится; группа видит одно;
+голоса стабильны после 50 реплик; npcRef резолвится с fallback; fallback работает.
+
+## ФАЗА 7 — linked-write (4–5 дней) → M7
+Только после Фаз 4b и 5: кооп-семантика и синхронизация записи уже есть.
+1. Примитивы: GRANT_SHIP_MODULE(moduleId, target), REMOVE_SHIP_MODULE,
+   GRANT_PLAYER_ITEM(itemId, qty, target), REMOVE_PLAYER_ITEM,
+   GRANT_CREDITS(amount, target). target: participantId | "team" (в группе).
+2. Transaction log: questStats["transactions"] = List<QuestTransaction>.
+   Каждая: { transactionId, stepId, action, applied }. Idempotent по (stepId, transactionId):
+   повторный apply — no-op, не двойная выдача.
+3. Атомарность: запись в PlayerEngine/ShipEngine — под mutex, идемпотентно.
+   Падение на середине → транзакция в статусе "pending", при загрузке — resolve.
+4. Откат: при reset/restart квеста — inverse-операции по applied-транзакциям.
+   При падении — "pending" resolve.
+5. Кооп: target participantId — награда одному; target "team" — каждому в TeamState.
+   Хост применяет к PlayerEngine каждого, клиенты получают event.
+6. PendingRewards: при загрузке order player → ship → quest. Если квест ссылается на награду,
+   которой нет — pending до синхронизации, не молчаливый 0.
+7. Rollback в реплее: seed транзакций = (questId, stepId, transactionId), детерминизм.
+DoD: GRANT_SHIP_MODULE в соло выдаёт модуль в ShipInstance (тест); повторный apply — no-op
+(тест); откат при reset возвращает состояние (тест); в группе target participantId выдаёт
+одному, "team" — каждому; PendingRewards резолвится при загрузке; реплей воспроизводится.
+
+## СВОДКА
+0: 1–2 | 1: 2–3 | 2: 2 (M2) | 3: 3 (M3) | 4a: 4–5 | 4b: 4–5 (M4) |
+5: 5–7 (M5) | 6: 6–8 (M6) | 7: 4–5 (M7). Итого 31–40 дней.
+После Фазы 3 (~8 дней) — «финалы без кода».
+После 4a (~13 дней) — «панели/табы/инвентарь/картинки из JSON».
+Фазы 4b–7 используют структуры 1–4a, не добавляют работы.
+```
+
+---
+
+## Часть 4. Что это значит сегодня
+
+1. **Фаза 0** — TD-140 + TD-217 (полчаса каждый), мерж в main, тег `v0.14.2-quest-playable`.
+2. **Фаза 1 (KSP)** — в каталог сразу заложи `panelTypes`, `viewTypes`, `itemSources`, `@ImageRef` на `Step.imageId`. Потом не будешь дописывать.
+3. **Фаза 4a** — ViewSwitcher + ImageView по `currentStep.imageId` (без config). Это дешевле, чем переделывать UI в Фазе 5, когда сеть добавит шум в чат.
+4. **linked-write** — Фаза 7. Не соблазняйся «заодно в 4a»: транзакции без seq и Participant — это TD-218 в кубе.
+5. **Контент уже можно размечать сейчас**: `imageId` в шагах `corelib.json` — это данные, они не ждут кода. Размечай сцены, какие картинки где (`manifest.json`), — `ImageView` догонит в 4a, контент будет готов.
+
+Открытых вопросов по 4a больше нет: ImageView однозначно иллюстрация сцены по шагу, галерея — не в этой фазе.
+
+---
+
+## Часть 5. Согласование с другими roadmap
+
+### 5.1. Роли документов
+
+| Документ | Роль | Что решает |
+|---|---|---|
+| [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) (этот) | **источник правды по активности** | фазы 0–7, `PanelType`/`ViewType`, `ItemSource`, `Step.imageId`, `linked-write`, `FinaleResolver` |
+| [`COMBAT-MAP.md`](COMBAT-MAP.md) | **источник правды по бою** | фактическое состояние боевого кода, порядок 20.x, фазовая машина (TD-156) |
+| [`ROADMAP.md`](ROADMAP.md) | **общий план/статус проекта** | порядок блоков A/B/C, чеклист, известные баги |
+| [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) | подчинён бою и активности | слоты, статы, `install/uninstall`, ивентарь; шаги 0–2 — предпосылка боя, шаг 4 (эффекты) — общий с боем |
+| [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) | подчинён всем трём | берёт зависимости у боя/инвентаря/активности, ничего не назначает первым |
+
+### 5.2. Что изменилось здесь после согласования
+
+1. **Фаза 4a — инвентарь в квестах НЕ зависит от `INVENTORY-ROADMAP`.**
+   `ItemSource` работает на `questStats`-мапе внутри `ActiveActivity` и на read-only
+   чтении `PlayerEngine.current().inventory`. Ни `ShipStatsCalculator` (INV шаг 1),
+   ни доменные операции над слотами (INV шаг 2) **не блокируют** 4a.
+   Критерий DoD 4a «Inventory quest работает без PlayerEngine/ShipEngine» — уже это гарантирует.
+2. **Фаза 7 — единственная точка стыка с `INVENTORY-ROADMAP`.**
+   `GRANT_SHIP_MODULE` / `REMOVE_SHIP_MODULE` вызывают доменные операции из INV шага 2
+   (`ShipInstance.install(...)`), а не правят слоты напрямую. Если INV шаг 2 не сделан —
+   Фаза 7 выполняется только для `GRANT_PLAYER_ITEM`/`REMOVE_PLAYER_ITEM`/`GRANT_CREDITS`,
+   а модульные примитивы ждут INV шаг 2. **Не наоборот** — INV шаг 2 не ждёт Фазу 7.
+3. **Фазы 0–6 не требуют ни боя, ни инвентаря.** Квесты живут в `questStats`/`PlayerState.flags`,
+   EventBus — только UI-нотификации. Это зафиксировано инвариантом
+   «Логика квеста НЕ подписана на EventBus».
+4. **Связь с Living World — только через события ([`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) Фаза 3.5).**
+   `PUBLISH_EVENT`/`TriggerEvent` — примитив квестов, `WorldEventEngine` — источник.
+   Прямой зависимости `:activity-model` → `:world-model` нет и не будет.
+5. **Variant/`imageId` и боевые статы не пересекаются.** `Step.imageId` — только картинка сцены;
+   статовые бонусы квестов идут через `pendingRewards`/`linked-write` (Фаза 7), а не через `Step`.
+
+### 5.3. Где этот план стоит в общем порядке
+
+Определяет [`ROADMAP.md`](ROADMAP.md), здесь — только справка:
+
+```
+INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  ACTIVITY фазы 0–3
+   → ACTIVITY 4a/4b  →  INVENTORY шаг 4 (эффекты)  →  ACTIVITY 5–7
+   →  ECONOMY (блок C)  →  LIVING WORLD
+```
+
+Приоритет при конфликте: **боевой баг, ломающий игру, важнее любой фазы активности.**
+
