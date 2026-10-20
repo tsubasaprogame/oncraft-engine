@@ -1,32 +1,40 @@
 # OnCraft — Roadmap
 
-Дата: 2026-10-18
-Версия: v14.0
-Статус: **Фаза 2 завершена** (TD-110..TD-125). EXE собран, квесты работают end-to-end.
+Дата: 2026-10-20
+Версия: v14.1
+Статус: **Фаза 2 завершена** (TD-110..TD-125). EXE собран, квесты работают end-to-end. ChatMessage UI (TD-164..TD-218).
 
 ## 1. Где мы сейчас
 
 Работает:
 
-- Activity-квесты: 5 дней, 31 шаг, 7 финалов, d20 броски, социалка
-- Статы: d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200)
-- Социалка: help, lie, steal, silent, witness — 3 бота (k0s, mur1, gr1m)
-- Author Lines: [author], [customer], [compiler] — 3 голоса, fallback chain
-- Bot stats simulation per day
-- Галактика: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
-- Полёт: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
-- Спавн NPC: детерминированный (seed), по зонам
-- Blueprint'ы (11), диалоги, save/load, i18n EN+RU, аудио
-- 53 Gradle-модуля, **1308 тестов в 40 модулях, 0 падений** (проверено 2026-10-18, `./gradlew test`)
-- Compose Desktop UI: терминальный стиль КР2, 3 колонки, SocialWizardPanel
+- **Архитектура:** 7 slices (core → content → registry → domain → player → session → root), immutable data classes
+- **Activity-квесты:** 9 activity JSON (corelib — 5 дней, 91 шаг, 7 финалов; delivery_run, bounty_pirate, patrol_sol и др.)
+- **Статы:** d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200, lethal >105)
+- **Социалка:** help, lie, steal, silent, witness — SocialEngine + SocialSessionOrchestrator, 3 бота (k0s, mur1, gr1m)
+- **Author Lines:** [author], [customer], [compiler] — fallback chain по stepId
+- **Галактика:** 6 систем (sol, alpha_centauri, sirius, tau_ceti, ironhold, blackwater), маршруты, топливо, прыжки, автопилот
+- **Полёт:** 2D-пространство, FlightEngine (thrust/turn/autopilot), инерция, TimeScale, WorldPhase (PLANNING/RESOLVING)
+- **Бой:** CombatEngine (197 строк) — resolveFire (resolve-then-render), repair_droid regen (TD-161), retarget каждый тик
+- **NPC:** SystemSpawner (populate + hangars), NpcBrain + RoleWeights, PursueConsideration, PatrolConsideration, Reservation
+- **Blueprint'ы:** 11 blueprints, 32 модуля, 5 hulls, 8 factions, 6 AI profiles, 2 диалога
+- **Маркет:** MarketEngine + MarketSlices (buy/sell), MarketScreen
+- **Save/Load:** GameSaveService, SaveMigrator, 2 секции (player + instances)
+- **i18n:** 10 языков (EN, RU, ZH, JA, KO, DE, FR, IT, ES, PT-BR)
+- **Аудио:** AudioEngine (combat, planets, UI, music)
+- **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
+- **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
+- **58 Gradle-модулей**, **1321 тест в ~40 модулях, 0 падений** (проверено 2026-10-20, `./gradlew test`)
 - EXE собран: `./gradlew :ui-desktop:createDistributable`
 
 Не работает / не замкнуто:
 
-- Мир не живёт без игрока — NPC только в Active-системе.
-- Бой — MVP, нет инерции, ремонта, overdrive.
-- Экономика — статичный каталог, не реагирует на мир.
-- Нет коопа (только интерфейсы).
+- **Living World:** Мир не живёт без игрока — NPC только в Active-системе. AggregateTicker = NOOP.
+- **Бой:** MVP, нет инерции per-ship, overdrive, per-weapon targeting (weaponTargets — заглушка), energy per-weapon.
+- **Экономика:** Static catalog, нет dynamic pricing, used goods, reputation gate для MarketSlices.
+- **Co-op:** Только интерфейсы (MultiplayerEngineSingle), нет сетевого кода.
+- **Effect-слой:** TD-108a/b/c (EffectSpec, ActiveEffect, DamageDistributor) — 0 вхождений в проекте.
+- **Модули:** ShipStatsRecomputer перезаписывает поля целиком (не WC3-модель "+2 к скорости").
 
 Цель следующих 2 месяцев: замкнуть core loop: мир → бой → экономика → рост → новый бой.
 
@@ -34,6 +42,8 @@
 
 | Дата | Что | Коммит |
 |---|---|---|
+| 2026-10-20 | **v14.1: Ревизия документов** — ROADMAP/AI_CONTEXT/GALAXY обновлены по коду | — |
+| 2026-10-19 | **TD-164..TD-218:** ChatMessage UI — живой терминал с пузырями, печатной машинкой, night banter, flushPendingChat фоллбэк | — |
 | 2026-10-18 | **v14.0: Фаза 2 завершена** ✅ | 56b6797 |
 | 2026-10-18 | **Ревизия техдолга:** починен полный `./gradlew test` (1308 тестов, 40 модулей — TD-144, TD-145) | — |
 | 2026-10-18 | **`docs/COMBAT-MAP.md`:** аудит боевого кода — выяснено, что `:combat-model` на 70% состоит из NPC AI, а бой не покрыт тестами | — |
@@ -167,10 +177,11 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 > Актуальный список — в [`AI_CONTEXT.md`](../AI_CONTEXT.md), раздел «ТЕХДОЛГ».
 > Здесь только то, что влияет на план.
 
-**Важно (2026-10-18):** полный `./gradlew test` **починен** — 1308 тестов,
-40 модулей, 0 падений (TD-144, TD-145 закрыты). Раньше он падал целиком
-на `:blueprint-engine` и `:content-validator`, из-за чего регрессии в 40 модулях
-были невидимы.
+**Важно (2026-10-20):** полный `./gradlew test` — **1321 тест, ~40 модулей, 0 падений**.
+169 TEST-*.xml файлов. 58 Gradle-модулей.
+Модули БЕЗ тестов: audio-engine, combat-engine, market-engine, market-model,
+reputation-engine, reputation-model, session-api, slices-content, slices-core,
+slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-desktop.
 
 **Ревизия 2026-10-18:** полный фактический статус всех 58 TD — в
 [`TD-REGISTRY.md`](TD-REGISTRY.md). Там же 9 случаев, где заявленный в документе

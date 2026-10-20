@@ -2,97 +2,141 @@
 
 ## Overview
 
-OnCraft is a modular Kotlin-based RPG game engine with quest system (Activity/JSON), stat/social engines, dialogue engine, galaxy exploration, and multiplayer support.
+OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest system, stat/social engines, dialogue engine, galaxy exploration, and multiplayer stub.
 
 **Language:** Kotlin 2.1.20  
 **Build System:** Gradle 8.13  
-**Architecture:** Multi-module (70 modules, +4: stat-model, stat-engine, social-model, social-engine)  
+**Architecture:** Slices (7 slices: core → content → registry → domain → player → session → root) + 58 submodules  
 **Total Code:** 509+ files, 22,647+ lines of Kotlin  
-**Tests:** 131+ test files  
+**Tests:** 169 test files, 1321 tests, 0 failures  
 
+**v14.1 (2026-10-20):** 58 модулей, 1321 тестов. ChatMessage UI (TD-164..TD-218). Slices-архитектура завершена.  
 **v14.0 (2026-10-18):** Фаза 2 завершена. Legacy-квесты удалены (TD-110). Статы, социалка, 7 финалов, ночной лор, EXE собран.  
 
 ---
 
 ## Module Architecture
 
+### Slices Architecture (7 slices)
+
+| Slice | Module | Purpose |
+|-------|--------|---------|
+| Core | `:slices-core` | EventBus, WorldClock, RNG, TickConfig, InMemoryEventStore (ring buffer 1000) |
+| Content | `:slices-content` | 15 FileXxxSource (JSON loading: templates, items, markets, factions, blueprints, modules, hulls, AI, assets, dialogues, galaxy, activities, stats, social, player) |
+| Registry | `:slices-registry` | 12 registries (template, faction, blueprint, dialogue, module, hull, AI, asset, activity, market, statConfig, socialConfig), content validation |
+| Domain | `:slices-domain` | DialogueEngine, GalaxyEngine, ItemResolver, BlueprintSpawner, MultiplayerEngine |
+| Player | `:slices-player` | SettingsStore, PlayerFactory, PlayerDialogueActionApplier (13 action types) |
+| Session | `:slices-session` | SessionSlices (12 fields), SystemSession, ActivitySlices, ShipFactory, MarketSlices, SocialSessionOrchestrator |
+| Root | `:slices-root` | RootSlices.bootstrap(args) — единственная точка входа |
+
 ### Core Infrastructure (6 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:core` | Base utilities, Result<T> type, error handling, JSON utilities |
-| `:i18n` | Internationalization (252 keys in EN/RU) |
-| `:event-model` | Event types and data structures (18 event types) |
-| `:event-engine` | Event bus and event publishing |
-| `:tick-model` | Time scale and tick management |
-| `:grid-model` | Grid navigation, distance calculations |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:core` | Base utilities, Result<T> type, error handling, JSON utilities, LayerRulesTest | 3 |
+| `:i18n` | Internationalization (10 languages: EN, RU, ZH, JA, KO, DE, FR, IT, ES, PT-BR) | 3 |
+| `:event-model` | Event types and data structures (100+ подтипов, sealed interface) | 2 |
+| `:event-engine` | InMemoryEventBus + InMemoryEventStore (ring buffer 1000), EventBusHolder | 5 |
+| `:tick-model` | TimeScale, PausePolicy, TickAccumulator, TickConfig (30 Hz logic) | 0 |
+| `:space-model` | StarSystem, Planet, Moon, Facility, JumpPoint, StationLocation, AsteroidField, GridNavigator | 0 |
 
 ### Entity & Item System (6 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:entity-model` | Entity hierarchy (Entity → LivingEntity → NPC/Character/Ship) |
-| `:template-model` | Template registry and template-based creation |
-| `:item-model` | Item instances, templates, item resolver |
-| `:inventory-model` | Inventory system with slots and items |
-| `:character-model` | Character instances, stats, XP, levels |
-| `:ship-model` | Ship instances, hull/shield/fuel stats |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:entity-model` | Entity hierarchy (Entity → LivingEntity → NPC/Character/Ship), Slot, Coordinates | 4 |
+| `:template-model` | Template registry and template-based creation | 0 |
+| `:item-model` | Item instances, templates, item resolver | 3 |
+| `:inventory-model` | Inventory system with stacking, find by instanceId | 2 |
+| `:character-model` | Character instances, HP, damage, healing, factory | 4 |
+| `:ship-model` | ShipInstance (hullHp, shieldHp, fuel, cargoCapacity, speed, slots), ShipFactory | 0 |
 
 ### Quest & Activity System (6 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:activity-model` | Activity definitions, steps, conditions, choices, actions ✅ |
-| `:activity-engine` | ActivityEngine (stateless), FinaleResolver (7 endings) ✅ |
-| `:stat-model` | Stat parameters, resources, thresholds ✅ TD-117 |
-| `:stat-engine` | d20 rolls, crits/fails, stat deltas ✅ TD-120 |
-| `:social-model` | Social actions (help, lie, steal, witness) ✅ TD-116 |
-| `:social-engine` | SocialApplier, SocialSessionOrchestrator ✅ TD-119 |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:activity-model` | Activity, Step, Choice, Condition, Action, ChatMessage, ChatAuthor, FinaleResult | 4 |
+| `:activity-engine` | ActivityEngine (stateless), FinaleResolver (7 endings), QuestLogBuilder, AuthorLineResolver | 7 |
+| `:stat-model` | Stat parameters, resources, thresholds, StatConfig | 0 |
+| `:stat-engine` | d20 rolls, crits/fails, stat deltas, StatMapConverter | 0 |
+| `:social-model` | Social actions (help, lie, steal, witness), SocialConfig | 0 |
+| `:social-engine` | SocialApplier, SocialSessionOrchestrator, WitnessResolver, SocialAdapter | 0 |
 
-### Mission System (LEGACY — removed TD-110)
+### Combat (2 modules)
 
-**Удалено в v14.0:** `:mission-model`, `:mission-engine`, `:ui-cli`.
-Весь UI переведён на Activity-систему. `TasksScreen` переписан inline.
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:combat-model` | CombatState, CombatPlan, CombatPhase (IDLE/PLANNING/RESOLVING), Shot, NpcBehavior, NpcBrain, AiProfileRegistry | 13 |
+| `:combat-engine` | CombatEngine (197 строк): tick (repair_droid), resolveFire (resolve-then-render) | 0 |
 
-### Galaxy & Flight (5 modules)
+### Galaxy & Flight (6 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:galaxy-model` | Galaxy, system, planet, facility, route data |
-| `:galaxy-engine` | Galaxy navigation, travel, landing, takeoff |
-| `:system-state` | System state, ship in space, flight session |
-| `:flight-engine` | Flight commands, thrust, turning, autopilot |
-| `:blueprint-model` | Blueprint definitions (NPC, SHIP, STATION) |
-| `:blueprint-engine` | Blueprint spawning, loot generation |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:galaxy-model` | Galaxy (title, startSystemId, startFuel, systems map, routes), Route (directional), GalaxyState | 2 |
+| `:galaxy-engine` | Galaxy navigation, travel, landing, takeoff, facility visit | 7 |
+| `:system-state` | SystemState, ShipInSpace, LootDrop, Velocity, ControllerType | 0 |
+| `:flight-engine` | FlightEngine (thrust, turning, autopilot), ShipCommand | 5 |
+| `:blueprint-model` | Blueprint (NPC, SHIP, STATION), BlueprintRegistry, ModuleRegistry, HullRegistry, WeaponSpec | 5 |
+| `:blueprint-engine` | BlueprintSpawner, LootRoller, AssetRegistry | 4 |
 
 ### Player & Multiplayer (4 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:player-model` | Player state (credits, inventory, reputation, ship, missions) |
-| `:player-engine` | Player operations, state restoration |
-| `:multiplayer-model` | Multiplayer state, player refs, game modes |
-| `:multiplayer-engine` | Multiplayer stub (SINGLE, TURN_BASED, BG3, ASYNC) |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:player-model` | PlayerState.Active (credits, inventory, reputation, ship, activities, missionLog) | 0 |
+| `:player-engine` | PlayerEngine (operations, state restoration, mutex) | 0 |
+| `:multiplayer-model` | MultiplayerState, player refs, game modes | 1 |
+| `:multiplayer-engine` | MultiplayerEngine stub (SINGLE, TURN_BASED, BG3, ASYNC) | 5 |
 
 ### Save System (1 module)
 
-| Module | Purpose |
-|--------|---------|
-| `:save-model` | Save/load, migrations (v1→v2→v3→v4), metadata, slot info |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:save-model` | GameSaveService, SaveMigrator, SaveRegistry, sections (player + instances) | 3 |
 
 ### Dialogue System (2 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:dialogue-model` | Dialogue definitions, nodes, choices, triggers, actions |
-| `:dialogue-engine` | Dialogue execution, sessions, action application |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:dialogue-model` | Dialogue, nodes, choices, triggers, actions (13 types), DialogueState | 10 |
+| `:dialogue-engine` | DialogueEngine, DialogueSession, DialogueRegistry, DialogueContext | 5 |
 
-### UI & App (2 modules)
+### Content & Validation (2 modules)
 
-| Module | Purpose |
-|--------|---------|
-| `:ui-cli` | Interactive CLI with JLine, command parser, rendering |
-| `:app` | Application entry, save game manager, dialogue integration |
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:content-validator` | BlueprintValidator, DialogueValidator, FactionValidator, ContentSnapshot, DuplicateIdValidator | 6 |
+| `:formula` | Formula parser/evaluator (arithmetic, functions, seeded random) | 4 |
+
+### Audio & Market (3 modules)
+
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:audio-engine` | AudioEngine (combat, planets, UI, music) | 0 |
+| `:market-model` | Market, MarketKind | 0 |
+| `:market-engine` | MarketEngine (buy/sell), MarketSlices | 0 |
+
+### World & Reputation (3 modules)
+
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:world-engine` | InstanceRegistry, PersistentInstance, InstanceLocation, ReputationResolver | 0 |
+| `:world-model` | PersistentInstance, InstanceLocation, InstanceState, NpcRole, NpcGoal, NpcOverrides | 0 |
+| `:reputation-engine` | ReputationEngine | 0 |
+| `:reputation-model` | ReputationSnapshot | 0 |
+
+### Session API (1 module)
+
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:session-api` | FlightSession interface (contract for UI), WorldPhase enum | 0 |
+
+### UI (1 module)
+
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:ui-desktop` | Compose Desktop: MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк), MarketScreen, QuestActivityScreen (терминал КР2), SocialWizardPanel, StatusPanel, HUD | 0 |
 
 ---
 

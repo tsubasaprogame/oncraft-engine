@@ -2,17 +2,37 @@
 
 ## Формат
 
-Галактика загружается из директории с JSON-файлами.
+Галактика загружается из JSON-файла (`content/galaxy/*.json`). Системы — из `content/systems/*.json`.
 
 ### Galaxy
 
 ```json
 {
   "id": "my_galaxy",
-  "name": "My Galaxy",
-  "systems": [ ... ]
+  "title": "My Galaxy",
+  "startSystemId": "sol",
+  "startFuel": 20,
+  "systems": {
+    "sol": { ... },
+    "alpha": { ... }
+  },
+  "routes": [
+    {
+      "id": "sol-alpha",
+      "fromSystemId": "sol",
+      "toSystemId": "alpha",
+      "distance": 4.37,
+      "fuelCost": 5
+    }
+  ]
 }
 ```
+
+**Поля:**
+- `systems` — `Map<String, StarSystem>` (ключ = systemId)
+- `routes` — направленные (from → to), НЕ двусторонние
+- `fuelCost` — **Int** (топливо)
+- `startFuel` — стартовое топливо (по умолчанию 20)
 
 ### StarSystem
 
@@ -20,22 +40,25 @@
 {
   "id": "sol",
   "name": "Sol",
-  "planets": [
-    {
-      "id": "earth",
-      "name": "Earth",
-      "facilities": [ ... ]
-    }
-  ],
-  "routes": [
-    {
-      "from": "sol",
-      "to": "alpha",
-      "fuelCost": 5.0
-    }
-  ]
+  "description": "Human home system",
+  "starClass": "G",
+  "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
+  "width": 1000,
+  "height": 1000,
+  "planets": [ ... ],
+  "jumpPoints": [ ... ],
+  "stations": [ ... ],
+  "asteroidFields": [ ... ],
+  "image": { "type": "background", "path": "sol.jpg" }
 }
 ```
+
+**Поля:**
+- `width`/`height` — размер 2D-сетки системы
+- `starClass` — класс звезды (G, M, K, O, B, A, F)
+- `questFile` — опционально, путь к квест-файлу
+- `stations` — StationLocation (статичные или орбитальные)
+- `asteroidFields` — поля астероидов
 
 ### Planet
 
@@ -43,43 +66,33 @@
 {
   "id": "earth",
   "name": "Earth",
-  "facilities": [
-    {
-      "id": "port",
-      "name": "Cosmoport",
-      "description": "Spaceport for takeoff and landing"
-    },
-    {
-      "id": "market",
-      "name": "Market",
-      "description": "Buy and sell items"
-    },
-    {
-      "id": "bar",
-      "name": "Bar",
-      "description": "Drink and gather info"
-    },
-    {
-      "id": "shipyard",
-      "name": "Shipyard",
-      "description": "Repair and upgrade ships"
-    },
-    {
-      "id": "hospital",
-      "name": "Hospital",
-      "description": "Heal characters"
-    },
-    {
-      "id": "bank",
-      "name": "Bank",
-      "description": "Store credits"
-    },
-    {
-      "id": "government",
-      "name": "Government",
-      "description": "Factions and quests"
-    }
-  ]
+  "type": "TERRAN",
+  "description": "Human homeworld",
+  "population": 10000000000,
+  "coordinates": { "x": 100, "y": 200 },
+  "radius": 50,
+  "orbit": { "periodTicks": 3000, "radius": 500, "startAngle": 0 },
+  "facilities": [ ... ],
+  "moons": [ ... ],
+  "image": { "type": "planet", "path": "earth.png" }
+}
+```
+
+**Поля:**
+- `type` — PlanetType: TERRAN, ROCKY, GAS_GIANT, ICE, etc.
+- `orbit` — опционально, для интерполяции позиции
+- `facilities` — List<Facility>
+- `moons` — List<Moon> (с собственной орбитой вокруг планеты)
+
+### Moon
+
+```json
+{
+  "id": "moon1",
+  "name": "Moon",
+  "position": { "x": 10, "y": 0 },
+  "radius": 10,
+  "orbit": { "periodTicks": 500, "radius": 80, "startAngle": 0 }
 }
 ```
 
@@ -89,63 +102,68 @@
 {
   "id": "port",
   "name": "Cosmoport",
-  "description": "Spaceport for takeoff and landing"
+  "type": "SPACEPORT",
+  "description": "Spaceport for takeoff and landing",
+  "available": true,
+  "hubDialogueId": "earth_spaceport_hub",
+  "hubNpcId": "npc_port_01"
 }
 ```
 
-## Типы заведений
+**Типы (FacilityType):**
+| Тип | Описание |
+|---|---|
+| `SPACEPORT` | Взлёт/посадка, ангар |
+| `MARKET` | Торговля |
+| `BAR` | Социализация, диалоги |
+| `SHIPYARD` | Ремонт и апгрейд кораблей |
+| `HOSPITAL` | Лечение |
+| `BANK` | Хранение кредитов |
+| `GOVERNMENT` | Фракции, квесты |
+| `COMBAT_ZONE` | Зона боя |
 
-| ID | Название | Описание |
-|----|----------|----------|
-| `port` | Cosmoport | Takeoff/landing |
-| `market` | Market | Trade items |
-| `bar` | Bar | Socialize |
-| `shipyard` | Shipyard | Repair ships |
-| `hospital` | Hospital | Heal characters |
-| `bank` | Bank | Manage credits |
-| `government` | Government | Factions, quests |
-
-## Routes
+### StationLocation
 
 ```json
 {
-  "from": "sol",
-  "to": "alpha",
-  "fuelCost": 5.0
+  "stationId": "station_1",
+  "coordinates": { "x": 500, "y": 300 },
+  "orbit": { "periodTicks": 6000, "radius": 200, "startAngle": 0 }
 }
 ```
 
-**Важно:**
-- `fuelCost` — **Double** (топливо)
-- Routes двусторонние (если sol->alpha, то и alpha->sol)
-- Fuel проверяется перед переходом
+### JumpPoint
 
-## CLI Commands [LEGACY — ui-cli removed TD-110]
-
-```
-> map              # Показать карту
-> goto 1           # Перейти в систему 1
-> system           # Текущая система
-> land 1           # Приземлиться на планету 1
-> leave            # Покинуть планету
-> takeoff          # Взлететь
-> visit 1          # Посетить заведение 1
+```json
+{
+  "targetSystemId": "alpha_centauri",
+  "coordinates": { "x": 800, "y": 100 }
+}
 ```
 
-**Примечание:** CLI удалён в v14.0 (TD-110). Используйте Compose Desktop UI.
+### AsteroidField
+
+```json
+{
+  "center": { "x": 300, "y": 400 },
+  "radius": 100,
+  "density": 0.5
+}
+```
 
 ## Flow
 
 ```
-Space
+Space (SystemSession)
   |
-  +-> goto <system> (check fuel, spendFuel, SystemEntered event)
+  +-> autopilot → jumpPoint → SystemEntered event
   |
-  +-> land <planet> (set currentPlanet)
+  +-> land <planet> (check canLand(), set currentPlanet)
   |     |
   |     +-> visit <facility> (interact with facility)
+  |     |     +-> hubDialogueId? → auto-open Dialogue
   |
-  +-> leave (set currentPlanet = -1)
+  +-> leave (set currentPlanet = null)
   +-> takeoff (return to space)
 ```
 
@@ -153,14 +171,25 @@ Space
 
 | Событие | Триггер |
 |---------|---------|
-| `SystemEntered` | Переход между системами |
+| `SystemEntered` | Переход между системами через jumpPoint |
 | `PlanetLanded` | Приземление на планету |
-| `FuelSpent` | Расход топлива |
+| `FuelSpent` | Расход топлива при прыжке |
+| `ShipKilled` | Уничтожение корабля в бою |
+| `LootPickedUp` | Подбор лута (RMB) |
+| `PlayerStateChanged` | Изменение PlayerState (credits, inventory, reputation) |
+
+## Navigation
+
+- `SystemMapView` — 8 файлов (static layers, HUD, sprite drawing, rmb menu, input controller, coordinates, hover tooltip, combat overlay)
+- `GridNavigator` — навигация по 2D-сетке системы
+- `CelestialBody` — интерполяция позиции через `positionAtFloat(tick)`
+- `Moon` — позиция относительно планеты через `positionRelativeToParentFloat(tick)`
+- `hasHangar(objectId)` — станция = космопорт ИЛИ планета/луна с FacilityType.SPACEPORT
 
 ## Tips
 
-1. **Fuel** расходуется при `goto`
-2. **Planets** нумеруются с 0
-3. **Facilities** нумеруются с 0
-4. **Routes** создаются в `StarSystem.routes`
-5. **GalaxyEngine** управляет перемещением и топливом
+1. **Routes направленные** — если sol→alpha, то alpha→sol нужно отдельно
+2. **Planets** имеют `orbit` для интерполяции позиции
+3. **Moons** орбитируют вокруг планет
+4. **Stations** — отдельные объекты, не привязаны к планетам
+5. **Facilities** могут иметь `hubDialogueId` для авто-открытия диалога
