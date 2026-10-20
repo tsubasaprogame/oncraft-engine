@@ -124,17 +124,12 @@ class CombatEngine(
                     fromY = shooter.positionFloat.second,
                     toX = target.positionFloat.first,
                     toY = target.positionFloat.second,
-                    initiative = w.initiative
-                )
-                eventBus?.publish(
-                    org.oncraft.event.model.WeaponFiredEvent(
-                        eventId = org.oncraft.event.model.EventFactory.nextId(),
-                        timestampMs = org.oncraft.event.model.EventFactory.now(),
-                        shooterId = shooterId,
-                        weaponId = w.moduleId,
-                        targetId = targetId,
-                        slotIndex = w.slotIndex,
-                    )
+                    initiative = w.initiative,
+                    // TD-88/§5: идентичность оружия нужна для WeaponFiredEvent.
+                    // Событие публикуется в цикле применения (до урона), а не здесь:
+                    // раньше оно шло дважды на выстрел, второе — без данных об оружии.
+                    moduleId = w.moduleId,
+                    slotIndex = w.slotIndex
                 )
             }
         }
@@ -149,15 +144,19 @@ class CombatEngine(
             if (!target.ship.isAlive) continue
             val wasAlive = target.ship.isAlive
 
-            // TD-80/3e-1: публикация WeaponFiredEvent (оружие выстрелило).
+            // COMBAT-MAP §5: единственная публикация WeaponFiredEvent на выстрел.
+            // Раньше было две: здесь — с пустыми weaponId/slotIndex, и ещё одна
+            // при формировании rawShots — с корректными. Подписчики получали
+            // два события на выстрел, второе без данных об оружии.
+            // Публикуется до применения урона: «оружие выстрелило» предшествует попаданию.
             eventBus?.publish(
                 WeaponFiredEvent(
                     eventId = EventFactory.nextId(),
                     timestampMs = EventFactory.now(),
                     shooterId = s.shooterId,
-                    weaponId = "",
+                    weaponId = s.moduleId,
                     targetId = s.targetId,
-                    slotIndex = 0,
+                    slotIndex = s.slotIndex,
                     systemId = systemState.systemId,
                 )
             )
