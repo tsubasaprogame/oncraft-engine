@@ -3,7 +3,7 @@
 > **Роль документа (ревизия согласования 2026-10-21):** ACTIVITY-ROADMAP — **источник правды
 > по активности/квестам**. Фазы 0–7, panel registry, `imageId`, `linked-write` — его зона.
 > Согласование с другими роадмапами — в [Часть 5](#часть-5-согласование-с-другими-roadmap).
-> Вне квестов: бой → [`COMBAT-MAP.md`](COMBAT-MAP.md); слоты/статы → [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md);
+> Вне квестов: бой → [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md); слоты/статы → [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md);
 > мир → [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md); общий порядок блоков → [`ROADMAP.md`](ROADMAP.md).
 >
 > **Срез 1.0:** [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §3 и §8. Кратко: в 1.0 входят
@@ -316,7 +316,7 @@ DoD: GRANT_SHIP_MODULE в соло выдаёт модуль в ShipInstance (т
 | Документ | Роль | Что решает |
 |---|---|---|
 | [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) (этот) | **источник правды по активности** | фазы 0–7, `PanelType`/`ViewType`, `ItemSource`, `Step.imageId`, `linked-write`, `FinaleResolver` |
-| [`COMBAT-MAP.md`](COMBAT-MAP.md) | **источник правды по бою** | фактическое состояние боевого кода, порядок 20.x, фазовая машина (TD-156) |
+| [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md) | **источник правды по бою** | фактическое состояние боевого кода, порядок 20.x, фазовая машина (TD-156) |
 | [`ROADMAP.md`](ROADMAP.md) | **общий план/статус проекта** | порядок блоков A/B/C, чеклист, известные баги |
 | [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) | подчинён бою и активности | слоты, статы, `install/uninstall`, ивентарь; шаги 0–2 — предпосылка боя, шаг 4 (эффекты) — общий с боем |
 | [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) | подчинён всем трём | берёт зависимости у боя/инвентаря/активности, ничего не назначает первым |

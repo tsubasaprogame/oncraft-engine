@@ -15,7 +15,7 @@
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | **ЧТО ЧИТАТЬ ПЕРВЫМ** — что значит «игра готова», контентный минимум, что вне 1.0, Playable Slice |
 | [ROADMAP.md](ROADMAP.md) | Project roadmap (v15.0) — статус и порядок блоков |
 | [TD-REGISTRY.md](TD-REGISTRY.md) | **Реестр всех TD** — фактический статус каждого, проверенный по коду |
-| [COMBAT-MAP.md](COMBAT-MAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
+| [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (подчинён бою и активности) |
 | [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | **Источник правды по активности/квестам** — фазы 0–7, panel registry, imageId, linked-write |
 | [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | **Живой мир** — LOD, агрегат, войны, gossip; подчинён боя/инвентарю/активности |
@@ -38,7 +38,7 @@
 | Документ | Роль |
 |---|---|
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | **объём и цель 1.0** — что входит, что нет, Playable Slice |
-| [COMBAT-MAP.md](COMBAT-MAP.md) | **источник правды по бою** (порядок 20.x, фазовая машина) |
+| [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | **источник правды по бою** (порядок 20.x, фазовая машина) |
 | [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | **источник правды по активности** (фазы 0–7) |
 | [ROADMAP.md](ROADMAP.md) | **общий план/статус проекта** (порядок блоков A/B/C) |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | слоты/статы — **подчинён бою и активности** |
@@ -54,7 +54,7 @@
 5. **[GALAXY.md](GALAXY.md)** — create a galaxy
 6. **[ROADMAP.md](ROADMAP.md)** — project roadmap (статус, порядок блоков)
 7. **[TD-REGISTRY.md](TD-REGISTRY.md)** — фактический статус всех TD (что закрыто, что нет)
-8. **[COMBAT-MAP.md](COMBAT-MAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
+8. **[COMBAT-ROADMAP.md](COMBAT-ROADMAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
 9. **[INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md)** — слоты/модули → WC3-герой (идёт РАНЬШЕ боя)
 10. **[ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md)** — фазы активности/квестов 0–7
 11. **[LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md)** — живой мир (подчинён остальным)

@@ -6,7 +6,7 @@
 
 > **Подчинённый документ.** Living World не назначает порядок работ и не спорит
 > с другими роадмапами. Он только **потребляет** зависимости:
-> - бой → [`COMBAT-MAP.md`](COMBAT-MAP.md) (источник правды по бою)
+> - бой → [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md) (источник правды по бою)
 > - активность/квесты → [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) (источник правды)
 > - слоты/статы/инвентарь → [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) (подчинён бою и активности)
 > - общий порядок блоков → [`ROADMAP.md`](ROADMAP.md)
@@ -236,8 +236,8 @@ Living World — мир, который живёт без игрока. NPC ле
 
 | Тема | Кто владеет | Что делает Living World |
 |---|---|---|
-| **Бой (фазовая машина, 20.2/20.3, `resolveFire`, `fireRate`)** | [`COMBAT-MAP.md`](COMBAT-MAP.md), TD-20.x | Не трогает. Агрегированный бой — упрощённый, в `NpcDescriptor.hullPercent`, фазы и effect-слой не участвуют |
-| **Effect-слой (`TD-108a/b/c`)** | [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) шаг 4 + `COMBAT-MAP` | Не трогает. NPC-ауры в Warm/Cold не симулируются |
+| **Бой (фазовая машина, 20.2/20.3, `resolveFire`, `fireRate`)** | [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md), TD-20.x | Не трогает. Агрегированный бой — упрощённый, в `NpcDescriptor.hullPercent`, фазы и effect-слой не участвуют |
+| **Effect-слой (`TD-108a/b/c`)** | [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) шаг 4 + `COMBAT-ROADMAP` | Не трогает. NPC-ауры в Warm/Cold не симулируются |
 | **Слоты/статы/инвентарь** | [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) шаги 0–3 | Только читает: `hullPercent` материализуется в `ShipInstance` через `ShipFactory` + единый расчёт статов (шаг 1) |
 | **Квесты/активити, panel registry, `imageId`, linked-write** | [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) | Только читает и публикует события. `PUBLISH_EVENT`/`TriggerEvent` — их примитивы (Фаза 3.5) |
 | **Динамический рынок (`MarketOffer.condition`, цена, `MarketAccess`, Repair)** | [`ROADMAP.md`](ROADMAP.md) блок C + [`TD-22-f3-economy-design.md`](TD-22-f3-economy-design.md) | **Не дублирует.** Задача 3.2 — только публикация событий в шину |

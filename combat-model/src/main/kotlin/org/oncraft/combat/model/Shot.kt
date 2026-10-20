@@ -13,7 +13,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
  *
  * `moduleId` / `slotIndex` — идентичность оружия, которым сделан выстрел.
  * Нужны для `WeaponFiredEvent`: событие публикуется в цикле применения
- * (до урона), где доступа к `ResolvedWeapon` уже нет (COMBAT-MAP §5).
+ * (до урона), где доступа к `ResolvedWeapon` уже нет (COMBAT-ROADMAP §5).
  */
 data class Shot @JsonCreator constructor(
     @JsonProperty("shooterId") val shooterId: String,
