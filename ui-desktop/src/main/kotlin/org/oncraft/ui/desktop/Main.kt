@@ -1547,18 +1547,30 @@ navState.currentFacilityId = null
                             val activityId = s.activityId
                             val facilityId = s.facilityId
 
-                            // TD-21: иѝпользуем existing produceState `player` (line ~188).
-                            // Он уже триггеритѝѝ на playerRefresh.
                             val activity = root.registry.activity.get(activityId)
+                            
+                            // Прямое чтение из player — mutableStateOf, обновляется через EventBus
                             val activeActivity = player?.activities?.active?.get(activityId)
 
                             // TD-125: мгновенная проверка выгорания — перехватить ДО рендера
                             val currentBurnout = activeActivity?.questStats?.get("burnout") ?: 0
                             val isBurnedOut = currentBurnout > 100
 
-                            // TD-118 Фаза 2б: если statConfigId != null — используем новый экран
+                            // TD-XXX: экран зависит от activeActivity (динамическое состояние)
+                            // ИЛИ restoredFinaleType (флаг из PlayerState.flags).
+                            // Когда квест завершён, activeActivity == null, но финал
+                            // сохраняется в flags (finale_BURNED_OUT и т.д.) — без этого
+                            // игрок видит пустой ActivityDetailScreen вместо экрана финала.
+                            val activePlayer = player as? org.oncraft.player.model.PlayerState.Active
+                            val flags = activePlayer?.flags ?: emptySet()
+                            val restoredFinaleType = flags
+                                .filter { it.startsWith("finale_") }
+                                .firstOrNull()
+                                ?.removePrefix("finale_")
+                                ?.let { FinaleType.valueOf(it) }
+
                             activity?.let { act ->
-                                if (act.statConfigId != null) {
+                                if (activeActivity != null || restoredFinaleType != null) {
                                 // Загружаем StatConfig
                                 val statConfig = act.statConfigId?.let { id ->
                                     root.registry.statConfigs[id]
@@ -1603,21 +1615,13 @@ navState.currentFacilityId = null
                                   // EventBus-обработчик больше НЕ НУЖЕН — все реплики пишет
                                   // SocialSessionOrchestrator через pendingChat. Оставляем
                                   // только очистку при смене activity.
-                                  LaunchedEffect(activityId) {
-                                      botReplies.clear()
-                                  }
+                                   LaunchedEffect(activityId) {
+                                       botReplies.clear()
+                                   }
 
-                                 // TD-125: состояние финала квеста
-                                // Восстанавливаем финал из флагов игрока при повторном входе
-                                val activePlayer = player as? org.oncraft.player.model.PlayerState.Active
-                                val flags = activePlayer?.flags ?: emptySet()
-                                val restoredFinaleType = flags
-                                    .filter { it.startsWith("finale_") }
-                                    .firstOrNull()
-                                    ?.removePrefix("finale_")
-                                    ?.let { FinaleType.valueOf(it) }
-                                
-                                // TD-135: restoredFinaleType НЕ в ключах remember — иначе флаг,
+                                  // TD-125: состояние финала квеста
+                                  // restoredFinaleType уже вычислен выше (до if-ветки).
+                                  // TD-135: restoredFinaleType НЕ в ключах remember — иначе флаг,
                                 // прилетающий асинхронно, пересоздаёт state и экран мигает.
                                 // Восстановление для перезапуска закрыто LaunchedEffect ниже.
                                 var finaleResult by remember(activityId) {
@@ -1660,15 +1664,16 @@ navState.currentFacilityId = null
                                 // потерянного шага на терминальном finale_*, чтобы экран не показал CHOICE без кнопок.
                                 LaunchedEffect(activeActivity?.currentStepId, currentStep?.id) {
                                     try {
-                                        if (activeActivity != null && finaleResult == null) {
-                                            val isTerminalStep = activeActivity.currentStepId.startsWith("finale_")
+                                        if (finaleResult == null) {
+                                            val currentActive = activeActivity ?: return@LaunchedEffect
+                                            val isTerminalStep = currentActive.currentStepId.startsWith("finale_")
                                             if (isTerminalStep && currentStep == null) {
                                                 val config = statConfig
                                                 if (config != null) {
                                                     val threshold = config.schema.teamThreshold(4) ?: 400
                                                     val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
 
-                                                    val result = FinaleResolver.resolve(activeActivity, config, threshold, flags)
+                                                    val result = FinaleResolver.resolve(currentActive, config, threshold, flags)
                                                     finaleResult = result
 
                                                     if (flags.none { it.startsWith("finale_") }) {
@@ -1710,13 +1715,13 @@ navState.currentFacilityId = null
                                         }
                                     }
                                     result
-                                } else if (activeActivity != null && currentStep == null && isTerminalStep) {
+                                } else if (currentStep == null && isTerminalStep) {
                                     // Шаг потерялся на терминальном шаге — баг JSON.
                                     // Обычный путь d5_* уже не использует авторезолв (TD-134):
                                     // финал разрешается в onChooseChoice по клику.
                                     val threshold = statConfig?.schema?.teamThreshold(4) ?: 400
                                     val flags = (player as? PlayerState.Active)?.flags ?: emptySet()
-                                    statConfig?.let { FinaleResolver.resolve(activeActivity, it, threshold, flags) }
+                                    statConfig?.let { FinaleResolver.resolve(activeActivity!!, it, threshold, flags) }
                                 } else {
                                     null
                                 }
@@ -1766,63 +1771,63 @@ navState.currentFacilityId = null
                                                  root.session.socialOrchestrator.flushPendingChat(pc)
                                              }
                                          }
-                                     },
-                                     onSendChatMessage = { text ->
-                                         scope.launch {
-                                             root.session.playerEngine.updateActive { state ->
-                                                 val act = state.activities.active[activityId]
-                                                     ?: return@updateActive state
-                                                 // TD-200: игрок пишет в лог через Chat.player().
-                                                 val msg = Chat.player(
-                                                     day = currentStepDay,
-                                                     text = text,
-                                                     stepId = act.currentStepId,
-                                                 )
-                                                 val newLog = (act.chatLog + msg).takeLast(60)
-                                                 state.copy(
-                                                     activities = state.activities.copy(
-                                                         active = state.activities.active +
-                                                             (activityId to act.copy(chatLog = newLog))
-                                                     )
-                                                 )
+                                      },
+                                      onSendChatMessage = { text ->
+                                          scope.launch {
+                                              root.session.playerEngine.updateActive { state ->
+                                                  val act = state.activities.active[activityId]
+                                                      ?: return@updateActive state
+                                                  // TD-200: игрок пишет в лог через Chat.player().
+                                                  val msg = Chat.player(
+                                                      day = currentStepDay,
+                                                      text = text,
+                                                      stepId = act.currentStepId,
+                                                  )
+                                                  val newLog = (act.chatLog + msg).takeLast(60)
+                                                  state.copy(
+                                                      activities = state.activities.copy(
+                                                          active = state.activities.active +
+                                                              (activityId to act.copy(chatLog = newLog))
+                                                      )
+                                                  )
+                                              }
+                                          }
+                                      },
+                                      onAccept = {
+                                          scope.launch {
+                                              // TD-136: снимаем старый финальный флаг при повторном приёме.
+                                              // Иначе LaunchedEffect поднимет финал прошлого прогона.
+                                              root.session.playerEngine.updateActive { state ->
+                                                  state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
+                                              }
+                                              root.session.activitySlices.accept(activityId)
+                                          }
+                                      },
+                                       onChooseChoice = { choiceId ->
+                                          // Считаем финал ТОЛЬКО если нажата финальная кнопка
+                                         val isFinalChoice = choiceId.contains("submit") || 
+                                                             choiceId.contains("refuse") || 
+                                                             choiceId.contains("desert") || 
+                                                             choiceId.contains("d5_final")
+
+                                         if (isFinalChoice && statConfig != null) {
+                                             activeActivity?.let { currentActive ->
+                                                 val threshold = statConfig.schema.teamThreshold(4) ?: 400
+                                                 val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
+
+                                                 val result = FinaleResolver.resolve(currentActive, statConfig, threshold, flags)
+                                                 finaleResult = result
+
+                                                 // Сохраняем в флаги (чтобы выжить после перезапуска)
+                                                 if (flags.none { it.startsWith("finale_") }) {
+                                                     scope.launch {
+                                                         root.session.playerEngine.updateActive { state ->
+                                                             state.copy(flags = state.flags + "finale_${result.type.name}")
+                                                         }
+                                                     }
+                                                 }
                                              }
                                          }
-                                     },
-                                    onAccept = {
-                                        scope.launch {
-                                            // TD-136: снимаем старый финальный флаг при повторном приёме.
-                                            // Иначе LaunchedEffect поднимет финал прошлого прогона.
-                                            root.session.playerEngine.updateActive { state ->
-                                                state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
-                                            }
-                                            root.session.activitySlices.accept(activityId)
-                                        }
-                                    },
-                                    onChooseChoice = { choiceId ->
-                                        println(">>> [UI] Clicked choice: '$choiceId' on step: '${activeActivity?.currentStepId}'")
-                                        
-                                        // Считаем финал ТОЛЬКО если нажата финальная кнопка
-                                        val isFinalChoice = choiceId.contains("submit") || 
-                                                            choiceId.contains("refuse") || 
-                                                            choiceId.contains("desert") || 
-                                                            choiceId.contains("d5_final")
-
-                                        if (isFinalChoice && activeActivity != null && statConfig != null) {
-                                            val threshold = statConfig.schema.teamThreshold(4) ?: 400
-                                            val flags = (player as? org.oncraft.player.model.PlayerState.Active)?.flags ?: emptySet()
-                                            
-                                            val result = FinaleResolver.resolve(activeActivity, statConfig, threshold, flags)
-                                            finaleResult = result
-                                            
-                                            // Сохраняем в флаги (чтобы выжить после перезапуска)
-                                            if (flags.none { it.startsWith("finale_") }) {
-                                                scope.launch {
-                                                    root.session.playerEngine.updateActive { state ->
-                                                        state.copy(flags = state.flags + "finale_${result.type.name}")
-                                                    }
-                                                }
-                                            }
-                                        }
 
                                         // Вызываем движок (он перекинет на следующий шаг)
                                         scope.launch {
@@ -1878,7 +1883,7 @@ navState.currentFacilityId = null
                                     }
                                 )
                             } else {
-                                // Легаси-экран для старых activities без statConfigId
+                                // ActivityDetailScreen — квест не принят
                                 ActivityDetailScreen(
                                 activity = activity,
                                 active = activeActivity,
@@ -1887,14 +1892,11 @@ navState.currentFacilityId = null
                                 readOnly = player?.activities?.isActive(activityId) != true &&
                                            player?.activities?.isCompleted(activityId) == true &&
                                            activity?.repeatable != true,
-                                onAccept = {
-                                    scope.launch {
-                                        root.session.activitySlices.accept(activityId)
-                                        // TD-21.6-d: UI обновитѝѝ через PlayerStateChangedEvent
-                                        // TD-21.6-d Bug #1: не навигируем — оѝтаёмѝѝ на Detail,
-                                        // activity уже tracked, игрок видит её в HUD.
-                                    }
-                                },
+                                 onAccept = {
+                                     scope.launch {
+                                         root.session.activitySlices.accept(activityId)
+                                     }
+                                 },
                                 onAbandon = {
                                     scope.launch {
                                         root.session.activitySlices.abandon(activityId)

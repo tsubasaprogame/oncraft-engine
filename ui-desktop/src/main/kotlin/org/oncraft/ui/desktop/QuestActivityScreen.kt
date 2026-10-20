@@ -10,28 +10,30 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.Animatable
@@ -46,9 +48,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.activity.engine.QuestLogBuilder
-import androidx.compose.runtime.withFrameNanos
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
 import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActiveActivity
@@ -62,6 +61,9 @@ import org.oncraft.activity.model.Voice
 import org.oncraft.audio.AudioEngine
 import org.oncraft.stat.model.StatConfig
 import org.oncraft.stat.model.StatId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 
 /**
  * TD-118 Фаза 2б: новый экран для квестов с statConfigId.
@@ -140,6 +142,43 @@ fun QuestActivityScreen(
     }
 
     val showLoreArchive = remember { mutableStateOf(false) }
+
+    // TD-228: записи n0de и compiler для кнопки «Прочитать лог».
+    // Раньше QuestLogBuilder был только импортирован — entries нигде не
+    // объявлялся, и кнопка открывала пустой список. Теперь строки голосов
+    // собираются здесь, ровно для текущего шага.
+    val logEntries = remember(
+        activity.id,
+        active?.currentStepId,
+        active?.questMode,
+        playerFlags,
+        active?.startedAtTick,
+    ) {
+        val act = active ?: return@remember emptyList()
+        QuestLogBuilder.build(
+            activity = activity,
+            flags = playerFlags,
+            questMode = act.questMode,
+            playerId = playerId,
+            startedAtTick = act.startedAtTick,
+            currentDay = activity.steps.firstOrNull { it.id == act.currentStepId }?.day ?: 1,
+            stepId = act.currentStepId,
+        )
+    }
+
+    // TD-231: текст голосов — вычисляем ВСЕГДА, не только при открытой вкладке.
+    // Иначе при смене шага на открытой вкладке «АРХИВ» текст остаётся старый.
+    val loreText: String? = run {
+        val header = "ПРОЧИТАТЬ ЛОГ\n\n" +
+            "n0de — голос из мёртвой сети, автор кода 2003 года.\n" +
+            "compiler — старый компилятор, говорит сухо и редко.\n"
+        val body = if (logEntries.isEmpty()) {
+            "\nПока тихо. Никто ничего не сказал."
+        } else {
+            logEntries.joinToString("\n\n") { "${it.voice.name.lowercase()}: ${it.text}" }
+        }
+        header + body
+    }
     
     // TD-130: блокировка кнопок пока движок обрабатывает шаг
     val isProcessing = remember { mutableStateOf(false) }
@@ -178,9 +217,12 @@ fun QuestActivityScreen(
 
     val currentDay = currentStep?.day ?: 1
 
-    // TD-132: сцена дня по флагам (daySceneVariants) — приоритетнее Step.sceneText.
+    // TD-132: сцена дня по флагам (daySceneVariants) — приоритет Step.sceneText.
+    // Шаг d0_prologue имеет sceneText — берём его напрямую.
+    // Шаги без sceneText (d1_morning и далее) — резолвим по дню через flags.
     val resolvedScene: String? = remember(activity.id, currentStep?.id, playerFlags) {
-        if (currentDay > 0) SceneLineResolver.resolve(activity, currentDay, playerFlags) else null
+        currentStep?.sceneText
+            ?: if (currentDay > 0) SceneLineResolver.resolve(activity, currentDay, playerFlags) else null
     }
 
     Column(
@@ -227,30 +269,28 @@ fun QuestActivityScreen(
                 }
 
                 // 2. Сцена (variant-строка по флагам приоритетнее Step.sceneText).
-                val sceneText = (resolvedScene ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
+                // TD-231: если открыт Архив голосов — он ЗАМЕНЯЕТ сцену.
+                // loreText вычисляется всегда (см. выше), здесь только выбор источника.
+                val sceneText = if (showLoreArchive.value) {
+                    loreText
+                } else {
+                    (resolvedScene ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
+                }
 
-                // 3. Голоса: n0de + compiler. Аноним отключён (TD-171).
-                val sceneForDedupe = resolvedScene ?: currentStep?.sceneText
-                val currentDayEntries = QuestLogBuilder.withoutDuplicatesOf(
-                    entries
-                        .filter { it.day == currentDay && it.voice != Voice.SYSTEM }
-                        .distinctBy { "${it.voice}_${it.text.trim()}" },
-                    sceneForDedupe
-                )
-                val voiceText = currentDayEntries
-                    .filter { it.voice != Voice.CUSTOMER }
-                    .joinToString("\n\n") { entry ->
-                        val prefix = when (entry.voice) {
-                            Voice.AUTHOR -> "n0de:"
-                            Voice.COMPILER -> "compiler:"
-                            else -> ""
-                        }
-                        "$prefix ${entry.text}"
-                    }
-                    .takeIf { it.isNotBlank() }
+                // 3. Голоса n0de и compiler БОЛЬШЕ НЕ ИДУТ в терминал (TD-225).
+                //
+                // Раньше каждое утро в ленту падал блок «n0de: ...» — игрок не просил
+                // этих реплик и не знал, кто это. Теперь всё это живёт в Архиве
+                // n0de, над сценой: переключатель СЦЕНА / АРХИВ.
+                val voiceText: String? = null
 
                 // 4. Системное сообщение о результате сна (TD-134).
-                val systemText = if (currentStep?.phase == StepPhase.NIGHT_LORE) {
+                // TD-219: ролл NO_SLEEP срабатывает на ВЕЧЕРНЕМ шаге и переносит
+                // игрока на шаг сна. Раньше результат показывался только на
+                // NIGHT_LORE (после «Проснуться») — игрок видел его уже после
+                // того, как надо было нажать кнопку. Теперь и SLEEP тоже.
+                val sleepPhases = setOf(StepPhase.SLEEP, StepPhase.NIGHT_LORE)
+                val systemText = if (currentStep?.phase in sleepPhases && !showLoreArchive.value) {
                     when {
                         active?.questStats?.get("sleep_failed") == 1 ->
                             "[system] Ролл провален (стабильность ниже порога). Ты уснул на 4 часа. Второе действие пропущено, выгорание не выросло."
@@ -262,15 +302,25 @@ fun QuestActivityScreen(
                     }
                 } else null
 
-                TerminalStream(
-                    activityId = activity.id,
-                    currentDay = currentDay,
-                    stepId = currentStep?.id,
-                    ambientText = ambientText,
-                    sceneText = sceneText,
-                    voiceText = voiceText,
-                    systemText = systemText,
-                )
+                // TD-232: key() форсирует пересоздание TerminalStream при смене контента.
+                // Без этого анимация печатной машинки не перезапускается при открытии
+                // вкладки «АРХИВ» — старый текст остаётся, новый не печатается.
+                // Защита от null: если sceneText null/blank — показываем заглушку.
+                if (!sceneText.isNullOrBlank()) {
+                    key(sceneText) {
+                        TerminalStream(
+                            activityId = activity.id,
+                            currentDay = currentDay,
+                            stepId = currentStep?.id,
+                            ambientText = ambientText,
+                            sceneText = sceneText,
+                            voiceText = voiceText,
+                            systemText = systemText,
+                        )
+                    }
+                } else {
+                    Text("Ожидание данных...", color = Color.Gray, fontSize = 14.sp)
+                }
             }
 
             // ПРАВО: ЖИВОЙ ЛОГ (35%)
@@ -400,6 +450,18 @@ fun QuestActivityScreen(
                         Text(label, color = if (isDisabled) Color.Gray else Color.White)
                     }
                 }
+
+                // Архив — только после обучения (d0_prologue, d0_rules)
+                val isTutorial = currentStep?.id in setOf("d0_prologue", "d0_rules")
+                if (!isTutorial) {
+                    SoundButton(
+                        onClick = { showLoreArchive.value = !showLoreArchive.value },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    ) {
+                        Text(if (showLoreArchive.value) "← Вернуться к сцене" else "Прочитать архив n0de")
+                    }
+                }
+
             }
 
             // ЦЕНТР: СОЦИАЛЬНОЕ (35%)
@@ -446,28 +508,6 @@ fun QuestActivityScreen(
                         currentDay = currentDay,
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
-            }
-        }
-    }
-
-    // ── Оверлей: Архив логов ──
-    if (showLoreArchive.value) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { showLoreArchive.value = false }) {
-            androidx.compose.material3.Surface(
-                color = Color(0xFF0D111A),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-            ) {
-                Column(Modifier.width(700.dp).height(600.dp).padding(24.dp)) {
-                    Text("АРХИВ ЛОГОВ", color = Color(0xFFFFD54F),
-                        fontSize = 18.sp, modifier = Modifier.padding(bottom = 12.dp))
-                    QuestLogPanel(entries = entries, modifier = Modifier.weight(1f).fillMaxWidth())
-                    SoundButton(
-                        onClick = { showLoreArchive.value = false },
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-                    ) {
-                        Text("Закрыть архив")
-                    }
                 }
             }
         }
@@ -620,6 +660,19 @@ fun TerminalStream(
         }
     }
 
+    // TD-226: при смене ШАГА внутри дня — прокрутить к новому блоку.
+    // Иначе на длинных текстах (d0_rules, 1800+ символов) новый блок уходит
+    // за нижний край, и игрок видит только предыдущий.
+    val scrollState = rememberScrollState()
+    val lastStep = remember { mutableStateOf(stepId) }
+    LaunchedEffect(stepId) {
+        if (stepId != lastStep.value) {
+            lastStep.value = stepId
+            delay(80)
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
+
     // Какие блоки относятся к текущему шагу.
     val newEntries = buildList {
         if (ambientText != null) add(TerminalEntry("$currentDay:ambient", ambientText, Color(0xFF8FA3B8), 15.sp))
@@ -642,6 +695,22 @@ fun TerminalStream(
     // изменении очереди эффект перезапускался и обрывался.
     val isPrinting = remember { mutableStateOf(false) }
 
+    // TD-230: при смене ШАГА внутри дня старые блоки уезжают вверх,
+    // а не остаются кучей. Раньше терминал копил весь день, и на шагах с
+    // большим текстом (d0_rules — 2943 символа) новый блок оказывался
+    // за нижним краем: игрок видел предыдущий шаг и думал, что «обучение
+    // не появилось».
+    //
+    // Дни по-прежнему анимируются (leaving выше), шаги внутри дня просто
+    // заменяют содержимое.
+    val lastShownStep = remember { mutableStateOf(stepId) }
+    if (stepId != lastShownStep.value) {
+        lastShownStep.value = stepId
+        blocks.value = emptyList()
+        seenIds.value = emptySet()
+        pending.value = emptyList()
+    }
+
     LaunchedEffect(currentDay, stepId, ambientText, sceneText, voiceText, systemText) {
         val fresh = newEntries.filter { entry ->
             entry.id !in seenIds.value && blocks.value.none { it.text == entry.text }
@@ -656,17 +725,28 @@ fun TerminalStream(
     // TD-180: флаг поднимаем СИНХРОННО до первого delay, а не в начале
     // корутины — иначе LaunchedEffect(pending.value) не успевает запуститься,
     // и автоскролл видит isPrinting = false в первый кадр («застревает»).
-    LaunchedEffect(pending.value) {
-        while (pending.value.isNotEmpty()) {
+    // Разбираем очередь — по одному блоку за раз.
+    //
+    // TD-223: эффект привязан к `pending.value`, поэтому он ПЕРЕЗАПУСКАЛСЯ
+    // при каждом добавлении в очередь. `delay(printMs)` обрывался на середине,
+    // и блок либо не появлялся вовсе, либо появлялся без анимации.
+    //
+    // Теперь эффект живёт ровно столько, сколько очередь непуста,
+    // и после `delay` сам забирает следующий — без перезапусков.
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (pending.value.isEmpty()) {
+                isPrinting.value = false
+                kotlinx.coroutines.delay(50)
+                continue
+            }
             isPrinting.value = true
             val next = pending.value.first()
             pending.value = pending.value.drop(1)
             blocks.value = blocks.value + next
-            // Ждём, пока блок напечатается, чтобы следующий появился после.
             val printMs = (next.text.length * 20L).coerceIn(350L, 2600L)
             kotlinx.coroutines.delay(printMs)
         }
-        isPrinting.value = false
     }
 
     // TD-180: скролл привязан к РЕАЛЬНОМУ низу, а не к таймеру.
@@ -678,7 +758,6 @@ fun TerminalStream(
     //
     // Теперь: scrollTo вызывается на КАЖДОМ кадре, пока идёт печать.
     // Это дёшево (scrollTo идемпотентен, если уже внизу) и не проскакивает.
-    val scrollState = rememberScrollState()
     LaunchedEffect(Unit) {
         snapshotFlow { isPrinting.value || leavingVisible.value }
             .collectLatest { active ->
@@ -695,43 +774,64 @@ fun TerminalStream(
     // новый блок появляется снизу и печатается машинкой. Это и даёт
     // ощущение «новые сообщения прилетают снизу».
     // Удаление дня по-прежнему анимировано — оно редкое и должно быть заметным.
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(scrollState),
-    ) {
-        // 1. Уезжающий прошлый день — «стирается» по буквам сверху.
-        // TD-181: каскад 90 мс на блок — блоки исчезают по очереди, а не одновременно.
-        leaving.value.forEachIndexed { index, entry ->
-            TerminalEntryView(
-                activityId = activityId,
-                // TD-190: у уходящего блока ДОЛЖЕН быть другой ключ композиции.
-                // Иначе Compose переиспользует слот от живого блока с тем же id,
-                // cursor уже 0 — и пузырь стоит пустым вместо того, чтобы стираться.
-                entry = entry.copy(id = "leaving:${entry.id}"),
-                dimmed = true,
-                animate = false,
-                erasing = true,
-                eraseDelayMs = index * 90L,
-            )
-        }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(end = 12.dp),
+        ) {
+            // 1. Уезжающий прошлый день — «стирается» по буквам сверху.
+            // TD-181: каскад 90 мс на блок — блоки исчезают по очереди, а не одновременно.
+            leaving.value.forEachIndexed { index, entry ->
+                TerminalEntryView(
+                    activityId = activityId,
+                    // TD-190: у уходящего блока ДОЛЖЕН быть другой ключ композиции.
+                    // Иначе Compose переиспользует слот от живого блока с тем же id,
+                    // cursor уже 0 — и пузырь стоит пустым вместо того, чтобы стираться.
+                    entry = entry.copy(id = "leaving:${entry.id}"),
+                    dimmed = true,
+                    animate = false,
+                    erasing = true,
+                    eraseDelayMs = index * 90L,
+                )
+            }
 
-        // 2. Блоки текущего дня — старые выше и приглушённые, последний — ЯРКИЙ.
-        // TD-186: shiftKey = «сколько уходящих блоков осталось наверху».
-        // Пока хотя бы один уезжает, новые всплывают — и не прыгают, когда
-        // оно в конце совсем исчезает из раскладки.
-        val leavingCount = leaving.value.size
-        blocks.value.forEachIndexed { index, entry ->
-            val isLast = index == blocks.value.lastIndex
-            key(entry.id) {
-                RiseWhenShifted(shiftKey = leavingCount + index) {
-                    TerminalEntryView(
-                        activityId = activityId,
-                        entry = entry,
-                        dimmed = !isLast,
-                        animate = isLast,
-                    )
+            // 2. Блоки текущего дня — старые выше и приглушённые, последний — ЯРКИЙ.
+            // TD-186: shiftKey = «сколько уходящих блоков осталось наверху».
+            // Пока хотя бы один уезжает, новые всплывают — и не прыгают, когда
+            // оно в конце совсем исчезает из раскладки.
+            val leavingCount = leaving.value.size
+            blocks.value.forEachIndexed { index, entry ->
+                val isLast = index == blocks.value.lastIndex
+                key(entry.id) {
+                    RiseWhenShifted(shiftKey = leavingCount + index) {
+                        TerminalEntryView(
+                            activityId = activityId,
+                            entry = entry,
+                            dimmed = !isLast,
+                            animate = isLast,
+                        )
+                    }
                 }
             }
         }
+        // Ползунок скролла — видимый, тёмная тема
+        VerticalScrollbar(
+            adapter = rememberScrollbarAdapter(scrollState),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            style = ScrollbarStyle(
+                minimalHeight = 24.dp,
+                thickness = 6.dp,
+                shape = RoundedCornerShape(3.dp),
+                hoverDurationMillis = 300,
+                unhoverColor = Color(0xFF3E5063),
+                hoverColor = Color(0xFF90A4AE)
+            )
+        )
     }
 
     // Гасим «уезжающий» список после того, как анимация доиграла.
@@ -973,9 +1073,7 @@ fun ChatLog(
 
     // TD-175/200: окно последних сообщений — обрезка по СООБЩЕНИЯМ.
     val windowSize = 40
-    val firstVisible = (chatMessages.size - windowSize).coerceAtLeast(0)
-    val windowed = chatMessages.drop(firstVisible)
-
+    val windowedFinal = chatMessages.takeLast(windowSize)
     // TD-209: БЕЗ МОРГАНИЯ.
     //
     // Прошлая версия при каждом новом сообщении уменьшала `shown` на 1,
@@ -991,15 +1089,27 @@ fun ChatLog(
     // Скрываем не урезанием списка (это давало мерцание), а фильтром
     // последнего индекса: список той же длины, просто последний элемент
     // не рендерится, пока isTyping = true.
-    val windowedFinal = chatMessages.takeLast(windowSize)
     val targetSize = windowedFinal.size
 
     // Новый индекс — тот, чьё появление сейчас «проигрывается».
     val lastSeenSize = remember { mutableIntStateOf(targetSize) }
     val revealingIndex = remember { mutableIntStateOf(-1) }
 
-    if (targetSize != lastSeenSize.intValue) {
-        revealingIndex.intValue = if (targetSize > lastSeenSize.intValue) targetSize - 1 else -1
+    // TD-222: БЕЗ МЕРЦАНИЯ.
+    //
+    // Раньше этот `if` стоял прямо в теле композабла и срабатывал на каждой
+    // рекомпозиции, перезапуская LaunchedEffect(revealingIndex):
+    // индикатор «печатает…» и скрытие пузыря начинали delay(1500) заново.
+    // Отсюда мигание — раз в кадр.
+    //
+    // Теперь инкремент живёт в эффекте, ключ которого — РАЗМЕР списка,
+    // то есть меняется только при реальном добавлении сообщения.
+    LaunchedEffect(targetSize) {
+        if (targetSize > lastSeenSize.intValue) {
+            revealingIndex.intValue = targetSize - 1
+        } else if (targetSize < lastSeenSize.intValue) {
+            revealingIndex.intValue = -1
+        }
         lastSeenSize.intValue = targetSize
     }
 
@@ -1025,26 +1135,56 @@ fun ChatLog(
         listState.animateScrollToItem((targetSize - 1).coerceAtLeast(0))
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxSize().padding(horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        items(targetSize) { index ->
-            val msg = windowedFinal.getOrNull(index) ?: return@items
-            // TD-210: пока бот «печатает», само сообщение не рендерится.
-            if (index == hiddenIndex.intValue) return@items
-            when (msg.author) {
-                ChatAuthor.PLAYER -> PlayerBubble(msg.text)
-                ChatAuthor.BOT -> BotBubble(BotNames.display(msg.senderId), msg.text)
-                ChatAuthor.SYSTEM -> SystemBubble(msg.text)
-                ChatAuthor.NARRATOR -> Unit
-            }
+    // TD-219: звук МОЕГО сообщения.
+    //
+    // Фраза игрока и ответ бота приходят ОДНОЙ записью (flushPendingChat).
+    // revealingIndex в этом случае указывает на бота — и Bubble_Outburst
+    // для игрора не играл никогда. Теперь отдельно отслеживаем игрока.
+    val lastPlayerIndex = remember { mutableIntStateOf(-1) }
+    LaunchedEffect(targetSize) {
+        val idx = windowedFinal.indexOfLast { it.author == ChatAuthor.PLAYER }
+        if (idx >= 0 && idx != lastPlayerIndex.intValue) {
+            lastPlayerIndex.intValue = idx
+            try { AudioEngine.play("audio/ui/Bubble_Outburst.mp3") } catch (e: Exception) {}
         }
+    }
 
-        // Индикатор «печатает...» — на месте ещё не показанного сообщения
-        if (isTyping.value) {
-            item { TypingIndicator() }
+    if (chatMessages.isEmpty()) {
+        // TD-232: Empty State — подсказка для игрока
+        Box(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "Здесь появятся сообщения.\nВыберите социальное действие\n(Помочь / Соврать) или напишите боту.",
+                color = Color.Gray,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    } else {
+        LazyColumn(
+            state = listState,
+            modifier = modifier.fillMaxSize().padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(targetSize) { index ->
+                val msg = windowedFinal.getOrNull(index) ?: return@items
+                // TD-210: пока бот «печатает», само сообщение не рендерится.
+                if (index == hiddenIndex.intValue) return@items
+                when (msg.author) {
+                    ChatAuthor.PLAYER -> PlayerBubble(msg.text)
+                    ChatAuthor.BOT -> BotBubble(BotNames.display(msg.senderId), msg.text)
+                    ChatAuthor.SYSTEM -> SystemBubble(msg.text)
+                    ChatAuthor.NARRATOR -> Unit
+                }
+            }
+
+            // Индикатор «печатает...» — на месте ещё не показанного сообщения
+            if (isTyping.value) {
+                item { TypingIndicator() }
+            }
         }
     }
 
