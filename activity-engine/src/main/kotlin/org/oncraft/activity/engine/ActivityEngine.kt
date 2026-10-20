@@ -54,20 +54,39 @@ class ActivityEngine(
      * Возвращает ActivityState с добавленной ActiveActivity.
      * Если Activity не найдена или уже активна/завершена — state
      * возвращается без изменений.
+     *
+     * TD-219: если firstStep.condition.type == FLAG_NOT_SET и flag set —
+     * начинаем сразу с nextStepId (пропуск пролога).
      */
     fun start(
         activityId: String,
         currentState: ActivityState,
         currentTick: Long,
+        playerFlags: Set<String> = emptySet(),
     ): ActivityState {
         if (currentState.isActive(activityId)) return currentState
         val activity = registry.get(activityId) ?: return currentState
         if (!activity.repeatable && currentState.isCompleted(activityId)) {
             return currentState
         }
+        // TD-219: пропуск пролога — если tutorial_done, начинаем с d1_morning
+        // ВАЖНО: step с FLAG_NOT_SET ДОЛЖЕН иметь nextStepId на корневом уровне.
+        // Без него пропуск не сработает (firstStep.nextStepId == null → firstStep.id).
+        val firstStep = activity.firstStep
+        val startStepId = if (firstStep.condition.type == ConditionType.FLAG_NOT_SET) {
+            // Фильтруем пустые строки — они могут попасть из UI (emptySet.contains("") = false,
+            // но Set с пустой строкой "" → contains("") = true, что ломает логику).
+            val cleanFlags = playerFlags.filter { it.isNotBlank() }
+            val flagName = firstStep.condition.flag ?: ""
+            val flagSet = cleanFlags.contains(flagName)
+            if (flagSet && firstStep.nextStepId != null) firstStep.nextStepId
+            else firstStep.id
+        } else {
+            firstStep.id
+        }
         val active = ActiveActivity(
             activityId = activity.id,
-            currentStepId = activity.firstStep.id,
+            currentStepId = startStepId ?: firstStep.id,
             progress = 0,
             startedAtTick = currentTick,
             registryVersion = activity.version,
@@ -100,7 +119,6 @@ class ActivityEngine(
     ): ProgressResult {
         val active = currentState.findActive(activityId)
             ?: return ProgressResult.noChange(currentState)
-        println("[Engine] Processing choice: '$choiceId' for step: '${active.currentStepId}'")
         val activity = registry.get(activityId)
             ?: return ProgressResult.noChange(currentState)
         val step = activity.stepById(active.currentStepId)
@@ -110,13 +128,6 @@ class ActivityEngine(
             ?: return ProgressResult.noChange(currentState)
 
         val nextStepId = choice.nextStepId
-        println("[Engine] Choice found: true. Target nextStepId: '$nextStepId'")
-        val nextStepExists = activity.steps.any { it.id == nextStepId }
-        println("[Engine] Does step '$nextStepId' exist in JSON? $nextStepExists")
-        if (!nextStepExists && nextStepId != null) {
-            println("!!! [Engine] CRITICAL ERROR: step '$nextStepId' DOES NOT EXIST in activity.steps! JSON is broken.")
-            println("!!! [Engine] Available steps: ${activity.steps.map { it.id }.joinToString(", ")}")
-        }
 
         val events = mutableListOf<GameEvent>()
         val actions = mutableListOf<Action>()
@@ -134,6 +145,9 @@ class ActivityEngine(
             it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
             it.type == ActionType.NO_SLEEP
         }
+        // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
+        actions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
+        actions += choice.onComplete.filter { it.type == ActionType.SET_FLAG }
         var state = applyQuestActions(currentState, activityId, questActs, playerId)
         // TD-124: боты реагируют на действие игрока (только с шансом 15%)
         val rng = kotlin.random.Random.Default
@@ -269,6 +283,8 @@ class ActivityEngine(
                     it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
                     it.type == ActionType.NO_SLEEP
                 }
+                // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
+                allActions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
                 state = applyQuestActions(state, activityId, questActs, playerId)
                 // TD-128: мгновенная смерть при Выгорании > 100
                 state = checkBurnoutDeath(state, activityId, activity)
@@ -442,6 +458,7 @@ class ActivityEngine(
             ConditionType.WAIT -> matchWait(condition, event)
             ConditionType.DELIVER -> matchDeliver(condition, event, itemChecker)
             ConditionType.CHOICE -> false  // CHOICE продвигается через chooseStep()
+            ConditionType.FLAG_NOT_SET -> false  // FLAG_NOT_SET обрабатывается в start()
         }
     }
 

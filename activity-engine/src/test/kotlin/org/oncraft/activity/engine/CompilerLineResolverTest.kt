@@ -35,9 +35,13 @@ class CompilerLineResolverTest {
     }
 
     @Test
-    fun `day 4 returns null (only day 3)`() {
-        val a = activity(listOf("line A"))
-        assertNull(CompilerLineResolver.resolve(a, "player1", 4, 100L))
+    fun `day 4 also returns a line (TD-226)`() {
+        // Раньше компилятор говорил только в день 3.
+        // Теперь — с дня 2 и дальше.
+        val lines = listOf("line A", "line B", "line C")
+        val a = activity(lines)
+        val result = CompilerLineResolver.resolve(a, "player1", 4, 100L)
+        assertTrue(result in lines)
     }
 
     @Test
@@ -47,9 +51,33 @@ class CompilerLineResolverTest {
     }
 
     @Test
-    fun `day 5 returns null`() {
-        val a = activity(listOf("line A"))
-        assertNull(CompilerLineResolver.resolve(a, "player1", 5, 100L))
+    fun `day 5 also returns a line (TD-226)`() {
+        val lines = listOf("line A", "line B", "line C")
+        val a = activity(lines)
+        val result = CompilerLineResolver.resolve(a, "player1", 5, 100L)
+        assertTrue(result in lines)
+    }
+
+    @Test
+    fun `different day gives different line (TD-226)`() {
+        // seed включает день — каждый день своя фраза.
+        val lines = (1..20).map { "line $it" }
+        val a = activity(lines)
+        val d2 = CompilerLineResolver.resolve(a, "player1", 2, 100L)
+        val d3 = CompilerLineResolver.resolve(a, "player1", 3, 100L)
+        val d4 = CompilerLineResolver.resolve(a, "player1", 4, 100L)
+        // Не гарантируем все три разные (modulo 20), но не все совпадают
+        assertTrue(setOf(d2, d3, d4).size > 1, "фразы должны меняться по дням")
+    }
+
+    @Test
+    fun `different tick gives different line across runs (TD-226)`() {
+        // startedAtTick входит в seed — новая партия = новая фраза.
+        val lines = (1..20).map { "line $it" }
+        val a = activity(lines)
+        val run1 = CompilerLineResolver.resolve(a, "player1", 3, startedAtTick = 100L)
+        val run2 = CompilerLineResolver.resolve(a, "player1", 3, startedAtTick = 500L)
+        assertNotEquals(run1, run2, "разные партии должны давать разные фразы")
     }
 
     @Test
