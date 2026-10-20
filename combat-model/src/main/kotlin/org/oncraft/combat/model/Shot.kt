@@ -10,6 +10,10 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * fromX/fromY/toX/toY — для визуала (линия выстрела), не для логики.
  *
  * MVP: hit=true, crit=false, skippedOverkill=false — заглушки на post-MVP.
+ *
+ * `moduleId` / `slotIndex` — идентичность оружия, которым сделан выстрел.
+ * Нужны для `WeaponFiredEvent`: событие публикуется в цикле применения
+ * (до урона), где доступа к `ResolvedWeapon` уже нет (COMBAT-MAP §5).
  */
 data class Shot @JsonCreator constructor(
     @JsonProperty("shooterId") val shooterId: String,
@@ -22,7 +26,9 @@ data class Shot @JsonCreator constructor(
     @JsonProperty("initiative") val initiative: Int = 0,
     @JsonProperty("hit") val hit: Boolean = true,
     @JsonProperty("crit") val crit: Boolean = false,
-    @JsonProperty("skippedOverkill") val skippedOverkill: Boolean = false
+    @JsonProperty("skippedOverkill") val skippedOverkill: Boolean = false,
+    @JsonProperty("moduleId") val moduleId: String = "",
+    @JsonProperty("slotIndex") val slotIndex: Int = 0
 ) {
     init {
         require(damage >= 0) { "Shot.damage must be >= 0, got $damage" }
