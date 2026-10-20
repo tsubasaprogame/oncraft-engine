@@ -155,72 +155,74 @@ fun ActivityDetailScreen(
                 )
             }
 
-            // Steps
-            Text(
-                text = "Steps",
-                color = Color(0xFFFFD54F),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(8.dp))
-
-            activity.steps.forEachIndexed { idx, step ->
-                val isDone = if (readOnly) true else isStepDone(
-                    activity, step.id, currentStepId, isActive,
-                    readyToTurnIn = active?.readyToTurnIn == true,
-                )
-                val isCurrent = !readOnly && step.id == currentStepId
-                // TD-22-detail-hide-future: будущие шаги не показываем в основном списке.
-                if (!isDone && !isCurrent) return@forEachIndexed
-                val mark = when {
-                    isDone -> "✓"
-                    isCurrent -> "◉"
-                    else -> "○"
-                }
-                val color = when {
-                    isDone -> Color(0xFF4CAF50)
-                    isCurrent -> Color(0xFF4FC3F7)
-                    else -> Color(0xFF9E9E9E)
-                }
-                val isActiveStep = active?.currentStepId == step.id
-                val displayText = when {
-                    isActiveStep && sceneText != null -> sceneText
-                    isActiveStep && step.sceneText != null -> step.sceneText
-                    else -> describeCondition(step.condition)
-                }
+            // Steps — показываем только если квест активен
+            if (isActive) {
                 Text(
-                    "  $mark $displayText",
-                    color = Color(0xFFB0BEC5),
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(vertical = 4.dp),
+                    text = "Steps",
+                    color = Color(0xFFFFD54F),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                if (step.id == currentStepId && active != null && active.progress > 0) {
-                    Text(
-                        text = "       Progress: ${active.progress}",
-                        color = Color(0xFFB0BEC5),
-                        fontSize = 11.sp
+                Spacer(Modifier.height(8.dp))
+
+                activity.steps.forEachIndexed { idx, step ->
+                    val isDone = if (readOnly) true else isStepDone(
+                        activity, step.id, currentStepId, isActive,
+                        readyToTurnIn = active?.readyToTurnIn == true,
                     )
-                }
-                Spacer(Modifier.height(4.dp))
-                if (isActiveStep && step.choices.isNotEmpty() && !readOnly) {
-                    Spacer(Modifier.height(8.dp))
-                    step.choices.forEach { choice ->
-                        SoundButton(
-                            onClick = { onChooseStep(choice.id) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                        ) {
-                            Text(
-                                choice.text,
-                                color = Color(0xFFE0E0E0),
-                                fontSize = 14.sp,
-                            )
+                    val isCurrent = !readOnly && step.id == currentStepId
+                    // TD-22-detail-hide-future: будущие шаги не показываем в основном списке.
+                    if (!isDone && !isCurrent) return@forEachIndexed
+                    val mark = when {
+                        isDone -> "✓"
+                        isCurrent -> "◉"
+                        else -> "○"
+                    }
+                    val color = when {
+                        isDone -> Color(0xFF4CAF50)
+                        isCurrent -> Color(0xFF4FC3F7)
+                        else -> Color(0xFF9E9E9E)
+                    }
+                    val isActiveStep = active?.currentStepId == step.id
+                    val displayText = when {
+                        isActiveStep && sceneText != null -> sceneText
+                        isActiveStep && step.sceneText != null -> step.sceneText
+                        else -> describeCondition(step.condition)
+                    }
+                    Text(
+                        "  $mark $displayText",
+                        color = Color(0xFFB0BEC5),
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                    if (step.id == currentStepId && active != null && active.progress > 0) {
+                        Text(
+                            text = "       Progress: ${active.progress}",
+                            color = Color(0xFFB0BEC5),
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    if (isActiveStep && step.choices.isNotEmpty() && !readOnly) {
+                        Spacer(Modifier.height(8.dp))
+                        step.choices.forEach { choice ->
+                            SoundButton(
+                                onClick = { onChooseStep(choice.id) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                            ) {
+                                Text(
+                                    choice.text,
+                                    color = Color(0xFFE0E0E0),
+                                    fontSize = 14.sp,
+                                )
+                            }
                         }
+                        Spacer(Modifier.height(4.dp))
                     }
                     Spacer(Modifier.height(4.dp))
                 }
-                Spacer(Modifier.height(4.dp))
             }
 
             // TEMP DEBUG — показывается на финальных шагах (finale_*)
@@ -303,29 +305,31 @@ fun ActivityDetailScreen(
                 Spacer(Modifier.height(24.dp))
             }
 
-            // [DEBUG] полный список шагов — для отладки. Серый, монотипный, мелкий.
-            Text(
-                "[debug] steps (${activity.steps.size})",
-                color = Color(0xFF546E7A),
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-            activity.steps.forEach { step ->
-                val mark = when {
-                    step.id == currentStepId -> "◉"
-                    isStepDone(activity, step.id, currentStepId, isActive, readyToTurnIn = active?.readyToTurnIn == true) -> "✓"
-                    else -> "○"
-                }
-                val day = if (step.day > 0) " d${step.day}" else ""
-                val ch = if (step.choices.isNotEmpty()) " ch=${step.choices.size}" else ""
+            // [DEBUG] полный список шагов — только при debugMode
+            if (debugMode) {
                 Text(
-                    "  $mark ${step.id}$day$ch",
+                    "[debug] steps (${activity.steps.size})",
                     color = Color(0xFF546E7A),
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                 )
+                activity.steps.forEach { step ->
+                    val mark = when {
+                        step.id == currentStepId -> "◉"
+                        isStepDone(activity, step.id, currentStepId, isActive, readyToTurnIn = active?.readyToTurnIn == true) -> "✓"
+                        else -> "○"
+                    }
+                    val day = if (step.day > 0) " d${step.day}" else ""
+                    val ch = if (step.choices.isNotEmpty()) " ch=${step.choices.size}" else ""
+                    Text(
+                        "  $mark ${step.id}$day$ch",
+                        color = Color(0xFF546E7A),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
 
             // Buttons
             if (!readOnly) {
@@ -396,5 +400,6 @@ private fun describeCondition(condition: org.oncraft.activity.model.Condition): 
         ConditionType.DELIVER -> "Deliver ${condition.itemId}"
         ConditionType.WAIT -> "Wait"
         ConditionType.CHOICE -> "Choice"
+        ConditionType.FLAG_NOT_SET -> "Skip if ${condition.flag} is set"
     }
 }

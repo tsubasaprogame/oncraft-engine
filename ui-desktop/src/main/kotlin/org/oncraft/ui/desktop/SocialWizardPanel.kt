@@ -53,13 +53,16 @@ fun SocialWizardPanel(
                 Text("Кому пишешь?", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
                 
                 // Список ботов
+                // TD-220: в кнопке — ИМЯ, а не внутренний bot_1/2/3.
+                // Раньше тикер показывал bot_1, игрок не понимал, кто это.
                 candidates.forEach { botId ->
+                    val displayName = BotNames.display(botId)
                     SoundButton(
                         onClick = { step = WizardStep.SelectAction(botId) },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                     ) {
                         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-                            Text(botId, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(displayName, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(botProfile(botId), color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
@@ -83,7 +86,11 @@ fun SocialWizardPanel(
 
             // ШАГ 2: ВЫБОР ДЕЙСТВИЯ (без Молчания, оно уже выбрано)
             is WizardStep.SelectAction -> {
-                Text("Что делаешь с ${current.targetId ?: "—"}?", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+                Text(
+                    "Что делаешь с ${current.targetId?.let { BotNames.display(it) } ?: "—"}?",
+                    color = Color.White, fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
                 
                 socialConfig.schema.ordered()
                     .filter { it.id != SocialActionId.SILENT } // Убираем Молчание из этого списка
@@ -136,7 +143,7 @@ fun SocialWizardPanel(
             // ШАГ 3: ПОДТВЕРЖДЕНИЕ
             is WizardStep.Confirm -> {
                 Text("Подтвердить:", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
-                Text("Цель: ${current.targetId ?: "—"}", color = Color.LightGray, fontSize = 12.sp)
+                Text("Цель: ${current.targetId?.let { BotNames.display(it) } ?: "—"}", color = Color.LightGray, fontSize = 12.sp)
                 Text("Действие: ${current.action.name}", color = Color.LightGray, fontSize = 12.sp)
                 
                 val details = formatActionDetails(current.action)
@@ -204,8 +211,8 @@ fun formatActionDetails(action: SocialActionSpec): String {
 }
 
 private fun botProfile(botId: String): String = when (botId) {
-    "bot_1" -> "k0s: быстрый, нестабильный"
-    "bot_2" -> "mur1: стабильный, медленный"
-    "bot_3" -> "gr1m: автономный, параноик"
+    "bot_1" -> "быстрый, нестабильный"
+    "bot_2" -> "стабильный, медленный"
+    "bot_3" -> "автономный, параноик"
     else -> "неизвестный разработчик"
 }
