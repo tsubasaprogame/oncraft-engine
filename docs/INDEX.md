@@ -12,10 +12,13 @@
 | [GALAXY.md](GALAXY.md) | Creating galaxies |
 | [CLI.md](CLI.md) | CLI commands reference (LEGACY) |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
-| [ROADMAP.md](ROADMAP.md) | Project roadmap (v14.0) |
+| [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | **ЧТО ЧИТАТЬ ПЕРВЫМ** — что значит «игра готова», контентный минимум, что вне 1.0, Playable Slice |
+| [ROADMAP.md](ROADMAP.md) | Project roadmap (v15.0) — статус и порядок блоков |
 | [TD-REGISTRY.md](TD-REGISTRY.md) | **Реестр всех TD** — фактический статус каждого, проверенный по коду |
 | [COMBAT-MAP.md](COMBAT-MAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
-| [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (читать до боя) |
+| [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (подчинён бою и активности) |
+| [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | **Источник правды по активности/квестам** — фазы 0–7, panel registry, imageId, linked-write |
+| [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | **Живой мир** — LOD, агрегат, войны, gossip; подчинён боя/инвентарю/активности |
 | [TD-200-chat-message-format.md](TD-200-chat-message-format.md) | **Живой лог квеста** — `ChatMessage`, кто что пишет, направления пузырей |
 | [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) | Отчёт серии TD-200..TD-210 (что сделано, что осталось) |
 | [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
@@ -30,19 +33,33 @@
 | [TD-audio-design.md](TD-audio-design.md) | Sound design |
 | [AI_CONTEXT.md](../AI_CONTEXT.md) | AI assistant context (most current, v14.0) |
 
+## Роли роадмапов (без конфликтов)
+
+| Документ | Роль |
+|---|---|
+| [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | **объём и цель 1.0** — что входит, что нет, Playable Slice |
+| [COMBAT-MAP.md](COMBAT-MAP.md) | **источник правды по бою** (порядок 20.x, фазовая машина) |
+| [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | **источник правды по активности** (фазы 0–7) |
+| [ROADMAP.md](ROADMAP.md) | **общий план/статус проекта** (порядок блоков A/B/C) |
+| [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | слоты/статы — **подчинён бою и активности** |
+| [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | мир — **подчинён всем трём**, ничего не назначает первым |
+
 ## Getting Started
 
+0. **[RELEASE-SCOPE.md](RELEASE-SCOPE.md)** — что значит «игра готова» и что вне 1.0. **Начинать здесь.**
 1. **[README.md](../README.md)** — installation, quick start, first game
 2. **[AGENTS.md](../AGENTS.md)** — slices architecture, Key APIs, Rules
 3. **[MODULES.md](MODULES.md)** — dive into modules (incl. slices)
 4. **[QUESTS.md](QUESTS.md)** — create your first activity
 5. **[GALAXY.md](GALAXY.md)** — create a galaxy
-6. **[ROADMAP.md](ROADMAP.md)** — project roadmap
+6. **[ROADMAP.md](ROADMAP.md)** — project roadmap (статус, порядок блоков)
 7. **[TD-REGISTRY.md](TD-REGISTRY.md)** — фактический статус всех TD (что закрыто, что нет)
 8. **[COMBAT-MAP.md](COMBAT-MAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
 9. **[INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md)** — слоты/модули → WC3-герой (идёт РАНЬШЕ боя)
-10. **[TD-20-design.md](TD-20-design.md)** — combat system design
-11. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
+10. **[ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md)** — фазы активности/квестов 0–7
+11. **[LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md)** — живой мир (подчинён остальным)
+12. **[TD-20-design.md](TD-20-design.md)** — combat system design
+13. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
 
 ## For Contributors
 

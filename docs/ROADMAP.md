@@ -1,8 +1,13 @@
 # OnCraft — Roadmap
 
-Дата: 2026-10-20
-Версия: v14.1
-Статус: **Фаза 2 завершена** (TD-110..TD-125). EXE собран, квесты работают end-to-end. ChatMessage UI (TD-164..TD-218).
+Дата: 2026-10-21
+Версия: v15.0
+Статус: **Фаза 2 завершена** (TD-110..TD-125). EXE собран, квесты работают end-to-end. ChatMessage UI (TD-164..TD-218). Квесты v17 — см. §5.
+
+> **Что читать первым:** [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) — что значит «игра готова»,
+> контентный минимум, что вне 1.0, milestone **Playable Slice**. Этот файл — статус и порядок блоков;
+> RELEASE-SCOPE — объём и цель. Роли всех роадмапов — [`INDEX.md`](INDEX.md) «Роли роадмапов».
+
 
 ## 1. Где мы сейчас
 
@@ -24,7 +29,8 @@
 - **Аудио:** AudioEngine (combat, planets, UI, music)
 - **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
 - **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
-- **58 Gradle-модулей**, **1321 тест в ~40 модулях, 0 падений** (проверено 2026-10-20, `./gradlew test`)
+- **58 Gradle-модулей**, **1338 тестов в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test`)
+- **`:combat-engine` теперь покрыт тестами:** `CombatEngineResolveFireTest` — 9 тестов на `resolveFire`
 - EXE собран: `./gradlew :ui-desktop:createDistributable`
 
 Не работает / не замкнуто:
@@ -36,7 +42,11 @@
 - **Effect-слой:** TD-108a/b/c (EffectSpec, ActiveEffect, DamageDistributor) — 0 вхождений в проекте.
 - **Модули:** ShipStatsRecomputer перезаписывает поля целиком (не WC3-модель "+2 к скорости").
 
-Цель следующих 2 месяцев: замкнуть core loop: мир → бой → экономика → рост → новый бой.
+Цель следующих 6–8 недель: **Playable Slice** — одна замкнутая петля
+(квест → бой → награда → модуль → новый квест) на живом мире. Не «все системы».
+Подробно: [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §4.
+
+Цель следующих 2 месяцев (с прежнего плана): замкнуть core loop: мир → бой → экономика → рост → новый бой.
 
 ## 2. Что закрыто в последних сессиях
 
@@ -61,7 +71,22 @@
 | 2026-10-18 | EXE собран: `./gradlew :ui-desktop:createDistributable` | 56b6797 |
 | 2026-10-18 | `*.zip` добавлен в `.gitignore` | 56b6797 |
 
-## 3. Ближний план — 2–3 недели
+## 3. Ближний план — Playable Slice (6–8 недель)
+
+> **Источник правды по ролям (ревизия согласования 2026-10-21):**
+> бой → [`COMBAT-MAP.md`](COMBAT-MAP.md) · активность → [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) ·
+> слоты/статы → [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) (подчинён бою и активности) ·
+> мир → [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) (подчинён всем, ничего не назначает первым) ·
+> **объём и цель → [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md)**.
+> Этот раздел задаёт **только общий порядок блоков**.
+> Конфликтов больше нет: LIVING-WORLD больше не назначает первым ни `TD-88`, ни рынок.
+
+> **⚠️ Самопроверка сроков (2026-10-21).** Раньше здесь стояло «2–3 недели», и оценки внутри
+> противоречили друг другу: `INVENTORY` шаг 1 у себя в документе = 4–6 дней, а здесь шаги 0–1 = 1–1.2 недели.
+> Правило теперь: **один шаг — один срок**, владелец срока — [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md).
+> Сумма по этому разделу — **6–8 недель**.
+
+
 
 > **⚠️ Пересмотрено 2026-10-18 по итогам ревизии** ([`TD-REGISTRY.md`](TD-REGISTRY.md)).
 > Реальный порядок: **инвентарь → фазовая машина боя → effect-слой**.
@@ -69,13 +94,29 @@
 
 ### 3.0. Актуальный порядок (v15)
 
+> Полная таблица с оценками и составом — [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §4.1.
+> Здесь — только последовательность.
+
 | # | Что | Оценка | Почему первым |
 |---|---|---|---|
-| 1 | `INVENTORY-ROADMAP` шаг 0-1: тест резолвера оружия + единый расчёт статов | 1–1.2 нед | Блокирует бой: боевые параметры приходят из модулей |
-| 2 | Фазовая машина боя `IDLE→PLANNING→RESOLVING` (TD-156) | 3–5 дней | `CombatState.tickRemaining` есть, переходов нет |
-| 3 | TD-108a (effect-слоты) — после шага 1 инвентаря | 2–3 нед | Без него нет аур/баффов = нет WC3-героя |
-| 4 | TD-88 TickScheduler | 3–4 ч | Дешёвая победа, разгружает `CombatEngine.tick` |
-| 5 | Переименовать `TD-22-f3-economy-design.md` → `TD-22-f3-economy-design.md` | 5 мин | Имя вводит в заблуждение: внутри экономика, а не бой |
+| 1 | `INVENTORY-ROADMAP` шаги 0–2: тест резолвера оружия + единый расчёт статов + доменные операции над слотами | 1–1.5 нед | Блокирует бой: боевые параметры приходят из модулей |
+| 2 | ~~Тест-якорь `resolveFire` + фикс дубля `WeaponFiredEvent`~~ ✅ **СДЕЛАНО 2026-10-21** | — | `CombatEngineResolveFireTest` (9 тестов), дефект §5 исправлен |
+| 3 | Фазовая машина боя `IDLE→PLANNING→RESOLVING` (TD-156) + debug-вход в бой | 3–5 дней | `CombatState.tickRemaining` есть, переходов нет |
+| 4 | `ACTIVITY-ROADMAP` фазы 0–3 (стабилизация, каталог KSP, дни/финалы в данных) | ~8 дней | Идёт параллельно бою — квесты в `questStats`, никаких статов/слотов |
+| 5 | `MarketAccess` (Ф3a) — награда конвертируется в покупку | 1–1.5 дня | Замыкает петлю: квест → кредиты → модуль |
+| 6 | LOD минимум: NPC не исчезают при выходе из системы (LIVING-WORLD Фазы 0–1.1) | 1–1.5 нед | Критерий «мир виден без игрока» |
+| 7 | **Playtest ×3** — незнакомые люди, записанные впечатления | 2–3 дня | Решение о приоритетах, а не галочка |
+
+**Вне Playable Slice (пострелиз, см. [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §3):**
+`INVENTORY` шаг 4 (эффекты) и шаг 5 (способности); `ACTIVITY` фазы 4a–7 (panel registry, сеть, LLM, linked-write);
+`LIVING-WORLD` фазы 2–6 (войны, события, gossip).
+
+**`TD-88 TickScheduler`** — не отдельный пункт плана. Делается один раз в том блоке,
+который дойдёт раньше: для боя или для мира (гейт в [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) Фаза 0).
+
+> **Переименование TD-22-f3:** файл `TD-22-f3-economy-design.md` уже имеет правильное имя
+> (содержимое — экономика, имя соответствует). Отдельного пункта «переименовать» больше нет —
+> он был ошибкой предыдущей ревизии.
 
 ### 3.1. TD-22-reputation-adapter-leak (2–3 ч) — ✅ вероятно закрыт
 
@@ -103,11 +144,25 @@
 
 Коммит: content — expand corelib quest.
 
-Итого ближний план: 2–3 дня работы.
+Итого ближний план: **6–8 недель** до Playable Slice (см. [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §4).
 
-## 4. Средний план — 6–9 недель
+## 4. Средний план — после Playable Slice
 
-### Блок A — Living World MVP (3–4 недели)
+> **Срез релиза:** ниже — блоки роадмапов. **Не все они входят в 1.0.**
+> Что именно входит — [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §3 и §5.
+> Сумма четырёх роадмапов целиком = **~20–27 недель**; в 1.0 из них входит **~11–15 недель**.
+> Считать надо по RELEASE-SCOPE, а не по сумме блоков ниже.
+
+### Блок A — Living World MVP (3–4 недели; в 1.0 — только фазы 0–1)
+
+> **В 1.0 входит:** фазы 0–1 (LOD, Warm/Cold, материализация) + минимум фаз 2/5/6
+> (isHostile в спавне, 5–7 named NPC, минимальный view ленты).
+> **Пострелиз:** Фаза 4 (gossip), Фаза 3.5, полные Faction Wars.
+
+> **Подробный план:** [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) (6 фаз + опциональная 3.5, 21.5–28 дней без экономики).
+> **Границы:** экономика (рынок, condition, Repair, MarketAccess) — НЕ в Living World, а в блоке C ниже.
+> Живой мир только публикует события `ShipKilledEvent`/`ItemSoldEvent`; Living World берёт зависимости
+> у боя, инвентаря и активности и ничего не назначает первым.
 
 | # | Что | Оценка |
 |---|---|---|
@@ -118,7 +173,12 @@
 
 После блока A — playtest + первая волна контента (2–3 дня): 1 новая система, 3–5 NPC, 3 activities, 2 диалога, 5 модулей.
 
-### Блок B — Бой (2–3 недели)
+> **Порядок без конфликтов:** блок A стартует **после** INVENTORY шагов 0–2 (иначе агрегатный бой
+> считается по несуществующим статам) и в любой момент **после** боевой фазовой машины — параллельно ей.
+> `TD-88 TickScheduler` делается один раз в том блоке, который дойдёт раньше: для боя — п.3 §3.0,
+> для мира — Фаза 0 LIVING-WORLD (с гейтом «тикаем только мир»).
+
+### Блок B — Бой (3.5–5 недель; в 1.0 — шаги 0–4 из COMBAT-MAP §8)
 
 > **⚠️ Пересмотрено 2026-10-18.** См. [`COMBAT-MAP.md`](COMBAT-MAP.md):
 > в коде только `CombatEngine.kt` (172 строки, **0 тестов**) и 374 строки боевой модели.
@@ -138,7 +198,18 @@
 
 После блока B — playtest.
 
-### Блок C — Экономика (1–1.5 недели)
+> **Вне 1.0:** 20.4 (overdrive) и 20.5 (расширенный AI) — только если playtest покажет,
+> что бой плоский без них. Эффекты/способности (INVENTORY шаги 4–5) — пострелиз.
+
+
+### Блок C — Экономика (1–1.5 недели; в 1.0 — только Ф3a)
+
+> **Единственный владелец динамического рынка.** LIVING-WORLD больше его не дублирует
+> (см. [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) §6.1 и §7). Полный дизайн —
+> [`TD-22-f3-economy-design.md`](TD-22-f3-economy-design.md).
+> **В 1.0 — только Ф3a (MarketAccess)**: она замыкает петлю «квест → кредиты → модуль».
+> **Ф3b (барахолка, б/у) — пострелиз** либо обмен на effect-слой по итогам playtest.
+
 
 TD-22-Ф3a: MarketAccess. Репутационные тиры:
   - MarketAccess.Reputation с tiers (minRep, maxPurchasesPerRestock, restockHours=168).
@@ -157,7 +228,99 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 
 После блока C — цикл замкнут.
 
-## 5. Решения, принятые в сессии v14.0
+## 5. Квесты — мастер-промт по фазам (v17)
+
+> **Источник правды по активности — [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md)** (фазы 0–7,
+> panel registry, `imageId`, `linked-write`). Здесь — только сводка для общего плана.
+> При любом расхождении прав ACTIVITY-ROADMAP.
+
+### 5.1. Сводка фаз
+
+| Фаза | Дней | Milestone | Что нового |
+|---|---|---|---|
+| 0. Стабилизация | 1–2 | мерж v0.14.2 | TD-140, TD-216, TD-217, TD-213 |
+| 1. Каталог KSP | 2–3 | — | panelTypes, viewTypes, itemSources, @ImageRef |
+| 2. Дни — данные | 2 | M2 | ADVANCE_DAY, NO_SLEEP, ночной лор |
+| 3. Финалы — данные | 3 | M3 | condition tree, FinaleResolver generic |
+| 4a. Panel Registry + ItemSource + ViewSwitcher | 4–5 | — | панели, табы, инвентарь, imageId в шаге |
+| 4b. SOLO/GROUP | 4–5 | M4 | Participant, TeamState, variants |
+| 5. Сеть MVP | 5–7 | M5 | host-authoritative, seq, AutoCloseable |
+| 6. LLM + voices/NPC | 6–8 | M6 | кэш, bible, npcRef, imageId из манифеста |
+| 7. linked-write | 4–5 | M7 | транзакции, идемпотентность, кооп-награда |
+| **Итого** | **31–40** | | |
+
+После Фазы 3 (~8 дней) — «финалы без кода».
+После 4a (~13 дней) — «панели/табы/инвентарь/картинки из JSON».
+
+### 5.2. Ключевые решения
+
+**ViewSwitcher — в 4a, а не после.** Панель-контейнер с табами: ChatView, ImageView, MapView, TerminalView. Незарегистрированный ViewType → ошибка валидатора. ImageView читает `currentStep.imageId` → `content/images/manifest.json` → путь.
+
+**imageId живёт в шаге, не в панели.** Панель декларирует тип, шаг — картинку. Мerging через `variants` работает как для `sceneText`/`choices`. Fallback: `content/images/quests/{questId}/default.png` или placeholder. Отсутствие файла → ошибка валидатора при сборке контента.
+
+**linked-write — Фаза 7, после сети.** Без `Participant`+`TeamState` (4b) и сети (5) кооп-семантика не решается. Каждый PlayerEngine отдельный, транзакции требуют seq и snapshot (5). PendingRewards — при загрузке: player → ship → quest.
+
+### 5.3. Глобальные инварианты квестов
+
+- Не выдумывать поля/классы. Сверить сигнатуру по коду.
+- Иммутабельные состояния. ActiveActivity и PlayerState — в одном update.
+- PlayerState.flags — глобальные. Локальные — в questStats.
+- FinaleResolver — чистый, без UI.
+- Новое поле в сериализуемом классе → default value. @get:JsonIgnore на computed.
+- После правки data-класса: `./gradlew test --rerun-tasks`.
+- 1 баг = 1 коммит.
+- Подписки/сетевые ресурсы — AutoCloseable.
+- LLM пишет JSON против каталога, НЕ Kotlin.
+- Логика квеста НЕ подписана на EventBus. EventBus — только UI-нотификации.
+- PanelType/ViewType — закрытые sealed-иерархии в коде, НЕ сериализуются из JSON.
+- ImageView без config.imageId. Читает currentStep.imageId → manifest.json.
+
+### 5.4. Что значит сегодня
+
+1. **Фаза 0** — TD-140 + TD-217, мерж в main, тег `v0.14.2-quest-playable`.
+2. **Фаза 1 (KSP)** — в каталог сразу заложить `panelTypes`, `viewTypes`, `itemSources`, `@ImageRef`.
+3. **Фаза 4a** — ViewSwitcher + ImageView по `currentStep.imageId` (без config).
+4. **linked-write** — Фаза 7. Не в 4a: транзакции без seq и Participant — TD-218 в кубе.
+5. **Контент можно размечать сейчас**: `imageId` в шагах `corelib.json` — это данные, они не ждут кода.
+
+### 5.5. Детали по фазам (кратко)
+
+**Фаза 0** — TD-140 (init questStats), TD-216 (ChatMessage формат), TD-217 (окно 40), TD-213 (1500 мс в настройки).
+
+**Фаза 1** — `object Flags` (константы), аннотации (@PrimitiveDoc, @Range, @StatRef, @FlagRef, @ItemRef, @ImageRef), модуль `:primitive-catalog-ksp`, генерация `primitives.json`, diff-тест, read-set FinaleResolver.
+
+**Фаза 2** — ADVANCE_DAY примитив, NO_SLEEP читает порог из stats, миграция corelib.json (d0..d5 → граф с ADVANCE_DAY), ночной лор по day/seed.
+
+**Фаза 3** — Condition sealed (FlagSet, FlagNotSet, StatAbove, StatBetween, And, Or, Not, RandomChance, StepVisited, ItemHeld), FinaleSpec в JSON, Generic FinaleResolver (priority desc, first true), RandomChance seeded, тест паритета SOLO==GROUP(1).
+
+**Фаза 4a** — ItemSource + QuestInventory + LinkedInventory (read-only), Query/Command примитивы (CHECK_ITEM, GRANT_QUEST_ITEM), PanelType/ViewType реестры, `quest-screen.json`, ViewSwitcher, ImageView, MapView, EventBus QuestItemGrantedEvent (только UI), валидатор.
+
+**Фаза 4b** — Participant sealed (Bot/Player), SocialSessionOrchestrator на List<Participant>, TeamState (flags, aggregates), participantStats migration, inline variants, FinaleResolver.mode SOLO|GROUP.
+
+**Фаза 5** — RoomSession (комнаты, host election, seq, snapshot, AutoCloseable), NetworkClient/NetworkServer, StepChanged(seq, nextStepId), ChatMessage по WS, WitnessResolver по stepId, LLM-кэш на хосте.
+
+**Фаза 6** — Кэш на хосте (ключ: questId, stepId, day, seed), voices JSON, npcRef → голос с fallback, контракт LLM-выхода, :content-validator, граф-валидатор достижимости.
+
+**Фаза 7** — GRANT_SHIP_MODULE, REMOVE_SHIP_MODULE, GRANT_PLAYER_ITEM, REMOVE_PLAYER_ITEM, GRANT_CREDITS. Transaction log (questStats["transactions"]), idempotent по (stepId, transactionId), атомарность под mutex, откат при reset, кооп target participantId|"team", PendingRewards при загрузке.
+
+### 5.6. Отложенные фичи (после Фазы 7)
+
+| TD | Название | Статус | Зависимости |
+|---|---|---|---|
+| TD-225 | Универсальный терминал (MessageType в ChatMessage) | ФИЧА НА БУДУЩЕЕ | TD-216 |
+| TD-226 | UI Themes (Шкурки и кастомизация) | ФИЧА НА БУДУЩЕЕ | Фаза 4a, TD-213 |
+| TD-227 | Сетевой чат игроков в ChatLog | ФИЧА НА БУДУЩЕЕ | Фаза 5, TD-225 |
+| TD-228 | Бортовой компьютер (LLM) через ChatLog | ФИЧА НА БУДУЩЕЕ | Фаза 6, TD-225 |
+
+**TD-225** — `ChatMessage.type: MessageType { CHAT, COMBAT, SYSTEM, NARRATIVE }`. `ChatLog` рендерит только CHAT (пузыри). COMBAT — моноширинный красный текст, SYSTEM — по центру серым. Переиспользовать `ChatLog` для боевого лога и сетевого чата.
+
+**TD-226** — `data class UiTheme` (backgroundColor, bubbleColors, fontFamily, typewriterSpeedMs). `CompositionLocal` (LocalUiTheme) для доступа из любого Compose-компонента. Темы в JSON (`content/ui/themes/*.json`) — мододелы добавляют шкурки без перекомпиляции.
+
+**TD-227** — Кооп-чат: игрок пишет → `ChatMessage(author=PLAYER, senderId="player_1")` → WebSocket → все в комнате → `ChatLog`. Выравнивание PLAYER — слева, BOT — справа.
+
+**TD-228** — Панель «Связь с ИИ» (через ViewSwitcher). Ввод игрока → промт в LLM → ответ в `ChatMessage(author=NARRATOR, type=CHAT)` → `ChatLog`.
+
+## 6. Решения, принятые в сессии v14.0
 
 | Вопрос | Решение |
 |---|---|
@@ -172,14 +335,14 @@ TD-22-Ф3b: Барахолка (б/у, динамическая). ~3-4 дня.
 | EXE | `./gradlew :ui-desktop:createDistributable`, content/ alongside .exe |
 | *.zip | Добавлен в .gitignore |
 
-## 6. Технический долг
+## 7. Технический долг
 
 > Актуальный список — в [`AI_CONTEXT.md`](../AI_CONTEXT.md), раздел «ТЕХДОЛГ».
 > Здесь только то, что влияет на план.
 
-**Важно (2026-10-20):** полный `./gradlew test` — **1321 тест, ~40 модулей, 0 падений**.
-169 TEST-*.xml файлов. 58 Gradle-модулей.
-Модули БЕЗ тестов: audio-engine, combat-engine, market-engine, market-model,
+**Важно (2026-10-21):** полный `./gradlew test` — **1338 тестов, ~41 модуль, 0 падений**.
+`:combat-engine` больше не без тестов (было 0 файлов, теперь 9 тестов на `resolveFire`).
+Модули БЕЗ тестов: audio-engine, market-engine, market-model,
 reputation-engine, reputation-model, session-api, slices-content, slices-core,
 slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-desktop.
 
@@ -213,7 +376,7 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 | TD-6c-layer-test | LayerRulesTest не проверяет .gradle.kts | 30 мин |
 | TD-4.6 | Galaxy.systems: Map → List | 4 ч |
 
-## 7. Известные баги
+## 8. Известные баги
 
 | Баг | Критичность | Оценка |
 |---|---|---|
@@ -222,21 +385,28 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 | Пираты в Sol никого не ловят | средняя | TD-86b |
 | HUD скрыт в MainMenu через if | низкая | оставить как есть |
 
-## 8. Отложено (сознательно)
+## 9. Отложено (сознательно)
+
+> **Два разных смысла «отложено» — не смешивать:**
+> - **Вне 1.0** — [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §3: не входит в релиз, но запланировано после.
+> - **Ниже** — вообще не в плане ближайшего года (после Living World / после ядра).
 
 | Что | Почему |
 |---|---|
-| TD-35 Co-op | После Living World + бой. Solo-first |
-| TD-22 Ф3 экономика | После блока A (Living World) — нужно, чтобы реагировала |
-| TD-36 UI Blueprint | До массового UI (Фаза 7) |
+| TD-35 Co-op | **Вне 1.0.** Solo-first. Сеть — после релиза |
+| TD-22 Ф3b экономика (барахолка) | **Вне 1.0.** Блок C, только Ф3a в релизе |
+| TD-36 UI Blueprint | До массового UI (Фаза 7 активности) |
 | TD-50/51 Blueprint Composition | Фичи, не блокеры |
 | Мировая угроза (Доминаторы) | Фаза 8+. Hook заложен |
-| LLM-директор | После ядра |
+| LLM-директор | **Вне 1.0.** После ядра — ACTIVITY Фаза 6 |
 | Hyperjump | После Living World. Место в дизайне есть |
 | TD-52-polish (ShipScreen визуал) | Перед демо друзьям |
+| TD-90 Named NPC | **В 1.0 частично** (5–7 NPC, §2 RELEASE-SCOPE). Полная система — после |
+| TD-92/92b/92c Gossip | **Вне 1.0.** LIVING-WORLD Фаза 4 — пострелиз |
+| TD-93 Captain Perks | **Вне 1.0.** LIVING-WORLD Фаза 5 |
 | TD-22-Ф2.6 (Market визуал) | Перед демо друзьям |
 
-## 9. Открытые вопросы
+## 10. Открытые вопросы
 
 - Деление награды за групповые миссии — правило TBD.
 - Reputation decay во времени — нужен ли?
@@ -245,36 +415,34 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 - Карта активности на galaxy map — визуализация состояния мира.
 - Save migration: world.json новый, player.json без изменений.
 
-## 10. Порядок действий — чеклист
+## 11. Порядок действий — чеклист
 
-Сегодня / завтра:
+Сегодня / завтра (до Playable Slice):
 
-- [ ] Playtest TD-22c: реальный бой → спавн лута → RMB-подбор → inventory.
-- [ ] TD-22-reputation-adapter-leak — fix unsubscribe.
-- [ ] TD-22-mass-ui — ShipScreen: масса, overload indicator, strict mode guard.
-- [ ] TD-86b — диагностика пиратов.
+- [ ] Прочитать [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) и ответить на §7 (5 открытых вопросов).
+- [ ] `INVENTORY` шаг 0 — ~~тест `ModuleWeaponResolver`~~ ✅ **СДЕЛАНО** (8 тестов)
+- [ ] `INVENTORY` шаг 1 — единый расчёт статов.
+- [ ] `INVENTORY` шаг 2 — доменные операции над слотами.
+- [ ] Playtest TD-22c: реальный бой → лут → RMB-подбор → inventory.
+- [ ] TD-22-reputation-adapter-leak, TD-22-mass-ui, TD-86b — быстрые фиксы по пути.
 - [ ] Коммиты по одному.
 
-Через 2–3 дня:
+В рамках Playable Slice (6–8 недель):
 
-- [ ] Расширение контента corelib (второй квест, новые реплики, новые ночные лоры).
-- [ ] Playtest — потрогать, увидеть квест, оценить финалы.
+- [ ] ~~Тест-якорь `resolveFire` + фикс дубля `WeaponFiredEvent`~~ ✅ **СДЕЛАНО 2026-10-21**
+- [ ] Фазовая машина `IDLE→PLANNING→RESOLVING` + debug-вход.
+- [ ] `ACTIVITY` фазы 0–3 — параллельно.
+- [ ] `MarketAccess` (Ф3a).
+- [ ] LOD минимум (LIVING-WORLD фазы 0–1.1).
+- [ ] **Playtest ×3** — и пересмотр §2/§3 RELEASE-SCOPE.
 
-Через 1–2 недели:
+После Playable Slice:
 
-- [ ] Блок A — Living World MVP (3–4 нед).
-- [ ] Первая волна контента (2–3 дня).
-
-Через 3–4 недели:
-
-- [ ] 20.7c — NPC behaviors (1 нед).
-- [ ] 20.7d — WorldEventEngine + news log (1 нед).
-
-Через 6–9 недель:
-
-- [ ] Блок B — бой (2–3 нед).
-- [ ] Блок C — экономика (1–2 нед).
-- [ ] Цикл замкнут.
+- [ ] Полировка петли по итогам playtest.
+- [ ] Контент до минимума §2 RELEASE-SCOPE (системы, квесты, модули, диалоги).
+- [ ] Мир «виден без игрока» (LOD полный + события + лента).
+- [ ] Одно из двух: Ф3b (барахолка) или effect-слой — по итогам playtest.
+- [ ] Полировка, баги, баланс, EXE → 1.0.
 
 ## Как пользоваться
 
@@ -282,5 +450,7 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 - Обновлять раз в 1–2 недели.
 - Не пытаться закрыть всё сразу — идти по порядку.
 - Playtest после каждого блока — обязательно.
+- **Перед любым «давайте добавим ещё систему» — открыть [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §3
+  и проверить, входит ли она в 1.0.**
 
 Главное правило: глубина > количество. 8–10 проработанных систем лучше 100 пустых.
