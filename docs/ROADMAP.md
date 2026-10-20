@@ -56,7 +56,7 @@
 | 2026-10-19 | **TD-164..TD-218:** ChatMessage UI — живой терминал с пузырями, печатной машинкой, night banter, flushPendingChat фоллбэк | — |
 | 2026-10-18 | **v14.0: Фаза 2 завершена** ✅ | 56b6797 |
 | 2026-10-18 | **Ревизия техдолга:** починен полный `./gradlew test` (1308 тестов, 40 модулей — TD-144, TD-145) | — |
-| 2026-10-18 | **`docs/COMBAT-MAP.md`:** аудит боевого кода — выяснено, что `:combat-model` на 70% состоит из NPC AI, а бой не покрыт тестами | — |
+| 2026-10-18 | **`docs/COMBAT-ROADMAP.md`:** аудит боевого кода — выяснено, что `:combat-model` на 70% состоит из NPC AI, а бой не покрыт тестами | — |
 | 2026-10-18 | TD-110: legacy quests (quest-model, parser-qm, parser-qmm, mission-model, mission-engine, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ | 56b6797 |
 | 2026-10-18 | TD-116: social-model + social-engine (help, lie, steal, silent, witness) | 56b6797 |
 | 2026-10-18 | TD-117: stat-model + stat-engine (d20 rolls, crits, fails, thresholds) | 56b6797 |
@@ -74,7 +74,7 @@
 ## 3. Ближний план — Playable Slice (6–8 недель)
 
 > **Источник правды по ролям (ревизия согласования 2026-10-21):**
-> бой → [`COMBAT-MAP.md`](COMBAT-MAP.md) · активность → [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) ·
+> бой → [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md) · активность → [`ACTIVITY-ROADMAP.md`](ACTIVITY-ROADMAP.md) ·
 > слоты/статы → [`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) (подчинён бою и активности) ·
 > мир → [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) (подчинён всем, ничего не назначает первым) ·
 > **объём и цель → [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md)**.
@@ -178,15 +178,15 @@
 > `TD-88 TickScheduler` делается один раз в том блоке, который дойдёт раньше: для боя — п.3 §3.0,
 > для мира — Фаза 0 LIVING-WORLD (с гейтом «тикаем только мир»).
 
-### Блок B — Бой (3.5–5 недель; в 1.0 — шаги 0–4 из COMBAT-MAP §8)
+### Блок B — Бой (3.5–5 недель; в 1.0 — шаги 0–4 из COMBAT-ROADMAP §8)
 
-> **⚠️ Пересмотрено 2026-10-18.** См. [`COMBAT-MAP.md`](COMBAT-MAP.md):
+> **⚠️ Пересмотрено 2026-10-18.** См. [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md):
 > в коде только `CombatEngine.kt` (172 строки, **0 тестов**) и 374 строки боевой модели.
 > `TD-108a/b/c`, `TD-109b` и `TD-20-design.md` **не реализованы**.
 > Пересмотренная оценка: **3.5–5 недель** вместо 2–3.
 >
 > Первым шагом — тест-якорь на `resolveFire` и фикс дубля `WeaponFiredEvent`
-> (см. `COMBAT-MAP.md` §5).
+> (см. `COMBAT-ROADMAP.md` §5).
 
 Продолжение TD-20.2..20.6:
 

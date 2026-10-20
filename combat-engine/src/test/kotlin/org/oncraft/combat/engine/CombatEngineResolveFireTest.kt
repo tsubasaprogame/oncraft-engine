@@ -23,14 +23,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Тест-якорь на `CombatEngine.resolveFire` (docs/COMBAT-MAP.md §8, шаг 3).
+ * Тест-якорь на `CombatEngine.resolveFire` (docs/COMBAT-ROADMAP.md §8, шаг 3).
  *
  * До этого теста 172 строки боевого движка не были покрыты ничем,
  * а дефект §5 — двойная публикация `WeaponFiredEvent` — жил незамеченным.
  *
  * Проверяется главное поведение такта:
  *  - урон доходит до `hullHp` цели;
- *  - на каждый выстрел публикуется РОВНО ОДНО `WeaponFiredEvent` (COMBAT-MAP §5);
+ *  - на каждый выстрел публикуется РОВНО ОДНО `WeaponFiredEvent` (COMBAT-ROADMAP §5);
  *  - событие несёт идентичность оружия (`weaponId`, `slotIndex`), а не пустые значения;
  *  - публикуется `ProjectileHitEvent`; `WeaponFiredEvent` идёт до попадания;
  *  - `ShipKilledEvent` только при реальной смерти, а не на каждом выстреле;
@@ -125,7 +125,7 @@ class CombatEngineResolveFireTest {
         val fired = bus.published.filterIsInstance<WeaponFiredEvent>()
         assertEquals(
             1, fired.size,
-            "COMBAT-MAP §5: ровно одно WeaponFiredEvent на выстрел, было два"
+            "COMBAT-ROADMAP §5: ровно одно WeaponFiredEvent на выстрел, было два"
         )
         assertEquals(1, bus.published.filterIsInstance<ProjectileHitEvent>().size)
     }

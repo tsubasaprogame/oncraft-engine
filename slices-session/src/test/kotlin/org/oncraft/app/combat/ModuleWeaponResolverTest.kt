@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  * До этой правки резолвер читал только `slot.moduleId`, а слот, заполненный
  * из инвентаря, хранит `moduleInstanceId` (TD-52 Ф2c). Оружие, установленное
  * из инвентаря, в бою не стреляло — и любой тест на `CombatEngine.resolveFire`
- * проверял бы пустой список оружия вместо боя (см. `docs/COMBAT-MAP.md` §8, §10).
+ * проверял бы пустой список оружия вместо боя (см. `docs/COMBAT-ROADMAP.md` §8, §10).
  *
  * Покрытые случаи:
  *  - оружие через legacy `moduleId` попадает в `weaponsFor`;

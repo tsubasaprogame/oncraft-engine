@@ -144,7 +144,7 @@ class CombatEngine(
             if (!target.ship.isAlive) continue
             val wasAlive = target.ship.isAlive
 
-            // COMBAT-MAP §5: единственная публикация WeaponFiredEvent на выстрел.
+            // COMBAT-ROADMAP §5: единственная публикация WeaponFiredEvent на выстрел.
             // Раньше было две: здесь — с пустыми weaponId/slotIndex, и ещё одна
             // при формировании rawShots — с корректными. Подписчики получали
             // два события на выстрел, второе без данных об оружии.
