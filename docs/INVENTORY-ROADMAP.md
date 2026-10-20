@@ -169,9 +169,23 @@
 
 ---
 
-### Шаг 1 — Единый расчёт статов (`ShipStats` aggregate)
+### Шаг 1 — Единый расчёт статов (`ShipStats` aggregate) — 🟡 В РАБОТЕ (срез 1 сделан 2026-10-21)
 
-**Что делаем:** свести «поля + мапа» к одному слою и ввести тип модификатора.
+> **Что уже есть (не ломает старый путь):**
+> - `stat-model/.../StatModifier.kt` — `StatModifier` + `StatOp` (ADD/PERCENT/OVERRIDE).
+> - `ModuleBlueprint.modifiers: List<StatModifier>` — новое поле с дефолтом, JSON обратно совместим.
+> - `slices-session/.../ShipStatsCalculator.kt` — новый конвейер рядом со старым:
+>   `collectModifiers` → `resolve` (ADD → PERCENT → OVERRIDE) → `ShipDerivedStats`.
+>   Диминишинг вынесен в `sumWithDiminishing`, энергия и масса считаются тем же конвейером.
+> - `ShipStatsCalculatorTest` — 13 тестов, включая паритет с `ShipStatsRecomputer`.
+> - `:blueprint-model` теперь зависит от `:stat-model` (тот зависит только от Jackson — цикла нет).
+>
+> **Что осталось (это и есть большая часть шага):**
+> - перевести `ShipStatsRecomputer` на `ShipStatsCalculator` или удалить его;
+> - миграция 33 `content/modules/*.json` на `modifiers` там, где нужен PERCENT/OVERRIDE;
+> - миграция сейвов (`ShipInstance` перестаёт хранить производные поля).
+
+**Цель шага (полная):** свести «поля + мапа» к одному слою и ввести тип модификатора.
 - новый тип `StatModifier(sourceId, target: StatId, op: ADD|PERCENT|OVERRIDE, value)`;
 - `ModuleBlueprint.stats: Map<String, Int>` → `stats: List<StatModifierSpec>`
   (с обратной совместимостью: `Map` читается как `ADD`);

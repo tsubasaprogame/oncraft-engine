@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.oncraft.entity.model.SlotType
+import org.oncraft.stat.model.StatModifier
 
 /**
  * Модуль корабля: оружие, щит, двигатель, реактор, карго, специальный.
@@ -15,6 +16,9 @@ import org.oncraft.entity.model.SlotType
  * hp — здоровье модуля (TD-20.4, повреждения в бою).
  * energyCost — потребление энергии (TD-20.3, per-weapon).
  * stats — параметры, зависящие от типа модуля. Формат утвердится в TD-19.
+ * modifiers — те же параметры, но с явным типом модификатора (ADD/PERCENT/OVERRIDE).
+ *   INVENTORY-ROADMAP шаг 1: `stats` читается как ADD (обратная совместимость с 33 JSON),
+ *   `modifiers` добавляются поверх и могут нести PERCENT/OVERRIDE.
  * image — asset с fallback-цепочкой (TD-8.1).
  */
 data class ModuleBlueprint @JsonCreator constructor(
@@ -29,7 +33,8 @@ data class ModuleBlueprint @JsonCreator constructor(
     @JsonProperty("image") val image: AssetRef? = null,
     @JsonProperty("mass") val mass: Int = 0,
     @JsonProperty("basePrice") val basePrice: Long = 0L,
-    @JsonProperty("weaponSpec") val weaponSpec: WeaponSpec? = null
+    @JsonProperty("weaponSpec") val weaponSpec: WeaponSpec? = null,
+    @JsonProperty("modifiers") val modifiers: List<StatModifier> = emptyList()
 ) {
     init {
         require(id.isNotBlank()) { "ModuleBlueprint id must not be blank" }
