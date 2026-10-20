@@ -1,0 +1,215 @@
+package org.oncraft.app.ship
+
+import org.oncraft.blueprint.model.HullBlueprint
+import org.oncraft.blueprint.model.HullRegistry
+import org.oncraft.blueprint.model.ModuleRegistry
+import org.oncraft.entity.model.Slot
+import org.oncraft.inventory.model.Inventory
+import org.oncraft.item.model.ItemInstance
+import org.oncraft.ship.model.ShipInstance
+import org.oncraft.template.model.ShipTemplate
+
+/**
+ * INVENTORY-ROADMAP шаг 2: доменные операции над слотами корабля.
+ *
+ * Раньше `install` / `uninstall` / `swap` / `move` / `unlock` жили в UI-callback'ах
+ * `Main.kt` (четыре почти одинаковых блока по 40 строк). Логика дублировалась,
+ * и любое изменение правила (например «модуль не влез при смене корпуса»)
+ * требовало правки в четырёх местах UI.
+ *
+ * Здесь — те же операции, но чистыми функциями. Поведение **сохранено один-в-один**:
+ *  - установка уменьшает стак на 1 и кладёт в слот `templateId`;
+ *  - снятие кладёт новый `ItemInstance` в инвентарь с уникальным id;
+ *  - swap сначала возвращает старый модуль в инвентарь, затем уменьшает новый стак;
+ *  - move работает только с `moduleId` (legacy-путь), swap — тоже;
+ *  - unlock снимает `locked` и обнуляет `unlockCost`.
+ *
+ * Каждая операция возвращает [ShipEditResult] с новой парой (ship, inventory)
+ * либо `null`, если операция невалидна — UI в этом случае ничего не делает,
+ * как и раньше.
+ */
+object ShipLoadoutService {
+
+    /** Результат операции над лоадаутом. */
+    data class ShipEditResult(
+        val ship: ShipInstance,
+        val inventory: Inventory,
+    )
+
+    /**
+     * Поставить модуль из инвентаря в пустой слот.
+     *
+     * Правила (перенесены из UI без изменений):
+     *  - слот должен существовать, быть разблокированным и пустым;
+     *  - тип модуля должен совпадать с типом слота;
+     *  - уменьшение стака должно реально уменьшить inventory (иначе — отказ).
+     */
+    fun install(
+        ship: ShipInstance,
+        inventory: Inventory,
+        slotIndex: Int,
+        instanceId: String,
+        modules: ModuleRegistry,
+    ): ShipEditResult? {
+        val targetSlot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
+        if (targetSlot.locked || !targetSlot.isEmpty) return null
+
+        val item = inventory.find(instanceId) ?: return null
+        val moduleBp = modules.get(item.templateId) ?: return null
+        if (moduleBp.type != targetSlot.type) return null
+
+        val newInv = inventory.reduceInstance(instanceId, 1)
+        if (!stackActuallyReduced(inventory, newInv, instanceId)) return null
+
+        val newSlots = ship.slots.map {
+            if (it.index == slotIndex) it.withModule(item.templateId) else it
+        }
+        return ShipEditResult(ship.copy(slots = newSlots), newInv)
+    }
+
+    /**
+     * Снять модуль из слота в инвентарь.
+     *
+     * Возвращает в инвентарь новый `ItemInstance` с уникальным id;
+     * слияние в стак делает сам `Inventory.add`.
+     */
+    fun uninstall(
+        ship: ShipInstance,
+        inventory: Inventory,
+        slotIndex: Int,
+        nowMs: Long,
+    ): ShipEditResult? {
+        val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
+        val templateId = slot.moduleId ?: return null
+
+        val newId = "inst-$templateId-$nowMs"
+        val newInv = inventory.add(ItemInstance.single(newId, templateId))
+        val newSlots = ship.slots.map {
+            if (it.index == slotIndex) it.cleared() else it
+        }
+        return ShipEditResult(ship.copy(slots = newSlots), newInv)
+    }
+
+    /**
+     * Заменить модуль в занятом слоте на другой из инвентаря.
+     *
+     * Атомарность: сначала старый модуль попадает в инвентарь, затем новый стак
+     * уменьшается. Если уменьшение не произошло — операция отменяется целиком
+     * (возвращаем `null`, вызывающий код ничего не применяет).
+     */
+    fun swap(
+        ship: ShipInstance,
+        inventory: Inventory,
+        slotIndex: Int,
+        newInstanceId: String,
+        nowMs: Long,
+    ): ShipEditResult? {
+        val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
+        val oldTemplateId = slot.moduleId ?: return null
+        val newItem = inventory.find(newInstanceId) ?: return null
+
+        val oldId = "inst-$oldTemplateId-$nowMs"
+        val withOld = inventory.add(ItemInstance.single(oldId, oldTemplateId))
+
+        val newInv = withOld.reduceInstance(newInstanceId, 1)
+        if (!stackActuallyReduced(withOld, newInv, newInstanceId)) return null
+
+        val newSlots = ship.slots.map {
+            if (it.index == slotIndex) it.withModule(newItem.templateId) else it
+        }
+        return ShipEditResult(ship.copy(slots = newSlots), newInv)
+    }
+
+    /**
+     * Переместить модуль между слотами внутри корабля.
+     *
+     * Если целевой слот пуст — перенос; если занят — обмен модулями.
+     * Работает только с `moduleId` (legacy-путь) — как и прежний UI-код.
+     * Инвентарь не участвует, поэтому возвращается только корабль.
+     */
+    fun moveModule(
+        ship: ShipInstance,
+        fromIndex: Int,
+        toIndex: Int,
+    ): ShipInstance? {
+        val fromSlot = ship.slots.firstOrNull { it.index == fromIndex } ?: return null
+        val toSlot = ship.slots.firstOrNull { it.index == toIndex } ?: return null
+        val fromTemplate = fromSlot.moduleId ?: return null
+
+        val newSlots = if (toSlot.isEmpty) {
+            ship.slots.map {
+                when (it.index) {
+                    fromIndex -> it.cleared()
+                    toIndex -> it.withModule(fromTemplate)
+                    else -> it
+                }
+            }
+        } else {
+            val toTemplate = toSlot.moduleId ?: return null
+            ship.slots.map {
+                when (it.index) {
+                    fromIndex -> it.withModule(toTemplate)
+                    toIndex -> it.withModule(fromTemplate)
+                    else -> it
+                }
+            }
+        }
+        return ship.copy(slots = newSlots)
+    }
+
+    /**
+     * Разблокировать слот (трата кредитов — ответственность вызывающего).
+     *
+     * Здесь только изменение слота: `locked = false`, `unlockCost = null`.
+     */
+    fun unlockSlot(
+        ship: ShipInstance,
+        slotIndex: Int,
+    ): ShipInstance? {
+        val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
+        // Слот уже открыт — операции нет.
+        if (!slot.locked) return null
+
+        val newSlots = ship.slots.map { s ->
+            if (s.index == slotIndex) s.copy(locked = false, unlockCost = null) else s
+        }
+        return ship.copy(slots = newSlots)
+    }
+
+    /**
+     * Пересчитать статы корабля после изменения слотов.
+     *
+     * Единая точка: раньше каждый UI-callback вызывал `recompute` сам,
+     * дублируя выбор `baseTemplate` и `hull`.
+     */
+    fun recomputeShip(
+        ship: ShipInstance,
+        slots: List<Slot>,
+        modules: ModuleRegistry,
+        hulls: HullRegistry?,
+        templateId: String,
+        templates: (String) -> ShipTemplate?,
+        overloadMode: String,
+    ): ShipInstance = ShipStatsRecomputer.recompute(
+        ship = ship,
+        newSlots = slots,
+        modules = modules,
+        baseTemplate = templates(templateId),
+        hull = hulls?.get(ship.hullId) as HullBlueprint?,
+        overloadMode = overloadMode,
+    )
+
+    /**
+     * `Inventory.reduceInstance` может вернуть неизменённый инвентарь
+     * (например, стак уже слит). В этом случае операция считается невалидной —
+     * то же правило было в UI.
+     */
+    private fun stackActuallyReduced(
+        before: Inventory,
+        after: Inventory,
+        instanceId: String,
+    ): Boolean {
+        if (before.slots.size != after.slots.size) return true
+        return before.slots[instanceId]?.count != after.slots[instanceId]?.count
+    }
+}

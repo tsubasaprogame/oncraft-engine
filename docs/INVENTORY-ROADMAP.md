@@ -217,9 +217,17 @@
 
 ---
 
-### Шаг 2 — Доменные операции над слотами
+### Шаг 2 — Доменные операции над слотами — 🟡 СЕРВИС ГОТОВ (2026-10-21), UI не переключён
 
-**Что делаем:** вынести `install/uninstall/swap/move` из `Main.kt` в домен.
+> **Что уже есть:** `slices-session/.../ShipLoadoutService.kt` — `install`, `uninstall`,
+> `swap`, `moveModule`, `unlockSlot`, `recomputeShip` как чистые функции.
+> Поведение перенесено из `Main.kt` 1-в-1 (включая проверки-отказы).
+> `ShipLoadoutServiceTest` — 17 тестов.
+>
+> **Что осталось:** заменить четыре UI-callback'а в `Main.kt` (1972, 2009, 2058, 2108, 2145)
+> на вызовы сервиса; обработать §3.8 (модули не влезли при смене корпуса → возврат в инвентарь).
+
+**Цель шага (полная):** вынести `install/uninstall/swap/move` из `Main.kt` в домен.
 - `ShipInstance.install(instanceId, slotIndex, moduleRegistry, inventory): Result<Pair<ShipInstance, Inventory>>`;
 - `uninstall(slotIndex): Pair<ShipInstance, Inventory>` — модуль возвращается в инвентарь;
 - `swapModules(slotA, slotB)`;
