@@ -1,12 +1,12 @@
 {
   "id": "hull_mk2",
   "name": "Medium Hull Mk II",
-  "description": "Средний корпус. 7 слотов, +100 HP.",
+  "description": "Средний корпус. 7 слотов, 300 HP, 150 щита, 300 массы.",
   "tier": 2,
-  "baseHullHp": 100,
-  "baseShieldHp": 80,
+  "baseHullHp": 300,
+  "baseShieldHp": 150,
   "baseMass": 60,
-  "maxMass": 180,
+  "maxMass": 300,
   "allowOverload": true,
   "basePrice": 200,
   "providesSlots": [

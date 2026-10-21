@@ -24,12 +24,12 @@
       "kind": "ship",
       "id": "starter_ship",
       "name": "Scout Mk I",
-      "description": "Basic scout vessel.",
-      "hullHp": 100,
-      "shieldHp": 50,
+      "description": "Basic scout vessel. Stats come from the hull, not from this template.",
+      "hullHp": 200,
+      "shieldHp": 100,
       "maxFuel": 20,
-      "cargoCapacity": 10,
-      "speed": 6
+      "cargoCapacity": 200,
+      "speed": 0
     },
     {
       "kind": "character",

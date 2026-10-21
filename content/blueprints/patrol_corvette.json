@@ -3,7 +3,7 @@
   "kind": "SHIP",
   "displayName": "Patrol Corvette",
   "ship": {
-    "templateId": "corvette",
+    "templateId": "starter_ship",
     "customName": "Patrol Corvette",
     "hullId": "hull_mk2",
     "modules": ["laser_mk2", "laser_mk2", "missile_mk2", "shield_mk2", "engine_mk2", "scanner_mk2"]

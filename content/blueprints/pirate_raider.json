@@ -3,7 +3,7 @@
   "kind": "SHIP",
   "displayName": "Basic Pirate Raider",
   "ship": {
-    "templateId": "raider_ship",
+    "templateId": "starter_ship",
     "customName": "Pirate Raider",
     "hullId": "hull_mk1",
     "modules": ["laser_mk1", "missile_mk1", "shield_mk1", "engine_mk1"]
