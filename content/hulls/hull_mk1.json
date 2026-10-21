@@ -1,12 +1,12 @@
 {
   "id": "hull_mk1",
   "name": "Light Hull Mk I",
-  "description": "Стандартный лёгкий корпус. 7 слотов, +100 HP.",
+  "description": "Стандартный лёгкий корпус. 7 слотов, 200 HP, 100 щита, 200 массы.",
   "tier": 1,
-  "baseHullHp": 100,
-  "baseShieldHp": 50,
+  "baseHullHp": 200,
+  "baseShieldHp": 100,
   "baseMass": 30,
-  "maxMass": 100,
+  "maxMass": 200,
   "allowOverload": true,
   "basePrice": 100,
   "providesSlots": [

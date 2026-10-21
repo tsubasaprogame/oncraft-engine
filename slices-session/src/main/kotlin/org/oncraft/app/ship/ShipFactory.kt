@@ -27,10 +27,10 @@ fun createStarterShip(
             id = ShipFactory.newId(),
             templateId = "starter_ship",
             name = "Scout Mk I",
-            hullHp = 100, maxHullHp = 100,
-            shieldHp = 50, maxShieldHp = 50,
+            hullHp = 200, maxHullHp = 200,
+            shieldHp = 100, maxShieldHp = 100,
             fuel = 20.0, maxFuel = 20.0,
-            cargoCapacity = 10, speed = 5,
+            cargoCapacity = 200, speed = 0,
             stats = emptyMap()
         )
     }
@@ -53,15 +53,18 @@ fun createStarterShip(
 
     // TD-22a/b: recompute — чтобы interactionRadius и scannerPercent были
     // рассчитаны из модулей, а не остались 0.
+    // Решение 2026-10-21: корпус даёт базу, включая **скорость 0**.
+    // Без двигателя в ENGINE-слоте корабль не летает — это свойство корпуса,
+    // а не шаблона. ShipTemplate.speed больше не база для корабля с корпусом.
     val fallbackTemplate = ShipTemplate(
         id = "starter_ship",
         name = "Scout Mk I",
         description = "",
-        hullHp = 100,
-        shieldHp = 50,
+        hullHp = 200,
+        shieldHp = 100,
         maxFuel = 20,
-        cargoCapacity = 10,
-        speed = 5
+        cargoCapacity = 200,
+        speed = 0
     )
     return ShipStatsRecomputer.recompute(
         ship = withSlots,
