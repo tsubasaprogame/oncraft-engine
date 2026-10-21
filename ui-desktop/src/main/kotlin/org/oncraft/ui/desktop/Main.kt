@@ -1513,6 +1513,9 @@ navState.currentFacilityId = null
                                     energyDemand = org.oncraft.app.ship.LoadoutRules.demandOf(
                                         ship.slots,
                                     ) { moduleId -> modules[moduleId]?.energyCost ?: 0 },
+                                    instanceDurability = { instanceId ->
+                                        player?.inventory?.find(instanceId)?.durability
+                                    },
                                     onRemoveHull = {
                                         handlers.removeHull(root, appState, scope, dock)
                                     },

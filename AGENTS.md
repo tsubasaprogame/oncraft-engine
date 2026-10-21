@@ -186,6 +186,11 @@ data class RootSlices(
   (`LoadoutRules.wearPerTick`: 150% — половина, 200% — полный).
   Прочность живёт в `ItemInstance.durability` и переезжает с модулем;
   `0` — модуль сломан (`LoadoutRules.isBroken`), не стреляет, гекс красный.
+  **Начисление:** `SystemSession.applyModuleWear()` раз за боевой ход
+  (как регенерация, TD-161) публикует `GameEvent.ModulesWorn` — сессия знает
+  слот, но не инстанс в инвентаре, поэтому износ применяет слой игрока.
+  **UI:** `LoadoutRules.isSlotBroken(slot, instanceDurability)` — резолвер
+  `instanceId -> durability`; без резолвера слот считается целым.
 - **Бой учитывает энергию:** `ModuleWeaponResolver` пропускает выключенные,
   обесточенные и сломанные оружия, а урон масштабирует по `efficiency`.
 - Модули меняются где угодно (включая космос); лоадаут-операции — `ShipLoadoutService`.

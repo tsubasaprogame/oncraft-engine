@@ -89,6 +89,8 @@ fun ShipScreen(
     /** Бюджет реактора: суммарная ёмкость и текущий запрос. */
     energyCapacity: Int = 0,
     energyDemand: Int = 0,
+    /** Прочность модуля по инстансу; `null` = не отслеживается. */
+    instanceDurability: ((String) -> Int?)? = null,
     readOnly: Boolean = false,
     unlockError: String? = null,
     onBack: () -> Unit,
@@ -369,6 +371,7 @@ fun ShipScreen(
                     hoverSlot = hoverSlot,
             onSlotClick = handleSlotClick,
             onSlotDoubleClick = onSlotDoubleClick,
+            instanceDurability = instanceDurability,
                     onSlotBounds = { idx, topLeft -> slotRootPositions[idx] = topLeft },
                     onSlotDragStart = onSlotDragStart,
                     onSlotDrag = onSlotDrag,
@@ -420,7 +423,9 @@ fun ShipScreen(
                         ModuleEnergyPanel(
                             slot = energySlot,
                             module = energyModule,
-                            broken = false,
+                            broken = org.oncraft.app.ship.LoadoutRules.isSlotBroken(
+                                energySlot, instanceDurability,
+                            ),
                             capacity = energyCapacity,
                             demand = energyDemand,
                             canRaise = energyDemand < energyCapacity,
@@ -625,6 +630,8 @@ private fun ShipCanvas(
     onSlotClick: (Int) -> Unit,
     /** Двойной клик по занятому гексу — снять модуль. */
     onSlotDoubleClick: (Int) -> Unit = {},
+    /** Прочность модуля по инстансу (для красного гекса сломанного модуля). */
+    instanceDurability: ((String) -> Int?)? = null,
     onSlotBounds: (slotIndex: Int, topLeftRoot: Offset) -> Unit = { _, _ -> },
     onSlotDragStart: (slotIndex: Int, offset: Offset) -> Unit = { _, _ -> },
     onSlotDrag: (dragAmount: Offset) -> Unit = {},
@@ -699,7 +706,10 @@ private fun ShipCanvas(
                     slot.isEmpty -> Color(0xFF546E7A)
                     // Состояние энергии: синий недокорм, оранжевый форсаж,
                     // тусклый выключен, красный сломан (решение 2026-10-21).
-                    else -> slotAccent(slot, broken = !slot.enabled && slot.isEmpty)
+                    else -> slotAccent(
+                        slot,
+                        broken = org.oncraft.app.ship.LoadoutRules.isSlotBroken(slot, instanceDurability),
+                    )
                 }
                 drawPath(path, color = fill)
                 drawPath(path, color = stroke, style = Stroke(width = if (isSelected) 3f else 2f))
