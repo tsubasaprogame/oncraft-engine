@@ -50,7 +50,11 @@ object ShipLoadoutService {
         slotIndex: Int,
         instanceId: String,
         modules: ModuleRegistry,
+        dock: DockingContext = DockingContext.InFlight,
     ): ShipEditResult? {
+        // Решение 2026-10-21: менять лоадаут можно только на станции/планете/луне.
+        if (!LoadoutRules.canEditLoadout(dock, ship)) return null
+
         val targetSlot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
         if (targetSlot.locked || !targetSlot.isEmpty) return null
 
@@ -78,7 +82,11 @@ object ShipLoadoutService {
         inventory: Inventory,
         slotIndex: Int,
         nowMs: Long,
+        dock: DockingContext = DockingContext.InFlight,
     ): ShipEditResult? {
+        if (!LoadoutRules.canEditLoadout(dock, ship)) return null
+        if (!LoadoutRules.hasRoomInShip(ship, inventory, 1)) return null
+
         val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
         val templateId = slot.moduleId ?: return null
 
@@ -103,7 +111,10 @@ object ShipLoadoutService {
         slotIndex: Int,
         newInstanceId: String,
         nowMs: Long,
+        dock: DockingContext = DockingContext.InFlight,
     ): ShipEditResult? {
+        if (!LoadoutRules.canEditLoadout(dock, ship)) return null
+
         val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
         val oldTemplateId = slot.moduleId ?: return null
         val newItem = inventory.find(newInstanceId) ?: return null
@@ -131,7 +142,10 @@ object ShipLoadoutService {
         ship: ShipInstance,
         fromIndex: Int,
         toIndex: Int,
+        dock: DockingContext = DockingContext.InFlight,
     ): ShipInstance? {
+        if (!LoadoutRules.canEditLoadout(dock, ship)) return null
+
         val fromSlot = ship.slots.firstOrNull { it.index == fromIndex } ?: return null
         val toSlot = ship.slots.firstOrNull { it.index == toIndex } ?: return null
         val fromTemplate = fromSlot.moduleId ?: return null
@@ -165,7 +179,10 @@ object ShipLoadoutService {
     fun unlockSlot(
         ship: ShipInstance,
         slotIndex: Int,
+        dock: DockingContext = DockingContext.InFlight,
     ): ShipInstance? {
+        if (!LoadoutRules.canEditLoadout(dock, ship)) return null
+
         val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
         // Слот уже открыт — операции нет.
         if (!slot.locked) return null

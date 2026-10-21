@@ -45,7 +45,17 @@ sealed interface PlayerState {
         override val activities: org.oncraft.activity.model.ActivityState =
             org.oncraft.activity.model.ActivityState.EMPTY,
         @JsonProperty("ships") val ships: List<ShipInstance> = emptyList(),
-        @JsonProperty("activeShipId") val activeShipId: String? = null
+        @JsonProperty("activeShipId") val activeShipId: String? = null,
+        /**
+         * Решение 2026-10-21: у каждой локации (станция/планета/луна)
+         * свой отдельный инвентарь, общий на все визиты.
+         *
+         * Локации **бесконечны** — чтобы перекладывание модулей не теряло предметы.
+         * Отдельные инвентари выбраны специально: один общий склад давал бы
+         * конфликты владения стаком между локациями.
+         */
+        @JsonProperty("locationInventories")
+        val locationInventories: Map<String, Inventory> = emptyMap()
     ) : PlayerState {
 
         /**
@@ -64,5 +74,13 @@ sealed interface PlayerState {
         fun withFlag(flag: String): Active = copy(flags = flags + flag)
         fun withoutFlag(flag: String): Active = copy(flags = flags - flag)
         fun hasFlag(flag: String): Boolean = flag in flags
+
+        /** Инвентарь локации; пустой, но не null — локация создаётся при первом визите. */
+        fun inventoryAt(locationId: String): Inventory =
+            locationInventories[locationId] ?: Inventory.EMPTY
+
+        /** Заменить инвентарь конкретной локации, не трогая остальные. */
+        fun withLocationInventory(locationId: String, inventory: Inventory): Active =
+            copy(locationInventories = locationInventories + (locationId to inventory))
     }
 }
