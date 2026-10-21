@@ -4,6 +4,7 @@
   "description": "Тяжёлый корпус. 9 слотов, +180 HP.",
   "tier": 3,
   "baseHullHp": 180,
+  "baseShieldHp": 120,
   "baseMass": 100,
   "maxMass": 300,
   "allowOverload": false,

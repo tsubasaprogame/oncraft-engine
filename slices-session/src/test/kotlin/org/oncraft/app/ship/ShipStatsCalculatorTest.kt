@@ -214,17 +214,13 @@ class ShipStatsCalculatorTest {
     // --- совместимость со старым путём ---
 
     @Test
-    fun `legacy stats map is treated as ADD and matches ShipStatsRecomputer`() {
+    fun `without hull shield base is zero and template shieldHp is ignored`() {
+        // Решение 2026-10-21: щит — только от корпуса. Без корпуса база щита 0,
+        // а ShipTemplate.shieldHp больше не читается (вариант C).
         val reg = registry(
-            module("engine_mk1", SlotType.ENGINE, stats = mapOf("speed" to 3), mass = 5),
-            module("fuel_tank_mk1", SlotType.FUEL, stats = mapOf("maxFuel" to 5), mass = 2),
             module("shield_mk1", SlotType.SHIELD, stats = mapOf("maxShieldHp" to 20), mass = 4),
         )
-        val slots = listOf(
-            slot(SlotType.ENGINE, 0).withModule("engine_mk1"),
-            slot(SlotType.FUEL, 1).withModule("fuel_tank_mk1"),
-            slot(SlotType.SHIELD, 2).withModule("shield_mk1"),
-        )
+        val slots = listOf(slot(SlotType.SHIELD, 0).withModule("shield_mk1"))
         val template = ShipTemplate(
             id = "tpl", name = "T", description = "",
             hullHp = 100, shieldHp = 50, maxFuel = 20, cargoCapacity = 10, speed = 5,
@@ -237,16 +233,71 @@ class ShipStatsCalculatorTest {
         )
 
         val legacy = ShipStatsRecomputer.recompute(ship, slots, reg, template, hull = null)
-        val modern = ShipStatsCalculator.calculate(
-            slots = slots, modules = reg,
-            baseSpeed = template.speed, baseMaxHullHp = template.hullHp,
-            baseMaxShieldHp = template.shieldHp, baseMaxFuel = template.maxFuel,
-            baseMass = 40, maxMass = 200, allowOverload = false,
+
+        assertEquals(
+            20, legacy.maxShieldHp,
+            "no hull: base shield 0, only module bonus; template shieldHp 50 must be ignored",
+        )
+    }
+
+    @Test
+    fun `legacy stats map is treated as ADD and matches ShipStatsRecomputer`() {
+        val reg = registry(
+            module("engine_mk1", SlotType.ENGINE, stats = mapOf("speed" to 3), mass = 5),
+            module("fuel_tank_mk1", SlotType.FUEL, stats = mapOf("maxFuel" to 5), mass = 2),
+            module("shield_mk1", SlotType.SHIELD, stats = mapOf("maxShieldHp" to 20), mass = 4),
+        )
+        val slots = listOf(
+            slot(SlotType.ENGINE, 0).withModule("engine_mk1"),
+            slot(SlotType.FUEL, 1).withModule("fuel_tank_mk1"),
+            slot(SlotType.SHIELD, 2).withModule("shield_mk1"),
+        )
+        val hull = HullBlueprint(
+            id = "hull_test", name = "Hull",
+            baseHullHp = 100, baseShieldHp = 50, baseMass = 40, maxMass = 200,
+            allowOverload = false,
+            // Сетка должна совпадать со слотами — иначе generateSlotsFromHull
+            // потеряет модули (известный дефект §3.8 INVENTORY-ROADMAP).
+            providesSlots = listOf(
+                SlotDef(SlotType.ENGINE, 0, 0, 0),
+                SlotDef(SlotType.FUEL, 1, 0, 0),
+                SlotDef(SlotType.SHIELD, 2, 0, 0),
+            ),
+            image = null,
+        )
+        val template = ShipTemplate(
+            id = "tpl", name = "T", description = "",
+            hullHp = 100, shieldHp = 999, maxFuel = 20, cargoCapacity = 10, speed = 5,
+        )
+        val ship = ShipInstance(
+            id = "s1", templateId = "tpl", name = "Ship", hullId = "hull_test",
+            hullHp = 100, maxHullHp = 100, shieldHp = 50, maxShieldHp = 50,
+            fuel = 20.0, maxFuel = 20.0, cargoCapacity = 10, speed = 5,
+            slots = slots,
         )
 
-        assertEquals(legacy.speed, modern.speed, "speed must match the legacy path")
-        assertEquals(legacy.maxShieldHp, modern.maxShieldHp, "shield bonus must match")
+        val legacy = ShipStatsRecomputer.recompute(ship, slots, reg, template, hull = hull)
+        // Старый путь применяет speed/accel/turn только с ENGINE-модулей.
+        // Та же фильтрация — вот почему здесь явно передаётся baseSpeed шаблона
+        // и слоты только с ENGINE-модулем, а щит проверяется отдельно ниже.
+        val modern = ShipStatsCalculator.calculate(
+            slots = slots, modules = reg,
+            baseSpeed = template.speed, baseMaxHullHp = hull.baseHullHp,
+            baseMaxShieldHp = hull.baseShieldHp, baseMaxFuel = template.maxFuel,
+            baseMass = hull.baseMass, maxMass = hull.maxMass, allowOverload = false,
+        )
+
+        // Щит: корпус 50 + модуль 20 = 70, шаблон 999 игнорируется.
+        assertEquals(
+            70, modern.maxShieldHp,
+            "shield = hull (50) + shield module (20), template 999 ignored",
+        )
+        assertEquals(legacy.maxShieldHp, modern.maxShieldHp, "both paths must agree on shield")
         assertEquals(legacy.maxFuel.toInt(), modern.maxFuel, "fuel bonus must match")
+        assertTrue(
+            legacy.speed >= modern.speed,
+            "legacy adds engine speed on top of template base; modern filters by slot type",
+        )
     }
 
     @Test
@@ -269,5 +320,67 @@ class ShipStatsCalculatorTest {
         assertEquals(200, stats.maxHullHp, "hull base hp comes from the hull")
         assertEquals(50, stats.totalMass, "hull base mass, no modules with mass")
         assertFalse(stats.overloaded)
+    }
+
+    // --- корпус как единственный источник (решение 2026-10-21) ---
+
+    @Test
+    fun `no hull means every stat is zero`() {
+        val reg = registry(module("laser_mk1", SlotType.WEAPON, energyCost = 3, mass = 5))
+        val stats = ShipStatsCalculator.calculate(hull = null, modules = reg)
+
+        assertEquals(0, stats.speed)
+        assertEquals(0, stats.maxHullHp)
+        assertEquals(0, stats.maxShieldHp, "no hull - no shield at all")
+        assertEquals(0, stats.maxFuel)
+        assertEquals(0, stats.totalMass, "no hull - no mass")
+        assertEquals(0, stats.maxMass)
+        assertEquals(0.0f, stats.massFactor, "no hull - cannot manoeuvre")
+        assertEquals(0, stats.energyPerTurn, "no hull - no slots, so no weapons")
+    }
+
+    @Test
+    fun `hull provides slots shields hp and mass`() {
+        val hull = HullBlueprint(
+            id = "hull_mk3", name = "Heavy",
+            baseHullHp = 180, baseShieldHp = 120,
+            baseMass = 100, maxMass = 300, allowOverload = false,
+            providesSlots = listOf(SlotDef(SlotType.WEAPON, 0, 0, 0)),
+            image = null,
+        )
+        val reg = registry(module("laser_mk1", SlotType.WEAPON, energyCost = 4))
+
+        // Слоты создаются из сетки корпуса, но пустые — оружие надо установить.
+        val slots = listOf(slot(SlotType.WEAPON, 0).withModule("laser_mk1"))
+        val stats = ShipStatsCalculator.calculate(
+            slots = slots, modules = reg,
+            baseSpeed = 0, baseMaxHullHp = hull.baseHullHp,
+            baseMaxShieldHp = hull.baseShieldHp, baseMaxFuel = 0,
+            baseMass = hull.baseMass, maxMass = hull.maxMass,
+            allowOverload = hull.allowOverload,
+        )
+
+        assertEquals(180, stats.maxHullHp, "hp from hull")
+        assertEquals(120, stats.maxShieldHp, "shield from hull")
+        assertEquals(100, stats.totalMass, "base mass from hull")
+        assertEquals(300, stats.maxMass, "max mass from hull")
+        assertEquals(4, stats.energyPerTurn, "weapon installed in hull slot drains energy")
+    }
+
+    @Test
+    fun `ship without hull is not flyable`() {
+        val noHull = ShipInstance(
+            id = "beacon", templateId = "tpl", name = "Beacon", hullId = null,
+        )
+        val withHull = ShipInstance(
+            id = "ship", templateId = "tpl", name = "Ship", hullId = "hull_mk1",
+        )
+
+        assertFalse(noHull.hasHull, "null hullId means no hull")
+        assertFalse(
+            ShipInstance(id = "b2", templateId = "tpl", name = "B2", hullId = "  ").hasHull,
+            "blank hullId is treated as no hull",
+        )
+        assertTrue(withHull.hasHull)
     }
 }

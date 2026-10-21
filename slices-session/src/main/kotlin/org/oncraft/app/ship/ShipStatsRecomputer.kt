@@ -51,7 +51,9 @@ object ShipStatsRecomputer {
         val baseSpeed = baseTemplate?.speed ?: ship.speed
         val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
         val baseMaxHull = hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
-        val baseMaxShield = baseTemplate?.shieldHp ?: ship.maxShieldHp
+        // Решение 2026-10-21: щит — от корпуса, а не от ShipTemplate.
+        // ShipTemplate.shieldHp больше не читается в основном пути (вариант C).
+        val baseMaxShield = hull?.baseShieldHp ?: 0
         val baseMass = hull?.baseMass ?: 40
         val maxMass = hull?.maxMass ?: 200
 

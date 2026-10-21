@@ -196,7 +196,8 @@ object ShipLoadoutService {
         modules = modules,
         // TemplateRegistry отдаёт базовый Template; нужен именно ShipTemplate.
         baseTemplate = templates(templateId) as? ShipTemplate,
-        hull = hulls?.get(ship.hullId) as HullBlueprint?,
+        // hullId может быть null (корабль без корпуса — маяк).
+        hull = ship.hullId?.let { hulls?.get(it) },
         overloadMode = overloadMode,
     )
 

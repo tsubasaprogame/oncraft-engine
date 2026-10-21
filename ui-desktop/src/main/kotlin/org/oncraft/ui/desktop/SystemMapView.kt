@@ -1304,7 +1304,8 @@ private fun resolveShipSprite(
     hullRegistry: org.oncraft.blueprint.model.HullRegistry?,
 ): androidx.compose.ui.graphics.ImageBitmap? {
     // TD-22-hull-slots: приоритет — hull по ship.hullId.
-    val newHullBp = hullRegistry?.get(ship.ship.hullId)
+    // hullId может быть null (маяк без корпуса) — тогда спрайт корабля.
+    val newHullBp = ship.ship.hullId?.let { hullRegistry?.get(it) }
     if (newHullBp?.image != null) {
         return org.oncraft.ui.desktop.render.AssetResolver.resolve(
             registry = assetRegistry,
@@ -1334,7 +1335,7 @@ private fun hullTierOf(
     ship: org.oncraft.system.state.ShipInSpace,
     hullRegistry: org.oncraft.blueprint.model.HullRegistry?,
 ): Int {
-    val newHullBp = hullRegistry?.get(ship.ship.hullId)
+    val newHullBp = ship.ship.hullId?.let { hullRegistry?.get(it) }
     if (newHullBp != null) return newHullBp.tier.coerceIn(1, 3)
     val hullSlot = ship.ship.slots.firstOrNull { it.type == org.oncraft.entity.model.SlotType.HULL }
     val id = hullSlot?.moduleId ?: return 2

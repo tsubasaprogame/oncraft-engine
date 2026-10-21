@@ -11,7 +11,7 @@ data class ShipInstance constructor(
     @JsonProperty("id") override val id: String,
     @JsonProperty("templateId") val templateId: String,
     @JsonProperty("name") override val name: String = "Unnamed Ship",
-    @JsonProperty("hullId") val hullId: String = "hull_mk1",
+    @JsonProperty("hullId") val hullId: String? = null,
     @JsonProperty("mass") val mass: Int = 0,
     @JsonProperty("maxMass") val maxMass: Int = 100,
     @JsonProperty("massFactor") val massFactor: Float = 1.0f,
@@ -38,6 +38,15 @@ data class ShipInstance constructor(
 
     @get:JsonIgnore
     val isAlive: Boolean get() = hullHp > 0
+
+    /**
+     * Есть ли у корабля корпус.
+     *
+     * Без корпуса статы нулевые и корабль не летает: это маяк погибшего игрока
+     * или NPC вне корабля. Проверка лётности — в сессии, не здесь.
+     */
+    @get:JsonIgnore
+    val hasHull: Boolean get() = !hullId.isNullOrBlank()
 
     @get:JsonIgnore
     val hasShield: Boolean get() = shieldHp > 0
