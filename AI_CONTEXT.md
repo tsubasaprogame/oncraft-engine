@@ -1,9 +1,9 @@
-# OnCraft — AI Context (2026-10-20, v14.2)
+# OnCraft — AI Context (2026-10-21, v14.3)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-10-20 (v14.2). ЗАКРЫТЫ TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak.
+Обновлено: 2026-10-21 (v14.3). ЗАКРЫТЫ: INVENTORY шаг 0, INVENTORY шаг 2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak.
 Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
-1321 тест, 0 падений.
+1461 тест, 0 падений.
 
 ## TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -11,7 +11,7 @@
 Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 58 Gradle-модулей, **1321 тест в ~40 модулях, 0 падений** (169 TEST-*.xml). Демка играбельна.
+Состояние: 58 Gradle-модулей, **1461 тест в ~41 модуле, 0 падений** (169 TEST-*.xml). Демка играбельна.
 Фаза 2 (квест corelib) полностью переписана: 5 дней, 31 шаг, 7 внутренних финалов, социальный движок, система выгорания/энергии. 
 Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ (TD-110). Осталась только Activity-система.
 
@@ -85,6 +85,15 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 **ТЕХДОЛГ — ЗАКРЫТО В ЭТОЙ СЕРИИ**
 - **TD-194 (ЗАКРЫТ → вынесен в TD-213): анимации терминала — в опции.** План остаётся актуальным и теперь включает `ChatLog`: задержка 1500 мс на реплику бота тоже должна стать настройкой (TD-213).
 - **TD-22-reputation-adapter-leak (ЗАКРЫТ):** Удален мертвый дубль `app/slices/session/ReputationEngineAdapter`. Рабочий `app/system/ReputationEngineAdapter` теперь реализует `AutoCloseable`, накапливает `unsubscribers` в `init` и отписывается в `close()`. Экземпляр живет в `SessionSlices`, который тоже стал `AutoCloseable` и вызывает `close()` адаптера.
+- **INVENTORY шаг 0 (ЗАКРЫТ 2026-10-21):** `ModuleWeaponResolverTest` — 8 тестов. `instanceTemplateId` резолвер в бою.
+- **INVENTORY шаг 2 (ЗАКРЫТ 2026-10-21):** `ShipLoadoutService` (install/uninstall/swap/move/unlock/removeHull), корпус=слот HULL, реактор=модуль.
+- **CombatEngineResolveFireTest (ЗАКРЫТ 2026-10-21):** 9 тестов, WeaponFiredEvent дубль исправлен.
+- **TD-219 (ЗАКРЫТ):** Обучение в JSON (SET_FLAG tutorial_done).
+- **TD-220a (ЗАКРЫТ):** Удалена кнопка "Прочитать лог".
+- **TD-220b (ЗАКРЫТ):** Empty State в ChatLog.
+- **TD-232 (ЗАКРЫТ):** Переключатель СЦЕНА/АРХИВ → кнопка в ДЕЙСТВИЯ.
+- **TD-233 (ЗАКРЫТ):** Фикс экрана финала после завершения квеста.
+- **TD-234 (ЗАКРЫТ):** VerticalScrollbar в терминале.
 
 **ТЕХДОЛГ — ОТКРЫТО**
 
@@ -212,11 +221,7 @@ TD-22-quest-endings (FinaleResolver.kt — 7 endings с strict priority),
 TD-22 Ф2.4 (Market UI: MarketScreen + MarketSlices + MarketEngine + TradeCompletedEvent),
 TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 
-🟠 В РАБОТЕ / ОСТАТКИ (перепроверено 2026-10-18)
-- TD-22-reputation-adapter-leak: 2 экземпляра ReputationEngineAdapter.
-  1. `app/system/ReputationEngineAdapter.kt` (425 строк) — 6 подписок в `init`, НЕТ unsubscribe/close.
-  2. `app/slices/session/ReputationEngineAdapter.kt` (69 строк) — EventListener с dedup, НЕТ unsubscribe.
-  SessionSlices создаёт новый адаптер при каждой загрузке системы → leak подписок.
+🟠 В РАБОТЕ / ОСТАТКИ (перепроверено 2026-10-21)
 - TD-22-cargo-playtest: LootDrop.kt (21 строка, data class) + cargo_grabber_mk{1,2,3}.json + ShipStatsRecomputer.kt (фильтр cargo_grabber*). Проверить end-to-end: бой → спавн LootDrop → RMB-подбор → inventory.
 - TD-86b: TD-86 reservation convergence fix — ПОЛНОСТЬЮ РЕАЛИЗОВАН (NpcState.reservedBy + reservationExpiresTick + PursueConsideration.findLoneTrader + NpcBehavior.acquire/release). Осталась диагностика: пираты в Sol/TRADER — проверить, что reservation работает для Sol-системы.
 - TD-6c-session-cache: SessionCacheStore (40 строк) — mutableMapOf<String, SystemSession> ВНУТРИ. Помечен как "mutable edge" — это архитектурное решение, не баг.
