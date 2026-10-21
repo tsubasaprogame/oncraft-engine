@@ -131,6 +131,7 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
 - Подписки/сетевые ресурсы — AutoCloseable (образец: SessionSlices). TD-22 закрыт, не повторять.
 - LLM пишет JSON против каталога, НЕ Kotlin. Никакого Kotlin scripting.
 - Логика квеста НЕ подписана на EventBus. EventBus — только UI-нотификации.
+- Износ модулей тикает МЕЖДУ боями, не в бою. Бой = чистая функция `state → resolveFire → List<Shot>`.
 - UI: PanelType/ViewType — закрытые sealed-иерархии в коде, НЕ сериализуются из JSON.
   Незарегистрированный type → ошибка валидации, не пустая панель.
 - imageId живёт в шаге, НЕ в панели. Панель декларирует тип, шаг — картинку.
@@ -221,7 +222,9 @@ EventBus не влияет на логику.
 1. Participant sealed (Bot(id)/Player(id)). SocialSessionOrchestrator на List<Participant>.
    Соло — три Bot, группа — Player. Модель help/lie/steal/silent/witness (TD-204) не менять.
 2. TeamState (flags, агрегаты burnout/caught_lying). FinaleResolver GROUP читает только TeamState,
-   SOLO — только PlayerState. НЕ смешивать.
+    SOLO — только PlayerState. НЕ смешивать.
+    Финал мира = FinaleResolver(GROUP) на TeamState (вычисляется, не выбирается хостом).
+    Финал игрока = FinaleResolver(SOLO) на PlayerState. Личные последствия (репутация, награда) — в PlayerState, не в TeamState.
 3. botStats → participantStats (Map<participantId, Map<statId, Int>>) + миграция сейва.
 4. Inline variants в шагах: мерж по полям верхнего уровня, массивы replace (не append),
    запрет нового stepId, валидатор обоих режимов. Работает и для imageId.
