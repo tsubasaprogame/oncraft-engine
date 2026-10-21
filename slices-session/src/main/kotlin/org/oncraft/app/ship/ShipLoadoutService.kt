@@ -52,7 +52,7 @@ object ShipLoadoutService {
         modules: ModuleRegistry,
         dock: DockingContext = DockingContext.InFlight,
     ): ShipEditResult? {
-        // Решение 2026-10-21: менять лоадаут можно только на станции/планете/луне.
+        // Модули меняются где угодно (решение 2026-10-21); блокирует только отсутствие корпуса.
         if (!LoadoutRules.canEditLoadout(dock, ship)) return null
 
         val targetSlot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
@@ -119,11 +119,16 @@ object ShipLoadoutService {
         val oldTemplateId = slot.moduleId ?: return null
         val newItem = inventory.find(newInstanceId) ?: return null
 
-        val oldId = "inst-$oldTemplateId-$nowMs"
-        val withOld = inventory.add(ItemInstance.single(oldId, oldTemplateId))
+        // ПОРЯДОК ВАЖЕН. Сначала забираем новый модуль из инвентаря, и только потом
+        // кладём туда старый. Иначе `Inventory.add` сливает старый модуль в существующий
+        // стак того же шаблона, id стака меняется, и `reduceInstance(newInstanceId)`
+        // либо уменьшает не тот стак, либо не находит его вовсе — swap молча отваливается
+        // (баг «нажал и ничего не произошло» при одинаковых модулях).
+        val reducedInv = inventory.reduceInstance(newInstanceId, 1)
+        if (!stackActuallyReduced(inventory, reducedInv, newInstanceId)) return null
 
-        val newInv = withOld.reduceInstance(newInstanceId, 1)
-        if (!stackActuallyReduced(withOld, newInv, newInstanceId)) return null
+        val oldId = "inst-$oldTemplateId-$nowMs"
+        val newInv = reducedInv.add(ItemInstance.single(oldId, oldTemplateId))
 
         val newSlots = ship.slots.map {
             if (it.index == slotIndex) it.withModule(newItem.templateId) else it
