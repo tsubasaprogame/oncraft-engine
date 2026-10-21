@@ -175,8 +175,12 @@ data class RootSlices(
   - `> 100%` — форсаж: мощнее, но изнашивается быстрее.
   Сумма запросов не может превысить `energyCapacity` — `LoadoutRules.canRaiseAllocation`.
   Реактор всегда работает независимо от своего allocation (источник, не потребитель).
-- **Износ** — `ModuleBlueprint.wearRate`, только при `allocation > 100`; прочность живёт
-  в `ItemInstance.durability` и переезжает с модулем (ломается при 0 — гекс красный).
+- **Износ** — `ModuleBlueprint.wearRate`, только при `allocation > 100`
+  (`LoadoutRules.wearPerTick`: 150% — половина, 200% — полный).
+  Прочность живёт в `ItemInstance.durability` и переезжает с модулем;
+  `0` — модуль сломан (`LoadoutRules.isBroken`), не стреляет, гекс красный.
+- **Бой учитывает энергию:** `ModuleWeaponResolver` пропускает выключенные,
+  обесточенные и сломанные оружия, а урон масштабирует по `efficiency`.
 - Модули меняются где угодно (включая космос); лоадаут-операции — `ShipLoadoutService`.
 - **NPC-корабли** (`content/blueprints/*.json`) собираются по тому же образцу:
   модули подбираются **по типу слота** (`BlueprintSpawner`), реактор обязателен.
