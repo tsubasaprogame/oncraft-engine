@@ -409,7 +409,7 @@ fun ShipScreen(
                                 fontSize = 13.sp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .pointerInput(item.id, readOnly) {
+                                    .pointerInput(item.id, readOnly, ship.slots) {
                                         if (readOnly) return@pointerInput
                                         detectTapGestures(
                                             onTap = {
@@ -449,7 +449,7 @@ fun ShipScreen(
                                             },
                                         )
                                     }
-                                    .pointerInput(item.id, readOnly) {
+                                    .pointerInput(item.id, readOnly, ship.slots) {
                                         if (readOnly) return@pointerInput
                                         detectDragGestures(
                                             onDragStart = { offset ->
