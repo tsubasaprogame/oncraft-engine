@@ -77,19 +77,29 @@ class SlotSyncTest {
     }
 
     @Test
-    fun `modules carried over keep their type`() {
-        val (fixed, _) = ShipLoadoutService.syncSlotsToHull(
+    fun `modules stay on their own index and mismatched ones return to inventory`() {
+        val (fixed, inv) = ShipLoadoutService.syncSlotsToHull(
             ship = oldShip(), hull = hullMk1(), inventory = Inventory(), nowMs = 1L,
         )
 
-        val engines = fixed.slots.filter { it.type == SlotType.ENGINE && it.moduleId != null }
-        assertEquals(1, engines.size, "the engine must land in an ENGINE slot, not a WEAPON one")
-        assertEquals("engine_mk1", engines.single().moduleId)
+        // Старый слот 3 был ENGINE, теперь на его месте WEAPON.
+        // Модуль не переезжает в другой слот — он возвращается в инвентарь.
+        assertEquals(
+            1, inv.totalCount("engine_mk1"),
+            "engine lived on an index that is now a WEAPON slot: it goes back to inventory",
+        )
+        assertEquals(
+            0, fixed.slots.filter { it.type == SlotType.ENGINE }.count { it.moduleId != null },
+            "no module silently jumps into an ENGINE slot",
+        )
 
-        val weaponModules = fixed.slots
-            .filter { it.type == SlotType.WEAPON }
-            .mapNotNull { it.moduleId }
-        assertEquals(2, weaponModules.size, "both weapons survive")
+        // Слоты, чей тип не изменился, сохраняют свои модули на месте.
+        assertEquals("laser_mk1", fixed.slots.first { it.index == 0 }.moduleId)
+        assertEquals("missile_mk1", fixed.slots.first { it.index == 1 }.moduleId)
+        // В старом сейве щит жил на индексе 2, а там теперь WEAPON —
+        // значит и он возвращается в инвентарь, а не переезжает в слот 6.
+        assertEquals(1, inv.totalCount("shield_mk1"), "shield index became WEAPON too")
+        assertEquals(null, fixed.slots.first { it.index == 6 }.moduleId)
     }
 
     @Test

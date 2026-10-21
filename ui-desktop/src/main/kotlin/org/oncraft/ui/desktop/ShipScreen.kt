@@ -414,15 +414,31 @@ fun ShipScreen(
                                                 selectedModule = if (isSelected) null else item.id
                                             },
                                             onDoubleTap = {
-                                                // TD-52: double-click → авто-install в первый подходящий пустой слот.
+                                                // Двойной клик — авто-установка в первый подходящий
+                                                // пустой слот. Если свободного нет, но есть занятый
+                                                // того же типа — заменяем в нём.
                                                 val bp = modules[item.templateId]
                                                 if (bp != null) {
-                                                    val target = ship.slots.firstOrNull {
+                                                    val free = ship.slots.firstOrNull {
                                                         !it.locked && it.isEmpty && it.type == bp.type
                                                     }
-                                                    if (target != null) {
-                                                        onInstall(target.index, item.id)
+                                                    if (free != null) {
+                                                        onInstall(free.index, item.id)
                                                         selectedModule = null
+                                                        selectedSlot = null
+                                                    } else {
+                                                        val occupied = ship.slots.firstOrNull {
+                                                            !it.locked && !it.isEmpty && it.type == bp.type
+                                                        }
+                                                        if (occupied != null) {
+                                                            onSwap(occupied.index, item.id)
+                                                            selectedModule = null
+                                                            selectedSlot = null
+                                                        } else {
+                                                            // Нет ни свободного, ни заменяемого слота —
+                                                            // подсвечиваем модуль, чтобы было видно, что клик дошёл.
+                                                            selectedModule = item.id
+                                                        }
                                                     }
                                                 }
                                             },

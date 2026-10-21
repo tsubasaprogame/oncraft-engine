@@ -160,43 +160,49 @@ object ShipStatsRecomputer {
     /**
      * Модули, которые не поместились в новую сетку корпуса (§3.8).
      *
-     * Считаем по типам: для каждого типа сколько занятых слотов осталось без пары.
-     * Это позволяет вызывающему коду вернуть их в инвентарь вместо потери.
+     * Правило совпадает с [generateSlotsFromHull]: модуль живёт на своём индексе.
+     * Значит «лишний» — тот, чьего индекса нет в новой сетке или там теперь
+     * другой тип слота. Это позволяет вернуть их в инвентарь, а не потерять.
      */
     private fun overflowModules(
         hull: HullBlueprint?,
         existingSlots: List<Slot>,
     ): List<String> {
         if (hull == null) return emptyList()
-        val pool = existingSlots.filter { !it.isEmpty }.toMutableList()
-        hull.providesSlots.forEach { def ->
-            val match = pool.firstOrNull { it.type == def.type }
-            if (match != null) pool.remove(match)
-        }
-        return pool.mapNotNull { it.moduleId ?: it.moduleInstanceId }
+        val allowed = hull.providesSlots.associate { it.index to it.type }
+        return existingSlots
+            .filter { !it.isEmpty }
+            .filter { allowed[it.index] != it.type }
+            .mapNotNull { it.moduleId ?: it.moduleInstanceId }
     }
 
     /**
      * TD-22-hull-slots: сгенерировать slots из hull-сетки.
-     * Модули из existingSlots переносятся по совпадению типа (первый свободный).
-     * Модули, не поместившиеся — теряются (обработка возврата в UI — отдельно).
+     *
+     * **Модуль остаётся на своём индексе.** Раньше модули переносились
+     * «первый свободный по типу», и при снятии одного модуля остальные
+     * съезжали в освободившиеся слоты — игрок видел, что «модули перемещаются
+     * в корабле сами». Теперь совпадение ищется строго по `index`;
+     * тип нужен только как защита от рассинхрона контента.
+     *
+     * Модули, чей индекс исчез из сетки или чей тип больше не подходит,
+     * возвращаются вызывающему через [overflowModules].
      */
     private fun generateSlotsFromHull(
         hull: HullBlueprint,
         existingSlots: List<Slot>,
     ): List<Slot> {
-        val pool = existingSlots.toMutableList()
+        val byIndex = existingSlots.associateBy { it.index }
         return hull.providesSlots.map { def ->
-            val match = pool.firstOrNull { it.type == def.type && !it.isEmpty }
-                ?: pool.firstOrNull { it.type == def.type }
-            if (match != null) pool.remove(match)
+            val existing = byIndex[def.index]
+            val keep = existing != null && existing.type == def.type
             Slot(
                 type = def.type,
                 index = def.index,
                 x = def.x,
                 y = def.y,
-                moduleId = match?.moduleId,
-                moduleInstanceId = match?.moduleInstanceId,
+                moduleId = if (keep) existing.moduleId else null,
+                moduleInstanceId = if (keep) existing.moduleInstanceId else null,
             )
         }
     }
