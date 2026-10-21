@@ -6,7 +6,14 @@
     "templateId": "starter_ship",
     "customName": "Pirate Raider",
     "hullId": "hull_mk1",
-    "modules": ["laser_mk1", "missile_mk1", "shield_mk1", "engine_mk1"]
+    "modules": [
+      "laser_mk1", "laser_mk1",
+      "missile_mk1", "missile_mk1",
+      "engine_mk1", "engine_mk1",
+      "shield_mk1",
+      "scanner_mk1", "locator_mk1",
+      "reactor_mk3"
+    ]
   },
   "pilot": {
     "templateId": "aggressive_pirate",

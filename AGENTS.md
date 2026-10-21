@@ -167,6 +167,10 @@ data class RootSlices(
   `stats["energyCapacity"]` даёт энергию, `energyCost` модулей тратит её за такт.
   Без реактора энергия 0 — `LoadoutRules.energyBlockReason`.
 - Модули меняются где угодно (включая космос); лоадаут-операции — `ShipLoadoutService`.
+- **NPC-корабли** (`content/blueprints/*.json`) собираются по тому же образцу:
+  модули подбираются **по типу слота** (`BlueprintSpawner`), реактор обязателен.
+  Роли: пираты — aggressive (3–4 оружия), патруль — defensive (щиты + реактор mk3),
+  традеры — trader (лёгкое вооружение). `NpcLoadoutBalanceTest` проверяет энергию и слоты.
 
 ### Coordinates & Grid
 - `Coordinates(x: Int, y: Int)`

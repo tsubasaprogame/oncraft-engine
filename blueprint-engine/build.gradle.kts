@@ -16,3 +16,9 @@ dependencies {
     testImplementation(libs.jackson.databind)
     testImplementation(libs.jackson.module.kotlin)
 }
+
+tasks.test {
+    // NpcLoadoutBalanceTest читает реальный контент из content/.
+    // Рабочий каталог теста — модуль, поэтому передаём корень явно.
+    systemProperty("oncraft.projectRoot", rootProject.projectDir.absolutePath)
+}
