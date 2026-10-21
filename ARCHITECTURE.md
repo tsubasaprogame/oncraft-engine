@@ -183,24 +183,14 @@ save-model → slices-session (GameSaveService, миграции)
 
 ## Потоки данных
 
-### 1. Загрузка квеста
+### 1. Загрузка активити [LEGACY: quest-model/parser-qm/mission-model/mission-engine удалены TD-110]
 
 ```
-FileQuestSource -> parser-qm -> Quest (model)
-                                        |
-                                        v
-                                   QuestEngine
-                                        |
-                                        +-> formula (условия)
-                                        +-> engine (действия)
-                                        +-> event-engine (события)
-                                        |
-                                        v
-                                   PlayerEngine (credits, inventory)
-                                        |
-                                        v
-                                   ui-cli (рендеринг)
+FileActivitySource -> ActivityRegistry -> ActivitySlices -> ActivityEngine -> PlayerEngine/questStats
 ```
+
+> **Было (удалено TD-110):** `FileQuestSource -> parser-qm -> Quest -> QuestEngine -> formula/engine/event-engine`.
+> Весь legacy-квестовый стек (`:quest-model`, `:parser-qm`, `:parser-qmm`, `:mission-model`, `:mission-engine`, `:ui-cli`) удалён.
 
 ### 2. Перемещение по галактике
 
@@ -218,8 +208,7 @@ CLI: "goto 1" -> GalaxyEngine
 ```
 CLI: "save slot" -> SaveRegistry
          |
-         +-> PlayerSaveSection -> PlayerState -> Inventory, Ship
-         +-> QuestSaveSection -> QuestState
+         +-> PlayerSaveSection -> PlayerState -> Inventory, Ship, flags, ActiveActivity
          +-> GalaxySaveSection -> GalaxyState
          +-> RngSaveSection -> gameSeed
          |
@@ -233,6 +222,8 @@ CLI: "save slot" -> SaveRegistry
     File (saves/slot.json)
 ```
 
+> **QuestSaveSection удалён TD-110.** Активности сохраняются в `PlayerState.flags` и `ActiveActivity` (внутри PlayerSaveSection).
+
 ### 4. Загрузка с миграцией
 
 ```
@@ -244,10 +235,9 @@ File (saves/slot.json) -> GameSaveService
          |     +-> v2 -> v3 (shipId String -> ship ShipInstance)
          |
          v
-    SaveRegistry (restore sections)
+     SaveRegistry (restore sections)
          |
-         +-> PlayerSaveSection -> PlayerState.Active
-         +-> QuestSaveSection -> QuestState
+         +-> PlayerSaveSection -> PlayerState.Active (включая ActiveActivity, flags)
          +-> GalaxySaveSection -> GalaxyState
          |
          v
