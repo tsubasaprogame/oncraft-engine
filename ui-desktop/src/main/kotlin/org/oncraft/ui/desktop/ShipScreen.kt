@@ -82,6 +82,13 @@ fun ShipScreen(
     onRemoveHull: () -> Unit = {},
     /** Можно ли менять корпус: станция/планета/луна. */
     canChangeHull: Boolean = false,
+    /** Сменить выделение энергии у модуля в слоте (проценты, 0..200). */
+    onSetAllocation: (slotIndex: Int, allocation: Int) -> Unit = { _, _ -> },
+    /** Включить/выключить модуль. */
+    onToggleModule: (slotIndex: Int, enabled: Boolean) -> Unit = { _, _ -> },
+    /** Бюджет реактора: суммарная ёмкость и текущий запрос. */
+    energyCapacity: Int = 0,
+    energyDemand: Int = 0,
     readOnly: Boolean = false,
     unlockError: String? = null,
     onBack: () -> Unit,
@@ -148,11 +155,23 @@ fun ShipScreen(
                         }
                     }
                 } else if (!slot.isEmpty) {
-                    onUninstall(slot.index)
-                    selectedSlot = null
+                    // Одиночный клик по занятому слоту открывает панель энергии.
+                    // Снятие модуля — только двойным кликом (случайное снятие
+                    // при настройке энергии было бы слишком дорогой ошибкой).
+                    selectedSlot = if (selectedSlot == index) null else index
                 } else {
                     selectedSlot = if (selectedSlot == index) null else index
                 }
+            }
+        }
+        // Двойной клик по гексу — единственный способ снять модуль.
+        val onSlotDoubleClick: (Int) -> Unit = { index ->
+            val slot = ship.slots.firstOrNull { it.index == index }
+            if (slot != null && !slot.locked && !slot.isEmpty &&
+                slot.type != org.oncraft.entity.model.SlotType.HULL
+            ) {
+                onUninstall(index)
+                selectedSlot = null
             }
         }
         // TD-52 Ф2d-hover: hit-test слота по позиции курсора.
@@ -348,7 +367,8 @@ fun ShipScreen(
                     modules = modules,
                     selectedSlot = selectedSlot,
                     hoverSlot = hoverSlot,
-                    onSlotClick = handleSlotClick,
+            onSlotClick = handleSlotClick,
+            onSlotDoubleClick = onSlotDoubleClick,
                     onSlotBounds = { idx, topLeft -> slotRootPositions[idx] = topLeft },
                     onSlotDragStart = onSlotDragStart,
                     onSlotDrag = onSlotDrag,
@@ -389,6 +409,27 @@ fun ShipScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 val items = (inventory ?: org.oncraft.inventory.model.Inventory.EMPTY).all()
+                // Панель энергии выбранного гекса. Открывается одиночным кликом
+                // по занятому слоту; снятие модуля — только двойным кликом.
+                val energySlot = selectedSlot?.let { idx ->
+                    ship.slots.firstOrNull { it.index == idx && !it.isEmpty }
+                }
+                if (energySlot != null && energySlot.type != org.oncraft.entity.model.SlotType.HULL) {
+                    val energyModule = energySlot.moduleId?.let { modules[it] }
+                    if (energyModule != null) {
+                        ModuleEnergyPanel(
+                            slot = energySlot,
+                            module = energyModule,
+                            broken = false,
+                            capacity = energyCapacity,
+                            demand = energyDemand,
+                            canRaise = energyDemand < energyCapacity,
+                            onSetAllocation = { v -> onSetAllocation(energySlot.index, v) },
+                            onToggle = { on -> onToggleModule(energySlot.index, on) },
+                            onClose = { selectedSlot = null },
+                        )
+                    }
+                }
                 val moduleItems = items.filter { modules.containsKey(it.templateId) }
                 val otherItems = items.filterNot { modules.containsKey(it.templateId) }
 
@@ -582,6 +623,8 @@ private fun ShipCanvas(
     selectedSlot: Int? = null,
     hoverSlot: Int? = null,
     onSlotClick: (Int) -> Unit,
+    /** Двойной клик по занятому гексу — снять модуль. */
+    onSlotDoubleClick: (Int) -> Unit = {},
     onSlotBounds: (slotIndex: Int, topLeftRoot: Offset) -> Unit = { _, _ -> },
     onSlotDragStart: (slotIndex: Int, offset: Offset) -> Unit = { _, _ -> },
     onSlotDrag: (dragAmount: Offset) -> Unit = {},
@@ -654,7 +697,9 @@ private fun ShipCanvas(
                     isHullSlot -> Color(0xFFFFB74D)
                     slot.locked -> Color(0xFF37474F)
                     slot.isEmpty -> Color(0xFF546E7A)
-                    else -> Color(0xFF90A4AE)
+                    // Состояние энергии: синий недокорм, оранжевый форсаж,
+                    // тусклый выключен, красный сломан (решение 2026-10-21).
+                    else -> slotAccent(slot, broken = !slot.enabled && slot.isEmpty)
                 }
                 drawPath(path, color = fill)
                 drawPath(path, color = stroke, style = Stroke(width = if (isSelected) 3f else 2f))
@@ -719,6 +764,17 @@ private fun ShipCanvas(
                         if (readOnly) return@pointerInput
                         detectTapGestures(
                             onTap = { onSlotClick(slot.index) },
+                            onDoubleTap = {
+                                // Двойной клик — снять модуль. Единственный путь
+                                // к снятию: одиночный клик открывает панель энергии,
+                                // чтобы настройка питания не теряла модули случайно.
+                                // clickOnly: двойной тап не должен и перемещать модуль.
+                                if (!slot.locked && !slot.isEmpty &&
+                                    slot.type != org.oncraft.entity.model.SlotType.HULL
+                                ) {
+                                    onSlotDoubleClick(slot.index)
+                                }
+                            },
                         )
                     }
                     .pointerInput(slot.index, slot.moduleId, slot.moduleInstanceId, slot.locked, readOnly) {

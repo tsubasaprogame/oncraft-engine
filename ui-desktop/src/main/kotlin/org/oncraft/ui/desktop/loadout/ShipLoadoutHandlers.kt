@@ -280,4 +280,51 @@ internal object ShipLoadoutHandlers {
             )
         }
     }
+
+    /**
+     * Сменить выделение энергии у модуля в слоте.
+     *
+     * Домен уже проверил допустимость значения (`Slot.withAllocation` клампит
+     * в 0..200); бюджет контролируется в UI через `LoadoutRules.canRaiseAllocation`,
+     * чтобы кнопка была видимо недоступна, а не молча отказывала.
+     */
+    internal fun setAllocation(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        slotIndex: Int,
+        allocation: Int,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        if (ship.slots.none { it.index == slotIndex }) return@applyLoadoutEdit null
+        ShipLoadoutService.ShipEditResult(
+            ship = ship.copy(
+                slots = ship.slots.map {
+                    if (it.index == slotIndex) it.withAllocation(allocation) else it
+                },
+            ),
+            // Энергия не трогает инвентарь — возвращаем текущий, чтобы не затереть.
+            inventory = ps.inventory,
+        )
+    }
+
+    /** Включить или выключить модуль в слоте. */
+    internal fun setEnabled(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        slotIndex: Int,
+        enabled: Boolean,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        if (ship.slots.none { it.index == slotIndex }) return@applyLoadoutEdit null
+        ShipLoadoutService.ShipEditResult(
+            ship = ship.copy(
+                slots = ship.slots.map {
+                    if (it.index == slotIndex) it.withEnabled(enabled) else it
+                },
+            ),
+            inventory = ps.inventory,
+        )
+    }
 }

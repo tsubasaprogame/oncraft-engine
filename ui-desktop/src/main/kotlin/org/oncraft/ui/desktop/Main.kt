@@ -1498,6 +1498,21 @@ navState.currentFacilityId = null
                                     },
                                     unlockError = appState.unlockError ?: loadoutBlock,
                                     canChangeHull = org.oncraft.app.ship.LoadoutRules.canChangeHull(dock),
+                                    onSetAllocation = { slotIndex, allocation ->
+                                        handlers.setAllocation(root, appState, scope, dock, slotIndex, allocation)
+                                    },
+                                    onToggleModule = { slotIndex, enabled ->
+                                        handlers.setEnabled(root, appState, scope, dock, slotIndex, enabled)
+                                    },
+                                    energyCapacity = ship.slots
+                                        .sumOf { slot ->
+                                            slot.moduleId
+                                                ?.let { modules[it]?.stats?.get("energyCapacity") }
+                                                ?: 0
+                                        },
+                                    energyDemand = org.oncraft.app.ship.LoadoutRules.demandOf(
+                                        ship.slots,
+                                    ) { moduleId -> modules[moduleId]?.energyCost ?: 0 },
                                     onRemoveHull = {
                                         handlers.removeHull(root, appState, scope, dock)
                                     },
