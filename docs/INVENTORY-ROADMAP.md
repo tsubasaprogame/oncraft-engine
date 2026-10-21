@@ -217,17 +217,18 @@
 
 ---
 
-### Шаг 2 — Доменные операции над слотами — 🟡 СЕРВИС ГОТОВ (2026-10-21), UI не переключён
+### Шаг 2 — Доменные операции над слотами — ✅ ЗАКРЫТ (2026-10-21)
 
-> **Что уже есть:** `slices-session/.../ShipLoadoutService.kt` — `install`, `uninstall`,
-> `swap`, `moveModule`, `unlockSlot`, `recomputeShip` как чистые функции.
-> Поведение перенесено из `Main.kt` 1-в-1 (включая проверки-отказы).
-> `ShipLoadoutServiceTest` — 17 тестов.
+> **Сделано:** `ShipLoadoutService` (`install`, `uninstall`, `swap`, `moveModule`,
+> `unlockSlot`, `recomputeShip`) + 17 тестов. Все пять UI-callback'ов в `Main.kt`
+> переведены на сервис: `Main.kt` больше не вызывает `ShipStatsRecomputer`
+> напрямую и потерял ~150 строк дублированной логики.
 >
-> **Что осталось:** заменить четыре UI-callback'а в `Main.kt` (1972, 2009, 2058, 2108, 2145)
-> на вызовы сервиса; обработать §3.8 (модули не влезли при смене корпуса → возврат в инвентарь).
+> **Осталось (§3.8):** при смене корпуса модули, не поместившиеся в новую сетку,
+> всё ещё теряются (`generateSlotsFromHull`). Возврат в инвентарь — отдельная задача,
+> она требует менять сигнатуру `recompute` (возвращать ещё и inventory).
 
-**Цель шага (полная):** вынести `install/uninstall/swap/move` из `Main.kt` в домен.
+**Цель шага:** вынести `install/uninstall/swap/move` из `Main.kt` в домен — выполнено.
 - `ShipInstance.install(instanceId, slotIndex, moduleRegistry, inventory): Result<Pair<ShipInstance, Inventory>>`;
 - `uninstall(slotIndex): Pair<ShipInstance, Inventory>` — модуль возвращается в инвентарь;
 - `swapModules(slotA, slotB)`;
