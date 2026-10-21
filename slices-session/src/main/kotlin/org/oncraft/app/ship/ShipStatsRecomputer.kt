@@ -63,7 +63,12 @@ object ShipStatsRecomputer {
         //  - диминишинг и cargoCapacity считаются в калькуляторе;
         //  - hullHp/shieldHp не лечатся, только coerceAtMost.
         val effectiveSlots = if (hull != null) {
-            generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL })
+            // HULL-слот — это сам корпус в центре сетки. Он не модуль и не участвует
+            // в расчёте статов, но должен остаться в списке слотов ради отрисовки
+            // и чтобы игрок видел, куда возвращать корпус.
+            val statSlots = generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL })
+            val hullSlots = generateHullSlots(hull, newSlots)
+            (statSlots + hullSlots).sortedBy { it.index }
         } else {
             newSlots
         }
@@ -188,12 +193,40 @@ object ShipStatsRecomputer {
      * Модули, чей индекс исчез из сетки или чей тип больше не подходит,
      * возвращаются вызывающему через [overflowModules].
      */
+    /**
+     * HULL-слоты из сетки корпуса — сам корпус в центре корабля.
+     *
+     * Особый случай: это не модуль, а носитель. Он всегда занят «собой»:
+     * `moduleId` = id корпуса, чтобы UI мог отрисовать его и показать,
+     * что снять его можно только в доке (`LoadoutRules.canChangeHull`).
+     */
+    private fun generateHullSlots(
+        hull: HullBlueprint,
+        existingSlots: List<Slot>,
+    ): List<Slot> = hull.providesSlots
+        .filter { it.type == SlotType.HULL }
+        .map { def ->
+            val existing = existingSlots.firstOrNull {
+                it.type == SlotType.HULL && it.index == def.index
+            }
+            Slot(
+                type = SlotType.HULL,
+                index = def.index,
+                x = def.x,
+                y = def.y,
+                // Корпус «установлен» всегда, пока он есть у корабля.
+                // existing.moduleId может быть null/пустым — берём id блюпринта.
+                moduleId = existing?.moduleId?.takeIf { it.isNotBlank() } ?: hull.id,
+            )
+        }
+
     private fun generateSlotsFromHull(
         hull: HullBlueprint,
         existingSlots: List<Slot>,
     ): List<Slot> {
         val byIndex = existingSlots.associateBy { it.index }
-        return hull.providesSlots.map { def ->
+        // HULL-слоты добавляются отдельно (`generateHullSlots`), иначе получим дубли.
+        return hull.providesSlots.filter { it.type != SlotType.HULL }.map { def ->
             val existing = byIndex[def.index]
             val keep = existing != null && existing.type == def.type
             Slot(

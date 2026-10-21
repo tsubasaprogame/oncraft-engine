@@ -78,6 +78,10 @@ fun ShipScreen(
     onSwap: (slotIndex: Int, newInstanceId: String) -> Unit = { _, _ -> },
     onMoveModule: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onUnlock: (slotIndex: Int) -> Unit = { _ -> },
+    /** Снять корпус (только в доке — контролируется `canChangeHull`). */
+    onRemoveHull: () -> Unit = {},
+    /** Можно ли менять корпус: станция/планета/луна. */
+    canChangeHull: Boolean = false,
     readOnly: Boolean = false,
     unlockError: String? = null,
     onBack: () -> Unit,
@@ -117,8 +121,11 @@ fun ShipScreen(
         val handleSlotClick: (Int) -> Unit = { index ->
             val slot = ship.slots.firstOrNull { it.index == index }
             if (slot != null) {
-                // TD-52 Ф3: locked slot → unlock attempt.
-                if (slot.locked && slot.unlockCost != null) {
+                // Корпус в центре — не модуль. Снять его можно только в доке.
+                if (slot.type == org.oncraft.entity.model.SlotType.HULL) {
+                    if (canChangeHull) onRemoveHull() else selectedSlot = null
+                } else if (slot.locked && slot.unlockCost != null) {
+                    // TD-52 Ф3: locked slot → unlock attempt.
                     onUnlock(slot.index)
                 } else if (selectedModule != null) {
                     val modInstanceId = selectedModule!!
@@ -634,14 +641,17 @@ private fun ShipCanvas(
                 }
                 val isSelected = slot.index == selectedSlot
                 val isHover = slot.index == hoverSlot
+                val isHullSlot = slot.type == org.oncraft.entity.model.SlotType.HULL
                 val fill = when {
                     isHover -> Color(0xFF42A5F5)         // голубой fill — target при drag
+                    isHullSlot -> Color(0xFF3A2A1F)       // корпус — тёплый оттенок
                     slot.locked -> Color(0xFF1A1F26)
                     slot.isEmpty -> Color(0xFF0F172A)
                     else -> Color(0xFF1F3A2E)
                 }
                 val stroke = when {
                     isSelected -> Color(0xFFFFC107)
+                    isHullSlot -> Color(0xFFFFB74D)
                     slot.locked -> Color(0xFF37474F)
                     slot.isEmpty -> Color(0xFF546E7A)
                     else -> Color(0xFF90A4AE)

@@ -1,7 +1,7 @@
 {
   "id": "hull_mk1",
   "name": "Light Hull Mk I",
-  "description": "Стандартный лёгкий корпус. 4 оружия, 2 двигателя, по 1 щиту/реактору/сканеру/локатору; корпус в центре. 200 HP, 100 щита, 200 массы.",
+  "description": "Стандартный лёгкий корпус. 4 оружия, 2 двигателя, по 1 щиту/сканеру/локатору; корпус в центре. 200 HP, 100 щита, 200 массы.",
   "tier": 1,
   "baseHullHp": 200,
   "baseShieldHp": 100,
@@ -17,7 +17,7 @@
     { "type": "ENGINE",  "index": 4, "x": -1, "y":  1 },
     { "type": "ENGINE",  "index": 5, "x":  1, "y":  1 },
     { "type": "SHIELD",  "index": 6, "x":  0, "y": -1 },
-    { "type": "REACTOR", "index": 7, "x":  0, "y":  0 },
+    { "type": "HULL",    "index": 7, "x":  0, "y":  0 },
     { "type": "SCANNER", "index": 8, "x": -2, "y":  0 },
     { "type": "LOCATOR", "index": 9, "x":  2, "y":  0 }
   ],
