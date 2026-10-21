@@ -94,7 +94,7 @@ Living World — мир, который живёт без игрока. NPC ле
 1. **NPC живёт в двух пространствах:** `InHangar` (без `ShipInSpace`) ↔ `InSystem` (с `ShipInSpace`)
 2. **Позиция непрерывна:** никогда не телепортируем. При материализации — позиция из `NpcDescriptor`.
 3. **State мутируется только владельцем:** WorldState → хост, PlayerState → PlayerEngine. Событие — факт для подписчиков.
-4. **AggregateTicker = NOOP:** мир не тикает без игрока. Это главный блокер Living World.
+4. **AggregateTicker = NOOP:** мир не тикает без игрока. Это главный блокер. Ждёт LIVING-WORLD Фаза 0–1.1. Не трогать до готовности. Это главный блокер Living World.
 5. **Blueprint stateless, instance stateful:** `NpcBlueprint` (JSON) → `PersistentInstance` (state).
 6. **Один конвейер статов.** Агрегированный бой обязан использовать тот же расчёт
    статов, что и настоящий бой ([`INVENTORY-ROADMAP.md`](INVENTORY-ROADMAP.md) шаг 1),
@@ -166,6 +166,8 @@ Living World — мир, который живёт без игрока. NPC ле
 |---|---|---|---|---|
 | 3.1 | `WorldEventEngine` — триггеры (Time, Faction state, Player/NPC action), эффекты | TD-20.7d | 1.5 | Фаза 1, Фаза 2 |
 | 3.2 | Мост «мир → рынок»: `WorldEventEngine` публикует `ShipKilledEvent`/`ItemSoldEvent` в существующую шину; **получатель — блок C**, не этот документ | TD-20.7d | 0.5 | 3.1, блок C |
+
+> **Все подписки WorldEventEngine — в одном AutoCloseable-слайце**, образец `SessionSlices` (TD-22-reputation-adapter-leak). НЕ размазывать по `MarketSlices`/`SystemSpawner`.
 
 **DoD:** Убит пират в Warm-тире → `WorldEventEngine` зафиксировал событие и опубликовал его; лента в станции его показывает. Обновление `MarketState` — работа блока C.
 
