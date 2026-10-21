@@ -6,7 +6,13 @@
     "templateId": "starter_ship",
     "customName": "Patrol Corvette",
     "hullId": "hull_mk2",
-    "modules": ["laser_mk2", "laser_mk2", "missile_mk2", "shield_mk2", "engine_mk2", "scanner_mk2"]
+    "modules": [
+      "laser_mk2", "laser_mk2", "missile_mk2",
+      "shield_mk2",
+      "engine_mk2",
+      "scanner_mk2",
+      "reactor_mk3"
+    ]
   },
   "pilot": {
     "templateId": "patrol_officer",
@@ -16,6 +22,7 @@
     { "templateId": "credits", "min": 30, "max": 80 }
   ],
   "faction": "patrol",
+  "reputation": { "patrol": 50, "pirates": -25 },
   "behavior": "defensive",
   "dialogue": "patrol_hail",
   "voiceProfile": "patrol_formal"

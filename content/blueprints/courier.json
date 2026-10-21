@@ -6,7 +6,13 @@
     "templateId": "starter_ship",
     "customName": "Swift Dart",
     "hullId": "hull_courier_mk1",
-    "modules": ["laser_mk1", "laser_mk1", "shield_mk1", "engine_mk2", "locator_mk1"]
+    "modules": [
+      "laser_mk1", "laser_mk1",
+      "shield_mk1",
+      "engine_mk2",
+      "reactor_mk2",
+      "locator_mk1"
+    ]
   },
   "pilot": {
     "templateId": "ranger",

@@ -6,7 +6,13 @@
     "templateId": "starter_ship",
     "customName": "Cargo Hauler",
     "hullId": "hull_freighter_mk2",
-    "modules": ["laser_mk1", "shield_mk1", "engine_mk1", "fuel_tank_mk1"]
+    "modules": [
+      "laser_mk1",
+      "shield_mk2",
+      "engine_mk2",
+      "fuel_tank_mk2",
+      "reactor_mk2"
+    ]
   },
   "pilot": {
     "templateId": "ranger",

@@ -6,7 +6,14 @@
     "templateId": "starter_ship",
     "customName": "Ironwall",
     "hullId": "hull_mk3",
-    "modules": ["laser_mk3", "laser_mk2", "missile_mk2", "shield_mk3", "shield_mk2", "engine_mk2", "scanner_mk2", "locator_mk1"]
+    "modules": [
+      "laser_mk3", "laser_mk2", "missile_mk2",
+      "shield_mk3", "shield_mk2",
+      "engine_mk2",
+      "scanner_mk2",
+      "locator_mk1",
+      "reactor_mk3"
+    ]
   },
   "pilot": {
     "templateId": "ranger",

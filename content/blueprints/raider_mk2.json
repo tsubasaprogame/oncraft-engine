@@ -6,7 +6,13 @@
     "templateId": "starter_ship",
     "customName": "Iron Claw",
     "hullId": "hull_mk2",
-    "modules": ["laser_mk2", "laser_mk1", "missile_mk1", "shield_mk2", "engine_mk2", "scanner_mk1"]
+    "modules": [
+      "laser_mk2", "laser_mk1", "missile_mk1",
+      "shield_mk2",
+      "engine_mk2",
+      "scanner_mk1",
+      "reactor_mk3"
+    ]
   },
   "pilot": {
     "templateId": "pirate_captain",

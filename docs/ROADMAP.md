@@ -22,14 +22,18 @@
 - **Полёт:** 2D-пространство, FlightEngine (thrust/turn/autopilot), инерция, TimeScale, WorldPhase (PLANNING/RESOLVING)
 - **Бой:** CombatEngine (197 строк) — resolveFire (resolve-then-render), repair_droid regen (TD-161), retarget каждый тик
 - **NPC:** SystemSpawner (populate + hangars), NpcBrain + RoleWeights, PursueConsideration, PatrolConsideration, Reservation
-- **Blueprint'ы:** 11 blueprints, 32 модуля, 5 hulls, 8 factions, 6 AI profiles, 2 диалога
+- **Blueprint'ы:** 11 blueprints, 35 модуля, 5 hulls, 8 factions, 6 AI profiles, 2 диалога
+- **NPC-корабли:** все 9 собраны по образцу корабля игрока — полный комплект под сетку корпуса,
+  всегда с реактором. Роли: пираты (aggressive, 4 оружия), патруль (defensive, щиты+реактор mk3),
+  традеры (trader, легкое вооружение, большой трюм). Баланс энергии закреплён тестом
+  `NpcLoadoutBalanceTest` (читает реальный JSON).
 - **Маркет:** MarketEngine + MarketSlices (buy/sell), MarketScreen
 - **Save/Load:** GameSaveService, SaveMigrator, 2 секции (player + instances)
 - **i18n:** 10 языков (EN, RU, ZH, JA, KO, DE, FR, IT, ES, PT-BR)
 - **Аудио:** AudioEngine (combat, planets, UI, music)
 - **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
 - **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
-- **58 Gradle-модулей**, **1427 тестов в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
+- **58 Gradle-модулей**, **1431 тест в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
 - **UI-логика вынесена из `Main.kt`:** `loadout/ShipLoadoutHandlers.kt`,
   `combat/CombatHandlers.kt`, `activity/ActivityDetailHost.kt`,
   `market/MarketHost.kt`, `storage/StorageHost.kt`.
