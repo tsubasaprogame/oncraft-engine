@@ -33,7 +33,7 @@
 - **Аудио:** AudioEngine (combat, planets, UI, music)
 - **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
 - **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
-- **58 Gradle-модулей**, **1431 тест в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
+- **58 Gradle-модулей**, **1436 тестов в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
 - **UI-логика вынесена из `Main.kt`:** `loadout/ShipLoadoutHandlers.kt`,
   `combat/CombatHandlers.kt`, `activity/ActivityDetailHost.kt`,
   `market/MarketHost.kt`, `storage/StorageHost.kt`.

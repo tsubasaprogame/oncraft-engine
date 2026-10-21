@@ -1,7 +1,7 @@
 {
   "id": "hull_mk3",
   "name": "Heavy Hull Mk III",
-  "description": "Тяжёлый корпус. 9 слотов, 450 HP, 200 щита, 400 массы.",
+  "description": "Тяжёлый корпус. 10 слотов, 450 HP, 200 щита, 400 массы. Корпус в центре.",
   "tier": 3,
   "baseHullHp": 450,
   "baseShieldHp": 200,
@@ -16,9 +16,10 @@
     { "type": "SHIELD",  "index": 3, "x":  0, "y": -1 },
     { "type": "SHIELD",  "index": 4, "x":  0, "y":  2 },
     { "type": "ENGINE",  "index": 5, "x":  0, "y":  1 },
-    { "type": "REACTOR", "index": 6, "x":  0, "y":  0 },
+    { "type": "HULL",    "index": 6, "x":  0, "y":  0 },
     { "type": "SCANNER", "index": 7, "x":  1, "y": -1 },
-    { "type": "LOCATOR", "index": 8, "x": -1, "y": -1 }
+    { "type": "LOCATOR", "index": 8, "x": -1, "y": -1 },
+    { "type": "REACTOR", "index": 9, "x":  1, "y":  1 }
   ],
   "image": { "custom": "ships/hull_mk3.png" }
 }
