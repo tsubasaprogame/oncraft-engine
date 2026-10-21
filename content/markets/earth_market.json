@@ -39,7 +39,10 @@
         { "kind": "MODULE", "templateId": "repair_droid_mk3", "price": 700, "stock": null, "minTier": null },
         { "kind": "MODULE", "templateId": "cargo_grabber_mk1", "price": 120, "stock": null, "minTier": null },
         { "kind": "MODULE", "templateId": "cargo_grabber_mk2", "price": 250, "stock": null, "minTier": null },
-        { "kind": "MODULE", "templateId": "cargo_grabber_mk3", "price": 450, "stock": null, "minTier": null }
+        { "kind": "MODULE", "templateId": "cargo_grabber_mk3", "price": 450, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "reactor_mk1", "price": 150, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "reactor_mk2", "price": 300, "stock": null, "minTier": null },
+        { "kind": "MODULE", "templateId": "reactor_mk3", "price": 550, "stock": null, "minTier": null }
       ]
     },
     {

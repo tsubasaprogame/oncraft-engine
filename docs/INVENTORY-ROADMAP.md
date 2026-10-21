@@ -230,6 +230,11 @@
 > и виден в центральном гексе. Снять его можно только на станции/планете/луне
 > (`LoadoutRules.canChangeHull`), при этом все модули со слотов возвращаются
 > в инвентарь, а статы обнуляются. Модули же меняются где угодно, включая космос.
+>
+> **Реактор** — такой же обычный модуль, как оружие или щит: `reactor_mk1..3`,
+> тип `REACTOR`, продаётся на рынке, снимается и ставится наравне с остальными.
+> Даёт `energyCapacity`; модули тратят `energyCost` за такт. Сумма трат больше
+> ёмкости — лоадаут невалиден (`LoadoutRules.energyBlockReason`).
 
 **Цель шага:** вынести `install/uninstall/swap/move` из `Main.kt` в домен — выполнено.
 - `ShipInstance.install(instanceId, slotIndex, moduleRegistry, inventory): Result<Pair<ShipInstance, Inventory>>`;

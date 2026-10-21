@@ -157,6 +157,17 @@ data class RootSlices(
 - `Slot.locked: Boolean`
 - `Slot.isEmpty: Boolean`
 
+### Hull & Reactor (решение 2026-10-21)
+- Корпус — **единственный** источник статов: HP, щит, слоты, масса.
+  `HullBlueprint.baseHullHp/baseShieldHp/baseMass/maxMass/providesSlots`.
+- `ShipInstance.hullId: String?` — `null` = маяк без корпуса: все статы 0, летать нельзя.
+- Корпус — **слот в центре** (`SlotType.HULL`), всегда занят самим корпусом.
+  Снять можно только на станции/планете/луне (`LoadoutRules.canChangeHull`).
+- **Реактор** — обычный модуль (`reactor_mk1..3`, `SlotType.REACTOR`):
+  `stats["energyCapacity"]` даёт энергию, `energyCost` модулей тратит её за такт.
+  Без реактора энергия 0 — `LoadoutRules.energyBlockReason`.
+- Модули меняются где угодно (включая космос); лоадаут-операции — `ShipLoadoutService`.
+
 ### Coordinates & Grid
 - `Coordinates(x: Int, y: Int)`
 - `GalaxyCoordinates(x: Double, y: Double)`
