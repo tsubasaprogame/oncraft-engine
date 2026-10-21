@@ -1,0 +1,12 @@
+{
+  "id": "reactor_mk3",
+  "name": "Reactor Mk III",
+  "description": "Heavy fusion core. Powers a full combat loadout.",
+  "type": "REACTOR",
+  "mass": 18,
+  "tier": 3,
+  "hp": 45,
+  "energyCost": 0,
+  "basePrice": 550,
+  "stats": { "energyCapacity": 35 }
+}

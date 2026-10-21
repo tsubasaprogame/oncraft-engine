@@ -674,13 +674,19 @@ private fun ShipCanvas(
                         mid.startsWith("locator")        -> "LOC"
                         mid.startsWith("repair")         -> "DRN"
                         mid.startsWith("cargo")          -> "GRB"
+                        mid.startsWith("reactor")        -> "REA"
                         else -> mid.take(4).uppercase()
                     }
                     val tier = mid.substringAfterLast("_mk", "")
                     val label = abbr + tier
+                    // Антимерцание: размер шрифта квантуется по 2dp.
+                    // Непрерывное значение от hexRadiusDp меняется на каждом кадре
+                    // пересчёта раскладки, из-за чего textMeasurer пересобирает layout
+                    // и текст дрожит. Квантование делает размер стабильным.
+                    val quantizedDp = ((hexRadiusDp * 0.32f) / 2f).toInt() * 2f
                     val style = TextStyle(
                         color = Color.White,
-                        fontSize = (hexRadiusDp * 0.32f).sp,
+                        fontSize = quantizedDp.coerceAtLeast(8f).sp,
                         fontWeight = FontWeight.Bold
                     )
                     val measured = textMeasurer.measure(label, style)

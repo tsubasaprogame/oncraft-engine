@@ -89,6 +89,26 @@ object LoadoutRules {
     fun canFly(ship: ShipInstance): Boolean = flightBlockReason(ship) == null
 
     /**
+     * Хватает ли энергии реактора на установленные модули.
+     *
+     * Решение 2026-10-21: реактор — обычный съёмный модуль в REACTOR-слоте.
+     * Он даёт `energyCapacity`, а каждый модуль требует `energyCost` за такт.
+     * Без реактора энергия = 0, и оружие/щиты работать не могут.
+     *
+     * @return `null` — энергии хватает; иначе причина отказа
+     */
+    fun energyBlockReason(energyCapacity: Int, energyPerTurn: Int): String? = when {
+        energyPerTurn <= 0 -> null
+        energyCapacity <= 0 -> "no reactor: modules need energy to operate"
+        energyPerTurn > energyCapacity ->
+            "not enough energy: need $energyPerTurn, reactor gives $energyCapacity"
+        else -> null
+    }
+
+    fun hasEnoughEnergy(energyCapacity: Int, energyPerTurn: Int): Boolean =
+        energyBlockReason(energyCapacity, energyPerTurn) == null
+
+    /**
      * Вместимость инвентаря для корабля.
      *
      * Корпус определяет предел массы: без корпуса вместимость 0.

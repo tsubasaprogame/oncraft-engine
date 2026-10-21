@@ -1,0 +1,12 @@
+{
+  "id": "reactor_mk2",
+  "name": "Reactor Mk II",
+  "description": "Improved power core. More energy per turn for heavier loadouts.",
+  "type": "REACTOR",
+  "mass": 12,
+  "tier": 2,
+  "hp": 30,
+  "energyCost": 0,
+  "basePrice": 300,
+  "stats": { "energyCapacity": 20 }
+}

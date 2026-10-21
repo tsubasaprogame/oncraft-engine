@@ -48,9 +48,11 @@ fun createStarterShip(
                 Slot(type = SlotType.ENGINE,  index = 4, x = -1, y =  1, moduleId = "engine_mk1"),
                 Slot(type = SlotType.ENGINE,  index = 5, x =  1, y =  1, moduleId = "engine_mk1"),
                 Slot(type = SlotType.SHIELD,  index = 6, x =  0, y = -1, moduleId = "shield_mk1"),
-                Slot(type = SlotType.REACTOR, index = 7, x =  0, y =  0),
+                Slot(type = SlotType.HULL,    index = 7, x =  0, y =  0),
                 Slot(type = SlotType.SCANNER, index = 8, x = -2, y =  0, moduleId = "scanner_mk1"),
                 Slot(type = SlotType.LOCATOR, index = 9, x =  2, y =  0, moduleId = "locator_mk1"),
+                // Реактор — обычный съёмный модуль: даёт энергию, без него оружие не работает.
+                Slot(type = SlotType.REACTOR, index = 10, x = 0, y = 1, moduleId = "reactor_mk1"),
             )
         )
     } else base
