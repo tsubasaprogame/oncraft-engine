@@ -133,16 +133,19 @@ class RenderState {
 
     private val lastHeadingByShip = mutableMapOf<String, Float>()
 
-    /** Возвращает угол в градусах. Если корабль стоит — последний известный. */
-    fun headingDegreesFor(shipId: String, vx: Double, vy: Double): Float {
-        val speed = kotlin.math.sqrt((vx * vx + vy * vy).toFloat())
-        if (speed > 0.5f) {
-            val deg = Math.toDegrees(
-                kotlin.math.atan2(vy, vx)
-            ).toFloat() + 90f
-            lastHeadingByShip[shipId] = deg
-            return deg
-        }
-        return lastHeadingByShip[shipId] ?: 0f
+    /**
+     * Угол спрайта в градусах.
+     *
+     * Берётся из [heading] корабля — это его настоящий курс. Раньше угол считался
+     * по вектору скорости, и при боковом сносе или торможении спрайт смотрел не туда,
+     * куда летит корабль (визуальный баг «корабли не поворачиваются»).
+     *
+     * @param heading радианы, 0 = вправо (ось +X). Спрайт нарисован «носом вверх»,
+     *   поэтому к углу добавляется 90°.
+     */
+    fun headingDegreesFor(shipId: String, heading: Double): Float {
+        val deg = Math.toDegrees(heading).toFloat() + 90f
+        lastHeadingByShip[shipId] = deg
+        return deg
     }
 }

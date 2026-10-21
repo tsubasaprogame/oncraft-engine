@@ -34,6 +34,7 @@ fun PlanetScreen(
     onTakeOff: () -> Unit,
     onFacilityClick: (facilityId: String) -> Unit,
     messages: Messages,
+    onStorage: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(modifier.fillMaxSize().background(Color(0xFF0B1020))) {
@@ -98,6 +99,15 @@ fun PlanetScreen(
                     ) {
                         Text(messages.get("ui.facility_item", f.name, f.type), fontSize = 12.sp)
                     }
+                }
+            }
+            if (onStorage != null) {
+                Spacer(Modifier.height(16.dp))
+                SoundButton(
+                    onClick = onStorage,
+                    modifier = Modifier.align(Alignment.Start)
+                ) {
+                    Text(messages.get("ui.storage"), fontSize = 13.sp)
                 }
             }
         }

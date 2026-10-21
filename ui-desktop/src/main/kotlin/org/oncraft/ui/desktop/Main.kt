@@ -1137,7 +1137,18 @@ private fun OnCraftApp(
                                                 }
                                             }
                                         },
-                                        messages = messages
+                                        messages = messages,
+                                        // Решение 2026-10-21: склад доступен на планете/луне —
+                                        // у каждой локации свой бесконечный инвентарь.
+                                        onStorage = {
+                                            navigateTo(
+                                                Screen.Storage(
+                                                    locationId = ps.planet.id,
+                                                    locationName = ps.planet.name,
+                                                    returnTo = s,
+                                                )
+                                            )
+                                        },
                                     )
                                 }
                             }
@@ -2160,6 +2171,57 @@ navState.currentFacilityId = null
                                 )
                             }
                         }
+                        is Screen.Storage -> {
+                            val ps = player
+                            val curShip = ps?.activeShip
+                            if (ps == null || curShip == null) {
+                                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                    Text("Ship not found", color = Color.Red)
+                                }
+                            } else {
+                                LocationStorageScreen(
+                                    locationName = s.locationName,
+                                    ship = curShip,
+                                    shipInventory = ps.inventory,
+                                    locationInventory = ps.inventoryAt(s.locationId),
+                                    onTakeToShip = { instanceId ->
+                                        scope.launch {
+                                            val cur = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
+                                            val shipNow = cur.activeShip ?: return@launch
+                                            val moved = org.oncraft.app.ship.LoadoutRules.transferToShip(
+                                                ship = shipNow,
+                                                shipInventory = cur.inventory,
+                                                locationInventory = cur.inventoryAt(s.locationId),
+                                                instanceId = instanceId,
+                                                nowMs = System.currentTimeMillis(),
+                                            ) ?: return@launch
+                                            root.session.playerEngine.restore(
+                                                cur.copy(inventory = moved.first, version = cur.version + 1)
+                                                    .withLocationInventory(s.locationId, moved.second)
+                                            )
+                                        }
+                                    },
+                                    onMoveToLocation = { instanceId ->
+                                        scope.launch {
+                                            val cur = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
+                                            val moved = org.oncraft.app.ship.LoadoutRules.transferToLocation(
+                                                shipInventory = cur.inventory,
+                                                locationInventory = cur.inventoryAt(s.locationId),
+                                                instanceId = instanceId,
+                                                nowMs = System.currentTimeMillis(),
+                                            ) ?: return@launch
+                                            root.session.playerEngine.restore(
+                                                cur.copy(inventory = moved.first, version = cur.version + 1)
+                                                    .withLocationInventory(s.locationId, moved.second)
+                                            )
+                                        }
+                                    },
+                                    onBack = { navigateTo(s.returnTo) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2191,6 +2253,7 @@ private fun resolvePlayerShip(
         is Screen.ActivityDetail,
         is Screen.Ship,
         is Screen.Market,
+        is Screen.Storage,
         is Screen.MainMenu -> {
             root.session.playerShipRef
         }

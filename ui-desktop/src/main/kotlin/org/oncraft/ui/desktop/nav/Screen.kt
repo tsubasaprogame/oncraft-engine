@@ -21,4 +21,10 @@ internal sealed interface Screen {
     ) : Screen
     data class Ship(val returnTo: Screen = Galaxy) : Screen
     data class Market(val facilityId: String, val returnTo: Screen = Galaxy) : Screen
+    /** Склад локации: обмен между трюмом корабля и бесконечным инвентарём локации. */
+    data class Storage(
+        val locationId: String,
+        val locationName: String,
+        val returnTo: Screen = Galaxy,
+    ) : Screen
 }
