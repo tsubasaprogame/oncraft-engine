@@ -6,8 +6,9 @@ import org.oncraft.ship.model.ShipInstance
 /**
  * Где игрок физически находится и что ему там можно.
  *
- * Решение 2026-10-21: менять лоадаут (install / uninstall / swap) можно **только**
- * на станции, планете или луне. В открытом космосе — нельзя.
+ * Решение 2026-10-21 (уточнено): **модули можно менять где угодно**, в том числе
+ * в открытом космосе. В полёте запрещена **только замена корпуса** — корпус
+ * определяет сетку слотов, и перестановка на лету сломала бы сам корабль.
  */
 sealed interface DockingContext {
 
@@ -18,7 +19,7 @@ sealed interface DockingContext {
         val kind: DockingKind,
     ) : DockingContext
 
-    /** В полёте: менять лоадаут запрещено. */
+    /** В полёте: модули менять можно, корпус — нет. */
     data object InFlight : DockingContext
 
     val isDocked: Boolean get() = this is Docked
@@ -40,22 +41,38 @@ enum class DockingKind {
 object LoadoutRules {
 
     /**
-     * Можно ли менять лоадаут.
+     * Можно ли менять **модули** в слотах.
      *
-     * @return `null` — можно; иначе причина отказа (для UI/логов).
+     * Решение 2026-10-21: место не важно — модули меняются и в космосе.
+     * Ограничение одно: нужен корпус (без него нет слотов).
+     * Скорость 0 больше не блокирует установку — наоборот, это повод поставить
+     * двигатель и полететь.
+     *
+     * @return `null` — можно; иначе причина отказа.
      */
     fun editBlockReason(
         dock: DockingContext,
         ship: ShipInstance,
     ): String? = when {
-        !dock.isDocked -> "loadout can be changed only at a station, planet or moon"
         !ship.hasHull -> "ship has no hull"
-        ship.speed <= 0 -> "ship cannot move: install an engine first"
         else -> null
     }
 
     fun canEditLoadout(dock: DockingContext, ship: ShipInstance): Boolean =
         editBlockReason(dock, ship) == null
+
+    /**
+     * Можно ли сменить корпус.
+     *
+     * Корпус — единственное, что завязано на место: смена пересоздаёт сетку слотов,
+     * поэтому только на станции, планете или луне.
+     */
+    fun hullChangeBlockReason(dock: DockingContext): String? = when {
+        !dock.isDocked -> "hull can be changed only at a station, planet or moon"
+        else -> null
+    }
+
+    fun canChangeHull(dock: DockingContext): Boolean = hullChangeBlockReason(dock) == null
 
     /**
      * Можно ли взлететь/прыгнуть.

@@ -48,10 +48,29 @@ class LoadoutRulesTest {
     }
 
     @Test
-    fun `loadout cannot be edited in flight`() {
-        val reason = LoadoutRules.editBlockReason(DockingContext.InFlight, ship())
-        assertNotNull(reason)
-        assertFalse(LoadoutRules.canEditLoadout(DockingContext.InFlight, ship()))
+    fun `loadout can be edited in flight`() {
+        // Решение 2026-10-21: модули меняются где угодно, включая космос.
+        // В полёте запрещена только замена корпуса.
+        assertNull(LoadoutRules.editBlockReason(DockingContext.InFlight, ship()))
+        assertTrue(LoadoutRules.canEditLoadout(DockingContext.InFlight, ship()))
+    }
+
+    @Test
+    fun `hull can be changed only at a station planet or moon`() {
+        assertNull(LoadoutRules.hullChangeBlockReason(docked(DockingKind.STATION)))
+        assertNull(LoadoutRules.hullChangeBlockReason(docked(DockingKind.PLANET)))
+        assertNull(LoadoutRules.hullChangeBlockReason(docked(DockingKind.MOON)))
+        assertNotNull(
+            LoadoutRules.hullChangeBlockReason(DockingContext.InFlight),
+            "hull rebuilds the slot grid, so it is dock-only",
+        )
+        assertFalse(LoadoutRules.canChangeHull(DockingContext.InFlight))
+    }
+
+    @Test
+    fun `speed zero does not block module installation`() {
+        // Наоборот: при скорости 0 игрок как раз ставит двигатель.
+        assertNull(LoadoutRules.editBlockReason(docked(), ship(speed = 0)))
     }
 
     @Test

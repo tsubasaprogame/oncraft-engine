@@ -51,14 +51,19 @@ class StarterShipBalanceTest {
         id = "hull_mk1", name = "Light Hull Mk I",
         baseHullHp = 200, baseShieldHp = 100,
         baseMass = 30, maxMass = 200, allowOverload = true,
+        // Сетка должна совпадать с content/hulls/hull_mk1.json:
+        // 4 оружия, 2 двигателя, щит/реактор/сканер/локатор по одному.
         providesSlots = listOf(
             SlotDef(SlotType.WEAPON, 0, -1, 0),
             SlotDef(SlotType.WEAPON, 1, 1, 0),
-            SlotDef(SlotType.SHIELD, 2, 0, -1),
-            SlotDef(SlotType.ENGINE, 3, 0, 1),
-            SlotDef(SlotType.REACTOR, 4, 0, 0),
-            SlotDef(SlotType.SCANNER, 5, -1, -1),
-            SlotDef(SlotType.LOCATOR, 6, 1, -1),
+            SlotDef(SlotType.WEAPON, 2, -1, -1),
+            SlotDef(SlotType.WEAPON, 3, 1, -1),
+            SlotDef(SlotType.ENGINE, 4, -1, 1),
+            SlotDef(SlotType.ENGINE, 5, 1, 1),
+            SlotDef(SlotType.SHIELD, 6, 0, -1),
+            SlotDef(SlotType.REACTOR, 7, 0, 0),
+            SlotDef(SlotType.SCANNER, 8, -2, 0),
+            SlotDef(SlotType.LOCATOR, 9, 2, 0),
         ),
         image = null,
     )
