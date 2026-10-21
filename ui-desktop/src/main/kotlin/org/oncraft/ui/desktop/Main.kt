@@ -1983,6 +1983,43 @@ navState.currentFacilityId = null
                                     else -> org.oncraft.app.ship.DockingContext.InFlight
                                 }
                                 val loadoutBlock = org.oncraft.app.ship.LoadoutRules.editBlockReason(dock, ship)
+                                // Сейвы, сделанные до смены сетки корпуса, несут старые слоты.
+                                // Синхронизируем один раз при входе в экран: иначе модуль нельзя
+                                // поставить в слот, которого в старом наборе не было.
+                                LaunchedEffect(ship.id, ship.hullId) {
+                                    val cur = (root.session.playerEngine.current() as? Result.Success)
+                                        ?.value as? PlayerState.Active ?: return@LaunchedEffect
+                                    val curShip = cur.activeShip ?: return@LaunchedEffect
+                                    val hullBp = curShip.hullId?.let { root.registry.hull.get(it) }
+                                        ?: return@LaunchedEffect
+                                    val expected = hullBp.providesSlots.map { it.type to it.index }
+                                    val actual = curShip.slots.map { it.type to it.index }
+                                    if (expected == actual) return@LaunchedEffect
+
+                                    val (fixedShip, fixedInv) = org.oncraft.app.ship.ShipLoadoutService.syncSlotsToHull(
+                                        ship = curShip,
+                                        hull = hullBp,
+                                        inventory = cur.inventory,
+                                        nowMs = System.currentTimeMillis(),
+                                    )
+                                    val recomputed = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
+                                        ship = fixedShip,
+                                        slots = fixedShip.slots,
+                                        modules = root.registry.module,
+                                        hulls = root.registry.hull,
+                                        templateId = STARTER_SHIP_TEMPLATE,
+                                        templates = { id -> root.registry.template.get(id) },
+                                        overloadMode = appState.appSettings.overloadMode,
+                                    )
+                                    root.session.playerEngine.restore(
+                                        cur.copy(
+                                            ships = cur.ships.filter { it.id != curShip.id } + recomputed,
+                                            activeShipId = curShip.id,
+                                            inventory = fixedInv,
+                                            version = cur.version + 1,
+                                        )
+                                    )
+                                }
                                 ShipScreen(
                                     ship = ship,
                                     modules = modules,
@@ -2166,7 +2203,7 @@ navState.currentFacilityId = null
                                             }
                                         }
                                     },
-                                    unlockError = appState.unlockError,
+                                    unlockError = appState.unlockError ?: loadoutBlock,
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }

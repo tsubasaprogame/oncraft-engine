@@ -81,13 +81,22 @@ class BlueprintSpawner(
                         stats = emptyMap()
                     )
                 }
-                val slots = hull.providesSlots.mapIndexed { idx, def ->
+                // Решение 2026-10-21: модули ставятся в слот по ТИПУ, а не по позиции.
+                // Раньше modules[i] шёл в providesSlots[i]: после смены сетки корпуса
+                // (4 оружия + 2 двигателя) двигатель пирата попадал в WEAPON-слот и
+                // отбрасывался, поэтому NPC стояли без двигателей и не летали.
+                val remaining = blueprint.modules.toMutableList()
+                val slots = hull.providesSlots.map { def ->
+                    val match = remaining.firstOrNull { moduleId ->
+                        moduleRegistry.get(moduleId)?.type == def.type
+                    }
+                    if (match != null) remaining.remove(match)
                     org.oncraft.entity.model.Slot(
                         type = def.type,
                         index = def.index,
                         x = def.x,
                         y = def.y,
-                        moduleId = blueprint.modules.getOrNull(idx),
+                        moduleId = match,
                     )
                 }
                 return baseShip.copy(
