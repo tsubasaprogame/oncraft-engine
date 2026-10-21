@@ -117,7 +117,7 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
 ```
 # OnCraft — мастер-промт по фазам (v17)
 
-ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 58 модулей, 1321 тест.
+ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 58 модулей, 1461 тест.
 ПУТЬ: C:\Users\User\IdeaProjects\oncraft. Терминал: PowerShell 5.1, UTF-8 (chcp 65001).
 
 ## ГЛОБАЛЬНЫЕ ИНВАРИАНТЫ (в каждый промт)
