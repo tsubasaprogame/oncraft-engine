@@ -8,8 +8,9 @@ OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest syste
 **Build System:** Gradle 8.13  
 **Architecture:** Slices (7 slices: core → content → registry → domain → player → session → root) + 58 submodules  
 **Total Code:** 509+ files, 22,647+ lines of Kotlin  
-**Tests:** 169 test files, 1321 tests, 0 failures  
+**Tests:** 169 test files, 1461 tests, 0 failures  
 
+**v14.3 (2026-10-21):** 58 модулей, 1461 тестов. INVENTORY шаги 0, 2; combat tests; WeaponFiredEvent fix; TD-219..234.  
 **v14.1 (2026-10-20):** 58 модулей, 1321 тестов. ChatMessage UI (TD-164..TD-218). Slices-архитектура завершена.  
 **v14.0 (2026-10-18):** Фаза 2 завершена. Legacy-квесты удалены (TD-110). Статы, социалка, 7 финалов, ночной лор, EXE собран.  
 
