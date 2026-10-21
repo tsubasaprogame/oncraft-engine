@@ -33,7 +33,27 @@ object ShipStatsRecomputer {
         baseTemplate: ShipTemplate?,
         hull: HullBlueprint? = null,
         overloadMode: String = "hull",
-    ): ShipInstance {
+    ): ShipInstance = recomputeWithOverflow(
+        ship, newSlots, modules, baseTemplate, hull, overloadMode,
+    ).first
+
+    /**
+     * То же, что [recompute], но возвращает ещё и модули, не поместившиеся в новую сетку.
+     *
+     * `recompute` исторически терял их молча — §3.8 INVENTORY-ROADMAP.
+     * Вызывающий код должен положить их в инвентарь, иначе игрок теряет предметы
+     * при смене корпуса.
+     *
+     * @return пара (корабль, список потерявших место модуль-ids)
+     */
+    fun recomputeWithOverflow(
+        ship: ShipInstance,
+        newSlots: List<Slot>,
+        modules: ModuleRegistry,
+        baseTemplate: ShipTemplate?,
+        hull: HullBlueprint? = null,
+        overloadMode: String = "hull",
+    ): Pair<ShipInstance, List<String>> {
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
         // Сигнатура сохранена — все 21 вызов (ShipFactory, SystemSpawner, Main.kt, тесты)
         // остаются валидными без правок.
@@ -47,6 +67,8 @@ object ShipStatsRecomputer {
         } else {
             newSlots
         }
+        // §3.8: модули, которым не хватило места в новой сетке, возвращаются вызывающему.
+        val overflow = overflowModules(hull, newSlots.filter { it.type != SlotType.HULL })
 
         val baseSpeed = baseTemplate?.speed ?: ship.speed
         val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
@@ -132,7 +154,26 @@ object ShipStatsRecomputer {
             massFactor = derived.massFactor,
             overloaded = derived.overloaded,
             stats = newStats
-        )
+        ) to overflow
+    }
+
+    /**
+     * Модули, которые не поместились в новую сетку корпуса (§3.8).
+     *
+     * Считаем по типам: для каждого типа сколько занятых слотов осталось без пары.
+     * Это позволяет вызывающему коду вернуть их в инвентарь вместо потери.
+     */
+    private fun overflowModules(
+        hull: HullBlueprint?,
+        existingSlots: List<Slot>,
+    ): List<String> {
+        if (hull == null) return emptyList()
+        val pool = existingSlots.filter { !it.isEmpty }.toMutableList()
+        hull.providesSlots.forEach { def ->
+            val match = pool.firstOrNull { it.type == def.type }
+            if (match != null) pool.remove(match)
+        }
+        return pool.mapNotNull { it.moduleId ?: it.moduleInstanceId }
     }
 
     /**

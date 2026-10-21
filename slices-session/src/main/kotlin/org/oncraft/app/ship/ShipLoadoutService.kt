@@ -219,6 +219,39 @@ object ShipLoadoutService {
     )
 
     /**
+     * Синхронизировать слоты корабля с актуальной сеткой корпуса.
+     *
+     * Нужно при загрузке старых сейвов: контент корпуса мог поменяться
+     * (например, hull_mk1 перешёл с 7 слотов на 10 с двумя двигателями).
+     * Без этого сохранённый корабль живёт со старой сеткой, и модуль
+     * нельзя поставить в слот, которого по новым правилам нет.
+     *
+     * Модули, которым не хватило места в новой сетке, возвращаются в инвентарь.
+     */
+    fun syncSlotsToHull(
+        ship: ShipInstance,
+        hull: HullBlueprint?,
+        inventory: Inventory,
+        nowMs: Long,
+    ): Pair<ShipInstance, Inventory> {
+        if (hull == null) return ship to inventory
+
+        val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
+            ship = ship,
+            newSlots = ship.slots,
+            modules = ModuleRegistry(),
+            baseTemplate = null,
+            hull = hull,
+        )
+
+        var inv = inventory
+        overflow.forEachIndexed { idx, templateId ->
+            inv = inv.add(ItemInstance.single("inst-$templateId-$nowMs-$idx", templateId))
+        }
+        return recomputed to inv
+    }
+
+    /**
      * `Inventory.reduceInstance` может вернуть неизменённый инвентарь
      * (например, стак уже слит). В этом случае операция считается невалидной —
      * то же правило было в UI.
