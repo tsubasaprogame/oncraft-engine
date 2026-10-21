@@ -29,7 +29,7 @@
 - **Аудио:** AudioEngine (combat, planets, UI, music)
 - **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
 - **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
-- **58 Gradle-модулей**, **1368 тестов в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test`)
+- **58 Gradle-модулей**, **1420 тестов в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
 - **`:combat-engine` теперь покрыт тестами:** `CombatEngineResolveFireTest` — 9 тестов на `resolveFire`
 - EXE собран: `./gradlew :ui-desktop:createDistributable`
 
@@ -422,7 +422,7 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 - [ ] Прочитать [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) и ответить на §7 (5 открытых вопросов).
 - [ ] `INVENTORY` шаг 0 — ~~тест `ModuleWeaponResolver`~~ ✅ **СДЕЛАНО** (8 тестов)
 - [ ] `INVENTORY` шаг 1 — единый расчёт статов — 🟡 **СРЕЗ 1 СДЕЛАН** (`StatModifier`+`StatOp`, `ShipStatsCalculator`, 13 тестов, паритет со старым путём). Осталось: перевести `ShipStatsRecomputer`, миграция контента и сейвов.
-- [ ] `INVENTORY` шаг 2 — доменные операции над слотами — ✅ **ЗАКРЫТ** (`ShipLoadoutService`, 17 тестов, UI переведён). Остался только §3.8 (возврат модулей при смене корпуса).
+- [ ] `INVENTORY` шаг 2 — доменные операции над слотами — ✅ **ЗАКРЫТ** (`ShipLoadoutService`, UI переведён, §3.8 закрыт возвратом модулей). Корпус — слот в центре (`HULL`), снимается только в доке.
 - [ ] Playtest TD-22c: реальный бой → лут → RMB-подбор → inventory.
 - [ ] TD-22-reputation-adapter-leak, TD-22-mass-ui, TD-86b — быстрые фиксы по пути.
 - [ ] Коммиты по одному.

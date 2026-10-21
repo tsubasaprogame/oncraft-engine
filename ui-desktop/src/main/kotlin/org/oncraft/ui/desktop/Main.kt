@@ -2204,6 +2204,28 @@ navState.currentFacilityId = null
                                         }
                                     },
                                     unlockError = appState.unlockError ?: loadoutBlock,
+                                    canChangeHull = org.oncraft.app.ship.LoadoutRules.canChangeHull(dock),
+                                    onRemoveHull = {
+                                        scope.launch {
+                                            val ps = (root.session.playerEngine.current() as? Result.Success)
+                                                ?.value as? PlayerState.Active ?: return@launch
+                                            val curShip = ps.activeShip ?: return@launch
+                                            val removed = org.oncraft.app.ship.ShipLoadoutService.removeHull(
+                                                ship = curShip,
+                                                inventory = ps.inventory,
+                                                dock = dock,
+                                                nowMs = System.currentTimeMillis(),
+                                            ) ?: return@launch
+                                            root.session.playerEngine.restore(
+                                                ps.copy(
+                                                    ships = ps.ships.filter { it.id != curShip.id } + removed.ship,
+                                                    activeShipId = curShip.id,
+                                                    inventory = removed.inventory,
+                                                    version = ps.version + 1,
+                                                )
+                                            )
+                                        }
+                                    },
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }

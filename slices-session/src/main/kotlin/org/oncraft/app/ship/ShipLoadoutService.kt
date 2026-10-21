@@ -199,6 +199,95 @@ object ShipLoadoutService {
     }
 
     /**
+     * Снять корпус с корабля.
+     *
+     * Решение 2026-10-21: корпус можно менять **только** на станции/планете/луне
+     * (`LoadoutRules.canChangeHull`) — он пересоздаёт сетку слотов.
+     *
+     * Снятие возвращает в инвентарь **все** модули из слотов: без корпуса слотов нет,
+     * и держать модули негде. Сам корпус становится предметом в трюме.
+     *
+     * @return `null`, если снимать нельзя (полёт) или корпуса нет
+     */
+    fun removeHull(
+        ship: ShipInstance,
+        inventory: Inventory,
+        dock: DockingContext,
+        nowMs: Long,
+    ): ShipEditResult? {
+        if (!LoadoutRules.canChangeHull(dock)) return null
+        val hullId = ship.hullId ?: return null
+
+        // Все модули со слотов — в инвентарь. Иначе они исчезнут вместе с сеткой.
+        var inv = inventory
+        ship.slots.filter { it.type != org.oncraft.entity.model.SlotType.HULL }
+            .forEachIndexed { idx, slot ->
+                val moduleId = slot.moduleId ?: return@forEachIndexed
+                inv = inv.add(ItemInstance.single("inst-$moduleId-$nowMs-$idx", moduleId))
+            }
+
+        return ShipEditResult(
+            ship = ship.copy(
+                hullId = null,
+                slots = emptyList(),
+                maxHullHp = 0,
+                maxShieldHp = 0,
+                speed = 0,
+                mass = 0,
+                massFactor = 0f,
+                cargoCapacity = 0,
+            ),
+            inventory = inv.add(ItemInstance.single("inst-$hullId-$nowMs", hullId)),
+        )
+    }
+
+    /**
+     * Поставить корпус на корабль. Только в доке.
+     *
+     * Заменяет текущий корпус (если он есть — уходит в инвентарь) и пересоздаёт
+     * сетку слотов по новому корпусу. Модули, не влезшие в новую сетку,
+     * возвращаются в инвентарь — не теряются.
+     */
+    fun installHull(
+        ship: ShipInstance,
+        inventory: Inventory,
+        hull: HullBlueprint,
+        dock: DockingContext,
+        nowMs: Long,
+        modules: ModuleRegistry,
+    ): ShipEditResult? {
+        if (!LoadoutRules.canChangeHull(dock)) return null
+
+        // Старый корпус — обратно в трюм.
+        var inv = inventory
+        ship.hullId?.let { old ->
+            inv = inv.add(ItemInstance.single("inst-$old-$nowMs", old))
+        }
+
+        val newSlots = hull.providesSlots.map {
+            org.oncraft.entity.model.Slot(
+                type = it.type,
+                index = it.index,
+                x = it.x,
+                y = it.y,
+                moduleId = if (it.type == org.oncraft.entity.model.SlotType.HULL) hull.id else null,
+            )
+        }
+
+        val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
+            ship = ship.copy(hullId = hull.id, slots = newSlots),
+            newSlots = newSlots,
+            modules = modules,
+            baseTemplate = null,
+            hull = hull,
+        )
+        overflow.forEachIndexed { idx, templateId ->
+            inv = inv.add(ItemInstance.single("inst-$templateId-$nowMs-$idx", templateId))
+        }
+        return ShipEditResult(recomputed, inv)
+    }
+
+    /**
      * Пересчитать статы корабля после изменения слотов.
      *
      * Единая точка: раньше каждый UI-callback вызывал `recompute` сам,
