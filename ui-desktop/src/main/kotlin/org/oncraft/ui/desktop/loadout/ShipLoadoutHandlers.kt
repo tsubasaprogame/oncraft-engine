@@ -1,0 +1,283 @@
+package org.oncraft.ui.desktop.loadout
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.oncraft.app.ship.DockingContext
+import org.oncraft.app.ship.DockingKind
+import org.oncraft.app.ship.LoadoutRules
+import org.oncraft.app.ship.ShipLoadoutService
+import org.oncraft.core.errors.Result
+import org.oncraft.player.model.PlayerState
+import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.ui.desktop.nav.Screen
+import org.oncraft.ui.desktop.world.AppShellState
+
+/**
+ * Обработчики экрана корабля, вынесенные из `Main.kt`.
+ *
+ * Раньше пять callback'ов (`install` / `uninstall` / `swap` / `move` / `unlock`)
+ * плюс снятие корпуса и синхронизация слотов жили вложенными блоками внутри
+ * `OnCraftApp` и повторяли один и тот же каркас: прочитать `PlayerState.Active`,
+ * вызвать сервис, пересчитать статы, записать `restore`.
+ *
+ * Здесь этот каркас собран в одном месте ([applyLoadoutEdit]) — новый обработчик
+ * пишется одной строкой, а не копипастой на 35 строк.
+ *
+ * Слой остаётся UI: функции только связывают Compose с доменом, бизнес-логика
+ * живёт в [ShipLoadoutService] и [LoadoutRules].
+ */
+internal object ShipLoadoutHandlers {
+
+    /** Шаблон, от которого считается база статов при пересчёте лоадаута. */
+    private const val STARTER_SHIP_TEMPLATE = "starter_ship"
+
+    /**
+     * Где игрок находится — от этого зависит, можно ли менять корпус.
+     *
+     * Берётся из экрана возврата: `Facility` — станция, `Planet` — планета/луна,
+     * всё остальное — открытый космос.
+     */
+    internal fun dockingFor(returnTo: Screen?): DockingContext = when (returnTo) {
+        is Screen.Facility -> DockingContext.Docked(
+            locationId = returnTo.facilityId,
+            kind = DockingKind.STATION,
+        )
+        is Screen.Planet -> {
+            // Луна или планета — по префиксу id: контент галактики недоступен
+            // здесь без suspend-вызова.
+            val planetId = returnTo.planetId
+            DockingContext.Docked(
+                locationId = planetId,
+                kind = if (planetId.startsWith("moon")) DockingKind.MOON else DockingKind.PLANET,
+            )
+        }
+        else -> DockingContext.InFlight
+    }
+
+    /**
+     * Общий каркас любой правки лоадаута.
+     *
+     * @param edit чистая операция домена; `null` — правка невалидна, ничего не меняем
+     */
+    private fun applyLoadoutEdit(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        edit: (player: PlayerState.Active, ship: org.oncraft.ship.model.ShipInstance) ->
+            ShipLoadoutService.ShipEditResult?,
+    ) {
+        scope.launch {
+            val ps = (root.session.playerEngine.current() as? Result.Success)
+                ?.value as? PlayerState.Active ?: return@launch
+            val curShip = ps.activeShip ?: return@launch
+
+            val result = edit(ps, curShip) ?: return@launch
+
+            val newShip = ShipLoadoutService.recomputeShip(
+                ship = result.ship,
+                slots = result.ship.slots,
+                modules = root.registry.module,
+                hulls = root.registry.hull,
+                templateId = STARTER_SHIP_TEMPLATE,
+                templates = { id -> root.registry.template.get(id) },
+                overloadMode = appState.appSettings.overloadMode,
+            )
+            root.session.playerEngine.restore(
+                ps.copy(
+                    ships = ps.ships.filter { it.id != curShip.id } + newShip,
+                    activeShipId = curShip.id,
+                    inventory = result.inventory,
+                    version = ps.version + 1,
+                )
+            )
+        }
+    }
+
+    internal fun install(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        slotIndex: Int,
+        instanceId: String,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        ShipLoadoutService.install(
+            ship = ship,
+            inventory = ps.inventory,
+            slotIndex = slotIndex,
+            instanceId = instanceId,
+            modules = root.registry.module,
+            dock = dock,
+        )
+    }
+
+    internal fun uninstall(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        slotIndex: Int,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        ShipLoadoutService.uninstall(
+            ship = ship,
+            inventory = ps.inventory,
+            slotIndex = slotIndex,
+            nowMs = System.currentTimeMillis(),
+            dock = dock,
+        )
+    }
+
+    internal fun swap(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        slotIndex: Int,
+        newInstanceId: String,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        ShipLoadoutService.swap(
+            ship = ship,
+            inventory = ps.inventory,
+            slotIndex = slotIndex,
+            newInstanceId = newInstanceId,
+            nowMs = System.currentTimeMillis(),
+            dock = dock,
+        )
+    }
+
+    internal fun moveModule(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        fromIndex: Int,
+        toIndex: Int,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        val moved = ShipLoadoutService.moveModule(
+            ship = ship,
+            fromIndex = fromIndex,
+            toIndex = toIndex,
+            dock = dock,
+        ) ?: return@applyLoadoutEdit null
+        ShipLoadoutService.ShipEditResult(moved, ps.inventory)
+    }
+
+    internal fun removeHull(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        ShipLoadoutService.removeHull(
+            ship = ship,
+            inventory = ps.inventory,
+            dock = dock,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * Разблокировка слота — единственная операция с кредитами, поэтому каркас свой.
+     *
+     * @param onPaidNotEnough вызывается, когда кредитов не хватило (UI показывает ошибку)
+     */
+    internal fun unlockSlot(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        slotIndex: Int,
+        onPaidNotEnough: (cost: Long) -> Unit,
+    ) {
+        scope.launch {
+            val ps = (root.session.playerEngine.current() as? Result.Success)
+                ?.value as? PlayerState.Active ?: return@launch
+            val curShip = ps.activeShip ?: return@launch
+            val cost = curShip.slots.firstOrNull { it.index == slotIndex }?.unlockCost
+                ?: return@launch
+
+            val spend = root.session.playerEngine.spendCredits(cost)
+            if (spend !is Result.Success) {
+                onPaidNotEnough(cost)
+                return@launch
+            }
+            val paid = (spend.value as? PlayerState.Active) ?: return@launch
+            val unlocked = ShipLoadoutService.unlockSlot(
+                ship = curShip,
+                slotIndex = slotIndex,
+                dock = dock,
+            ) ?: return@launch
+
+            val newShip = ShipLoadoutService.recomputeShip(
+                ship = unlocked,
+                slots = unlocked.slots,
+                modules = root.registry.module,
+                hulls = root.registry.hull,
+                templateId = STARTER_SHIP_TEMPLATE,
+                templates = { id -> root.registry.template.get(id) },
+                overloadMode = appState.appSettings.overloadMode,
+            )
+            root.session.playerEngine.restore(
+                paid.copy(
+                    ships = paid.ships.filter { it.id != curShip.id } + newShip,
+                    activeShipId = curShip.id,
+                    version = paid.version + 1,
+                )
+            )
+            appState.unlockError = null
+        }
+    }
+
+    /**
+     * Синхронизировать слоты сохранённого корабля с актуальной сеткой корпуса.
+     *
+     * Нужно из-за контентных миграций (например, hull_mk1 перешёл с 7 слотов
+     * на 11). Без этого модуль нельзя поставить в слот, которого в старом
+     * наборе не было.
+     */
+    @Composable
+    internal fun SyncSlotsOnEnter(
+        root: RootSlices,
+        appState: AppShellState,
+        shipId: String,
+        hullId: String?,
+    ) {
+        LaunchedEffect(shipId, hullId) {
+            val cur = (root.session.playerEngine.current() as? Result.Success)
+                ?.value as? PlayerState.Active ?: return@LaunchedEffect
+            val curShip = cur.activeShip ?: return@LaunchedEffect
+            val hullBp = curShip.hullId?.let { root.registry.hull.get(it) }
+                ?: return@LaunchedEffect
+
+            val expected = hullBp.providesSlots.map { it.type to it.index }
+            val actual = curShip.slots.map { it.type to it.index }
+            if (expected == actual) return@LaunchedEffect
+
+            val (fixedShip, fixedInv) = ShipLoadoutService.syncSlotsToHull(
+                ship = curShip,
+                hull = hullBp,
+                inventory = cur.inventory,
+                nowMs = System.currentTimeMillis(),
+            )
+            val recomputed = ShipLoadoutService.recomputeShip(
+                ship = fixedShip,
+                slots = fixedShip.slots,
+                modules = root.registry.module,
+                hulls = root.registry.hull,
+                templateId = STARTER_SHIP_TEMPLATE,
+                templates = { id -> root.registry.template.get(id) },
+                overloadMode = appState.appSettings.overloadMode,
+            )
+            root.session.playerEngine.restore(
+                cur.copy(
+                    ships = cur.ships.filter { it.id != curShip.id } + recomputed,
+                    activeShipId = curShip.id,
+                    inventory = fixedInv,
+                    version = cur.version + 1,
+                )
+            )
+        }
+    }
+}

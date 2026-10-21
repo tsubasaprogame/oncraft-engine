@@ -30,6 +30,7 @@
 - **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
 - **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
 - **58 Gradle-модулей**, **1427 тестов в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
+- **UI-логика вынесена из `Main.kt`:** `loadout/ShipLoadoutHandlers.kt` (283 стр.) и `combat/CombatHandlers.kt` (113 стр.). `Main.kt` — 2114 строк вместо 2388.
 - **`:combat-engine` теперь покрыт тестами:** `CombatEngineResolveFireTest` — 9 тестов на `resolveFire`
 - EXE собран: `./gradlew :ui-desktop:createDistributable`
 

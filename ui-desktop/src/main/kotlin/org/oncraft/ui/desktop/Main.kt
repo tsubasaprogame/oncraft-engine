@@ -584,23 +584,17 @@ private fun OnCraftApp(
                             worldState.combatShotsPlayedCount = 0
                         }
                     }
-                    // c.2.5: Space-abort — еѝли игрок нажал Space в RESOLVING, прерываем поѝле такта.
-                    if (worldState.pendingAbort && sysSnap != null) {
-                        val cs = sysSnap.combatState
-                        if (cs != null && cs.isPlanning) {
-                            sysSnap.endCombat()
-                            worldState.clearCombat()
-                            navState.cancelLanding()
-                        }
-                    }
+                    // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
+                    org.oncraft.ui.desktop.combat.CombatHandlers.abortCombatIfRequested(
+                        worldState = worldState,
+                        session = sysSnap,
+                        onCancelled = { navState.cancelLanding() },
+                    )
 
-                    // TD-63 §8: auto-continue. При включённом Auto ход запуѝкаетѝѝ
-                    // ВСЕГДН поѝле завершениѝ предыдущего, еѝли игрок не проѝил паузу.
-                    // Раньше требовалоѝь «активное дейѝтвие» — из-за ѝтого галочка
-                    // не работала, когда корабль ѝтоѝл.
-                    if (worldState.autoContinue && sysSnap != null) {
-                        sysSnap.tryAutoContinueTurn()
-                    }
+                    // TD-63 §8: auto-continue. При включённом Auto ход запускается
+                    // сразу после завершения предыдущего, если игрок не просил паузу.
+                    org.oncraft.ui.desktop.combat.CombatHandlers
+                        .autoContinueTurn(worldState, sysSnap)
                 }
 
                 // Auto-land when target reached.
@@ -734,26 +728,13 @@ private fun OnCraftApp(
                     ?.let { root.session.sessionLoader(it.systemId) }
                     ?.let { (it as? org.oncraft.app.system.SystemSession)?.worldPhase },
                 onTurnClick = {
-                    // TD-63/КР2: одна кнопка — прервать ход / запуѝтить ход.
-                    // Еѝли ход идёт (RESOLVING) — прерываем его и гаѝим Auto.
-                    // Еѝли хода нет (PLANNING) — запуѝкаем ход (Auto не мешает).
-                    val sysScreen = screen as? Screen.System
-                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
-                        as? org.oncraft.app.system.SystemSession
-                    if (sys != null) {
-                        when (sys.worldPhase) {
-                            org.oncraft.session.api.WorldPhase.RESOLVING -> {
-                                // прервать: доиграетѝѝ до конца и оѝтановитѝѝ
-                                worldState.autoContinue = false
-                                sys.requestPauseAfterTurn()
-                            }
-                            org.oncraft.session.api.WorldPhase.PLANNING -> {
-                                // запуѝтить ход — даже еѝли Auto включён
-                                sys.startTurn()
-                            }
-                        }
-                    }
-                    appState.refreshPlayer()
+                    // Кнопка хода: RESOLVING — прервать, PLANNING — запустить.
+                    org.oncraft.ui.desktop.combat.CombatHandlers.onTurnClick(
+                        root = root,
+                        appState = appState,
+                        worldState = worldState,
+                        screen = screen,
+                    )
                 },
                 autoContinue = worldState.autoContinue,
                 onToggleAutoContinue = { worldState.autoContinue = !worldState.autoContinue },
@@ -761,46 +742,14 @@ private fun OnCraftApp(
                 // TD-65 §8: кнопки центрированиѝ камеры.
                 onCenterClick = { cameraState.centerOnPlayer() },
                 onCenterNearestEnemy = {
-                    val sysScreen = screen as? Screen.System
-                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
-                        as? org.oncraft.app.system.SystemSession
-                    val player = sys?.playerShip()
-                    if (sys != null && player != null) {
-                        val enemies = sys.state.ships.values.filter { it.shipId != sys.playerShipId }
-                        if (enemies.isNotEmpty()) {
-                            val px = player.positionFloat.first
-                            val py = player.positionFloat.second
-                            val nearest = enemies.minByOrNull { s ->
-                                val dx = (s.positionFloat.first - px).toDouble()
-                                val dy = (s.positionFloat.second - py).toDouble()
-                                dx * dx + dy * dy
-                            }
-                            if (nearest != null) {
-                                cameraState.centerOn(nearest.positionFloat.first, nearest.positionFloat.second)
-                            }
-                        }
-                    }
+                    org.oncraft.ui.desktop.combat.CombatHandlers
+                        .findEnemy(root, screen, farthest = false)
+                        ?.let { cameraState.centerOn(it.positionFloat.first, it.positionFloat.second) }
                 },
                 onCenterFarthestEnemy = {
-                    val sysScreen = screen as? Screen.System
-                    val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
-                        as? org.oncraft.app.system.SystemSession
-                    val player = sys?.playerShip()
-                    if (sys != null && player != null) {
-                        val enemies = sys.state.ships.values.filter { it.shipId != sys.playerShipId }
-                        if (enemies.isNotEmpty()) {
-                            val px = player.positionFloat.first
-                            val py = player.positionFloat.second
-                            val farthest = enemies.maxByOrNull { s ->
-                                val dx = (s.positionFloat.first - px).toDouble()
-                                val dy = (s.positionFloat.second - py).toDouble()
-                                dx * dx + dy * dy
-                            }
-                            if (farthest != null) {
-                                cameraState.centerOn(farthest.positionFloat.first, farthest.positionFloat.second)
-                            }
-                        }
-                    }
+                    org.oncraft.ui.desktop.combat.CombatHandlers
+                        .findEnemy(root, screen, farthest = true)
+                        ?.let { cameraState.centerOn(it.positionFloat.first, it.positionFloat.second) }
                 },
                 hasEnemies = run {
                     val sysScreen = screen as? Screen.System
@@ -1957,274 +1906,51 @@ navState.currentFacilityId = null
                                 }
                             } else {
                                 val modules = root.registry.module.all().associateBy { it.id }
-                                // Решение 2026-10-21: лоадаут правится только на станции/планете/луне.
-                                // Докинг берём из экрана возврата: ShipScreen открыт либо из
-                                // Facility (станция), либо из Planet (планета/луна), либо из космоса.
+                                // Где мы находимся: от этого зависит только смена корпуса.
+                                // Обработчики лоадаута живут в ShipLoadoutHandlers.
                                 val shipReturnTo = (screen as? Screen.Ship)?.returnTo
-                                val dock: org.oncraft.app.ship.DockingContext = when (shipReturnTo) {
-                                    is Screen.Facility -> org.oncraft.app.ship.DockingContext.Docked(
-                                        locationId = shipReturnTo.facilityId,
-                                        kind = org.oncraft.app.ship.DockingKind.STATION,
-                                    )
-                                    is Screen.Planet -> {
-                                        // Луна или планета — по префиксу id в galaxy-контенте
-                                        // (контент галактики не доступен здесь без suspend-вызова).
-                                        val planetId = shipReturnTo.planetId
-                                        val kind = if (planetId.startsWith("moon")) {
-                                            org.oncraft.app.ship.DockingKind.MOON
-                                        } else {
-                                            org.oncraft.app.ship.DockingKind.PLANET
-                                        }
-                                        org.oncraft.app.ship.DockingContext.Docked(
-                                            locationId = planetId,
-                                            kind = kind,
-                                        )
-                                    }
-                                    else -> org.oncraft.app.ship.DockingContext.InFlight
-                                }
+                                val dock = org.oncraft.ui.desktop.loadout.ShipLoadoutHandlers
+                                    .dockingFor(shipReturnTo)
                                 val loadoutBlock = org.oncraft.app.ship.LoadoutRules.editBlockReason(dock, ship)
-                                // Сейвы, сделанные до смены сетки корпуса, несут старые слоты.
-                                // Синхронизируем один раз при входе в экран: иначе модуль нельзя
-                                // поставить в слот, которого в старом наборе не было.
-                                LaunchedEffect(ship.id, ship.hullId) {
-                                    val cur = (root.session.playerEngine.current() as? Result.Success)
-                                        ?.value as? PlayerState.Active ?: return@LaunchedEffect
-                                    val curShip = cur.activeShip ?: return@LaunchedEffect
-                                    val hullBp = curShip.hullId?.let { root.registry.hull.get(it) }
-                                        ?: return@LaunchedEffect
-                                    val expected = hullBp.providesSlots.map { it.type to it.index }
-                                    val actual = curShip.slots.map { it.type to it.index }
-                                    if (expected == actual) return@LaunchedEffect
-
-                                    val (fixedShip, fixedInv) = org.oncraft.app.ship.ShipLoadoutService.syncSlotsToHull(
-                                        ship = curShip,
-                                        hull = hullBp,
-                                        inventory = cur.inventory,
-                                        nowMs = System.currentTimeMillis(),
-                                    )
-                                    val recomputed = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
-                                        ship = fixedShip,
-                                        slots = fixedShip.slots,
-                                        modules = root.registry.module,
-                                        hulls = root.registry.hull,
-                                        templateId = STARTER_SHIP_TEMPLATE,
-                                        templates = { id -> root.registry.template.get(id) },
-                                        overloadMode = appState.appSettings.overloadMode,
-                                    )
-                                    root.session.playerEngine.restore(
-                                        cur.copy(
-                                            ships = cur.ships.filter { it.id != curShip.id } + recomputed,
-                                            activeShipId = curShip.id,
-                                            inventory = fixedInv,
-                                            version = cur.version + 1,
-                                        )
-                                    )
-                                }
+                                org.oncraft.ui.desktop.loadout.ShipLoadoutHandlers.SyncSlotsOnEnter(
+                                    root = root,
+                                    appState = appState,
+                                    shipId = ship.id,
+                                    hullId = ship.hullId,
+                                )
+                                val handlers = org.oncraft.ui.desktop.loadout.ShipLoadoutHandlers
                                 ShipScreen(
                                     ship = ship,
                                     modules = modules,
                                     inventory = player?.inventory ?: org.oncraft.inventory.model.Inventory.EMPTY,
                                     onInstall = { slotIndex, instanceId ->
-                                        scope.launch {
-                                            val ps = (root.session.playerEngine.current() as? Result.Success)
-                                                ?.value as? PlayerState.Active ?: return@launch
-                                            val curShip = ps.activeShip ?: return@launch
-
-                                            // INVENTORY-ROADMAP шаг 2: логика в ShipLoadoutService.
-                                            val edit = org.oncraft.app.ship.ShipLoadoutService.install(
-                                                ship = curShip,
-                                                inventory = ps.inventory,
-                                                slotIndex = slotIndex,
-                                                instanceId = instanceId,
-                                                modules = root.registry.module,
-                                                dock = dock,
-                                            ) ?: return@launch
-
-                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
-                                                ship = edit.ship,
-                                                slots = edit.ship.slots,
-                                                modules = root.registry.module,
-                                                hulls = root.registry.hull,
-                                                templateId = STARTER_SHIP_TEMPLATE,
-                                                templates = { id -> root.registry.template.get(id) },
-                                                overloadMode = appState.appSettings.overloadMode,
-                                            )
-                                            val newState = ps.copy(
-                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
-                                                activeShipId = curShip.id,
-                                                inventory = edit.inventory,
-                                                version = ps.version + 1,
-                                            )
-                                            root.session.playerEngine.restore(newState)
-                                        }
+                                        handlers.install(root, appState, scope, dock, slotIndex, instanceId)
                                     },
                                     onUninstall = { slotIndex ->
-                                        scope.launch {
-                                            val ps = (root.session.playerEngine.current() as? Result.Success)
-                                                ?.value as? PlayerState.Active ?: return@launch
-                                            val curShip = ps.activeShip ?: return@launch
-                                            val slot = curShip.slots.firstOrNull { it.index == slotIndex }
-                                                ?: return@launch
-
-                                            if (slot.moduleId == null) return@launch
-
-                                            // INVENTORY-ROADMAP шаг 2: логика в ShipLoadoutService.
-                                            val edit = org.oncraft.app.ship.ShipLoadoutService.uninstall(
-                                                ship = curShip,
-                                                inventory = ps.inventory,
-                                                slotIndex = slotIndex,
-                                                nowMs = System.currentTimeMillis(),
-                                                dock = dock,
-                                            ) ?: return@launch
-
-                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
-                                                ship = edit.ship,
-                                                slots = edit.ship.slots,
-                                                modules = root.registry.module,
-                                                hulls = root.registry.hull,
-                                                templateId = STARTER_SHIP_TEMPLATE,
-                                                templates = { id -> root.registry.template.get(id) },
-                                                overloadMode = appState.appSettings.overloadMode,
-                                            )
-                                            val newState = ps.copy(
-                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
-                                                activeShipId = curShip.id,
-                                                inventory = edit.inventory,
-                                                version = ps.version + 1,
-                                            )
-                                            root.session.playerEngine.restore(newState)
-                                        }
+                                        handlers.uninstall(root, appState, scope, dock, slotIndex)
                                     },
                                     onSwap = { slotIndex, newInstanceId ->
-                                        scope.launch {
-                                            val ps = (root.session.playerEngine.current() as? Result.Success)
-                                                ?.value as? PlayerState.Active ?: return@launch
-                                            val curShip = ps.activeShip ?: return@launch
-
-                                            // INVENTORY-ROADMAP шаг 2: атомарная замена в сервисе.
-                                            // Если reduce no-op — сервис возвращает null,
-                                            // инвентарь остаётся исходным (как и прежде).
-                                            val edit = org.oncraft.app.ship.ShipLoadoutService.swap(
-                                                ship = curShip,
-                                                inventory = ps.inventory,
-                                                slotIndex = slotIndex,
-                                                newInstanceId = newInstanceId,
-                                                nowMs = System.currentTimeMillis(),
-                                                dock = dock,
-                                            ) ?: return@launch
-
-                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
-                                                ship = edit.ship,
-                                                slots = edit.ship.slots,
-                                                modules = root.registry.module,
-                                                hulls = root.registry.hull,
-                                                templateId = STARTER_SHIP_TEMPLATE,
-                                                templates = { id -> root.registry.template.get(id) },
-                                                overloadMode = appState.appSettings.overloadMode,
-                                            )
-                                            val newState = ps.copy(
-                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
-                                                activeShipId = curShip.id,
-                                                inventory = edit.inventory,
-                                                version = ps.version + 1,
-                                            )
-                                            root.session.playerEngine.restore(newState)
-                                        }
+                                        handlers.swap(root, appState, scope, dock, slotIndex, newInstanceId)
                                     },
                                     onMoveModule = { fromIndex, toIndex ->
-                                        scope.launch {
-                                            val ps = (root.session.playerEngine.current() as? Result.Success)
-                                                ?.value as? PlayerState.Active ?: return@launch
-                                            val curShip = ps.activeShip ?: return@launch
-
-                                            // INVENTORY-ROADMAP шаг 2: move/swap в сервисе.
-                                            val moved = org.oncraft.app.ship.ShipLoadoutService.moveModule(
-                                                ship = curShip,
-                                                fromIndex = fromIndex,
-                                                toIndex = toIndex,
-                                                dock = dock,
-                                            ) ?: return@launch
-
-                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
-                                                ship = moved,
-                                                slots = moved.slots,
-                                                modules = root.registry.module,
-                                                hulls = root.registry.hull,
-                                                templateId = STARTER_SHIP_TEMPLATE,
-                                                templates = { id -> root.registry.template.get(id) },
-                                                overloadMode = appState.appSettings.overloadMode,
-                                            )
-                                            val newState = ps.copy(
-                                                ships = ps.ships.filter { it.id != curShip.id } + newShip,
-                                                activeShipId = curShip.id,
-                                                version = ps.version + 1,
-                                            )
-                                            root.session.playerEngine.restore(newState)
-                                        }
+                                        handlers.moveModule(root, appState, scope, dock, fromIndex, toIndex)
                                     },
                                     onUnlock = { slotIndex ->
-                                        scope.launch {
-                                            val ps = (root.session.playerEngine.current() as? Result.Success)
-                                                ?.value as? PlayerState.Active ?: return@launch
-                                            val curShip = ps.activeShip ?: return@launch
-                                            val slot = curShip.slots.firstOrNull { it.index == slotIndex }
-                                                ?: return@launch
-                                            val cost = slot.unlockCost ?: return@launch
-
-                                            // TD-52 Ф3: трата кредитов на разблокировку.
-                                            val spendResult = root.session.playerEngine.spendCredits(cost)
-                                            if (spendResult is Result.Success) {
-                                                val newState = (spendResult.value as? PlayerState.Active)
-                                                    ?: return@launch
-                                                // INVENTORY-ROADMAP шаг 2: изменение слота в сервисе.
-                                                val unlocked = org.oncraft.app.ship.ShipLoadoutService.unlockSlot(
-                                                    ship = curShip,
-                                                    slotIndex = slotIndex,
-                                                    dock = dock,
-                                                ) ?: return@launch
-                                                 val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
-                                                     ship = unlocked,
-                                                     slots = unlocked.slots,
-                                                     modules = root.registry.module,
-                                                     hulls = root.registry.hull,
-                                                     templateId = STARTER_SHIP_TEMPLATE,
-                                                     templates = { id -> root.registry.template.get(id) },
-                                                     overloadMode = appState.appSettings.overloadMode,
-                                                 )
-                                                val finalState = newState.copy(
-                                                    ships = newState.ships.filter { it.id != curShip.id } + newShip,
-                                                    activeShipId = curShip.id,
-                                                    version = newState.version + 1,
-                                                )
-                                                root.session.playerEngine.restore(finalState)
-                                                appState.unlockError = null
-                                            } else {
+                                        handlers.unlockSlot(
+                                            root = root,
+                                            appState = appState,
+                                            scope = scope,
+                                            dock = dock,
+                                            slotIndex = slotIndex,
+                                            onPaidNotEnough = { cost ->
                                                 appState.unlockError = "Мало кредитов: нужно $cost"
-                                            }
-                                        }
+                                            },
+                                        )
                                     },
                                     unlockError = appState.unlockError ?: loadoutBlock,
                                     canChangeHull = org.oncraft.app.ship.LoadoutRules.canChangeHull(dock),
                                     onRemoveHull = {
-                                        scope.launch {
-                                            val ps = (root.session.playerEngine.current() as? Result.Success)
-                                                ?.value as? PlayerState.Active ?: return@launch
-                                            val curShip = ps.activeShip ?: return@launch
-                                            val removed = org.oncraft.app.ship.ShipLoadoutService.removeHull(
-                                                ship = curShip,
-                                                inventory = ps.inventory,
-                                                dock = dock,
-                                                nowMs = System.currentTimeMillis(),
-                                            ) ?: return@launch
-                                            root.session.playerEngine.restore(
-                                                ps.copy(
-                                                    ships = ps.ships.filter { it.id != curShip.id } + removed.ship,
-                                                    activeShipId = curShip.id,
-                                                    inventory = removed.inventory,
-                                                    version = ps.version + 1,
-                                                )
-                                            )
-                                        }
+                                        handlers.removeHull(root, appState, scope, dock)
                                     },
                                     onBack = { navigateTo(s.returnTo) },
                                 )
