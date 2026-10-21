@@ -34,8 +34,19 @@ data class ModuleBlueprint @JsonCreator constructor(
     @JsonProperty("mass") val mass: Int = 0,
     @JsonProperty("basePrice") val basePrice: Long = 0L,
     @JsonProperty("weaponSpec") val weaponSpec: WeaponSpec? = null,
-    @JsonProperty("modifiers") val modifiers: List<StatModifier> = emptyList()
+    @JsonProperty("modifiers") val modifiers: List<StatModifier> = emptyList(),
+    /**
+     * Скорость износа при форсаже (решение 2026-10-21).
+     *
+     * Износ идёт только когда `energyAllocation > 100`.
+     * `wearRate` — сколько прочности теряется за такт при двойном форсаже (200%);
+     * при 150% — вдвое меньше. `0` — модуль не изнашивается.
+     */
+    @JsonProperty("wearRate") val wearRate: Int = DEFAULT_WEAR_RATE
 ) {
+    /** Максимальная прочность: `hp` модуля — это его потолок. */
+    @get:JsonIgnore
+    val maxDurability: Int get() = hp
     init {
         require(id.isNotBlank()) { "ModuleBlueprint id must not be blank" }
         require(tier >= 1) { "ModuleBlueprint tier must be >= 1, got $tier" }
@@ -47,6 +58,7 @@ data class ModuleBlueprint @JsonCreator constructor(
         require(type == SlotType.WEAPON || weaponSpec == null) {
             "Non-WEAPON module '${id}' must not have weaponSpec"
         }
+        require(wearRate >= 0) { "ModuleBlueprint wearRate must be >= 0, got $wearRate" }
     }
 
     @get:JsonIgnore
@@ -54,4 +66,12 @@ data class ModuleBlueprint @JsonCreator constructor(
 
     @get:JsonIgnore
     val isShield: Boolean get() = type == SlotType.SHIELD
+
+    companion object {
+        /**
+         * Износ по умолчанию: 1 единица прочности за такт при двойном форсаже.
+         * Модуль с `hp = 20` проживёт 20 тактов на 200% — заметно, но не мгновенно.
+         */
+        const val DEFAULT_WEAR_RATE: Int = 1
+    }
 }

@@ -50,10 +50,17 @@ data class ItemInstance @JsonCreator constructor(
 
     /**
      * Can this item stack with another?
+     *
      * Stack possible if templateId matches and customStats are identical.
+     *
+     * Решение 2026-10-21: прочность (`durability`) тоже участвует — иначе
+     * изношенный модуль слился бы с новым, и износ бы «вылечился».
+     * `null` и «полный» считаются разными: у нового модуля прочность ещё не задана.
      */
     fun canStackWith(other: ItemInstance): Boolean =
-        templateId == other.templateId && customStats == other.customStats
+        templateId == other.templateId &&
+            customStats == other.customStats &&
+            durability == other.durability
 
     /**
      * Create a copy with new count.
@@ -69,6 +76,23 @@ data class ItemInstance @JsonCreator constructor(
     fun withDurability(newDurability: Int): ItemInstance {
         require(newDurability >= 0) { "durability must be >= 0" }
         return copy(durability = newDurability)
+    }
+
+    /** Сломано ли: прочность дошла до нуля. */
+    @get:JsonIgnore
+    val isBroken: Boolean get() = durability != null && durability <= 0
+
+    /**
+     * Применить износ.
+     *
+     * @param amount сколько прочности потеряно (>= 0)
+     * @return предмет с уменьшенной прочностью; не ниже нуля
+     */
+    fun withWear(amount: Int): ItemInstance {
+        require(amount >= 0) { "wear must be >= 0, got $amount" }
+        if (amount == 0) return this
+        val current = durability ?: return this
+        return copy(durability = (current - amount).coerceAtLeast(0))
     }
 
     companion object {

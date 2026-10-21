@@ -109,6 +109,72 @@ object LoadoutRules {
         energyBlockReason(energyCapacity, energyPerTurn) == null
 
     /**
+     * Бюджет энергии: сколько процентов потребителей можно включить.
+     *
+     * Решение 2026-10-21: игрок распределяет энергию сам. Каждый включённый
+     * модуль требует `energyCost * allocation / 100`. Сумма не может превысить
+     * `energyCapacity` реактора — бюджет жёсткий, форсаж тоже из него.
+     *
+     * @param demand суммарный запрос по всем включённым модулям
+     * @param capacity что даёт реактор
+     * @return остаток бюджета (может быть отрицательным, если уже перегружен)
+     */
+    fun energyBudgetLeft(demand: Int, capacity: Int): Int = capacity - demand
+
+    /**
+     * Можно ли поднять энергию слота на [step] процентов.
+     *
+     * Учитывает полный бюджет корабля: если повышение выведет сумму за предел
+     * реактора, операция запрещена.
+     *
+     * Считаем разницу двух полных `demandOf`, а не «прирост на шаг»:
+     * при шаге 10% и стоимости 2 модуль с 100% даёт 2, а с 110% — тоже 2
+     * (округление вниз), то есть шаг может не дать расхода. Сравнение
+     * «до и после» ловит именно тот случай, когда бюджет реально растёт.
+     *
+     * @param slots все слоты корабля
+     * @param capacity энергия реактора
+     */
+    fun canRaiseAllocation(
+        slots: List<org.oncraft.entity.model.Slot>,
+        slotIndex: Int,
+        step: Int,
+        energyCostOf: (String) -> Int,
+        capacity: Int,
+    ): Boolean {
+        val target = slots.firstOrNull { it.index == slotIndex } ?: return false
+        if (!target.enabled) return false
+        val newAllocation = target.energyAllocation + step
+        if (newAllocation > org.oncraft.entity.model.Slot.MAX_ALLOCATION) return false
+
+        val before = demandOf(slots, energyCostOf)
+        val after = demandOf(
+            slots.map { if (it.index == slotIndex) it.withAllocation(newAllocation) else it },
+            energyCostOf,
+        )
+        return after <= capacity || after == before
+    }
+
+    /** Суммарный запрос энергии по всем включённым модулям. */
+    fun demandOf(
+        slots: List<org.oncraft.entity.model.Slot>,
+        energyCostOf: (String) -> Int,
+    ): Int = slots
+        .filter { it.isOperating }
+        .sumOf { slot ->
+            // `allocation` в процентах: 100% = базовая стоимость модуля.
+            energyCost(slot, energyCostOf) * slot.energyAllocation / 100
+        }
+
+    private fun energyCost(
+        slot: org.oncraft.entity.model.Slot,
+        energyCostOf: (String) -> Int,
+    ): Int {
+        val templateId = slot.moduleId ?: return 0
+        return energyCostOf(templateId)
+    }
+
+    /**
      * Вместимость инвентаря для корабля.
      *
      * Корпус определяет предел массы: без корпуса вместимость 0.
