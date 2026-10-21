@@ -111,8 +111,8 @@
 
 | # | Что | Откуда | Оценка |
 |---|---|---|---|
-| 1 | Тест `ModuleWeaponResolver` + единый расчёт статов + доменные операции над слотами | INVENTORY шаги 0–2 | 1–1.5 нед |
-| 2 | Тест-якорь `resolveFire` + фикс дубля `WeaponFiredEvent` | COMBAT-ROADMAP §5, §8 | 2–3 дня |
+| 1 | ~~Тест `ModuleWeaponResolver` + единый расчёт статов + доменные операции над слотами~~ INVENTORY шаг 1 | INVENTORY шаг 1 | 2–2.5 дня (шаги 0, 2 ✅) |
+| 2 | ~~Тест-якорь `resolveFire` + фикс дубля `WeaponFiredEvent`~~ ✅ **СДЕЛАНО 2026-10-21** | COMBAT-ROADMAP §5, §8 | — |
 | 3 | Фазовая машина боя `IDLE→PLANNING→RESOLVING` + debug-вход в бой | COMBAT-ROADMAP §11, TD-156 | 3–5 дней |
 | 4 | Стабилизация квестов (TD-140, TD-216, TD-217, TD-213) | ACTIVITY Фаза 0 | 1–2 дня |
 | 5 | Финалы и дни как данные | ACTIVITY фазы 2–3 | 5 дней |
