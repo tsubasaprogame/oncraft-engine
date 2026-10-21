@@ -260,6 +260,16 @@ data class RootSlices(
 - `clean` + `--rerun-tasks` — only after pull / build changes.
 - `:app:run` does NOT work for CLI.
 
+### UI handlers (2026-10-21)
+- `ui-desktop/.../loadout/ShipLoadoutHandlers.kt` — все операции лоадаута:
+  `install` / `uninstall` / `swap` / `moveModule` / `removeHull` / `unlockSlot`
+  + `SyncSlotsOnEnter`. Общий каркас `applyLoadoutEdit`: прочитать state →
+  сервис → пересчёт → `restore`. Новый обработчик пишется одной строкой.
+- `ui-desktop/.../combat/CombatHandlers.kt` — боевые действия:
+  `resolveSession`, `onTurnClick`, `findEnemy`, `autoContinueTurn`,
+  `abortCombatIfRequested`. Резолв сессии системы — в одном месте.
+- `Main.kt` не содержит бизнес-логики лоадаута и боя.
+
 ### Layer Rules (LayerRulesTest)
 - `:slices-domain/session/registry/content` do NOT import UI.
 - `:combat-engine/model/flight-engine` do NOT use `Math.sin/cos/atan2`, `HashMap`, `System.nanoTime`, `parallelStream`.
