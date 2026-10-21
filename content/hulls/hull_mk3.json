@@ -1,12 +1,12 @@
 {
   "id": "hull_mk3",
   "name": "Heavy Hull Mk III",
-  "description": "Тяжёлый корпус. 9 слотов, +180 HP.",
+  "description": "Тяжёлый корпус. 9 слотов, 450 HP, 200 щита, 400 массы.",
   "tier": 3,
-  "baseHullHp": 180,
-  "baseShieldHp": 120,
+  "baseHullHp": 450,
+  "baseShieldHp": 200,
   "baseMass": 100,
-  "maxMass": 300,
+  "maxMass": 400,
   "allowOverload": false,
   "basePrice": 350,
   "providesSlots": [

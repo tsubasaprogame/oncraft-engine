@@ -1,12 +1,12 @@
 {
   "id": "hull_courier_mk1",
   "name": "Courier Hull Mk I",
-  "description": "Быстрый курьерский корпус. 6 слотов с локатором.",
+  "description": "Быстрый курьерский корпус. 6 слотов с локатором, 150 HP, 80 щита, 150 массы.",
   "tier": 1,
-  "baseHullHp": 50,
-  "baseShieldHp": 30,
+  "baseHullHp": 150,
+  "baseShieldHp": 80,
   "baseMass": 25,
-  "maxMass": 90,
+  "maxMass": 150,
   "allowOverload": true,
   "basePrice": 100,
   "providesSlots": [
