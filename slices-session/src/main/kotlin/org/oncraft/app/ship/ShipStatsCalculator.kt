@@ -6,6 +6,7 @@ import org.oncraft.blueprint.model.HullBlueprint
 import org.oncraft.blueprint.model.ModuleBlueprint
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
+import org.oncraft.entity.model.SlotType
 import kotlin.math.pow
 
 /**
@@ -214,8 +215,28 @@ object ShipStatsCalculator {
         instanceTemplateId: ((String) -> String?)? = null,
         overloadMode: String = "hull",
     ): ShipDerivedStats {
-        val installed = installedModules(slots, modules, instanceTemplateId)
-        val modifiers = collectModifiers(installed)
+        val active = activeModules(slots, modules, instanceTemplateId)
+        // Выключенные/обесточенные модули не дают статов, но всё ещё весят.
+        val running = active.filter { it.efficiency > 0f }
+        val installed = active.map { it.module }
+        val modifiers = collectModifiers(running.map { it.module })
+
+        // Статы, зависящие от эффективности: собираем вручную, а не через `collectModifiers`,
+        // потому что масштаб зависит от слота, а не от типа модуля.
+        val scaledStats = mutableMapOf<String, Int>()
+        running.forEach { entry ->
+            entry.module.stats.forEach { (key, value) ->
+                val factor = energyScaledKeys(key) ?: return@forEach
+                if (factor) {
+                    scaledStats[key] = (scaledStats[key] ?: 0) + scaled(value, entry.efficiency)
+                }
+            }
+        }
+        // Независящие от энергии статы (защита, сканер, локатор) — только у работающих
+        // модулей; выключенный щит не должен давать защиту.
+        val unscaled = running
+            .flatMap { entry -> entry.module.stats.filterKeys { energyScaledKeys(it) != true }.entries }
+            .groupBy({ it.key }, { it.value })
 
         val base = mapOf(
             "speed" to baseSpeed.toDouble(),
@@ -223,7 +244,17 @@ object ShipStatsCalculator {
             "maxShieldHp" to baseMaxShieldHp.toDouble(),
             "maxFuel" to baseMaxFuel.toDouble(),
         )
-        val resolved = resolve(modifiers, base)
+        // База + уже масштабированные энергетические статы.
+        // `collectModifiers` берёт статы как есть, поэтому энергозависимые
+        // параметры не должны туда попадать дважды — они приходят из `scaledStats`.
+        val resolvedBase = base.entries.associate { (key, value) ->
+            key to (value + (scaledStats[key] ?: 0))
+        }
+        val energyAwareModifiers = modifiers.filter { energyScaledKeys(it.target) != true } +
+            running.flatMap { entry ->
+                entry.module.modifiers.filter { energyScaledKeys(it.target) == true }
+            }
+        val resolved = resolve(energyAwareModifiers, resolvedBase)
 
         val modulesMass = installed.sumOf { it.mass }
         val totalMass = baseMass + modulesMass
@@ -246,24 +277,25 @@ object ShipStatsCalculator {
             cargoCapacity = resolved["cargoCapacity"]?.toInt()
                 ?: (resolved["maxHullHp"]?.toInt() ?: baseMaxHullHp),
             damageReduction = sumWithDiminishing(
-                installed.mapNotNull { it.stats[REDUCTION_KEY] }
+                unscaled[REDUCTION_KEY] ?: emptyList()
             ).coerceIn(0, 99),
             interactionRadius = sumWithDiminishing(
-                installed.mapNotNull { it.stats[LOCATOR_KEY] }
+                unscaled[LOCATOR_KEY] ?: emptyList()
             ),
             scannerPercent = sumWithDiminishing(
-                installed.mapNotNull { it.stats[SCANNER_KEY] }
+                unscaled[SCANNER_KEY] ?: emptyList()
             ),
             grabRadius = sumWithDiminishing(
-                installed.filter { it.id.startsWith(GRABBER_PREFIX) }
-                    .mapNotNull { it.stats[GRAB_RADIUS_KEY] }
+                running.filter { it.module.id.startsWith(GRABBER_PREFIX) }
+                    .mapNotNull { it.module.stats[GRAB_RADIUS_KEY] }
             ),
             pullSpeed = sumWithDiminishing(
-                installed.filter { it.id.startsWith(GRABBER_PREFIX) }
-                    .mapNotNull { it.stats[PULL_SPEED_KEY] }
+                running.filter { it.module.id.startsWith(GRABBER_PREFIX) }
+                    .mapNotNull { it.module.stats[PULL_SPEED_KEY] }
             ),
             energyCapacity = resolved[ENERGY_CAPACITY_KEY]?.toInt() ?: 0,
-            energyPerTurn = installed.sumOf { it.energyCost },
+            // Траты считаем только у работающих модулей: выключенный не тратит энергию.
+            energyPerTurn = running.filter { it.consumesEnergy }.sumOf { it.module.energyCost },
             totalMass = totalMass,
             maxMass = maxMass,
             massFactor = massFactor,
@@ -298,6 +330,68 @@ object ShipStatsCalculator {
     ): List<ModuleBlueprint> = slots.mapNotNull { slot ->
         val templateId = slot.moduleId ?: slot.moduleInstanceId?.let { instanceTemplateId?.invoke(it) }
         templateId?.let { modules.get(it) }
+    }
+
+    /**
+     * Модуль, реально работающий в слоте, с учётом управления энергией.
+     *
+     * Решение 2026-10-21 (три состояния):
+     *  - выключен или обесточен — не влияет ни на что, кроме массы и энергии;
+     *  - `allocation < 100` — недокорм: статы падают пропорционально;
+     *  - `allocation > 100` — форсаж: статы растут пропорционально.
+     *
+     * @param efficiency множитель статов (`1.0` — норма)
+     */
+    private data class ActiveModule(
+        val module: ModuleBlueprint,
+        val efficiency: Float,
+        val consumesEnergy: Boolean,
+    )
+
+    private fun activeModules(
+        slots: List<Slot>,
+        modules: ModuleRegistry,
+        instanceTemplateId: ((String) -> String?)?,
+    ): List<ActiveModule> = slots.mapNotNull { slot ->
+        val templateId = slot.moduleId ?: slot.moduleInstanceId?.let { instanceTemplateId?.invoke(it) }
+        val module = templateId?.let { modules.get(it) } ?: return@mapNotNull null
+
+        // Реактор не потребляет энергию и работает всегда, пока стоит.
+        val isReactor = module.type == SlotType.REACTOR
+        val operating = isReactor || slot.isOperating
+
+        ActiveModule(
+            module = module,
+            efficiency = if (operating) slot.efficiency else 0f,
+            consumesEnergy = operating && !isReactor,
+        )
+    }
+
+    /**
+     * Применить эффективность к статам модуля.
+     *
+     * Округляем вниз: недокорм не может случайно дать больше нормы,
+     * а форсаж 110% на стате 5 даёт 5 (а не 6) — чтобы числа были предсказуемы.
+     */
+    private fun scaled(value: Int, efficiency: Float): Int =
+        (value * efficiency).toInt()
+
+    /**
+     * Зависит ли стат от выделенной энергии.
+     *
+     * Масштабируются «силовые» параметры: скорость, тяга, урон корпуса.
+     * Защита и радиусы сканера/локатора — бинарные: либо модуль работает,
+     * либо нет; недокорм их не ослабляет (иначе щит на 50% был бы бесполезен
+     * вдвойне — и поглощение, и ёмкость).
+     *
+     * @return `true` — масштабировать, `false` — как есть, `null` — не наш стат
+     */
+    private fun energyScaledKeys(key: String): Boolean? = when (key) {
+        "speed", "accel", "turn", "maxFuel", "repairRate" -> true
+        "maxHullHp", "maxShieldHp", "damageReduction",
+        "visibilityRadius", "scannerPercent", "grabRadius", "pullSpeed",
+        "energyCapacity" -> false
+        else -> null
     }
 
     private const val REDUCTION_KEY = "damageReduction"
