@@ -1,0 +1,162 @@
+package org.oncraft.app.ship
+
+import org.oncraft.inventory.model.Inventory
+import org.oncraft.ship.model.ShipInstance
+
+/**
+ * Где игрок физически находится и что ему там можно.
+ *
+ * Решение 2026-10-21: менять лоадаут (install / uninstall / swap) можно **только**
+ * на станции, планете или луне. В открытом космосе — нельзя.
+ */
+sealed interface DockingContext {
+
+    /** Стыковка/посадка на станцию или планету. */
+    data class Docked(
+        /** id станции/планеты/луны — ключ для локального инвентаря. */
+        val locationId: String,
+        val kind: DockingKind,
+    ) : DockingContext
+
+    /** В полёте: менять лоадаут запрещено. */
+    data object InFlight : DockingContext
+
+    val isDocked: Boolean get() = this is Docked
+}
+
+enum class DockingKind {
+    STATION,
+    PLANET,
+    MOON,
+}
+
+/**
+ * Правила лоадаута и инвентаря.
+ *
+ * Инвентарь на локации **бесконечный** — иначе при перекладывании модулей
+ * можно потерять предметы. У каждой локации свой отдельный инвентарь,
+ * чтобы не было конфликтов «кто владеет стаком».
+ */
+object LoadoutRules {
+
+    /**
+     * Можно ли менять лоадаут.
+     *
+     * @return `null` — можно; иначе причина отказа (для UI/логов).
+     */
+    fun editBlockReason(
+        dock: DockingContext,
+        ship: ShipInstance,
+    ): String? = when {
+        !dock.isDocked -> "loadout can be changed only at a station, planet or moon"
+        !ship.hasHull -> "ship has no hull"
+        ship.speed <= 0 -> "ship cannot move: install an engine first"
+        else -> null
+    }
+
+    fun canEditLoadout(dock: DockingContext, ship: ShipInstance): Boolean =
+        editBlockReason(dock, ship) == null
+
+    /**
+     * Можно ли взлететь/прыгнуть.
+     *
+     * Без корпуса — нельзя (это маяк). С нулевой скоростью — нельзя:
+     * корабль не двигается без двигателя в ENGINE-слоте корпуса.
+     */
+    fun flightBlockReason(ship: ShipInstance): String? = when {
+        !ship.hasHull -> "no hull: cannot fly"
+        ship.speed <= 0 -> "speed is 0: install an engine"
+        else -> null
+    }
+
+    fun canFly(ship: ShipInstance): Boolean = flightBlockReason(ship) == null
+
+    /**
+     * Вместимость инвентаря для корабля.
+     *
+     * Корпус определяет предел массы: без корпуса вместимость 0.
+     * `null` = бесконечный инвентарь локации.
+     */
+    fun shipCapacity(ship: ShipInstance): Int = if (ship.hasHull) ship.cargoCapacity else 0
+
+    /**
+     * Хватит ли места в инвентаре корабля под [additional] единиц.
+     *
+     * Нужно при переносе модуля с локации на корабль: локации бесконечны,
+     * корабль — нет.
+     */
+    fun hasRoomInShip(ship: ShipInstance, inventory: Inventory, additional: Int): Boolean {
+        val capacity = shipCapacity(ship)
+        if (capacity <= 0) return false
+        val used = inventory.all().sumOf { it.count }
+        return used + additional <= capacity
+    }
+
+    /**
+     * Перенос предмета между инвентарями (корабль ↔ локация).
+     *
+     * Решение 2026-10-21: два инвентаря на локации — свой (корабля) и локации;
+     * игрок перетаскивает в обе стороны. Источник и приёмник передаются явно,
+     * чтобы не было двойного владения одним стаком.
+     *
+     * Правила:
+     *  - на локации можно брать/класть только при стыковке;
+     *  - в инвентарь корабля — только если есть место (предел массы корпуса);
+     *  - инвентарь локации бесконечный.
+     *
+     * @return `null`, если операция невалидна — вызывающий ничего не применяет.
+     */
+    fun transferToShip(
+        ship: ShipInstance,
+        shipInventory: Inventory,
+        locationInventory: Inventory,
+        instanceId: String,
+        count: Int = 1,
+        nowMs: Long,
+    ): Pair<Inventory, Inventory>? {
+        if (count <= 0) return null
+        val item = locationInventory.find(instanceId) ?: return null
+        if (item.count < count) return null
+        if (!hasRoomInShip(ship, shipInventory, count)) return null
+
+        val reduced = locationInventory.reduceInstance(instanceId, count)
+        if (!changed(locationInventory, reduced, instanceId)) return null
+
+        val newShipInv = shipInventory.add(item.copy(id = newInstanceId(item, count, nowMs), count = count))
+        return newShipInv to reduced
+    }
+
+    /**
+     * Перенос предмета с корабля на локацию (инвентарь локации — бесконечный).
+     *
+     * @return `null`, если операция невалидна.
+     */
+    fun transferToLocation(
+        shipInventory: Inventory,
+        locationInventory: Inventory,
+        instanceId: String,
+        count: Int = 1,
+        nowMs: Long,
+    ): Pair<Inventory, Inventory>? {
+        if (count <= 0) return null
+        val item = shipInventory.find(instanceId) ?: return null
+        if (item.count < count) return null
+
+        val reduced = shipInventory.reduceInstance(instanceId, count)
+        if (!changed(shipInventory, reduced, instanceId)) return null
+
+        val newLocationInv = locationInventory.add(
+            item.copy(id = newInstanceId(item, count, nowMs), count = count)
+        )
+        return reduced to newLocationInv
+    }
+
+    /** Уникальный id для вынимаемой части стака. */
+    private fun newInstanceId(item: org.oncraft.item.model.ItemInstance, count: Int, nowMs: Long): String =
+        if (item.count == count) item.id
+        else "${item.id}-take-$nowMs"
+
+    private fun changed(before: Inventory, after: Inventory, instanceId: String): Boolean =
+        before.slots.size != after.slots.size ||
+            before.slots[instanceId]?.count != after.slots[instanceId]?.count
+}

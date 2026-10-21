@@ -1946,6 +1946,32 @@ navState.currentFacilityId = null
                                 }
                             } else {
                                 val modules = root.registry.module.all().associateBy { it.id }
+                                // Решение 2026-10-21: лоадаут правится только на станции/планете/луне.
+                                // Докинг берём из экрана возврата: ShipScreen открыт либо из
+                                // Facility (станция), либо из Planet (планета/луна), либо из космоса.
+                                val shipReturnTo = (screen as? Screen.Ship)?.returnTo
+                                val dock: org.oncraft.app.ship.DockingContext = when (shipReturnTo) {
+                                    is Screen.Facility -> org.oncraft.app.ship.DockingContext.Docked(
+                                        locationId = shipReturnTo.facilityId,
+                                        kind = org.oncraft.app.ship.DockingKind.STATION,
+                                    )
+                                    is Screen.Planet -> {
+                                        // Луна или планета — по префиксу id в galaxy-контенте
+                                        // (контент галактики не доступен здесь без suspend-вызова).
+                                        val planetId = shipReturnTo.planetId
+                                        val kind = if (planetId.startsWith("moon")) {
+                                            org.oncraft.app.ship.DockingKind.MOON
+                                        } else {
+                                            org.oncraft.app.ship.DockingKind.PLANET
+                                        }
+                                        org.oncraft.app.ship.DockingContext.Docked(
+                                            locationId = planetId,
+                                            kind = kind,
+                                        )
+                                    }
+                                    else -> org.oncraft.app.ship.DockingContext.InFlight
+                                }
+                                val loadoutBlock = org.oncraft.app.ship.LoadoutRules.editBlockReason(dock, ship)
                                 ShipScreen(
                                     ship = ship,
                                     modules = modules,
@@ -1963,6 +1989,7 @@ navState.currentFacilityId = null
                                                 slotIndex = slotIndex,
                                                 instanceId = instanceId,
                                                 modules = root.registry.module,
+                                                dock = dock,
                                             ) ?: return@launch
 
                                             val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
@@ -1999,6 +2026,7 @@ navState.currentFacilityId = null
                                                 inventory = ps.inventory,
                                                 slotIndex = slotIndex,
                                                 nowMs = System.currentTimeMillis(),
+                                                dock = dock,
                                             ) ?: return@launch
 
                                             val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
@@ -2034,6 +2062,7 @@ navState.currentFacilityId = null
                                                 slotIndex = slotIndex,
                                                 newInstanceId = newInstanceId,
                                                 nowMs = System.currentTimeMillis(),
+                                                dock = dock,
                                             ) ?: return@launch
 
                                             val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
@@ -2065,6 +2094,7 @@ navState.currentFacilityId = null
                                                 ship = curShip,
                                                 fromIndex = fromIndex,
                                                 toIndex = toIndex,
+                                                dock = dock,
                                             ) ?: return@launch
 
                                             val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
@@ -2102,6 +2132,7 @@ navState.currentFacilityId = null
                                                 val unlocked = org.oncraft.app.ship.ShipLoadoutService.unlockSlot(
                                                     ship = curShip,
                                                     slotIndex = slotIndex,
+                                                    dock = dock,
                                                 ) ?: return@launch
                                                  val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
                                                      ship = unlocked,

@@ -23,6 +23,8 @@ import kotlin.test.assertTrue
  */
 class ShipLoadoutServiceTest {
 
+    private val DOCKED = DockingContext.Docked("loc", DockingKind.STATION)
+
     private fun module(id: String, type: SlotType, mass: Int = 1) = ModuleBlueprint(
         id = id,
         name = id,
@@ -39,8 +41,11 @@ class ShipLoadoutServiceTest {
 
     private fun ship(vararg slots: Slot) = ShipInstance(
         id = "ship1", templateId = "tpl", name = "Ship",
+        // Решение 2026-10-21: без корпуса лоадаут править нельзя и корабль не летает,
+        // поэтому фикстура всегда с корпусом и ненулевой скоростью.
+        hullId = "hull_mk1",
         hullHp = 100, maxHullHp = 100, shieldHp = 50, maxShieldHp = 50,
-        fuel = 20.0, maxFuel = 20.0, cargoCapacity = 10, speed = 5,
+        fuel = 20.0, maxFuel = 20.0, cargoCapacity = 200, speed = 5,
         slots = slots.toList(),
     )
 
@@ -57,6 +62,7 @@ class ShipLoadoutServiceTest {
             slotIndex = 0,
             instanceId = "inst-1",
             modules = registry(),
+            dock = DOCKED,
         )
 
         assertNotNull(result, "valid install must succeed")
@@ -74,6 +80,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.install(
             ship = ship(weaponSlot(0)), inventory = inv,
             slotIndex = 0, instanceId = "inst-1", modules = registry(),
+            dock = DOCKED,
         )
 
         assertNotNull(result)
@@ -86,6 +93,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.install(
             ship = ship(weaponSlot(0).withModule("laser_mk1")), inventory = inv,
             slotIndex = 0, instanceId = "inst-2", modules = registry(),
+            dock = DOCKED,
         )
 
         assertNull(result, "occupied slot must reject install")
@@ -97,6 +105,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.install(
             ship = ship(Slot(type = SlotType.WEAPON, index = 0, locked = true)), inventory = inv,
             slotIndex = 0, instanceId = "inst-1", modules = registry(),
+            dock = DOCKED,
         )
 
         assertNull(result)
@@ -108,6 +117,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.install(
             ship = ship(weaponSlot(0)), inventory = inv,
             slotIndex = 0, instanceId = "inst-1", modules = registry(),
+            dock = DOCKED,
         )
 
         assertNull(result, "shield must not go into a weapon slot")
@@ -118,6 +128,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.install(
             ship = ship(weaponSlot(0)), inventory = Inventory(),
             slotIndex = 0, instanceId = "does-not-exist", modules = registry(),
+            dock = DOCKED,
         )
 
         assertNull(result)
@@ -132,6 +143,7 @@ class ShipLoadoutServiceTest {
             inventory = Inventory(),
             slotIndex = 0,
             nowMs = 1000L,
+            dock = DOCKED,
         )
 
         assertNotNull(result)
@@ -144,6 +156,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.uninstall(
             ship = ship(weaponSlot(0)), inventory = Inventory(),
             slotIndex = 0, nowMs = 1000L,
+            dock = DOCKED,
         )
 
         assertNull(result)
@@ -160,6 +173,7 @@ class ShipLoadoutServiceTest {
             slotIndex = 0,
             newInstanceId = "inst-new",
             nowMs = 2000L,
+            dock = DOCKED,
         )
 
         assertNotNull(result)
@@ -174,6 +188,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.swap(
             ship = ship(weaponSlot(0)), inventory = inv,
             slotIndex = 0, newInstanceId = "inst-new", nowMs = 2000L,
+            dock = DOCKED,
         )
 
         assertNull(result, "swap requires an occupied slot")
@@ -185,6 +200,7 @@ class ShipLoadoutServiceTest {
             ship = ship(weaponSlot(0).withModule("laser_mk1")),
             inventory = Inventory(),
             slotIndex = 0, newInstanceId = "missing", nowMs = 2000L,
+            dock = DOCKED,
         )
 
         assertNull(result)
@@ -201,6 +217,7 @@ class ShipLoadoutServiceTest {
             ),
             fromIndex = 0,
             toIndex = 1,
+            dock = DOCKED,
         )
 
         assertNotNull(moved)
@@ -217,6 +234,7 @@ class ShipLoadoutServiceTest {
             ),
             fromIndex = 0,
             toIndex = 1,
+            dock = DOCKED,
         )
 
         assertNotNull(moved)
@@ -230,6 +248,7 @@ class ShipLoadoutServiceTest {
             ship = ship(weaponSlot(0), weaponSlot(1)),
             fromIndex = 0,
             toIndex = 1,
+            dock = DOCKED,
         )
 
         assertNull(moved)
@@ -241,6 +260,7 @@ class ShipLoadoutServiceTest {
             ship = ship(weaponSlot(0).withModule("laser_mk1")),
             fromIndex = 0,
             toIndex = 42,
+            dock = DOCKED,
         )
 
         assertNull(moved)
@@ -253,6 +273,7 @@ class ShipLoadoutServiceTest {
         val unlocked = ShipLoadoutService.unlockSlot(
             ship = ship(Slot(type = SlotType.WEAPON, index = 0, locked = true, unlockCost = 500)),
             slotIndex = 0,
+            dock = DOCKED,
         )
 
         assertNotNull(unlocked)
@@ -263,7 +284,7 @@ class ShipLoadoutServiceTest {
 
     @Test
     fun `unlock rejected for already unlocked slot`() {
-        val result = ShipLoadoutService.unlockSlot(ship(weaponSlot(0)), slotIndex = 0)
+        val result = ShipLoadoutService.unlockSlot(ship(weaponSlot(0)), slotIndex = 0, dock = DOCKED)
         assertNull(result)
     }
 }
