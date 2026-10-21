@@ -422,7 +422,7 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 - [ ] Прочитать [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) и ответить на §7 (5 открытых вопросов).
 - [ ] `INVENTORY` шаг 0 — ~~тест `ModuleWeaponResolver`~~ ✅ **СДЕЛАНО** (8 тестов)
 - [ ] `INVENTORY` шаг 1 — единый расчёт статов — 🟡 **СРЕЗ 1 СДЕЛАН** (`StatModifier`+`StatOp`, `ShipStatsCalculator`, 13 тестов, паритет со старым путём). Осталось: перевести `ShipStatsRecomputer`, миграция контента и сейвов.
-- [ ] `INVENTORY` шаг 2 — доменные операции над слотами — 🟡 **СЕРВИС ГОТОВ** (`ShipLoadoutService`, 17 тестов). Осталось переключить UI и §3.8.
+- [ ] `INVENTORY` шаг 2 — доменные операции над слотами — ✅ **ЗАКРЫТ** (`ShipLoadoutService`, 17 тестов, UI переведён). Остался только §3.8 (возврат модулей при смене корпуса).
 - [ ] Playtest TD-22c: реальный бой → лут → RMB-подбор → inventory.
 - [ ] TD-22-reputation-adapter-leak, TD-22-mass-ui, TD-86b — быстрые фиксы по пути.
 - [ ] Коммиты по одному.
