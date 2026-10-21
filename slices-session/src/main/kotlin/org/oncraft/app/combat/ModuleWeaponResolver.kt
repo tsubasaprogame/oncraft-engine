@@ -22,12 +22,16 @@ import org.oncraft.ship.model.ShipInstance
  * @param instanceTemplateId резолвер `instanceId -> templateId`. Нужен потому,
  *   что `ShipInstance` не хранит inventory: слот знает только id инстанса.
  *   `null` — режим без поддержки инстансов (legacy-путь).
+ * @param instanceDurability резолвер `instanceId -> прочность`. Нужен, чтобы
+ *   сломанный модуль (`0`) не стрелял даже при включённом слоте.
+ *   `null` — прочность не отслеживается, модуль считается живым.
  *
- * Post-MVP: проверять HP слота, энергопотребление, перезарядку.
+ * Post-MVP: проверять энергопотребление, перезарядку.
  */
 class ModuleWeaponResolver(
     private val moduleRegistry: ModuleRegistry,
     private val instanceTemplateId: ((String) -> String?)? = null,
+    private val instanceDurability: ((String) -> Int?)? = null,
 ) : WeaponResolver {
 
     override fun weaponsFor(ship: ShipInstance): List<ResolvedWeapon> {
@@ -36,10 +40,25 @@ class ModuleWeaponResolver(
             val moduleId = slot.templateIdOf(instanceTemplateId) ?: continue
             val bp = moduleRegistry.get(moduleId) ?: continue
             val spec = bp.weaponSpec ?: continue
+
+            // Решение 2026-10-21: управление энергией действует и в бою.
+            // Выключенное/обесточенное оружие не стреляет; недокорм и форсаж
+            // масштабируют урон так же, как статы корабля.
+            if (!slot.isOperating) continue
+
+            // Сломанный модуль не работает, даже если слот включён.
+            val durability = slot.moduleInstanceId?.let { instanceDurability?.invoke(it) }
+            if (durability != null && durability <= 0) continue
+
+            // При сильном недокорме урон округляется вниз — такое оружие
+            // не должно тратить такт на выстрел нулём.
+            val effectiveDamage = (spec.damage * slot.efficiency).toInt()
+            if (effectiveDamage <= 0) continue
+
             result += ResolvedWeapon(
                 slotIndex = slot.index,
                 moduleId = moduleId,
-                damage = spec.damage,
+                damage = effectiveDamage,
                 range = spec.range,
                 initiative = spec.initiative
             )

@@ -176,6 +176,12 @@ data class SessionSlices(
                         ?.value as? PlayerState.Active
                     active?.inventory?.find(instanceId)?.templateId
                 },
+                // Сломанный модуль (прочность 0) не стреляет, даже если включён.
+                instanceDurability = { instanceId ->
+                    val active = (runBlocking { playerEngine.current() } as? Result.Success)
+                        ?.value as? PlayerState.Active
+                    active?.inventory?.find(instanceId)?.durability
+                },
             )
 
             val dialogueActionApplier = player.dialogueActionApplierFactory(

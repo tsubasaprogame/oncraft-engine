@@ -175,6 +175,38 @@ object LoadoutRules {
     }
 
     /**
+     * Износ модуля за один такт.
+     *
+     * Решение 2026-10-21: износ идёт **только при форсаже** (`allocation > 100`).
+     * При недокорме модуль работает слабее, но не изнашивается — это выбор игрока
+     * сэкономить энергию, и наказывать его износом было бы странно.
+     *
+     * Сила износа пропорциональна перегрузу: при 150% — половина от `wearRate`,
+     * при 200% — полный `wearRate`.
+     *
+     * @return сколько единиц прочности теряется за такт (0 — не изнашивается)
+     */
+    fun wearPerTick(
+        slot: org.oncraft.entity.model.Slot,
+        wearRate: Int,
+    ): Int {
+        if (!slot.isOperating || !slot.isOverdriven) return 0
+        if (wearRate <= 0) return 0
+        val overdrive = slot.energyAllocation - org.oncraft.entity.model.Slot.DEFAULT_ALLOCATION
+        // 100 — полный диапазон форсажа (100% -> 200%).
+        return (wearRate * overdrive) / org.oncraft.entity.model.Slot.DEFAULT_ALLOCATION
+    }
+
+    /**
+     * Сломан ли модуль: прочность на нуле.
+     *
+     * Сломанный модуль остаётся в слоте, но не работает и помечается красным
+     * в интерфейсе (решение 2026-10-21).
+     */
+    fun isBroken(remainingDurability: Int?): Boolean =
+        remainingDurability != null && remainingDurability <= 0
+
+    /**
      * Вместимость инвентаря для корабля.
      *
      * Корпус определяет предел массы: без корпуса вместимость 0.
