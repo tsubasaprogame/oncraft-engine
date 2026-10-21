@@ -52,7 +52,7 @@
 | **TD-50** | TD-50-blueprint-composition.md | «реализация не начата» | **НЕ НАЧАТ** | `BlueprintComposition` — 0 вхождений. Blueprint'ы плоские, композиции нет |
 | **TD-63** | TD-63-design.md | «шаги 1-4 сделаны, шаг 5 не начат» | **ЗАКРЫТ** | `WorldPhase` — 57 вхождений, `startTurn()` в `slices-session/.../app/system/SystemSession.kt:486`, `tryAutoContinueTurn()` в `:617`. Шаг 5 (слияние боя) выполнен: `class CombatSession` — **0 вхождений**, `worldPhase` живёт в `SystemSession` |
 | **TD-65** | TD-65-design.md | «design» | **ЧАСТИЧНО** | База есть (`WorldPhase`, приказы в PLANNING). Управление в космосе сделано (`input/`, KeyEventDispatcher). Не сделано: полный Sims/RTS-стиль приказов |
-| **TD-73** | TD-73-main-split.md | «шаги 1-4 сделаны, 5-8 остались» | **ЧАСТИЧНО** | `nav/`, `state/`, `dialogue/`, `input/`, `render/`, `world/`, `systemmap/` — все созданы. `Main.kt` всё ещё ~2200 строк — шаги 5-8 (вынос экранов) не сделаны |
+| **TD-73** | TD-73-main-split.md | «шаги 1-4 сделаны, 5-8 остались» | **ЗАКРЫТ** | Экраны вынесены в `loadout/`, `combat/`, `activity/`, `market/`, `storage/`. `Main.kt` — **1624 строки** (было 2388): остались навигация, HUD, `TasksList`, `System/Planet/Facility/Dialogue` |
 | **TD-74** | TD-74-ui-architecture.md | «Шов 1 и 3 сделаны, Шов 2 частично» | **ЧАСТИЧНО** | `AssetResolver` есть (1). Швы: `nav/`, `state/` вынесены; `SystemMapView` в `systemmap/` |
 | **TD-78** | TD-78-npc-ai.md | «done 95%, остался шаг 8 — PIRATE» | **ЗАКРЫТ** | `NpcBehavior`, `NpcState`, `PursueConsideration` с пиратской логикой, `decidePirate` — 118 вхождений концепта. 13 тестов NPC AI |
 | **TD-79** | TD-79-live-traffic.md | «design (v1 — на ревью)» | **ЧАСТИЧНО** | Ангары + `busyUntilTick` есть (`NpcState`), вылет по таймеру реализован. `SystemSpawner` спавнит. ЛОD/агрегация — нет |
@@ -66,7 +66,7 @@
 | **TD-85** | TD-85-npc-spawn-fix.md | «📋 Documented (not fixed)» | **НЕ НАЧАТ** | `takeoffPosition`/`spawnOffset` — 0 вхождений. Гипотеза «tick не совпадает» не адресована |
 | **TD-86** | TD-86-pirate-convergence.md | «P0, reserve target» | **ЗАКРЫТ** | `reservedBy` + `reservationExpiresTick` в `NpcState.kt:47-60`, acquire/release в `NpcBehavior.kt:89-113`, `ReservationTest` |
 | **TD-87** | TD-87-faction-wars.md | «P1» | **НЕ НАЧАТ** | `FactionWar` — 0 вхождений. `isHostile` есть, но в спавне не используется |
-| **TD-88** | TD-88-tick-scheduler.md | «P1, блокирует чистоту боевого цикла» | **НЕ НАЧАТ** | `TickScheduler` — 0 вхождений. Периодические задачи размазаны по `CombatEngine.tick` |
+| **TD-88** | TD-88-tick-scheduler.md | «P1» | **НЕ НАЧАТ** | `TickScheduler` — 0 вхождений. Периодические задачи размазаны по `CombatEngine.tick`. Гейт снят 2026-10-21: делается с первым живым потребителем (бой или мир) |
 | **TD-89** | TD-89-reactive-quests.md | «P2» | **НЕ НАЧАТ** | `QuestTemplate` — 0 вхождений |
 | **TD-90** | TD-90-named-generic-npc.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `NpcSlot`/`namedNpc` — 0 вхождений |
 | **TD-91** | TD-91-llm-voice.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `VoiceProvider` — 0 вхождений |
@@ -105,7 +105,7 @@ TD-81-fix, TD-81-utility-ai, TD-82, TD-83, TD-86, TD-110, TD-audio
 
 | TD | Что сделано | Что осталось |
 |---|---|---|
-| **TD-20** | `resolveFire`, `Shot`, `CombatPlan`, `CombatPhase`, `AIPilot`, `ModuleWeaponResolver` | 20.2 энергия, 20.3 повреждения модулей, 20.4 overdrive, 20.5 расширенный AI, 20.6 Plan/Resolution-цикл. Фазовая машина (TD-156) |
+| **TD-20** | `resolveFire`, `Shot`, `CombatPlan`, `CombatPhase`, `AIPilot`, `ModuleWeaponResolver` | 20.2 энергия, 20.3 повреждения модулей, 20.4 overdrive, 20.5 расширенный AI, 20.6 Plan/Resolution-цикл. **Фазовая машина (TD-156) есть**: `SystemSession` переключает `PLANNING/RESOLVING/IDLE` |
 | **TD-65** | `WorldPhase`, приказы в PLANNING, `input/` | Полный Sims/RTS-стиль приказов |
 | **TD-73** | `nav/`, `state/`, `dialogue/`, `input/` вынесены | Шаги 5-8: `Main.kt` всё ещё ~2200 строк |
 | **TD-74** | `AssetResolver`, `nav/`, `state/`, `systemmap/` | Шов 2 (экран системы) полностью |
