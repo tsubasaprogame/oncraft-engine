@@ -161,8 +161,10 @@ data class RootSlices(
 - Корпус — **единственный** источник статов: HP, щит, слоты, масса.
   `HullBlueprint.baseHullHp/baseShieldHp/baseMass/maxMass/providesSlots`.
 - `ShipInstance.hullId: String?` — `null` = маяк без корпуса: все статы 0, летать нельзя.
-- Корпус — **слот в центре** (`SlotType.HULL`), всегда занят самим корпусом.
-  Снять можно только на станции/планете/луне (`LoadoutRules.canChangeHull`).
+- Корпус — **слот в центре** (`SlotType.HULL`) у **всех пяти** корпусов,
+  всегда занят самим корпусом. Снять можно только на станции/планете/луне
+  (`LoadoutRules.canChangeHull`); реактор в центре не стоит — он рядом.
+  Закреплено тестом `HullCentreSlotTest` (читает `content/hulls/`).
 - **Реактор** — обычный модуль (`reactor_mk1..3`, `SlotType.REACTOR`):
   `stats["energyCapacity"]` даёт энергию, `energyCost` модулей тратит её за такт.
   Без реактора энергия 0 — `LoadoutRules.energyBlockReason`.

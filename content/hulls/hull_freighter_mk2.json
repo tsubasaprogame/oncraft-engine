@@ -1,7 +1,7 @@
 {
   "id": "hull_freighter_mk2",
   "name": "Freighter Hull Mk II",
-  "description": "Тяжёлый грузовой корпус. 9 слотов с 4 CARGO, 350 HP, 120 щита, 500 массы.",
+  "description": "Тяжёлый грузовой корпус. 10 слотов с 4 CARGO, 350 HP, 120 щита, 500 массы. Корпус в центре.",
   "tier": 2,
   "baseHullHp": 350,
   "baseShieldHp": 120,
@@ -12,9 +12,10 @@
   "providesSlots": [
     { "type": "WEAPON",  "index": 0, "x":  0, "y": -1 },
     { "type": "SHIELD",  "index": 1, "x":  1, "y": -1 },
-    { "type": "ENGINE",  "index": 2, "x":  0, "y":  0 },
+    { "type": "ENGINE",  "index": 2, "x": -1, "y":  1 },
     { "type": "FUEL",    "index": 3, "x": -1, "y":  0 },
     { "type": "REACTOR", "index": 4, "x":  1, "y":  0 },
+    { "type": "HULL",    "index": 9, "x":  0, "y":  0 },
     { "type": "CARGO",   "index": 5, "x":  0, "y":  1 },
     { "type": "CARGO",   "index": 6, "x":  1, "y":  1 },
     { "type": "CARGO",   "index": 7, "x": -1, "y":  1 },

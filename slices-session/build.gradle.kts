@@ -38,3 +38,9 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
 }
+
+tasks.test {
+    // HullCentreSlotTest читает реальный контент из content/hulls.
+    // Рабочий каталог теста — модуль, поэтому передаём корень явно.
+    systemProperty("oncraft.projectRoot", rootProject.projectDir.absolutePath)
+}

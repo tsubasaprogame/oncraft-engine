@@ -1,7 +1,7 @@
 {
   "id": "hull_courier_mk1",
   "name": "Courier Hull Mk I",
-  "description": "Быстрый курьерский корпус. 6 слотов с локатором, 150 HP, 80 щита, 150 массы.",
+  "description": "Быстрый курьерский корпус. 7 слотов с локатором, 150 HP, 80 щита, 150 массы. Корпус в центре.",
   "tier": 1,
   "baseHullHp": 150,
   "baseShieldHp": 80,
@@ -14,8 +14,9 @@
     { "type": "WEAPON",  "index": 1, "x":  0, "y":  1 },
     { "type": "SHIELD",  "index": 2, "x": -1, "y":  0 },
     { "type": "ENGINE",  "index": 3, "x":  1, "y":  0 },
-    { "type": "REACTOR", "index": 4, "x":  0, "y":  0 },
-    { "type": "LOCATOR", "index": 5, "x":  1, "y": -1 }
+    { "type": "HULL",    "index": 4, "x":  0, "y":  0 },
+    { "type": "LOCATOR", "index": 5, "x":  1, "y": -1 },
+    { "type": "REACTOR", "index": 6, "x": -1, "y":  1 }
   ],
   "image": { "custom": "ships/hull_courier_mk1.png" }
 }
