@@ -4,6 +4,7 @@
   "description": "Средний корпус. 7 слотов, +100 HP.",
   "tier": 2,
   "baseHullHp": 100,
+  "baseShieldHp": 80,
   "baseMass": 60,
   "maxMass": 180,
   "allowOverload": true,

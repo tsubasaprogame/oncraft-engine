@@ -64,15 +64,18 @@ class BlueprintSpawner(
             val hull = hullRegistry.get(hullIdNonNull)
             if (hull != null) {
                 val template = templates.get(blueprint.templateId) as? ShipTemplate
+                // Решение 2026-10-21: щит — от корпуса, а не от шаблона.
+                // ShipTemplate.shieldHp больше не читается (вариант C).
                 val baseShip = if (template != null) {
                     ShipFactory.create(template, customName = blueprint.customName)
+                        .copy(shieldHp = hull.baseShieldHp, maxShieldHp = hull.baseShieldHp)
                 } else {
                     org.oncraft.ship.model.ShipInstance(
                         id = ShipFactory.newId(),
                         templateId = blueprint.templateId,
                         name = blueprint.customName ?: blueprint.templateId,
                         hullHp = hull.baseHullHp, maxHullHp = hull.baseHullHp,
-                        shieldHp = 0, maxShieldHp = 0,
+                        shieldHp = hull.baseShieldHp, maxShieldHp = hull.baseShieldHp,
                         fuel = 20.0, maxFuel = 20.0,
                         cargoCapacity = hull.baseHullHp, speed = 5,
                         stats = emptyMap()

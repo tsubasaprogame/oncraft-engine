@@ -8,13 +8,21 @@ import org.oncraft.entity.model.SlotDef
 /**
  * TD-22-hull-slots: blueprint корпуса корабля.
  *
- * Hull — носитель слотов (SR2-модель). Определяет:
- *  - какие слоты есть у корабля (providesSlots),
- *  - базовый HP корпуса (baseHullHp),
+ * Hull — носитель слотов (SR2-модель) и **единственный источник истины**
+ * для базовых статов корабля. Определяет:
+ *  - какие слоты есть у корабля (providesSlots) — гексы вокруг корпуса;
+ *  - базовый HP корпуса (baseHullHp);
+ *  - базовый щит (baseShieldHp) — переехал сюда из `ShipTemplate`;
+ *  - базовую и максимальную массу (baseMass / maxMass);
+ *  - разрешён ли перегруз (allowOverload);
  *  - визуал (image).
  *
- * Hull НЕ модуль — не ставится в слот, не занимает место.
- * ShipInstance.hullId ссылается напрямую.
+ * Hull — не модуль: не ставится в слот, места не занимает.
+ * `ShipInstance.hullId` ссылается напрямую и может быть `null`.
+ *
+ * **Без корпуса** корабль существует, но не летает: статы нулевые, слотов нет
+ * (см. `ShipStatsCalculator`, ветка no-hull). Это нужно для маяка погибшего
+ * игрока и для NPC, живущих вне корабля.
  */
 data class HullBlueprint @JsonCreator constructor(
     @JsonProperty("id") val id: String,
@@ -22,6 +30,7 @@ data class HullBlueprint @JsonCreator constructor(
     @JsonProperty("description") val description: String = "",
     @JsonProperty("tier") val tier: Int = 1,
     @JsonProperty("baseHullHp") val baseHullHp: Int = 100,
+    @JsonProperty("baseShieldHp") val baseShieldHp: Int = 0,
     @JsonProperty("baseMass") val baseMass: Int = 40,
     @JsonProperty("maxMass") val maxMass: Int = 100,
     @JsonProperty("allowOverload") val allowOverload: Boolean = false,

@@ -2,6 +2,7 @@ package org.oncraft.app.ship
 
 import org.oncraft.stat.model.StatModifier
 import org.oncraft.stat.model.StatOp
+import org.oncraft.blueprint.model.HullBlueprint
 import org.oncraft.blueprint.model.ModuleBlueprint
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
@@ -144,6 +145,51 @@ object ShipStatsCalculator {
             acc += v * 0.5.pow(i.toDouble())
         }
         return acc.toInt().coerceAtLeast(floor)
+    }
+
+    /**
+     * Расчёт от корпуса — основной путь после решения 2026-10-21.
+     *
+     * Корпус — единственный источник базовых статов:
+     * слоты, `baseHullHp`, `baseShieldHp`, `baseMass`, `maxMass`, `allowOverload`.
+     *
+     * **`hull == null` — корабль без корпуса.** Все статы нулевые, слотов нет.
+     * Корабль существует (маяк погибшего игрока, NPC вне корабля), но не летает —
+     * проверка лётности живёт в сессии, а не здесь.
+     */
+    fun calculate(
+        hull: HullBlueprint?,
+        modules: ModuleRegistry,
+        instanceTemplateId: ((String) -> String?)? = null,
+        overloadMode: String = "hull",
+    ): ShipDerivedStats {
+        if (hull == null) {
+            return ShipDerivedStats(
+                speed = 0, accel = 0, turn = 0,
+                maxHullHp = 0, maxShieldHp = 0, maxFuel = 0,
+                cargoCapacity = 0, damageReduction = 0,
+                interactionRadius = 0, scannerPercent = 0,
+                grabRadius = 0, pullSpeed = 0,
+                energyCapacity = 0, energyPerTurn = 0,
+                totalMass = 0, maxMass = 0,
+                massFactor = 0.0f, overloaded = false,
+            )
+        }
+        return calculate(
+            slots = hull.providesSlots.map {
+                Slot(type = it.type, index = it.index, x = it.x, y = it.y)
+            },
+            modules = modules,
+            baseSpeed = 0,
+            baseMaxHullHp = hull.baseHullHp,
+            baseMaxShieldHp = hull.baseShieldHp,
+            baseMaxFuel = 0,
+            baseMass = hull.baseMass,
+            maxMass = hull.maxMass,
+            allowOverload = hull.allowOverload,
+            instanceTemplateId = instanceTemplateId,
+            overloadMode = overloadMode,
+        )
     }
 
     /**

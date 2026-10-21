@@ -102,8 +102,10 @@ class SystemSpawner(
 
         // TD-22-hull-slots: если NPC использует hull — recompute (slots уже из hull,
         // но нужно посчитать HP/shield/scanner/locator из модулей).
-        val recomputed = if (rawShip.hullId.isNotBlank()) {
-            val hull = hullRegistry.get(rawShip.hullId)
+        // hullId может быть null — тогда корабль без корпуса, recompute не нужен.
+        val hullIdValue = rawShip.hullId
+        val recomputed = if (!hullIdValue.isNullOrBlank()) {
+            val hull = hullRegistry.get(hullIdValue)
             val template = templateRegistry.get(rawShip.templateId) as? org.oncraft.template.model.ShipTemplate
             ShipStatsRecomputer.recompute(
                 ship = rawShip,

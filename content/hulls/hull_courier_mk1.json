@@ -4,6 +4,7 @@
   "description": "Быстрый курьерский корпус. 6 слотов с локатором.",
   "tier": 1,
   "baseHullHp": 50,
+  "baseShieldHp": 30,
   "baseMass": 25,
   "maxMass": 90,
   "allowOverload": true,
