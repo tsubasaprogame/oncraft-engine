@@ -1,6 +1,6 @@
 # TD-REGISTRY — фактический статус всех TD
 
-**Дата ревизии:** 2026-10-20
+**Дата ревизии:** 2026-10-21 (частичная)
 **Метод:** для каждого TD прочитан заявленный статус в самом документе (гипотеза),
 затем гипотеза проверена по коду через поиск ключевых символов, названных в TD.
 Где TD ссылается на коммиты — проверялся `git log`. Статус в самих TD-документах
@@ -19,7 +19,7 @@
 - **TD-234** — VerticalScrollbar в терминале (тёмная тема) — ЗАКРЫТ
 
 Опорные факты, принятые без перепроверки:
-- `./gradlew test` зелёный: **1321 тест, ~40 модулей, 0 падений**.
+- `./gradlew test` зелёный: **1461 тест, ~41 модуль, 0 падений**.
 - TD-110 закрыт — legacy missions/quests удалены полностью.
 - TD-116..125 закрыты (stat/social/finale/UI квестов).
 - TD-142 закрыт, TD-144/145 закрыты, TD-152 — решение, TD-153 — блокер.
@@ -95,17 +95,18 @@
 | **TD-115** | TD-115-session-render-cleanup.md | «open, 2-3 ч» | **ЧАСТИЧНО** | `prepareCombatTurn` — 2 вхождения (B0 не убран). Остальные пункты (B5, B6) — уточнять отдельно |
 | **TD-audio** | TD-audio-design.md | дизайн звука | **ЗАКРЫТ** | `AudioEngine` есть (1), используется в `QuestActivityScreen`, `SoundButton` |
 
-## Закрыто (28 TD)
+## Закрыто (34 TD)
 
 TD-4, TD-6b, TD-6c, TD-15, TD-18, TD-20.1 (MVP), TD-20.11, TD-21, TD-63, TD-78, TD-80-design,
 TD-81-fix, TD-81-utility-ai, TD-82, TD-83, TD-86, TD-110, TD-audio
-+ закрытые вне этой ревизии: TD-116..125, TD-142, TD-144, TD-145.
++ закрытые вне этой ревизии: TD-116..125, TD-142, TD-144, TD-145,
+TD-219, TD-220a, TD-220b, TD-232, TD-233, TD-234.
 
 ## Частично
 
 | TD | Что сделано | Что осталось |
 |---|---|---|
-| **TD-20** | `resolveFire`, `Shot`, `CombatPlan`, `CombatPhase`, `AIPilot`, `ModuleWeaponResolver` | 20.2 энергия, 20.3 повреждения модулей, 20.4 overdrive, 20.5 расширенный AI, 20.6 Plan/Resolution-цикл. **Фазовая машина (TD-156) есть**: `SystemSession` переключает `PLANNING/RESOLVING/IDLE` |
+| **TD-20** | `resolveFire`, `Shot`, `CombatPlan`, `CombatPhase`, `AIPilot`, `ModuleWeaponResolver` | 20.2 энергия, 20.3 повреждения модулей, 20.4 overdrive, 20.5 расширенный AI, 20.6 Plan/Resolution-цикл. **WorldPhase (SystemSession) работает; CombatState.tickRemaining/IDLE→PLANNING→RESOLVING — НЕ НАЧАТ (TD-156)** |
 | **TD-65** | `WorldPhase`, приказы в PLANNING, `input/` | Полный Sims/RTS-стиль приказов |
 | **TD-73** | `nav/`, `state/`, `dialogue/`, `input/` вынесены | Шаги 5-8: `Main.kt` всё ещё ~2200 строк |
 | **TD-74** | `AssetResolver`, `nav/`, `state/`, `systemmap/` | Шов 2 (экран системы) полностью |
@@ -169,12 +170,13 @@ TD-103 (Network), TD-104 (Voice Sync), TD-105 (Mobile), TD-106 (Web), TD-107 (St
 | **TD-233** | Фикс экрана финала | **ЗАКРЫТ**: UI выкидывал на экран деталей после завершения квеста. Исправлено чтением restoredFinaleType из PlayerState.flags перед сменой экрана. | ✅ Код в коммите |
 | **TD-234** | VerticalScrollbar в терминале | **ЗАКРЫТ**: добавлен видимый скроллбар с тёмной темой (ScrollbarStyle), исправлено обрезание длинных текстов. | ✅ Код в коммите |
 | **TD-73** | «in progress, шаги 5-8 остались» | Частично верно, но `Main.kt` ~2200 строк — прогресс меньше заявленного | 🔴 Документ завышает |
+| **AGENTS.md** | QuestEngine stub/QuestLoader в :slices-domain | **Удалён (TD-110)**: QuestEngine НЕ СУЩЕСТВУЕТ, QuestLoader не существует | 🔴 AGENTS.md врёт |
+| **AGENTS.md** | RootSlicesFacade — API-слой для UI | **Удалён (TD-110 cleanup)**: RootSlicesFacade НЕ СУЩЕСТВУЕТ, API через RootSlices напрямую | 🔴 AGENTS.md врёт |
+| **AGENTS.md** | ShipScreen — read-only ship info (TD-52 Фаза 1) | **689 строк полного лоадаута**: install/uninstall/swap/move/unlock/removeHull | 🔴 AGENTS.md занижает |
 
 ## Что делать дальше (5 пунктов для текущей фазы)
 
-1. **Инвентарь → шаг 0-1** по `docs/INVENTORY-ROADMAP.md`: тест на `ModuleWeaponResolver`
-   + единый расчёт статов (`StatModifier` с ADD/PERCENT/OVERRIDE). Без этого
-   WC3-герой и боевые модификаторы строить не на чем.
+1. **Инвентарь → шаг 1** по `docs/INVENTORY-ROADMAP.md`: шаг 0 ✅ (ModuleWeaponResolverTest, 8 тестов), шаг 2 ✅ (ShipLoadoutService). Шаг 1 — 2–2.5 дня (миграция Recomputer + 33 JSON, сейвы НЕ нужны, версия 1).
 2. **Фазовая машина боя (TD-156 / TD-20.6).** `tickRemaining` есть, переходов нет.
    Это дешёвый шаг (3–5 дней) и он разблокирует всё, что связано с `RESOLVING`.
 3. **TD-108a** (effect-слоты) — только после шага 1 инвентаря. Иначе баффы
