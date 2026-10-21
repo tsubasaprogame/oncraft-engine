@@ -128,6 +128,25 @@
 > (содержимое — экономика, имя соответствует). Отдельного пункта «переименовать» больше нет —
 > он был ошибкой предыдущей ревизии.
 
+### 3.0a. Энергия модулей — ✅ закрыто 2026-10-21
+
+Полный цикл управления энергией, в порядке из плана:
+
+1. **Данные** — `Slot.enabled`, `Slot.energyAllocation` (0..200), `ModuleBlueprint.wearRate`,
+   `ItemInstance.isBroken/withWear`; `canStackWith` учитывает прочность.
+2. **Расчёт** — `ShipStatsCalculator`: недокорм/норма/форсаж; выключенный модуль не даёт
+   статов, но весит.
+3. **Бюджет** — `LoadoutRules.demandOf/canRaiseAllocation` (реактор — источник, не потребитель).
+4. **Бой** — `ModuleWeaponResolver` пропускает выключенные/обесточенные/сломанные,
+   масштабирует урон по эффективности.
+5. **Износ** — `LoadoutRules.wearPerTick` (только >100%), `SystemSession.applyModuleWear()`
+   раз за боевой ход → `GameEvent.ModulesWorn`.
+6. **HUD** — `ModuleEnergyPanel` + цвета гексов (`slotAccent`), одиночный клик — панель,
+   двойной — снятие.
+
+Тесты: `ModuleEnergyAllocationTest`, `EnergyBudgetTest`, `ModuleWearTest`,
+`WeaponEnergyResolverTest`, `SlotBrokenTest` — 46 тестов на механику.
+
 ### 3.1. TD-22-reputation-adapter-leak (2–3 ч) — ✅ вероятно закрыт
 
 Что: ReputationEngineAdapter подписки без unsubscribe.

@@ -1,5 +1,6 @@
 package org.oncraft.app.ship
 
+import org.oncraft.entity.model.Slot
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.ship.model.ShipInstance
 
@@ -185,6 +186,32 @@ object LoadoutRules {
      * при 200% — полный `wearRate`.
      *
      * @return сколько единиц прочности теряется за такт (0 — не изнашивается)
+     */
+    private const val WEAR_START = 100
+
+    /**
+     * Сломан ли модуль в слоте по прочности инстанса (0 — сломан).
+     *
+     * Прочность живёт в `ItemInstance.durability`, слот хранит только ссылку,
+     * поэтому нужен резолвер `instanceId -> durability`. Без резолвера слот
+     * считается целым: лучше не показать поломку, чем показать ложную.
+     */
+    fun isSlotBroken(
+        slot: Slot,
+        instanceDurability: ((String) -> Int?)? = null,
+    ): Boolean {
+        if (slot.isEmpty) return false
+        val id = slot.moduleInstanceId ?: return false
+        val durability = instanceDurability?.invoke(id) ?: return false
+        return isBroken(durability)
+    }
+
+    /**
+     * Износ модуля за такт при форсаже (решение 2026-10-21).
+     *
+     * Изнашивается только превышение 100%: недокорм — осознанная экономия,
+     * наказывать её износом было бы ошибкой. 150% — половина `wearRate`,
+     * 200% — полный.
      */
     fun wearPerTick(
         slot: org.oncraft.entity.model.Slot,

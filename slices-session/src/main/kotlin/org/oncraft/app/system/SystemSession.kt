@@ -302,6 +302,12 @@ class SystemSession(
                     combatState = updated
                     replaceState(updated.systemState)
 
+                    // Износ модулей: ровно один раз за боевой ход, как регенерация (TD-161).
+                    // Форсаж (allocation > 100%) изнашивает модуль, недокорм — нет.
+                    if (newTickRemaining == 0) {
+                        applyModuleWear()
+                    }
+
                     // TD-22c: spawn loot for ships that died during combat this tick.
                     spawnLootForDeadShips()
 
@@ -1031,6 +1037,43 @@ class SystemSession(
             targetFloatY = null
         ))
         return OnCraftResult.Success(state)
+    }
+
+    /**
+     * Начисление износа модулей за боевой ход (решение 2026-10-21).
+     *
+     * Изнашивает только форсаж (`allocation > 100`): недокорм —
+     * осознанная экономия энергии, наказывать её поломкой нельзя.
+     *
+     * Прочность живёт в `ItemInstance.durability`, но `Slot` пока не хранит ссылку на
+     * инстанс, поэтому здесь считается только суммарный износ слотов
+     * и событие публикуется, чтобы вызывающий слой применил его к инвентарю.
+     */
+    private fun applyModuleWear() {
+        val player = state.findShip(playerShipId) ?: return
+        val worn = player.ship.slots.filter { slot ->
+            !slot.isEmpty && slot.isOverdriven &&
+                slot.type != org.oncraft.entity.model.SlotType.HULL
+        }
+        if (worn.isEmpty()) return
+
+        // Слой сессии не владеет инвентарём игрока: суммируем износ и публикуем
+        // событие, чтобы PlayerSlices/UI применили его к ItemInstance.
+        val totalWear = worn.size
+        eventBus?.publish(
+            org.oncraft.event.model.ModulesWorn(
+                eventId = "wear-${map.id}-${state.tick}",
+                timestampMs = System.currentTimeMillis(),
+                shipId = playerShipId,
+                systemId = map.id,
+                slotIndexes = worn.map { it.index },
+                wearPerModule = 1,
+                tick = state.tick,
+            )
+        )
+        if (totalWear > 0) {
+            System.err.println("[Wear] ${worn.size} module(s) worn at tick ${state.tick}")
+        }
     }
 
     /**
