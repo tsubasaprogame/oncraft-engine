@@ -2,7 +2,6 @@ package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -124,9 +123,12 @@ fun ShipScreen(
                 } else if (selectedModule != null) {
                     val modInstanceId = selectedModule!!
                     val moduleBp = inventory?.find(modInstanceId)?.templateId?.let { modules[it] }
-                    val typeMatch = moduleBp != null && moduleBp.type == slot.type
                     when {
-                        !typeMatch -> selectedModule = null
+                        // Модуль уже ушёл из инвентаря (например, только что установлен
+                        // drag-ом, а UI ещё не перерисовался). Молча сбрасываем выбор,
+                        // иначе следующий клик будет пытаться поставить несуществующий item.
+                        moduleBp == null -> selectedModule = null
+                        moduleBp.type != slot.type -> selectedModule = null
                         slot.isEmpty -> {
                             onInstall(slot.index, modInstanceId)
                             selectedModule = null
@@ -415,8 +417,11 @@ fun ShipScreen(
                                             },
                                             onDoubleTap = {
                                                 // Двойной клик — авто-установка в первый подходящий
-                                                // пустой слот. Если свободного нет, но есть занятый
-                                                // того же типа — заменяем в нём.
+                                                // пустой слот; если такого нет — замена в занятом.
+                                                //
+                                                // ВАЖНО: onTap в detectTapGestures вызывается только
+                                                // после того, как двойной тап НЕ состоялся — поэтому
+                                                // он не может «съесть» первый клик двойного.
                                                 val bp = modules[item.templateId]
                                                 if (bp != null) {
                                                     val free = ship.slots.firstOrNull {
@@ -455,6 +460,11 @@ fun ShipScreen(
                                                 // рисуется в ShipScreen Box → вычитаем верхнюю границу.
                                                 dragPosition = itemTopLeft - screenTopLeft + offset
                                                 hoverSlot = null
+                                                // Сброс click-выбора: иначе после drag остаётся
+                                                // «выбранный» модуль, и следующий клик по слоту
+                                                // делает swap вместо install (баг click-after-drag).
+                                                selectedModule = null
+                                                selectedSlot = null
                                             },
                                             onDragEnd = {
                                                 performDrop()
@@ -462,12 +472,17 @@ fun ShipScreen(
                                                 dragPosition = Offset.Zero
                                                 hoverSlot = null
                                                 panelHighlighted = false
+                                                // Drop уже применён — не оставляем ничего выбранным.
+                                                selectedModule = null
+                                                selectedSlot = null
                                             },
                                             onDragCancel = {
                                                 dragSource = null
                                                 dragPosition = Offset.Zero
                                                 hoverSlot = null
                                                 panelHighlighted = false
+                                                selectedModule = null
+                                                selectedSlot = null
                                             },
                                         ) { change, dragAmount ->
                                             change.consume()
@@ -681,8 +696,16 @@ private fun ShipCanvas(
                     .onGloballyPositioned { coords ->
                         onSlotBounds(slot.index, coords.boundsInRoot().topLeft)
                     }
-                    .clickable { onSlotClick(slot.index) }
-                    .pointerInput(slot.index, slot.moduleId, slot.locked, readOnly) {
+                    // ВАЖНО: clickable + detectDragGestures на одном элементе конфликтуют —
+                    // после перетаскивания clickable тоже срабатывает и делает лишний
+                    // uninstall/install (баг click-after-drag). Один pointerInput решает оба жеста.
+                    .pointerInput(slot.index, slot.moduleId, slot.moduleInstanceId, slot.locked, readOnly) {
+                        if (readOnly) return@pointerInput
+                        detectTapGestures(
+                            onTap = { onSlotClick(slot.index) },
+                        )
+                    }
+                    .pointerInput(slot.index, slot.moduleId, slot.moduleInstanceId, slot.locked, readOnly) {
                         if (readOnly) return@pointerInput
                         detectDragGestures(
                             onDragStart = { offset ->
