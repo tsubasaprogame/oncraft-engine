@@ -22,7 +22,7 @@ SessionSlices.load → RootSlices
 | **:slices-core** | EventBus, WorldClock, RNG, TickConfig | `CoreSlices`, `AppConfig`, `WorldClock` |
 | **:slices-content** | 14 FileXxxSource (JSON loading) | `ContentSlices`, `QuestActions` |
 | **:slices-registry** | Index/registry layer, content validation | `RegistrySlices`, `buildContentSnapshot`, `runValidators` |
-| **:slices-domain** | Game engines (mission, dialogue, galaxy, etc.) | `DomainSlices`, `QuestEngine`, `MultiplayerEngine` |
+| **:slices-domain** | Game engines (mission, dialogue, galaxy, etc.) | `DomainSlices`, `MultiplayerEngine` |
 | **:slices-player** | Player factories, settings | `PlayerSlices`, `SettingsStore`, `PlayerDialogueActionApplier` |
 | **:slices-session** | Runtime session, flight, combat, activities | `SessionSlices`, `SystemSession`, `ActivitySlices`, `ShipFactory` |
 | **:slices-root** | Root facade | `RootSlices.bootstrap()` |
@@ -57,7 +57,7 @@ SessionSlices.load → RootSlices
 ### :slices-domain
 
 8 engines: `missionEngine`, `dialogueEngine`, `galaxyEngine`, `reputationEngine`, `itemResolver`, `blueprintSpawner`, `multiplayerEngine`, `questEngine`.
-- `QuestEngine` uses stub `QuestLoader` (returns Result.Failure) — TODO TD-21
+- `QuestEngine` удалён (TD-110), `QuestLoader` не существует.
 - `MultiplayerEngine` initialized with `localPlayerId = "local_player"`
 
 ### :slices-player
@@ -112,7 +112,7 @@ data class RootSlices(
 )
 ```
 
-**RootSlicesFacade** — 25+ extension properties for UI (root.playerEngine, root.activityRegistry, root.sessionLoader и т.д.). Временный API-слой. Удалять партиями по ~5 свойств.
+**RootSlicesFacade** — УДАЛЁН (удалён при TD-110 cleanup). API через `RootSlices` напрямую.
 
 ### :session-api
 
@@ -259,13 +259,13 @@ data class RootSlices(
 - `SoundButton` instead of `Button` everywhere for clicks.
 - `navigateTo(...)` instead of `screen = ...` — unified crossfade path.
 - Screen types: `MainMenu`, `Galaxy`, `System`, `Planet`, `Facility`, `Dialogue`, `TasksList`, `ActivityDetail`, `Ship`, `Settings`.
-- `Screen.Ship(returnTo = Galaxy)` — new ship screen (TD-52 Фаза 1).
+- `Screen.Ship(returnTo = Galaxy)` — ship loadout screen (689 строк).
 
 ### Content
 - **1 bug = 1 commit.**
 - **Design note before complex TD.**
 - **Recon before visual fix.**
-- **GigaCode breaks `{}` on Write tool — use Edit for multi-file changes.**
+- **GigaCode breaks `{}` on Write tool — use Edit for multi-file changes (для GigaCode; для Claude/GPT — не актуально).**
 - **DO NOT use PowerShell for `.properties` / JSON / `.kt` / `.md`.**
 
 ### Build
@@ -287,8 +287,8 @@ data class RootSlices(
   `QuestActivityScreen` (с финалом и социалкой) и `ActivityDetailScreen`.
 - `ui-desktop/.../market/MarketHost.kt` — экран рынка (buy/sell по вкладкам).
 - `ui-desktop/.../storage/StorageHost.kt` — склад локации (обмен с трюмом).
-- `Main.kt` не содержит бизнес-логики экранов: только навигация,
-  HUD и сборка `RootSlices`.
+- `Main.kt` — 1624 строки, вынесены `loadout/`, `combat/`, `activity/`, `market/`, `storage/`.
+  Остались навигация, HUD, `TasksList`, `System/Planet/Facility/Dialogue`.
 
 ### Layer Rules (LayerRulesTest)
 - `:slices-domain/session/registry/content` do NOT import UI.
@@ -308,7 +308,7 @@ data class RootSlices(
 | `Dialogue` | NPC dialogue with choices | `Dialogue`, `DialogueContext` |
 | `TasksList` | Quests + Activities (Story/History/Work) | `ActivityRegistry` |
 | `ActivityDetail` | Single activity steps + reward | `Activity`, `ActivityState` |
-| `Ship` | Read-only ship info (TD-52 Фаза 1) | `ShipInstance`, `ModuleBlueprint[]` |
+| `Ship` | Полный лоадаут: install/uninstall/swap/move/unlock (689 строк) | `ShipInstance`, `ModuleBlueprint[]` |
 | `Settings` | Audio volumes + language | `AppSettings` |
 
 ## Navigation
@@ -317,3 +317,22 @@ data class RootSlices(
 - `data class <ScreenName>(val returnTo: Screen = Galaxy)` — each screen has return target
 - `navigateTo(target)` — crossfade transition (200ms fade → change → 400ms reveal)
 - `Animatable` + `drawWithContent` on root Column
+
+---
+
+## Reconciliation (2026-10-21)
+
+**Закрыто с прошлой ревизии:**
+- INVENTORY шаг 0 ✅ — `ModuleWeaponResolverTest` (8 тестов)
+- INVENTORY шаг 2 ✅ — `ShipLoadoutService` (install/uninstall/swap/move/unlock/removeHull), корпус=слот HULL, реактор=модуль
+- CombatEngineResolveFireTest ✅ — 9 тестов, WeaponFiredEvent дубль исправлен
+- TD-22-reputation-adapter-leak ✅ — адаптер AutoCloseable, SessionSlices AutoCloseable
+- TD-219 ✅ — Обучение в JSON (SET_FLAG tutorial_done)
+- TD-220a ✅ — Удалена кнопка "Прочитать лог"
+- TD-220b ✅ — Empty State в ChatLog
+- TD-232 ✅ — Переключатель СЦЕНА/АРХИВ → кнопка в ДЕЙСТВИЯ
+- TD-233 ✅ — Фикс экрана финала после завершения квеста
+- TD-234 ✅ — VerticalScrollbar в терминале
+- QuestEngine — УДАЛЁН (TD-110), QuestLoader не существует
+- RootSlicesFacade — УДАЛЁН (TD-110 cleanup)
+- ShipScreen — НЕ read-only, 689 строк полного лоадаута
