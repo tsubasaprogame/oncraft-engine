@@ -799,8 +799,7 @@ fun SystemMapView(
                     if (sprite != null) {
                         val headingDegrees = renderState.headingDegreesFor(
                             s.shipId,
-                            s.velocity.vx,
-                            s.velocity.vy
+                            s.heading
                         )
                         val alpha = when {
                             landingActive -> org.oncraft.combat.model.ShipPhaseAlpha.landing(landingProgress)
@@ -838,7 +837,7 @@ fun SystemMapView(
                     if (npcAlpha > 0.01f) {
                         val npcSprite = resolveShipSprite(s, assetRegistry, moduleRegistry, hullRegistry)
                         if (npcSprite != null) {
-                            val headingDegrees = renderState.headingDegreesFor(s.shipId, s.velocity.vx, s.velocity.vy)
+                            val headingDegrees = renderState.headingDegreesFor(s.shipId, s.heading)
                             val npcSize = 10f * pointScale * hullSizeMul(hullTierOf(s, hullRegistry))
                             val aspect = npcSprite.width.toFloat() / npcSprite.height.toFloat()
                             val dw = if (aspect >= 1f) npcSize else npcSize * aspect
@@ -1362,26 +1361,29 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEngineFlames(
     pointScale: Float,
     speedRatio: Float,
 ) {
-    if (speedRatio < 0.05f) return
     val engines = ship.ship.slots.filter {
-        it.type == org.oncraft.entity.model.SlotType.ENGINE && it.moduleId != null
+        it.type == org.oncraft.entity.model.SlotType.ENGINE &&
+            (it.moduleId != null || it.moduleInstanceId != null)
     }
     if (engines.isEmpty()) return
 
-    val speed = ship.velocity.magnitude
-    if (speed < 0.01) return
-
-    val backX = (-ship.velocity.vx / speed).toFloat()
-    val backY = (-ship.velocity.vy / speed).toFloat()
+    // Направление «назад» берём из КУРСА корабля, а не из скорости:
+    // при торможении или боковом сносе сопла должны смотреть строго назад.
+    val backX = (-kotlin.math.cos(ship.heading)).toFloat()
+    val backY = (-kotlin.math.sin(ship.heading)).toFloat()
     val perpX = -backY
     val perpY = backX
 
+    // На стоянке остаётся небольшой «тлеющий» факел, иначе движки выглядят мёртвыми.
+    val idleGlow = 0.18f
+    val intensity = (idleGlow + speedRatio * 0.82f).coerceIn(0f, 1f)
+
     engines.forEachIndexed { idx, engine ->
-        val tier = (engine.moduleId!!.substringAfterLast("mk", "1").toIntOrNull() ?: 1)
-            .coerceIn(1, 3)
+        val moduleId = engine.moduleId ?: engine.moduleInstanceId ?: "engine_mk1"
+        val tier = moduleId.substringAfterLast("mk", "1").toIntOrNull()?.coerceIn(1, 3) ?: 1
 
         val sideOffset = if (engines.size > 1) {
-            (idx - (engines.size - 1) / 2f) * 4f * pointScale
+            (idx - (engines.size - 1) / 2f) * 4.5f * pointScale
         } else 0f
 
         val nozzleX = pos.x + backX * 5f * pointScale + perpX * sideOffset
@@ -1392,16 +1394,25 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEngineFlames(
             2 -> androidx.compose.ui.graphics.Color(0xFF42A5F5)
             else -> androidx.compose.ui.graphics.Color(0xFFAB47BC)
         }
+        val coreColor = androidx.compose.ui.graphics.Color(0xFFFFFFFF)
 
-        for (i in 0 until tier) {
-            val dist = (i + 1) * 2.5f * pointScale
+        // Ядро факела — белое пятно у самого сопла, читается даже на мелком зуме.
+        drawCircle(
+            color = coreColor.copy(alpha = (intensity * 0.75f).coerceIn(0f, 1f)),
+            radius = (1.6f * pointScale * (0.5f + intensity * 0.5f)).coerceAtLeast(0.5f),
+            center = androidx.compose.ui.geometry.Offset(nozzleX, nozzleY),
+        )
+
+        val plumeLength = tier + 1
+        for (i in 0 until plumeLength) {
+            val dist = (i + 1) * 2.5f * pointScale * (0.6f + intensity * 0.8f)
             val fx = nozzleX + backX * dist
             val fy = nozzleY + backY * dist
-            val radius = (2.5f - i * 0.4f) * pointScale * (0.4f + speedRatio * 0.5f)
-            val alpha = ((1f - i * 0.22f).coerceAtLeast(0.4f) * speedRatio * 0.9f)
-            if (alpha < 0.05f) continue
+            val radius = (2.8f - i * 0.45f) * pointScale * (0.5f + intensity * 0.6f)
+            val alpha = ((1f - i * 0.2f).coerceAtLeast(0.35f) * intensity * 0.95f)
+            if (alpha < 0.04f) continue
             drawCircle(
-                color = baseColor.copy(alpha = alpha),
+                color = baseColor.copy(alpha = alpha.coerceIn(0f, 1f)),
                 radius = radius.coerceAtLeast(0.6f),
                 center = androidx.compose.ui.geometry.Offset(fx, fy),
             )
