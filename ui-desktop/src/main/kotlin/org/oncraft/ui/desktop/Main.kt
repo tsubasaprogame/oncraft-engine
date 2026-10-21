@@ -97,6 +97,12 @@ import org.oncraft.activity.model.FinaleResult
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.FinaleType
 
+/**
+ * INVENTORY-ROADMAP шаг 2: шаблон корабля игрока, от которого считается база статов
+ * при пересчёте лоадаута. Раньше строка была продублирована в пяти UI-callback'ах.
+ */
+private const val STARTER_SHIP_TEMPLATE = "starter_ship"
+
 fun main() = application {
     val windowState = rememberWindowState(
         size = DpSize(1400.dp, 900.dp),
@@ -1949,38 +1955,29 @@ navState.currentFacilityId = null
                                             val ps = (root.session.playerEngine.current() as? Result.Success)
                                                 ?.value as? PlayerState.Active ?: return@launch
                                             val curShip = ps.activeShip ?: return@launch
-                                            val item = ps.inventory.find(instanceId) ?: return@launch
 
-                                            // TD-22-fix: не перезапиѝывать занѝтый ѝлот.
-                                            val targetSlot = curShip.slots.firstOrNull { it.index == slotIndex } ?: return@launch
-                                            if (targetSlot.locked || !targetSlot.isEmpty) return@launch
-                                            val moduleBp = root.registry.module.get(item.templateId) ?: return@launch
-                                            if (moduleBp.type != targetSlot.type) return@launch
-
-                                            // TD-52 Ф2c-simple: уменьшаем ѝтак на 1, в ѝлот — templateId.
-                                            // Никаких singles: inventory ѝтакаетѝѝ автоматичеѝки.
-                                            val newInv = ps.inventory.reduceInstance(instanceId, 1)
-
-                                            // TD-22-fix: rollback — reduceInstance может быть no-op.
-                                            if (newInv.slots.size == ps.inventory.slots.size &&
-                                                ps.inventory.slots[instanceId]?.count == newInv.slots[instanceId]?.count
-                                            ) return@launch
-
-                                            val newSlots = curShip.slots.map {
-                                                if (it.index == slotIndex) it.withModule(item.templateId) else it
-                                            }
-                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                            // INVENTORY-ROADMAP шаг 2: логика в ShipLoadoutService.
+                                            val edit = org.oncraft.app.ship.ShipLoadoutService.install(
                                                 ship = curShip,
-                                                newSlots = newSlots,
+                                                inventory = ps.inventory,
+                                                slotIndex = slotIndex,
+                                                instanceId = instanceId,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
-                                                hull = root.registry.hull.get(curShip.hullId),
+                                            ) ?: return@launch
+
+                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
+                                                ship = edit.ship,
+                                                slots = edit.ship.slots,
+                                                modules = root.registry.module,
+                                                hulls = root.registry.hull,
+                                                templateId = STARTER_SHIP_TEMPLATE,
+                                                templates = { id -> root.registry.template.get(id) },
                                                 overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
-                                                inventory = newInv,
+                                                inventory = edit.inventory,
                                                 version = ps.version + 1,
                                             )
                                             root.session.playerEngine.restore(newState)
@@ -1994,30 +1991,29 @@ navState.currentFacilityId = null
                                             val slot = curShip.slots.firstOrNull { it.index == slotIndex }
                                                 ?: return@launch
 
-                                            val templateId = slot.moduleId ?: return@launch
+                                            if (slot.moduleId == null) return@launch
 
-                                            // TD-52 Ф2c-simple: возвращаем в inventory как single.
-                                            // add() ѝам ѝмёржит ѝо ѝтаком через canStackWith.
-                                            val newId = "inst-${templateId}-${System.currentTimeMillis()}"
-                                            val newInv = ps.inventory.add(
-                                                org.oncraft.item.model.ItemInstance.single(newId, templateId)
-                                            )
-
-                                            val newSlots = curShip.slots.map {
-                                                if (it.index == slotIndex) it.cleared() else it
-                                            }
-                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                            // INVENTORY-ROADMAP шаг 2: логика в ShipLoadoutService.
+                                            val edit = org.oncraft.app.ship.ShipLoadoutService.uninstall(
                                                 ship = curShip,
-                                                newSlots = newSlots,
+                                                inventory = ps.inventory,
+                                                slotIndex = slotIndex,
+                                                nowMs = System.currentTimeMillis(),
+                                            ) ?: return@launch
+
+                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
+                                                ship = edit.ship,
+                                                slots = edit.ship.slots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
-                                                hull = root.registry.hull.get(curShip.hullId),
+                                                hulls = root.registry.hull,
+                                                templateId = STARTER_SHIP_TEMPLATE,
+                                                templates = { id -> root.registry.template.get(id) },
                                                 overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
-                                                inventory = newInv,
+                                                inventory = edit.inventory,
                                                 version = ps.version + 1,
                                             )
                                             root.session.playerEngine.restore(newState)
@@ -2028,45 +2024,31 @@ navState.currentFacilityId = null
                                             val ps = (root.session.playerEngine.current() as? Result.Success)
                                                 ?.value as? PlayerState.Active ?: return@launch
                                             val curShip = ps.activeShip ?: return@launch
-                                            val slot = curShip.slots.firstOrNull { it.index == slotIndex } ?: return@launch
-                                            val oldTemplateId = slot.moduleId ?: return@launch
-                                            val newItem = ps.inventory.find(newInstanceId) ?: return@launch
 
-                                            // TD-52 Ф2c-swap: атомарнаѝ замена.
-                                            // 1. Старый модуль → в inventory (add, merge ѝам ѝмёржит).
-                                            val oldId = "inst-${oldTemplateId}-${System.currentTimeMillis()}"
-                                            val withOld = ps.inventory.add(
-                                                org.oncraft.item.model.ItemInstance.single(oldId, oldTemplateId)
-                                            )
-
-                                            // TD-52 Ф2d-swap-fix: reduceInstance должен реально уменьшить
-                                            // inventory. Еѝли поѝле merge инѝтанѝ иѝчез (count ушёл в 0) —
-                                            // проверѝем, что inventory изменилѝѝ. Иначе swap невалиден.
-                                            val newInv = withOld.reduceInstance(newInstanceId, 1)
-                                            if (newInv.slots.size == withOld.slots.size &&
-                                                withOld.slots[newInstanceId]?.count == newInv.slots[newInstanceId]?.count
-                                            ) {
-                                                // reduce no-op — новый модуль не найден поѝле merge.
-                                                // Откатываем изменениѝ: возвращаемѝѝ к иѝходному inventory.
-                                                return@launch
-                                            }
-
-                                            // 2. Слот = templateId нового модулѝ.
-                                            val newSlots = curShip.slots.map {
-                                                if (it.index == slotIndex) it.withModule(newItem.templateId) else it
-                                            }
-                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                            // INVENTORY-ROADMAP шаг 2: атомарная замена в сервисе.
+                                            // Если reduce no-op — сервис возвращает null,
+                                            // инвентарь остаётся исходным (как и прежде).
+                                            val edit = org.oncraft.app.ship.ShipLoadoutService.swap(
                                                 ship = curShip,
-                                                newSlots = newSlots,
+                                                inventory = ps.inventory,
+                                                slotIndex = slotIndex,
+                                                newInstanceId = newInstanceId,
+                                                nowMs = System.currentTimeMillis(),
+                                            ) ?: return@launch
+
+                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
+                                                ship = edit.ship,
+                                                slots = edit.ship.slots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
-                                                hull = root.registry.hull.get(curShip.hullId),
+                                                hulls = root.registry.hull,
+                                                templateId = STARTER_SHIP_TEMPLATE,
+                                                templates = { id -> root.registry.template.get(id) },
                                                 overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
                                                 ships = ps.ships.filter { it.id != curShip.id } + newShip,
                                                 activeShipId = curShip.id,
-                                                inventory = newInv,
+                                                inventory = edit.inventory,
                                                 version = ps.version + 1,
                                             )
                                             root.session.playerEngine.restore(newState)
@@ -2077,40 +2059,21 @@ navState.currentFacilityId = null
                                             val ps = (root.session.playerEngine.current() as? Result.Success)
                                                 ?.value as? PlayerState.Active ?: return@launch
                                             val curShip = ps.activeShip ?: return@launch
-                                            val fromSlot = curShip.slots.firstOrNull { it.index == fromIndex }
-                                                ?: return@launch
-                                            val toSlot = curShip.slots.firstOrNull { it.index == toIndex }
-                                                ?: return@launch
 
-                                            // TD-52 Ф2d-ext: move (to пуѝто) или swap (оба занѝты).
-                                            val fromTemplate = fromSlot.moduleId ?: return@launch
-                                            val newSlots = if (toSlot.isEmpty) {
-                                                // Move.
-                                                curShip.slots.map {
-                                                    when (it.index) {
-                                                        fromIndex -> it.cleared()
-                                                        toIndex -> it.withModule(fromTemplate)
-                                                        else -> it
-                                                    }
-                                                }
-                                            } else {
-                                                // Swap.
-                                                val toTemplate = toSlot.moduleId ?: return@launch
-                                                curShip.slots.map {
-                                                    when (it.index) {
-                                                        fromIndex -> it.withModule(toTemplate)
-                                                        toIndex -> it.withModule(fromTemplate)
-                                                        else -> it
-                                                    }
-                                                }
-                                            }
-
-                                            val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
+                                            // INVENTORY-ROADMAP шаг 2: move/swap в сервисе.
+                                            val moved = org.oncraft.app.ship.ShipLoadoutService.moveModule(
                                                 ship = curShip,
-                                                newSlots = newSlots,
+                                                fromIndex = fromIndex,
+                                                toIndex = toIndex,
+                                            ) ?: return@launch
+
+                                            val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
+                                                ship = moved,
+                                                slots = moved.slots,
                                                 modules = root.registry.module,
-                                                baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
-                                                hull = root.registry.hull.get(curShip.hullId),
+                                                hulls = root.registry.hull,
+                                                templateId = STARTER_SHIP_TEMPLATE,
+                                                templates = { id -> root.registry.template.get(id) },
                                                 overloadMode = appState.appSettings.overloadMode,
                                             )
                                             val newState = ps.copy(
@@ -2135,19 +2098,18 @@ navState.currentFacilityId = null
                                             if (spendResult is Result.Success) {
                                                 val newState = (spendResult.value as? PlayerState.Active)
                                                     ?: return@launch
-                                                val newSlots = curShip.slots.map { s ->
-                                                    if (s.index == slotIndex) {
-                                                        s.copy(locked = false, unlockCost = null)
-                                                    } else {
-                                                        s
-                                                    }
-                                                }
-                                                 val newShip = org.oncraft.app.ship.ShipStatsRecomputer.recompute(
-                                                     ship = curShip,
-                                                     newSlots = newSlots,
+                                                // INVENTORY-ROADMAP шаг 2: изменение слота в сервисе.
+                                                val unlocked = org.oncraft.app.ship.ShipLoadoutService.unlockSlot(
+                                                    ship = curShip,
+                                                    slotIndex = slotIndex,
+                                                ) ?: return@launch
+                                                 val newShip = org.oncraft.app.ship.ShipLoadoutService.recomputeShip(
+                                                     ship = unlocked,
+                                                     slots = unlocked.slots,
                                                      modules = root.registry.module,
-                                                     baseTemplate = root.registry.template.get("starter_ship") as? org.oncraft.template.model.ShipTemplate,
-                                                     hull = root.registry.hull.get(curShip.hullId),
+                                                     hulls = root.registry.hull,
+                                                     templateId = STARTER_SHIP_TEMPLATE,
+                                                     templates = { id -> root.registry.template.get(id) },
                                                      overloadMode = appState.appSettings.overloadMode,
                                                  )
                                                 val finalState = newState.copy(
