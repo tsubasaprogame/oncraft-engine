@@ -188,13 +188,14 @@ object ShipLoadoutService {
         modules: ModuleRegistry,
         hulls: HullRegistry?,
         templateId: String,
-        templates: (String) -> ShipTemplate?,
+        templates: (String) -> Any?,
         overloadMode: String,
     ): ShipInstance = ShipStatsRecomputer.recompute(
         ship = ship,
         newSlots = slots,
         modules = modules,
-        baseTemplate = templates(templateId),
+        // TemplateRegistry отдаёт базовый Template; нужен именно ShipTemplate.
+        baseTemplate = templates(templateId) as? ShipTemplate,
         hull = hulls?.get(ship.hullId) as HullBlueprint?,
         overloadMode = overloadMode,
     )
