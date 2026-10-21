@@ -268,7 +268,12 @@ data class RootSlices(
 - `ui-desktop/.../combat/CombatHandlers.kt` — боевые действия:
   `resolveSession`, `onTurnClick`, `findEnemy`, `autoContinueTurn`,
   `abortCombatIfRequested`. Резолв сессии системы — в одном месте.
-- `Main.kt` не содержит бизнес-логики лоадаута и боя.
+- `ui-desktop/.../activity/ActivityDetailHost.kt` — экран активности:
+  `QuestActivityScreen` (с финалом и социалкой) и `ActivityDetailScreen`.
+- `ui-desktop/.../market/MarketHost.kt` — экран рынка (buy/sell по вкладкам).
+- `ui-desktop/.../storage/StorageHost.kt` — склад локации (обмен с трюмом).
+- `Main.kt` не содержит бизнес-логики экранов: только навигация,
+  HUD и сборка `RootSlices`.
 
 ### Layer Rules (LayerRulesTest)
 - `:slices-domain/session/registry/content` do NOT import UI.
