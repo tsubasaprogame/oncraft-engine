@@ -982,10 +982,37 @@ private fun OnCraftApp(
                                     onToggleAutoContinue = { worldState.autoContinue = it },
                                     weaponPanelOpen = worldState.weaponPanelOpen,
                                     selectedWeaponSlots = worldState.selectedWeaponSlots,
+                                    activeTool = worldState.activeTool,
+                                    onToggleScanTool = {
+                                        // Эксклюзивный режим: сканер отключает оружие.
+                                        worldState.activeTool = if (
+                                            worldState.activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN
+                                        ) {
+                                            org.oncraft.ui.desktop.world.MapTool.NONE
+                                        } else {
+                                            worldState.weaponPanelOpen = false
+                                            worldState.selectedWeaponSlots = emptySet()
+                                            org.oncraft.ui.desktop.world.MapTool.SCAN
+                                        }
+                                    },
+                                    onScanShip = { shipId ->
+                                        qState.scanTargetId = shipId
+                                        worldState.activeTool = org.oncraft.ui.desktop.world.MapTool.NONE
+                                    },
+                                    onToolCancelled = {
+                                        // Клик в пустоту в режиме сканера — сброс.
+                                        worldState.clearTool()
+                                    },
                                     onToggleWeaponPanel = {
                                         worldState.weaponPanelOpen = !worldState.weaponPanelOpen
-                                        if (!worldState.weaponPanelOpen) {
+                                        if (worldState.weaponPanelOpen) {
+                                            // Оружие отключает сканер.
+                                            worldState.activeTool = org.oncraft.ui.desktop.world.MapTool.WEAPON
+                                        } else {
                                             worldState.selectedWeaponSlots = emptySet()
+                                            if (worldState.activeTool == org.oncraft.ui.desktop.world.MapTool.WEAPON) {
+                                                worldState.activeTool = org.oncraft.ui.desktop.world.MapTool.NONE
+                                            }
                                         }
                                     },
                                     onToggleWeaponSelect = { slotIdx ->
