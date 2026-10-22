@@ -6,7 +6,7 @@
   "mass": 5,
   "tier": 1,
   "hp": 15,
-  "energyCost": 2,
+  "energyCost": 1,
   "basePrice": 100,
   "stats": { "maxShieldHp": 30 }
 }

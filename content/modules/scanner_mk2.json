@@ -6,7 +6,7 @@
   "mass": 10,
   "tier": 2,
   "hp": 15,
-  "energyCost": 3,
+  "energyCost": 2,
   "basePrice": 300,
   "stats": { "scannerPercent": 11 },
   "image": null
