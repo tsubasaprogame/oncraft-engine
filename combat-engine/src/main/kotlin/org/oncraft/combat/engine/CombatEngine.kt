@@ -104,18 +104,23 @@ class CombatEngine(
         val rawShots = mutableListOf<Shot>()
 
         for ((shooterId, plan) in plans) {
-            val targetId = plan.target ?: continue
             val shooter = systemState.findShip(shooterId) ?: continue
-            val target = systemState.findShip(targetId) ?: continue
-            if (!target.ship.isAlive) continue
-
-            val dx = (target.positionFloat.first - shooter.positionFloat.first).toDouble()
-            val dy = (target.positionFloat.second - shooter.positionFloat.second).toDouble()
-            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-
             val weapons = weaponResolver.weaponsFor(shooter.ship)
+            if (weapons.isEmpty()) continue
+
             for (w in weapons) {
+                // SR2-модель (2026-10-21): каждое оружие само выбирает цель.
+                // `weaponTargets[slotIndex]` — пер-оружийное наведение;
+                // нет записи — падаем на общий `plan.target` (старое поведение).
+                val targetId = plan.weaponTargets[w.slotIndex] ?: plan.target ?: continue
+                val target = systemState.findShip(targetId) ?: continue
+                if (!target.ship.isAlive) continue
+
+                val dx = (target.positionFloat.first - shooter.positionFloat.first).toDouble()
+                val dy = (target.positionFloat.second - shooter.positionFloat.second).toDouble()
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
                 if (dist > w.range) continue
+
                 rawShots += Shot(
                     shooterId = shooterId,
                     targetId = targetId,
