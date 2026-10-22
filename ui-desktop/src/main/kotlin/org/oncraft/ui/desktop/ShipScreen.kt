@@ -417,7 +417,9 @@ fun ShipScreen(
                 if (energyCapacity > 0) {
                     val over = energyDemand > energyCapacity
                     Text(
-                        text = "Энергия: $energyDemand / $energyCapacity" +
+                        text = "Энергия: " +
+                            org.oncraft.app.ship.LoadoutRules.formatEnergy(energyDemand) + " / " +
+                            org.oncraft.app.ship.LoadoutRules.formatEnergy(energyCapacity) +
                             if (over) "  — перегруз" else "",
                         color = if (over) EnergyColors.Broken else EnergyColors.TextMuted,
                         fontSize = 12.sp,
@@ -438,10 +440,12 @@ fun ShipScreen(
                         // «есть ли запас»: шаг 10% от дешёвого модуля может не
                         // увеличить спрос вообще.
                         val moduleCost = energyModule.energyCost
-                        val before = (moduleCost * energySlot.energyAllocation) / 100
+                        val before = moduleCost * energySlot.energyAllocation *
+                            org.oncraft.entity.model.Slot.ENERGY_SCALE / 100
                         val next = (energySlot.energyAllocation + Slot.ALLOCATION_STEP)
                             .coerceAtMost(Slot.MAX_ALLOCATION)
-                        val after = (moduleCost * next) / 100
+                        val after = moduleCost * next *
+                            org.oncraft.entity.model.Slot.ENERGY_SCALE / 100
                         val canRaiseNow = energySlot.enabled &&
                             energySlot.energyAllocation < Slot.MAX_ALLOCATION &&
                             (energyDemand - before + after) <= energyCapacity
@@ -687,10 +691,14 @@ private fun ShipCanvas(
         val xUnits = 1.5f * maxRing + 1f
         val yUnits = 1.732f * (maxRing + 0.5f)
         // Ограничение сверху (80dp), иначе для ring 1 гексы становятся огромными.
-        val hexRadiusDp = minOf(
+        // Квантование по 4dp — ключ к отсутствию мерцания: `widthDp`/`heightDp`
+        // приходят из BoxWithConstraints и меняются на доли пикселя между
+        // кадрами. Любой зависящий от них размер текста (а через него —
+        // textMeasurer.measure) пересобирал layout на каждом кадре.
+        val hexRadiusDp = (minOf(
             widthDp / (2f * xUnits),
             heightDp / (2f * yUnits),
-        ).coerceAtMost(80f)
+        ).coerceAtMost(80f) / 4f).toInt() * 4f
 
         val textMeasurer = rememberTextMeasurer()
 
