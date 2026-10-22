@@ -6,7 +6,7 @@
   "mass": 15,
   "tier": 3,
   "hp": 20,
-  "energyCost": 4,
+  "energyCost": 3,
   "basePrice": 500,
   "stats": { "visibilityRadius": 150 },
   "image": null

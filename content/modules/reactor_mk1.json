@@ -8,5 +8,5 @@
   "hp": 20,
   "energyCost": 0,
   "basePrice": 150,
-  "stats": { "energyCapacity": 10 }
+  "stats": { "energyCapacity": 15 }
 }

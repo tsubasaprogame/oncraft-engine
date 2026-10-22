@@ -6,7 +6,7 @@
   "mass": 10,
   "tier": 2,
   "hp": 25,
-  "energyCost": 3,
+  "energyCost": 2,
   "basePrice": 200,
   "stats": { "speed": 2, "accel": 2, "turn": 2 },
   "image": null

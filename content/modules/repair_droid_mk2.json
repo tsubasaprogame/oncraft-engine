@@ -6,7 +6,7 @@
   "mass": 10,
   "tier": 2,
   "hp": 18,
-  "energyCost": 4,
+  "energyCost": 2,
   "basePrice": 400,
   "stats": { "repairRate": 3 },
   "image": null

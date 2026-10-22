@@ -412,6 +412,19 @@ fun ShipScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 val items = (inventory ?: org.oncraft.inventory.model.Inventory.EMPTY).all()
+                // Бюджет реактора всегда на виду: игрок должен видеть, что трат
+                // больше, чем даёт реактор, ещё до открытия панели модуля.
+                if (energyCapacity > 0) {
+                    val over = energyDemand > energyCapacity
+                    Text(
+                        text = "Энергия: $energyDemand / $energyCapacity" +
+                            if (over) "  — перегруз" else "",
+                        color = if (over) EnergyColors.Broken else EnergyColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 // Панель энергии выбранного гекса. Открывается одиночным кликом
                 // по занятому слоту; снятие модуля — только двойным кликом.
                 val energySlot = selectedSlot?.let { idx ->
@@ -752,6 +765,40 @@ private fun ShipCanvas(
                             hy - measured.size.height / 2f
                         )
                     )
+
+                    // Индикатор энергии под названием модуля (решение 2026-10-21).
+                    // Раньше `EnergyBar` существовал, но не вызывался — игрок не видел
+                    // состояния питания вообще. Теперь оно видно прямо в гексе:
+                    // «100» норма, «50» недокорм, «200» форсаж, «—» выключен, «X» сломан.
+                    if (slot.type != org.oncraft.entity.model.SlotType.HULL &&
+                        slot.type != org.oncraft.entity.model.SlotType.REACTOR
+                    ) {
+                        val broken = org.oncraft.app.ship.LoadoutRules.isSlotBroken(
+                            slot, instanceDurability,
+                        )
+                        val marker = when {
+                            broken -> "X"
+                            !slot.enabled -> "--"
+                            slot.energyAllocation == 0 -> "0"
+                            slot.energyAllocation != 100 -> "${slot.energyAllocation}"
+                            else -> null
+                        }
+                        if (marker != null) {
+                            val markStyle = TextStyle(
+                                color = slotAccent(slot, broken),
+                                fontSize = (quantizedDp * 0.7f).coerceAtLeast(7f).sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            val mark = textMeasurer.measure(marker, markStyle)
+                            drawText(
+                                textLayoutResult = mark,
+                                topLeft = Offset(
+                                    hx - mark.size.width / 2f,
+                                    hy + measured.size.height / 2f - 2f,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
