@@ -67,6 +67,7 @@
 | **TD-86** | TD-86-pirate-convergence.md | «P0, reserve target» | **ЗАКРЫТ** | `reservedBy` + `reservationExpiresTick` в `NpcState.kt:47-60`, acquire/release в `NpcBehavior.kt:89-113`, `ReservationTest` |
 | **TD-87** | TD-87-faction-wars.md | «P1» | **НЕ НАЧАТ** | `FactionWar` — 0 вхождений. `isHostile` есть, но в спавне не используется |
 | **TD-88** | TD-88-tick-scheduler.md | «P1» | **НЕ НАЧАТ** | `TickScheduler` — 0 вхождений. Периодические задачи размазаны по `CombatEngine.tick`. Гейт снят 2026-10-21: делается с первым живым потребителем (бой или мир) |
+| **TD-230** | TD-230-command-log-and-autosave.md | «MVP-подготовка» | **НЕ НАЧАТ** | Лог команд и автосейв для реплея. **Факт:** `LoggedCommand` — 0 вхождений, `AutoSave` — 0. 2 места с `currentTimeMillis` в игровом пути. Оценка ~1 неделя (5–9 дней), фазы: лог → wall clock → автосейв → реплей → тест детерминизма |
 | **TD-89** | TD-89-reactive-quests.md | «P2» | **НЕ НАЧАТ** | `QuestTemplate` — 0 вхождений |
 | **TD-90** | TD-90-named-generic-npc.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `NpcSlot`/`namedNpc` — 0 вхождений |
 | **TD-91** | TD-91-llm-voice.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `VoiceProvider` — 0 вхождений |
@@ -120,6 +121,7 @@ TD-219, TD-220a, TD-220b, TD-232, TD-233, TD-234.
 | 1 | **TD-108a** | Блокирует весь effect-слой боя (`TD-153`). Без него нет аур/баффов — то есть WC3-героя | 3–4 ч на слоты + 2–3 нед. на реализацию |
 | 2 | ~~**TD-20.6 / фазовая машина**~~ ✅ **ЗАКРЫТ 2026-10-21** | `startTurn` → `RESOLVING`, `prepareCombatTurn` → `CombatPhase.PLANNING/RESOLVING` | — |
 | 3 | **TD-88 TickScheduler** | Периодические задачи размазаны по `CombatEngine.tick`; блокирует TD-87, TD-92 | 3–4 ч |
+| 3.5 | **TD-230 Лог команд + автосейв** | Без этого нет реплея, реконнекта и воспроизведения багов. Блокирует любой будущий TD по сети | ~1 нед |
 | 4 | **TD-87 Faction Wars** | `isHostile` есть, но в спавне не используется — фракции «не воюют» | 3–4 дня |
 | 5 | **TD-22 Ф3 (файл TD-22-f3-economy-design.md)** | Экономика не реагирует на мир. Нужна для замыкания core loop | 1–1.5 нед. |
 | 6 | **TD-50 Blueprint Composition** | Blueprint'ы плоские — рост контента упрётся | 7–10 дней |
