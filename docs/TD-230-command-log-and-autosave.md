@@ -76,7 +76,34 @@ MVP — **solo, без сети**. Этот TD не про сеть.
 
 ## 4. Фазы
 
-### Фаза 1 — Лог команд (1–2 дня)
+### Фаза 1 — Лог команд (1–2 дня) — ✅ **СДЕЛАНО 2026-10-22**
+
+**Что реализовано:**
+
+| Файл | Роль |
+|---|---|
+| `:replay-model` (новый модуль) | `LoggedCommand`, `CommandKind`, `CommandLog`, `CommandPayload` |
+| `SystemSession.commandLog` | append-only лог в сессии |
+| `SystemSession.logCommand()` | единая точка записи, **не бросает** |
+
+**Проектные решения:**
+- `sequence` — второе поле времени: `tick` не различает две команды одного такта.
+  Сортировка реплея — строго `(tick, sequence)`.
+- `payload` — JSON-строка, не объект: старая сборка читает новый лог без падения.
+- `maxEntries = 200 000` + счётчик `dropped`: при переполнении реплей от начала
+  невозможен — `isComplete()` говорит явно, а не молчит.
+- `synchronized` только на мутации; чтения возвращают копию.
+- Сбой записи инкрементит `logCommandFailures`, но **не роняет бой**.
+
+**Покрыто 14 точек мутации:** `applyCommand`, `setAutopilotTarget`,
+`setAutopilotTargetById`, `clearAutopilot`, `startTurn`, `startCombat`,
+`endCombat`, `combatSetWaypoint`, `combatSetWaypointObject`, `combatSetTarget`,
+`combatSetWeaponTarget`, `clearWeaponTargets`, `teleportPlayerTo`, `requestPickup`.
+
+**DoD:**
+- `CommandLogTest` (13 тестов): порядок, вытеснение, потокобезопасность, границы.
+- `SessionCommandLogTest` (10 тестов): каждая мутация пишется, неудачная — нет.
+- Тик в записи — **до** мутации (закреплено тестом).
 
 **Проблема:** `applyCommand(ShipCommand)` и `combatSet*` меняют состояние, но нигде не записывается, **кто и когда** это сделал. Без этого реплей невозможен.
 
