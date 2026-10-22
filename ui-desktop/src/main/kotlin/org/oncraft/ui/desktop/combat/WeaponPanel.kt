@@ -66,7 +66,7 @@ data class WeaponChip(
 @Composable
 internal fun WeaponBar(
     weapons: List<WeaponChip>,
-    selectedSlot: Int?,
+    selectedSlots: Set<Int>,
     onToggle: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -88,7 +88,7 @@ internal fun WeaponBar(
             weapons.forEach { w ->
                 WeaponChipView(
                     chip = w,
-                    selected = selectedSlot == w.slotIndex,
+                    selected = w.slotIndex in selectedSlots,
                     onToggle = { onToggle(w.slotIndex) },
                 )
             }
