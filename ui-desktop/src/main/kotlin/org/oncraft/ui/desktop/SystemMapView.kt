@@ -841,16 +841,23 @@ fun SystemMapView(
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f),
                         style = Stroke(width = 1.5f),
                     )
-                    drawText(
-                        textMeasurer = textMeasurerForBadges,
+                    // drawText берёт доступную ширину от края канваса и падает
+                    // с `maxWidth(-1)`, если бейдж у правого/нижнего края.
+                    // Передаём явные ограничения — рендер становится безопасным.
+                    val measured = textMeasurerForBadges.measure(
                         text = w.label,
-                        topLeft = androidx.compose.ui.geometry.Offset(badgeX + 3f, pos.y - 25f),
                         style = androidx.compose.ui.text.TextStyle(
-                            // Квантованный размер — без мерцания (см. ShipScreen).
                             color = if (inRange) Color(0xFFE2E8F0) else Color(0xFF94A3B8),
                             fontSize = 9.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         ),
+                        constraints = androidx.compose.ui.unit.Constraints(
+                            maxWidth = 40, maxHeight = 30,
+                        ),
+                    )
+                    drawText(
+                        textLayoutResult = measured,
+                        topLeft = androidx.compose.ui.geometry.Offset(badgeX + 3f, pos.y - 25f),
                     )
                     badgeX += 33f
                 }
