@@ -614,6 +614,40 @@ class SystemSession(
     }
 
     /**
+     * SR2-модель (2026-10-21): назначить цель конкретному оружию.
+     *
+     * `slotIndex` — индекс слота на корабле игрока, `targetShipId` — цель
+     * (null снимает наведение с этого оружия и возвращает его к общему `target`).
+     * Модель не знает, сколько оружий у корабля: работает для любого числа.
+     */
+    fun combatSetWeaponTarget(slotIndex: Int, targetShipId: String?): OnCraftResult<CombatState> {
+        val cs = combatState ?: return OnCraftResult.Failure(
+            OnCraftError.EngineError("No active combat")
+        )
+        if (!cs.isPlanning) return OnCraftResult.Failure(
+            OnCraftError.EngineError("Cannot set target in phase=${cs.phase}")
+        )
+        if (targetShipId != null && state.findShip(targetShipId) == null) {
+            return OnCraftResult.Failure(
+                OnCraftError.EngineError("Target ship not found: $targetShipId")
+            )
+        }
+        val plan = cs.planFor(playerShipId).withWeaponTarget(slotIndex, targetShipId)
+        combatState = cs.withPlan(plan)
+        return OnCraftResult.Success(combatState!!)
+    }
+
+    /** Снять все пер-оружийные наведения (кнопка «сбросить»). */
+    fun clearWeaponTargets(): OnCraftResult<CombatState> {
+        val cs = combatState ?: return OnCraftResult.Failure(
+            OnCraftError.EngineError("No active combat")
+        )
+        val plan = cs.planFor(playerShipId).copy(weaponTargets = emptyMap())
+        combatState = cs.withPlan(plan)
+        return OnCraftResult.Success(combatState!!)
+    }
+
+    /**
      * TD-63 §3: отложенная пауза. В RESOLVING ход доигрывается до конца,
      * в PLANNING — просто остаёмся в PLANNING.
      */

@@ -157,6 +157,24 @@ data class RootSlices(
 - `Slot.locked: Boolean`
 - `Slot.isEmpty: Boolean`
 
+### Бой: SR2-модель наведения (2026-10-21)
+
+Управление оружием как в Space Rangers: **нет кнопки «вступить в бой»**.
+
+1. Внизу по центру — кнопка «Показать оружие» → раскрывается полоса гексов
+   (`WeaponBar` в `combat/WeaponPanel.kt`). Гексы строятся из
+   `ModuleWeaponResolver.weaponsFor(ship)` — **любое число оружий**.
+2. Клик по гексу → поднят и зелёный (взведён). Повторный клик — снят.
+3. Клик по врагу → оружию назначена цель, у врага иконка-бейдж.
+4. Красные гексы (выключен / нет энергии / сломан) **не выбираются**.
+
+**Домен:** `CombatPlan.weaponTargets[slotIndex] = shipId`. `resolveFire`
+берёт цель **на каждое оружие**, откат — на общий `plan.target`
+(старое поведение AI не ломается). Закреплено `WeaponTargetsTest` (9 тестов).
+
+**Вход в бой без кнопки:** первый выстрел начинает бой
+(`CombatHandlers.assignWeaponTarget` → `startCombat`).
+
 ### Hull & Reactor (решение 2026-10-21)
 - Корпус — **единственный** источник HP: `HullBlueprint.baseHullHp`.
   HULL-слот содержит сам корпус (`moduleId = hull.id`).

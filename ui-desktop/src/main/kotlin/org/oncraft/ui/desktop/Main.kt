@@ -980,6 +980,65 @@ private fun OnCraftApp(
     damagePopupIsShield = worldState.damagePopupIsShield,
                                     autoContinue = worldState.autoContinue,
                                     onToggleAutoContinue = { worldState.autoContinue = it },
+                                    weaponPanelOpen = worldState.weaponPanelOpen,
+                                    selectedWeaponSlot = worldState.selectedWeaponSlot,
+                                    onToggleWeaponPanel = {
+                                        worldState.weaponPanelOpen = !worldState.weaponPanelOpen
+                                        if (!worldState.weaponPanelOpen) {
+                                            worldState.selectedWeaponSlot = null
+                                        }
+                                    },
+                                    onToggleWeaponSelect = { slotIdx ->
+                                        worldState.selectedWeaponSlot =
+                                            if (worldState.selectedWeaponSlot == slotIdx) null
+                                            else slotIdx
+                                    },
+                                    onAssignWeaponTarget = { slotIdx, enemyId ->
+                                        org.oncraft.ui.desktop.combat.CombatHandlers.assignWeaponTarget(
+                                            root = root,
+                                            appState = appState,
+                                            screen = screen,
+                                            slotIndex = slotIdx,
+                                            targetShipId = enemyId,
+                                        )
+                                        worldState.selectedWeaponSlot = null
+                                    },
+                                    onPrimaryHandled = { /* клик ушёл в наведение — waypoint не ставим */ },
+                                    weaponChips = run {
+                                        val sysNow = session as? org.oncraft.app.system.SystemSession
+                                        val rawShips = sysNow?.state
+                                        if (sysNow != null && rawShips != null) {
+                                            val pShip = sysNow.playerShip()
+                                            if (pShip != null) {
+                                                val plan = sysNow.combatState?.plans
+                                                    ?.get(sysNow.playerShipId)
+                                                root.session.moduleWeaponResolver
+                                                    .weaponsFor(pShip.ship)
+                                                    .map { w ->
+                                                        val slot = pShip.ship.slots
+                                                            .firstOrNull { it.index == w.slotIndex }
+                                                        val label = run {
+                                                            val mid = w.moduleId
+                                                            val abbr = when {
+                                                                mid.startsWith("laser") -> "LAS"
+                                                                mid.startsWith("missile") -> "MSL"
+                                                                mid.startsWith("shield_special") -> "ABL"
+                                                                else -> mid.take(3).uppercase()
+                                                            }
+                                                            abbr + mid.substringAfterLast("_mk", "")
+                                                        }
+                                                        org.oncraft.ui.desktop.combat.WeaponChip(
+                                                            slotIndex = w.slotIndex,
+                                                            label = label,
+                                                            damage = w.damage,
+                                                            range = w.range,
+                                                            usable = slot?.isOperating == true,
+                                                            targetId = plan?.weaponTargets?.get(w.slotIndex),
+                                                        )
+                                                    }
+                                            } else emptyList()
+                                        } else emptyList()
+                                    },
                                     worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
                                         ?: org.oncraft.session.api.WorldPhase.PLANNING,
                                     // TD-65 §2: «Сеѝть» из RMB-меню.
