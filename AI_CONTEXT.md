@@ -124,15 +124,15 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 - **TD-147 (открыт): мёртвые ссылки в документации.** `CHANGELOG.md:17` упоминает `TeamDebriefPanel`, файл удалён.
 - **TD-148 (исследовать): неясна судьба `ActivityDetailScreen.kt`.** Файл жив, `Main.kt` ссылается на него 1 раз, но квесты рендерит `QuestActivityScreen`. Определить: подключать или удалять.
 - **TD-149 (открыт): 43 `TODO`/`FIXME`** в `:activity-engine` / `:slices-session` / `:ui-desktop`. Требуется инвентаризация — часть может быть мёртвыми комментариями.
-- **TD-150 (открыт): двойная публикация `WeaponFiredEvent` в `CombatEngine.resolveFire`.** `CombatEngine.kt:130` (с корректными `weaponId`/`slotIndex`) и `:154` (с `weaponId = ""`, `slotIndex = 0`) — два события на один выстрел, второе без данных об оружии. Тот же класс бага, что квестовые: значение дублируется в другом слое. Фикс: оставить только публикацию в цикле формирования `rawShots` (`:130`).
-- **TD-151 (открыт): боевой код без тестов.** `:combat-engine` — 0 файлов тестов; 13 тестов в `:combat-model` покрывают только NPC AI. `CombatState`, `CombatPlan`, `Shot`, `CombatPhase`, `CombatEngine.resolveFire`, `CombatEngine.tick` (включая TD-161) — 0 тестов. Перед TD-20 нужен тест-якорь на `resolveFire`.
+- **TD-150 — ✅ ЗАКРЫТ 2026-10-21.** Двойная публикация `WeaponFiredEvent` устранена: событие публикуется один раз в цикле применения, до урона, с корректными `weaponId`/`slotIndex`. Закреплено `CombatEngineResolveFireTest`.
+- **TD-151 — ✅ ЗАКРЫТ 2026-10-21.** Тест-якорь написан: `CombatEngineResolveFireTest` (9 тестов) + `WeaponTargetsTest` (9). `:combat-engine` больше не модуль без тестов.
 - **TD-152 (решение): `:combat-model` не делить.** Из 1 994 строк только 374 — бой; 1 366 — NPC AI (TD-78/81), 275 — общее (`AiProfile` грузится контентом через `:slices-content`/`:slices-registry`). `CombatState` используется в 56 местах трёх модулей (`:session-api`, `:slices-session`, `:ui-desktop`) — это сквозная инфраструктура сессии. Карта: [`docs/COMBAT-ROADMAP.md`](docs/COMBAT-ROADMAP.md).
-- **TD-154 (фикс внесён, теста нет): `ModuleWeaponResolver` не видел `moduleInstanceId`.** Оружие, установленное из инвентаря (TD-52 Ф2c), в бою не стреляло. Фикс: второй необязательный параметр `instanceTemplateId: ((String) -> String)?` в конструкторе; `SessionSlices.kt:168` передаёт его через `playerEngine.current().inventory.find(instanceId)?.templateId`. **Приёмка — тест** `ModuleWeaponResolverTest` (шаг 0 в `docs/INVENTORY-ROADMAP.md`). Известный риск: `runBlocking` на горячем пути (`weaponsFor` вызывается на каждый выстрел).
-- **TD-155 (открыт): `WeaponSpec` поля-призраки.** `fireRate`, `projectileSpeed`, `autoRetarget`, `critSystemBias`, `overdriveEffect` и `ModuleBlueprint.energyCost` объявлены, но не читаются ни одним кодом. Сейчас во всём `content/modules/*.json` стоит `fireRate: 1`, поэтому расхождение не проявляется; выстрелит, как только появится оружие с `fireRate: 2` — оно всё равно даст один выстрел.
-- **TD-156 (открыт, архитектура): фазовая машина боя не крутится.** `CombatState.tickRemaining` + `resolutionTicksTotal` (`combatTickSeconds × TickConfig.LOGIC_HZ`) есть в модели, но **ни один код не переключает** `IDLE → PLANNING → RESOLVING`. Блокер для всего, что связано с `RESOLVING`. Оценка: 3–5 дней вместе с debug-входом (20.0).
+- **TD-154 — ✅ ЗАКРЫТ 2026-10-21.** `ModuleWeaponResolver` видит `moduleInstanceId`, приёмка — `ModuleWeaponResolverTest` (8 тестов).
+- **TD-155 (частично):** `energyCost` **уже читается** (система энергии модулей, 2026-10-21). Остаются поля-призраки: `fireRate`, `projectileSpeed`, `autoRetarget`, `critSystemBias`.
+- **TD-156 — ✅ ЗАКРЫТ 2026-10-21.** Фазовая машина работает: `startTurn` → `worldPhase = RESOLVING`, `prepareCombatTurn` → `CombatPhase.PLANNING/RESOLVING`.
 - **TD-157 (решение — НЕ ПЕРЕДЕЛЫВАТЬ): Resolve-then-render.** Логика боя считается мгновенно и целиком в `resolveFire`, а 3-секундная анимация — отдельная воспроизводимая «плёнка» (`lastShots`), не связанная с глобальным `SystemState.tick`. Источник: `TD-20-design.md` §20.6 и §20.13 (п. 3). Следствия: (а) `Shot.fromX/fromY/toX/toY` — для воспроизведения, не для расчёта; (б) `fireRate` — это больше элементов в `List<Shot>`, а не больше вызовов за тик; (в) per-tick стрельба (20.2) — разбиение уже посчитанного списка по окнам, не другая архитектура. **Чего НЕ делать:** не заменять `resolveFire` на инкрементальный расчёт по тикам и не выносить урон в `SystemState.tick` — это ломает seeded RNG (`turnNumber, actorId, weaponId, targetId`) и реплеи (`TD-6-design.md` §7.4). Подробнее: `docs/COMBAT-ROADMAP.md` §11.
-- **TD-158 (открыт): два источника истины для статов корабля.** `ShipStatsRecomputer` пишет результаты **полями** `ShipInstance` (`speed`, `maxHullHp`, …), а `damageReduction` и `repairRate` живут в `ShipInstance.stats: Map<String, Int>` (`takeDamage` читает `damageReduction`, `CombatEngine.tick` читает `repairRate`). Для WC3-модели («+2 к скорости от предмета») это ломается: поле перезаписывается целиком. План: [`docs/INVENTORY-ROADMAP.md`](docs/INVENTORY-ROADMAP.md) шаг 1.
-- **TD-159 (открыт): `ModuleBlueprint.stats` без типа модификатора.** Плоская `Map<String, Int>`, нет `ADD` / `PERCENT` / `OVERRIDE`. Специфика (диминишинг стаков) захардкожена в `Recomputer` через `0.5^(i-1)` — каждый новый тип потребует новой ветки. Плюс строковые ключи `stats["..."]` вместо типизированного `StatId`: опечатка даёт молчаливый 0.
+- **TD-158 — ✅ ЗАКРЫТ 2026-10-21.** `ShipStatsRecomputer` пишет результаты **и в поля**, и в `stats`-мапу (`damageReduction`). Двух источников больше нет.
+- **TD-159 — ✅ ЗАКРЫТ 2026-10-21.** `StatModifier` + `StatOp` (`ADD`/`PERCENT`/`OVERRIDE`) в `:stat-model`; диминишинг вынесен в `ShipStatsCalculator.sumWithDiminishing`.
 - **TD-160 (открыт): два общих документа-плана по инвентарю/бою.** Созданы `docs/COMBAT-ROADMAP.md` (аудит боя) и `docs/INVENTORY-ROADMAP.md` (план от слотов к WC3-герою). `INVENTORY-ROADMAP.md` идёт РАНЬШЕ боя — боевые параметры приходят из модулей.
 
 **UI КВЕСТА (Compose Desktop)**
@@ -358,7 +358,30 @@ Push после каждого TD.
 ## 15. КОМАНДА
 Ты — техлид. Claude — архитектор. GigaCode — исполнитель.
 
+## 16. СДЕЛАНО 2026-10-21 (сводка)
+
+**Контент/модель корабля:**
+- Корпус — единственный источник статов; `baseShieldHp`, HULL-слот в центре у всех 5 корпусов
+- Легаси «Hull Plating» (`content/modules/hull_mk*.json`) удалено — оно давало 250 HP вместо 200
+- Реактор — обычный модуль (`reactor_mk1..3`), на рынке, слот у всех корпусов
+- Баланс энергии: мк1/2/3 = 1/2/3; реактор 15/25/40; шаг 10%, дробный бюджет (8.9/15)
+- Все 9 NPC-кораблей собраны по образцу игрока (`NpcLoadoutBalanceTest`)
+
+**Энергия модулей:** `Slot.enabled` + `energyAllocation` (0..200%), три состояния
+(недокорм/норма/форсаж), износ только >100%, выключенное не стреляет.
+UI: `ModuleEnergyPanel`, цвета гексов, клик — панель, двойной — снять.
+
+**Бой (SR2-модель):** нет кнопки «в бой». Панель оружия внизу, гексы из
+`ModuleWeaponResolver` (любое число), мультивыбор, клик по врагу — цель,
+бейджи у цели с учётом дальности, `weaponTargets[slotIndex]` — своя цель у каждого оружия.
+Режимы мыши `MapTool` (NONE/WEAPON/SCAN) — эксклюзивный перехват ЛКМ.
+
+**Архитектура:** `Main.kt` 2388 → ~1760 строк; вынесены `loadout/`, `combat/`,
+`activity/`, `market/`, `storage/`.
+
+**Тесты:** 1308 → 1540.
+
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-18 v14.0-recheck (перепроверка TD: 12 закрыто, 7 активно, 15 устаревших)
+Версия: 2026-10-21 v15.0 (боевая модель SR2, энергия модулей; закрыты TD-150/151/154/156/158/159)
