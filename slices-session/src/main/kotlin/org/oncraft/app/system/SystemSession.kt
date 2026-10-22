@@ -35,6 +35,9 @@ import org.oncraft.blueprint.model.BlueprintRegistry
 import org.oncraft.event.model.EventFactory
 import org.oncraft.event.model.LootPickedUpEvent
 import org.oncraft.system.state.LootDrop
+import org.oncraft.replay.log.CommandLog
+import org.oncraft.replay.log.CommandPayload
+import org.oncraft.replay.model.CommandKind
 import kotlin.random.Random
 
 /**
@@ -53,7 +56,43 @@ class SystemSession(
     private val reputationResolver: ReputationResolver? = null,
     private val lootRoller: LootRoller = LootRoller(),
     private val blueprintRegistry: BlueprintRegistry = BlueprintRegistry(),
+    /**
+     * TD-230: лог команд для реплея.
+     *
+     * По умолчанию — свой экземпляр: сессия всегда готова к записи. Внешний
+     * лог передаётся в тестах и при восстановлении, чтобы продолжить историю,
+     * а не начать её заново.
+     */
+    val commandLog: CommandLog = CommandLog(),
 ) : FlightSession {
+
+    /**
+     * Записать команду в лог.
+     *
+     * Тик берётся **до** мутации состояния: при реплее сначала докручиваем
+     * до этого тика, потом применяем. Ошибка здесь сдвинула бы всю реконструкцию
+     * на один такт — поэтому вызов идёт первой строкой мутирующего метода.
+     *
+     * Исключений не бросает: лог — не повод для падения боя.
+     */
+    private fun logCommand(kind: CommandKind, payload: String = "{}") {
+        try {
+            commandLog.append(
+                tick = state.tick,
+                playerId = playerShipId,
+                kind = kind,
+                payload = payload,
+            )
+        } catch (e: Exception) {
+            // Не роняем игру из-за лога: сбой записи — это потеря реплея,
+            // а не потеря сессии. Факт фиксируется счётчиком, не консолью.
+            logCommandFailures++
+        }
+    }
+
+    /** Сколько раз запись в лог не удалась. Для тестов и диагностики. */
+    var logCommandFailures: Long = 0L
+        private set
 
     override val gameTime: GameTime get() = time
 
@@ -137,6 +176,8 @@ class SystemSession(
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")
             )
+        // TD-230: запись ДО мутации — тик состояния до применения.
+        logCommand(CommandKind.SHIP_COMMAND, CommandPayload.encode(command))
         val updated = flightEngine.applyCommand(ship, command, map)
         state = state.withShip(updated)
         return OnCraftResult.Success(state)
@@ -150,6 +191,7 @@ class SystemSession(
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")
             )
+        logCommand(CommandKind.AUTOPILOT_TARGET, CommandPayload.encode(target))
         state = state.withShip(
             ship.copy(
                 targetCoordinates = target,
@@ -502,6 +544,7 @@ class SystemSession(
                 OnCraftError.EngineError("Turn already in progress")
             )
         }
+        logCommand(CommandKind.TURN_START)
         worldPhase = WorldPhase.RESOLVING
         worldTickRemaining = TURN_TICKS
         pauseAfterTurn = false
@@ -573,6 +616,7 @@ class SystemSession(
         if (!cs.isPlanning) return OnCraftResult.Failure(
             OnCraftError.EngineError("Cannot set waypoint in phase=${cs.phase}")
         )
+        logCommand(CommandKind.COMBAT_WAYPOINT, CommandPayload.encode(coords))
         val plan = cs.planFor(playerShipId).withWaypoint(coords)
         combatState = cs.withPlan(plan)
         return OnCraftResult.Success(combatState!!)
@@ -589,6 +633,10 @@ class SystemSession(
         }
         if (!cs.isPlanning) return OnCraftResult.Failure(
             OnCraftError.EngineError("Cannot set waypoint in phase=${cs.phase}")
+        )
+        logCommand(
+            CommandKind.COMBAT_WAYPOINT_OBJECT,
+            CommandPayload.encode(mapOf("objectId" to objectId, "coords" to coords)),
         )
         val plan = cs.planFor(playerShipId).withWaypointObject(objectId, coords)
         combatState = cs.withPlan(plan)
@@ -608,6 +656,10 @@ class SystemSession(
                 OnCraftError.EngineError("Target ship not found: $targetShipId")
             )
         }
+        logCommand(
+            CommandKind.COMBAT_TARGET,
+            CommandPayload.encode(mapOf("targetShipId" to targetShipId)),
+        )
         val plan = cs.planFor(playerShipId).withTarget(targetShipId)
         combatState = cs.withPlan(plan)
         return OnCraftResult.Success(combatState!!)
@@ -632,6 +684,12 @@ class SystemSession(
                 OnCraftError.EngineError("Target ship not found: $targetShipId")
             )
         }
+        logCommand(
+            CommandKind.WEAPON_TARGET,
+            CommandPayload.encode(
+                mapOf("slotIndex" to slotIndex, "targetShipId" to targetShipId),
+            ),
+        )
         val plan = cs.planFor(playerShipId).withWeaponTarget(slotIndex, targetShipId)
         combatState = cs.withPlan(plan)
         return OnCraftResult.Success(combatState!!)
@@ -642,6 +700,7 @@ class SystemSession(
         val cs = combatState ?: return OnCraftResult.Failure(
             OnCraftError.EngineError("No active combat")
         )
+        logCommand(CommandKind.WEAPON_TARGETS_CLEAR)
         val plan = cs.planFor(playerShipId).copy(weaponTargets = emptyMap())
         combatState = cs.withPlan(plan)
         return OnCraftResult.Success(combatState!!)
@@ -684,6 +743,7 @@ class SystemSession(
                 OnCraftError.EngineError("Enemy '$enemyShipId' not found")
             )
         }
+        logCommand(CommandKind.COMBAT_START, CommandPayload.encode(mapOf("enemyShipId" to enemyShipId)))
         val initial = CombatState(
             systemState = state,
             phase = CombatPhase.PLANNING
@@ -704,6 +764,7 @@ class SystemSession(
                 OnCraftError.EngineError("Cannot end combat during resolution")
             )
         }
+        logCommand(CommandKind.COMBAT_END)
         val cleared = cs.copy(
             phase = CombatPhase.IDLE,
             tickRemaining = 0,
@@ -993,6 +1054,10 @@ class SystemSession(
             )
         val coordsF = resolveTargetFloat(targetId)
             ?: Pair(coords.x.toFloat(), coords.y.toFloat())
+        logCommand(
+            CommandKind.AUTOPILOT_TARGET_BY_ID,
+            CommandPayload.encode(mapOf("targetId" to targetId)),
+        )
         state = state.withShip(
             ship.copy(
                 targetCoordinates = coords,
@@ -1081,6 +1146,7 @@ class SystemSession(
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")
             )
+        logCommand(CommandKind.CLEAR_AUTOPILOT)
         state = state.withShip(ship.copy(
             targetCoordinates = null,
             targetObjectId = null,
@@ -1174,6 +1240,10 @@ class SystemSession(
         val dy = ship.positionFloat.second - loot.y
         val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
         if (dist > ship.ship.grabRadius) return false
+        logCommand(
+            CommandKind.PICKUP_LOOT,
+            CommandPayload.encode(mapOf("lootId" to lootId, "shipId" to shipId)),
+        )
         state = state.updateShip(shipId) { it.copy(pullingTowards = lootId) }
         return true
     }
@@ -1227,6 +1297,10 @@ class SystemSession(
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Target not found: $targetId")
             )
+        logCommand(
+            CommandKind.TELEPORT_PLAYER,
+            CommandPayload.encode(mapOf("targetId" to targetId)),
+        )
         state = state.withShip(ship.copy(
             coordinates = coords,
             velocity = Velocity.ZERO,

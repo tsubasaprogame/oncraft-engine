@@ -14,7 +14,9 @@ dependencies {
     api(project(":session-api"))
     api(project(":player-engine"))
     api(project(":dialogue-engine"))
-    api(project(":combat-engine"))
+api(project(":combat-engine"))
+// TD-230: лог команд — инфраструктура реплея, без зависимости от UI.
+api(project(":replay-model"))
     api(project(":combat-model"))
     api(project(":flight-engine"))
     api(project(":ship-model"))
