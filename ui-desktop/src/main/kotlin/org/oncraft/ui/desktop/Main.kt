@@ -1504,15 +1504,15 @@ navState.currentFacilityId = null
                                     onToggleModule = { slotIndex, enabled ->
                                         handlers.setEnabled(root, appState, scope, dock, slotIndex, enabled)
                                     },
+                                    energyDemand = org.oncraft.app.ship.LoadoutRules.demandOfTenths(
+                                        ship.slots,
+                                    ) { moduleId -> modules[moduleId]?.energyCost ?: 0 },
                                     energyCapacity = ship.slots
                                         .sumOf { slot ->
                                             slot.moduleId
                                                 ?.let { modules[it]?.stats?.get("energyCapacity") }
                                                 ?: 0
-                                        },
-                                    energyDemand = org.oncraft.app.ship.LoadoutRules.demandOf(
-                                        ship.slots,
-                                    ) { moduleId -> modules[moduleId]?.energyCost ?: 0 },
+                                        } * org.oncraft.entity.model.Slot.ENERGY_SCALE,
                                     instanceDurability = { instanceId ->
                                         player?.inventory?.find(instanceId)?.durability
                                     },

@@ -159,9 +159,11 @@ data class RootSlices(
 
 ### Hull & Reactor (решение 2026-10-21)
 - Корпус — **единственный** источник HP: `HullBlueprint.baseHullHp`.
-  HULL-слот содержит сам корпус (`moduleId = hull.id`), и его
-  `stats.maxHullHp` из `content/modules/hull_mk*.json` **игнорируется** —
-  это легаси, из-за которого 200 + 50 давало 250 HP (`HullHpSingleSourceTest`).
+  HULL-слот содержит сам корпус (`moduleId = hull.id`).
+  **Легаси удалено 2026-10-21:** `content/modules/hull_mk*.json` («Hull Plating»)
+  давали `stats.maxHullHp` (+50/+100/+180) и складывались с корпусом —
+  200 + 50 = 250 HP. Файлы удалены, ссылки с рынка убраны
+  (`HullHpSingleSourceTest`).
 - Щит — **сумма**: `baseShieldHp` корпуса + `maxShieldHp` модуля `shield_mk*`.
   Это осознанное разделение: корпус даёт базу, модуль усиливает.
   `HullBlueprint.baseHullHp/baseShieldHp/baseMass/maxMass/providesSlots`.
@@ -189,8 +191,18 @@ data class RootSlices(
   - вверху правой колонки — `Энергия: потребление / ёмкость`, красное при перегрузе;
   - цвет обводки гекса = состояние (`slotAccent`): серый норма, синий недокорм,
     оранжевый форсаж, тёмный выключен, красный сломан;
-  - кнопки `+/−` шагают по `Slot.ALLOCATION_STEP` (1% — чтобы 10% от cost 1
-    давало 0.1 энергии), `+` блокируется, когда бюджет реактора исчерпан.
+  - кнопки `+/−` шагают по `Slot.ALLOCATION_STEP` (10%), `+` блокируется,
+    когда бюджет реактора исчерпан.
+  - **энергия дробная:** модуль cost 1 при 90% берёт 0.9, а не 1.
+    Спрос считается в десятых долях (`LoadoutRules.demandOfTenths`,
+    масштаб `Slot.ENERGY_SCALE`), в UI — `formatEnergy` (`8.9 / 15`).
+    Раньше целочисленное деление теряло дробь и шаг 10% ничего не менял.
+  - **настройки энергии переживают пересборку сетки:** `generateSlotsFromHull`
+    переносит `enabled` и `energyAllocation` со старого слота. Без этого любая
+    правка лоадаута сбрасывала их в дефолт и кнопки казались нерабочими
+    (закреплено `EnergySurvivesRecomputeTest`).
+  - **мерцание:** `hexRadiusDp` квантуется по 4dp, иначе `widthDp/heightDp`
+    меняются на доли пикселя между кадрами и `textMeasurer` пересобирает layout.
   - **настройки энергии переживают пересборку сетки:** `generateSlotsFromHull`
     переносит `enabled` и `energyAllocation` со старого слота. Без этого любая
     правка лоадаута сбрасывала их в дефолт и кнопки казались нерабочими

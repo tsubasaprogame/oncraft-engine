@@ -104,9 +104,12 @@ internal fun ModuleEnergyPanel(
 
         Text(
             text = if (demand > capacity) {
-                "Перегруз: $demand / $capacity — снизьте энергию другого модуля"
+                "Перегруз: " + org.oncraft.app.ship.LoadoutRules.formatEnergy(demand) +
+                    " / " + org.oncraft.app.ship.LoadoutRules.formatEnergy(capacity) +
+                    " — снизьте энергию другого модуля"
             } else {
-                "Бюджет реактора: $demand / $capacity"
+                "Бюджет реактора: " + org.oncraft.app.ship.LoadoutRules.formatEnergy(demand) +
+                    " / " + org.oncraft.app.ship.LoadoutRules.formatEnergy(capacity)
             },
             color = if (demand > capacity) EnergyColors.Broken else EnergyColors.TextMuted,
             fontSize = 11.sp,

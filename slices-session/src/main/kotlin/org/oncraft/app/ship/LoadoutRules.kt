@@ -148,24 +148,43 @@ object LoadoutRules {
         val newAllocation = target.energyAllocation + step
         if (newAllocation > org.oncraft.entity.model.Slot.MAX_ALLOCATION) return false
 
-        val before = demandOf(slots, energyCostOf)
-        val after = demandOf(
+        val before = demandOfTenths(slots, energyCostOf)
+        val after = demandOfTenths(
             slots.map { if (it.index == slotIndex) it.withAllocation(newAllocation) else it },
             energyCostOf,
         )
-        return after <= capacity || after == before
+        return after <= capacity * org.oncraft.entity.model.Slot.ENERGY_SCALE
     }
 
-    /** Суммарный запрос энергии по всем включённым модулям. */
-    fun demandOf(
+    /**
+     * Суммарный запрос энергии по всем включённым модулям, **в десятых долях**.
+     *
+     * Целочисленное деление `cost * allocation / 100` теряло дробную часть:
+     * модуль с cost 1 при 90% давал 0 (0.9 → 0), и бюджет не менялся вообще.
+     * Поэтому считаем с масштабом [Slot.ENERGY_SCALE]: 9 → 9.0, 8.9 → 89.
+     * В UI делить обратно.
+     */
+    fun demandOfTenths(
         slots: List<org.oncraft.entity.model.Slot>,
         energyCostOf: (String) -> Int,
     ): Int = slots
         .filter { it.isOperating }
         .sumOf { slot ->
-            // `allocation` в процентах: 100% = базовая стоимость модуля.
-            energyCost(slot, energyCostOf) * slot.energyAllocation / 100
+            energyCost(slot, energyCostOf) * slot.energyAllocation * org.oncraft.entity.model.Slot.ENERGY_SCALE / 100
         }
+
+    /** Суммарный запрос энергии в целых единицах (округление вниз). */
+    fun demandOf(
+        slots: List<org.oncraft.entity.model.Slot>,
+        energyCostOf: (String) -> Int,
+    ): Int = demandOfTenths(slots, energyCostOf) / org.oncraft.entity.model.Slot.ENERGY_SCALE
+
+    /** Отформатировать бюджет в человекочитаемый вид: 9 — целое, 8.9 — с дробью. */
+    fun formatEnergy(tenths: Int): String {
+        val whole = tenths / org.oncraft.entity.model.Slot.ENERGY_SCALE
+        val frac = tenths % org.oncraft.entity.model.Slot.ENERGY_SCALE
+        return if (frac == 0) "$whole" else "$whole.$frac"
+    }
 
     private fun energyCost(
         slot: org.oncraft.entity.model.Slot,
