@@ -34,6 +34,8 @@ internal fun ModuleEnergyPanel(
     capacity: Int,
     demand: Int,
     canRaise: Boolean,
+    /** Прочность модуля в формате «текущая/макс» или «—», если не отслеживается. */
+    moduleDurabilityText: String = "—",
     onSetAllocation: (Int) -> Unit,
     onToggle: (Boolean) -> Unit,
     onClose: () -> Unit,
@@ -89,6 +91,16 @@ internal fun ModuleEnergyPanel(
         }
 
         ConsequenceLine(slot = slot, broken = broken)
+
+        // Прочность модуля: HP модуля рядом с бюджетом реактора (запрос владельца).
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("HP модуля", color = EnergyColors.TextMuted, fontSize = 11.sp)
+            Text(
+                text = moduleDurabilityText,
+                color = if (broken) EnergyColors.Broken else EnergyColors.TextPrimary,
+                fontSize = 11.sp,
+            )
+        }
 
         Text(
             text = if (demand > capacity) {

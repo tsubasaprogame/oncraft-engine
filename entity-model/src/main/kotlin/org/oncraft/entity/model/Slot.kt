@@ -111,7 +111,7 @@ data class Slot @JsonCreator constructor(
         /** Верхняя граница форсажа. */
         const val MAX_ALLOCATION: Int = 200
 
-        /** Шаг изменения энергии в UI. */
-        const val ALLOCATION_STEP: Int = 10
+        /** Шаг изменения энергии: 1% — точная подстройка (10% от cost 1 = 0.1 энергии). */
+        const val ALLOCATION_STEP: Int = 1
     }
 }
