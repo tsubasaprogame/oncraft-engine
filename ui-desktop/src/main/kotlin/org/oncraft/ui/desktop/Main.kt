@@ -1052,27 +1052,28 @@ private fun OnCraftApp(
                                         }
                                     },
                                     onAssignWeaponTargets = { slotIdxs, enemyId ->
-                                        // Наводим каждое выбранное оружие на указанную цель.
-                                        // Выбор НЕ сбрасываем: игрок часто перенаводит
-                                        // те же пушки на другую цель, и заново их
-                                        // взводить каждый раз было бы мучением.
-                                        slotIdxs.forEach { slotIdx ->
-                                            org.oncraft.ui.desktop.combat.CombatHandlers.assignWeaponTarget(
-                                                root = root,
-                                                appState = appState,
-                                                screen = screen,
-                                                slotIndex = slotIdx,
-                                                targetShipId = enemyId,
-                                            )
-                                        }
-                                        // Обратная связь: если оружие уже на другой цели,
-                                        // показываем, что цель сменилась.
+                                        // Один вызов на все слоты: бой начинается
+                                        // один раз, наведения пишутся в одно состояние.
+                                        org.oncraft.ui.desktop.combat.CombatHandlers.assignWeaponTargets(
+                                            root = root,
+                                            appState = appState,
+                                            screen = screen,
+                                            slotIndexes = slotIdxs,
+                                            targetShipId = enemyId,
+                                        )
                                         worldState.showActionBlock(
                                             "Оружие наведено: " + slotIdxs.joinToString(", ") { "слот $it" },
                                         )
+                                        // combatState — не Compose-состояние: без этого
+                                        // бейджи и гексы остаются на старом плане.
+                                        worldState.bumpCombatRevision()
                                     },
                                     onPrimaryHandled = { /* клик ушёл в наведение — waypoint не ставим */ },
                                     weaponChips = run {
+                                        // Читаем revision, чтобы Compose зарегистрировал
+                                        // зависимость: combatState не является
+                                        // Compose-состоянием.
+                                        worldState.combatRevision
                                         val sysNow = session as? org.oncraft.app.system.SystemSession
                                         val rawShips = sysNow?.state
                                         if (sysNow != null && rawShips != null) {

@@ -56,23 +56,46 @@ internal object CombatHandlers {
      * Если бой ещё не начат — начинает его (первый выстрел = начало боя),
      * иначе игроку пришлось бы нажимать отдельную кнопку «в бой».
      */
+    fun assignWeaponTargets(
+        root: RootSlices,
+        appState: AppShellState,
+        screen: Screen,
+        slotIndexes: List<Int>,
+        targetShipId: String?,
+    ): Boolean {
+        val session = resolveSession(root, screen) ?: return false
+        // Бой начинаем ОДИН раз до цикла: раньше startCombat вызывался
+        // на каждый слот и дёргал refreshPlayer() посреди перебора —
+        // следующие слоты попадали в пересозданное состояние.
+        if (session.combatState == null) {
+            if (targetShipId == null) return false
+            session.startCombat(targetShipId)
+        }
+        var allOk = true
+        slotIndexes.forEach { slotIndex ->
+            val ok = session.combatSetWeaponTarget(slotIndex, targetShipId) is
+                org.oncraft.core.errors.Result.Success
+            if (!ok) allOk = false
+        }
+        appState.refreshPlayer()
+        return allOk
+    }
+
+    /**
+     * Назначить цель оружию из слота [slotIndex].
+     *
+     * Если бой ещё не начат — начинает его (первый выстрел = начало боя),
+     * иначе игроку пришлось бы нажимать отдельную кнопку «в бой».
+     */
     fun assignWeaponTarget(
         root: RootSlices,
         appState: AppShellState,
         screen: Screen,
         slotIndex: Int,
         targetShipId: String?,
-    ): Boolean {
-        val session = resolveSession(root, screen) ?: return false
-        if (session.combatState == null) {
-            if (targetShipId == null) return false
-            startCombat(root, appState, screen, targetShipId)
-        }
-        val ok = session.combatSetWeaponTarget(slotIndex, targetShipId) is
-            org.oncraft.core.errors.Result.Success
-        appState.refreshPlayer()
-        return ok
-    }
+    ): Boolean = assignWeaponTargets(
+        root, appState, screen, listOf(slotIndex), targetShipId,
+    )
 
     /**
      * Кнопка хода: в RESOLVING — прервать после текущего такта,
