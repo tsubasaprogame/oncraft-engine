@@ -1180,7 +1180,7 @@ class SystemSession(
         eventBus?.publish(
             org.oncraft.event.model.ModulesWorn(
                 eventId = "wear-${map.id}-${state.tick}",
-                timestampMs = System.currentTimeMillis(),
+                timestampMs = EventFactory.at(state.tick),
                 shipId = playerShipId,
                 systemId = map.id,
                 slotIndexes = worn.map { it.index },
@@ -1267,7 +1267,7 @@ class SystemSession(
             if (dist < PICKUP_DISTANCE) {
                 eventBus?.publish(LootPickedUpEvent(
                     eventId = EventFactory.nextId(),
-                    timestampMs = EventFactory.now(),
+                    timestampMs = EventFactory.at(state.tick),
                     systemId = map.id,
                     playerShipId = shipId,
                     items = loot.items,

@@ -67,7 +67,7 @@
 | **TD-86** | TD-86-pirate-convergence.md | «P0, reserve target» | **ЗАКРЫТ** | `reservedBy` + `reservationExpiresTick` в `NpcState.kt:47-60`, acquire/release в `NpcBehavior.kt:89-113`, `ReservationTest` |
 | **TD-87** | TD-87-faction-wars.md | «P1» | **НЕ НАЧАТ** | `FactionWar` — 0 вхождений. `isHostile` есть, но в спавне не используется |
 | **TD-88** | TD-88-tick-scheduler.md | «P1» | **НЕ НАЧАТ** | `TickScheduler` — 0 вхождений. Периодические задачи размазаны по `CombatEngine.tick`. Гейт снят 2026-10-21: делается с первым живым потребителем (бой или мир) |
-| **TD-230** | TD-230-command-log-and-autosave.md | «MVP-подготовка» | **В РАБОТЕ (Фаза 1 ✅)** | Фаза 1 закрыта 2026-10-22: модуль `:replay-model` (`LoggedCommand`, `CommandKind`, `CommandLog`, `CommandPayload`), 14 точек мутации в `SystemSession` пишут в лог. `CommandLogTest` (13) + `SessionCommandLogTest` (10). Дальше: Фаза 2 — wall clock |
+| **TD-230** | TD-230-command-log-and-autosave.md | «MVP-подготовка» | **В РАБОТЕ (Ф 1 ✅, Ф 2 🟡)** | Ф1: `:replay-model`, 14 точек мутации логируются. Ф2: `EventFactory.nextId()` — монотонный счётчик, `at(tick)` — каузальное время; горючий путь переведён (`CombatEngine`, `SystemSession`). Остальные 20 вызовов — вне тика (действия игрока), помечены `@Deprecated`. Дальше: Ф 3 — автосейв |
 | **TD-89** | TD-89-reactive-quests.md | «P2» | **НЕ НАЧАТ** | `QuestTemplate` — 0 вхождений |
 | **TD-90** | TD-90-named-generic-npc.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `NpcSlot`/`namedNpc` — 0 вхождений |
 | **TD-91** | TD-91-llm-voice.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `VoiceProvider` — 0 вхождений |

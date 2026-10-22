@@ -157,7 +157,7 @@ class CombatEngine(
             eventBus?.publish(
                 WeaponFiredEvent(
                     eventId = EventFactory.nextId(),
-                    timestampMs = EventFactory.now(),
+                    timestampMs = EventFactory.at(systemState.tick),
                     shooterId = s.shooterId,
                     weaponId = s.moduleId,
                     targetId = s.targetId,
@@ -172,7 +172,7 @@ class CombatEngine(
             eventBus?.publish(
                 ProjectileHitEvent(
                     eventId = EventFactory.nextId(),
-                    timestampMs = EventFactory.now(),
+                    timestampMs = EventFactory.at(systemState.tick),
                     shooterId = s.shooterId,
                     targetId = s.targetId,
                     damage = s.damage,
@@ -186,7 +186,7 @@ class CombatEngine(
                 eventBus?.publish(
                     org.oncraft.event.model.ShipKilledEvent(
                         eventId = EventFactory.nextId(),
-                        timestampMs = EventFactory.now(),
+                        timestampMs = EventFactory.at(systemState.tick),
                         shooterId = s.shooterId,
                         targetId = s.targetId,
                         targetFaction = damaged.faction,
