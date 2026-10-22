@@ -383,7 +383,11 @@ fun SystemMapView(
         Canvas(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                // КЛЮЧИ ВАЖНЫ: с `Unit` замыкание захватывает `activeTool = NONE`
+                // при первом кадре и больше не обновляется — режимы не работали,
+                // ЛКМ всегда ставила waypoint. Перезапуск при смене режима/выбора
+                // гарантирует, что обработчик видит актуальные значения.
+                .pointerInput(activeTool, selectedWeaponSlots, weaponPanelOpen) {
                     awaitPointerEventScope {
                         // TD-74 Шов 2: логика жестов вынесена в MapInputController.
                         // Здесь только получение события и применение эффекта.
@@ -469,27 +473,28 @@ fun SystemMapView(
                                         )
                                         // Наведение важнее waypoint: если панель открыта и
                                         // клик попал по врагу — ставим цель, waypoint НЕ ставим.
-                                        if (shipHitId != null && weaponPanelOpen && selectedWeaponSlots.isNotEmpty()) {
-                                            onAssignWeaponTargets(selectedWeaponSlots.toList(), shipHitId)
-                                            onPrimaryHandled()
-                                        } else if (activeTool == org.oncraft.ui.desktop.world.MapTool.WEAPON) {
-                                            // Режим оружия: waypoint запрещён. Пустой клик — ничего.
-                                            onPrimaryHandled()
-                                        } else if (activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN) {
-                                            // Режим сканера: по кораблю — скан, по пустоте — сброс.
-                                            if (shipHitId != null) {
-                                                onScanShip(shipHitId)
-                                            } else {
-                                                onToolCancelled()
+                                        // Режим владеет кликом целиком: когда инструмент не NONE,
+                                        // waypoint не ставится никогда (2026-10-21).
+                                        when (activeTool) {
+                                            org.oncraft.ui.desktop.world.MapTool.WEAPON -> {
+                                                if (shipHitId != null && selectedWeaponSlots.isNotEmpty()) {
+                                                    onAssignWeaponTargets(selectedWeaponSlots.toList(), shipHitId)
+                                                }
+                                                onPrimaryHandled()
                                             }
-                                            onPrimaryHandled()
-                                        } else
-                                        when (val eff = input.onPrimaryRelease(pos, System.currentTimeMillis(), world, celestialHit)) {
-                                            is org.oncraft.ui.desktop.systemmap.InputEffect.Click ->
-                                                onWorldClick(eff.world, eff.celestial)
-                                            is org.oncraft.ui.desktop.systemmap.InputEffect.DoubleClick ->
-                                                onWorldDoubleClick(eff.world, eff.celestial)
-                                            else -> Unit
+                                            org.oncraft.ui.desktop.world.MapTool.SCAN -> {
+                                                if (shipHitId != null) onScanShip(shipHitId)
+                                                else onToolCancelled()
+                                                onPrimaryHandled()
+                                            }
+                                            org.oncraft.ui.desktop.world.MapTool.NONE ->
+                                                when (val eff = input.onPrimaryRelease(pos, System.currentTimeMillis(), world, celestialHit)) {
+                                                    is org.oncraft.ui.desktop.systemmap.InputEffect.Click ->
+                                                        onWorldClick(eff.world, eff.celestial)
+                                                    is org.oncraft.ui.desktop.systemmap.InputEffect.DoubleClick ->
+                                                        onWorldDoubleClick(eff.world, eff.celestial)
+                                                    else -> Unit
+                                                }
                                         }
                                     }
                                 }
