@@ -1057,6 +1057,23 @@ class SystemSession(
     }
 
     /**
+     * Почему сканирование невозможно — для показа игроку.
+     *
+     * Правило живёт здесь, а не в UI: иначе ПКМ-меню и режим сканера
+     * показывали бы разные причины.
+     *
+     * @return текст причины или `null`, если сканировать можно
+     */
+    fun scanBlockReason(playerShipId: String, targetShipId: String): String? {
+        val player = state.findShip(playerShipId) ?: return "корабля нет"
+        val target = state.findShip(targetShipId) ?: return "цель не найдена"
+        if (!canInteract(playerShipId, targetShipId)) return "не хватает дальности связи"
+        val scan = player.ship.scannerPercent
+        val shield = target.ship.stats["damageReduction"] ?: 0
+        return if (scan > shield) null else "не хватает мощности сканера ($scan vs $shield)"
+    }
+
+    /**
      * Очистить автопилот. TD-66: доступно через FlightSession.
      */
     override fun clearAutopilot(): OnCraftResult<SystemState> {

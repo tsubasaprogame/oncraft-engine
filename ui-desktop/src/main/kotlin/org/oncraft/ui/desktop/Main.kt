@@ -983,6 +983,9 @@ private fun OnCraftApp(
                                     weaponPanelOpen = worldState.weaponPanelOpen,
                                     selectedWeaponSlots = worldState.selectedWeaponSlots,
                                     activeTool = worldState.activeTool,
+                                    actionBlockReason = worldState.actionBlockReason,
+                                    actionBlockKey = worldState.actionBlockKey,
+                                    onActionBlockExpired = { worldState.actionBlockReason = null },
                                     onToggleScanTool = {
                                         // Эксклюзивный режим: сканер отключает оружие.
                                         worldState.activeTool = if (
@@ -996,8 +999,18 @@ private fun OnCraftApp(
                                         }
                                     },
                                     onScanShip = { shipId ->
-                                        qState.scanTargetId = shipId
-                                        worldState.activeTool = org.oncraft.ui.desktop.world.MapTool.NONE
+                                        val sysNow = session as? org.oncraft.app.system.SystemSession
+                                        val pShipId = sysNow?.playerShipId
+                                        val blockReason = if (sysNow != null && pShipId != null) {
+                                            sysNow.scanBlockReason(pShipId, shipId)
+                                        } else "нет сессии"
+                                        if (blockReason == null) {
+                                            qState.scanTargetId = shipId
+                                            worldState.activeTool = org.oncraft.ui.desktop.world.MapTool.NONE
+                                        } else {
+                                            // Не раздуваем меню: одна мигающая строка сверху.
+                                            worldState.showActionBlock("Сканирование: $blockReason")
+                                        }
                                     },
                                     onToolCancelled = {
                                         // Клик в пустоту в режиме сканера — сброс.

@@ -74,22 +74,14 @@ internal fun buildRmbMenuItems(
         val playerId = session.playerShip()?.shipId
         if (playerId != null && playerId != shipId) {
             val canInteractNow = canInteract(playerId, shipId)
-            val canScanNow = canInteractNow && (session as? org.oncraft.app.system.SystemSession)?.canScan(playerId, shipId) ?: false
-            val reason: String? = when {
-                !canInteractNow -> "не хватает дальности связи"
-                !canScanNow -> {
-                    val pShip = session.state.findShip(playerId)?.ship
-                    val tShip = session.state.findShip(shipId)?.ship
-                    val scan = pShip?.scannerPercent ?: 0
-                    val shield = tShip?.stats?.get("damageReduction") ?: 0
-                    "не хватает мощности сканера ($scan vs $shield)"
-                }
-                else -> null
-            }
+            val canScanNow = canInteractNow &&
+                (session as? org.oncraft.app.system.SystemSession)?.canScan(playerId, shipId) ?: false
+            // Причина больше не печатается в меню: она показывается одной
+            // мигающей строкой сверху (ActionBlockBanner). Здесь — только флаг.
             items += RmbMenuItem(
                 label = "Сканировать",
                 enabled = canScanNow,
-                disabledReason = reason,
+                disabledReason = if (!canInteractNow) "не хватает дальности связи" else "слабый сканер",
                 action = { onScanRequest(shipId) },
             )
         }
