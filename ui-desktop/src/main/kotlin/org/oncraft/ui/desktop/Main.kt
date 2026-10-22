@@ -1064,6 +1064,12 @@ private fun OnCraftApp(
                                         worldState.showActionBlock(
                                             "Оружие наведено: " + slotIdxs.joinToString(", ") { "слот $it" },
                                         )
+                                        // Снимаем выбор ПОСЛЕ назначения.
+                                        // Раньше оставляли — и игрок, взводя второе оружие,
+                                        // незаметно наводил сразу все (баг «на враге
+                                        // копятся оружия»). Хочешь второе на другого —
+                                        // снова взведи именно его.
+                                        worldState.selectedWeaponSlots = emptySet()
                                         // combatState — не Compose-состояние: без этого
                                         // бейджи и гексы остаются на старом плане.
                                         worldState.bumpCombatRevision()

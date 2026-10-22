@@ -812,9 +812,12 @@ fun SystemMapView(
             }
 
             // SR2-модель: метки оружия над целью.
-            // Показываем только те, что реально достают до этого корабля
-            // (иначе игрок не понимает, почему оружие не стреляет).
-            val markedWeapons = weaponChips.filter { it.targetId == s.shipId && it.usable }
+            // `distinctBy(slotIndex)` — защита от дублей: если `weaponsFor`
+            // вернёт один слот дважды (бывает после пересборки сетки), бейджи
+            // визуально начинают копиться на враге (баг владельца).
+            val markedWeapons = weaponChips
+                .filter { it.targetId == s.shipId && it.usable }
+                .distinctBy { it.slotIndex }
             if (markedWeapons.isNotEmpty()) {
                 val shipDist = run {
                     val px = session.playerShip()?.positionFloat
