@@ -77,6 +77,25 @@ internal class SystemViewState {
         selectedWeaponSlots = emptySet()
     }
 
+    /**
+     * Красная мигающая надпись сверху по центру: почему действие невозможно.
+     *
+     * Владелец проекта попросил не раздувать меню сканера: вместо отдельного
+     * окна с причинами — одна строка над HUD, которая гаснет сама.
+     */
+    var actionBlockReason: String? by mutableStateOf(null)
+
+    private var actionBlockSeq: Int by mutableStateOf(0)
+
+    /** Показать причину; повторный вызов с тем же текстом перезапускает показ. */
+    fun showActionBlock(reason: String) {
+        actionBlockReason = reason
+        actionBlockSeq++
+    }
+
+    /** Номер показа — ключ для LaunchedEffect, чтобы текст появлялся заново. */
+    val actionBlockKey: Int get() = actionBlockSeq
+
     /** SR2-модель: выбранный гекс оружия (готов к наведению), null — ничего не выбрано. */
     /** SR2-модель: выбранные гексы оружия (готовы к наведению).
      *

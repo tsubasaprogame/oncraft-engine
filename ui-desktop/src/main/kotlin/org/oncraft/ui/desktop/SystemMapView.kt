@@ -142,6 +142,11 @@ fun SystemMapView(
     onToolCancelled: () -> Unit = {},
     /** Переключить режим сканера кнопкой. */
     onToggleScanTool: () -> Unit = {},
+    /** Почему последнее действие невозможно (красная мигающая надпись). */
+    actionBlockReason: String? = null,
+    /** Номер показа — перезапуск анимации и таймера. */
+    actionBlockKey: Int = 0,
+    onActionBlockExpired: () -> Unit = {},
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
     onLandRequest: (String) -> Unit = {},
     onScanRequest: (String) -> Unit = {},
@@ -1356,6 +1361,14 @@ fun SystemMapView(
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.TopCenter).padding(20.dp)
+        )
+
+        // Причина невозможного действия — под заголовком, мигает и гаснет.
+        org.oncraft.ui.desktop.systemmap.ActionBlockBanner(
+            reason = actionBlockReason,
+            eventKey = actionBlockKey,
+            onExpired = onActionBlockExpired,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp),
         )
 
         // Счётчик кораблей
