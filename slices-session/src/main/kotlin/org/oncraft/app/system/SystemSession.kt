@@ -643,6 +643,21 @@ class SystemSession(
         return OnCraftResult.Success(combatState!!)
     }
 
+    /**
+     * TD-230 Фаза 4: waypoint к объекту по одному id.
+     *
+     * Нужен реплею: в лог пишется только `objectId`, а координаты объект
+     * имеет разные на каждом тике. Резолв делается здесь — на **текущем**
+     * тике, что даёт ту же точку, что игрок видел вживую.
+     */
+    fun combatSetWaypointObjectById(objectId: String): OnCraftResult<CombatState> {
+        val coords = resolveTarget(objectId)
+            ?: return OnCraftResult.Failure(
+                OnCraftError.EngineError("Target not found: $objectId")
+            )
+        return combatSetWaypointObject(objectId, coords)
+    }
+
     /** TD-63 шаг 5: выбрать цель в бою. null — снять. */
     override fun combatSetTarget(targetShipId: String?): OnCraftResult<CombatState> {
         val cs = combatState ?: return OnCraftResult.Failure(
@@ -779,6 +794,22 @@ class SystemSession(
     override fun replaceState(newState: SystemState) {
         state = newState
     }
+
+    /**
+     * TD-230 Фаза 4: проиграть команды на этой сессии.
+     *
+     * Сессия уже создана из состояния снапшота, поэтому реплей только
+     * докручивает тики и применяет команды. Используется после
+     * `SessionSnapshotter.restore`.
+     */
+    fun replayCommands(commands: List<org.oncraft.replay.model.LoggedCommand>, targetTick: Long):
+        org.oncraft.replay.log.ReplayResult = org.oncraft.replay.log.ReplayEngine.replay(
+        startTick = state.tick,
+        commands = commands,
+        targetTick = targetTick,
+        tickOnce = { tick(1) },
+        executor = SessionCommandExecutor(this),
+    )
 
     /**
      * TD-79b: переходы ангара (посадка/вылет). Вызывается каждый тик в RESOLVING.
