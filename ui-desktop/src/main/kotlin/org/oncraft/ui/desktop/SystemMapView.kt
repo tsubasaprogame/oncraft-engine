@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -120,14 +121,14 @@ fun SystemMapView(
     worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING,
     /** Оружия для панели SR2 (пусто — панель покажет «нет оружия»). */
     weaponChips: List<org.oncraft.ui.desktop.combat.WeaponChip> = emptyList(),
-    /** Выбранный гекс оружия (готов к наведению). */
-    selectedWeaponSlot: Int? = null,
+    /** Выбранные гексы оружия (готовы к наведению). */
+    selectedWeaponSlots: Set<Int> = emptySet(),
     /** Открыта ли панель оружия. */
     weaponPanelOpen: Boolean = false,
     onToggleWeaponPanel: () -> Unit = {},
     onToggleWeaponSelect: (Int) -> Unit = {},
-    /** SR2: навести выбранное оружие на корабль под курсором. */
-    onAssignWeaponTarget: (slotIndex: Int, shipId: String) -> Unit = { _, _ -> },
+    /** SR2: навести выбранные оружия на корабль под курсором. */
+    onAssignWeaponTargets: (slotIndexes: List<Int>, shipId: String) -> Unit = { _, _ -> },
     /** Клик уже обработан панелью оружия — не ставить waypoint. */
     onPrimaryHandled: () -> Unit = {},
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
@@ -364,6 +365,9 @@ fun SystemMapView(
         // Hoisted so pointerInput (below) reads the same instance.
         val celestials = remember { mutableStateListOf<CelestialScreenInfo>() }
 
+        // Измеритель текста для бейджей оружия над целью (SR2-модель).
+        val textMeasurerForBadges = androidx.compose.ui.text.rememberTextMeasurer()
+
         // Слой 1: Canvas — фигуры
         Canvas(
             Modifier
@@ -449,9 +453,13 @@ fun SystemMapView(
                                             map = systemMap,
                                             widthPx = widthPxUpdated,
                                             heightPx = heightPxUpdated,
+                                            playerInterp = playerInterpUpdated,
+                                            renderState = renderState,
                                         )
-                                        if (shipHitId != null && weaponPanelOpen && selectedWeaponSlot != null) {
-                                            onAssignWeaponTarget(selectedWeaponSlot!!, shipHitId)
+                                        // Наведение важнее waypoint: если панель открыта и
+                                        // клик попал по врагу — ставим цель, waypoint НЕ ставим.
+                                        if (shipHitId != null && weaponPanelOpen && selectedWeaponSlots.isNotEmpty()) {
+                                            onAssignWeaponTargets(selectedWeaponSlots.toList(), shipHitId)
                                             onPrimaryHandled()
                                         } else
                                         when (val eff = input.onPrimaryRelease(pos, System.currentTimeMillis(), world, celestialHit)) {
@@ -769,6 +777,51 @@ fun SystemMapView(
                     center = pos,
                     style = Stroke(width = 2f)
                 )
+            }
+
+            // SR2-модель: метки оружия над целью.
+            // Показываем только те, что реально достают до этого корабля
+            // (иначе игрок не понимает, почему оружие не стреляет).
+            val markedWeapons = weaponChips.filter { it.targetId == s.shipId && it.usable }
+            if (markedWeapons.isNotEmpty()) {
+                val shipDist = run {
+                    val px = session.playerShip()?.positionFloat
+                    if (px == null) 0f else {
+                        val dx = px.first - s.positionFloat.first
+                        val dy = px.second - s.positionFloat.second
+                        kotlin.math.sqrt(dx * dx + dy * dy)
+                    }
+                }
+                var badgeX = pos.x + 12f
+                markedWeapons.forEach { w ->
+                    val inRange = shipDist <= w.range.toFloat()
+                    val badgeColor = if (inRange) Color(0xFF38BDF8) else Color(0xFF64748B)
+                    drawRoundRect(
+                        color = Color(0xCC111C33),
+                        topLeft = androidx.compose.ui.geometry.Offset(badgeX, pos.y - 26f),
+                        size = androidx.compose.ui.geometry.Size(30f, 13f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f),
+                    )
+                    drawRoundRect(
+                        color = badgeColor,
+                        topLeft = androidx.compose.ui.geometry.Offset(badgeX, pos.y - 26f),
+                        size = androidx.compose.ui.geometry.Size(30f, 13f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f),
+                        style = Stroke(width = 1.5f),
+                    )
+                    drawText(
+                        textMeasurer = textMeasurerForBadges,
+                        text = w.label,
+                        topLeft = androidx.compose.ui.geometry.Offset(badgeX + 3f, pos.y - 25f),
+                        style = androidx.compose.ui.text.TextStyle(
+                            // Квантованный размер — без мерцания (см. ShipScreen).
+                            color = if (inRange) Color(0xFFE2E8F0) else Color(0xFF94A3B8),
+                            fontSize = 9.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        ),
+                    )
+                    badgeX += 33f
+                }
             }
 
             // c.4.1: луч выстрела с анимацией (растёт + затухает за 300 мс).
@@ -1294,7 +1347,7 @@ fun SystemMapView(
             if (weaponPanelOpen) {
                 org.oncraft.ui.desktop.combat.WeaponBar(
                     weapons = weaponChips,
-                    selectedSlot = selectedWeaponSlot,
+                    selectedSlots = selectedWeaponSlots,
                     onToggle = onToggleWeaponSelect,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1304,7 +1357,7 @@ fun SystemMapView(
                 weaponCount = weaponChips.size,
                 hint = when {
                     !weaponPanelOpen -> null
-                    selectedWeaponSlot != null -> "кликните по врагу"
+                    selectedWeaponSlots.isNotEmpty() -> "кликните по врагу"
                     weaponChips.isEmpty() -> null
                     else -> "выберите оружие"
                 },
@@ -1362,17 +1415,23 @@ private fun resolveShipHit(
     map: org.oncraft.space.model.StarSystem,
     widthPx: Float,
     heightPx: Float,
+    playerInterp: Pair<Float, Float>?,
+    renderState: org.oncraft.ui.desktop.render.RenderState?,
 ): String? {
-    val hitRadius = 18f
+    // Радиус 22px: корабли мелкие, точно мышью было бы пыткой.
+    // Свой корабль игнорируем.
+    val hitRadius = 22f
     val playerId = (session as? org.oncraft.app.system.SystemSession)?.playerShipId
     var bestId: String? = null
     var bestDist = hitRadius * hitRadius
     session.state.ships.values.forEach { ship ->
         if (ship.shipId == playerId) return@forEach
         if (!ship.ship.isAlive) return@forEach
+        // Позиция — та же, что в рендере: с интерполяцией и привязкой камеры.
+        // Без playerInterp экран уезжал и клик не попадал (баг «дистанция 0»).
         val screen = camera.worldToScreenFloat(
             ship.positionFloat.first, ship.positionFloat.second,
-            widthPx, heightPx, map.width, map.height, null,
+            widthPx, heightPx, map.width, map.height, playerInterp,
         )
         val dx = screen.x - pos.x
         val dy = screen.y - pos.y

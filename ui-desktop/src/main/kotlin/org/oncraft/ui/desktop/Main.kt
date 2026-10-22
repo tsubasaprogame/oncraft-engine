@@ -981,27 +981,35 @@ private fun OnCraftApp(
                                     autoContinue = worldState.autoContinue,
                                     onToggleAutoContinue = { worldState.autoContinue = it },
                                     weaponPanelOpen = worldState.weaponPanelOpen,
-                                    selectedWeaponSlot = worldState.selectedWeaponSlot,
+                                    selectedWeaponSlots = worldState.selectedWeaponSlots,
                                     onToggleWeaponPanel = {
                                         worldState.weaponPanelOpen = !worldState.weaponPanelOpen
                                         if (!worldState.weaponPanelOpen) {
-                                            worldState.selectedWeaponSlot = null
+                                            worldState.selectedWeaponSlots = emptySet()
                                         }
                                     },
                                     onToggleWeaponSelect = { slotIdx ->
-                                        worldState.selectedWeaponSlot =
-                                            if (worldState.selectedWeaponSlot == slotIdx) null
-                                            else slotIdx
+                                        // Множественный выбор: можно взвести сразу
+                                        // несколько оружий и навести их одним кликом.
+                                        worldState.selectedWeaponSlots =
+                                            if (slotIdx in worldState.selectedWeaponSlots) {
+                                                worldState.selectedWeaponSlots - slotIdx
+                                            } else {
+                                                worldState.selectedWeaponSlots + slotIdx
+                                            }
                                     },
-                                    onAssignWeaponTarget = { slotIdx, enemyId ->
-                                        org.oncraft.ui.desktop.combat.CombatHandlers.assignWeaponTarget(
-                                            root = root,
-                                            appState = appState,
-                                            screen = screen,
-                                            slotIndex = slotIdx,
-                                            targetShipId = enemyId,
-                                        )
-                                        worldState.selectedWeaponSlot = null
+                                    onAssignWeaponTargets = { slotIdxs, enemyId ->
+                                        // Наводим каждое выбранное оружие.
+                                        slotIdxs.forEach { slotIdx ->
+                                            org.oncraft.ui.desktop.combat.CombatHandlers.assignWeaponTarget(
+                                                root = root,
+                                                appState = appState,
+                                                screen = screen,
+                                                slotIndex = slotIdx,
+                                                targetShipId = enemyId,
+                                            )
+                                        }
+                                        worldState.selectedWeaponSlots = emptySet()
                                     },
                                     onPrimaryHandled = { /* клик ушёл в наведение — waypoint не ставим */ },
                                     weaponChips = run {

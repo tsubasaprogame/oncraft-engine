@@ -59,7 +59,15 @@ internal class SystemViewState {
     var weaponPanelOpen: Boolean by mutableStateOf(false)
 
     /** SR2-модель: выбранный гекс оружия (готов к наведению), null — ничего не выбрано. */
-    var selectedWeaponSlot: Int? by mutableStateOf(null)
+    /** SR2-модель: выбранные гексы оружия (готовы к наведению).
+     *
+     * Набор, а не одно значение: игрок может взвести сразу несколько
+     * оружий и одним кликом по врагу назначить им всем цель.
+     */
+    var selectedWeaponSlots: Set<Int> by mutableStateOf(emptySet())
+
+    /** Совместимость: первый выбранный слот (для подсказки в UI). */
+    val selectedWeaponSlot: Int? get() = selectedWeaponSlots.minOrNull()
 
     /** Сбросить боевые снапшоты — при выходе из боя или смене системы. */
     fun clearCombat() {
