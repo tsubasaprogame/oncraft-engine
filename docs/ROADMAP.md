@@ -140,7 +140,8 @@
 4. **Бой** — `ModuleWeaponResolver` пропускает выключенные/обесточенные/сломанные,
    масштабирует урон по эффективности.
 5. **Износ** — `LoadoutRules.wearPerTick` (только >100%), `SystemSession.applyModuleWear()`
-   раз за боевой ход → `GameEvent.ModulesWorn`.
+   раз за боевой ход → `GameEvent.ModulesWorn` → `SessionSlices` уменьшает
+   `ItemInstance.durability`. Изнашивается только модуль **в слоте**.
 6. **HUD** — `ModuleEnergyPanel` + цвета гексов (`slotAccent`), одиночный клик — панель,
    двойной — снятие.
 

@@ -189,6 +189,9 @@ data class RootSlices(
   **Начисление:** `SystemSession.applyModuleWear()` раз за боевой ход
   (как регенерация, TD-161) публикует `GameEvent.ModulesWorn` — сессия знает
   слот, но не инстанс в инвентаре, поэтому износ применяет слой игрока.
+  **Применение:** `SessionSlices` слушает `modules.worn` и уменьшает
+  `ItemInstance.durability` через `Inventory.wear`. Изнашивается **только модуль,
+  стоящий в слоте** — в трюме или на складе локации он не под напряжением.
   **UI:** `LoadoutRules.isSlotBroken(slot, instanceDurability)` — резолвер
   `instanceId -> durability`; без резолвера слот считается целым.
 - **Бой учитывает энергию:** `ModuleWeaponResolver` пропускает выключенные,
