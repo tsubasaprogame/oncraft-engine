@@ -99,9 +99,10 @@ object ShipStatsRecomputer {
             installed.filter { it.type == SlotType.FUEL }.forEach { m ->
                 m.stats["maxFuel"]?.let { add(StatModifier(m.id, "maxFuel", StatOp.ADD, it)) }
             }
-            installed.filter { it.type == SlotType.HULL }.forEach { m ->
-                m.stats["maxHullHp"]?.let { add(StatModifier(m.id, "maxHullHp", StatOp.ADD, it)) }
-            }
+            // HULL-слот содержит сам корпус и статы из `HullBlueprint`, поэтому
+            // его `stats.maxHullHp` НЕ добавляем: это легаси-бонус из
+            // `content/modules/hull_mk*.json`, из-за которого 200 (корпус)
+            // и 50 (модуль) складывались в 250 HP.
             installed.filter { it.type == SlotType.SHIELD }.forEach { m ->
                 m.stats["maxShieldHp"]?.let { add(StatModifier(m.id, "maxShieldHp", StatOp.ADD, it)) }
             }

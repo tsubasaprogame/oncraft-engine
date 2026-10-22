@@ -454,6 +454,12 @@ fun ShipScreen(
                             capacity = energyCapacity,
                             demand = energyDemand,
                             canRaise = canRaiseNow,
+                            moduleDurabilityText = run {
+                                val instId = energySlot.moduleInstanceId
+                                val cur = instId?.let { instanceDurability?.invoke(it) }
+                                val max = energyModule.maxDurability
+                                if (cur == null) "—" else "$cur / $max"
+                            },
                             onSetAllocation = { v -> onSetAllocation(energySlot.index, v) },
                             onToggle = { on -> onToggleModule(energySlot.index, on) },
                             onClose = { selectedSlot = null },
