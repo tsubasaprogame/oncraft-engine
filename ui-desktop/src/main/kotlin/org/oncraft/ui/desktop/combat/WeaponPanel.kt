@@ -138,6 +138,16 @@ private fun WeaponChipView(chip: WeaponChip, selected: Boolean, onToggle: () -> 
             color = WeaponPanelColors.TextDim,
             fontSize = 9.sp,
         )
+        // Метка цели: короткий хвост shipId, чтобы было видно,
+        // какое оружие на каком враге.
+        if (chip.targetId != null) {
+            Text(
+                text = chip.targetId.takeLast(4),
+                color = WeaponPanelColors.Assigned,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
 }
 

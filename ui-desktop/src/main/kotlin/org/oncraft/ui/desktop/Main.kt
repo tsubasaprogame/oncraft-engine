@@ -1031,15 +1031,31 @@ private fun OnCraftApp(
                                     onToggleWeaponSelect = { slotIdx ->
                                         // Множественный выбор: можно взвести сразу
                                         // несколько оружий и навести их одним кликом.
+                                        val wasSelected = slotIdx in worldState.selectedWeaponSlots
                                         worldState.selectedWeaponSlots =
-                                            if (slotIdx in worldState.selectedWeaponSlots) {
+                                            if (wasSelected) {
                                                 worldState.selectedWeaponSlots - slotIdx
                                             } else {
                                                 worldState.selectedWeaponSlots + slotIdx
                                             }
+                                        // Снятие взведённого гекса также снимает его цель,
+                                        // чтобы можно было перенавести оружие в ноль.
+                                        if (wasSelected) {
+                                            org.oncraft.ui.desktop.combat.CombatHandlers
+                                                .assignWeaponTarget(
+                                                    root = root,
+                                                    appState = appState,
+                                                    screen = screen,
+                                                    slotIndex = slotIdx,
+                                                    targetShipId = null,
+                                                )
+                                        }
                                     },
                                     onAssignWeaponTargets = { slotIdxs, enemyId ->
-                                        // Наводим каждое выбранное оружие.
+                                        // Наводим каждое выбранное оружие на указанную цель.
+                                        // Выбор НЕ сбрасываем: игрок часто перенаводит
+                                        // те же пушки на другую цель, и заново их
+                                        // взводить каждый раз было бы мучением.
                                         slotIdxs.forEach { slotIdx ->
                                             org.oncraft.ui.desktop.combat.CombatHandlers.assignWeaponTarget(
                                                 root = root,
@@ -1049,7 +1065,11 @@ private fun OnCraftApp(
                                                 targetShipId = enemyId,
                                             )
                                         }
-                                        worldState.selectedWeaponSlots = emptySet()
+                                        // Обратная связь: если оружие уже на другой цели,
+                                        // показываем, что цель сменилась.
+                                        worldState.showActionBlock(
+                                            "Оружие наведено: " + slotIdxs.joinToString(", ") { "слот $it" },
+                                        )
                                     },
                                     onPrimaryHandled = { /* клик ушёл в наведение — waypoint не ставим */ },
                                     weaponChips = run {
