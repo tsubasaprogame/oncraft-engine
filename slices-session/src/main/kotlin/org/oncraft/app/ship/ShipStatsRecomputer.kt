@@ -236,6 +236,12 @@ object ShipStatsRecomputer {
                 y = def.y,
                 moduleId = if (keep) existing.moduleId else null,
                 moduleInstanceId = if (keep) existing.moduleInstanceId else null,
+                // Настройки энергии переживают пересборку сетки.
+                // Без этого любая правка лоадаута (а также установка/снятие
+                // другого модуля) сбрасывала allocation и enabled в дефолт —
+                // кнопки +/- в UI выглядели нерабочими.
+                enabled = if (keep) existing!!.enabled else true,
+                energyAllocation = if (keep) existing!!.energyAllocation else Slot.DEFAULT_ALLOCATION,
             )
         }
     }

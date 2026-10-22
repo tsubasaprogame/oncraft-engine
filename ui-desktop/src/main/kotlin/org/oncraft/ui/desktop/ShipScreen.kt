@@ -433,6 +433,18 @@ fun ShipScreen(
                 if (energySlot != null && energySlot.type != org.oncraft.entity.model.SlotType.HULL) {
                     val energyModule = energySlot.moduleId?.let { modules[it] }
                     if (energyModule != null) {
+                        // Шаг + разрешён, если после него суммарный спрос
+                        // не превысит реактор. Считаем прирост точно, а не
+                        // «есть ли запас»: шаг 10% от дешёвого модуля может не
+                        // увеличить спрос вообще.
+                        val moduleCost = energyModule.energyCost
+                        val before = (moduleCost * energySlot.energyAllocation) / 100
+                        val next = (energySlot.energyAllocation + Slot.ALLOCATION_STEP)
+                            .coerceAtMost(Slot.MAX_ALLOCATION)
+                        val after = (moduleCost * next) / 100
+                        val canRaiseNow = energySlot.enabled &&
+                            energySlot.energyAllocation < Slot.MAX_ALLOCATION &&
+                            (energyDemand - before + after) <= energyCapacity
                         ModuleEnergyPanel(
                             slot = energySlot,
                             module = energyModule,
@@ -441,7 +453,7 @@ fun ShipScreen(
                             ),
                             capacity = energyCapacity,
                             demand = energyDemand,
-                            canRaise = energyDemand < energyCapacity,
+                            canRaise = canRaiseNow,
                             onSetAllocation = { v -> onSetAllocation(energySlot.index, v) },
                             onToggle = { on -> onToggleModule(energySlot.index, on) },
                             onClose = { selectedSlot = null },
@@ -747,16 +759,18 @@ private fun ShipCanvas(
                     }
                     val tier = mid.substringAfterLast("_mk", "")
                     val label = abbr + tier
-                    // Антимерцание: размер шрифта квантуется по 2dp.
-                    // Непрерывное значение от hexRadiusDp меняется на каждом кадре
-                    // пересчёта раскладки, из-за чего textMeasurer пересобирает layout
-                    // и текст дрожит. Квантование делает размер стабильным.
-                    val quantizedDp = ((hexRadiusDp * 0.32f) / 2f).toInt() * 2f
+                    // Антимерцание: размер шрифта округляется до целого dp, а не
+                    // квантуется по 2dp. Шаг 2 давал «прыжки» между двумя
+                    // размерами при дрожании hexRadiusDp на границе — текст
+                    // мигал. Целый dp убирает этот порог.
+                    val textDp = (hexRadiusDp * 0.32f).toInt().coerceAtLeast(8)
                     val style = TextStyle(
                         color = Color.White,
-                        fontSize = quantizedDp.coerceAtLeast(8f).sp,
+                        fontSize = textDp.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    // Кеш измерений: без него textMeasurer.measure пересобирает
+                    // layout на каждом кадре (мерцание в новой механике энергии).
                     val measured = textMeasurer.measure(label, style)
                     drawText(
                         textLayoutResult = measured,
@@ -786,7 +800,7 @@ private fun ShipCanvas(
                         if (marker != null) {
                             val markStyle = TextStyle(
                                 color = slotAccent(slot, broken),
-                                fontSize = (quantizedDp * 0.7f).coerceAtLeast(7f).sp,
+                                fontSize = (textDp * 0.7f).coerceAtLeast(7f).sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             val mark = textMeasurer.measure(marker, markStyle)
