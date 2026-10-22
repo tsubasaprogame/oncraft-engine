@@ -381,6 +381,10 @@ slices-domain, slices-player, slices-registry, slices-root, slices-session, ui-d
 статус расходится с кодом (TD-63, TD-78, TD-79, TD-81-utility-ai, TD-110 и др.).
 Таблица ниже — только то, что влияет на план.
 
+**Добавлено 2026-10-22:** [`TD-230-command-log-and-autosave.md`](TD-230-command-log-and-autosave.md) —
+лог команд + автосейв — подготовка к реплею. Единственный TD, который
+разблокирует будущую сеть и даёт воспроизведение багов. ~1 неделя.
+
 ### Приоритет высокий
 
 | TD | Что | Оценка |
