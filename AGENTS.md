@@ -186,6 +186,10 @@ data class RootSlices(
     оранжевый форсаж, тёмный выключен, красный сломан;
   - кнопки `+/−` шагают по `Slot.ALLOCATION_STEP` (10%), `+` блокируется,
     когда бюджет реактора исчерпан.
+  - **настройки энергии переживают пересборку сетки:** `generateSlotsFromHull`
+    переносит `enabled` и `energyAllocation` со старого слота. Без этого любая
+    правка лоадаута сбрасывала их в дефолт и кнопки казались нерабочими
+    (закреплено `EnergySurvivesRecomputeTest`).
   Сумма запросов не может превысить `energyCapacity` — `LoadoutRules.canRaiseAllocation`.
   Реактор всегда работает независимо от своего allocation (источник, не потребитель).
 - **Износ** — `ModuleBlueprint.wearRate`, только при `allocation > 100`
