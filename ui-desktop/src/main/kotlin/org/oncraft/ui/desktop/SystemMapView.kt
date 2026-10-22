@@ -3,12 +3,15 @@ package org.oncraft.ui.desktop
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,6 +134,14 @@ fun SystemMapView(
     onAssignWeaponTargets: (slotIndexes: List<Int>, shipId: String) -> Unit = { _, _ -> },
     /** Клик уже обработан панелью оружия — не ставить waypoint. */
     onPrimaryHandled: () -> Unit = {},
+    /** Активный инструмент мыши (режим): NONE — waypoint, WEAPON, SCAN. */
+    activeTool: org.oncraft.ui.desktop.world.MapTool = org.oncraft.ui.desktop.world.MapTool.NONE,
+    /** Режим сканера: клик по кораблю. */
+    onScanShip: (shipId: String) -> Unit = {},
+    /** Режим отменён кликом в пустоту (сканер). */
+    onToolCancelled: () -> Unit = {},
+    /** Переключить режим сканера кнопкой. */
+    onToggleScanTool: () -> Unit = {},
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
     onLandRequest: (String) -> Unit = {},
     onScanRequest: (String) -> Unit = {},
@@ -460,6 +471,17 @@ fun SystemMapView(
                                         // клик попал по врагу — ставим цель, waypoint НЕ ставим.
                                         if (shipHitId != null && weaponPanelOpen && selectedWeaponSlots.isNotEmpty()) {
                                             onAssignWeaponTargets(selectedWeaponSlots.toList(), shipHitId)
+                                            onPrimaryHandled()
+                                        } else if (activeTool == org.oncraft.ui.desktop.world.MapTool.WEAPON) {
+                                            // Режим оружия: waypoint запрещён. Пустой клик — ничего.
+                                            onPrimaryHandled()
+                                        } else if (activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN) {
+                                            // Режим сканера: по кораблю — скан, по пустоте — сброс.
+                                            if (shipHitId != null) {
+                                                onScanShip(shipHitId)
+                                            } else {
+                                                onToolCancelled()
+                                            }
                                             onPrimaryHandled()
                                         } else
                                         when (val eff = input.onPrimaryRelease(pos, System.currentTimeMillis(), world, celestialHit)) {
@@ -1352,17 +1374,46 @@ fun SystemMapView(
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            org.oncraft.ui.desktop.combat.WeaponToggleButton(
-                open = weaponPanelOpen,
-                weaponCount = weaponChips.size,
-                hint = when {
-                    !weaponPanelOpen -> null
-                    selectedWeaponSlots.isNotEmpty() -> "кликните по врагу"
-                    weaponChips.isEmpty() -> null
-                    else -> "выберите оружие"
-                },
-                onClick = onToggleWeaponPanel,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Кнопка сканера — взаимоисключающий режим с оружием.
+                Row(
+                    modifier = Modifier
+                        .background(
+                            if (activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN)
+                                Color(0xCC1E3A2E) else Color(0xCC0F172A),
+                            RoundedCornerShape(20.dp),
+                        )
+                        .border(
+                            1.dp,
+                            if (activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN)
+                                Color(0xFF22C55E) else Color(0xFF334155),
+                            RoundedCornerShape(20.dp),
+                        )
+                        .clickable { onToggleScanTool() }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN)
+                            "Сканер: выберите цель" else "Сканер",
+                        color = if (activeTool == org.oncraft.ui.desktop.world.MapTool.SCAN)
+                            Color(0xFF22C55E) else Color(0xFFE2E8F0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                org.oncraft.ui.desktop.combat.WeaponToggleButton(
+                    open = weaponPanelOpen,
+                    weaponCount = weaponChips.size,
+                    hint = when {
+                        !weaponPanelOpen -> null
+                        selectedWeaponSlots.isNotEmpty() -> "кликните по врагу"
+                        weaponChips.isEmpty() -> null
+                        else -> "выберите оружие"
+                    },
+                    onClick = onToggleWeaponPanel,
+                )
+            }
         }
 
         CombatOverlay(
