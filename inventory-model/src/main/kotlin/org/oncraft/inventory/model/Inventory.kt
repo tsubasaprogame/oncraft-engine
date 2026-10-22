@@ -31,6 +31,23 @@ data class Inventory @JsonCreator constructor(
     fun findByTemplate(templateId: String): List<ItemInstance> =
         slots.values.filter { it.templateId == templateId }
 
+    /**
+     * Уменьшить прочность инстанса (износ модуля).
+     *
+     * Вызывается только для модулей, **стоящих в слотах корабля**: модуль
+     * в трюме не под напряжением и не изнашивается. Прочность не уходит ниже
+     * нуля; нулевая означает поломку (`LoadoutRules.isBroken`).
+     *
+     * @return новый Inventory; если инстанс не найден — без изменений
+     */
+    fun wear(instanceId: String, amount: Int): Inventory {
+        if (amount <= 0) return this
+        val item = slots[instanceId] ?: return this
+        val current = item.durability ?: return this
+        val updated = item.copy(durability = (current - amount).coerceAtLeast(0))
+        return copy(slots = slots + (instanceId to updated))
+    }
+
     fun totalCount(templateId: String): Int =
         slots.values.filter { it.templateId == templateId }.sumOf { it.count }
 
