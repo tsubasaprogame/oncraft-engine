@@ -118,6 +118,18 @@ fun SystemMapView(
     autoContinue: Boolean = false,
     onToggleAutoContinue: (Boolean) -> Unit = {},
     worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING,
+    /** Оружия для панели SR2 (пусто — панель покажет «нет оружия»). */
+    weaponChips: List<org.oncraft.ui.desktop.combat.WeaponChip> = emptyList(),
+    /** Выбранный гекс оружия (готов к наведению). */
+    selectedWeaponSlot: Int? = null,
+    /** Открыта ли панель оружия. */
+    weaponPanelOpen: Boolean = false,
+    onToggleWeaponPanel: () -> Unit = {},
+    onToggleWeaponSelect: (Int) -> Unit = {},
+    /** SR2: навести выбранное оружие на корабль под курсором. */
+    onAssignWeaponTarget: (slotIndex: Int, shipId: String) -> Unit = { _, _ -> },
+    /** Клик уже обработан панелью оружия — не ставить waypoint. */
+    onPrimaryHandled: () -> Unit = {},
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
     onLandRequest: (String) -> Unit = {},
     onScanRequest: (String) -> Unit = {},
@@ -426,6 +438,22 @@ fun SystemMapView(
                                     if (input.isPrimaryDown && !event.buttons.isPrimaryPressed) {
                                         val world = screenToWorldCoords(cameraState, systemMap, pos, widthPxUpdated, heightPxUpdated, playerInterpUpdated)
                                         val celestialHit = resolveCelestialHit(pos.x, pos.y, celestials)
+                                        // SR2-модель: клик по кораблю. Владелец описал наведение
+                                        // так: выбрал гекс оружия — кликнул по врагу. Резолвим
+                                        // корабль под курсором и передаём его наверх
+                                        // отдельным колбэком, не меняя CelestialHit.
+                                        val shipHitId = resolveShipHit(
+                                            pos = pos,
+                                            session = session,
+                                            camera = cameraState,
+                                            map = systemMap,
+                                            widthPx = widthPxUpdated,
+                                            heightPx = heightPxUpdated,
+                                        )
+                                        if (shipHitId != null && weaponPanelOpen && selectedWeaponSlot != null) {
+                                            onAssignWeaponTarget(selectedWeaponSlot!!, shipHitId)
+                                            onPrimaryHandled()
+                                        } else
                                         when (val eff = input.onPrimaryRelease(pos, System.currentTimeMillis(), world, celestialHit)) {
                                             is org.oncraft.ui.desktop.systemmap.InputEffect.Click ->
                                                 onWorldClick(eff.world, eff.celestial)
@@ -1258,6 +1286,32 @@ fun SystemMapView(
             modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)
         )
 
+        // Панель оружия (SR2-модель): гексы внизу по центру.
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (weaponPanelOpen) {
+                org.oncraft.ui.desktop.combat.WeaponBar(
+                    weapons = weaponChips,
+                    selectedSlot = selectedWeaponSlot,
+                    onToggle = onToggleWeaponSelect,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            org.oncraft.ui.desktop.combat.WeaponToggleButton(
+                open = weaponPanelOpen,
+                weaponCount = weaponChips.size,
+                hint = when {
+                    !weaponPanelOpen -> null
+                    selectedWeaponSlot != null -> "кликните по врагу"
+                    weaponChips.isEmpty() -> null
+                    else -> "выберите оружие"
+                },
+                onClick = onToggleWeaponPanel,
+            )
+        }
+
         CombatOverlay(
             session = session,
             combatTarget = combatTarget,
@@ -1293,6 +1347,42 @@ fun SystemMapView(
             }
         }
     }
+}
+
+/**
+ * Найти корабль под курсором (SR2-модель наведения).
+ *
+ * Радиус попадания — 18px: корабли рисуются мелкими, точное попадание
+ * мышью было бы пыткой. Чужие корабли проверяются, свой — никогда.
+ */
+private fun resolveShipHit(
+    pos: androidx.compose.ui.geometry.Offset,
+    session: FlightSession,
+    camera: CameraState,
+    map: org.oncraft.space.model.StarSystem,
+    widthPx: Float,
+    heightPx: Float,
+): String? {
+    val hitRadius = 18f
+    val playerId = (session as? org.oncraft.app.system.SystemSession)?.playerShipId
+    var bestId: String? = null
+    var bestDist = hitRadius * hitRadius
+    session.state.ships.values.forEach { ship ->
+        if (ship.shipId == playerId) return@forEach
+        if (!ship.ship.isAlive) return@forEach
+        val screen = camera.worldToScreenFloat(
+            ship.positionFloat.first, ship.positionFloat.second,
+            widthPx, heightPx, map.width, map.height, null,
+        )
+        val dx = screen.x - pos.x
+        val dy = screen.y - pos.y
+        val d2 = dx * dx + dy * dy
+        if (d2 < bestDist) {
+            bestDist = d2
+            bestId = ship.shipId
+        }
+    }
+    return bestId
 }
 
 /** TD-22-hull-visual: спрайт корабля по HULL-слоту. null → рендер fallback (кружок). */

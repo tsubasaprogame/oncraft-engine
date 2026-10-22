@@ -55,6 +55,12 @@ internal class SystemViewState {
     /** Игрок запросил прерывание боя (Space в RESOLVING). */
     var pendingAbort: Boolean by mutableStateOf(false)
 
+    /** SR2-модель: открыта панель оружия внизу экрана. */
+    var weaponPanelOpen: Boolean by mutableStateOf(false)
+
+    /** SR2-модель: выбранный гекс оружия (готов к наведению), null — ничего не выбрано. */
+    var selectedWeaponSlot: Int? by mutableStateOf(null)
+
     /** Сбросить боевые снапшоты — при выходе из боя или смене системы. */
     fun clearCombat() {
         combatWaypoint = null

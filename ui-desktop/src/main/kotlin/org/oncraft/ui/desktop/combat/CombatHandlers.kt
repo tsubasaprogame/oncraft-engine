@@ -33,6 +33,48 @@ internal object CombatHandlers {
     }
 
     /**
+     * Начать бой против корабля (SR2-модель: стреляешь — он отвечает).
+     *
+     * Если бой уже идёт — просто возвращает существующее состояние.
+     */
+    fun startCombat(
+        root: RootSlices,
+        appState: AppShellState,
+        screen: Screen,
+        enemyShipId: String,
+    ): Boolean {
+        val session = resolveSession(root, screen) ?: return false
+        if (session.combatState != null) return true
+        val started = session.startCombat(enemyShipId)
+        appState.refreshPlayer()
+        return started is org.oncraft.core.errors.Result.Success
+    }
+
+    /**
+     * Назначить цель оружию из слота [slotIndex].
+     *
+     * Если бой ещё не начат — начинает его (первый выстрел = начало боя),
+     * иначе игроку пришлось бы нажимать отдельную кнопку «в бой».
+     */
+    fun assignWeaponTarget(
+        root: RootSlices,
+        appState: AppShellState,
+        screen: Screen,
+        slotIndex: Int,
+        targetShipId: String?,
+    ): Boolean {
+        val session = resolveSession(root, screen) ?: return false
+        if (session.combatState == null) {
+            if (targetShipId == null) return false
+            startCombat(root, appState, screen, targetShipId)
+        }
+        val ok = session.combatSetWeaponTarget(slotIndex, targetShipId) is
+            org.oncraft.core.errors.Result.Success
+        appState.refreshPlayer()
+        return ok
+    }
+
+    /**
      * Кнопка хода: в RESOLVING — прервать после текущего такта,
      * в PLANNING — запустить такт.
      *
