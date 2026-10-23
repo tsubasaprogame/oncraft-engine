@@ -326,10 +326,16 @@ private fun OnCraftApp(
                 is Screen.Facility -> org.oncraft.replay.save.AutoSaveTrigger.Events.DOCKED
                 else -> null
             }
-            val systemId = (screen as? Screen.System)?.systemId
-            if (eventName != null && systemId != null) {
-                val sys = root.session.sessionLoader(systemId)
+            // TD-230 Phase 3.5: на экране планеты/станции systemId в Screen нет,
+            // поэтому берём активную сессию из кеша — на этот момент она уже загружена.
+            val sys = when (val s = screen) {
+                is Screen.System -> root.session.sessionLoader(s.systemId)
                     as? org.oncraft.app.system.SystemSession
+                is Screen.Planet, is Screen.Facility ->
+                    root.session.sessionCache.all().firstOrNull()
+                else -> null
+            }
+            if (eventName != null && sys != null) {
                 if (sys != null) {
                     val ps = (root.session.playerEngine.current() as? Result.Success)
                         ?.value as? PlayerState.Active
