@@ -430,6 +430,15 @@ class SocialSessionOrchestrator(
             return Result.failure(e)
         }
 
+        // TD-214: pendingChat — обычная @Volatile var, а не Compose state.
+        // Без внешнего события UI не перерисуется: LaunchedEffect захватит null
+        // на первой композиции и умрёт — фолбэк flushPendingChat не сработает никогда.
+        // Публикуем СНАРУЖИ updateActive: внутри лямбды был бы рекурсивный
+        // захват того же mutex → дедлок.
+        if (pendingChat != null) {
+            playerEngine.updateActive { it }
+        }
+
         return if (applied) Result.success(result) else Result.failure(IllegalStateException("Failed to update activity"))
     }
 }
