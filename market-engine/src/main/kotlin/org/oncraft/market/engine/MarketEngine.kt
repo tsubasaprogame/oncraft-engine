@@ -44,10 +44,11 @@ object MarketEngine {
             ?: return BuyResult.NotFound
         val (tab, offer) = located
 
-        // TD-22 Ф3a: minTier проверялся только на бумаге — теперь в одном месте.
-        when (val block = MarketAccess.blockReason(state, tab, offer, playerTier)) {
+        // TD-22 Ф3a: minTier и minReputation проверяются в одном месте.
+        when (MarketAccess.blockReason(state, tab, offer, playerTier, market.factionId)) {
             null -> Unit
             is MarketAccessBlock.TierTooLow -> return BuyResult.Locked
+            is MarketAccessBlock.ReputationTooLow -> return BuyResult.ReputationTooLow
             MarketAccessBlock.OfferMissing -> return BuyResult.NotFound
         }
 

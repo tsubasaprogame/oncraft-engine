@@ -65,7 +65,18 @@ object MarketAccess {
         tab: MarketTab?,
         offer: MarketOffer,
         playerTier: String?,
+        /** Фракция-владелец рынка: у неё и спрашиваем репутацию. */
+        marketFactionId: String? = null,
     ): MarketAccessBlock? {
+        // Репутация проверяется до тира: если фракция тебя не любит,
+        // уровень корпуса не поможет.
+        if (offer.minReputation > 0) {
+            val have = marketFactionId?.let { state.reputation[it] } ?: 0
+            if (have < offer.minReputation) {
+                return MarketAccessBlock.ReputationTooLow(offer.minReputation, have)
+            }
+        }
+
         val required = requiredTier(tab, offer) ?: return null
         val have = tierRank(playerTier)
         val need = tierRank(required)
@@ -78,7 +89,8 @@ object MarketAccess {
         tab: MarketTab?,
         offer: MarketOffer,
         playerTier: String?,
-    ): Boolean = blockReason(state, tab, offer, playerTier) == null
+        marketFactionId: String? = null,
+    ): Boolean = blockReason(state, tab, offer, playerTier, marketFactionId) == null
 
     /**
      * Найти предложение вместе с его табом.
@@ -105,6 +117,14 @@ sealed interface MarketAccessBlock {
 
     /** Тир корабля ниже требуемого. */
     data class TierTooLow(val requiredTier: String) : MarketAccessBlock
+
+    /**
+     * Репутация у фракции-владельца рынка ниже требуемой.
+     *
+     * @param required сколько нужно
+     * @param actual сколько есть — показываем в UI, чтобы игрок знал разрыв
+     */
+    data class ReputationTooLow(val required: Int, val actual: Int) : MarketAccessBlock
 
     /** Нет нужного товара на рынке — не отказ доступа, а отсутствие. */
     data object OfferMissing : MarketAccessBlock

@@ -75,7 +75,9 @@ internal fun MarketHost(
             tab.id to tab.offers.map { offer ->
                 // Причина блокировки — из домена, не из UI.
                 val block = player?.let {
-                    org.oncraft.market.engine.MarketAccess.blockReason(it, tab, offer, playerTier)
+                    org.oncraft.market.engine.MarketAccess.blockReason(
+                        it, tab, offer, playerTier, market.factionId,
+                    )
                 }
                 BuyOffer(
                     templateId = offer.templateId,
@@ -91,6 +93,8 @@ internal fun MarketHost(
                     // игрок увидит русский текст.
                     lockedReason = when {
                         noHull -> messages.get("ui.market.no_hull")
+                        block is org.oncraft.market.engine.MarketAccessBlock.ReputationTooLow ->
+                            messages.get("ui.market.requires_rep", block.required, block.actual)
                         block is org.oncraft.market.engine.MarketAccessBlock.TierTooLow ->
                             messages.get("ui.market.requires_tier", block.requiredTier)
                         else -> null

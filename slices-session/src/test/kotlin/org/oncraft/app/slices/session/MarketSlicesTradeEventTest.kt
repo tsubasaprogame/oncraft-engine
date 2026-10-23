@@ -21,7 +21,16 @@ class MarketSlicesTradeEventTest {
     @Test
     fun `successful buy and sell publish trade completed events`() = runBlocking {
         val bus = InMemoryEventBus()
-        val player = PlayerEngine("player-1", PlayerState.Active("player-1", credits = 100), bus)
+        // TD-22 Ф3a: без корпуса рынок отказывает (BuyResult.NoShip) —
+        // игрок всегда в корабле, фикстура отражает это.
+        val ship = org.oncraft.ship.model.ShipInstance(
+            id = "s1", templateId = "starter_ship", name = "Ship", hullId = "hull_mk1",
+        )
+        val player = PlayerEngine(
+            "player-1",
+            PlayerState.Active("player-1", credits = 100, ships = listOf(ship), activeShipId = "s1"),
+            bus,
+        )
         val events = mutableListOf<TradeCompletedEvent>()
         bus.subscribe(EventListener { if (it is TradeCompletedEvent) events += it })
         val market = Market(
