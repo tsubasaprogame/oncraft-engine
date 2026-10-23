@@ -49,7 +49,8 @@ class MarketSlices(
         mutex.withLock {
             val market = markets[facilityId] ?: return@withLock BuyResult.NotFound
             val state  = readPlayerState()      ?: return@withLock BuyResult.NotFound
-            val result = engine.buy(state, market, templateId, qty)
+            // TD-22 Ф3a: тир корабля игрока — гейт на minTier.
+            val result = engine.buy(state, market, templateId, qty, playerTier(state))
             if (result is BuyResult.Success) {
                 playerEngine.restore(result.newState)
                 publishTradeEvent(result, market, "buy")
@@ -66,7 +67,7 @@ class MarketSlices(
         mutex.withLock {
             val market = markets[facilityId] ?: return@withLock SellResult.NotFound
             val state  = readPlayerState()      ?: return@withLock SellResult.NotFound
-            val result = engine.sell(state, market, instanceId, qty)
+            val result = engine.sell(state, market, instanceId, qty, playerTier(state))
             if (result is SellResult.Success) {
                 playerEngine.restore(result.newState)
                 publishTradeEvent(result, market, "sell")
@@ -125,5 +126,22 @@ class MarketSlices(
     private suspend fun readPlayerState(): PlayerState.Active? {
         val current = playerEngine.current()
         return (current as? Result.Success)?.value as? PlayerState.Active
+    }
+
+    /**
+     * TD-22 Ф3a: тир корабля игрока (`mk1`/`mk2`/`mk3`).
+     *
+     * Берётся из `hullId` активного корабля — по решению 2026-10-21 корпус
+     * и есть уровень корабля. `null`, если корабля или корпуса нет — тогда
+     * доступны только товары без `minTier`.
+     */
+    private fun playerTier(state: PlayerState.Active): String? {
+        val hullId = state.activeShip?.hullId ?: return null
+        return TIER_PATTERN.find(hullId)?.groupValues?.get(1)
+    }
+
+    private companion object {
+        /** `hull_mk2` / `hull_courier_mk1` → `mk2` / `mk1`. */
+        val TIER_PATTERN = Regex("(mk\\d)")
     }
 }

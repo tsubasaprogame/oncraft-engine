@@ -12,4 +12,7 @@ sealed interface SellResult {
     data object NotFound : SellResult
     data object NotEnoughItems : SellResult
     data object InvalidQty : SellResult
+
+    /** TD-22 Ф3a: тир корабля ниже требуемого для этого товара. */
+    data object Locked : SellResult
 }

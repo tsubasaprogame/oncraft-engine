@@ -50,6 +50,15 @@ data class BuyOffer(
     val kind: MarketKind,
     val unitPrice: Long,
     val stock: Int?,
+    /**
+     * TD-22 Ф3a: товар закрыт по тиру корабля.
+     *
+     * Причина блокировки берётся из домена (`MarketAccess`), экран её
+     * только показывает — не выводит сам.
+     */
+    val locked: Boolean = false,
+    /** Человекочитаемая причина блокировки или `null`. */
+    val lockedReason: String? = null,
 )
 
 data class SellableEntry(
@@ -221,7 +230,7 @@ private fun ModuleCard(
     val maxQty = offer.stock?.let { minOf(it, maxAffordable) } ?: maxAffordable
     var qty by remember(offer.templateId) { mutableIntStateOf(1) }
     val effectiveQty = qty.coerceIn(1, maxQty.coerceAtLeast(1))
-    val canBuy = maxQty >= 1
+    val canBuy = maxQty >= 1 && !offer.locked
 
     Column(
         Modifier
@@ -240,6 +249,14 @@ private fun ModuleCard(
         Text("${offer.unitPrice}", color = Color(0xFFF0C674), fontSize = 13.sp)
         if (offer.stock != null) {
             Text("${L.STOCK}: ${offer.stock}", color = Color.Gray, fontSize = 11.sp)
+        }
+        // TD-22 Ф3a: причина берётся из домена, экран её только показывает.
+        if (offer.locked) {
+            Text(
+                text = "🔒 ${offer.lockedReason ?: ""}",
+                color = Color(0xFFE06C75),
+                fontSize = 11.sp,
+            )
         }
         Spacer(Modifier.height(6.dp))
         QtyStepper(
@@ -264,7 +281,7 @@ private fun ItemRow(
     val maxQty = offer.stock?.let { minOf(it, maxAffordable) } ?: maxAffordable
     var qty by remember(offer.templateId) { mutableIntStateOf(1) }
     val effectiveQty = qty.coerceIn(1, maxQty.coerceAtLeast(1))
-    val canBuy = maxQty >= 1
+    val canBuy = maxQty >= 1 && !offer.locked
 
     Row(
         Modifier

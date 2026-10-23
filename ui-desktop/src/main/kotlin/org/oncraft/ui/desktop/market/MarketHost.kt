@@ -64,9 +64,17 @@ internal fun MarketHost(
         return
     }
 
-    val buyOffersByTab = remember(market) {
+    val buyOffersByTab = remember(market, player) {
+        // TD-22 Ф3a: тир корабля игрока. Берётся из hullId — корпус и есть
+        // уровень корабля (решение 2026-10-21).
+        val playerTier = player?.activeShip?.hullId
+            ?.let { Regex("(mk\\d)").find(it)?.groupValues?.get(1) }
         market.tabs.associate { tab ->
             tab.id to tab.offers.map { offer ->
+                // Причина блокировки — из домена, не из UI.
+                val block = player?.let {
+                    org.oncraft.market.engine.MarketAccess.blockReason(it, tab, offer, playerTier)
+                }
                 BuyOffer(
                     templateId = offer.templateId,
                     displayName = offer.templateId,
@@ -76,6 +84,9 @@ internal fun MarketHost(
                     kind = offer.kind,
                     unitPrice = offer.price,
                     stock = offer.stock,
+                    locked = block != null,
+                    lockedReason = (block as? org.oncraft.market.engine.MarketAccessBlock.TierTooLow)
+                        ?.let { "требуется ${it.requiredTier}" },
                 )
             }
         }
