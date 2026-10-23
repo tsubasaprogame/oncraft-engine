@@ -188,10 +188,15 @@ fun ShipScreen(
                 is DragSource.FromSlot -> ship.slots.firstOrNull { it.index == src.slotIndex }?.moduleId
                 null -> null
             }
-            val draggedBp = draggedTemplateId?.let { modules[it] }
+            // TD-22 Ф3a: корпуса нет в `modules` — без отдельной ветки drop
+            // на HULL-гекс не срабатывает вовсе (computeSlotAt вернёт null).
+            val isHullDrag = draggedTemplateId != null &&
+                draggedTemplateId.startsWith(org.oncraft.item.model.ItemInstance.HULL_PREFIX)
+            val draggedBp = if (isHullDrag) null else draggedTemplateId?.let { modules[it] }
             // Источник — слот: не подсвечивать сам слот.
             val sourceSlotIndex = (src as? DragSource.FromSlot)?.slotIndex
-            if (cb != null && sb != null && draggedBp != null) {
+            // Корпус тоже валидный источник drag — hit-test нужен и для него.
+            if (cb != null && sb != null && (draggedBp != null || isHullDrag)) {
                 val canvasCx = (cb.left - sb.left) + cb.width / 2f
                 val canvasCy = (cb.top - sb.top) + cb.height / 2f
                 val d = density.density
@@ -210,7 +215,12 @@ fun ShipScreen(
                 ship.slots.firstOrNull { slot ->
                     !slot.locked &&
                         slot.index != sourceSlotIndex &&
-                        slot.type == draggedBp.type &&
+                        // Корпус: HULL-слот принимает только корпус.
+                        (if (isHullDrag) {
+                            slot.type == org.oncraft.entity.model.SlotType.HULL
+                        } else {
+                            slot.type == draggedBp?.type
+                        }) &&
                         run {
                             val r = hexRadiusPx * slot.size
                             val (dx, dy) = HexGeometry.axialToPixel(slot.x, slot.y, r)

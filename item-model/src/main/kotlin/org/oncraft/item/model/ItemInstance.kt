@@ -49,6 +49,16 @@ data class ItemInstance @JsonCreator constructor(
     val isStackable: Boolean get() = count > 1
 
     /**
+     * TD-22 Ф3a: это корпус, а не расходник.
+     *
+     * Корпуса — уникальные предметы: два `hull_mk1` в трюме должны лежать
+     * раздельно, иначе снятие одного выглядит как «ничего не произошло»
+     * (стак уменьшается с 2 до 1, а в списке всё та же строка).
+     */
+    @get:JsonIgnore
+    val isHullTemplate: Boolean get() = templateId.startsWith(HULL_PREFIX)
+
+    /**
      * Can this item stack with another?
      *
      * Stack possible if templateId matches and customStats are identical.
@@ -60,7 +70,13 @@ data class ItemInstance @JsonCreator constructor(
     fun canStackWith(other: ItemInstance): Boolean =
         templateId == other.templateId &&
             customStats == other.customStats &&
-            durability == other.durability
+            durability == other.durability &&
+            // TD-22 Ф3a: корпус — уникальная вещь, а не расходник.
+            // Два `hull_mk1` в трюме должны лежать раздельно, иначе снятие
+            // одного выглядит как «ничего не произошло»: стак уменьшается
+            // с 2 до 1, а в списке всё та же строка.
+            // Корпуса между собой не стакаются, всё остальное — по общим правилам.
+            !(isHullTemplate && other.isHullTemplate)
 
     /**
      * Create a copy with new count.
@@ -97,6 +113,9 @@ data class ItemInstance @JsonCreator constructor(
 
     companion object {
         const val DEFAULT_MAX_STACK = 99
+
+        /** Префикс `templateId` корпусов — `hull_mk1`, `hull_courier_mk1`. */
+        const val HULL_PREFIX = "hull_"
 
         fun single(id: String, templateId: String): ItemInstance =
             ItemInstance(id, templateId, null, 1, emptyMap(), null)

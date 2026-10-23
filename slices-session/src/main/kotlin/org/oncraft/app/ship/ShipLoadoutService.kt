@@ -264,22 +264,22 @@ object ShipLoadoutService {
             inv = inv.add(ItemInstance.single("inst-$old-$nowMs", old))
         }
 
-        val newSlots = hull.providesSlots.map {
-            org.oncraft.entity.model.Slot(
-                type = it.type,
-                index = it.index,
-                x = it.x,
-                y = it.y,
-                moduleId = if (it.type == org.oncraft.entity.model.SlotType.HULL) hull.id else null,
-            )
-        }
+        // TD-22 Ф3a: передаём СТАРЫЕ слоты как источник модулей —
+        // жадное сопоставление по типу живёт в `generateSlotsFromHull`.
+        // Раньше здесь создавались пустые слоты нового корпуса, и модули
+        // терялись до того, как алгоритм успевал их перенести: игрок не мог
+        // переодеться без ручной перестановки каждого модуля.
+        val oldSlots = ship.slots
 
         val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
-            ship = ship.copy(hullId = hull.id, slots = newSlots),
-            newSlots = newSlots,
+            ship = ship.copy(hullId = hull.id, slots = oldSlots),
+            newSlots = oldSlots,
             modules = modules,
             baseTemplate = null,
             hull = hull,
+            // TD-22 Ф3a: осознанная смена корпуса игроком — переносим модули
+            // в свободные слоты того же типа, а не сваливаем всё в трюм.
+            greedyRemap = true,
         )
         overflow.forEachIndexed { idx, templateId ->
             inv = inv.add(ItemInstance.single("inst-$templateId-$nowMs-$idx", templateId))
