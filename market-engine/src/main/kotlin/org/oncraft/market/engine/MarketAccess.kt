@@ -1,0 +1,111 @@
+package org.oncraft.market.engine
+
+import org.oncraft.market.model.Market
+import org.oncraft.market.model.MarketOffer
+import org.oncraft.market.model.MarketTab
+import org.oncraft.player.model.PlayerState
+
+/**
+ * TD-22 Ф3a: правила доступа к рынку.
+ *
+ * ## Зачем отдельный класс
+ *
+ * `MarketEngine` умеет «обменять кредиты на товар», но не спрашивает, **можно ли**
+ * игроку вообще брать этот товар. Из-за этого `minTier` в `MarketTab` и
+ * `MarketOffer` существовал в модели, но не проверялся нигде — прогрессии не было.
+ *
+ * Здесь — та же схема, что в `LoadoutRules`: правило живёт в домене, UI только
+ * показывает причину. Иначе проверка разъедется между экраном, движком и будущим
+ * сетевым хостом (три места — три разных ответа).
+ *
+ * ## Что НЕ входит
+ *
+ * `condition` (износ товара на рынке) и restock — из `TD-22-f3`, вне среза.
+ * Репутационный гейт — отдельным шагом, когда заданы пороги: сейчас в контенте
+ * нет ни одного числа для него, а выдумывать баланс нельзя.
+ */
+object MarketAccess {
+
+    /**
+     * Порядок тиров от слабого к сильному.
+     *
+     * Строковые тиры из контента (`minTier: "mk2"`) сравниваются по индексу.
+     * Неизвестный тир считается **сильнейшим**: лучше не пустить в магазин,
+     * чем случайно открыть топ-товары из-за опечатки в JSON.
+     */
+    private val TIER_ORDER = listOf("mk1", "mk2", "mk3")
+
+    private fun tierRank(tier: String?): Int {
+        if (tier == null) return 0
+        val idx = TIER_ORDER.indexOf(tier.lowercase())
+        return if (idx < 0) Int.MAX_VALUE else idx + 1
+    }
+
+    /**
+     * Требуемый тир для предложения.
+     *
+     * Ограничение таба и ограничение оффера складываются: товар под табом
+     * `minTier: "mk2"` и оффером `minTier: "mk3"` требует `mk3`.
+     */
+    fun requiredTier(tab: MarketTab?, offer: MarketOffer): String? {
+        val tabRank = tierRank(tab?.minTier)
+        val offerRank = tierRank(offer.minTier)
+        return if (tabRank >= offerRank) tab?.minTier else offer.minTier
+    }
+
+    /**
+     * Есть ли у игрока доступ к предложению.
+     *
+     * @param playerTier тир корабля игрока (`hullId` → mk1/mk2/mk3) или `null`,
+     *   если корпуса нет — тогда доступны только товары без ограничения
+     * @return `null`, если доступ есть; иначе причина отказа
+     */
+    fun blockReason(
+        state: PlayerState.Active,
+        tab: MarketTab?,
+        offer: MarketOffer,
+        playerTier: String?,
+    ): MarketAccessBlock? {
+        val required = requiredTier(tab, offer) ?: return null
+        val have = tierRank(playerTier)
+        val need = tierRank(required)
+        return if (have >= need) null else MarketAccessBlock.TierTooLow(required)
+    }
+
+    /** Доступно ли предложение целиком (обёртка для UI). */
+    fun canBuy(
+        state: PlayerState.Active,
+        tab: MarketTab?,
+        offer: MarketOffer,
+        playerTier: String?,
+    ): Boolean = blockReason(state, tab, offer, playerTier) == null
+
+    /**
+     * Найти предложение вместе с его табом.
+     *
+     * Движок ищет оффер по `templateId`, разворачивая табы в плоский список —
+     * из-за этого теряется контекст таба, а `minTier` таба при проверке нужен.
+     */
+    fun findOffer(market: Market, templateId: String): Pair<MarketTab, MarketOffer>? {
+        for (tab in market.tabs) {
+            val offer = tab.offers.firstOrNull { it.templateId == templateId }
+            if (offer != null) return tab to offer
+        }
+        return null
+    }
+}
+
+/**
+ * Причина отказа в доступе к товару.
+ *
+ * `sealed interface` намеренно **не** сериализуется — это результат проверки,
+ * а не данные. В лог попадает `toString`, в UI — локализованная строка.
+ */
+sealed interface MarketAccessBlock {
+
+    /** Тир корабля ниже требуемого. */
+    data class TierTooLow(val requiredTier: String) : MarketAccessBlock
+
+    /** Нет нужного товара на рынке — не отказ доступа, а отсутствие. */
+    data object OfferMissing : MarketAccessBlock
+}
