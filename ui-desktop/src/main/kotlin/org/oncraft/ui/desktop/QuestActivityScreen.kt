@@ -97,6 +97,8 @@ fun QuestActivityScreen(
     pendingPhrase: String? = null,
     // TD-169: анимация набора закончилась → теперь можно писать в лог.
     onPendingPhraseTyped: () -> Unit = {},
+    // TD-213: задержка реплик бота (мс).
+    botMessageDelayMs: Long = 1500,
 ) {
     // ── Финальный экран: показываем СРАЗУ, даже если active уже null ──
     if (finaleResult != null) {
@@ -350,6 +352,7 @@ fun QuestActivityScreen(
                     // сначала её набирает, потом зовёт onPhraseTyped.
                     pendingPlayerPhrase = pendingPhrase,
                     onPhraseTyped = { onPendingPhraseTyped() },
+                    botMessageDelayMs = botMessageDelayMs,
                 )
             }
         }
@@ -1067,6 +1070,8 @@ fun ChatLog(
     // TD-169: вызывается, когда анимация набора закончилась —
     // именно тогда сообщение реально попадает в чат.
     onPhraseTyped: (() -> Unit)? = null,
+    // TD-213: задержка реплик бота (мс).
+    botMessageDelayMs: Long = 1500,
 ) {
     val listState = rememberLazyListState()
     val isTyping = remember { mutableStateOf(false) }
@@ -1124,7 +1129,7 @@ fun ChatLog(
             // Скрываем сообщение ДО паузы и показываем индикатор.
             hiddenIndex.intValue = idx
             isTyping.value = true
-            kotlinx.coroutines.delay(1500)
+            kotlinx.coroutines.delay(botMessageDelayMs)
             isTyping.value = false
             // Индикатор убирается — теперь появляется само сообщение.
             hiddenIndex.intValue = -1

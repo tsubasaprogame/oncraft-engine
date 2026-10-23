@@ -140,6 +140,24 @@ fun SettingsDialog(
             )
             Spacer(Modifier.height(20.dp))
 
+            // TD-213: задержка реплик бота (мс)
+            Text(
+                text = messages.get("ui.bot_message_delay"),
+                color = Color(0xFFB0C4DE),
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            BotMessageDelaySlider(
+                value = settings.botMessageDelayMs,
+                onValueChange = { v ->
+                    onSettingsChange(settings.copy(botMessageDelayMs = v))
+                },
+                onValueChangeFinished = {
+                    AudioEngine.play("audio/ui/click.wav")
+                }
+            )
+            Spacer(Modifier.height(20.dp))
+
             // Язык
             Text(
                 text = messages.get("ui.language"),
@@ -267,6 +285,36 @@ private fun VolumeSlider(
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
             valueRange = 0f..1f,
+            modifier = Modifier.fillMaxWidth(            )
+        )
+    }
+}
+
+/**
+ * TD-213: слайдер задержки реплик бота.
+ * Диапазон 0–3000 мс, шаг 100.
+ */
+@Composable
+private fun BotMessageDelaySlider(
+    value: Long,
+    onValueChange: (Long) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Задержка бота", color = Color(0xFFB0C4DE), fontSize = 13.sp)
+            Text("${value} мс", color = Color(0xFFB0C4DE), fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(4.dp))
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange((it / 100).toLong() * 100) },
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = 0f..3000f,
+            steps = 29, // 0, 100, 200, ..., 3000
             modifier = Modifier.fillMaxWidth()
         )
     }
