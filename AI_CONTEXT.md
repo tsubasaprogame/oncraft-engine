@@ -1,7 +1,7 @@
-# OnCraft — AI Context (2026-10-23, v15.3)
+# OnCraft — AI Context (2026-10-23, v15.4)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-10-23 (v15.3). ЗАКРЫТЫ: INVENTORY шаг 0, INVENTORY шаг 2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak, TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (задержка чата + фолбэк pendingChat).
+Обновлено: 2026-10-23 (v15.4). ЗАКРЫТЫ: INVENTORY шаг 0–2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak, TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (задержка чата + фолбэк pendingChat), TD-22-Ф3a (рынок: тиры, репутация, корпуса).
 Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
 1623 теста, 0 падений.
 
@@ -419,4 +419,4 @@ UI: `ModuleEnergyPanel`, цвета гексов, клик — панель, д�
 и множественных бот-реакциях фолбэк не срабатывает раньше очереди.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-23 v15.2 (закрыты TD-213/214 — настраиваемая задержка бота, учтён botReactions в фолбэке, 9 тестов AppSettings)
+Версия: 2026-10-23 v15.4 (закрыты TD-213/214 — настраиваемая задержка бота, учтён botReactions в фолбэке, 9 тестов AppSettings; TD-22-Ф3a — рынок: minTier, minReputation, MarketKind.HULL)

@@ -159,20 +159,20 @@
 
 ---
 
-### Шаг 1 — Единый расчёт статов (`ShipStats` aggregate) — 🟡 В РАБОТЕ (срез 1: StatModifier/StatOp/ShipStatsCalculator, 13 тестов; осталось: миграция Recomputer + 33 JSON; сейвы НЕ нужны, версия 1)
+### Шаг 1 — Единый расчёт статов (`ShipStats` aggregate) — ✅ **ЗАКРЫТ 2026-10-23**
 
-> **Что уже есть (не ломает старый путь):**
+> **Что сделано:**
 > - `stat-model/.../StatModifier.kt` — `StatModifier` + `StatOp` (ADD/PERCENT/OVERRIDE).
-> - `ModuleBlueprint.modifiers: List<StatModifier>` — новое поле с дефолтом, JSON обратно совместим.
-> - `slices-session/.../ShipStatsCalculator.kt` — новый конвейер рядом со старым:
+> - `ModuleBlueprint.modifiers: List<StatModifier>` — поле с дефолтом, JSON обратно совместим.
+> - `slices-session/.../ShipStatsCalculator.kt` — конвейер:
 >   `collectModifiers` → `resolve` (ADD → PERCENT → OVERRIDE) → `ShipDerivedStats`.
->   Диминишинг вынесен в `sumWithDiminishing`, энергия и масса считаются тем же конвейером.
-> - `ShipStatsCalculatorTest` — 13 тестов, включая паритет с `ShipStatsRecomputer`.
-> - `:blueprint-model` теперь зависит от `:stat-model` (тот зависит только от Jackson — цикла нет).
+>   Диминишинг в `sumWithDiminishing`, энергия и масса — тем же конвейером.
+> - **`ShipStatsRecomputer` переведён на конвейер** (сигнатура сохранена, 21 вызов работает).
+>   Удалены четыре копии блока диминишинга и инлайн-расчёт массы.
+> - `ShipStatsCalculatorTest` — 13 тестов, включая паритет со старым путём.
 >
-> **Что осталось (это и есть большая часть шага):**
-> - перевести `ShipStatsRecomputer` на `ShipStatsCalculator` или удалить его;
-> - миграция 33 `content/modules/*.json` на `modifiers` там, где нужен PERCENT/OVERRIDE.
+> **Не делалось:** миграция 33 `content/modules/*.json` на `modifiers` — не нужна,
+> пока ни один модуль не требует PERCENT/OVERRIDE. Старая `stats`-мапа трактуется как ADD.
 >
 > **Сейвы НЕ мигрируются:** версия сейва 1, миграций нет, `ShipInstance` можно менять свободно.
 

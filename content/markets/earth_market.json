@@ -62,7 +62,9 @@
       "labelKey": "ui.market.tab_hulls",
       "minTier": null,
       "offers": [
+        { "kind": "HULL", "templateId": "hull_courier_mk1", "price": 600, "stock": null, "minTier": null, "minReputation": 0 },
         { "kind": "HULL", "templateId": "hull_mk1", "price": 800, "stock": null, "minTier": null, "minReputation": 0 },
+        { "kind": "HULL", "templateId": "hull_freighter_mk2", "price": 3200, "stock": null, "minTier": null, "minReputation": 0 },
         { "kind": "HULL", "templateId": "hull_mk2", "price": 2500, "stock": null, "minTier": null, "minReputation": 0 },
         { "kind": "HULL", "templateId": "hull_mk3", "price": 6000, "stock": null, "minTier": null, "minReputation": 80 }
       ]
