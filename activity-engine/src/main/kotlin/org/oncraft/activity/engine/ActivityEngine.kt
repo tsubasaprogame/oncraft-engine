@@ -36,6 +36,18 @@ private const val CHAT_LOG_LIMIT = 60
 
 class ActivityEngine(
     private val registry: ActivityRegistry,
+    /**
+     * TD-140: конфигурации статов для инициализации `questStats`.
+     *
+     * Необязательный — тесты движка создают его без реестра статов.
+     * Если не передан, движок создаёт `ActiveActivity` с пустой мапой,
+     * и инициализацию выполняет вызывающий слой (`ActivitySlices`).
+     *
+     * **Почему параметр, а не `emptyMap()` внутри:** раньше движок всегда
+     * создавал пустую мапу, и корректность зависела от того, что каждый
+     * вызывающий помнит о пост-обработке. Один забытый вызов — квест без статов.
+     */
+    private val statConfigs: Map<String, org.oncraft.stat.model.StatConfig> = emptyMap(),
 ) {
 
     companion object {
@@ -47,6 +59,21 @@ class ActivityEngine(
         /** Потолок ресурса: burnout живёт до 200 (docs/QUESTS.md), остальные — до 100. */
         private fun resourceMax(resourceId: String): Int =
             if (resourceId == "burnout") BURNOUT_CAP else 100
+    }
+
+    /**
+     * TD-140: начальные значения `questStats` из `statConfig` активности.
+     *
+     * Без конфига возвращает пустую мапу — поведение до TD-140, чтобы
+     * тесты движка, создающие его без реестра статов, работали как раньше.
+     */
+    private fun initialQuestStats(activity: org.oncraft.activity.model.Activity): Map<String, Int> {
+        val configId = activity.statConfigId ?: return emptyMap()
+        val config = statConfigs[configId] ?: return emptyMap()
+        val stats = mutableMapOf<String, Int>()
+        config.schema.parameters.forEach { stats[it.id.raw] = it.start }
+        config.resources.resources.forEach { stats[it.id.raw] = it.start }
+        return stats
     }
 
     /**
@@ -90,7 +117,7 @@ class ActivityEngine(
             progress = 0,
             startedAtTick = currentTick,
             registryVersion = activity.version,
-            questStats = emptyMap(),
+            questStats = initialQuestStats(activity),
             botStats = emptyMap(),
         )
         return currentState.withActive(active)

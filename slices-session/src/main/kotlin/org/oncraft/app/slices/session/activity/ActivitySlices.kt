@@ -229,8 +229,11 @@ class ActivitySlices(
             return false
         }
         // TD-140: инициализировать questStats из statConfig.
-        // ActivityEngine.start() создаёт ActiveActivity с questStats = emptyMap(),
-        // поэтому здесь подменяем на инициализированную версию.
+        //
+        // С 2026-10-23 движок сам заполняет questStats (ему передаётся
+        // statConfigs), поэтому здесь обычно ничего не меняется — функция
+        // идемпотентна. Оставлено как страховка: если ActivityEngine создан
+        // без конфигов (тесты, будущие вызовы), квест всё равно получит статы.
         val initializedState = initializeQuestStats(
             activity = activity,
             activitiesState = newActivitiesState,

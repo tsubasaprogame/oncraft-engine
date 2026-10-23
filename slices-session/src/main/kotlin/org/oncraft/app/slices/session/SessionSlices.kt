@@ -106,7 +106,7 @@ data class SessionSlices(
             val playerEngine = player.playerFactory("local_player", initialPlayer)
 
             // 4b: Activity actor + subscribe
-            val activityEngine = ActivityEngine(registry.activity)
+            val activityEngine = ActivityEngine(registry.activity, registry.statConfigs)
             val itemChecker = PlayerItemChecker(playerEngine)
             val activitySlices = ActivitySlices(
                 engine = activityEngine,
