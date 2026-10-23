@@ -53,6 +53,18 @@ object ShipStatsRecomputer {
         baseTemplate: ShipTemplate?,
         hull: HullBlueprint? = null,
         overloadMode: String = "hull",
+        /**
+         * TD-22 Ф3a: переносить модули в свободные слоты того же типа.
+         *
+         * `false` — модуль живёт строго на своём индексе, несовпавшие уходят
+         * в инвентарь (миграция старых сейвов: неизвестно, что ждёт игрок,
+         * лучше не двигать ничего).
+         *
+         * `true` — жадно: сначала свой индекс, потом любой слот того же типа
+         * (осознанная смена корпуса игроком). Иначе весь лоадаут уезжает
+         * в трюм и переодеться без ручной перестановки невозможно.
+         */
+        greedyRemap: Boolean = false,
     ): Pair<ShipInstance, List<String>> {
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
         // Сигнатура сохранена — все 21 вызов (ShipFactory, SystemSpawner, Main.kt, тесты)
@@ -66,14 +78,14 @@ object ShipStatsRecomputer {
             // HULL-слот — это сам корпус в центре сетки. Он не модуль и не участвует
             // в расчёте статов, но должен остаться в списке слотов ради отрисовки
             // и чтобы игрок видел, куда возвращать корпус.
-            val statSlots = generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL })
+            val statSlots = generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL }, greedyRemap)
             val hullSlots = generateHullSlots(hull, newSlots)
             (statSlots + hullSlots).sortedBy { it.index }
         } else {
             newSlots
         }
         // §3.8: модули, которым не хватило места в новой сетке, возвращаются вызывающему.
-        val overflow = overflowModules(hull, newSlots.filter { it.type != SlotType.HULL })
+        val overflow = overflowModules(hull, newSlots.filter { it.type != SlotType.HULL }, greedyRemap)
 
         val baseSpeed = baseTemplate?.speed ?: ship.speed
         val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
@@ -173,13 +185,40 @@ object ShipStatsRecomputer {
     private fun overflowModules(
         hull: HullBlueprint?,
         existingSlots: List<Slot>,
+        greedyRemap: Boolean = false,
     ): List<String> {
         if (hull == null) return emptyList()
         val allowed = hull.providesSlots.associate { it.index to it.type }
-        return existingSlots
+        // TD-22 Ф3a: два режима — как в `generateSlotsFromHull`.
+        //
+        // ТА ЖЕ сетка: лишний — тот, чей индекс/тип не совпал с корпусом
+        // (снятие модуля не должно ничего двигать).
+        // НОВАЯ сетка: лишний — тот, кому не хватило слотов своего типа
+        // (жадный перенос уже расставил максимум возможного).
+        val sameGrid = !greedyRemap
+        if (sameGrid) {
+            return existingSlots
+                .filter { !it.isEmpty }
+                .filter { allowed[it.index] != it.type }
+                .mapNotNull { it.moduleId ?: it.moduleInstanceId }
+        }
+
+        val capacity = mutableMapOf<SlotType, Int>()
+        hull.providesSlots.forEach { def ->
+            capacity[def.type] = (capacity[def.type] ?: 0) + 1
+        }
+
+        val overflow = mutableListOf<String>()
+        existingSlots
             .filter { !it.isEmpty }
-            .filter { allowed[it.index] != it.type }
-            .mapNotNull { it.moduleId ?: it.moduleInstanceId }
+            .groupBy { it.type }
+            .forEach { (type, slots) ->
+                val fits = capacity[type] ?: 0
+                slots.drop(fits).forEach { slot ->
+                    (slot.moduleId ?: slot.moduleInstanceId)?.let { overflow += it }
+                }
+            }
+        return overflow
     }
 
     /**
@@ -224,12 +263,38 @@ object ShipStatsRecomputer {
     private fun generateSlotsFromHull(
         hull: HullBlueprint,
         existingSlots: List<Slot>,
+        greedyRemap: Boolean = false,
     ): List<Slot> {
         val byIndex = existingSlots.associateBy { it.index }
+        // TD-22 Ф3a: два режима переноса.
+        //
+        // 1. Сетка ТА ЖЕ (обычная правка лоадаута, снятие/установка модуля):
+        //    модуль живёт строго на своём индексе. Иначе снятие одного
+        //    вызывало бы «съезд» остальных — закреплено `ModuleStaysInPlaceTest`.
+        //
+        // 2. Сетка НОВАЯ (смена корпуса): индексы меняются, поэтому модуль
+        //    ищет любой свободный слот своего типа. Иначе весь лоадаут уезжал
+        //    в инвентарь и переодеться было невозможно.
+        val sameGrid = !greedyRemap
+        val taken = mutableSetOf<Int>()
+        val free = existingSlots.filter { it.moduleId != null }.toMutableList()
         // HULL-слоты добавляются отдельно (`generateHullSlots`), иначе получим дубли.
         return hull.providesSlots.filter { it.type != SlotType.HULL }.map { def ->
-            val existing = byIndex[def.index]
-            val keep = existing != null && existing.type == def.type
+            val existing = if (sameGrid) {
+                // Строго по индексу: снятие модуля не двигает соседей.
+                byIndex[def.index]?.takeIf { it.type == def.type && it.moduleId != null }
+            } else {
+                // Новая сетка: сначала позиция, потом любой слот того же типа.
+                byIndex[def.index]?.takeIf {
+                    it.type == def.type && it.moduleId != null && def.index !in taken
+                } ?: free.firstOrNull { it.type == def.type && it.index !in taken }
+            }
+
+            existing?.let {
+                taken += it.index
+                free.removeAll { f -> f.index == it.index }
+            }
+            val keep = existing != null
             Slot(
                 type = def.type,
                 index = def.index,
