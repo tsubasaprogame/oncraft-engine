@@ -15,6 +15,14 @@ class SessionCacheStore {
 
     fun get(systemId: String): SystemSession? = cache[systemId]
 
+    /**
+     * Все загруженные сессии — снимок, не живая коллекция.
+     *
+     * Нужен там, где система не известна заранее: например автосейв
+     * при посадке на планету, где `Screen` не несёт `systemId`.
+     */
+    fun all(): List<SystemSession> = cache.values.toList()
+
     fun put(systemId: String, session: SystemSession) {
         cache[systemId] = session
     }

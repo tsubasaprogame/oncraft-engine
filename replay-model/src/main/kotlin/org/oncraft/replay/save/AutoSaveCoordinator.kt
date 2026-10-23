@@ -80,9 +80,10 @@ class AutoSaveCoordinator(
     private val lockState = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Сколько вызовов `save` было отклонено, потому что уже идёт запись. */
-    @Volatile
-    var concurrentSkips: Long = 0L
-        private set
+    private val skipCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Публично — только чтение: счётчик меняется только внутри [save]. */
+    val concurrentSkips: Long get() = skipCounter.get()
 
     /**
      * Записать автосейв.
@@ -97,7 +98,7 @@ class AutoSaveCoordinator(
         // tryLock без ожидания: если замок занят — второй сейв избыточен.
         val acquired = tryAcquire()
         if (!acquired) {
-            concurrentSkips++
+            skipCounter.incrementAndGet()
             return false
         }
         return try {
