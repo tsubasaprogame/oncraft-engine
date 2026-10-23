@@ -3,7 +3,7 @@
 
 Обновлено: 2026-10-21 (v14.3). ЗАКРЫТЫ: INVENTORY шаг 0, INVENTORY шаг 2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak.
 Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
-1614 тест, 0 падений.
+1623 теста, 0 падений.
 
 ## TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -100,8 +100,8 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 **ТЕХДОЛГ**
 - **TD-211 (открыт): `ChatLog`/`TerminalStream` не покрыты тестами вообще.** TD-200 добавил `ChatMessageTest` + `ChatSimulationTest` (13 тестов) — но они проверяют **модель**, не рендер. Три бага подряд (TD-206/207/208) были именно в UI: корутина захватывала локальное значение и не видела обновлений. `ui-desktop/src/test` — 0 файлов (см. TD-146). Без Compose UI Test любой рефакторинг лога и терминала — вслепую.
 - **TD-212 (открыт): у ботов нет типа «стикер» в модели.** Стикер детектится эвристикой `text.startsWith("[") && text.endsWith("]")` в `BotBubble`. Если бот напишет `[важно] сделал` — отрендерится как стикер без имени. Нужно поле `ChatMessage.kind: ChatKind { TEXT, STICKER }`.
-- **TD-213 (ЗАКРЫТ 2026-10-23):** задержка бота вынесена в `AppSettings.botMessageDelayMs` (0–3000 мс, шаг 100). Слайдер в `SettingsDialog`, параметр передаётся в `ChatLog` из `QuestActivityScreen`. Значение по умолчанию 1500 мс.
-- **TD-214 (ЗАКРЫТ 2026-10-23):** фолбэк `flushPendingChat` в `ActivityDetailHost` считает задержку по длине фразы (`text.length * 20 + 500 мс`), а не фиксированные 2600 мс. Длинные фразы не ломают порядок.
+- **TD-213 (ЗАКРЫТ 2026-10-23):** задержка бота вынесена в `AppSettings.botMessageDelayMs` (0–3000 мс, шаг 100). Слайдер в `SettingsDialog`, параметр передаётся в `ChatLog` из `QuestActivityScreen`. Значение по умолчанию 1500 мс. 9 тестов в `AppSettingsTest` (`:core`).
+- **TD-214 (ЗАКРЫТ 2026-10-23):** фолбэк `flushPendingChat` в `ActivityDetailHost` считает `text.length * 20 + botReactions.size × botMessageDelayMs + 500 мс`, а не фиксированные 2600 мс. При 3000 мс и 5 ботах фолбэк учитывает задержку каждой реплики, иначе сработал бы раньше очереди → сломал порядок.
 - **TD-215 (открыт): `ActiveActivity.legacyBotActionsLog` — мёртвое поле.** Оставлено `@JsonProperty("botActionsLog", access = READ_ONLY)` для чтения старых сейвов, но нигде не читается. Сейвы игрок удаляет сам — поле можно убрать.
 - **TD-216 (открыт): два представления для голосов.** `Chat.narrator()` возвращает `ChatMessage(NARRATOR)` с `belongsToTerminal = true`, но `QuestLogBuilder` пишет голоса через `LogEntry`/`Voice`. Ни одна часть кода пока не создаёт `ChatMessage(NARRATOR)`. Перед слиянием терминала и чата — решить, какое представление первично.
 - **TD-217 (открыт): две константы окна лога.** `CHAT_LOG_LIMIT = 60` (обрезка при записи в движке) и `windowSize = 40` (обрезка при отображении). 20 сообщений хранятся, но никогда не видны. Свести в одну константу.
@@ -413,9 +413,10 @@ UI: `ModuleEnergyPanel`, цвета гексов, клик — панель, д�
 реплик бота в `ChatLog` больше не жёстко 1500 мс. Слайдер в `SettingsDialog`,
 параметр передаётся из `QuestActivityScreen` → `ChatLog`.
 
-**TD-214:** `ActivityDetailHost` считает фолбэк `flushPendingChat` по длине фразы
-(`text.length * 20 + 500 мс`), а не фиксированные 2600 мс. Длинные фразы
-(400+ символов) не ломают порядок — пузырь появляется после печати.
+**TD-214:** `ActivityDetailHost` считает фолбэк `flushPendingChat` как
+`text.length * 20 + botReactions.size × botMessageDelayMs + 500 мс`,
+а не фиксированные 2600 мс. При высоких настройках задержки (3000 мс)
+и множественных бот-реакциях фолбэк не срабатывает раньше очереди.
 Скидывать первым сообщением в новой сессии.
 
-Версия: 2026-10-23 v15.1 (закрыты TD-213/214 — настраиваемая задержка бота + расчётный фолбэк pendingChat)
+Версия: 2026-10-23 v15.2 (закрыты TD-213/214 — настраиваемая задержка бота, учтён botReactions в фолбэке, 9 тестов AppSettings)
