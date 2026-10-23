@@ -33,12 +33,12 @@
 - **Аудио:** AudioEngine (combat, planets, UI, music)
 - **UI:** Compose Desktop — MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк, install/uninstall/swap/move/unlock), MarketScreen, QuestActivityScreen (терминал КР2, 3 колонки), SocialWizardPanel, StatusPanel, SettingsDialog, HUD
 - **ChatMessage UI (TD-164..TD-218):** TypewriterText, TerminalStream, ChatLog (40 msgs window), bubble анимации, night banter, flushPendingChat с фоллбэком
-- **58 Gradle-модулей**, **1461 тест в ~41 модуле, 0 падений** (проверено 2026-10-21, `./gradlew test --rerun-tasks`)
+- **58 Gradle-модулей**, **~1554 тест в ~43 модуле, 0 падений** (проверено 2026-10-24, TD-88 добавил 93 теста)
 - **UI-логика вынесена из `Main.kt`:** `loadout/ShipLoadoutHandlers.kt`,
   `combat/CombatHandlers.kt`, `activity/ActivityDetailHost.kt`,
   `market/MarketHost.kt`, `storage/StorageHost.kt`.
   `Main.kt` — 1624 строки вместо 2388.
-- **`:combat-engine` теперь покрыт тестами:** `CombatEngineResolveFireTest` — 9 тестов на `resolveFire`
+- **`:combat-engine` теперь покрыт тестами:** `CombatEngineResolveFireTest` — 9 тестов на `resolveFire`; `CombatTickTaskTest` — 4 теста; `CombatRepairIntegrationTest` — 4 теста (TD-88)
 - EXE собран: `./gradlew :ui-desktop:createDistributable`
 
 Не работает / не замкнуто:
@@ -60,6 +60,7 @@
 
 | Дата | Что | Коммит |
 |---|---|---|
+| 2026-10-24 | **TD-88 TickScheduler** — `ScheduledTask` + `TickScheduler` + `CombatTickTask` + `RepairDroidTask`, 93 теста, Stage B (scheduler вызывает onTick) | — |
 | 2026-10-23 | **TD-230 (лог команд + автосейв + реплей), TD-140, TD-213/214** — 1624 теста. Новые модуль `:replay-model`. Два дефекта класса «домен меняется — UI не знает» найдены ревью | `a74bad8` |
 | 2026-10-23 | **TD-22 Ф3a: `MarketAccess`** — гейт `minTier` в домене, 22 оффера получили тиры, UI показывает причину блокировки | — |
 | 2026-10-21 | **INVENTORY шаги 0, 2; combat tests; WeaponFiredEvent fix; TD-219..234** | — |

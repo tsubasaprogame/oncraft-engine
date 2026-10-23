@@ -3,6 +3,8 @@ package org.oncraft.app.system
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result as OnCraftResult
 import org.oncraft.combat.engine.CombatEngine
+import org.oncraft.combat.engine.CombatTickTask
+import org.oncraft.combat.engine.RepairDroidTask
 import org.oncraft.combat.model.CombatPhase
 import org.oncraft.combat.model.CombatState
 import org.oncraft.entity.model.Coordinates
@@ -38,6 +40,7 @@ import org.oncraft.system.state.LootDrop
 import org.oncraft.replay.log.CommandLog
 import org.oncraft.replay.log.CommandPayload
 import org.oncraft.replay.model.CommandKind
+import org.oncraft.tick.model.TickScheduler
 import kotlin.random.Random
 
 /**
@@ -120,6 +123,28 @@ class SystemSession(
 
     /** Резолвер боевого тика. Переиспользует FlightEngine. */
     private val combatEngine = CombatEngine(eventBus = eventBus)
+
+    /**
+     * TD-88: Scheduler — единая точка входа для периодических задач.
+     *
+     * CombatTickTask (priority=10): flight engine tick + autopilot + retarget.
+     *   isActive = (combatState?.phase == RESOLVING)
+     * RepairDroidTask (priority=20): hull regen via repairRate stat.
+     *   interval = 90 ticks (resolutionTicksTotal, once per combat turn)
+     *
+     * Порядок: combat (10) → repair_droid (20).
+     * Combat двигает корабли, repair чинит ПОСЛЕ — это важно для баланса.
+     */
+    private val scheduler = TickScheduler().apply {
+        register(
+            CombatTickTask(
+                combatEngine = this@SystemSession.combatEngine,
+                getCombatState = { this@SystemSession.combatState },
+                getMap = { this@SystemSession.map },
+            )
+        )
+        register(RepairDroidTask(intervalTicksParam = 90))
+    }
 
     /** TD-22c: отслеживаем живые корабли для детекта убийств. */
     private var lastAliveShipIds: Set<String> = emptySet()
@@ -312,14 +337,10 @@ class SystemSession(
                         state
                     }
                     val newTickRemaining = (cs.tickRemaining - 1).coerceAtLeast(0)
-                    // TD-161: регенерация hull — ровно ОДИН раз за боевой ход.
-                    // Боевой ход длится cs.resolutionTicksTotal тиков (90 при 3с и 30 Гц).
-                    // Раньше CombatEngine.tick() лечил каждый тик — 90 × repairRate за ход.
-                    val newState = combatEngine.tick(
-                        systemState = afterFire,
-                        map = map,
-                        regenIntervalTicks = cs.resolutionTicksTotal.coerceAtLeast(1),
-                    )
+                    // TD-88: scheduler.processTick() → CombatTickTask (priority=10)
+                    // + RepairDroidTask (priority=20). Один путь исполнения,
+                    // никаких when-веток в SystemSession.
+                    val newState = scheduler.processTick(state.tick.toInt(), afterFire) as SystemState
                     var updated = cs.copy(
                         systemState = newState,
                         tickRemaining = newTickRemaining,

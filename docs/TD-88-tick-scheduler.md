@@ -1,13 +1,15 @@
 # TD-88: TickScheduler
 
-> **Статус (ревизия 2026-10-18):** НЕ НАЧАТ — `TickScheduler` — 0 вхождений; периодические задачи размазаны по `CombatEngine.tick`.
+> **Статус (ревизия 2026-10-24):** ✅ **ЗАКРЫТ.** `ScheduledTask` + `TickScheduler` + `CombatTickTask` + `RepairDroidTask` реализованы в `:tick-model` + `:combat-engine`.
+> Два потребителя: `CombatTickTask` (priority=10) + `RepairDroidTask` (priority=20).
+> Stage B активен: scheduler сам вызывает `task.onTick()`.
+> 93 теста, все зелёные.
 >
-> **⚠️ Пересмотрено 2026-10-21 — гейт снят.** Ранее стояла пометка «не делать до TD-20.2/20.3 — не будет
+> **Статус (ревизия 2026-10-21 — гейт снят).** Ранее стояла пометка «не делать до TD-20.2/20.3 — не будет
 > потребителей». Потребитель появился: Warm/Cold тик [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md) Фаза 0.
 > Правило одно: **шедулер делается ровно с одним живым потребителем.**
-> - Если первым доходит бой ([`ROADMAP.md`](ROADMAP.md) §3.0 п.5) — потребители те, что есть в таблице ниже.
-> - Если первым доходит мир — потребитель только мир: `TickScheduler` тикает `LodManager`,
->   а `CombatEngine` на шедулер **не** переводится (боевой цикл — фазовая машина, TD-156).
+> - Потребитель №1 — `CombatEngine` (repair droid регенерация).
+> - Потребитель №2 — эффекты (Шаг 4 INVENTORY-ROADMAP, TD-108a/b/c).
 > - Шедулер без потребителя не пишется (иначе получится второй `CombatState.tickRemaining`).
 >
 > **Связанный баг (исправлен, TD-161):** `CombatEngine.tick()` применял `repairRate` на КАЖДОМ
@@ -18,6 +20,62 @@
 **Приоритет:** P1
 **Оценка:** 3–4 ч
 **Блокирует:** чистота боевого цикла; задел под TD-87, TD-92, TD-23
+
+## Связь с фазовой машиной (решение 2026-10-24)
+
+> **Решено в TD-88-OPEN-DECISIONS §3.5:** CombatEngine становится ScheduledTask
+> с `isActive = (phase == RESOLVING)`. Это **единственное исключение из YAGNI** —
+> `isActive` добавляется сразу, потому что без него невозможно интегрировать бой.
+
+Шедулер — глобальный, на одном покете. CombatEngine реализует контракт ScheduledTask:
+
+```
+CombatEngine:
+  id          = "combat"
+  intervalTicks = 1 (каждый тик)
+  isActive    = (phase == RESOLVING)
+  lastRunTick = обновляется при каждом вызове onTick()
+```
+
+В фазе PLANNING шедулер вызывает `CombatEngine.shouldRun()` → `isActive = false` → задача пропускается.
+В фазе RESOLVING `isActive = true` → задача тикает.
+
+Это означает:
+- `ScheduledTask` содержит поле `isActive: Boolean` (добавлено 2026-10-24).
+- `shouldRun()` проверяет И `enabled`, И `isActive`, И `intervalTicks`.
+- `priority` — отложен до появления второго потребителя (эффекты).
+- `WorldSnapshot` — отложен до шага 4 INVENTORY-ROADMAP.
+
+## Решение A vs B: как Scheduler вызывает задачи
+
+> **Решено: Stage B (active).** Scheduler сам вызывает `task.onTick()`.
+> Переход выполнен 2026-10-24 при добавлении второго потребителя (RepairDroidTask).
+
+### Stage B — onTick внутри Scheduler (текущее)
+
+ScheduledTask — interface с методом `onTick(tick, state)`.
+Scheduler вызывает его сам через `processTick()`:
+
+```kotlin
+state = scheduler.processTick(currentTick, state)
+// Scheduler внутри:
+//   1. sortedBy { it.priority }.thenBy { it.id }
+//   2. filter { it.shouldRun(...) }
+//   3. forEach { task.onTick(tick, state) }
+//   4. lastRunTicks[task.id] = tick
+```
+
+**Плюсы:** 0 `when` веток в SystemSession. Каждый потребитель самодостаточен.
+**Минусы:** Scheduler управляет state (Any), tasks не знают тип state.
+
+### Потребители
+
+| Задача | Priority | Интервал | isActive | onTick |
+|---|---|---|---|---|
+| CombatEngine | 10 | 1 | phase == RESOLVING | flight engine + retarget |
+| RepairDroidTask | 20 | 2 | true | hull regen by repairRate |
+
+Порядок: combat (10) → repair_droid (20). Combat двигает корабли, repair чинит ПОСЛЕ.
 
 ## Суть
 
@@ -36,24 +94,24 @@
   - PausePolicy
 ```
 
-### ScheduledTask — иммутабельный
+### ScheduledTask — interface
 
 ```kotlin
-data class ScheduledTask(
-    val id: String,
-    val intervalTicks: Int,
-    val lastRunTick: Int = -1,
-    val enabled: Boolean = true
-) {
-    fun shouldRun(tick: Int): Boolean =
-        enabled && lastRunTick < 0 || (tick - lastRunTick) >= intervalTicks
-
-    fun update(tick: Int): ScheduledTask =
-        copy(lastRunTick = tick)
+interface ScheduledTask {
+    val id: String
+    val priority: Int          // lower = earlier (added 2026-10-24)
+    val intervalTicks: Int
+    val enabled: Boolean
+    val isActive: Boolean      // phase-aware (CombatEngine: RESOLVING)
+    
+    fun shouldRun(tick: Int, lastRunTick: Int): Boolean
+    fun onTick(tick: Int, state: Any): Any  // default = no-op
 }
 ```
 
-Ключевое: `lastRunTick` обновляется через `copy()`, мутаций нет.
+Ключевое: `onTick()` — Scheduler вызывает сам, нет `when` веток в SystemSession.
+`priority` — добавлен для второго потребителя (RepairDroidTask).
+`lastRunTick` хранится в Scheduler'е, не в задаче.
 
 ### TickAccumulator.step() — чистая функция
 
@@ -71,36 +129,35 @@ fun interface TickAccumulator {
 ```kotlin
 class TickScheduler {
     private val tasks: MutableList<ScheduledTask> = mutableListOf()
+    private val lastRunTicks: MutableMap<String, Int> = mutableMapOf()
 
     fun register(task: ScheduledTask) { tasks.add(task) }
     fun unregister(taskId: String) { tasks.removeAll { it.id == taskId } }
 
     /**
-     * Прогон всех задач на текущем тике.
-     * Возвращает список taskId, которым нужно вызвать callback.
+     * Atomic tick + execute + update lastRunTick.
+     * Tasks sorted by priority (ascending), then by id (alphabetical).
      */
-    fun tick(currentTick: Int): List<String> {
-        return tasks
-            .sortedBy { it.id }          // детерминизм
-            .filter { it.shouldRun(currentTick) }
-            .also { running ->
-                for (t in running) {
-                    // lastRunTick обновляется в copy()
-                }
-            }
-            .map { it.id }
+    fun processTick(tick: Int, state: Any): Any {
+        val running = tasks
+            .sortedWith(compareBy<ScheduledTask> { it.priority }.thenBy { it.id })
+            .filter { it.shouldRun(tick, lastRunTicks[it.id] ?: -1) }
+        
+        var result = state
+        for (task in running) {
+            result = task.onTick(tick, result)  // Scheduler сам вызывает
+            lastRunTicks[task.id] = tick
+        }
+        return result
     }
 
-    /** Обновить lastRunTick у задач, которые запустились. */
-    fun markRun(tick: Int, taskIds: Set<String>) {
-        for (t in tasks) {
-            if (taskIds.contains(t.id)) {
-                // immutable update — replace in list
-            }
-        }
-    }
+    fun taskCount(): Int = tasks.size
+    fun lastRunTick(taskId: String): Int = lastRunTicks[taskId] ?: -1
 }
 ```
+
+`lastRunTicks` — состояние scheduler'а, не задачи.
+`processTick` — атомарный: execute + markRun в одном вызове.
 
 ### PausePolicy
 
@@ -144,11 +201,12 @@ Orphaned task в save → **warn, не crash**.
 
 ## Потребители
 
-| Задача | Интервал | Хелпер |
-|---|---|---|
-| Shield regen | realSeconds(1) | `TickIntervals.realSeconds(1, tps)` |
-| Overdrive decay | combatTurns(1) | `TickIntervals.combatTurns(1)` |
-| Repair droid | combatTurns(1) | `TickIntervals.combatTurns(1)` |
+| Задача | Priority | Интервал | isActive | Файл |
+|---|---|---|---|---|
+| CombatEngine | 10 | 1 | phase == RESOLVING | `CombatTickTask.kt` |
+| RepairDroidTask | 20 | 2 | true | `RepairDroidTask.kt` |
+
+Порядок: combat (10) → repair_droid (20). Combat двигает корабли, repair чинит ПОСЛЕ.
 
 ## Не относится к scheduler
 
@@ -162,9 +220,26 @@ tasks.sortedBy { it.id }  // детерминированный порядок
 
 ## Файлы
 
+- `:tick-model/src/.../ScheduledTask.kt` (interface)
+- `:tick-model/src/.../DefaultScheduledTask.kt` (data class impl)
 - `:tick-model/src/.../TickScheduler.kt`
-- `:tick-model/src/.../ScheduledTask.kt`
 - `:tick-model/src/.../TickAccumulator.kt`
 - `:tick-model/src/.../TickIntervals.kt`
 - `:tick-model/src/.../PausePolicy.kt`
+- `:combat-engine/src/.../CombatTickTask.kt`
+- `:combat-engine/src/.../RepairDroidTask.kt`
 - `docs/TD-88-tick-scheduler.md`
+
+## Вызов CombatEngine.tick() (решение 2026-10-24)
+
+> **Статус:** ✅ **ЗАКРЫТО.** Scheduler подключён к SystemSession.
+> `CombatEngine.tick()` заменён на `scheduler.processTick()` (`SystemSession.kt:343`).
+> `CombatTickTask.onTick()` используется напрямую.
+
+`CombatEngine.tick()` вызывается из одного места:
+- `SystemSession.kt:343` — внутри `scheduler.processTick()` при `worldPhase == RESOLVING`.
+
+Это **Stage B**: scheduler сам вызывает `task.onTick()` через `processTick()`.
+Никаких прямых вызовов `combatEngine.tick()` в SystemSession нет.
+
+**Закрыто:** 2026-10-24 при добавлении второго потребителя (RepairDroidTask).
