@@ -80,7 +80,7 @@
 | **TD-93** | TD-93-captain-perks.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `CaptainPerk` — 0 вхождений |
 | **TD-94** | TD-94-surface.md | «🟢 после кор-лупа» | **ФИЧА НА БУДУЩЕЕ** | `SurfaceScene` — 0 вхождений |
 | **TD-95** | TD-95-transport.md | «🟢 после TD-90 + TD-94» | **ФИЧА НА БУДУЩЕЕ** | зависит от TD-90, TD-94 |
-| **TD-22-Ф3a** | TD-22-f3-economy-design.md | «Не начат» | **✅ Ф3a ГОТОВО 2026-10-23** | `MarketAccess` в `:market-engine`: `minTier` таба и оффера проверяется в `MarketEngine.buy/sell`, `SellResult.Locked` закрывает дыру продажи. 22 оффера в контенте получили тиры. 13 тестов. `condition`/restock — внескоп |
+| **TD-22-Ф3a** | TD-22-f3-economy-design.md | «Не начат» | **✅ Ф3a ГОТОВО 2026-10-23** | `MarketAccess` в `:market-engine`: `minTier` таба и оффера проверяется на **покупке**; `BuyResult.NoShip` — явный отказ без корпуса. **Продажа не гейтится** — лут сбывается любым кораблём. 22 оффера с тирами, 2 ключа i18n. 14 тестов. `condition`/restock — внескоп |
 | **TD-98** | TD-98-ui-editor.md | «🟡 после анонса» | **ФИЧА НА БУДУЩЕЕ** | `ObjectEditor` — 0 вхождений |
 | **TD-99** | TD-99-trigger-editor.md | «🟡 после анонса» | **ФИЧА НА БУДУЩЕЕ** | `TriggerNode` — 0 вхождений |
 | **TD-100** | TD-100-sharing.md | «🟡 после анонса» | **ФИЧА НА БУДУЩЕЕ** | `SessionPackage` — 0 вхождений |

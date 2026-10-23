@@ -40,7 +40,18 @@ class MarketAccessTest {
     )
 
     private fun player(credits: Long = 10_000L): PlayerState.Active =
-        PlayerState.Active(playerId = "p", credits = credits)
+        PlayerState.Active(
+            playerId = "p",
+            credits = credits,
+            // TD-22 Ф3a: без корпуса торговать нельзя — базовый игрок
+            // в тестах всегда с mk1, иначе покупка не пройдёт.
+            ships = listOf(
+                org.oncraft.ship.model.ShipInstance(
+                    id = "s1", templateId = "starter_ship", name = "Ship", hullId = "hull_mk1",
+                ),
+            ),
+            activeShipId = "s1",
+        )
 
     // --- тиры ---
 
@@ -137,7 +148,9 @@ class MarketAccessTest {
     // --- движок ---
 
     @Test
-    fun `engine refuses to sell blocked goods`() {
+    fun `selling loot above own tier is allowed`() {
+        // Сбил пирата — выпал mk3. Продать должен мочь любой корабль:
+        // иначе добыча лежит мёртвым грузом, пока не накопишь на корпус.
         val o = offer("laser_mk3", tier = "mk3")
         val m = market(tab(offers = listOf(o)))
         val state = player().copy(
@@ -149,9 +162,23 @@ class MarketAccessTest {
 
         val result = MarketEngine.sell(state, m, instanceId, qty = 1, playerTier = "mk1")
 
+        assertTrue(
+            result is SellResult.Success,
+            "продажа не гейтится по тиру — иначе лут с высокоуровневых врагов не сбыть",
+        )
+    }
+
+    @Test
+    fun `buying without a hull is refused explicitly`() {
+        val o = offer("laser_mk1")
+        val m = market(tab(offers = listOf(o)))
+        // Игрок без корабля: activeShip = null, ships = emptyList.
+        val shipless = PlayerState.Active(playerId = "p", credits = 1000)
+        val result = MarketEngine.buy(shipless, m, "laser_mk1", 1, playerTier = null)
+
         assertEquals(
-            SellResult.Locked, result,
-            "продавать топ-модуль низким тиром нельзя — иначе гейт покупки был бы дырявым",
+            BuyResult.NoShip, result,
+            "без корпуса — торговать нечем, отказ должен быть явным, а не случайным",
         )
     }
 

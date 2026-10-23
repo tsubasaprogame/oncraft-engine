@@ -64,11 +64,13 @@ internal fun MarketHost(
         return
     }
 
-    val buyOffersByTab = remember(market, player) {
+    val buyOffersByTab = remember(market, player, messages) {
         // TD-22 Ф3a: тир корабля игрока. Берётся из hullId — корпус и есть
         // уровень корабля (решение 2026-10-21).
         val playerTier = player?.activeShip?.hullId
             ?.let { Regex("(mk\\d)").find(it)?.groupValues?.get(1) }
+        // TD-22 Ф3a: без корпуса торговать нельзя вовсе — причина одна на всё.
+        val noHull = player?.activeShip?.hullId == null
         market.tabs.associate { tab ->
             tab.id to tab.offers.map { offer ->
                 // Причина блокировки — из домена, не из UI.
@@ -84,9 +86,15 @@ internal fun MarketHost(
                     kind = offer.kind,
                     unitPrice = offer.price,
                     stock = offer.stock,
-                    locked = block != null,
-                    lockedReason = (block as? org.oncraft.market.engine.MarketAccessBlock.TierTooLow)
-                        ?.let { "требуется ${it.requiredTier}" },
+                    locked = block != null || noHull,
+                    // TD-22 Ф3a: причина из i18n, не хардкод — иначе при EN
+                    // игрок увидит русский текст.
+                    lockedReason = when {
+                        noHull -> messages.get("ui.market.no_hull")
+                        block is org.oncraft.market.engine.MarketAccessBlock.TierTooLow ->
+                            messages.get("ui.market.requires_tier", block.requiredTier)
+                        else -> null
+                    },
                 )
             }
         }
