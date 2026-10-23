@@ -59,7 +59,10 @@ object MarketEngine {
         // Сейчас stock = null = бесконечно, поле сохранено для будущего.
 
         return when (offer.kind) {
-            MarketKind.MODULE, MarketKind.ITEM -> {
+            // TD-22 Ф3a: корпус — обычный предмет в инвентаре. Установка
+            // — отдельное действие игрока (`ShipLoadoutService.installHull`),
+            // а не эффект покупки.
+            MarketKind.MODULE, MarketKind.ITEM, MarketKind.HULL -> {
                 val newItem = ItemFactory.create(templateId, count = qty)
                 val newState = state.copy(
                     credits = state.credits - total,
