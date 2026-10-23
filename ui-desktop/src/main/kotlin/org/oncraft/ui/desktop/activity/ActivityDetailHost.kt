@@ -238,13 +238,19 @@ internal fun ActivityDetailHost(
     val pendingChatNow = root.session.socialOrchestrator.pendingChat
     val pendingPhrase = pendingChatNow?.phrase?.text
 
-    // TD-203: страховка — если поле ввода не отрисовано, фраза не попадёт
+    // TD-203/214: страховка — если поле ввода не отрисовано, фраза не попадёт
     // в лог никогда. flushPendingChat сам проверит, что это ТОТ ЖЕ pendingChat.
+    // TD-214: расчёт на основе длины фразы (20 мс/символ + 500 мс запас),
+    // не фиксированные 2600 — длинные фразы не ломают порядок.
     LaunchedEffect(pendingChatNow) {
         val pc = pendingChatNow ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(2600)
+        val estimatedMs = (pc.phrase.text.length * 20L).coerceAtLeast(500L) + 500L
+        kotlinx.coroutines.delay(estimatedMs)
         root.session.socialOrchestrator.flushPendingChat(pc)
     }
+
+    // TD-213: задержка реплик бота из настроек.
+    val botMessageDelayMs = appState.appSettings.botMessageDelayMs
 
     QuestActivityScreen(
         activity = activity,
@@ -265,6 +271,7 @@ internal fun ActivityDetailHost(
                 scope.launch { root.session.socialOrchestrator.flushPendingChat(pc) }
             }
         },
+        botMessageDelayMs = botMessageDelayMs,
         onSendChatMessage = { text ->
             scope.launch {
                 root.session.playerEngine.updateActive { state ->

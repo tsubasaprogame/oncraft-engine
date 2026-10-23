@@ -15,7 +15,8 @@ data class AppSettings @JsonCreator constructor(
     @JsonProperty("combatVolume") val combatVolume: Float = 0.8f,
     @JsonProperty("language") val language: String = "en",
     @JsonProperty("overloadMode") val overloadMode: String = "hull",
-    @JsonProperty("debugMode") val debugMode: Boolean = false
+    @JsonProperty("debugMode") val debugMode: Boolean = false,
+    @JsonProperty("botMessageDelayMs") val botMessageDelayMs: Long = 1500
 ) {
     init {
         require(masterVolume in 0f..1f) { "masterVolume must be in [0,1]" }
@@ -26,6 +27,9 @@ data class AppSettings @JsonCreator constructor(
         require(language in setOf("en", "ru")) { "language must be en|ru" }
         require(overloadMode in setOf("strict", "hull", "free")) {
             "overloadMode must be strict|hull|free, got: $overloadMode"
+        }
+        require(botMessageDelayMs in 0L..3000L) {
+            "botMessageDelayMs must be in [0,3000], got: $botMessageDelayMs"
         }
     }
 }
