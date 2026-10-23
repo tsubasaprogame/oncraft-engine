@@ -203,6 +203,81 @@ class MarketAccessTest {
     }
 
     @Test
+    fun `offer without minReputation is always accessible`() {
+        val o = offer("laser_mk1") // minReputation = 0 по умолчанию
+        assertNull(
+            MarketAccess.blockReason(player(), tab(offers = listOf(o)), o, "mk1", "federation"),
+            "без порога репутация не ограничивает",
+        )
+    }
+
+    @Test
+    fun `reputation below threshold blocks`() {
+        val o = offer("laser_mk3", tier = "mk3").copy(minReputation = 80)
+        val poor = player().copy(reputation = mapOf("federation" to 79))
+
+        val block = MarketAccess.blockReason(poor, tab(offers = listOf(o)), o, "mk3", "federation")
+
+        assertTrue(block is MarketAccessBlock.ReputationTooLow)
+        assertEquals(80, (block as MarketAccessBlock.ReputationTooLow).required)
+        assertEquals(79, block.actual)
+    }
+
+    @Test
+    fun `reputation at threshold opens the offer`() {
+        val o = offer("laser_mk3", tier = "mk3").copy(minReputation = 80)
+        val ok = player().copy(reputation = mapOf("federation" to 80))
+
+        assertNull(MarketAccess.blockReason(ok, tab(offers = listOf(o)), o, "mk3", "federation"))
+    }
+
+    @Test
+    fun `reputation is read from the market faction, not any faction`() {
+        val o = offer("laser_mk3", tier = "mk3").copy(minReputation = 80)
+        // Высокая репутация у пиратов не помогает на рынке федерации.
+        val wrongFaction = player().copy(reputation = mapOf("pirates" to 100))
+
+        assertNotNull(
+            MarketAccess.blockReason(wrongFaction, tab(offers = listOf(o)), o, "mk3", "federation"),
+            "репутация чужой фракции не даёт доступа",
+        )
+    }
+
+    @Test
+    fun `reputation is checked before tier`() {
+        val o = offer("laser_mk3", tier = "mk3").copy(minReputation = 80)
+        val both = player().copy(reputation = mapOf("federation" to 10))
+
+        val block = MarketAccess.blockReason(both, tab(offers = listOf(o)), o, "mk1", "federation")
+
+        assertTrue(
+            block is MarketAccessBlock.ReputationTooLow,
+            "если фракция не любит — уровень корпуса не важен",
+        )
+    }
+
+    @Test
+    fun `engine refuses purchase below reputation`() {
+        val o = offer("laser_mk3", tier = "mk3").copy(minReputation = 80)
+        val m = market(tab(offers = listOf(o)))
+        val poor = player(credits = 10_000).copy(reputation = mapOf("federation" to 79))
+
+        assertEquals(
+            BuyResult.ReputationTooLow,
+            MarketEngine.buy(poor, m, "laser_mk3", 1, "mk3"),
+        )
+    }
+
+    @Test
+    fun `engine allows purchase at reputation threshold`() {
+        val o = offer("laser_mk3", tier = "mk3").copy(minReputation = 80)
+        val m = market(tab(offers = listOf(o)))
+        val ok = player(credits = 10_000).copy(reputation = mapOf("federation" to 80))
+
+        assertTrue(MarketEngine.buy(ok, m, "laser_mk3", 1, "mk3") is BuyResult.Success)
+    }
+
+    @Test
     fun `canBuy mirrors blockReason`() {
         val o = offer("laser_mk3", tier = "mk3")
         val t = tab(offers = listOf(o))

@@ -16,4 +16,7 @@ data class Success(
 
     /** TD-22 Ф3a: у игрока нет корабля с корпусом — торговать нечем. */
     data object NoShip : BuyResult
+
+    /** TD-22 Ф3a: репутация у фракции-владельца рынка ниже требуемой. */
+    data object ReputationTooLow : BuyResult
 }
