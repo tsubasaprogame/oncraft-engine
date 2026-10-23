@@ -1,5 +1,9 @@
 package org.oncraft.app.slices.session
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.combat.ModuleWeaponResolver
 import org.oncraft.app.ship.createStarterShip
@@ -113,6 +117,10 @@ data class SessionSlices(
                 itemChecker = itemChecker,
                 statConfigs = registry.statConfigs,
             )
+            // TD-140: миграция старых сейвов — инициализировать questStats.
+            CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+                activitySlices.migrateQuestStats()
+            }
             core.eventBus.subscribe(EventListener { event ->
                 activitySlices.enqueue(event)
             })

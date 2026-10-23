@@ -63,6 +63,57 @@ class ActivitySlices(
 
         private fun resourceMax(resourceId: String): Int =
             if (resourceId == "burnout") BURNOUT_CAP else 100
+
+        /**
+         * TD-140: инициализация questStats из statConfig.
+         *
+         * Заполняет карту начальными значениями всех параметров и ресурсов.
+         * Без этого questStats = emptyMap(), и каждое чтение вынуждено писать
+         * fallback: `?: statConfig.schema.findParameter(id)?.start ?: resources.findResource(id)?.start ?: 0`.
+         *
+         * @param statConfig конфигурация статов квеста (берётся из Activity.statConfigId)
+         * @param existingStats существующие значения (для миграции старых сейвов —
+         *   ключи, которых нет в statConfig, сохраняются)
+         */
+        fun initialQuestStats(
+            statConfig: org.oncraft.stat.model.StatConfig,
+            existingStats: Map<String, Int> = emptyMap(),
+        ): Map<String, Int> {
+            val stats = mutableMapOf<String, Int>()
+            // Сначала — существующие (для миграции старых сейвов).
+            stats.putAll(existingStats)
+            // Затем — начальные из конфига (перезаписывают только ключи из конфига).
+            statConfig.schema.parameters.forEach { stats[it.id.raw] = it.start }
+            statConfig.resources.resources.forEach { stats[it.id.raw] = it.start }
+            return stats.toMap()
+        }
+    }
+
+    /**
+     * TD-140: подменить questStats в ActiveActivity на инициализированные.
+     *
+     * Находит ActiveActivity по activityId в activitiesState,
+     * заменяет questStats на initialQuestStats(statConfig, existingQuestStats).
+     * Если statConfigId null или statConfig не найден — возвращает state без изменений.
+     */
+    private fun initializeQuestStats(
+        activity: Activity,
+        activitiesState: ActivityState,
+    ): ActivityState {
+        val statConfigId = activity.statConfigId ?: return activitiesState
+        val statConfig = statConfigs[statConfigId] ?: return activitiesState
+
+        val active = activitiesState.active[activity.id] ?: return activitiesState
+        val existingQuestStats = active.questStats
+        // Если questStats уже не пустой — возможно, это миграция (старый сейв).
+        // Всё равно пересчитываем, но сохраняем ключи, которых нет в конфиге.
+        val initialized = initialQuestStats(statConfig, existingQuestStats)
+        if (initialized == existingQuestStats) return activitiesState
+
+        val updatedActive = active.copy(questStats = initialized)
+        return activitiesState.copy(
+            active = activitiesState.active + (activity.id to updatedActive)
+        )
     }
 
     @Volatile
@@ -79,6 +130,45 @@ class ActivitySlices(
                             "[Activity] process failed for ${event::class.simpleName}: ${e.message}"
                         )
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * TD-140: миграция старых сейвов.
+     *
+     * Проверяет все активные Activity: если questStats пустой и у Activity
+     * есть statConfigId — инициализирует questStats из конфига.
+     *
+     * Вызывается ОДИН РАЗ при загрузке сессии из SessionSlices.
+     */
+    suspend fun migrateQuestStats() {
+        mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock
+            var changed = false
+            val updatedActive = currentState.activities.active.mapValues { (activityId, active) ->
+                if (active.questStats.isEmpty()) {
+                    val activity = registry.get(activityId)
+                    if (activity != null && activity.statConfigId != null) {
+                        val statConfig = statConfigs[activity.statConfigId]
+                        if (statConfig != null) {
+                            changed = true
+                            System.err.println("[Activity] Migrated questStats for $activityId")
+                            active.copy(questStats = initialQuestStats(statConfig))
+                        } else {
+                            active
+                        }
+                    } else {
+                        active
+                    }
+                } else {
+                    active
+                }
+            }
+            if (changed) {
+                playerEngine.updateActive {
+                    currentState.copy(activities = currentState.activities.copy(active = updatedActive))
                 }
             }
         }
@@ -138,11 +228,18 @@ class ActivitySlices(
             System.err.println("[Activity] $activityId no state change — skip")
             return false
         }
+        // TD-140: инициализировать questStats из statConfig.
+        // ActivityEngine.start() создаёт ActiveActivity с questStats = emptyMap(),
+        // поэтому здесь подменяем на инициализированную версию.
+        val initializedState = initializeQuestStats(
+            activity = activity,
+            activitiesState = newActivitiesState,
+        )
         // TD-21.6-d: auto-track новая Activity, чтобы игрок видел её в HUD.
-        val trackedState = if (newActivitiesState.trackedIds.contains(activityId)) {
-            newActivitiesState
+        val trackedState = if (initializedState.trackedIds.contains(activityId)) {
+            initializedState
         } else {
-            newActivitiesState.toggleTracked(activityId)
+            initializedState.toggleTracked(activityId)
         }
         val updated = currentState.copy(activities = trackedState)
         playerEngine.restore(updated)
@@ -221,6 +318,11 @@ class ActivitySlices(
      * ActivitySlices, упрётся в тот же mutex.
      */
     suspend fun restart(activityId: String, activity: Activity): Boolean {
+        // TD-140: инициализировать questStats из statConfig.
+        val statConfigId = activity.statConfigId
+        val statConfig = statConfigId?.let { statConfigs[it] }
+        val initialStats = statConfig?.let { initialQuestStats(it) } ?: emptyMap()
+
         val fresh = ActiveActivity(
             activityId = activityId,
             currentStepId = activity.firstStep.id,
@@ -229,7 +331,7 @@ class ActivitySlices(
             registryVersion = activity.version,
             tracked = false,
             readyToTurnIn = false,
-            questStats = emptyMap(),
+            questStats = initialStats,
             questMode = null,
             botStats = emptyMap(),
             noSleepNights = 0,
