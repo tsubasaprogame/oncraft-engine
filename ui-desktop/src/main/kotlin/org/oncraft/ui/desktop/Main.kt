@@ -38,6 +38,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -316,6 +317,29 @@ private fun OnCraftApp(
     // c.9.5: ѝбраѝываем анимацию landing когда screen РЕНЛЬНО ѝменилѝѝ на планету.
     // До ѝтого момента корабль должен оѝтаватьѝѝ невидимым.
     LaunchedEffect(screen) {
+        // TD-230 Phase 3.5: autosave on natural boundaries.
+        // Without this the coordinator existed but nothing ever called it.
+        runCatching {
+            val eventName = when (screen) {
+                is Screen.System -> org.oncraft.replay.save.AutoSaveTrigger.Events.SYSTEM_ENTERED
+                is Screen.Planet -> org.oncraft.replay.save.AutoSaveTrigger.Events.DOCKED
+                is Screen.Facility -> org.oncraft.replay.save.AutoSaveTrigger.Events.DOCKED
+                else -> null
+            }
+            val systemId = (screen as? Screen.System)?.systemId
+            if (eventName != null && systemId != null) {
+                val sys = root.session.sessionLoader(systemId)
+                    as? org.oncraft.app.system.SystemSession
+                if (sys != null) {
+                    val ps = (root.session.playerEngine.current() as? Result.Success)
+                        ?.value as? PlayerState.Active
+                    // Writing to disk must not block a frame: off to IO.
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        root.session.autoSaveCoordinator.onEvent(eventName, sys.state, ps)
+                    }
+                }
+            }
+        }
         println("[HUB-GUARD] screen changed: $screen, lastHubFacilityId=${qState.lastHubFacilityId}")
         val isOnPlanet = screen is Screen.Planet ||
             screen is Screen.Facility ||

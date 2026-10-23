@@ -62,18 +62,63 @@ class AutoSaveCoordinator(
     fun forceSave(state: SystemState, player: PlayerState.Active?): Boolean = save(state, player)
 
     /** Тик последнего успешного автосейва в этой сессии. `null` — ещё не было. */
+    @Volatile
     private var lastSavedTick: Long? = null
+
+    /**
+     * Замок записи.
+     *
+     * Триггеры приходят из разных мест: конец боя — из игрового цикла,
+     * стыковка — из UI. Совпадение в одном тике давало два одновременных
+     * сейва: оба писали в один `.tmp`, и `ATOMIC_MOVE` вместе с `.bak`
+     * перетирали друг друга — файл мог остаться невалидным.
+     *
+     * `AtomicBoolean` вместо `synchronized`: второй вызов **не ждёт**,
+     * а сразу отказывается. Для сейва это правильно — дубль того же
+     * момента не нужен, а блокировать игровой поток на диске вредно.
+     */
+    private val lockState = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Сколько вызовов `save` было отклонено, потому что уже идёт запись. */
+    @Volatile
+    var concurrentSkips: Long = 0L
+        private set
 
     /**
      * Записать автосейв.
      *
-     * @return `false` при любой ошибке: игра продолжается без сохранения
+     * Повторный вызов во время записи **не ждёт**, а сразу отказывается:
+     * второй снапшот того же момента не нужен, а блокировка игрового потока
+     * на дисковой операции хуже, чем пропущенный дубль.
+     *
+     * @return `false` при ошибке или если запись уже идёт
      */
-    fun save(state: SystemState, player: PlayerState.Active?): Boolean = try {
+    fun save(state: SystemState, player: PlayerState.Active?): Boolean {
+        // tryLock без ожидания: если замок занят — второй сейв избыточен.
+        val acquired = tryAcquire()
+        if (!acquired) {
+            concurrentSkips++
+            return false
+        }
+        return try {
+            saveLocked(state, player)
+        } finally {
+            release()
+        }
+    }
+
+    private fun tryAcquire(): Boolean = lockState.compareAndSet(false, true)
+
+    private fun release() {
+        lockState.set(false)
+    }
+
+    private fun saveLocked(state: SystemState, player: PlayerState.Active?): Boolean = try {
         // Команды после последнего автосейва — именно они нужны реплею.
         // Тик берём из памяти, а не из файла: чтение с диска на каждый сейв
         // бессмысленно дорого и может само упасть.
-        val commands: List<LoggedCommand> = lastSavedTick?.let { commandLog.replayableSince(it) }
+        val since = lastSavedTick
+        val commands: List<LoggedCommand> = since?.let { commandLog.replayableSince(it) }
             ?: commandLog.snapshot()
 
         val snapshot = snapshotter.capture(
