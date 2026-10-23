@@ -1,7 +1,7 @@
-# OnCraft — AI Context (2026-10-23, v15.1)
+# OnCraft — AI Context (2026-10-23, v15.3)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-10-21 (v14.3). ЗАКРЫТЫ: INVENTORY шаг 0, INVENTORY шаг 2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak.
+Обновлено: 2026-10-23 (v15.3). ЗАКРЫТЫ: INVENTORY шаг 0, INVENTORY шаг 2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak, TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (задержка чата + фолбэк pendingChat).
 Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
 1623 теста, 0 падений.
 

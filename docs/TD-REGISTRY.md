@@ -67,7 +67,10 @@
 | **TD-86** | TD-86-pirate-convergence.md | «P0, reserve target» | **ЗАКРЫТ** | `reservedBy` + `reservationExpiresTick` в `NpcState.kt:47-60`, acquire/release в `NpcBehavior.kt:89-113`, `ReservationTest` |
 | **TD-87** | TD-87-faction-wars.md | «P1» | **НЕ НАЧАТ** | `FactionWar` — 0 вхождений. `isHostile` есть, но в спавне не используется |
 | **TD-88** | TD-88-tick-scheduler.md | «P1» | **НЕ НАЧАТ** | `TickScheduler` — 0 вхождений. Периодические задачи размазаны по `CombatEngine.tick`. Гейт снят 2026-10-21: делается с первым живым потребителем (бой или мир) |
-| **TD-230** | TD-230-command-log-and-autosave.md | «MVP-подготовка» | **✅ ГОТОВО 2026-10-22** | Все фазы 1–5 + 3.5: `:replay-model` (лог команд, автосейв, реплей, триггеры), 14 точек лога в `SystemSession`, `ReplayDeterminismTest` — живой прогон = реплей. `SessionSlices.autoSaveCoordinator` подключён |
+| **TD-230** | TD-230-command-log-and-autosave.md | «MVP-подготовка» | **✅ ГОТОВО 2026-10-22, ревизия 2026-10-23** | Фазы 1–5 + 3.5: `:replay-model` (лог команд, автосейв, реплей, триггеры), 14 точек лога в `SystemSession`, `ReplayDeterminismTest` — живой прогон = реплей. Ревизии: подключён `Main.kt`, DOCKED-триггер исправлен, гонка сейвов закрыта (§4.1–4.3) |
+| **TD-140** | — | «questStats из statConfig» | **✅ ГОТОВО 2026-10-23** | `initialQuestStats` в `ActivitySlices` + `migrateQuestStats` при загрузке. Движок сам заполняет статы (`ActivityEngine(registry, statConfigs)`), слой-вызыватель больше не обязан помнить |
+| **TD-213/214** | — | «задержка чата + фолбэк» | **✅ ГОТОВО 2026-10-23** | `AppSettings.botMessageDelayMs` (0..3000), расчёт фолбэка = печать + `botReactions.size × delay`. **Критический фикс:** установка `pendingChat` публикует `PlayerStateChangedEvent` — без него фолбэк был мёртв |
+| **TD-211** | — | «UI-тесты» | **🔴 ПРИОРИТЕТНЫЙ ДОЛГ** | 0 UI-тестов. Два дефекта одного класса за сессию (TD-230 `systemId`, TD-214 `pendingChat`) пойманы только ревью. Нужны Compose UI-тесты + перевод состояния сессии на `StateFlow` |
 | **TD-89** | TD-89-reactive-quests.md | «P2» | **НЕ НАЧАТ** | `QuestTemplate` — 0 вхождений |
 | **TD-90** | TD-90-named-generic-npc.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `NpcSlot`/`namedNpc` — 0 вхождений |
 | **TD-91** | TD-91-llm-voice.md | «🟢 после кампании» | **ФИЧА НА БУДУЩЕЕ** | `VoiceProvider` — 0 вхождений |

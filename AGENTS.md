@@ -379,6 +379,29 @@ data class RootSlices(
 - `:slices-domain/session/registry/content` do NOT import UI.
 - `:combat-engine/model/flight-engine` do NOT use `Math.sin/cos/atan2`, `HashMap`, `System.nanoTime`, `parallelStream`.
 
+### Domain → UI reactivity (2026-10-23, after two identical bugs)
+
+**Правило: любой `var` в домене, влияющий на UI, обязан публиковать `PlayerStateChangedEvent`.**
+
+Compose видит только `mutableStateOf`. Обычный `@Volatile var` в доменном классе
+(например `SocialSessionOrchestrator.pendingChat`) UI не обновляет:
+`LaunchedEffect(x)` создаётся со стартовым значением и больше не перезапускается.
+
+Два реальных случая за одну сессию:
+
+| Дефект | Симптом |
+|---|---|
+| `systemId` брался только из `Screen.System` | Автосейв при посадке не срабатывал **никогда** (TD-230) |
+| `pendingChat` менялся без события | Фолбэк чата был мёртв: пузырь не попадал в лог (TD-214) |
+
+**Как применять:** новый `var` в `:slices-*`, который читает Compose — либо
+`mutableStateOf` в UI-слое, либо `playerEngine.updateActive { it }` для публикации
+события. Внутри лямбды `updateActive` этого делать нельзя — рекурсивный захват
+того же mutex = дедлок.
+
+**Лечение системно — TD-211 (UI-тесты) + StateFlow.** JVM-тесты этот класс
+дефектов не ловят: они проверяют модель, а не связку слой → перерисовка.
+
 ---
 
 ## UI Screens
