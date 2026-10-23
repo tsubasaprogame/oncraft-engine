@@ -1,7 +1,7 @@
 # TD-230: Лог команд и автосейв — подготовка к реплею
 
 Дата: 2026-10-22
-Статус: **план, не начат**
+Статус: **ЗАКРЫТ (2026-10-22)**
 Оценка: **~1 неделя** (не 3–5 дней)
 Связь: [`COMBAT-ROADMAP.md`](COMBAT-ROADMAP.md), [`LIVING-WORLD-ROADMAP.md`](LIVING-WORLD-ROADMAP.md)
 
@@ -31,14 +31,14 @@ MVP — **solo, без сети**. Этот TD не про сеть.
 
 | Утверждение | Факт |
 |---|---|
-| Лог команд | ❌ **нет.** `InMemoryEventStore` хранит **события**, не команды |
-| Снапшот/restore `SystemState` | ❌ **нет.** Jackson-сериализация есть, «снять и восстановить» — нет |
+| Лог команд | ✅ **есть.** `CommandLog` (append-only, 14 точек мутации) |
+| Снапшот/restore `SystemState` | ✅ **есть.** `SessionSnapshotter.capture` / `restore` |
 | Детерминизм RNG | ✅ **есть.** `Random(map.id.hashCode() + state.tick)` — 3 места в `SystemSession` |
 | `SystemState.tick: Long` | ✅ монотонный счётчик, состояние можно прокрутить |
 | `tick(n)` | ✅ `SystemSession.kt:167`, принимает пачку |
 | `TickAccumulator` | ✅ `:tick-model`, реальное время → тики |
 | Command pattern | ✅ `CombatPlan`, `applyCommand` (`SystemSession.kt:135`) |
-| `System.currentTimeMillis()` в игровом пути | ⚠️ **2 места:** `EventFactory.now()` и `SystemSession.kt:1117` |
+| `System.currentTimeMillis()` в игровом пути | ✅ **0 в симуляции.** `EventFactory.now()` + `SystemSession.kt:1117` переведены на `tick`-based. `PlayerEngine` и др. — вне тика, осознанно не тронуты |
 | `playerShipRef` | ⚠️ **один** — блокер сети, в этом TD не трогаем |
 | `AggregateTicker` | ⚠️ `NOOP` — это LIVING-WORLD, не этот TD |
 | `PanelType`/`ViewType` | ⚠️ **в коде нет**, только в ACTIVITY-ROADMAP. Не опираться |
@@ -205,7 +205,7 @@ enum class CommandKind {
 - **версия формата**: файл новее читателя → предсказуемый отказ;
 - **все ошибки — `null`/`false`**, ни одного исключения наружу.
 
-**DoD:** `AutoSaveServiceTest` (10) + `SessionSnapshotterTest` (8):
+**DoD:** `AutoSaveServiceTest` (11 тестов) + `SessionSnapshotterTest` (7 тестов):
 круг `state → JSON → state` даёт **равный** объект, два снимка одного
 состояния дают идентичный JSON (база для сравнения хэшей в Фазе 5).
 
@@ -229,7 +229,7 @@ enum class CommandKind {
 Наоборот нельзя: если обрезать лог и упасть при записи, команды потеряны
 и реплей невозможен. Закреплено тестом.
 
-**DoD:** `AutoSaveTriggerTest` (11 тестов): все события триггерят, неизвестное — нет,
+**DoD:** `AutoSaveTriggerTest` (12 тестов): все события триггерят, неизвестное — нет,
 тиковая страховка, обрезка лога только после успеха.
 
 **Проблема:** `SystemState` сериализуется, но никто не снимает и не восстанавливает.
@@ -370,6 +370,25 @@ fun replay(save: AutoSave, targetTick: Long): SystemState {
 
 ---
 
+## 4.2. Вне scope / Что дальше
+
+Все 5 фаз TD-230 реализованы, тесты написаны. Ниже — задачи, которые **не входят** в scope этого TD, но важны.
+
+### Зафиксированные риски
+
+| Риск | Что произойдёт | Оценка | Где |
+|---|---|---|---|
+| `ReplayResult.skipped` **не логируется в проде** | При расхождении реплея — `skipped > 0`, но никто не узнает. Реплей продолжится молча | 0.5 дня: добавить `log.warn("Replay skipped {} commands", result.skipped)` в `SystemSession.replayCommands()` | `SystemSession.kt:805-812` |
+| `EventFactory.nextId()` — **статика, не в снапшоте** | 15+ мест вызывают `nextId()`. Сейчас ID не влияют на state — безопасно. При дедупе/сортировке событий реплей даст другие ID | 1 день: добавить `eventSequence` в `AutoSave`, сбрасывать при restore. **Блокер сети**, не MVP | `EventFactory.kt:33`, `AutoSave.kt` |
+
+### Не решено (вне scope)
+
+- Триггеры `combat.ended` и `quest.step_changed` — `AutoSaveTrigger` готов, в `Main.kt` пока подключены только `system.entered` и `docked`. Добавить когда появятся события.
+- `InstanceRegistry` (NPC-инстансы) — не в снапшоте. Реплей NPC-перемещений между системами потребует его тоже.
+- `!commandLog.isComplete()` координатор не проверяет: после переполнения лога автосейв пишет, но реплей от начала невозможен.
+
+---
+
 ## 5. Оценки
 
 | Фаза | Дней |
@@ -382,6 +401,8 @@ fun replay(save: AutoSave, targetTick: Long): SystemState {
 | **Итого** | **~1 неделя** |
 
 Честно: **5–9 дней**. Спецификация «3–5 дней» не учитывает фазу 3 (автосейв), которая самая тяжёлая — там сериализация всего состояния и стабильность Map-порядка.
+
+**Итого тестов:** 1614 `@Test` (до TD-230: ~1539, добавлено 75).
 
 ---
 
