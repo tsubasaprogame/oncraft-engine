@@ -82,9 +82,12 @@ internal fun MarketHost(
                 BuyOffer(
                     templateId = offer.templateId,
                     displayName = offer.templateId,
-                    abbr = if (offer.kind == MarketKind.MODULE) {
-                        moduleAbbr(offer.templateId) + moduleTier(offer.templateId)
-                    } else "",
+                    abbr = when (offer.kind) {
+                        MarketKind.MODULE -> moduleAbbr(offer.templateId) + moduleTier(offer.templateId)
+                        // Корпус — не модуль: `moduleAbbr` его не знает и вернёт мусор.
+                        MarketKind.HULL -> "HULL"
+                        MarketKind.ITEM -> ""
+                    },
                     kind = offer.kind,
                     unitPrice = offer.price,
                     stock = offer.stock,
