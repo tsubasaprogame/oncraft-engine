@@ -139,7 +139,12 @@ fun MarketScreen(
                     .padding(end = 12.dp),
             ) {
                 val offers = buyOffersByTab[tab.id].orEmpty()
-                val modules = offers.filter { it.kind == MarketKind.MODULE }
+                // TD-22 Ф3a: HULL — тоже карточка, но не модуль. Без этой строки
+                // корпуса отфильтровывались в никуда и вкладка показывала
+                // «Nothing here», хотя офферы в контенте есть.
+                val modules = offers.filter {
+                    it.kind == MarketKind.MODULE || it.kind == MarketKind.HULL
+                }
                 val items = offers.filter { it.kind == MarketKind.ITEM }
 
                 if (modules.isNotEmpty()) {
