@@ -379,7 +379,31 @@ UI: `ModuleEnergyPanel`, цвета гексов, клик — панель, д�
 **Архитектура:** `Main.kt` 2388 → ~1760 строк; вынесены `loadout/`, `combat/`,
 `activity/`, `market/`, `storage/`.
 
-**Тесты:** 1308 → 1540.
+**Тесты:** 1308 → 1610.
+
+## 17. СДЕЛАНО 2026-10-22 (TD-230: реплей)
+
+**Зачем:** MVP — solo, но без лога команд и автосейва будущая сеть — фантазия,
+а воспроизведение багов невозможно.
+
+**Новый модуль `:replay-model`** (зависит только от `:core`, моделей и Jackson):
+- `CommandLog` + `CommandKind` + `LoggedCommand` — append-only лог,
+  сортировка строго `(tick, sequence)`, потолок 200k с счётчиком `dropped`;
+- `AutoSave` + `AutoSaveService` — атомарная запись (`.tmp` + `ATOMIC_MOVE`),
+  резерв `.bak`, версионность формата;
+- `SessionSnapshotter` — `capture`/`restore` состояния;
+- `ReplayEngine` + `CommandExecutor` — прогон без знания о сессии;
+- `AutoSaveTrigger` + `AutoSaveCoordinator` — события + страховка 18k тиков.
+
+**В сессии:** 14 точек мутации пишут в лог; `SessionCommandExecutor`
+диспетчеризует по `CommandKind` (исчерпывающий `when` без `else`);
+`SystemSession.replayCommands()` — точка входа.
+
+**Детерминизм:** `EventFactory.at(tick)` вместо wall clock, монотонный ID
+вместо UUID. `ReplayDeterminismTest`: живой прогон ≡ реплей (4 теста).
+
+**Осталось для сети:** `playerShipRef` — один, `Screen` глобальный.
+Помечено в TD-230 §7, не рефакторилось.
 
 Обновлять при значительных изменениях.
 Скидывать первым сообщением в новой сессии.
