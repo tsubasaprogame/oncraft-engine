@@ -52,6 +52,8 @@ data class SessionSlices(
     val sessionCache: SessionCacheStore,
     val sessionLoader: (String) -> FlightSession?,
     val aggregateTicker: AggregateTicker,
+    /** TD-230 Фаза 3.5: автосейв по событиям и по тикам. */
+    val autoSaveCoordinator: org.oncraft.replay.save.AutoSaveCoordinator,
     val runtimeFactory: SystemRuntimeFactory,
     val activitySlices: ActivitySlices,
     val marketSlices: MarketSlices,
@@ -140,6 +142,20 @@ data class SessionSlices(
                     runBlocking { applyWearToSlots(playerEngine, event) }
                 }
             }
+
+            // TD-230 Фаза 3.5: автосейв.
+            //
+            // Механизм был готов и покрыт тестами, но никто его не вызывал —
+            // реплей без автосейва оставался невозможным. Ниже три части
+            // собраны в одну точку; вызывающие дёргают `onEvent`/`onTick`.
+            val autoSaveService = org.oncraft.replay.save.AutoSaveService(config.saveDir)
+            val autoSaveCoordinator = org.oncraft.replay.save.AutoSaveCoordinator(
+                trigger = org.oncraft.replay.save.AutoSaveTrigger(),
+                snapshotter = org.oncraft.replay.save.SessionSnapshotter(autoSaveService),
+                service = autoSaveService,
+                commandLog = org.oncraft.replay.log.CommandLog(),
+                seed = config.gameSeed,
+            )
 
             val sessionCache = SessionCacheStore()
 
@@ -288,6 +304,7 @@ data class SessionSlices(
                 sessionCache = sessionCache,
                 sessionLoader = sessionLoader,
                 aggregateTicker = aggregateTicker,
+                autoSaveCoordinator = autoSaveCoordinator,
                 runtimeFactory = runtimeFactory,
                 activitySlices = activitySlices,
                 marketSlices = marketSlices,
