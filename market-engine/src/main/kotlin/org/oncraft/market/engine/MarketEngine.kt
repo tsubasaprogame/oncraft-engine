@@ -34,6 +34,12 @@ object MarketEngine {
     ): BuyResult {
         if (qty <= 0) return BuyResult.InvalidQty
 
+        // TD-22 Ф3a: явный отказ вместо молчаливого «нет тира».
+        // `tierRank(null) = 0` случайно спасал от эксплойта (снял корпус —
+        // купил топ), но это неявная защита: поменяет кто-то ранг null
+        // на MAX_VALUE ради другой задачи — и дыра откроется. Проверка явная.
+        if (state.activeShip?.hullId == null) return BuyResult.NoShip
+
         val located = MarketAccess.findOffer(market, templateId)
             ?: return BuyResult.NotFound
         val (tab, offer) = located
@@ -80,13 +86,12 @@ object MarketEngine {
             ?: return SellResult.NotFound
         val (tab, offer) = located
 
-        // TD-22 Ф3a: тот же гейт, что и на покупке — иначе продать топ-модуль
-        // низким тиром было бы можно, а купить — нет. Это была бы дыра.
-        when (val block = MarketAccess.blockReason(state, tab, offer, playerTier)) {
-            null -> Unit
-            is MarketAccessBlock.TierTooLow -> return SellResult.Locked
-            MarketAccessBlock.OfferMissing -> return SellResult.NotFound
-        }
+        // TD-22 Ф3a: гейт по тиру — только на ПОКУПКУ.
+        //
+        // Продажа разрешена всегда: сбил пирата, выпал laser_mk3 — игрок
+        // должен иметь возможность его сбыть. Блокировать продажу по тиру
+        // значит наказывать за успех: добыча лежит мёртвым грузом, пока
+        // не накопишь на новый корпус.
 
         if (item.count < qty) return SellResult.NotEnoughItems
 

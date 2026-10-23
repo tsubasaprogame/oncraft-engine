@@ -3,7 +3,7 @@ package org.oncraft.market.engine
 import org.oncraft.player.model.PlayerState
 
 sealed interface BuyResult {
-    data class Success(
+data class Success(
         val newState: PlayerState.Active,
         val totalPrice: Long,
         val templateId: String,
@@ -13,4 +13,7 @@ sealed interface BuyResult {
     data object NotEnoughCredits : BuyResult
     data object Locked : BuyResult
     data object InvalidQty : BuyResult
+
+    /** TD-22 Ф3a: у игрока нет корабля с корпусом — торговать нечем. */
+    data object NoShip : BuyResult
 }
