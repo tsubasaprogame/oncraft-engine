@@ -240,17 +240,18 @@ internal fun ActivityDetailHost(
 
     // TD-203/214: страховка — если поле ввода не отрисовано, фраза не попадёт
     // в лог никогда. flushPendingChat сам проверит, что это ТОТ ЖЕ pendingChat.
-    // TD-214: расчёт на основе длины фразы (20 мс/символ + 500 мс запас),
-    // не фиксированные 2600 — длинные фразы не ломают порядок.
-    LaunchedEffect(pendingChatNow) {
+    // TD-214: расчёт = печать фразы + задержка каждой реплики бота + запас.
+    // botReactions.size × botMessageDelayMs — иначе при 3000 мс и 5 ботах
+    // фолбэк сработает раньше очереди → сломает порядок.
+    val botMessageDelayMs = appState.appSettings.botMessageDelayMs
+    LaunchedEffect(pendingChatNow, botMessageDelayMs) {
         val pc = pendingChatNow ?: return@LaunchedEffect
-        val estimatedMs = (pc.phrase.text.length * 20L).coerceAtLeast(500L) + 500L
+        val printMs = (pc.phrase.text.length * 20L).coerceAtLeast(500L)
+        val botDelayMs = pc.botReactions.size * botMessageDelayMs
+        val estimatedMs = printMs + botDelayMs + 500L
         kotlinx.coroutines.delay(estimatedMs)
         root.session.socialOrchestrator.flushPendingChat(pc)
     }
-
-    // TD-213: задержка реплик бота из настроек.
-    val botMessageDelayMs = appState.appSettings.botMessageDelayMs
 
     QuestActivityScreen(
         activity = activity,
