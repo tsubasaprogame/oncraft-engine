@@ -163,7 +163,7 @@
 | `CombatEngine.resolveFire` | **9** — урон, одно событие на выстрел, порядок, range, initiative |
 | `WeaponTargets` (пер-оружийное наведение) | **9** — разные цели, откат на общую, мёртвая цель, своя дальность |
 | Фазовая машина `WorldPhase` | **11** (в `:slices-session`) |
-| `CombatEngine.tick` | **0** — регенерация, retarget, автопилот всё ещё не покрыты |
+| `CombatEngine.tick` | ✅ **ЗАКРЫТО 2026-10-24** — покрыто `CombatTickTaskTest` (4 теста) + `CombatRepairIntegrationTest` (4 теста). Регенерация через RepairDroidTask, retarget + автопилот — через CombatTickTask.
 | Энергия модулей в бою | `WeaponEnergyResolverTest` + `ModuleEnergyAllocationTest` — 46 тестов на механику |
 
 Остаётся не покрытым: **`CombatEngine.tick`** — регенерация, retarget, автопилот.
@@ -191,8 +191,13 @@
    `energyAllocation` (0–200%), `ModuleBlueprint.wearRate`, износ при форсаже,
    `ModulesWorn` → `Inventory.wear`. `resolveFire` переделывать не пришлось —
    принцип Resolve-then-render соблюдён, см. §11.
-6. Только потом **20.6 (Plan/Resolution)** и **20.3 (повреждения модулей)**:
-   `hp` модулей пока не влияет на бой (только `durability = 0` = сломан).
+6. ~~**Тест-якорь на `resolveFire`**~~ ✅ **ЗАКРЫТО 2026-10-21** — `CombatEngineResolveFireTest`.
+    Тест сразу поймал §5 (двойная публикация `WeaponFiredEvent`) — дефект исправлен,
+    регрессия защищена. Следующий непокрытый участок — `CombatEngine.tick`.
+7. ~~**Тесты на `CombatEngine.tick`**~~ ✅ **ЗАКРЫТО 2026-10-24** — `CombatTickTaskTest` (4) + `CombatRepairIntegrationTest` (4).
+    Регенерация через RepairDroidTask, retarget+автопилот — через CombatTickTask.
+8. Только потом **20.6 (Plan/Resolution)** и **20.3 (повреждения модулей)**:
+    `hp` модулей пока не влияет на бой (только `durability = 0` = сломан).
 
 ## 9. Разрыв между дизайном и кодом — главный риск
 

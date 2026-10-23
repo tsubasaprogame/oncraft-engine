@@ -66,7 +66,7 @@
 | **TD-85** | TD-85-npc-spawn-fix.md | «📋 Documented (not fixed)» | **НЕ НАЧАТ** | `takeoffPosition`/`spawnOffset` — 0 вхождений. Гипотеза «tick не совпадает» не адресована |
 | **TD-86** | TD-86-pirate-convergence.md | «P0, reserve target» | **ЗАКРЫТ** | `reservedBy` + `reservationExpiresTick` в `NpcState.kt:47-60`, acquire/release в `NpcBehavior.kt:89-113`, `ReservationTest` |
 | **TD-87** | TD-87-faction-wars.md | «P1» | **НЕ НАЧАТ** | `FactionWar` — 0 вхождений. `isHostile` есть, но в спавне не используется |
-| **TD-88** | TD-88-tick-scheduler.md | «P1» | **НЕ НАЧАТ** | `TickScheduler` — 0 вхождений. Периодические задачи размазаны по `CombatEngine.tick`. Гейт снят 2026-10-21: делается с первым живым потребителем (бой или мир) |
+| **TD-88** | TD-88-tick-scheduler.md | «P1» | **✅ ЗАКРЫТ 2026-10-24** | `TickScheduler` + `ScheduledTask` + `CombatTickTask` + `RepairDroidTask` в `:tick-model` + `:combat-engine`. 93 теста, Stage B (scheduler вызывает onTick). 0 when-веток в SystemSession |
 | **TD-230** | TD-230-command-log-and-autosave.md | «MVP-подготовка» | **✅ ГОТОВО 2026-10-22, ревизия 2026-10-23** | Фазы 1–5 + 3.5: `:replay-model` (лог команд, автосейв, реплей, триггеры), 14 точек лога в `SystemSession`, `ReplayDeterminismTest` — живой прогон = реплей. Ревизии: подключён `Main.kt`, DOCKED-триггер исправлен, гонка сейвов закрыта (§4.1–4.3) |
 | **TD-140** | — | «questStats из statConfig» | **✅ ГОТОВО 2026-10-23** | `initialQuestStats` в `ActivitySlices` + `migrateQuestStats` при загрузке. Движок сам заполняет статы (`ActivityEngine(registry, statConfigs)`), слой-вызыватель больше не обязан помнить |
 | **TD-213/214** | — | «задержка чата + фолбэк» | **✅ ГОТОВО 2026-10-23** | `AppSettings.botMessageDelayMs` (0..3000), расчёт фолбэка = печать + `botReactions.size × delay`. **Критический фикс:** установка `pendingChat` публикует `PlayerStateChangedEvent` — без него фолбэк был мёртв |
@@ -124,7 +124,7 @@ TD-219, TD-220a, TD-220b, TD-232, TD-233, TD-234.
 |---|---|---|---|
 | 1 | **TD-108a** | Блокирует весь effect-слой боя (`TD-153`). Без него нет аур/баффов — то есть WC3-героя | 3–4 ч на слоты + 2–3 нед. на реализацию |
 | 2 | ~~**TD-20.6 / фазовая машина**~~ ✅ **ЗАКРЫТ 2026-10-21** | `startTurn` → `RESOLVING`, `prepareCombatTurn` → `CombatPhase.PLANNING/RESOLVING` | — |
-| 3 | **TD-88 TickScheduler** | Периодические задачи размазаны по `CombatEngine.tick`; блокирует TD-87, TD-92 | 3–4 ч |
+| 3 | ~~**TD-88 TickScheduler**~~ ✅ **ЗАКРЫТ 2026-10-24** | Периодические задачи через scheduler (93 теста) | — |
 | 3.5 | **TD-230 Лог команд + автосейв** | Без этого нет реплея, реконнекта и воспроизведения багов. Блокирует любой будущий TD по сети | ~1 нед |
 | 4 | **TD-87 Faction Wars** | `isHostile` есть, но в спавне не используется — фракции «не воюют» | 3–4 дня |
 | 5 | **TD-22 Ф3 (файл TD-22-f3-economy-design.md)** | Экономика не реагирует на мир. Нужна для замыкания core loop | 1–1.5 нед. |
@@ -187,7 +187,7 @@ TD-103 (Network), TD-104 (Voice Sync), TD-105 (Mobile), TD-106 (Web), TD-107 (St
    Это дешёвый шаг (3–5 дней) и он разблокирует всё, что связано с `RESOLVING`.
 3. **TD-108a** (effect-слоты) — только после шага 1 инвентаря. Иначе баффы
    будут вешать модификаторы в третий слой статов.
-4. **TD-88 TickScheduler** (3–4 ч) — дешёвая гигиена, разблокирует TD-87 и TD-92.
+4. ~~**TD-88 TickScheduler**~~ ✅ **ЗАКРЫТ** — 93 теста, Stage B.
 5. **Экономика (TD-22 Ф3) — переименовать файл `TD-22-f3-economy-design.md`** в
    `TD-22-f3-economy-design.md`, чтобы не искать бой там, где его нет.
 
