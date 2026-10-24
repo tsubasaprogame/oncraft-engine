@@ -2,7 +2,9 @@ package org.oncraft.ui.desktop.render
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -38,52 +40,72 @@ import kotlin.math.sin
  */
 
 /**
- * Мягкая тень под корпусом.
+ * Тень по силуэту корабля.
  *
- * Настоящий blur на Desktop стоит дорого (`Modifier.shadow` прямоугольный
- * и медленный). Вместо него — три эллипса с падающей альфой: на тёмном
- * фоне разница невидима, а стоит копейки. Тот же приём, что в
- * `theme/NeonBorder.kt` для свечения рамки.
+ * ## Почему не эллипс
  *
- * @param offset куда рисовать спрайт (левый верхний угол, экранные пиксели)
+ * Эллипс под кораблём читается как «пятно под наклейкой»: форма тени
+ * не связана с формой корпуса. Корабль с длинным стволом и короткий
+ * корпус давали одинаковое пятно.
+ *
+ * Вместо этого тот же спрайт рисуется силуэтом через
+ * `ColorFilter.tint(чёрный)` — альфа-канал сохраняется, цвет уходит в
+ * чёрный. Несколько копий с нарастающим размером и падающей альфой
+ * дают мягкий край без дорогого blur.
+ *
+ * ## Дозировка
+ *
+ * Три копии на корабль — 3 `drawImage` вместо 3 `drawOval`. Стоимость
+ * та же, а форма точная.
+ *
+ * @param offset левый верхний угол спрайта
  * @param dstSize размер спрайта на экране
- * @param radius радиус скругления силуэта под кораблём
+ * @param alpha непрозрачность самой тёмной копии
+ * @return `true`, если тень нарисована
  */
 internal fun DrawScope.drawShipShadow(
+    image: ImageBitmap,
     offset: Offset,
     dstSize: Size,
-    radius: Float = 6f,
-    alpha: Float = 0.35f,
-) {
-    if (dstSize.width <= 0f || dstSize.height <= 0f) return
-    if (alpha <= 0f) return
+    alpha: Float = 0.42f,
+): Boolean {
+    if (dstSize.width <= 0f || dstSize.height <= 0f) return false
+    if (alpha <= 0f) return false
 
-    // Тень смещена вниз-вправо: свет падает сверху-слева, как в HUD.
-    val dx = dstSize.width * 0.06f
-    val dy = dstSize.height * 0.10f
-    val center = Offset(offset.x + dstSize.width / 2f + dx, offset.y + dstSize.height / 2f + dy)
+    // Свет падает сверху-слева, значит тень смещается вниз-вправо.
+    val dx = dstSize.width * 0.05f
+    val dy = dstSize.height * 0.09f
 
-    // Три слоя вместо blur: внешний шире и прозрачнее.
+    // Внешняя копия шире и прозрачнее — это «мягкий край» без blur.
     val passes = listOf(
-        1.55f to alpha * 0.30f,
-        1.25f to alpha * 0.55f,
+        1.22f to alpha * 0.30f,
+        1.11f to alpha * 0.55f,
         1.00f to alpha,
     )
-    passes.forEach { (spread, a) ->
-        drawOval(
-            color = Color.Black.copy(alpha = a.coerceIn(0f, 1f)),
-            topLeft = Offset(
-                center.x - dstSize.width * spread / 2f,
-                center.y - dstSize.height * spread / 2f,
-            ),
-            size = Size(dstSize.width * spread, dstSize.height * spread),
-        )
-    }
 
-    // Радиус оставлен в сигнатуре для будущей скруглённой формы силуэта,
-    // но эллипс дешевле и на мелком спрайте неотличим.
-    @Suppress("UNUSED_EXPRESSION")
-    radius
+    val blackTint = ColorFilter.tint(Color.Black, BlendMode.SrcIn)
+
+    passes.forEachIndexed { index, (spread, a) ->
+        val w = dstSize.width * spread
+        val h = dstSize.height * spread
+        // Центр держим общим: иначе копии расходятся в стороны.
+        val cx = offset.x + dstSize.width / 2f + dx
+        val cy = offset.y + dstSize.height / 2f + dy
+        drawImage(
+            image = image,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(image.width, image.height),
+            dstOffset = IntOffset((cx - w / 2f).toInt(), (cy - h / 2f).toInt()),
+            dstSize = IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
+            alpha = a.coerceIn(0f, 1f),
+            colorFilter = blackTint,
+            // Каждый следующий слой рисуется поверх — так альфа складывается.
+            blendMode = BlendMode.SrcOver,
+        )
+        @Suppress("UNUSED_EXPRESSION")
+        index
+    }
+    return true
 }
 
 /**
@@ -252,7 +274,7 @@ internal fun DrawScope.drawShipWithEffects(
     var applied = 0
 
     if (effects) {
-        drawShipShadow(offset, dstSize)
+        drawShipShadow(image, offset, dstSize)
         applied++
         if (drawShipRimLight(image, offset, dstSize, rimColor)) applied++
     }
