@@ -51,48 +51,55 @@ class ShipInstanceTest {
     }
 
     @Test
-    fun `takeDamage absorbed by shield`() {
+    fun `takeDamage with shield reduction keeps hull intact at zero percent`() {
+        // Решение 2026-10-24: щит — редукция, а не пул. Без редукции урон идёт в корпус.
         val s = ShipInstance(
             id = "s1",
             templateId = "freighter",
             hullHp = 100,
             maxHullHp = 100,
-            shieldHp = 50,
-            maxShieldHp = 50
         )
         val after = s.takeDamage(30)
-        assertEquals(100, after.hullHp)
-        assertEquals(20, after.shieldHp)
+        assertEquals(70, after.hullHp, "30 урона без редукции — в корпус")
     }
 
     @Test
-    fun `takeDamage exceeds shield damages hull`() {
+    fun `takeDamage respects shield reduction percent`() {
         val s = ShipInstance(
             id = "s1",
             templateId = "freighter",
             hullHp = 100,
             maxHullHp = 100,
-            shieldHp = 30,
-            maxShieldHp = 30
+            stats = mapOf("shieldReduction" to 50),
         )
         val after = s.takeDamage(50)
-        assertEquals(0, after.shieldHp)
-        assertEquals(80, after.hullHp)
+        assertEquals(75, after.hullHp, "50% редукции от 50 = 25 в корпус")
     }
 
     @Test
-    fun `takeDamage exceeds shield and hull`() {
+    fun `takeDamage applies hull armor after shield`() {
+        val s = ShipInstance(
+            id = "s1",
+            templateId = "freighter",
+            hullHp = 100,
+            maxHullHp = 100,
+            stats = mapOf("shieldReduction" to 10, "hullArmor" to 2),
+        )
+        val after = s.takeDamage(100)
+        assertEquals(12, after.hullHp, "100 → 90 (щит) → 88 (броня) → 12 HP")
+    }
+
+    @Test
+    fun `takeDamage cannot heal by reduction`() {
         val s = ShipInstance(
             id = "s1",
             templateId = "freighter",
             hullHp = 10,
             maxHullHp = 10,
-            shieldHp = 20,
-            maxShieldHp = 20
+            stats = mapOf("shieldReduction" to 50, "hullArmor" to 100),
         )
-        val after = s.takeDamage(50)
-        assertEquals(0, after.shieldHp)
-        assertEquals(0, after.hullHp)
+        val after = s.takeDamage(5)
+        assertEquals(10, after.hullHp, "броня и щит не лечат: урон не уходит в минус")
     }
 
     @Test

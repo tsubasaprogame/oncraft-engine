@@ -31,6 +31,11 @@ data class HullBlueprint @JsonCreator constructor(
     @JsonProperty("tier") val tier: Int = 1,
     @JsonProperty("baseHullHp") val baseHullHp: Int = 100,
     @JsonProperty("baseShieldHp") val baseShieldHp: Int = 0,
+    /**
+     * Плоская броня корпуса — редукция урона **числом** (решение 2026-10-24).
+     * Действует после процентного щита: 100 урона, щит 10%, броня 2 → 88.
+     */
+    @JsonProperty("baseArmor") val baseArmor: Int = 0,
     @JsonProperty("baseMass") val baseMass: Int = 40,
     @JsonProperty("maxMass") val maxMass: Int = 100,
     @JsonProperty("allowOverload") val allowOverload: Boolean = false,
