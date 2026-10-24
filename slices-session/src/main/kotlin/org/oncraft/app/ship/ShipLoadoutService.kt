@@ -271,9 +271,25 @@ object ShipLoadoutService {
         // переодеться без ручной перестановки каждого модуля.
         val oldSlots = ship.slots
 
+        // Если корпус снимали, слотов нет вовсе — recompute нечего переносить,
+        // и он вернул бы в overflow всё, что уже лежит в трюме после removeHull.
+        // Поэтому при пустой сетке строим её из нового корпуса заранее.
+        val baseSlots = if (oldSlots.isEmpty()) {
+            hull.providesSlots.map {
+                org.oncraft.entity.model.Slot(
+                    type = it.type,
+                    index = it.index,
+                    x = it.x,
+                    y = it.y,
+                )
+            }
+        } else {
+            oldSlots
+        }
+
         val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
-            ship = ship.copy(hullId = hull.id, slots = oldSlots),
-            newSlots = oldSlots,
+            ship = ship.copy(hullId = hull.id, slots = baseSlots),
+            newSlots = baseSlots,
             modules = modules,
             baseTemplate = null,
             hull = hull,
