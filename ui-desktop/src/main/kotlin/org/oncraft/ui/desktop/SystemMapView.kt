@@ -941,14 +941,20 @@ fun SystemMapView(
                         // Спрайт нарисован «носом вверх», поэтому крен
                         // добавляется к heading, а не заменяет его.
                         val bank = renderState.bankDegrees(s.shipId, headingDegrees)
-                        // Покачивание невесомости: ±2px, период ~3.5 с.
+                        // Покачивание невесомости: ±2px **по горизонтали**.
+                        // Вертикальное покачивание читается как «корабль клюёт
+                        // носом» и путается с тангажом; боковое — как качка.
+                        //
+                        // Смещение в экранных координатах, а не в локальных:
+                        // рисовать его надо ДО rotate, иначе поворот
+                        // развернёт и сам сдвиг.
                         val bob = kotlin.math.sin(bobPhase) * 2f * pointScale
                         rotate(degrees = headingDegrees + bank, pivot = pos) {
                             drawImage(
                                 image = sprite,
                                 dstOffset = IntOffset(
-                                    (pos.x - drawW / 2f).toInt(),
-                                    (pos.y - drawH / 2f + bob).toInt()
+                                    (pos.x - drawW / 2f + bob).toInt(),
+                                    (pos.y - drawH / 2f).toInt()
                                 ),
                                 dstSize = IntSize(drawW.toInt(), drawH.toInt()),
                                 alpha = alpha
@@ -980,7 +986,7 @@ fun SystemMapView(
                             rotate(degrees = headingDegrees + npcBank, pivot = pos) {
                                 drawImage(
                                     image = npcSprite,
-                                    dstOffset = IntOffset((pos.x - dw / 2f).toInt(), (pos.y - dh / 2f + npcBob).toInt()),
+                                    dstOffset = IntOffset((pos.x - dw / 2f + npcBob).toInt(), (pos.y - dh / 2f).toInt()),
                                     dstSize = IntSize(dw.toInt(), dh.toInt()),
                                     alpha = npcAlpha,
                                 )
