@@ -18,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,7 +58,7 @@ fun HologramIcon(
     type: SlotType,
     hovered: Boolean = false,
     modifier: Modifier = Modifier,
-    size: Dp = 56.dp,
+    iconSize: Dp = 56.dp,
     spinning: Boolean = false,
 ) {
     val colors = appColors
@@ -93,7 +95,7 @@ fun HologramIcon(
 
     Canvas(
         modifier
-            .size(size)
+            .size(iconSize)
             .graphicsLayer {
                 rotationY = rotationYValue
                 cameraDistance = 6f * density
@@ -102,14 +104,34 @@ fun HologramIcon(
         val tone = if (hovered) colors.neon else colors.neonDim
         val stroke = Stroke(width = 1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
 
-        paths.forEach { path ->
-            drawPath(path, color = tone, style = stroke)
-        }
+        // Геометрия построена в долях 0..1, а drawPath ждёт пиксели.
+        // Без scale весь чертёж рисуется в точке 0..1 px — в углу ячейки
+        // видна одна точка, а не силуэт.
+        //
+        // inset = 0.08: чертёж занимает ~84% площади, чтобы штрих и свечение
+        // не срезались краем слота.
+        val inset = 0.08f
+        val span = (1f - inset * 2f)
+        val scaleX = size.width * span
+        val scaleY = size.height * span
+        val originX = size.width * inset
+        val originY = size.height * inset
 
-        // Свечение — только при наведении, чтобы не жечь кадры на всех слотах.
-        if (hovered) {
-            paths.forEach { path ->
-                drawPath(path, color = colors.neon.copy(alpha = 0.18f), style = Stroke(3.dp.toPx()))
+        // Порядок важен: translate ДО scale — обе величины в пикселях.
+        // Внутри scale единицы уже умножены, и деление на scaleX сжимало
+        // чертёж в 1/scale (силуэт уезжал в левый верхний угол).
+        translate(originX, originY) {
+            scale(scaleX, scaleY, pivot = Offset.Zero) {
+                paths.forEach { path ->
+                    drawPath(path, color = tone, style = stroke)
+                }
+
+                // Свечение — только при наведении, чтобы не жечь кадры на всех слотах.
+                if (hovered) {
+                    paths.forEach { path ->
+                        drawPath(path, color = colors.neon.copy(alpha = 0.18f), style = Stroke(3.dp.toPx()))
+                    }
+                }
             }
         }
 

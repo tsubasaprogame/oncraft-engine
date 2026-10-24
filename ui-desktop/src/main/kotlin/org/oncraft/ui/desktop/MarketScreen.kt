@@ -297,7 +297,7 @@ private fun BuyColumn(
                             HologramIcon(
                                 type = offer.slotType,
                                 hovered = hovered,
-                                size = 44.dp,
+                                iconSize = 44.dp,
                             )
                         },
                         label = offer.abbr.ifBlank { offer.displayName },
