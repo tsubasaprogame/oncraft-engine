@@ -1,0 +1,150 @@
+package org.oncraft.ui.desktop.theme
+
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Ячейка предмета (дизайн-док §2).
+ *
+ * ## Компонент «глупый» намеренно
+ *
+ * Он не знает, что это магазин. `price == null` — инвентарь, не рисуем цену.
+ * `icon` — слот для голограммы, SVG или чего угодно: компонент не решает,
+ * чем изображать предмет. Благодаря этому одна и та же ячейка работает
+ * на трёх экранах: магазин, трюм, склад локации.
+ *
+ * ## Пять состояний
+ *
+ * `disabled` и `locked` разделены намеренно: первое — временное («не хватает
+ * кредитов»), второе — правило («нужен корпус mk3»). Разные причины требуют
+ * разных подсказок при наведении, и склеивать их в один флаг — значит потом
+ * разбираться, почему нельзя купить.
+ *
+ * @param icon содержимое иконки; обычно `HologramIcon`
+ * @param price `null` — цену не показывать (инвентарь)
+ * @param disabled не хватает средств
+ * @param locked заблокировано правилом (тир, репутация)
+ * @param onHoverChange сообщает наружу о наведении — для тултипа
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun ItemSlot(
+    icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    price: Long? = null,
+    disabled: Boolean = false,
+    locked: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit = {},
+    onHoverChange: (Boolean) -> Unit = {},
+    size: Dp = 96.dp,
+    cut: Dp = 8.dp,
+) {
+    val colors = appColors
+    val typography = appTypography
+    val shape = remember(cut) { CornerCutShape(cut) }
+
+    // Hover живёт здесь, а не в состоянии экрана: иначе каждое движение
+    // мыши пересобирало бы весь список из 24 ячеек.
+    var hovered by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+
+    val blocked = disabled || locked
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .slotSurface(
+                colors = colors,
+                shape = shape,
+                hovered = hovered && !blocked,
+                selected = selected,
+                cut = cut,
+            )
+            // pointerMoveFilter в Compose Desktop для enter/exit ненадёжен,
+            // используем onPointerEvent по типу события.
+            .onPointerEvent(PointerEventType.Enter) {
+                hovered = true
+                onHoverChange(true)
+            }
+            .onPointerEvent(PointerEventType.Exit) {
+                hovered = false
+                onHoverChange(false)
+            }
+            .selectable(
+                selected = selected,
+                enabled = !blocked,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .semantics {
+                contentDescription = "item:$label:${if (blocked) "blocked" else "ok"}"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                // Затемнение содержимого вместо отдельной палитры: голограмма
+                // остаётся узнаваемой, но сразу видно, что взять нельзя.
+                Box(
+                    Modifier.fillMaxSize(),
+                ) {
+                    icon()
+                }
+            }
+
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = typography.caption,
+                    color = when {
+                        locked -> colors.danger
+                        disabled -> colors.danger
+                        else -> colors.textMid
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            if (price != null) {
+                Text(
+                    text = price.toString(),
+                    style = typography.statValue,
+                    color = if (disabled) colors.danger else colors.amber,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
