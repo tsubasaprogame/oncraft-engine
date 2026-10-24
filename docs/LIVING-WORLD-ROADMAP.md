@@ -28,6 +28,12 @@ Living World — мир, который живёт без игрока. NPC ле
 - TD-78 — NPC AI, состояния, поведение
 - TD-80 — репутация, WitnessResolver
 - TD-87 — Faction Wars
+
+**Связанные документы:**
+- [`RENDER-PERFORMANCE.md`](RENDER-PERFORMANCE.md) — **графический** LOD
+  (что видно: FULL/SPRITE/DOT, куллинг). Не путать с здешним LOD **мира**
+  (что считается: Active/Warm/Cold). Оба опираются на `tick`, но решают
+  разные задачи: первый экономит кадр, второй — бюджет симуляции.
 - TD-88 — TickScheduler
 - TD-90 — Named/Generic NPC
 - TD-92/92b/92c — Gossip / Memory / Propagation

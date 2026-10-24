@@ -101,3 +101,15 @@ compose.desktop {
 java {
     toolchain { languageVersion.set(JavaLanguageVersion.of(17)) }
 }
+
+// UI-тесты читают реальные ассеты (спрайты кораблей, фоны). Без этих
+// свойств AssetLoader ищет файлы в `content/assets` от CWD тестового
+// раннера — а это каталог модуля, и спрайт не находится.
+// TD-162 касается только :ui-desktop:run, тестам нужен свой проброс.
+tasks.withType<Test>().configureEach {
+    // Тестовый раннер стартует с CWD = каталог модуля (ui-desktop), а не
+    // корень проекта: путь `../content` — единственный верный отсюда.
+    systemProperty("oncraft.assets.dir", "../content/assets")
+    systemProperty("oncraft.build.dir", layout.buildDirectory.get().asFile.absolutePath)
+}
+

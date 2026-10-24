@@ -3,6 +3,7 @@ package org.oncraft.ui.desktop.uitest
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
@@ -28,6 +29,20 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
  */
 @OptIn(ExperimentalTestApi::class)
 fun uiTest(block: ComposeUiTest.() -> Unit) = runSkikoComposeUiTest { block() }
+
+/**
+ * Принудительно отрисовать кадр и дождаться завершения.
+ *
+ * Нужен для замеров производительности: без явного кадра headless-сцена
+ * может ничего не нарисовать, и таймер замерит пустоту.
+ * `waitForIdle` — чтобы отрисовка дошла до канваса, а не остановилась
+ * на пересчёте композиции.
+ */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.captureFrame() {
+    waitForIdle()
+    onRoot().captureToImage()
+}
 
 /**
  * Перетащить мышью из одной точки сцены в другую.
