@@ -60,7 +60,8 @@ class ModuleWeaponResolver(
                 moduleId = moduleId,
                 damage = effectiveDamage,
                 range = spec.range,
-                initiative = spec.initiative
+                initiative = spec.initiative,
+                damageType = spec.damageType.name,
             )
         }
         return result

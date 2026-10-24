@@ -2,6 +2,7 @@ package org.oncraft.ship.model
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Конвейер урона в стиле WC3 (решение владельца 2026-10-24).
@@ -93,5 +94,58 @@ class DamagePipelineTest {
     fun `single point of damage with big armor is fully absorbed`() {
         val r = DamagePipeline.apply(1, shieldReductionPercent = 0, hullArmor = 100)
         assertEquals(0, r.hullDamage, "1 урона против брони 100 — ноль, не минус")
+    }
+
+    // --- сопротивление типа урона (решение 2026-10-24) ---
+
+    @Test
+    fun `type resistance applies between shield and armor`() {
+        // Щит 10% → 90, сопротивление 20% → 72, броня 2 → 70
+        val r = DamagePipeline.apply(
+            incoming = 100,
+            shieldReductionPercent = 10,
+            hullArmor = 2,
+            typeResistancePercent = 20,
+        )
+
+        assertEquals(72, r.afterShield, "щит и сопротивление типа")
+        assertEquals(70, r.afterArmor, "затем плоская броня")
+        assertEquals(70, r.hullDamage)
+    }
+
+    @Test
+    fun `zero resistance changes nothing`() {
+        val withZero = DamagePipeline.apply(100, 10, 2, typeResistancePercent = 0)
+        val without = DamagePipeline.apply(100, 10, 2)
+        assertEquals(without.hullDamage, withZero.hullDamage)
+    }
+
+    @Test
+    fun `different damage types give different results for same hull`() {
+        val kinetic = DamagePipeline.apply(100, 0, 2, typeResistancePercent = 10)
+        val explosive = DamagePipeline.apply(100, 0, 2, typeResistancePercent = 5)
+
+        assertEquals(88, kinetic.hullDamage, "100 − 10% = 90, − 2 = 88")
+        assertEquals(93, explosive.hullDamage, "100 − 5% = 95, − 2 = 93")
+    }
+
+    @Test
+    fun `resistance cannot exceed the cap`() {
+        val r = DamagePipeline.apply(100, 0, 0, typeResistancePercent = 500)
+        assertEquals(
+            100 - 100 * DamagePipeline.MAX_REDUCTION / 100, r.hullDamage,
+            "сопротивление ограничено MAX_REDUCTION, иначе корпус станет неуязвимым",
+        )
+    }
+
+    @Test
+    fun `resistance and shield together cannot heal`() {
+        // 2 → 1 (щит 50%) → 1 (сопротивление 50% от 1 = 0 при целочисленном делении).
+        // Главное утверждение: урон не уходит в минус и не лечит.
+        val r = DamagePipeline.apply(
+            2, shieldReductionPercent = 50, hullArmor = 0, typeResistancePercent = 50,
+        )
+        assertTrue(r.hullDamage >= 0, "урон никогда не становится отрицательным")
+        assertTrue(r.hullDamage <= 2, "урон не вырос от редукции")
     }
 }

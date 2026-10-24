@@ -18,6 +18,7 @@
     "initiative": 7,
     "critSystemBias": 0.0,
     "autoRetarget": false,
+    "damageType": "ENERGY",
     "overdriveEffect": null
   }
 }
