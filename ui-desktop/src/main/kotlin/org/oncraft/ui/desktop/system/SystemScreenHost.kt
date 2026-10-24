@@ -5,10 +5,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.oncraft.app.slices.root.RootSlices
@@ -119,7 +127,19 @@ internal fun SystemScreenHost(
         return
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // Отладочный оверлей по F3.
+    var debugOverlay by remember { mutableStateOf(false) }
+
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown && ev.key == Key.F3) {
+                debugOverlay = !debugOverlay
+                true
+            } else {
+                false
+            }
+        },
+    ) {
         SystemMapView(
             session = session,
             assetRegistry = root.registry.asset,
@@ -127,6 +147,7 @@ internal fun SystemScreenHost(
             hullRegistry = root.registry.hull,
             renderState = renderState,
             cameraState = cameraState,
+            debugOverlay = debugOverlay,
             onBack = { navigateTo(Screen.Galaxy) },
             onWorldClick = { coords, celestialHit ->
                 // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ставится

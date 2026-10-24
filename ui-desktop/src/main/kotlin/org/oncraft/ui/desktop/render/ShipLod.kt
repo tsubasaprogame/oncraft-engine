@@ -1,5 +1,8 @@
 package org.oncraft.ui.desktop.render
 
+import kotlin.math.abs
+import kotlin.math.sqrt
+
 /**
  * Отсечение и уровни детализации для рендера космоса.
  *
@@ -13,13 +16,12 @@ package org.oncraft.ui.desktop.render
  * ## Два независимых механизма
  *
  * 1. **Куллинг** — корабль за пределами экрана не рисуется вовсе.
- *    Проверка дешевле любой отрисовки: одно сравнение координат.
- * 2. **LOD** — корабль на краю экрана рисуется точкой, а не спрайтом
- *    с тенью, свечением и шлейфом из частиц.
+ * 2. **LOD** — корабль вдали рисуется точкой, а не спрайтом с эффектами.
  *
  * Оба работают в экранных координатах: мир уже спроецирован камерой,
  * и второй раз считать проекцию незачем.
  */
+
 internal enum class ShipLod {
     /** Полный рендер: спрайт, тень, контровой свет, шлейф. */
     FULL,
@@ -32,53 +34,40 @@ internal enum class ShipLod {
 }
 
 /**
- * Пороги LOD в пикселях экрана.
+ * Виден ли объект в viewport с учётом зума.
  *
- * Числа выбраны по различимости, а не по круглости: спрайт корабля —
- * около 11dp, значит на 200px он занимает ~5% высоты экрана и детали
- * (тень, свечение) ещё читаются. После 500px корабль — точка.
+ * ## Почему нужен zoom
  *
- * Порог считается от **экрана**, а не от игрока: при сильном зуме
- * `pointScale` растёт, и спрайт остаётся крупным даже на краю карты.
- */
-internal object LodThresholds {
-    const val FULL_PX = 200f
-    const val SPRITE_PX = 500f
-
-    /**
-     * Запас за границей экрана.
-     *
-     * Спрайт рисуется вокруг центра и наполовину выходит за точку,
-     * плюс тень и шлейф тянутся назад. Без запаса корабли на кромке
-     * экрана «щёлкали» бы: эффект обрезался бы видимой границей.
-     */
-    const val CULL_MARGIN_PX = 64f
-}
-
-/**
- * Виден ли корабль в viewport.
+ * Экранные координаты уже умножены на масштаб камеры, но **радиус
+ * объекта — нет**: при приближении корабль крупнее, и его край виден,
+ * хотя центр ушёл за границу. Без поправки куллинг срезал бы видимые
+ * объекты при `zoom > 1`.
  *
- * @param screenX,screenY экранные координаты центра корабля
- * @param margin запас за границей; для крупных объектов его стоит
- *   увеличить, чтобы не обрезать хвост эффектов
+ * @param radiusPx радиус объекта в экранных пикселях (до зума)
+ * @param zoom текущий масштаб камеры
  */
 internal fun isVisibleOnScreen(
     screenX: Float,
     screenY: Float,
     widthPx: Float,
     heightPx: Float,
-    margin: Float = LodThresholds.CULL_MARGIN_PX,
-): Boolean = screenX >= -margin &&
-    screenX <= widthPx + margin &&
-    screenY >= -margin &&
-    screenY <= heightPx + margin
+    radiusPx: Float = 0f,
+    zoom: Float = 1f,
+    margin: Float = LodConfig.CULL_MARGIN_PX,
+): Boolean {
+    val extra = margin + abs(radiusPx) * zoom.coerceIn(0.05f, 8f)
+    return screenX >= -extra &&
+        screenX <= widthPx + extra &&
+        screenY >= -extra &&
+        screenY <= heightPx + extra
+}
 
 /**
- * Уровень детализации по расстоянию до **центра экрана**.
+ * Уровень детализации с **гистерезисом**.
  *
- * Центр, а не игрок: игрок обычно и есть центр (камера следует за ним),
- * но при свободной камере спрайты должны упрощаться по мере ухода
- * к краю, иначе на краю экрана рисуется полная детализация.
+ * @param previous предыдущий уровень этого объекта (`null` — первый кадр).
+ *   Без него на границе уровня объект мерцал бы между двумя деталями:
+ *   дистанция колеблется на пиксель — уровень меняется каждый кадр.
  */
 internal fun lodFor(
     screenX: Float,
@@ -87,18 +76,28 @@ internal fun lodFor(
     heightPx: Float,
     playerShipId: String,
     shipId: String,
+    previous: ShipLod? = null,
 ): ShipLod {
-    // Корабль игрока всегда полный: это то, на что смотрит игрок,
-    // и единственный объект, чью детализацию он заметит.
+    // Игрок всегда полный: единственный объект, чью детализацию заметит глаз.
     if (shipId == playerShipId) return ShipLod.FULL
 
     val dx = screenX - widthPx / 2f
     val dy = screenY - heightPx / 2f
-    val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+    val dist = sqrt(dx * dx + dy * dy)
 
-    return when {
-        dist <= LodThresholds.FULL_PX -> ShipLod.FULL
-        dist <= LodThresholds.SPRITE_PX -> ShipLod.SPRITE
-        else -> ShipLod.DOT
+    // Разные пороги вверх и вниз: возврат требует заметного приближения.
+    return when (previous) {
+        ShipLod.DOT -> if (dist <= LodConfig.SPRITE_EXIT_PX) ShipLod.SPRITE else ShipLod.DOT
+        ShipLod.SPRITE -> when {
+            dist <= LodConfig.FULL_EXIT_PX -> ShipLod.FULL
+            dist > LodConfig.SPRITE_ENTER_PX -> ShipLod.DOT
+            else -> ShipLod.SPRITE
+        }
+        ShipLod.FULL -> if (dist > LodConfig.FULL_ENTER_PX) ShipLod.SPRITE else ShipLod.FULL
+        null -> when {
+            dist <= LodConfig.FULL_ENTER_PX -> ShipLod.FULL
+            dist <= LodConfig.SPRITE_ENTER_PX -> ShipLod.SPRITE
+            else -> ShipLod.DOT
+        }
     }
 }
