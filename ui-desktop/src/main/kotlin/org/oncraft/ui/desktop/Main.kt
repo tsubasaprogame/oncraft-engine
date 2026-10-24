@@ -1227,7 +1227,19 @@ private fun OnCraftApp(
                                                 val r = root.domain.galaxyEngine.enterFacility(facilityId)
                                                 when (r) {
                                                     is Result.Success -> {
-                                                        navigateTo(Screen.Facility(facilityId))
+                                                        // Тип берём из результата: enterFacility
+                                                        // уже вернул заведение, лишний обход
+                                                        // планеты не нужен.
+                                                        if (r.value.type == org.oncraft.space.model.FacilityType.MARKET) {
+                                                            navigateTo(
+                                                                Screen.Market(
+                                                                    facilityId,
+                                                                    returnTo = Screen.Planet(navState.currentPlanetId ?: ""),
+                                                                ),
+                                                            )
+                                                        } else {
+                                                            navigateTo(Screen.Facility(facilityId))
+                                                        }
                                                     }
                                                     is Result.Failure -> {
                                                         System.err.println("[Facility] enter failed: ${r.error.message}")
