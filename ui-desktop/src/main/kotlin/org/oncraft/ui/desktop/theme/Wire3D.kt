@@ -276,15 +276,28 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         }
 
         // Сканер: кольца + луч; выше тир — больше колец
+        // Сканер: минималистичная антенна-радар — вертикальный штырь,
+        // диск наверху и «усы». Без колец и вееров: на 48dp они сливаются
+        // в пятно, а чертёж должен читаться моментом.
         SlotType.SCANNER -> buildList {
-            add(ring(0.76f, cz = 0f))
-            add(ring(0.44f, cz = 0f))
-            if (t >= 2) add(ring(0.60f, cz = 0f))
-            if (t >= 3) add(ring(0.76f, cz = 0.30f))
-            add(
-                listOf(Vertex3D(-0.7f, 0f, 0f), Vertex3D(0.7f, 0f, 0f)) to
-                    listOf(Edge(0, 1)),
-            )
+            val top = 0.62f
+            // Штырь от основания до диска
+            add(listOf(Vertex3D(0f, -0.62f, 0f), Vertex3D(0f, top, 0f)) to listOf(Edge(0, 1)))
+            // Опорная плита
+            add(box(0.22f, 0.04f, 0.22f, cy = -0.64f))
+            // Диск — маленькое кольцо в плоскости XY
+            add(ring(if (t == 1) 0.30f else 0.38f, cz = top, segments = 12))
+            // Фокус в центре диска
+            add(listOf(Vertex3D(0f, top, 0f), Vertex3D(0f, top + 0.16f, 0f)) to listOf(Edge(0, 1)))
+            // Усы/приёмники: чем выше тир, тем больше
+            if (t >= 2) {
+                add(listOf(Vertex3D(-0.26f, top, 0f), Vertex3D(-0.42f, top - 0.14f, 0f)) to listOf(Edge(0, 1)))
+                add(listOf(Vertex3D(0.26f, top, 0f), Vertex3D(0.42f, top - 0.14f, 0f)) to listOf(Edge(0, 1)))
+            }
+            if (t >= 3) {
+                add(listOf(Vertex3D(-0.30f, top + 0.10f, 0f), Vertex3D(-0.48f, top + 0.22f, 0f)) to listOf(Edge(0, 1)))
+                add(listOf(Vertex3D(0.30f, top + 0.10f, 0f), Vertex3D(0.48f, top + 0.22f, 0f)) to listOf(Edge(0, 1)))
+            }
         }
 
         // Локатор: блок + антенна; выше тир — второе кольцо

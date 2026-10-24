@@ -200,6 +200,19 @@ fun HologramIcon(
         // Узлы в вершинах — после каркаса, чтобы точки читались поверх линий.
         drawVertexDots(frame, tone)
 
+        // Скрытые линии чертежа: у сканера главная ось идёт «в глубину»,
+        // и сплошной линией она читается как ещé одно ребро. Пунктир
+        // говорит «это внутри» — приём с референсов.
+        if (hovered && type == SlotType.SCANNER) {
+            val cx = frame.centerX
+            drawDashedEdge(
+                from = Offset(cx, frame.minY),
+                to = Offset(cx, frame.maxY),
+                color = colors.neon.copy(alpha = 0.22f),
+                strokePx = stroke,
+            )
+        }
+
         // Сканирующий луч: узкая вертикальная полоса, пробегающая по ячейке.
         if (beam.value > 0f && beam.value < 1f) {
             val beamX = beam.value * this.size.width
