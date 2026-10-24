@@ -16,6 +16,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -67,11 +69,11 @@ fun HologramIcon(
     // Кэш геометрии: ключ — тип слота.
     val paths = remember(type) { buildBlueprint(type) }
 
-    // Один проход при наведении: 0 → 28 → 0.
+    // План Б: имитация поворота через scaleX.
     //
-    // 28°, а не 15–25: при 15 силуэт просто сжимается по горизонтали и
-    // читается как «ничего не произошло». Порог заметности на глаз —
-    // примерно 25–30°.
+    // `rotationY` на Desktop-рендере даёт меньше 5% изменения силуэта и
+    // читается как «ничего не произошло». Сжатие по горизонтали работает
+    // на любом бэкенде и видно сразу.
     val sweep = remember { Animatable(0f) }
     LaunchedEffect(hovered) {
         if (hovered) {
@@ -81,6 +83,15 @@ fun HologramIcon(
             // Курсор ушёл раньше, чем дуга завершилась — доезжаем к нулю,
             // иначе силуэт замирает повёрнутым навсегда.
             sweep.animateTo(0f, tween(180))
+        }
+    }
+
+    // Сканирующий луч: пробегает слева направо один раз на входе курсора.
+    val beam = remember { Animatable(0f) }
+    LaunchedEffect(hovered) {
+        if (hovered) {
+            beam.snapTo(0f)
+            beam.animateTo(1f, tween(620, easing = LinearEasing))
         }
     }
 
@@ -116,17 +127,18 @@ fun HologramIcon(
         else -> 0f
     }
 
+    // Угол → коэффициент сжатия по горизонтали.
+    // cos(28°) ≈ 0.88 — слишком слабо, поэтому усиливаем: 1.0 → 0.72.
+    // Вне наведения ровно 1.0, без дрейфа.
+    val squeeze = 1f - (rotationYValue / 28f) * 0.28f
+
     Canvas(
         modifier
             .size(iconSize)
             .graphicsLayer {
-                rotationY = rotationYValue
-                // Камера в пикселях относительно размера объекта.
-                // Дефолт Compose — 8 × density; при такой дистанции поворот
-                // на 28° даёт меньше 5% сжатия и глазом не виден.
-                // 2.5 × density ставит камеру близко к чертежу — появляется
-                // реальная перспектива, и силуэт «осматривается».
-                cameraDistance = 2.5f * density
+                // План Б: не rotationY, а горизонтальное сжатие — оно видно
+                // на любом рендерере, включая software-бэкенд.
+                scaleX = squeeze
                 alpha = flicker
             }
     ) {
@@ -151,6 +163,22 @@ fun HologramIcon(
         // чертёж в 1/scale (силуэт уезжал в левый верхний угол).
         translate(originX, originY) {
             scale(scaleX, scaleY, pivot = Offset.Zero) {
+                // Экструзия: тот же чертёж со сдвигом — даёт «толщину».
+                // При сжатии по горизонтали два контура расходятся в проекции,
+                // и плоский силуэт читается как объёмный.
+                val depth = 0.024f * (1f - squeeze) / 0.28f
+                if (depth > 0.001f) {
+                    translate(depth, depth * 0.6f) {
+                        paths.forEach { path ->
+                            drawPath(
+                                path,
+                                color = colors.neonDim.copy(alpha = 0.45f),
+                                style = stroke,
+                            )
+                        }
+                    }
+                }
+
                 paths.forEach { path ->
                     drawPath(path, color = tone, style = stroke)
                 }
@@ -162,6 +190,25 @@ fun HologramIcon(
                     }
                 }
             }
+        }
+
+        // Сканирующий луч: узкая вертикальная полоса, пробегающая по ячейке.
+        if (beam.value > 0f && beam.value < 1f) {
+            val beamX = beam.value * this.size.width
+            val beamWidth = 10.dp.toPx()
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        colors.neon.copy(alpha = 0.35f),
+                        Color.Transparent,
+                    ),
+                    startX = beamX - beamWidth,
+                    endX = beamX + beamWidth,
+                ),
+                topLeft = Offset(beamX - beamWidth, 0f),
+                size = androidx.compose.ui.geometry.Size(beamWidth * 2f, this.size.height),
+            )
         }
 
         // Scanlines поверх — эффект проекции.
