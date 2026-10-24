@@ -50,6 +50,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.launch
 import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.ui.desktop.theme.OnCraftTheme
 import org.oncraft.activity.model.Chat
 import org.oncraft.activity.model.ChatMessage
 import org.oncraft.app.slices.root.*
@@ -117,23 +118,7 @@ fun main() = application {
         LaunchedEffect(window) {
             installKeyboardDispatcher()
         }
-        MaterialTheme(
-            typography = androidx.compose.material3.Typography(
-                bodyLarge = androidx.compose.ui.text.TextStyle(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
-                ),
-                bodyMedium = androidx.compose.ui.text.TextStyle(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
-                ),
-                bodySmall = androidx.compose.ui.text.TextStyle(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
-                ),
-                titleLarge = androidx.compose.ui.text.TextStyle(
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                )
-            )
-        ) {
+        OnCraftTheme {
             val appState by produceState<AppState>(initialValue = AppState.Loading) {
                 value = try {
                     val root = RootSlices.bootstrap(emptyArray())
