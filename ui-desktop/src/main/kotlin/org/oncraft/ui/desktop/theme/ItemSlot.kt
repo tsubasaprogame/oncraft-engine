@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.semantics.contentDescription
@@ -25,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.oncraft.audio.AudioEngine
 
 /**
  * Ячейка предмета (дизайн-док §2).
@@ -89,6 +91,9 @@ fun ItemSlot(
             // используем onPointerEvent по типу события.
             .onPointerEvent(PointerEventType.Enter) {
                 hovered = true
+                // hover.wav в контенте нет — используем существующий click.
+                // AudioEngine fail-safe: файла нет — просто тишина.
+                AudioEngine.play("audio/ui/click.wav")
                 onHoverChange(true)
             }
             .onPointerEvent(PointerEventType.Exit) {
@@ -100,7 +105,10 @@ fun ItemSlot(
                 enabled = !blocked,
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    AudioEngine.play("audio/ui/click.wav")
+                    onClick()
+                },
             )
             .semantics {
                 contentDescription = "item:$label:${if (blocked) "blocked" else "ok"}"
@@ -113,10 +121,14 @@ fun ItemSlot(
             verticalArrangement = Arrangement.Center,
         ) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                // Затемнение содержимого вместо отдельной палитры: голограмма
-                // остаётся узнаваемой, но сразу видно, что взять нельзя.
+                // Затемнение снаружи иконки: `icon` — произвольный composable,
+                // навязывать ему альфу изнутри нельзя, а обёртка сохраняет
+                // инкапсуляцию — компонент просто рисуется поверх.
                 Box(
-                    Modifier.fillMaxSize(),
+                    Modifier
+                        .fillMaxSize()
+                        .alpha(if (blocked) 0.4f else 1f),
+                    contentAlignment = Alignment.Center,
                 ) {
                     icon()
                 }
