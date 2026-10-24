@@ -681,6 +681,14 @@ fun SystemMapView(
             // Построение меню — разовое при открытии, но список должен быть свежим.
             celestialsForMenu = celestials.toList()
 
+            // Покачивание невесомости: фаза от тика симуляции, а не от
+            // wall-clock — в тестах и реплее картинка остаётся детерминированной.
+            //
+            // 0.018 вместо 0.18: при прежнем шаге за один ход (сотни тиков)
+            // корабль успевал качнуться три раза и читался как болванчик.
+            val bobPhase = session.state.tick.toFloat() * 0.018f
+            val pathBobX = kotlin.math.sin(bobPhase) * 2f * pointScale
+
             // Combat waypoint preview (c.2.12): линия до флага + точка каждые N тиков.
             if (combatWaypoint != null) {
                 val playerShip = session.playerShip()
@@ -715,11 +723,13 @@ fun SystemMapView(
                         if (simShip.targetCoordinates == null) break
                     }
 
+                    // Начало пути — визуальный центр корабля: спрайт смещён
+                    // качкой, и без этого линия выходит из «пустоты» рядом.
                     val shipScr = cameraState.worldToScreenFloat(
                         simPoints[0].first, simPoints[0].second,
                         widthPx, heightPx, systemMap.width, systemMap.height,
                         playerInterpUpdated
-                    )
+                    ).let { androidx.compose.ui.geometry.Offset(it.x + pathBobX, it.y) }
                     val flagScr = cameraState.worldToScreenFloat(
                         combatWaypoint.x.toFloat(), combatWaypoint.y.toFloat(),
                         widthPx, heightPx, systemMap.width, systemMap.height,
@@ -866,13 +876,9 @@ fun SystemMapView(
                 }
             }
 
-            // Покачивание невесомости: фаза от тика симуляции, а не от
-            // wall-clock — в тестах и реплее картинка остаётся детерминированной.
-            val bobPhase = session.state.tick.toFloat() * 0.18f
-
             // Сдвиг качки тот же, что у спрайта: иначе огонь вылетает
             // из пустоты рядом с кораблём.
-            val shipBobX = kotlin.math.sin(bobPhase) * 2f * pointScale
+            val shipBobX = pathBobX
 
             // c.4.1: луч выстрела с анимацией (растёт + затухает за 300 мс).
             if (combatShots.isNotEmpty() && shotsAnimProgress < 1f) {
@@ -934,7 +940,7 @@ fun SystemMapView(
                     val prevFlame = flameAlphaCache[s.shipId] ?: 0f
                     val newFlame = prevFlame + (targetFlame - prevFlame) * 0.06f
                     flameAlphaCache[s.shipId] = newFlame
-                    drawEngineFlames(s, pos, pointScale, newFlame)
+                    drawEngineFlames(s, pos, pointScale, newFlame, bobX = shipBobX)
                     if (sprite != null) {
                         val headingDegrees = renderState.headingDegreesFor(
                             s.shipId,
@@ -961,16 +967,21 @@ fun SystemMapView(
                         // рисовать его надо ДО rotate, иначе поворот
                         // развернёт и сам сдвиг.
                         val bob = shipBobX
-                        rotate(degrees = headingDegrees + bank, pivot = pos) {
-                            drawImage(
-                                image = sprite,
-                                dstOffset = IntOffset(
-                                    (pos.x - drawW / 2f + bob).toInt(),
-                                    (pos.y - drawH / 2f).toInt()
-                                ),
-                                dstSize = IntSize(drawW.toInt(), drawH.toInt()),
-                                alpha = alpha
-                            )
+                        // Дробное смещение — через translate, а не в dstOffset:
+                        // dstOffset принимает IntOffset и округляет, из-за чего
+                        // плавная качка читается как прыжки по пикселям.
+                        translate(bob, 0f) {
+                            rotate(degrees = headingDegrees + bank, pivot = pos) {
+                                drawImage(
+                                    image = sprite,
+                                    dstOffset = IntOffset(
+                                        (pos.x - drawW / 2f).toInt(),
+                                        (pos.y - drawH / 2f).toInt()
+                                    ),
+                                    dstSize = IntSize(drawW.toInt(), drawH.toInt()),
+                                    alpha = alpha
+                                )
+                            }
                         }
                     } else {
                         val radius = 9f * pointScale
@@ -986,6 +997,7 @@ fun SystemMapView(
                     // TD-79b-anim: NPC растворяется при Landing / проявляется при Takeoff.
                     val npcAlpha = npcAlphaFor(s.shipId)
                     if (npcAlpha > 0.01f) {
+                        val npcBob = kotlin.math.sin(bobPhase + 1.7f) * 2f * pointScale
                         val npcSprite = resolveShipSprite(s, assetRegistry, moduleRegistry, hullRegistry)
                         if (npcSprite != null) {
                             val headingDegrees = renderState.headingDegreesFor(s.shipId, s.heading)
@@ -994,14 +1006,16 @@ fun SystemMapView(
                             val dw = if (aspect >= 1f) npcSize else npcSize * aspect
                             val dh = if (aspect >= 1f) npcSize / aspect else npcSize
                             val npcBank = renderState.bankDegrees(s.shipId, headingDegrees)
-                            val npcBob = kotlin.math.sin(bobPhase + 1.7f) * 2f * pointScale
-                            rotate(degrees = headingDegrees + npcBank, pivot = pos) {
-                                drawImage(
-                                    image = npcSprite,
-                                    dstOffset = IntOffset((pos.x - dw / 2f + npcBob).toInt(), (pos.y - dh / 2f).toInt()),
-                                    dstSize = IntSize(dw.toInt(), dh.toInt()),
-                                    alpha = npcAlpha,
-                                )
+                            val npcBobInner = npcBob
+                            translate(npcBobInner, 0f) {
+                                rotate(degrees = headingDegrees + npcBank, pivot = pos) {
+                                    drawImage(
+                                        image = npcSprite,
+                                        dstOffset = IntOffset((pos.x - dw / 2f).toInt(), (pos.y - dh / 2f).toInt()),
+                                        dstSize = IntSize(dw.toInt(), dh.toInt()),
+                                        alpha = npcAlpha,
+                                    )
+                                }
                             }
                         } else {
                             val color = shipColor(s, playerShipId)
@@ -1012,7 +1026,7 @@ fun SystemMapView(
                         val prevFlameNpc = flameAlphaCache[s.shipId] ?: 0f
                         val newFlameNpc = prevFlameNpc + (targetFlameNpc - prevFlameNpc) * 0.06f
                         flameAlphaCache[s.shipId] = newFlameNpc
-                        drawEngineFlames(s, pos, pointScale, newFlameNpc)
+                        drawEngineFlames(s, pos, pointScale, newFlameNpc, bobX = npcBob)
                     }
                 }
             }
@@ -1612,6 +1626,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEngineFlames(
     pos: androidx.compose.ui.geometry.Offset,
     pointScale: Float,
     speedRatio: Float,
+    /** Смещение качки — то же, что у спрайта: иначе огонь отрывается. */
+    bobX: Float = 0f,
 ) {
     val engines = ship.ship.slots.filter {
         it.type == org.oncraft.entity.model.SlotType.ENGINE &&
@@ -1638,7 +1654,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEngineFlames(
             (idx - (engines.size - 1) / 2f) * 4.5f * pointScale
         } else 0f
 
-        val nozzleX = pos.x + backX * 5f * pointScale + perpX * sideOffset
+        val nozzleX = pos.x + bobX + backX * 5f * pointScale + perpX * sideOffset
         val nozzleY = pos.y + backY * 5f * pointScale + perpY * sideOffset
 
         val baseColor = when (tier) {
