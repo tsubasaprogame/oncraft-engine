@@ -74,6 +74,7 @@ import org.oncraft.ui.desktop.render.AssetLoader
 import org.oncraft.ui.desktop.render.AssetResolver
 import org.oncraft.ui.desktop.render.RenderState
 import org.oncraft.ui.desktop.render.CameraState
+import org.oncraft.ui.desktop.render.drawRenderStatsOverlay
 import org.oncraft.ui.desktop.render.drawShipShadow
 import org.oncraft.ui.desktop.render.drawShipRimLight
 import org.oncraft.ui.desktop.render.drawEngineMuzzleCone
@@ -158,6 +159,7 @@ fun SystemMapView(
     npcAlphaFor: (shipId: String) -> Float = { 1f },
     moduleRegistry: org.oncraft.blueprint.model.ModuleRegistry? = null,
     hullRegistry: org.oncraft.blueprint.model.HullRegistry? = null,
+    debugOverlay: Boolean = false,
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -805,6 +807,19 @@ fun SystemMapView(
             }
 
             // Корабли — жёлтые/цветные точки
+            // Кэш уровней детализации на текущий кадр: даёт гистерезис.
+            val spriteRadiusPx = 11f * pointScale / 2f
+            val lodCache = HashMap<String, org.oncraft.ui.desktop.render.ShipLod>()
+            val stats = org.oncraft.ui.desktop.render.RenderStats()
+            stats.totalShips = rawShips.size
+
+            // Кто участвует в текущем бою — тем полная детализация даже вдали.
+            // Игрок должен видеть, кто по нему стреляет, а не точку.
+            val combatEnemyIds: Set<String> = run {
+                val cs = (session as? org.oncraft.app.system.SystemSession)?.combatState
+                cs?.plans?.keys?.filter { it != playerShipId }?.toSet() ?: emptySet()
+            }
+
             rawShips.forEach { s ->
                 val curPos = RenderState.shipFloatPosition(s)
                 val interp = renderState.interpolateShipFloat(
@@ -818,24 +833,33 @@ fun SystemMapView(
                 )
                 val isPlayer = s.shipId == playerShipId
 
-                // Куллинг: за границей экрана корабль не рисуется вовсе.
-                // Проверка — два сравнения координат, дешевле любой отрисовки,
-                // включая один drawCircle. Без неё на карте с сотнями
-                // кораблей тратятся кадры на объекты, которых не видно.
+                // Куллинг с учётом зума и радиуса объекта.
                 if (!org.oncraft.ui.desktop.render.isVisibleOnScreen(
                         pos.x, pos.y, widthPx, heightPx,
+                        radiusPx = spriteRadiusPx,
+                        zoom = camZoomNow,
                     )
-                ) return@forEach
+                ) {
+                    stats.culledShips++
+                    return@forEach
+                }
 
-                // Уровень детализации по удалению от центра экрана.
-                // Игрок всегда FULL; далёкие NPC — точка вместо спрайта.
-                // Замеры (build/lod-curve.md): на 250 кораблях кадр
-                // 35.9 мс без LOD против 3.0 мс с ним, то есть 12x.
+                // Уровень детализации с гистерезисом: предыдущий уровень гасит
+                // мерцание на границе (см. LodConfig).
                 val lod = org.oncraft.ui.desktop.render.lodFor(
                     pos.x, pos.y, widthPx, heightPx,
                     playerShipId = playerShipId ?: "",
                     shipId = s.shipId,
-                )
+                    previous = lodCache[s.shipId],
+                ).let { raw ->
+                    // Семантический LOD: участник текущего боя рисуется полностью
+                    // даже вдали. Игрок должен видеть, кто стреляет.
+                    val inCombat = combatEnemyIds.contains(s.shipId)
+                    if (inCombat && !isPlayer) org.oncraft.ui.desktop.render.ShipLod.FULL else raw
+                }
+                lodCache[s.shipId] = lod
+                stats.drawnShips++
+                stats.countLod(lod)
 
                 // Самый дальний уровень: точки хватает, силуэт уже не различим.
                 if (lod == org.oncraft.ui.desktop.render.ShipLod.DOT && !isPlayer) {
@@ -1007,19 +1031,17 @@ fun SystemMapView(
                         // dstOffset принимает IntOffset и округляет, из-за чего
                         // плавная качка читается как прыжки по пикселям.
                         translate(bob, 0f) {
-                            // Два уровня детализации — две ветки:
-                            //  FULL — тень и контровой свет рисуются ДО
-                            //  поворота: они не должны вращаться вместе со
-                            //  спрайтом, иначе тень «едет» по кругу.
-                            //  SPRITE — только картинка, без проходов.
+                            // Тень и контровой свет рисуются ВНУТРИ поворота:
+                            // они построены из самого спрайта, значит должны
+                            // повторять его ориентацию. Снаружи тень от
+                            // повёрнутого корабля «лежала бы боком».
                             if (lod == org.oncraft.ui.desktop.render.ShipLod.FULL) {
                                 val size = androidx.compose.ui.geometry.Size(drawW, drawH)
                                 val rect = Offset(pos.x - drawW / 2f, pos.y - drawH / 2f)
 
-                                drawShipShadow(sprite, rect, size)
-                                drawShipRimLight(sprite, rect, size, Color(0xFF3FD8FF))
-
                                 rotate(degrees = headingDegrees + bank, pivot = pos) {
+                                    drawShipShadow(sprite, rect, size)
+                                    drawShipRimLight(sprite, rect, size, Color(0xFF3FD8FF))
                                     drawImage(
                                         image = sprite,
                                         dstOffset = IntOffset(
@@ -1215,6 +1237,11 @@ fun SystemMapView(
                 )
             }
 
+            // Отладочный оверлей (F3): показывает, что реально отсеклось.
+            // Без него «стало быстрее» и «ничего не изменилось» неотличимы.
+            if (debugOverlay) {
+                drawRenderStatsOverlay(stats)
+            }
 
         }
 
