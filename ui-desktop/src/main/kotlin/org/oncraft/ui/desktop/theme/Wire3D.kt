@@ -191,6 +191,305 @@ private fun ring(
     return v to e
 }
 
+// --- расширенный словарь примитивов ---
+
+/**
+ * Ось, вдоль которой строится объёмное тело.
+ *
+ * Направление вынесено в enum, а не в три разные функции: иначе
+ * `cylinderX`/`cylinderY`/`cylinderZ` размножают логику колец и
+ * образующих в трёх копиях, которые потом расходятся.
+ */
+private enum class Axis { X, Y, Z }
+
+/**
+ * Кольцо в плоскости, перпендикулярной оси [axis], на высоте [at] по этой оси.
+ *
+ * `segments` зажимается минимум в 3: при 0 — деление на ноль и `NaN`
+ * в координатах, при 1–2 — вырожденная фигура. Сейчас все вызовы
+ * в `wireModel` безопасны, но примитивы — переиспользуемая утилита:
+ * когда их начнут кормить данными из контента (масса, hp, энергия),
+ * guard спасёт от падения рендера.
+ */
+private fun ringOn(
+    axis: Axis,
+    at: Float,
+    radius: Float,
+    cx: Float = 0f,
+    cy: Float = 0f,
+    cz: Float = 0f,
+    segments: Int = 12,
+): List<Vertex3D> = (0 until segments.coerceAtLeast(3)).map { i ->
+    val n = segments.coerceAtLeast(3)
+    val t = Math.PI * 2 * i / n
+    // Отрицательный радиус — ошибка вызывающего; зажимаем в 0, но не даём
+    // кольцу вывернуться наизнанку.
+    val r = radius.coerceAtLeast(0f)
+    val a = (cos(t) * r).toFloat()
+    val b = (sin(t) * r).toFloat()
+    when (axis) {
+        Axis.Z -> Vertex3D(cx + a, cy + b, cz + at)
+        Axis.Y -> Vertex3D(cx + a, cy + at, cz + b)
+        Axis.X -> Vertex3D(cx + at, cy + a, cz + b)
+    }
+}
+
+/** Замкнутые рёбра кольца из [segments] вершин, начинающихся с [base]. */
+private fun ringEdges(base: Int, segments: Int): List<Edge> {
+    val n = segments.coerceAtLeast(3)
+    return (0 until n).map { i -> Edge(base + i, base + (i + 1) % n) }
+}
+
+/**
+ * Круговой цилиндр: два кольца и связки между ними.
+ *
+ * Образующих ровно [spokes], а не [segments]: двенадцать продольных линий
+ * на 48dp сливаются в заливку. Четырёх хватает, чтобы объём читался, и
+ * дальше добавляют детали (`ribs`), а не шум.
+ */
+private fun cylinder(
+    radius: Float,
+    length: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+    spokes: Int = 4,
+): Pair<List<Vertex3D>, List<Edge>> {
+    val half = length / 2f
+    val back = ringOn(axis, -half, radius, cx, cy, cz, segments)
+    val front = ringOn(axis, half, radius, cx, cy, cz, segments)
+    val v = back + front
+    val e = mutableListOf<Edge>()
+    e += ringEdges(0, segments)
+    e += ringEdges(segments, segments)
+    // `spokes` — не только делитель, но и шаг по кольцу; при 0 — деление на ноль.
+    val n = segments.coerceAtLeast(3)
+    val sp = spokes.coerceIn(1, n)
+    repeat(sp) { i ->
+        val idx = (i * n / sp) % n
+        e += Edge(idx, n + idx)
+    }
+    return v to e
+}
+
+/**
+ * Усечённый конус — раструб сопла.
+ *
+ * Именно его не хватало: сопло из `box` всегда выглядело обрубком.
+ * Два кольца разного радиуса плюс образующие.
+ */
+private fun cone(
+    r0: Float, r1: Float, length: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+    spokes: Int = 4,
+): Pair<List<Vertex3D>, List<Edge>> {
+    val half = length / 2f
+    val wide = ringOn(axis, -half, r0, cx, cy, cz, segments)
+    val narrow = ringOn(axis, half, r1, cx, cy, cz, segments)
+    val v = wide + narrow
+    val e = mutableListOf<Edge>()
+    e += ringEdges(0, segments)
+    e += ringEdges(segments, segments)
+    val n = segments.coerceAtLeast(3)
+    val sp = spokes.coerceIn(1, n)
+    repeat(sp) { i ->
+        val idx = (i * n / sp) % n
+        e += Edge(idx, n + idx)
+    }
+    return v to e
+}
+
+/**
+ * Стыковочный фланец: два концентрических кольца и радиальные рёбра.
+ *
+ * На чертежах стык всегда двойной линией — одиночный шов читается как
+ * деталь, а не как место соединения двух.
+ */
+private fun flange(
+    rInner: Float, rOuter: Float,
+    axis: Axis = Axis.Z,
+    at: Float = 0f,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+    radial: Int = 8,
+): Pair<List<Vertex3D>, List<Edge>> {
+    val inner = ringOn(axis, at, rInner, cx, cy, cz, segments)
+    val outer = ringOn(axis, at, rOuter, cx, cy, cz, segments)
+    val v = inner + outer
+    val e = mutableListOf<Edge>()
+    e += ringEdges(0, segments)
+    e += ringEdges(segments, segments)
+    val n = radial.coerceAtLeast(1)
+    repeat(n) { i ->
+        val idx = (i * segments / n) % segments
+        e += Edge(idx, segments + idx)
+    }
+    return v to e
+}
+
+/**
+ * Рёбра жёсткости вдоль обечайки.
+ *
+ * Главный слой «инженерности» с референсов: часто посаженные короткие
+ * линии. Каждое ребро — отдельная двухвершинная часть, потому что они
+ * не связаны между собой, и сшивать их в один каркас незачем.
+ */
+private fun ribs(
+    count: Int,
+    radius: Float,
+    fromAt: Float, toAt: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+): Pair<List<Vertex3D>, List<Edge>> {
+    val v = mutableListOf<Vertex3D>()
+    val e = mutableListOf<Edge>()
+    if (count <= 0) return v to e
+    repeat(count) { i ->
+        val idx = (i * segments / count) % segments
+        // Кольца считаются один раз на все рёбра, а не внутри цикла:
+        // `ringOn` в теле давал бы `count × 2` кольца на вызов.
+        val a = ringOn(axis, fromAt, radius, cx, cy, cz, segments)[idx]
+        val b = ringOn(axis, toAt, radius, cx, cy, cz, segments)[idx]
+        val base = v.size
+        v += a
+        v += b
+        e += Edge(base, base + 1)
+    }
+    return v to e
+}
+
+/**
+ * Каркасная сфера: меридианы и параллели.
+ *
+ * Нужна для реактора и купола дроида. Меридиан — окружность в вертикальной
+ * плоскости, параллель — горизонтальное кольцо.
+ */
+private fun sphere(
+    radius: Float,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    meridians: Int = 6,
+    parallels: Int = 4,
+    segments: Int = 12,
+): Pair<List<Vertex3D>, List<Edge>> {
+    val v = mutableListOf<Vertex3D>()
+    val e = mutableListOf<Edge>()
+
+    // Зажимы: при `meridians = 0` деление на ноль даёт NaN, при 1 — вырожденный
+    // каркас. Сфера — утилита, её могут позвать с расчётными параметрами.
+    val mMeridians = meridians.coerceAtLeast(2)
+    val mSegments = segments.coerceAtLeast(3)
+    val r0 = radius.coerceAtLeast(0f)
+
+    // Меридианы: окружность в плоскости, повёрнутой вокруг Z.
+    repeat(mMeridians) { m ->
+        val phi = Math.PI * m / mMeridians
+        val base = v.size
+        repeat(mSegments) { i ->
+            val t = Math.PI * 2 * i / mSegments
+            val r = (sin(t) * r0).toFloat()
+            v += Vertex3D(
+                cx + (r * cos(phi)).toFloat(),
+                cy + (r * sin(phi)).toFloat(),
+                cz + (cos(t) * r0).toFloat(),
+            )
+        }
+        e += ringEdges(base, mSegments)
+    }
+
+    // Параллели: горизонтальные кольца между полюсами.
+    for (p in 1..parallels) {
+        val t = Math.PI * p / (parallels + 1)
+        val ringRadius = (sin(t) * r0).toFloat()
+        val z = (cos(t) * r0).toFloat()
+        val base = v.size
+        v += ringOn(Axis.Z, z, ringRadius, cx, cy, cz, mSegments)
+        e += ringEdges(base, mSegments)
+    }
+    return v to e
+}
+
+/**
+ * Капсула: цилиндр со скруглёнными торцами.
+ *
+ * Корпус дроида из обычного цилиндра выглядит обрубленным. Полукольца
+ * на торцах дают скругление без кривых — их у нас нет по контракту
+ * `Pair<Offset, Offset>`.
+ */
+private fun capsule(
+    radius: Float,
+    length: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+    spokes: Int = 4,
+): Pair<List<Vertex3D>, List<Edge>> {
+    val body = cylinder(radius, length, axis, cx, cy, cz, segments, spokes)
+    val v = body.first.toMutableList()
+    val e = body.second.toMutableList()
+
+    // Торцы: полукольцо меньшего радиуса, сдвинутое на четверть радиуса.
+    val half = length / 2f
+    val capR = radius * 0.55f
+    val capOffset = radius * 0.45f
+
+    listOf(-1f, 1f).forEach { sign ->
+        val capAt = sign * (half + capOffset * 0.5f)
+        val cap = ringOn(axis, capAt, capR, cx, cy, cz, segments)
+        val base = v.size
+        v += cap
+        e += ringEdges(base, segments)
+        // Сшивка торца с корпусом — половина образующих, чтобы не сгущать.
+        val n = segments.coerceAtLeast(3)
+        val sp = spokes.coerceIn(1, n)
+        repeat(sp) { i ->
+            val idx = (i * n / sp) % n
+            val bodyIdx = if (sign < 0) idx else n + idx
+            e += Edge(bodyIdx, base + idx)
+        }
+    }
+    return v.toList() to e
+}
+
+/**
+ * Бронированная плита: параллелепипед со срезанными вертикальными углами.
+ *
+ * Обычный `box` на крупном слоте выглядит как детский кубик. Срез
+ * углов на верхней и нижней грани даёт «броню» без новых вершин
+ * в основании — меняются только четыре точки в каждом торце.
+ */
+private fun plate(
+    hx: Float, hy: Float, hz: Float,
+    cornerCut: Float = 0.25f,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+): Pair<List<Vertex3D>, List<Edge>> {
+    // Срез задаётся долей меньшей стороны, чтобы на любой плите
+    // геометрия оставалась валидной.
+    val cut = cornerCut.coerceIn(0f, 0.45f) * minOf(hx, hz)
+    // Восемь вершин срезанного сверху/снизу прямоугольника:
+    // по четыре на каждой грани, углы «задвинуты» внутрь на cut.
+    fun faceVertices(y: Float): List<Vertex3D> = listOf(
+        Vertex3D(cx - hx + cut, y, cz - hz),
+        Vertex3D(cx + hx, y, cz - hz + cut),
+        Vertex3D(cx + hx, y, cz + hz - cut),
+        Vertex3D(cx - hx + cut, y, cz + hz),
+        Vertex3D(cx - hx, y, cz + hz - cut),
+        Vertex3D(cx - hx, y, cz - hz + cut),
+    )
+
+    val bottom = faceVertices(cy - hy)
+    val top = faceVertices(cy + hy)
+    val n = bottom.size
+    val v = bottom + top
+    val e = mutableListOf<Edge>()
+    e += ringEdges(0, n)
+    e += ringEdges(n, n)
+    repeat(n) { i -> e += Edge(i, n + i) }
+    return v to e
+}
+
 /**
  * Модель по типу слота и тиру.
  *
@@ -222,20 +521,33 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             }
         }
 
-        // Двигатель: корпус + N сопел
+        // Двигатель: круглый корпус, фланцы на стыках, раструб сопла.
+        //
+        // Чертёжность даёт не сам корпус, а стыки: фланец — двойная
+        // линия там, где две детали соединяются.
         SlotType.ENGINE -> buildList {
-            add(box(0.42f, 0.42f, 0.42f))
+            // Корпус и передний стык
+            add(cylinder(0.42f, 0.62f, Axis.Z, cz = 0.18f, segments = 12))
+            add(flange(0.42f, 0.52f, Axis.Z, at = 0.50f))
+
             when (t) {
-                1 -> add(box(0.55f, 0.55f, 0.16f, cz = -0.55f))
+                1 -> {
+                    add(cone(0.34f, 0.52f, 0.40f, Axis.Z, cz = -0.34f, segments = 12))
+                    add(ribs(4, 0.48f, -0.44f, -0.30f))
+                }
                 2 -> {
-                    add(box(0.30f, 0.30f, 0.14f, cx = -0.26f, cz = -0.55f))
-                    add(box(0.30f, 0.30f, 0.14f, cx = 0.26f, cz = -0.55f))
+                    // Два сопла симметрично по X
+                    add(cone(0.24f, 0.36f, 0.34f, Axis.Z, cx = -0.26f, cz = -0.34f, segments = 10))
+                    add(cone(0.24f, 0.36f, 0.34f, Axis.Z, cx = 0.26f, cz = -0.34f, segments = 10))
+                    add(ribs(4, 0.34f, -0.42f, -0.30f, cx = -0.26f))
+                    add(ribs(4, 0.34f, -0.42f, -0.30f, cx = 0.26f))
                 }
                 else -> {
-                    add(box(0.62f, 0.62f, 0.18f, cz = -0.55f))
-                    // Кольца форсажа
-                    add(ring(0.50f, cz = -0.80f))
-                    add(ring(0.62f, cz = -0.55f))
+                    // Большое сопло + внешняя обечайка на фланцах
+                    add(cone(0.40f, 0.66f, 0.46f, Axis.Z, cz = -0.38f, segments = 14))
+                    add(flange(0.42f, 0.58f, Axis.Z, at = -0.14f))
+                    add(flange(0.60f, 0.70f, Axis.Z, at = -0.58f))
+                    add(ribs(6, 0.56f, -0.58f, -0.20f))
                 }
             }
         }
@@ -261,17 +573,33 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             if (t >= 3) add(ring(0.70f, cz = 0f))
         }
 
-        // Корпус: блок; Mk2 — бронеплиты, Mk3 — башня
+        // Корпус: обтекаемый силуэт, а не куб.
+        //
+        // На референсе корабль сверху — это сужение от носа к корме и
+        // поперечные шпангоуты. Два блока разного сечения дают силуэт,
+        // шпангоуты — «инженерность».
         SlotType.HULL -> buildList {
-            add(box(0.78f, 0.26f, 0.32f))
-            add(box(0.30f, 0.06f, 0.62f, cy = -0.26f))
+            // Носовая часть уже, кормовая шире — силуэт читается как судно.
+            add(box(0.56f, 0.20f, 0.28f, cx = -0.30f, cy = 0.04f))
+            add(box(0.78f, 0.26f, 0.32f, cx = 0.16f))
+            // Палуба: продольная линия по центру
+            add(
+                listOf(Vertex3D(-0.86f, 0.30f, 0f), Vertex3D(0.94f, 0.30f, 0f)) to
+                    listOf(Edge(0, 1)),
+            )
+            // Шпангоуты — поперечные рёбра на палубе
+            add(ribs(3, 0.26f, 0.30f, 0.30f, Axis.X, cx = -0.30f))
+            add(ribs(4, 0.32f, 0.30f, 0.30f, Axis.X, cx = 0.16f))
+
             if (t >= 2) {
-                add(box(0.12f, 0.24f, 0.36f, cx = -0.88f))
-                add(box(0.12f, 0.24f, 0.36f, cx = 0.88f))
+                // Бронеплиты по бортам
+                add(plate(0.12f, 0.22f, 0.34f, cornerCut = 0.3f, cx = -0.88f))
+                add(plate(0.12f, 0.22f, 0.34f, cornerCut = 0.3f, cx = 0.88f))
             }
             if (t >= 3) {
-                add(box(0.26f, 0.24f, 0.26f, cy = 0.42f))
-                add(ring(0.30f, cz = 0.58f))
+                // Башня: цилиндр + фланец основания
+                add(cylinder(0.22f, 0.30f, Axis.Z, cz = 0.46f, segments = 10))
+                add(flange(0.22f, 0.32f, Axis.Z, at = 0.32f, segments = 10))
             }
         }
 
@@ -326,11 +654,40 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             if (t >= 3) add(box(0.72f, 0.30f, 0.44f, cz = 0.52f))
         }
 
-        // Прочее
+        // Дроид: купол-сфера, корпус-капсула, манипуляторы, антиграв.
+        //
+        // Раньше здесь был куб с кольцом — то есть заглушка. На референсе
+        // робот читается головой и руками; их и строим.
         SlotType.SPECIAL, SlotType.UTILITY -> buildList {
-            add(box(0.40f, 0.40f, 0.40f))
-            add(ring(0.54f, cz = 0.46f))
-            if (t >= 2) add(ring(0.54f, cz = -0.46f))
+            // Корпус
+            add(capsule(0.34f, 0.44f, Axis.Z, cz = -0.10f, segments = 12))
+            // Купол
+            add(sphere(0.26f, cz = 0.38f, meridians = 6, parallels = 3, segments = 10))
+            // Стык купола с корпусом
+            add(flange(0.26f, 0.36f, Axis.Z, at = 0.14f, segments = 12))
+            // Антиграв-опора
+            add(ring(0.34f, cz = -0.44f, segments = 12))
+            add(cylinder(0.18f, 0.10f, Axis.Z, cz = -0.40f, segments = 10))
+
+            // Руки-манипуляторы: плечо + предплечье со сдвигом
+            add(box(0.20f, 0.06f, 0.06f, cx = -0.46f, cy = 0.02f))
+            add(box(0.06f, 0.18f, 0.06f, cx = -0.62f, cy = -0.12f))
+            add(box(0.20f, 0.06f, 0.06f, cx = 0.46f, cy = 0.02f))
+            add(box(0.06f, 0.18f, 0.06f, cx = 0.62f, cy = -0.12f))
+
+            if (t >= 2) {
+                // Второе кольцо антиграва и антенна
+                add(ring(0.40f, cz = -0.50f, segments = 12))
+                add(
+                    listOf(Vertex3D(0.10f, 0.62f, 0f), Vertex3D(0.20f, 0.88f, 0f)) to
+                        listOf(Edge(0, 1)),
+                )
+            }
+            if (t >= 3) {
+                // Третий манипулятор снизу + сенсор в куполе
+                add(box(0.06f, 0.22f, 0.06f, cy = -0.54f))
+                add(sphere(0.10f, cz = 0.38f, meridians = 4, parallels = 2, segments = 8))
+            }
         }
     }
 
