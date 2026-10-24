@@ -135,9 +135,11 @@ fun ShipScreen(
         val handleSlotClick: (Int) -> Unit = { index ->
             val slot = ship.slots.firstOrNull { it.index == index }
             if (slot != null) {
-                // Корпус в центре — не модуль. Снять его можно только в доке.
+                // Корпус в центре — не модуль. Одиночный клик его НЕ снимает:
+                // случайное нажатие на центр сетки не должно раздевать корабль.
+                // Снятие — только двойным кликом (см. onSlotDoubleClick).
                 if (slot.type == org.oncraft.entity.model.SlotType.HULL) {
-                    if (canChangeHull) onRemoveHull() else selectedSlot = null
+                    selectedSlot = null
                 } else if (slot.locked && slot.unlockCost != null) {
                     // TD-52 Ф3: locked slot → unlock attempt.
                     onUnlock(slot.index)
@@ -174,11 +176,16 @@ fun ShipScreen(
         // Двойной клик по гексу — единственный способ снять модуль.
         val onSlotDoubleClick: (Int) -> Unit = { index ->
             val slot = ship.slots.firstOrNull { it.index == index }
-            if (slot != null && !slot.locked && !slot.isEmpty &&
-                slot.type != org.oncraft.entity.model.SlotType.HULL
-            ) {
-                onUninstall(index)
-                selectedSlot = null
+            if (slot != null && !slot.locked) {
+                // Корпус снимается только двойным кликом: одиночный слишком
+                // легко нажать случайно, а надетый корпус — основа всего.
+                if (slot.type == org.oncraft.entity.model.SlotType.HULL) {
+                    if (canChangeHull) onRemoveHull()
+                    selectedSlot = null
+                } else if (!slot.isEmpty) {
+                    onUninstall(index)
+                    selectedSlot = null
+                }
             }
         }
         // TD-52 Ф2d-hover: hit-test слота по позиции курсора.
@@ -903,13 +910,13 @@ private fun ShipCanvas(
                         detectTapGestures(
                             onTap = { onSlotClick(slot.index) },
                             onDoubleTap = {
-                                // Двойной клик — снять модуль. Единственный путь
-                                // к снятию: одиночный клик открывает панель энергии,
-                                // чтобы настройка питания не теряла модули случайно.
-                                // clickOnly: двойной тап не должен и перемещать модуль.
-                                if (!slot.locked && !slot.isEmpty &&
-                                    slot.type != org.oncraft.entity.model.SlotType.HULL
-                                ) {
+                                // Двойной клик — снять модуль или корпус.
+                                // Единственный путь к снятию: одиночный клик
+                                // открывает панель энергии, чтобы настройка
+                                // питания не теряла модули случайно.
+                                // HULL не исключаем: корпус тоже снимается
+                                // двойным кликом (как и требует владелец).
+                                if (!slot.locked && !slot.isEmpty) {
                                     onSlotDoubleClick(slot.index)
                                 }
                             },

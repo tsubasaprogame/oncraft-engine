@@ -47,9 +47,34 @@ class ShipScreenHullUiTest {
                 )
             }
 
-            // `performClick()` бьёт в семантический узел, а жесты живут
-            // в `pointerInput` — в Desktop-тестах такой клик до них не доходит.
-            // Кликаем настоящей мышью в центр найденного гекса.
+            // Корпус снимается ДВОЙНЫМ кликом — одиночный слишком легко
+            // нажать случайно, а надетый корпус — основа всего.
+            val node = onNodeWithContentDescription("hull", substring = true)
+                .fetchSemanticsNode()
+            val centre = Offset(
+                node.boundsInRoot.left + node.boundsInRoot.width / 2f,
+                node.boundsInRoot.top + node.boundsInRoot.height / 2f,
+            )
+            doubleClickAt(centre)
+
+            assertEquals(
+                1, removeCalls,
+                "двойной клик по корпусу в доке обязан вызвать снятие — " +
+                    "иначе игрок не может переодеться",
+            )
+        }
+
+    @Test
+    fun `single click on hull does not remove it`() =
+        uiTest {
+            var removeCalls = 0
+            setContent {
+                ShipScreenTestHost(
+                    canChangeHull = true,
+                    onRemoveHull = { removeCalls++ },
+                )
+            }
+
             val node = onNodeWithContentDescription("hull", substring = true)
                 .fetchSemanticsNode()
             clickAt(
@@ -60,9 +85,8 @@ class ShipScreenHullUiTest {
             )
 
             assertEquals(
-                1, removeCalls,
-                "клик по корпусу в доке обязан вызвать снятие — иначе игрок " +
-                    "не может переодеться (жалоба владельца)",
+                0, removeCalls,
+                "одиночный клик по центру не должен раздевать корабль",
             )
         }
 
@@ -102,7 +126,7 @@ class ShipScreenHullUiTest {
 
             val node = onNodeWithContentDescription("hull", substring = true)
                 .fetchSemanticsNode()
-            clickAt(
+            doubleClickAt(
                 Offset(
                     node.boundsInRoot.left + node.boundsInRoot.width / 2f,
                     node.boundsInRoot.top + node.boundsInRoot.height / 2f,

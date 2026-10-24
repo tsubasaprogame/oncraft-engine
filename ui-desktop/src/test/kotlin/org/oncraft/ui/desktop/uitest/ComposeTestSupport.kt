@@ -80,9 +80,14 @@ fun ComposeUiTest.doubleClickAt(position: Offset) {
         moveTo(position)
         press()
         release()
+        // Без продвижения виртуального времени два press/release схлопываются
+        // в один тап: `detectTapGestures` считает интервал между ними нулевым
+        // и не распознаёт двойной клик.
+        advanceEventTime(50)
         press()
         release()
     }
+    waitForIdle()
 }
 
 /** Текст найден и виден — короткая форма для частых проверок. */

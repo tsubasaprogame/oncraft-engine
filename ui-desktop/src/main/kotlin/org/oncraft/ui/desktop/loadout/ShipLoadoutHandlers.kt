@@ -53,6 +53,31 @@ internal object ShipLoadoutHandlers {
                 kind = if (planetId.startsWith("moon")) DockingKind.MOON else DockingKind.PLANET,
             )
         }
+        // Всё, что открывается С локации, — это тоже локальная работа:
+        // диалог с NPC, склад, список заданий. Раньше они попадали в InFlight,
+        // и игрок внутри здания на планете не мог сменить корпус
+        // (жалоба владельца: «менять только на экране земли»).
+        is Screen.Dialogue -> DockingContext.Docked(
+            locationId = returnTo.dialogueId,
+            kind = DockingKind.STATION,
+        )
+        is Screen.Storage -> DockingContext.Docked(
+            locationId = returnTo.locationId,
+            kind = if (returnTo.locationId.startsWith("moon")) {
+                DockingKind.MOON
+            } else {
+                DockingKind.PLANET
+            },
+        )
+        is Screen.TasksList -> DockingContext.Docked(
+            locationId = returnTo.facilityId ?: "tasks",
+            kind = DockingKind.STATION,
+        )
+        // Ship и ActivityDetail несут свой returnTo: разворачиваем рекурсивно,
+        // иначе вход в корабль из здания терял бы локальность.
+        is Screen.Ship -> dockingFor(returnTo.returnTo)
+        is Screen.ActivityDetail -> dockingFor(returnTo.returnTo)
+        is Screen.Market -> dockingFor(returnTo.returnTo)
         else -> DockingContext.InFlight
     }
 
