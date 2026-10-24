@@ -1016,7 +1016,7 @@ fun SystemMapView(
                                 val size = androidx.compose.ui.geometry.Size(drawW, drawH)
                                 val rect = Offset(pos.x - drawW / 2f, pos.y - drawH / 2f)
 
-                                drawShipShadow(rect, size)
+                                drawShipShadow(sprite, rect, size)
                                 drawShipRimLight(sprite, rect, size, Color(0xFF3FD8FF))
 
                                 rotate(degrees = headingDegrees + bank, pivot = pos) {
