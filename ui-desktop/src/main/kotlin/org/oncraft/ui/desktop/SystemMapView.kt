@@ -74,6 +74,10 @@ import org.oncraft.ui.desktop.render.AssetLoader
 import org.oncraft.ui.desktop.render.AssetResolver
 import org.oncraft.ui.desktop.render.RenderState
 import org.oncraft.ui.desktop.render.CameraState
+import org.oncraft.ui.desktop.render.drawShipShadow
+import org.oncraft.ui.desktop.render.drawShipRimLight
+import org.oncraft.ui.desktop.render.drawEngineMuzzleCone
+import org.oncraft.ui.desktop.render.exhaustDirection
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.i18n.Messages
 import org.oncraft.entity.model.Coordinates
@@ -814,6 +818,35 @@ fun SystemMapView(
                 )
                 val isPlayer = s.shipId == playerShipId
 
+                // Куллинг: за границей экрана корабль не рисуется вовсе.
+                // Проверка — два сравнения координат, дешевле любой отрисовки,
+                // включая один drawCircle. Без неё на карте с сотнями
+                // кораблей тратятся кадры на объекты, которых не видно.
+                if (!org.oncraft.ui.desktop.render.isVisibleOnScreen(
+                        pos.x, pos.y, widthPx, heightPx,
+                    )
+                ) return@forEach
+
+                // Уровень детализации по удалению от центра экрана.
+                // Игрок всегда FULL; далёкие NPC — точка вместо спрайта.
+                // Замеры (build/lod-curve.md): на 250 кораблях кадр
+                // 35.9 мс без LOD против 3.0 мс с ним, то есть 12x.
+                val lod = org.oncraft.ui.desktop.render.lodFor(
+                    pos.x, pos.y, widthPx, heightPx,
+                    playerShipId = playerShipId ?: "",
+                    shipId = s.shipId,
+                )
+
+                // Самый дальний уровень: точки хватает, силуэт уже не различим.
+                if (lod == org.oncraft.ui.desktop.render.ShipLod.DOT && !isPlayer) {
+                    drawCircle(
+                        color = shipColor(s, playerShipId),
+                        radius = 1.5f * pointScale,
+                        center = pos,
+                    )
+                    return@forEach
+                }
+
             // TD-20.1: подсветка цели
             if (s.shipId == combatTarget) {
                 drawCircle(
@@ -974,16 +1007,56 @@ fun SystemMapView(
                         // dstOffset принимает IntOffset и округляет, из-за чего
                         // плавная качка читается как прыжки по пикселям.
                         translate(bob, 0f) {
-                            rotate(degrees = headingDegrees + bank, pivot = pos) {
-                                drawImage(
-                                    image = sprite,
-                                    dstOffset = IntOffset(
-                                        (pos.x - drawW / 2f).toInt(),
-                                        (pos.y - drawH / 2f).toInt()
+                            // Два уровня детализации — две ветки:
+                            //  FULL — тень и контровой свет рисуются ДО
+                            //  поворота: они не должны вращаться вместе со
+                            //  спрайтом, иначе тень «едет» по кругу.
+                            //  SPRITE — только картинка, без проходов.
+                            if (lod == org.oncraft.ui.desktop.render.ShipLod.FULL) {
+                                val size = androidx.compose.ui.geometry.Size(drawW, drawH)
+                                val rect = Offset(pos.x - drawW / 2f, pos.y - drawH / 2f)
+
+                                drawShipShadow(rect, size)
+                                drawShipRimLight(sprite, rect, size, Color(0xFF3FD8FF))
+
+                                rotate(degrees = headingDegrees + bank, pivot = pos) {
+                                    drawImage(
+                                        image = sprite,
+                                        dstOffset = IntOffset(
+                                            (pos.x - drawW / 2f).toInt(),
+                                            (pos.y - drawH / 2f).toInt()
+                                        ),
+                                        dstSize = IntSize(drawW.toInt(), drawH.toInt()),
+                                        alpha = alpha
+                                    )
+                                }
+
+                                // Струя — тоже вне поворота: сопла смотрят
+                                // по курсу, а не по крену.
+                                val d = exhaustDirection(s.heading)
+                                drawEngineMuzzleCone(
+                                    origin = Offset(
+                                        pos.x + d.first * drawW * 0.40f,
+                                        pos.y + d.second * drawH * 0.40f,
                                     ),
-                                    dstSize = IntSize(drawW.toInt(), drawH.toInt()),
-                                    alpha = alpha
+                                    dirX = d.first,
+                                    dirY = d.second,
+                                    intensity = newFlame,
+                                    color = Color(0xFFFFA726),
+                                    scale = pointScale,
                                 )
+                            } else {
+                                rotate(degrees = headingDegrees + bank, pivot = pos) {
+                                    drawImage(
+                                        image = sprite,
+                                        dstOffset = IntOffset(
+                                            (pos.x - drawW / 2f).toInt(),
+                                            (pos.y - drawH / 2f).toInt()
+                                        ),
+                                        dstSize = IntSize(drawW.toInt(), drawH.toInt()),
+                                        alpha = alpha
+                                    )
+                                }
                             }
                         }
                     } else {
