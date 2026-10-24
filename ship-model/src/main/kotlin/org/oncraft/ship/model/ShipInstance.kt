@@ -53,22 +53,20 @@ data class ShipInstance constructor(
 
     fun takeDamage(amount: Int): ShipInstance {
         require(amount >= 0) { "Damage must be >= 0, got $amount" }
-        // TD-22: слой reduction (спец. щит) перед HP-щитом.
-        val reductionPct = stats["damageReduction"] ?: 0
-        val afterReduction = if (reductionPct > 0) {
-            (amount * (100 - reductionPct) / 100).coerceAtLeast(1)
-        } else {
-            amount
-        }
-        val absorbed = afterReduction.coerceAtMost(shieldHp)
-        val remaining = afterReduction - absorbed
-        val newShield = shieldHp - absorbed
-        val newHull = (hullHp - remaining).coerceAtLeast(0)
+        // Решение 2026-10-24: щит — не пул, а процентная редукция.
+        // Щит > броня корпуса > прочие модули > hullHp.
+        // `shieldHp` больше НЕ поглощает урон и не тратится в бою:
+        // поле осталось ради совместимости сейвов (версия 1).
+        val result = DamagePipeline.apply(
+            incoming = amount,
+            shieldReductionPercent = stats["shieldReduction"] ?: 0,
+            hullArmor = stats["hullArmor"] ?: 0,
+            moduleArmor = stats["armor"] ?: 0,
+        )
+        val newHull = (hullHp - result.hullDamage).coerceAtLeast(0)
         return copy(
-            shieldHp = newShield,
             hullHp = newHull,
             maxHullHp = maxOf(maxHullHp, hullHp),
-            maxShieldHp = maxOf(maxShieldHp, shieldHp)
         )
     }
 

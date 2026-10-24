@@ -1330,25 +1330,19 @@ fun SystemMapView(
                 val barH = 5.dp
                 val hullFrac = if (targetShip.ship.maxHullHp > 0)
                     targetShip.ship.hullHp.toFloat() / targetShip.ship.maxHullHp else 0f
-                val shieldFrac = if (targetShip.ship.maxShieldHp > 0)
-                    targetShip.ship.shieldHp.toFloat() / targetShip.ship.maxShieldHp else 0f
+                // Решение 2026-10-24: синяя полоса щита убрана — щит больше
+                // не пул HP, а процентная редукция. Показывать нечего.
                 Box(
                     modifier = Modifier
                         .offset(
                             x = with(density) { tPos.x.toDp() } - 30.dp,
                             y = with(density) { tPos.y.toDp() } - 32.dp
                         )
-                        .size(width = barW, height = barH * 2 + 2.dp)
+                        .size(width = barW, height = barH + 2.dp)
                         .background(Color(0x88000000))
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = barW * shieldFrac, height = barH)
-                            .background(Color(0xFF42A5F5))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .offset(y = barH + 2.dp)
                             .size(width = barW * hullFrac, height = barH)
                             .background(Color(0xFF66BB6A))
                     )

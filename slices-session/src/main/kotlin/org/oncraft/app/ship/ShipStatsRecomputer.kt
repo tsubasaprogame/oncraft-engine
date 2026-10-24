@@ -118,6 +118,17 @@ object ShipStatsRecomputer {
             installed.filter { it.type == SlotType.SHIELD }.forEach { m ->
                 m.stats["maxShieldHp"]?.let { add(StatModifier(m.id, "maxShieldHp", StatOp.ADD, it)) }
             }
+            // Решение 2026-10-24: щит — процентная редукция от вложенной энергии.
+            // Нет энергии или модуль сломан — редукция 0 (не пул!).
+            // Уровень щита задаёт blueprint (`stats.shieldReduction`), а энергия
+            // масштабирует его так же, как остальные статы.
+            installed.filter { it.type == SlotType.SHIELD }.forEach { m ->
+                m.stats["shieldReduction"]?.let { add(StatModifier(m.id, "shieldReduction", StatOp.ADD, it)) }
+            }
+            // Броня корпуса — плоская редукция урона после щита.
+            hull?.baseArmor?.takeIf { it != 0 }?.let {
+                add(StatModifier(hull.id, "hullArmor", StatOp.ADD, it))
+            }
         }
         val resolved = ShipStatsCalculator.resolve(
             typeScopedModifiers,
@@ -145,12 +156,22 @@ object ShipStatsRecomputer {
         val newMaxHull = resolved["maxHullHp"]?.toInt() ?: baseMaxHull
         val newMaxShield = resolved["maxShieldHp"]?.toInt() ?: baseMaxShield
 
-        // TD-22: не оставляем damageReduction: 0 — убираем ключ целиком.
-        val newStats = if (derived.damageReduction > 0) {
-            ship.stats + mapOf("damageReduction" to derived.damageReduction)
-        } else {
-            ship.stats - "damageReduction"
-        }
+        // Решение 2026-10-24: щит — редукция (%), броня — плоское число.
+        // Ключи пишутся всегда, даже нулём: HUD показывает оба параметра
+        // даже когда они 0, и отсутствие ключа неотличимо от нуля только
+        // до первого чтения.
+        val shieldReduction = resolved["shieldReduction"]?.toInt() ?: 0
+        val hullArmor = resolved["hullArmor"]?.toInt() ?: 0
+        val moduleArmor = resolved["armor"]?.toInt() ?: 0
+        val newStats = ship.stats +
+            mapOf(
+                "shieldReduction" to shieldReduction,
+                "hullArmor" to hullArmor,
+                "armor" to moduleArmor,
+            ) -
+            // Старый процентный `damageReduction` больше не используется:
+            // его роль занял `shieldReduction` с явной энергией.
+            "damageReduction"
 
         return ship.copy(
             slots = effectiveSlots,

@@ -8,6 +8,6 @@
   "hp": 40,
   "energyCost": 3,
   "basePrice": 350,
-  "stats": { "maxShieldHp": 100 },
+  "stats": { "shieldReduction": 35 },
   "image": null
 }

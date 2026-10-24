@@ -146,9 +146,17 @@ fun PlayerHud(
                 color = Color(0xFF66BB6A),
                 fontSize = 12.sp
             )
+            // Решение 2026-10-24: щит — не полоска HP, а процентная редукция.
+            // Показываем оба параметра редукции всегда, даже когда они 0:
+            // игрок должен видеть, что защиты нет, а не гадать по отсутствию строки.
             Text(
-                text = "${messages.get("ui.shield")}: ${ship.shieldHp}/${ship.maxShieldHp}",
+                text = "${messages.get("ui.shield_reduction")}: ${ship.stats["shieldReduction"] ?: 0}%",
                 color = Color(0xFF80CBC4),
+                fontSize = 12.sp
+            )
+            Text(
+                text = "${messages.get("ui.hull_armor")}: ${ship.stats["hullArmor"] ?: 0}",
+                color = Color(0xFF90A4AE),
                 fontSize = 12.sp
             )
             Text(

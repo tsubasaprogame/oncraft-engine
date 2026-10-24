@@ -5,6 +5,7 @@
   "tier": 2,
   "baseHullHp": 300,
   "baseShieldHp": 150,
+  "baseArmor": 4,
   "baseMass": 60,
   "maxMass": 300,
   "allowOverload": true,
