@@ -84,7 +84,11 @@ class GreedyHullSwapTest {
     fun `modules follow their type when hull indexes shift`() {
         val result = ShipLoadoutService.installHull(
             ship = shipWithSmallHull(),
-            inventory = Inventory(),
+            // Корпус обязан лежать в трюме: installHull забирает его оттуда,
+            // иначе тот же корпус оказался бы и на корабле, и в инвентаре.
+            inventory = Inventory().add(
+                org.oncraft.item.model.ItemInstance.single("bought", "hull_mk2"),
+            ),
             hull = bigHull(),
             dock = DockingContext.Docked("loc", DockingKind.STATION),
             nowMs = 1L,
@@ -129,7 +133,9 @@ class GreedyHullSwapTest {
 
         val result = ShipLoadoutService.installHull(
             ship = shipWithSmallHull(),
-            inventory = Inventory(),
+            inventory = Inventory().add(
+                org.oncraft.item.model.ItemInstance.single("bought", "hull_mk1b"),
+            ),
             hull = sameIndex,
             dock = DockingContext.Docked("loc", DockingKind.STATION),
             nowMs = 1L,
@@ -160,7 +166,10 @@ class GreedyHullSwapTest {
 
         val result = ShipLoadoutService.installHull(
             ship = bigShip,
-            inventory = Inventory(),
+            // Малый корпус должен лежать в трюме — его забирает installHull.
+            inventory = Inventory().add(
+                org.oncraft.item.model.ItemInstance.single("bought", "hull_mk1"),
+            ),
             hull = smallHull(),
             dock = DockingContext.Docked("loc", DockingKind.STATION),
             nowMs = 1L,

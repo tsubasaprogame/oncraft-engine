@@ -299,7 +299,16 @@ fun ShipScreen(
                     }
                     when {
                         isOverPanel -> {
-                            onUninstall(src.slotIndex)
+                            // HULL — это сам корпус, а не модуль. Перетаскивание
+                            // в трюм должно идти через removeHull: иначе
+                            // снимается moduleId из слота, а ship.hullId остаётся,
+                            // и корпус дублируется (баг из игры).
+                            val draggedSlot = ship.slots.firstOrNull { it.index == src.slotIndex }
+                            if (draggedSlot?.type == org.oncraft.entity.model.SlotType.HULL) {
+                                if (canChangeHull) onRemoveHull()
+                            } else {
+                                onUninstall(src.slotIndex)
+                            }
                         }
                         hitIndex != null && hitIndex != src.slotIndex -> {
                             val fromSlot = ship.slots.firstOrNull { it.index == src.slotIndex }

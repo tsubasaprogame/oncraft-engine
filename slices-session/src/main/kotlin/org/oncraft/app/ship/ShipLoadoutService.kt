@@ -88,6 +88,11 @@ object ShipLoadoutService {
         if (!LoadoutRules.hasRoomInShip(ship, inventory, 1)) return null
 
         val slot = ship.slots.firstOrNull { it.index == slotIndex } ?: return null
+        // HULL-слот — это сам корпус, а не модуль. Снимать его через
+        // `uninstall` нельзя: `ship.hullId` остался бы прежним, и корпус
+        // оказался бы одновременно на корабле и в трюме (дубль из игры).
+        // Для корпуса есть отдельный путь — `removeHull` с проверкой дока.
+        if (slot.type == org.oncraft.entity.model.SlotType.HULL) return null
         val templateId = slot.moduleId ?: return null
 
         val newId = "inst-$templateId-$nowMs"
@@ -258,8 +263,18 @@ object ShipLoadoutService {
     ): ShipEditResult? {
         if (!LoadoutRules.canChangeHull(dock)) return null
 
+        // Новый корпус сначала ЗАБИРАЕМ из трюма, иначе он остаётся там
+        // и на корабле одновременно — игрок видит дубль и может продать
+        // корпус, который уже стоит (баг из игры).
+        //
+        // Ищем первый инстанс нужного шаблона: конкретный instanceId в сервис
+        // не передаётся, потому что корпуса не стакаются (canStackWith это
+        // гарантирует), и шаблон однозначен.
+        val hullInstance = inventory.all().firstOrNull { it.templateId == hull.id }
+            ?: return null
+        var inv = inventory.reduceInstance(hullInstance.id, 1)
+
         // Старый корпус — обратно в трюм.
-        var inv = inventory
         ship.hullId?.let { old ->
             inv = inv.add(ItemInstance.single("inst-$old-$nowMs", old))
         }

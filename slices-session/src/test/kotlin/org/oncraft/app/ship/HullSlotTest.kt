@@ -152,7 +152,10 @@ class HullSlotTest {
 
         val result = ShipLoadoutService.installHull(
             ship = stripped,
-            inventory = Inventory(),
+            // Корпус обязан лежать в трюме — installHull забирает его оттуда.
+            inventory = Inventory().add(
+                org.oncraft.item.model.ItemInstance.single("hull", "hull_mk1"),
+            ),
             hull = hullMk1(),
             dock = DockingContext.Docked("station_1", DockingKind.STATION),
             nowMs = 200L,
