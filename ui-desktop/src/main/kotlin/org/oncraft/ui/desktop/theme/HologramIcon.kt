@@ -1,5 +1,6 @@
 package org.oncraft.ui.desktop.theme
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -66,14 +67,36 @@ fun HologramIcon(
     // Кэш геометрии: ключ — тип слота.
     val paths = remember(type) { buildBlueprint(type) }
 
-    // Один проход при наведении: 0 → 25 → 0.
+    // Один проход при наведении: 0 → 28 → 0.
+    //
+    // 28°, а не 15–25: при 15 силуэт просто сжимается по горизонтали и
+    // читается как «ничего не произошло». Порог заметности на глаз —
+    // примерно 25–30°.
     val sweep = remember { Animatable(0f) }
     LaunchedEffect(hovered) {
         if (hovered) {
-            sweep.animateTo(25f, tween(350, easing = LinearEasing))
-            sweep.animateTo(0f, tween(350, easing = LinearEasing))
+            sweep.animateTo(28f, tween(320, easing = FastOutSlowInEasing))
+            sweep.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
+        } else {
+            // Курсор ушёл раньше, чем дуга завершилась — доезжаем к нулю,
+            // иначе силуэт замирает повёрнутым навсегда.
+            sweep.animateTo(0f, tween(180))
         }
     }
+
+    // Мерцание: голограмма не должна выглядеть мёртвой в статике.
+    // Амплитуда узкая (0.85..1.0) — при большем размахе текст рядом
+    // начинает «дышать» и отвлекать.
+    val flickerTransition = rememberInfiniteTransition(label = "flicker")
+    val flicker by flickerTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "flickerAlpha",
+    )
 
     // Вечное вращение — только для легендарных.
     val transition = rememberInfiniteTransition(label = "hologram")
@@ -98,7 +121,13 @@ fun HologramIcon(
             .size(iconSize)
             .graphicsLayer {
                 rotationY = rotationYValue
-                cameraDistance = 6f * density
+                // Камера в пикселях относительно размера объекта.
+                // Дефолт Compose — 8 × density; при такой дистанции поворот
+                // на 28° даёт меньше 5% сжатия и глазом не виден.
+                // 2.5 × density ставит камеру близко к чертежу — появляется
+                // реальная перспектива, и силуэт «осматривается».
+                cameraDistance = 2.5f * density
+                alpha = flicker
             }
     ) {
         val tone = if (hovered) colors.neon else colors.neonDim
