@@ -180,7 +180,7 @@ class RenderState {
      *
      * @return крен в градусах, `±[maxBank]` максимум
      */
-    fun bankDegrees(shipId: String, headingDegrees: Float, maxBank: Float = 16f): Float {
+    fun bankDegrees(shipId: String, headingDegrees: Float, maxBank: Float = 10f): Float {
         val prev = prevHeadingByShip.put(shipId, headingDegrees)
         if (prev == null) return 0f
 
@@ -188,20 +188,31 @@ class RenderState {
         while (delta > 180f) delta -= 360f
         while (delta < -180f) delta += 360f
 
-        // Порог мёртвой зоны: суб-градусные колебания — шум округления,
-        // а не поворот. Цель в этом случае — ноль, а не удержание: иначе
-        // крен остаётся висеть после окончания виража.
-        val target = if (kotlin.math.abs(delta) < 1f) {
+        // Два порога, а не один:
+        //  - вход: 2° за кадр — это уже осмысленный поворот, а не округление;
+        //  - выход: 0.5° — гистерезис, иначе на границе крен дребезжит
+        //    между «поворачиваю» и «стою».
+        val absDelta = kotlin.math.abs(delta)
+        val current = smoothedBank[shipId] ?: 0f
+        val isTurning = if (absDelta > 2f) true else absDelta > 0.5f && kotlin.math.abs(current) > 0.01f
+
+        val target = if (!isTurning) {
             0f
         } else {
-            // delta ≈ 2–5° за кадр при обычном повороте; делим на 6, чтобы
-            // выйти на полный крен, и зажимаем — иначе резкий разворот
-            // переворачивает спрайт вверх ногами.
-            (delta / 6f * maxBank).coerceIn(-maxBank, maxBank)
+            // Деление на 12, а не на 6: при штатном повороте (~4°/кадр)
+            // выходим лишь на треть максимального крена. Полный крен —
+            // только на резком манёвре.
+            (delta / 12f * maxBank).coerceIn(-maxBank, maxBank)
         }
 
-        val current = smoothedBank[shipId] ?: 0f
-        val next = current + (target - current) * 0.12f
+        // Сглаживание вверх медленнее, чем вниз: наклон должен набираться
+        // плавно (~7 с), а возврат в ровно — быстрее, чтобы корабль
+        // не ехал «на боку» после окончания виража.
+        //
+        // 0.009 вместо 0.045 — владелец попросил замедлить крен в пять раз:
+        // при 0.045 наклон успевал набраться за 1.5 с и читался как рывок.
+        val speed = if (kotlin.math.abs(target) > kotlin.math.abs(current)) 0.009f else 0.09f
+        val next = current + (target - current) * speed
         smoothedBank[shipId] = next
         return next
     }

@@ -104,7 +104,10 @@ class BankDegreesTest {
             rs.bankDegrees("a", h)
         }
         val duringTurn = rs.bankDegrees("a", h)
-        assertTrue(duringTurn > 1f, "Крен не появился: $duringTurn")
+        // Порог низкий намеренно: набор крена медленный (~7 с до полного),
+        // поэтому за 20 кадров набирается меньше градуса. Здесь важно,
+        // что крен вообще есть и потом затухает, а не его величина.
+        assertTrue(duringTurn > 0.1f, "Крен не появился: $duringTurn")
 
         // Курс замер — крен должен успокоиться (сглаживание тянет к нулю).
         var after = duringTurn
@@ -113,5 +116,39 @@ class BankDegreesTest {
             after = rs.bankDegrees("a", h)
         }
         assertTrue(abs(after) < abs(duringTurn) / 2f, "Крен не затухает: $after")
+    }
+
+    @Test
+    fun `bank builds up over seconds, not frames`() {
+        // Первые 20 кадров (~0.33 с) — корабль должен только начать крениться.
+        // Резкий набор виден именно здесь: если за треть секунды крен
+        // уже большой — вираж читается как рывок.
+        val rs = RenderState()
+        var h = 0f
+        rs.bankDegrees("a", h)
+        var afterThirdOfSecond = 0f
+        repeat(20) {
+            h += 4f
+            afterThirdOfSecond = rs.bankDegrees("a", h)
+        }
+        assertTrue(
+            abs(afterThirdOfSecond) < 3f,
+            "За треть секунды крен ${afterThirdOfSecond}° — слишком резко",
+        )
+    }
+
+    @Test
+    fun `default maximum bank stays gentle`() {
+        // Полный крен 10° — это предел комфорта: 16° на спрайте читается
+        // как переворот, а не как вираж.
+        val rs = RenderState()
+        var h = 0f
+        rs.bankDegrees("a", h)
+        var peak = 0f
+        repeat(400) {
+            h += 12f
+            peak = maxOf(peak, abs(rs.bankDegrees("a", h)))
+        }
+        assertTrue(peak <= 10.1f, "Крен вышел за 10°: $peak")
     }
 }
