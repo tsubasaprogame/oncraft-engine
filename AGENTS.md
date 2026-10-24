@@ -402,6 +402,30 @@ Compose видит только `mutableStateOf`. Обычный `@Volatile var`
 **Лечение системно — TD-211 (UI-тесты) + StateFlow.** JVM-тесты этот класс
 дефектов не ловят: они проверяют модель, а не связку слой → перерисовка.
 
+### UI-тесты (TD-211) — сделаны 2026-10-23
+
+Модуль `:ui-desktop` теперь имеет тестовый каталог и реальные UI-тесты:
+
+| Файл | Что проверяет |
+|---|---|
+| `uitest/ComposeTestSupport.kt` | обёртка над `runSkikoComposeUiTest` + `clickAt`/`dragMouse` |
+| `uitest/MarketScreenTestHost.kt` | сборка офферов рынка без `RootSlices` |
+| `uitest/ShipScreenTestHost.kt` | сетка корабля по шаблону `hull_mk1` |
+| `uitest/MarketScreenUiTest.kt` | HULL-офферы отрисованы и не теряются |
+| `uitest/ShipScreenHullUiTest.kt` | клик по корпусу вызывает снятие; в космосе — нет |
+
+**Что важно знать при писании новых UI-тестов:**
+
+1. Гексы корабля рисуются в `Canvas` — для семантики они невидимы.
+   На каждый гекс-`Box` повешена `contentDescription = "slot:<idx>:<moduleId>"`
+   (и суффикс `:hull` для корпуса) — искать слот надо по ней.
+2. `performClick()` на семантическом узле **не доходит** до `pointerInput`:
+   жесты живут там, а не в `clickable`. Нужно брать `boundsInRoot` узла
+   и кликать в центр через `clickAt`.
+3. Без `waitForIdle()` после инъекции мыши жест не успевает обработаться
+   и тест видит устаревшее состояние.
+4. Тесты **headless**: окно не открывается, идут на CI.
+
 ---
 
 ## UI Screens
