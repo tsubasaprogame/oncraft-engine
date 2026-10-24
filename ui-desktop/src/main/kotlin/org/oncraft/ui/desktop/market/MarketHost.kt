@@ -42,6 +42,8 @@ internal fun MarketHost(
     player: PlayerState.Active?,
     returnTo: Screen,
     marketId: String,
+    /** Навигационное состояние: сбрасываем currentFacilityId при выходе. */
+    navState: org.oncraft.ui.desktop.world.NavigationState,
     navigateTo: (Screen) -> Unit,
 ) {
     val planetResult by produceState<CelestialBody?>(initialValue = null) {
@@ -158,7 +160,16 @@ internal fun MarketHost(
                 }
             }
         },
-        onBack = { navigateTo(returnTo) },
+        onBack = {
+            // Рынок — тоже заведение: без exitFacility состояние остаётся
+            // «внутри заведения» (galaxyState.facilityId), и после возврата
+            // на планету кнопки перестают отвечать.
+            scope.launch {
+                root.domain.galaxyEngine.exitFacility()
+                navState.currentFacilityId = null
+                navigateTo(returnTo)
+            }
+        },
     )
 }
 
