@@ -274,7 +274,7 @@ private fun BuyColumn(
             LazyVerticalGrid(
                 // Квантование: фиксированное число колонок. Плавный Adaptive
                 // дёргает сетку при ресайзе, и hover переезжает на соседний слот.
-                columns = GridCells.FixedSize(96.dp),
+                columns = GridCells.Fixed(6),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -412,11 +412,13 @@ private fun SellRow(entry: SellableEntry, onSell: (String, Int) -> Unit) {
     }
 }
 
-private fun kindLabel(kind: MarketKind): String = when (kind) {
-    MarketKind.MODULE -> "Модуль"
-    MarketKind.HULL -> "Корпус"
-    MarketKind.ITEM -> "Товар"
-}
+/**
+ * Тип предмета для подзаголовка тултипа: имя enum в верхнем регистре.
+ *
+ * Раньше здесь был литеральный русский текст — при переключении на EN
+ * игрок видел бы «модуль» латиницей рядом.
+ */
+private fun kindLabel(kind: MarketKind): String = kind.name
 
 @Composable
 private fun TabBar(tabs: List<MarketTab>, messages: Messages, active: Int, onSelect: (Int) -> Unit) {

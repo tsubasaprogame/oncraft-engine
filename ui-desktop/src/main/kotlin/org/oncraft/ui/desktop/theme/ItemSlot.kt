@@ -20,6 +20,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.semantics.contentDescription
@@ -141,55 +144,67 @@ fun ItemSlot(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Top,
+        // Иконка на всю ячейку — голограмма и есть фон слота.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .alpha(if (blocked) 0.4f else 1f),
+            contentAlignment = Alignment.Center,
         ) {
-            // Иконка занимает верхние 2/3: текст прижат к низу, а не висит
-            // в центре пустоты — иначе слот читается как пустой.
-            Box(
-                Modifier.weight(2f).fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+            icon(hovered)
+        }
+
+        // Текст накладывается поверх нижней части иконки, а не встаёт
+        // в поток: иначе голограмма сжимается до трети слота.
+        if (label != null || price != null) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        // Градиент снизу вверх: резкая граница подложки
+                        // читается как ещё одна рамка внутри слота.
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                1f to colors.void.copy(alpha = 0.88f),
+                            ),
+                        )
+                    }
+                    .padding(top = 10.dp, bottom = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Затемнение снаружи иконки: `icon` — произвольный composable,
-                // навязывать ему альфу изнутри нельзя, а обёртка сохраняет
-                // инкапсуляцию — компонент просто рисуется поверх.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .alpha(if (blocked) 0.4f else 1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    icon(hovered)
+                if (label != null) {
+                    Text(
+                        text = label,
+                        style = typography.caption,
+                        color = when {
+                            locked -> colors.danger
+                            disabled -> colors.textLo
+                            else -> colors.textMid
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-            }
 
-            if (label != null) {
-                Text(
-                    text = label,
-                    style = typography.caption,
-                    color = when {
-                        locked -> colors.danger
-                        disabled -> colors.textLo
-                        else -> colors.textMid
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
-            if (price != null) {
-                Text(
-                    text = price.toString(),
-                    style = typography.statValue,
-                    // Красный — только для ошибок и запретов. «Не хватает денег»
-                    // это не ошибка, а состояние: янтарный = можно взять,
-                    // приглушённый = пока не по карману.
-                    color = if (disabled) colors.textLo else colors.amber,
-                    maxLines = 1,
-                )
+                if (price != null) {
+                    Text(
+                        text = price.toString(),
+                        style = typography.statValue,
+                        // Красный — только для ошибок и запретов. «Не хватает денег»
+                        // это не ошибка, а состояние: янтарный = можно взять,
+                        // приглушённый = пока не по карману.
+                        color = if (disabled) colors.textLo else colors.amber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 
