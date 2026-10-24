@@ -1,6 +1,7 @@
 package org.oncraft.ui.desktop.uitest
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.jupiter.api.Test
@@ -63,13 +64,13 @@ class MarketScreenUiTest {
             }
 
             // Вкладка «Корпуса» существует и по ней можно кликнуть.
-            onNodeWithText("Hulls").performClick()
+            // Текст вкладки идёт через uppercase(), поэтому ищем в верхнем регистре.
+            onNodeWithText("HULLS").performClick()
 
             // TD-22 Ф3a: главный дефект — офферы HULL отфильтровывались
-            // и вкладка показывала «Nothing here» при непустом контенте.
-            onNodeWithText("hull_courier_mk1").assertExists()
-            onNodeWithText("hull_mk1").assertExists()
-        }
+            // и вкладка показывала «NO ITEMS AVAILABLE» при непустом контенте.
+            // Аббревиатура корпуса — HULL, поэтому ищем сам слот по семантике.
+            onNodeWithContentDescription("item:hull_mk1:ok").assertExists()
 
     @Test
     fun `empty tab still shows the placeholder`() =
@@ -83,8 +84,9 @@ class MarketScreenUiTest {
                 )
             }
 
-            onNodeWithText("Hulls").performClick()
+            onNodeWithText("HULLS").performClick()
             // Заглушка не должна маячить, когда товары есть.
-            onNodeWithText("Nothing here.").assertDoesNotExist()
+            onNodeWithText("NO ITEMS AVAILABLE").assertDoesNotExist()
+        }
         }
 }

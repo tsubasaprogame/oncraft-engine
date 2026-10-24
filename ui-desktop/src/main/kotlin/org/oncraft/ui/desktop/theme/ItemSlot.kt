@@ -55,8 +55,16 @@ import org.oncraft.audio.AudioEngine
 @Composable
 fun ItemSlot(
     icon: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
     label: String? = null,
+    /**
+     * Уникальный ключ для семантики и тестов.
+     *
+     * `label` для этого не годится: у всех корпусов он `HULL`, у любого
+     * лазера — `LAS`. Без ключа два слота в сетке неразличимы для
+     * автотестов и для скринридера.
+     */
+    semanticKey: String? = null,
+    modifier: Modifier = Modifier,
     price: Long? = null,
     disabled: Boolean = false,
     locked: Boolean = false,
@@ -111,7 +119,7 @@ fun ItemSlot(
                 },
             )
             .semantics {
-                contentDescription = "item:$label:${if (blocked) "blocked" else "ok"}"
+                contentDescription = "item:${semanticKey ?: label}:${if (blocked) "blocked" else "ok"}"
             },
         contentAlignment = Alignment.Center,
     ) {

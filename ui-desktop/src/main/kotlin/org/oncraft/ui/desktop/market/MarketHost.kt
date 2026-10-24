@@ -92,6 +92,15 @@ internal fun MarketHost(
                     unitPrice = offer.price,
                     stock = offer.stock,
                     locked = block != null || noHull,
+                    // Тип слота — для процедурной голограммы. Корпус рисуется
+                    // как секция корпуса, товар — как утилита.
+                    slotType = when (offer.kind) {
+                        MarketKind.HULL -> org.oncraft.entity.model.SlotType.HULL
+                        MarketKind.MODULE -> root.registry.module.get(offer.templateId)?.type
+                            ?: org.oncraft.entity.model.SlotType.UTILITY
+                        MarketKind.ITEM -> org.oncraft.entity.model.SlotType.UTILITY
+                    },
+                    description = offer.kind.name.lowercase(),
                     // TD-22 Ф3a: причина из i18n, не хардкод — иначе при EN
                     // игрок увидит русский текст.
                     lockedReason = when {
