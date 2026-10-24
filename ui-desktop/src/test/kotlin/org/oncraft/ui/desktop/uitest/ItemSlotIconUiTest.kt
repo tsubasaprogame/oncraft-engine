@@ -33,7 +33,7 @@ class ItemSlotIconUiTest {
                 OnCraftTheme {
                     Box(Modifier.size(96.dp)) {
                         ItemSlot(
-                            icon = { _ -> HologramIcon(type = SlotType.WEAPON, size = 44.dp) },
+                            icon = { _ -> HologramIcon(type = SlotType.WEAPON, iconSize = 44.dp) },
                             label = "LAS1",
                             price = 500,
                             semanticKey = "laser_mk1",
@@ -52,7 +52,7 @@ class ItemSlotIconUiTest {
                 OnCraftTheme {
                     androidx.compose.foundation.layout.Row {
                         SlotType.entries.forEach { type ->
-                            HologramIcon(type = type, size = 32.dp)
+                            HologramIcon(type = type, iconSize = 32.dp)
                         }
                     }
                 }
