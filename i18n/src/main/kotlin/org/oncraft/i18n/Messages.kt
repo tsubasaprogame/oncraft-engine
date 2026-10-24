@@ -8,9 +8,26 @@ import java.util.Properties
  * Reads from /i18n/messages_<locale>.properties files in the classpath.
  */
 class Messages(private val locale: String) {
-    
+
     private val bundle = Properties()
-    
+
+    /**
+     * Английский словарь для fallback-ключей — отдельный объект.
+     *
+     * Раньше фолбэк вызывал `loadBundle("en")` ПОВЕРХ живого bundle:
+     * первый же отсутствующий ключ в русской локали затирал весь
+     * русский словарь английским, и переключение языка переставало
+     * работать до перезапуска.
+     */
+    private val fallback: Properties by lazy {
+        val p = Properties()
+        val stream = javaClass.classLoader?.getResourceAsStream("i18n/messages_en.properties")
+        if (stream != null) {
+            java.io.InputStreamReader(stream, Charsets.UTF_8).use { p.load(it) }
+        }
+        p
+    }
+
     init {
         loadBundle(locale)
     }
@@ -40,14 +57,9 @@ class Messages(private val locale: String) {
      * @return The localized message, or [key] if not found
      */
     fun get(key: String, vararg args: Any): String {
-        var value = bundle.getProperty(key)
-        
-        // Fallback to English if key not found
-        if (value == null && locale != "en") {
-            loadBundle("en")
-            value = bundle.getProperty(key)
-        }
-        
+        // Сначала свой словарь, потом английский — но НЕ затирая свой.
+        val value = bundle.getProperty(key) ?: fallback.getProperty(key)
+
         val finalValue = value ?: "[$key]"
         
         // Convert {0}, {1} to %s, %s for String.format
@@ -56,10 +68,10 @@ class Messages(private val locale: String) {
     }
     
     /**
-     * Check if a key exists in the bundle.
+     * Ключ есть в своей локали или в английском фолбэке.
      */
     fun has(key: String): Boolean {
-        return bundle.containsKey(key)
+        return bundle.containsKey(key) || fallback.containsKey(key)
     }
     
     /**
