@@ -179,6 +179,34 @@ internal object ShipLoadoutHandlers {
     }
 
     /**
+     * Надеть корпус из инвентаря.
+     *
+     * **Почему этого метода не было.** `removeHull` в UI существовал, а обратной
+     * операции — нет: корпус снимался, но надеть новый было физически нечем.
+     * Игрок оставался без корабля и без выхода из этого состояния.
+     *
+     * @param instanceId инстанс корпуса в инвентаре
+     */
+    internal fun installHull(
+        root: RootSlices,
+        appState: AppShellState,
+        scope: CoroutineScope,
+        dock: DockingContext,
+        instanceId: String,
+    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
+        val templateId = ps.inventory.find(instanceId)?.templateId ?: return@applyLoadoutEdit null
+        val hull = root.registry.hull.get(templateId) ?: return@applyLoadoutEdit null
+        ShipLoadoutService.installHull(
+            ship = ship,
+            inventory = ps.inventory,
+            hull = hull,
+            dock = dock,
+            nowMs = System.currentTimeMillis(),
+            modules = root.registry.module,
+        )
+    }
+
+    /**
      * Разблокировка слота — единственная операция с кредитами, поэтому каркас свой.
      *
      * @param onPaidNotEnough вызывается, когда кредитов не хватило (UI показывает ошибку)

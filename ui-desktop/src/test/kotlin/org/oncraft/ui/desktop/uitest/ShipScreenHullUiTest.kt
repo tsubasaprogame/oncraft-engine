@@ -67,6 +67,29 @@ class ShipScreenHullUiTest {
         }
 
     @Test
+    fun `hull in inventory is clickable and installs`() =
+        uiTest {
+            var installed: String? = null
+            setContent {
+                ShipScreenTestHost(
+                    canChangeHull = true,
+                    onInstallHull = { installed = it },
+                    spareHullId = "spare-hull",
+                )
+            }
+
+            // TD-211: главный баг владельца — корпус в инвентаре
+            // отображался как «прочее» без обработчика клика,
+            // и надеть его было нечем.
+            onNodeWithText("hull_mk2", substring = true).performClick()
+
+            assertEquals(
+                "spare-hull", installed,
+                "клик по корпусу в трюме обязан вызвать установку",
+            )
+        }
+
+    @Test
     fun `hull cannot be removed in flight`() =
         uiTest {
             var removeCalls = 0
