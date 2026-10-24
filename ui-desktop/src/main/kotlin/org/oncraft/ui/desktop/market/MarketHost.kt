@@ -81,7 +81,7 @@ internal fun MarketHost(
                 }
                 BuyOffer(
                     templateId = offer.templateId,
-                    displayName = offer.templateId,
+                    displayName = prettyName(offer.templateId),
                     abbr = when (offer.kind) {
                         MarketKind.MODULE -> moduleAbbr(offer.templateId) + moduleTier(offer.templateId)
                         // Корпус — не модуль: `moduleAbbr` его не знает и вернёт мусор.
@@ -160,3 +160,14 @@ internal fun MarketHost(
         onBack = { navigateTo(returnTo) },
     )
 }
+
+/**
+ * `reactor_mk1` → `Reactor Mk1`.
+ *
+ * Идентификатор шаблона — техническая строка. Показывать её игроку
+ * в тултипе значит выглядеть как debug-вывод.
+ */
+internal fun prettyName(templateId: String): String =
+    templateId.split('_').joinToString(" ") { part ->
+        part.replaceFirstChar { it.uppercaseChar() }
+    }
