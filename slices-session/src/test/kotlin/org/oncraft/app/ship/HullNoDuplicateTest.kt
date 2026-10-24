@@ -97,7 +97,9 @@ class HullNoDuplicateTest {
 
         val fitted = ShipLoadoutService.installHull(
             ship = removed.ship,
-            inventory = beforeFit,
+            inventory = beforeFit.add(
+                org.oncraft.item.model.ItemInstance.single("bought", "hull_mk2"),
+            ),
             hull = hullMk2(),
             dock = dock,
             nowMs = 2L,
@@ -133,7 +135,9 @@ class HullNoDuplicateTest {
 
         val fitted = ShipLoadoutService.installHull(
             ship = removed.ship,
-            inventory = removed.inventory,
+            inventory = removed.inventory.add(
+                org.oncraft.item.model.ItemInstance.single("bought", "hull_mk2"),
+            ),
             hull = hullMk2(),
             dock = dock,
             nowMs = 2L,
@@ -158,7 +162,9 @@ class HullNoDuplicateTest {
 
         val fitted = ShipLoadoutService.installHull(
             ship = removed.ship,
-            inventory = removed.inventory,
+            inventory = removed.inventory.add(
+                org.oncraft.item.model.ItemInstance.single("bought", "hull_mk2"),
+            ),
             hull = hullMk2(),
             dock = dock,
             nowMs = 2L,
