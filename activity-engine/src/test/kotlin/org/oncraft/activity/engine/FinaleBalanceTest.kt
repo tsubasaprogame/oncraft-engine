@@ -18,14 +18,20 @@ class FinaleBalanceTest {
     }
 
     // ── Одно действие "Собрать (X)": +2 к X, -1 к другому ──
+    //
+    // `rng` обязателен: раньше здесь стоял `.random()` без seed, тот есть
+    // глобальный Random. Из-за этого прогоны отличались друг от друга и
+    // проверка «Must-reach финалы достижимы» иногда падала на DEAD_ENGINE.
+    // Нестабильный балансный тест — это тест, который перестают читать.
     private fun applyCollect(
         stats: MutableMap<String, Int>,
         target: String,
-        bonus: Int
+        bonus: Int,
+        rng: Random,
     ) {
         val stats_keys = listOf("stability", "speed", "compat")
         stats[target] = ((stats[target] ?: 15) + bonus * 2).coerceAtLeast(0)
-        val other = stats_keys.filter { it != target }.random()
+        val other = stats_keys.filter { it != target }.random(rng)
         stats[other] = ((stats[other] ?: 15) - bonus).coerceAtLeast(0)
     }
 
@@ -60,7 +66,7 @@ class FinaleBalanceTest {
                 Strategy.LAZY -> listOf("stability", "speed", "compat").random(rng)
                 Strategy.OWN_PATH -> "stability"
             }
-            applyCollect(stats, morningTarget, rollD20(rng))
+            applyCollect(stats, morningTarget, rollD20(rng), rng)
 
             // Соцдействие
             when (strategy) {
@@ -127,7 +133,7 @@ class FinaleBalanceTest {
                                 Strategy.LAZY -> listOf("stability", "speed", "compat").random(rng)
                                 Strategy.OWN_PATH -> "speed"
                             }
-                            applyCollect(stats, eveningTarget, rollD20(rng))
+            applyCollect(stats, eveningTarget, rollD20(rng), rng)
                         }
                         noSleepNights++
                     }
