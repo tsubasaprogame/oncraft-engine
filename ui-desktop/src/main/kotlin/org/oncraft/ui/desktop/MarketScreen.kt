@@ -66,6 +66,8 @@ data class BuyOffer(
     val lockedReason: String? = null,
     /** Тип слота — для процедурной голограммы. */
     val slotType: SlotType = SlotType.UTILITY,
+    /** Тир модуля 1..3 — меняет геометрию голограммы и метку в тултипе. */
+    val tier: Int = 1,
     /** Готовые статы для тултипа. */
     val stats: List<StatUi> = emptyList(),
     val description: String? = null,
@@ -287,6 +289,7 @@ private fun BuyColumn(
                                 type = offer.slotType,
                                 hovered = hovered,
                                 iconSize = 96.dp,
+                                tier = offer.tier,
                             )
                         },
                         label = offer.abbr.ifBlank { offer.displayName },
@@ -303,7 +306,7 @@ private fun BuyColumn(
                             // Из корня экрана он якорился к (0,0).
                             ItemTooltip(
                                 title = offer.displayName,
-                                subtitle = kindLabel(offer.kind),
+                                subtitle = tierLabel(offer.kind, offer.tier),
                                 description = offer.description,
                                 groups = listOf(StatGroup(stats = offer.stats)),
                                 anchor = DpOffset(0.dp, 0.dp),
@@ -419,6 +422,15 @@ private fun SellRow(entry: SellableEntry, onSell: (String, Int) -> Unit) {
  * игрок видел бы «модуль» латиницей рядом.
  */
 private fun kindLabel(kind: MarketKind): String = kind.name
+
+/**
+ * Подзаголовок тултипа: тип + тир («MODULE · TIER 2»).
+ *
+ * Тир виден и в геометрии голограммы (два ствола против одного), но
+ * цифрой его подтвердить надёжнее: силуэт читается не мгновенно.
+ */
+private fun tierLabel(kind: MarketKind, tier: Int): String =
+    if (tier > 1) "${kind.name} · TIER $tier" else kind.name
 
 @Composable
 private fun TabBar(tabs: List<MarketTab>, messages: Messages, active: Int, onSelect: (Int) -> Unit) {

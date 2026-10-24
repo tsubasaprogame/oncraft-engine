@@ -161,79 +161,133 @@ private fun ring(
 }
 
 /**
- * Модель по типу слота.
+ * Модель по типу слота и тиру.
  *
- * Детали намеренно крупные: на 96dp слот читает шесть-восемь рёбер,
- * а не двадцать. Мелкая геометрия сливается в пятно при 1dp-штрихе.
+ * Тир меняет **геометрию**, а не цвет: Mk1 — одна ствол, Mk2 — два, Mk3 —
+ * три плюс радиаторные рёбра. Игрок видит разницу в силе прямо в сетке,
+ * не открывая тултип.
  */
-internal fun wireModel(type: SlotType): WireModel {
+internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
+    val t = tier.coerceIn(1, 3)
     val parts: List<Pair<List<Vertex3D>, List<Edge>>> = when (type) {
-        // Пушка: корпус + ствол вперёд + приклад назад
-        SlotType.WEAPON -> listOf(
-            box(0.45f, 0.30f, 0.30f, cx = -0.05f),
-            box(0.50f, 0.09f, 0.09f, cx = 0.70f, cy = 0.05f),
-            box(0.16f, 0.20f, 0.20f, cx = -0.62f),
-        )
+        // Пушка: корпус + N стволов + приклад
+        SlotType.WEAPON -> buildList {
+            add(box(0.45f, 0.30f, 0.30f, cx = -0.05f))
+            // Стволы: 1 / 2 / 3, разнесены по вертикали симметрично
+            val barrels = t
+            for (i in 0 until barrels) {
+                val offsetY = when (barrels) {
+                    1 -> 0.05f
+                    2 -> if (i == 0) 0.16f else -0.06f
+                    else -> -0.14f + i * 0.14f
+                }
+                add(box(0.50f, 0.07f, 0.07f, cx = 0.70f, cy = offsetY))
+            }
+            add(box(0.16f, 0.20f, 0.20f, cx = -0.62f))
+            // Радиаторные рёбра — только у Mk3
+            if (t >= 3) {
+                add(box(0.06f, 0.26f, 0.26f, cx = 0.18f))
+                add(box(0.06f, 0.26f, 0.26f, cx = 0.34f))
+            }
+        }
 
-        // Двигатель: корпус + раструб сопла шире сзади
-        SlotType.ENGINE -> listOf(
-            box(0.42f, 0.42f, 0.42f),
-            box(0.55f, 0.55f, 0.16f, cz = -0.55f),
-        )
+        // Двигатель: корпус + N сопел
+        SlotType.ENGINE -> buildList {
+            add(box(0.42f, 0.42f, 0.42f))
+            when (t) {
+                1 -> add(box(0.55f, 0.55f, 0.16f, cz = -0.55f))
+                2 -> {
+                    add(box(0.30f, 0.30f, 0.14f, cx = -0.26f, cz = -0.55f))
+                    add(box(0.30f, 0.30f, 0.14f, cx = 0.26f, cz = -0.55f))
+                }
+                else -> {
+                    add(box(0.62f, 0.62f, 0.18f, cz = -0.55f))
+                    // Кольца форсажа
+                    add(ring(0.50f, cz = -0.80f))
+                    add(ring(0.62f, cz = -0.55f))
+                }
+            }
+        }
 
-        // Щит: три кольца вокруг оси
-        SlotType.SHIELD, SlotType.SHIELD_SPECIAL -> listOf(
-            ring(0.72f, cz = 0f),
-            ring(0.48f, cz = 0f),
-            ring(0.72f, cz = 0.42f),
-            ring(0.72f, cz = -0.42f),
-        )
+        // Щит: N колец в разных плоскостях
+        SlotType.SHIELD, SlotType.SHIELD_SPECIAL -> buildList {
+            add(ring(0.72f, cz = 0f))
+            add(ring(0.48f, cz = 0f))
+            if (t >= 2) add(ring(0.72f, cz = 0.42f))
+            if (t >= 3) {
+                add(ring(0.72f, cz = -0.42f))
+                // Сферическая сетка: два меридиана
+                add(ring(0.72f, cz = 0f, scaleX = 0.45f))
+                add(ring(0.72f, cz = 0f, scaleY = 0.45f))
+            }
+        }
 
-        // Реактор: центральный куб + кольцо сверху
-        SlotType.REACTOR -> listOf(
-            box(0.36f, 0.36f, 0.36f),
-            ring(0.56f, cz = 0.44f),
-        )
+        // Реактор: куб + кольцо; выше тир — больше колец
+        SlotType.REACTOR -> buildList {
+            add(box(0.36f, 0.36f, 0.36f))
+            add(ring(0.56f, cz = 0.44f))
+            if (t >= 2) add(ring(0.56f, cz = -0.44f))
+            if (t >= 3) add(ring(0.70f, cz = 0f))
+        }
 
-        // Корпус корабля: вытянутый блок + «крыло» снизу
-        SlotType.HULL -> listOf(
-            box(0.78f, 0.26f, 0.32f),
-            box(0.30f, 0.06f, 0.62f, cy = -0.26f),
-        )
+        // Корпус: блок; Mk2 — бронеплиты, Mk3 — башня
+        SlotType.HULL -> buildList {
+            add(box(0.78f, 0.26f, 0.32f))
+            add(box(0.30f, 0.06f, 0.62f, cy = -0.26f))
+            if (t >= 2) {
+                add(box(0.12f, 0.24f, 0.36f, cx = -0.88f))
+                add(box(0.12f, 0.24f, 0.36f, cx = 0.88f))
+            }
+            if (t >= 3) {
+                add(box(0.26f, 0.24f, 0.26f, cy = 0.42f))
+                add(ring(0.30f, cz = 0.58f))
+            }
+        }
 
-        // Сканер: плоскость радара + луч к краю
-        SlotType.SCANNER -> listOf(
-            ring(0.76f, cz = 0f),
-            ring(0.44f, cz = 0f),
-            listOf(Vertex3D(-0.7f, 0f, 0f), Vertex3D(0.7f, 0f, 0f)) to
-                listOf(Edge(0, 1)),
-        )
+        // Сканер: кольца + луч; выше тир — больше колец
+        SlotType.SCANNER -> buildList {
+            add(ring(0.76f, cz = 0f))
+            add(ring(0.44f, cz = 0f))
+            if (t >= 2) add(ring(0.60f, cz = 0f))
+            if (t >= 3) add(ring(0.76f, cz = 0.30f))
+            add(
+                listOf(Vertex3D(-0.7f, 0f, 0f), Vertex3D(0.7f, 0f, 0f)) to
+                    listOf(Edge(0, 1)),
+            )
+        }
 
-        // Локатор: высокий тонкий блок + антенна
-        SlotType.LOCATOR -> listOf(
-            box(0.24f, 0.24f, 0.40f),
-            listOf(Vertex3D(0f, 0.40f, 0f), Vertex3D(0f, 0.92f, 0f)) to listOf(Edge(0, 1)),
-            ring(0.18f, cz = 0.92f, segments = 10),
-        )
+        // Локатор: блок + антенна; выше тир — второе кольцо
+        SlotType.LOCATOR -> buildList {
+            add(box(0.24f, 0.24f, 0.40f))
+            add(listOf(Vertex3D(0f, 0.40f, 0f), Vertex3D(0f, 0.92f, 0f)) to listOf(Edge(0, 1)))
+            add(ring(0.18f, cz = 0.92f, segments = 10))
+            if (t >= 2) add(ring(0.30f, cz = 0.60f, segments = 12))
+            if (t >= 3) add(ring(0.42f, cz = 0.20f, segments = 14))
+        }
 
-        // Топливо: бак + два обруча
-        SlotType.FUEL -> listOf(
-            box(0.42f, 0.42f, 0.58f),
-            ring(0.44f, cz = 0.28f),
-            ring(0.44f, cz = -0.28f),
-        )
+        // Топливо: бак + обручи; выше тир — больше обручей
+        SlotType.FUEL -> buildList {
+            add(box(0.42f, 0.42f, 0.58f))
+            add(ring(0.44f, cz = 0.28f))
+            add(ring(0.44f, cz = -0.28f))
+            if (t >= 2) add(ring(0.44f, cz = 0f))
+            if (t >= 3) add(box(0.50f, 0.50f, 0.12f, cz = 0f))
+        }
 
-        // Карго: широкий низкий контейнер
-        SlotType.CARGO -> listOf(
-            box(0.72f, 0.30f, 0.44f),
-            box(0.76f, 0.04f, 0.48f, cy = 0.34f),
-        )
+        // Карго: контейнер; выше тир — второй ярус
+        SlotType.CARGO -> buildList {
+            add(box(0.72f, 0.30f, 0.44f))
+            add(box(0.76f, 0.04f, 0.48f, cy = 0.34f))
+            if (t >= 2) add(box(0.72f, 0.30f, 0.44f, cz = -0.52f))
+            if (t >= 3) add(box(0.72f, 0.30f, 0.44f, cz = 0.52f))
+        }
 
         // Прочее
-        SlotType.SPECIAL, SlotType.UTILITY -> listOf(
-            box(0.40f, 0.40f, 0.40f),
-            ring(0.54f, cz = 0.46f),
-        )
+        SlotType.SPECIAL, SlotType.UTILITY -> buildList {
+            add(box(0.40f, 0.40f, 0.40f))
+            add(ring(0.54f, cz = 0.46f))
+            if (t >= 2) add(ring(0.54f, cz = -0.46f))
+        }
     }
 
     // Склеиваем части со сдвигом индексов рёбер

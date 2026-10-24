@@ -64,11 +64,16 @@ fun HologramIcon(
     modifier: Modifier = Modifier,
     iconSize: Dp = 88.dp,
     spinning: Boolean = false,
+    /**
+     * Тир модуля 1..3. Влияет на геометрию, а не на цвет: у Mk2 два ствола,
+     * у Mk3 — три плюс рёбра. Игрок видит силу прямо в сетке.
+     */
+    tier: Int = 1,
 ) {
     val colors = appColors
 
     // Кэш модели: ключ — тип слота.
-    val model = remember(type) { wireModel(type) }
+    val model = remember(type, tier) { wireModel(type, tier) }
 
     // Поворот вокруг Y: при наведении -45° → +45° и обратно.
     // Именно матрица + перспектива дают реальное вращение, а не сжатие.
@@ -120,10 +125,24 @@ fun HologramIcon(
         label = "spin",
     )
 
+    // Idle-покачивание: медленные ~12° туда-обратно за 10 с.
+    // Без него сетка выглядит мёртвой, но быстрое вращение отвлекает —
+    // амплитуда намеренно мала.
+    val idleTransition = rememberInfiniteTransition(label = "idle")
+    val idle by idleTransition.animateFloat(
+        initialValue = -6f,
+        targetValue = 6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "idleSway",
+    )
+
     val rotationYValue = when {
         spinning -> spin
         hovered -> sweep.value
-        else -> 0f
+        else -> idle
     }
 
     Canvas(

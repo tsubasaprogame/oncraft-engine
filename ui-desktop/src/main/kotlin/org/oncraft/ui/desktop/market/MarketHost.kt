@@ -100,6 +100,7 @@ internal fun MarketHost(
                             ?: org.oncraft.entity.model.SlotType.UTILITY
                         MarketKind.ITEM -> org.oncraft.entity.model.SlotType.UTILITY
                     },
+                    tier = moduleTier(offer.templateId).toIntOrNull() ?: 1,
                     description = offer.kind.name.lowercase(),
                     // TD-22 Ф3a: причина из i18n, не хардкод — иначе при EN
                     // игрок увидит русский текст.
