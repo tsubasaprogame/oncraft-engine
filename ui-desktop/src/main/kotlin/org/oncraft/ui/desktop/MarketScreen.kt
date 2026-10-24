@@ -176,17 +176,6 @@ fun MarketScreen(
             }
         }
 
-        val hovered = hoveredOffer
-        if (hovered != null) {
-            ItemTooltip(
-                title = hovered.displayName,
-                subtitle = kindLabel(hovered.kind),
-                description = hovered.description,
-                groups = listOf(StatGroup(stats = hovered.stats)),
-                anchor = DpOffset(0.dp, 0.dp),
-                warning = hovered.lockedReason,
-            )
-        }
     }
 }
 
@@ -285,7 +274,7 @@ private fun BuyColumn(
             LazyVerticalGrid(
                 // Квантование: фиксированное число колонок. Плавный Adaptive
                 // дёргает сетку при ресайзе, и hover переезжает на соседний слот.
-                columns = GridCells.Fixed(5),
+                columns = GridCells.FixedSize(96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -308,6 +297,19 @@ private fun BuyColumn(
                         onClick = { onSelect(offer) },
                         onHoverChange = { inside -> onHover(offer, inside) },
                         size = 96.dp,
+                        tooltip = {
+                            // Тултип живёт ВНУТРИ слота: тогда Popup берёт
+                            // anchorBounds самой ячейки и выезжает рядом с ней.
+                            // Из корня экрана он якорился к (0,0).
+                            ItemTooltip(
+                                title = offer.displayName,
+                                subtitle = kindLabel(offer.kind),
+                                description = offer.description,
+                                groups = listOf(StatGroup(stats = offer.stats)),
+                                anchor = DpOffset(0.dp, 0.dp),
+                                warning = offer.lockedReason,
+                            )
+                        },
                     )
                 }
             }

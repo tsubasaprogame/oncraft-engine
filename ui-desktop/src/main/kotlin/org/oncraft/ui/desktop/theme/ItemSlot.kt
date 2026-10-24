@@ -76,6 +76,14 @@ fun ItemSlot(
     locked: Boolean = false,
     selected: Boolean = false,
     onClick: () -> Unit = {},
+    /**
+     * Подсказка, рисуемая при наведении.
+     *
+     * Живёт **внутри** слота: Popup берёт `anchorBounds` непосредственного
+     * родителя, и только так тултип выезжает рядом с ячейкой. Если объявить
+     * его в корне экрана, он якорится к (0,0).
+     */
+    tooltip: (@Composable () -> Unit)? = null,
     onHoverChange: (Boolean) -> Unit = {},
     size: Dp = 96.dp,
     cut: Dp = 8.dp,
@@ -92,10 +100,12 @@ fun ItemSlot(
     val blocked = disabled || locked
 
     Box(
+        // Порядок критичен: внешний modifier (от сетки) идёт первым, размер —
+        // последним и жёсткий. aspectRatio после size давал обратный эффект:
+        // ячейка растягивалась до ширины колонки, и слоты становились
+        // гигантскими квадратами, выдавливая текст.
         modifier = modifier
-            .size(size)
-            // Квадрат обязателен: вытянутый слот плющит сетку и текст уезжает в сторону.
-            .aspectRatio(1f)
+            .then(Modifier.size(size))
             .slotSurface(
                 colors = colors,
                 shape = shape,
@@ -181,6 +191,12 @@ fun ItemSlot(
                     maxLines = 1,
                 )
             }
+        }
+
+        // Подсказка рендерится только при наведении и только внутри слота:
+        // только так Popup получает anchorBounds самой ячейки.
+        if (hovered && !blocked && tooltip != null) {
+            tooltip()
         }
     }
 }
