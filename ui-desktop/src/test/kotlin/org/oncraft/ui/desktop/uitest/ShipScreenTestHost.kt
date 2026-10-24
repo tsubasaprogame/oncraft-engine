@@ -29,7 +29,10 @@ import org.oncraft.ui.desktop.ShipScreen
 internal fun ShipScreenTestHost(
     canChangeHull: Boolean = false,
     onRemoveHull: () -> Unit = {},
+    onInstallHull: (String) -> Unit = {},
     onUninstall: (Int) -> Unit = {},
+    /** Если задан — в трюме лежит запасной корпус с этим id. */
+    spareHullId: String? = null,
 ) {
     val modules = mapOf(
         "laser_mk1" to ModuleBlueprint(
@@ -67,9 +70,15 @@ internal fun ShipScreenTestHost(
     ShipScreen(
         ship = ship,
         modules = modules,
-        inventory = Inventory().add(ItemInstance.single("spare", "laser_mk1")),
+        inventory = Inventory()
+            .add(ItemInstance.single("spare", "laser_mk1"))
+            .let { inv ->
+                if (spareHullId != null) inv.add(ItemInstance.single(spareHullId, "hull_mk2"))
+                else inv
+            },
         onUninstall = onUninstall,
         onRemoveHull = onRemoveHull,
+        onInstallHull = onInstallHull,
         canChangeHull = canChangeHull,
         energyCapacity = 15,
         energyDemand = 3,

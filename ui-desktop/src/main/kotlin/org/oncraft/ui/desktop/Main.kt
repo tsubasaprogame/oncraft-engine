@@ -1683,6 +1683,11 @@ navState.currentFacilityId = null
                                     onRemoveHull = {
                                         handlers.removeHull(root, appState, scope, dock)
                                     },
+                                    // TD-211: обратной операции не было — корпус
+                                    // снимался, а надеть новый было нечем.
+                                    onInstallHull = { instanceId ->
+                                        handlers.installHull(root, appState, scope, dock, instanceId)
+                                    },
                                     onBack = { navigateTo(s.returnTo) },
                                 )
                             }
