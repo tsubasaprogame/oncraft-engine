@@ -132,7 +132,7 @@ fun MarketScreen(
             .background(colors.void)
             // Один слой scanlines на весь экран: магазин читается как монитор,
             // а не как набор панелей с разной зернистостью.
-            .scanlines(alpha = 0.05f)
+            .scanlines(alpha = 0.08f)
             .padding(16.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -165,7 +165,13 @@ fun MarketScreen(
                 SellColumn(
                     sellables = sellables,
                     onSell = onSell,
-                    modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp),
+                    modifier = if (sellables.isEmpty()) {
+                        // Пустая колонка не должна съедать треть экрана —
+                        // сетка получает ширину, когда продавать нечего.
+                        Modifier.width(120.dp).fillMaxHeight().padding(start = 12.dp)
+                    } else {
+                        Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp)
+                    },
                 )
             }
         }
@@ -287,11 +293,11 @@ private fun BuyColumn(
                 items(goods, key = { it.templateId }) { offer ->
                     ItemSlot(
                         semanticKey = offer.templateId,
-                        icon = {
+                        icon = { hovered ->
                             HologramIcon(
                                 type = offer.slotType,
-                                hovered = false,
-                                size = 48.dp,
+                                hovered = hovered,
+                                size = 44.dp,
                             )
                         },
                         label = offer.abbr.ifBlank { offer.displayName },

@@ -54,7 +54,7 @@ import org.oncraft.entity.model.SlotType
 @Composable
 fun HologramIcon(
     type: SlotType,
-    hovered: Boolean,
+    hovered: Boolean = false,
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
     spinning: Boolean = false,
