@@ -67,23 +67,20 @@ fun HologramIcon(
 ) {
     val colors = appColors
 
-    // Кэш геометрии: ключ — тип слота.
-    val paths = remember(type) { buildBlueprint(type) }
-    val edges = paths
+    // Кэш модели: ключ — тип слота.
+    val model = remember(type) { wireModel(type) }
 
-    // План Б: имитация поворота через scaleX.
-    //
-    // `rotationY` на Desktop-рендере даёт меньше 5% изменения силуэта и
-    // читается как «ничего не произошло». Сжатие по горизонтали работает
-    // на любом бэкенде и видно сразу.
+    // Поворот вокруг Y: при наведении -45° → +45° и обратно.
+    // Именно матрица + перспектива дают реальное вращение, а не сжатие.
     val sweep = remember { Animatable(0f) }
     LaunchedEffect(hovered) {
         if (hovered) {
-            sweep.animateTo(28f, tween(320, easing = FastOutSlowInEasing))
-            sweep.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
+            sweep.animateTo(45f, tween(420, easing = FastOutSlowInEasing))
+            sweep.animateTo(-45f, tween(680, easing = FastOutSlowInEasing))
+            sweep.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
         } else {
-            // Курсор ушёл раньше, чем дуга завершилась — доезжаем к нулю,
-            // иначе силуэт замирает повёрнутым навсегда.
+            // Курсор ушёл раньше окончания — доезжаем к нулю, иначе
+            // фигура замирает повёрнутой навсегда.
             sweep.animateTo(0f, tween(180))
         }
     }
@@ -129,10 +126,6 @@ fun HologramIcon(
         else -> 0f
     }
 
-    // Угол больше не нужен: изометрия даёт объём в статике,
-    // а hover только приподнимает фигуру и включает свечение.
-    val liftFraction = sweep.value / 28f
-
     Canvas(
         modifier
             .size(iconSize)
@@ -142,52 +135,41 @@ fun HologramIcon(
             }
     ) {
         val tone = if (hovered) colors.neon else colors.neonDim
-        // Штрих объявлен ВНЕ scale: внутри scale толщина умножается на
-        // коэффициент масштаба, и на малом канвасе линия превращается
-        // в размазанное пятно — силуэт перестаёт читаться.
-        //
-        // 1.dp, а не 1.5: на 88dp линия 1.5dp занимает 1.7% ширины, но
-        // при наложении текста и мерцании кажется толстой.
-        val strokePx = 1.dp.toPx()
+        // Штрих тонкий — чертёж, не каракуля.
+        // 0.75.dp, а не 1: на маленьком канвасе 1dp уже выглядит жирно.
+        val strokePx = 0.75f.dp.toPx()
 
-        // Геометрия построена в долях 0..1, а drawPath ждёт пиксели.
-        // Без scale весь чертёж рисуется в точке 0..1 px — в углу ячейки
-        // видна одна точка, а не силуэт.
-        //
-        // inset = 0.06: чертёж занимает ~88% площади. При 0.18 силуэт
-        // сжимался до 64% и мелкие детали (ствол, сопло) не читались.
-        val inset = 0.06f
-        val span = (1f - inset * 2f)
-        val scaleX = size.width * span
-        val scaleY = size.height * span
-        val originX = size.width * inset
-        val originY = size.height * inset
+        // Настоящий 3D: поворот матрицей + перспектива + вписывание в квадрат.
+        // Масштаб считается по факту после поворота — иначе при вращении
+        // фигура вылезала бы за слот или болталась крошкой в центре.
+        val frame = buildFrame(
+            model = model,
+            angleRad = Math.toRadians(rotationYValue.toDouble()).toFloat(),
+            size = this.size.width,
+            inset = 0.10f,
+        )
 
-        // Порядок важен: translate ДО scale — обе величины в пикселях.
-        // Внутри scale единицы уже умножены, и деление на scaleX сжимало
-        // чертёж в 1/scale (силуэт уезжал в левый верхний угол).
-        translate(originX, originY - liftFraction * 6.dp.toPx()) {
-            scale(scaleX, scaleY, pivot = Offset.Zero) {
-                // Компенсация масштаба: внутри scale толщина штриха множится
-                // на коэффициент. Делим — линия остаётся ровно 1dp.
-                val sx = scaleX / size.width
-                val sy = scaleY / size.height
-                val inv = if (sx > 0f && sy > 0f) 1f / ((sx + sy) / 2f) else 1f
-                val stroke = Stroke(
-                    width = strokePx * inv,
+        val stroke = strokePx
+        // Свечение — только при наведении.
+        if (hovered) {
+            frame.forEach { (a, b) ->
+                drawLine(
+                    color = colors.neon.copy(alpha = 0.16f),
+                    start = a,
+                    end = b,
+                    strokeWidth = stroke * 3f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
                 )
-
-                fun emit(color: Color, w: Float) {
-                    val s = Stroke(width = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    edges.forEach { (a, b) -> drawLine(color, a, b, strokeWidth = s.width) }
-                }
-
-                // Свечение — только при наведении.
-                if (hovered) emit(colors.neon.copy(alpha = 0.16f), stroke.width * 3f)
-
-                emit(tone, stroke.width)
             }
+        }
+        frame.forEach { (a, b) ->
+            drawLine(
+                color = tone,
+                start = a,
+                end = b,
+                strokeWidth = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
         }
 
         // Сканирующий луч: узкая вертикальная полоса, пробегающая по ячейке.
@@ -221,88 +203,5 @@ fun HologramIcon(
             y += 3.dp.toPx()
         }
     }
-}
-
-/**
- * Изометрический каркас модуля по типу слота.
- *
- * ## Почему изометрия
- *
- * `rotationY` на Desktop давал меньше 5% изменения силуэта, `scaleX` — плоское
- * сжатие. Изометрия показывает три грани честно и читается в статике.
- *
- * Координаты модели — примерно −1..1 по каждой оси, `z` вверх.
- * Масштаб до пикселей делает вызывающий.
- */
-internal fun buildBlueprint(type: SlotType): List<Pair<Offset, Offset>> = when (type) {
-    // Пушка: корпус-параллелепипед + вытянутый ствол вбок + кожух
-    SlotType.WEAPON -> listOf(
-        isoBox(0f, 0f, 0f, 0.55f, 0.32f, 0.26f) +
-            isoBox(0.95f, 0f, 0.12f, 0.55f, 0.10f, 0.10f) +
-            // Приклад сзади
-            isoBox(-0.85f, 0f, -0.05f, 0.18f, 0.18f, 0.18f)
-    ).flatten()
-
-    // Двигатель: куб корпуса + расширяющееся сопло снизу
-    SlotType.ENGINE -> (
-        isoBox(0f, 0f, 0.15f, 0.5f, 0.5f, 0.4f) +
-            isoCone(0f, 0f, -0.35f, 0.28f, 0.55f, 0.45f)
-        )
-
-    // Щит: изометрический шестиугольник + концентрические кольца
-    SlotType.SHIELD, SlotType.SHIELD_SPECIAL -> (
-        isoEllipse(0f, 0f, 0f, 0.75f, 0.75f) +
-            isoEllipse(0f, 0f, 0f, 0.48f, 0.48f) +
-            isoEllipse(0f, 0f, 0.28f, 0.75f, 0.75f) +
-            isoBox(0f, 0f, 0f, 0.12f, 0.12f, 0.34f)
-        )
-
-    // Реактор: центральный куб + четыре стойки по углам
-    SlotType.REACTOR -> (
-        isoBox(0f, 0f, 0f, 0.34f, 0.34f, 0.34f) +
-            isoEllipse(0f, 0f, 0.36f, 0.5f, 0.5f)
-        )
-
-    // Корпус корабля: широкий блок + рёбра сверху
-    SlotType.HULL -> (
-        isoBox(0f, 0f, 0f, 0.85f, 0.36f, 0.26f) +
-            isoEllipse(0f, 0f, 0.28f, 0.6f, 0.24f)
-        )
-
-    // Сканер: радар — кольца и луч
-    SlotType.SCANNER -> (
-        isoEllipse(0f, 0f, 0f, 0.75f, 0.75f) +
-            isoEllipse(0f, 0f, 0.12f, 0.5f, 0.5f) +
-            listOf(
-                iso(0f, 0f, 0f) to iso(0.7f, 0.7f, 0f),
-                iso(0f, 0f, 0f) to iso(-0.7f, 0.7f, 0f),
-            )
-        )
-
-    // Локатор: высокий узкий блок с антенной
-    SlotType.LOCATOR -> (
-        isoBox(0f, 0f, 0f, 0.3f, 0.3f, 0.4f) +
-            listOf(iso(0f, 0f, 0.4f) to iso(0f, 0f, 0.95f)) +
-            isoEllipse(0f, 0f, 0.95f, 0.18f, 0.18f, 12)
-        )
-
-    // Топливо: бак — два куба и обручи
-    SlotType.FUEL -> (
-        isoBox(0f, 0f, 0f, 0.45f, 0.45f, 0.6f) +
-            isoEllipse(0f, 0f, 0.3f, 0.46f, 0.46f) +
-            isoEllipse(0f, 0f, -0.3f, 0.46f, 0.46f)
-        )
-
-    // Карго: низкий широкий контейнер
-    SlotType.CARGO -> (
-        isoBox(0f, 0f, 0f, 0.8f, 0.5f, 0.3f) +
-            isoEllipse(0f, 0f, 0.32f, 0.5f, 0.3f)
-        )
-
-    // Прочее: нейтральный блок с кольцом
-    SlotType.SPECIAL, SlotType.UTILITY -> (
-        isoBox(0f, 0f, 0f, 0.45f, 0.45f, 0.35f) +
-            isoEllipse(0f, 0f, 0.38f, 0.55f, 0.55f)
-        )
 }
 
