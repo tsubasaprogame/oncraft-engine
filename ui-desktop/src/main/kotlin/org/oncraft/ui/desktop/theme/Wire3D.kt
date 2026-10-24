@@ -73,7 +73,28 @@ internal fun project(v: Vertex3D, cameraDistance: Float): Offset {
 }
 
 /**
- * Проецирует всю модель и вписывает её в квадрат [size] с полями [inset].
+ * Результат проекции: рёбра плюс вершины и габариты.
+ *
+ * Вершины и габариты нужны деталям чертежа (узлы, размерные линии,
+ * осевые), поэтому `buildFrame` возвращает не только список отрезков —
+ * иначе их пришлось бы считать второй раз с риском расхождения.
+ */
+internal data class WireFrame(
+    val edges: List<Pair<Offset, Offset>>,
+    /** Все вершины в координатах канваса — для «узлов» чертежа. */
+    val vertices: List<Offset>,
+    /** Габаритный прямоугольник модели на канвасе. */
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float,
+) {
+    val centerX: Float get() = (minX + maxX) / 2f
+    val centerY: Float get() = (minY + maxY) / 2f
+}
+
+/**
+ * Проецирует модель и вписывает её в квадрат [size] с полями [inset].
  *
  * Масштаб считается **по факту** после поворота: иначе при вращении фигура
  * вылезала бы за слот или болталась крошкой в центре. Пересчёт на каждый
@@ -84,8 +105,10 @@ internal fun buildFrame(
     angleRad: Float,
     size: Float,
     inset: Float = 0.10f,
-): List<Pair<Offset, Offset>> {
-    if (model.vertices.isEmpty()) return emptyList()
+): WireFrame {
+    if (model.vertices.isEmpty()) {
+        return WireFrame(emptyList(), emptyList(), 0f, size, 0f, size)
+    }
 
     val rotated = model.vertices.map { rotateY(it, angleRad) }
     val flat = rotated.map { project(it, cameraDistance = 3.2f) }
@@ -111,7 +134,15 @@ internal fun buildFrame(
         centerY + (p.y - midY) * scale,
     )
 
-    return model.edges.map { e -> place(flat[e.start]) to place(flat[e.end]) }
+    val placed = flat.map(::place)
+    return WireFrame(
+        edges = model.edges.map { e -> placed[e.start] to placed[e.end] },
+        vertices = placed,
+        minX = placed.minOf { it.x },
+        maxX = placed.maxOf { it.x },
+        minY = placed.minOf { it.y },
+        maxY = placed.maxOf { it.y },
+    )
 }
 
 // --- сборка моделей ---

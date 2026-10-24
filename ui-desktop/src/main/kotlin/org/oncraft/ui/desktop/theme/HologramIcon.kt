@@ -169,9 +169,15 @@ fun HologramIcon(
         )
 
         val stroke = strokePx
+
+        // Обвязка чертежа: сетка + осевые всегда, размерные — только
+        // под курсором. На 24 слотах размерные линии превратили бы
+        // сетку в частокол.
+        drawBlueprintDetails(frame, colors.neon, includeDimensions = hovered)
+
         // Свечение — только при наведении.
         if (hovered) {
-            frame.forEach { (a, b) ->
+            frame.edges.forEach { (a, b) ->
                 drawLine(
                     color = colors.neon.copy(alpha = 0.16f),
                     start = a,
@@ -181,7 +187,7 @@ fun HologramIcon(
                 )
             }
         }
-        frame.forEach { (a, b) ->
+        frame.edges.forEach { (a, b) ->
             drawLine(
                 color = tone,
                 start = a,
@@ -190,6 +196,9 @@ fun HologramIcon(
                 cap = androidx.compose.ui.graphics.StrokeCap.Round,
             )
         }
+
+        // Узлы в вершинах — после каркаса, чтобы точки читались поверх линий.
+        drawVertexDots(frame, tone)
 
         // Сканирующий луч: узкая вертикальная полоса, пробегающая по ячейке.
         if (beam.value > 0f && beam.value < 1f) {
