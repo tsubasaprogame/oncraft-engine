@@ -866,6 +866,10 @@ fun SystemMapView(
                 }
             }
 
+            // Покачивание невесомости: фаза от тика симуляции, а не от
+            // wall-clock — в тестах и реплее картинка остаётся детерминированной.
+            val bobPhase = session.state.tick.toFloat() * 0.18f
+
             // c.4.1: луч выстрела с анимацией (растёт + затухает за 300 мс).
             if (combatShots.isNotEmpty() && shotsAnimProgress < 1f) {
                 combatShots.filter { it.shooterId == s.shipId }.forEach { shot ->
@@ -933,12 +937,18 @@ fun SystemMapView(
                         val aspect = sprite.width.toFloat() / sprite.height.toFloat()
                         val drawW = if (aspect >= 1f) shipSize else shipSize * aspect
                         val drawH = if (aspect >= 1f) shipSize / aspect else shipSize
-                        rotate(degrees = headingDegrees, pivot = pos) {
+                        // Псевдо-3D: крен по скорости изменения курса.
+                        // Спрайт нарисован «носом вверх», поэтому крен
+                        // добавляется к heading, а не заменяет его.
+                        val bank = renderState.bankDegrees(s.shipId, headingDegrees)
+                        // Покачивание невесомости: ±2px, период ~3.5 с.
+                        val bob = kotlin.math.sin(bobPhase) * 2f * pointScale
+                        rotate(degrees = headingDegrees + bank, pivot = pos) {
                             drawImage(
                                 image = sprite,
                                 dstOffset = IntOffset(
                                     (pos.x - drawW / 2f).toInt(),
-                                    (pos.y - drawH / 2f).toInt()
+                                    (pos.y - drawH / 2f + bob).toInt()
                                 ),
                                 dstSize = IntSize(drawW.toInt(), drawH.toInt()),
                                 alpha = alpha
@@ -965,10 +975,12 @@ fun SystemMapView(
                             val aspect = npcSprite.width.toFloat() / npcSprite.height.toFloat()
                             val dw = if (aspect >= 1f) npcSize else npcSize * aspect
                             val dh = if (aspect >= 1f) npcSize / aspect else npcSize
-                            rotate(degrees = headingDegrees, pivot = pos) {
+                            val npcBank = renderState.bankDegrees(s.shipId, headingDegrees)
+                            val npcBob = kotlin.math.sin(bobPhase + 1.7f) * 2f * pointScale
+                            rotate(degrees = headingDegrees + npcBank, pivot = pos) {
                                 drawImage(
                                     image = npcSprite,
-                                    dstOffset = IntOffset((pos.x - dw / 2f).toInt(), (pos.y - dh / 2f).toInt()),
+                                    dstOffset = IntOffset((pos.x - dw / 2f).toInt(), (pos.y - dh / 2f + npcBob).toInt()),
                                     dstSize = IntSize(dw.toInt(), dh.toInt()),
                                     alpha = npcAlpha,
                                 )

@@ -133,6 +133,9 @@ class RenderState {
 
     private val lastHeadingByShip = mutableMapOf<String, Float>()
 
+    /** Курс на предыдущем кадре — база для крена (`bankDegrees`). */
+    private val prevHeadingByShip = mutableMapOf<String, Float>()
+
     /**
      * Угол спрайта в градусах.
      *
@@ -147,5 +150,36 @@ class RenderState {
         val deg = Math.toDegrees(heading).toFloat() + 90f
         lastHeadingByShip[shipId] = deg
         return deg
+    }
+
+    /**
+     * Крен корпуса при повороте — псевдо-3D «закладывает вираж».
+     *
+     * ## Почему по разнице курса, а не по кнопке
+     *
+     * Игрок может поворачивать автопилотом, мышью или рулём — единого
+     * источника «сейчас поворачиваю» нет. Но разница курса между
+     * кадрами есть всегда, и она же — скорость поворота.
+     *
+     * ## Нормализация угла
+     *
+     * Курс — в градусах и накапливается без ограничений
+     * (`720°`, `-900°`). Прямая разница дала бы скачок крена при
+     * пересечении круга, поэтому нормализуем в `-180..180`.
+     *
+     * @return крен в градусах, `±[maxBank]` максимум
+     */
+    fun bankDegrees(shipId: String, headingDegrees: Float, maxBank: Float = 16f): Float {
+        val prev = prevHeadingByShip.put(shipId, headingDegrees)
+        if (prev == null) return 0f
+
+        var delta = headingDegrees - prev
+        while (delta > 180f) delta -= 360f
+        while (delta < -180f) delta += 360f
+
+        // delta ≈ 2–5° за кадр при обычном повороте; делим на 6, чтобы
+        // выйти на полный крен, и зажимаем — иначе резкий разворот
+        // переворачивает спрайт вверх ногами.
+        return (delta / 6f * maxBank).coerceIn(-maxBank, maxBank)
     }
 }
