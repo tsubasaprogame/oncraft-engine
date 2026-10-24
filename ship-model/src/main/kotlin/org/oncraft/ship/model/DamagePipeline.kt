@@ -62,6 +62,8 @@ object DamagePipeline {
         shieldReductionPercent: Int,
         hullArmor: Int,
         moduleArmor: Int = 0,
+        /** Сопротивление корпуса типу урона, 0..MAX_REDUCTION. */
+        typeResistancePercent: Int = 0,
     ): DamageResult {
         // Явный heal (WC3-школа): отрицательный урон лечит и не режется.
         if (incoming <= 0) {
@@ -76,10 +78,18 @@ object DamagePipeline {
         }
 
         val pct = shieldReductionPercent.coerceIn(0, MAX_REDUCTION)
-        val afterShield = if (pct > 0) {
+        val afterShieldRaw = if (pct > 0) {
             incoming - incoming * pct / 100
         } else {
             incoming
+        }
+
+        // Сопротивление типу урона — свойство корпуса, до брони.
+        val resist = typeResistancePercent.coerceIn(0, MAX_REDUCTION)
+        val afterShield = if (resist > 0) {
+            afterShieldRaw - afterShieldRaw * resist / 100
+        } else {
+            afterShieldRaw
         }
 
         val afterArmor = (afterShield - hullArmor).coerceAtLeast(0)

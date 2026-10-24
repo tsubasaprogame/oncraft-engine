@@ -6,6 +6,7 @@
   "baseHullHp": 150,
   "baseShieldHp": 80,
   "baseArmor": 1,
+  "damageResistance": {"ENERGY": 15, "KINETIC": 5, "EXPLOSIVE": 0},
   "baseMass": 25,
   "maxMass": 150,
   "allowOverload": true,

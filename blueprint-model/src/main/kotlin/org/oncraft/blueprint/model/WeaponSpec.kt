@@ -27,7 +27,12 @@ data class WeaponSpec @JsonCreator constructor(
     @JsonProperty("initiative") val initiative: Int = 0,
     @JsonProperty("critSystemBias") val critSystemBias: Double = 0.0,
     @JsonProperty("autoRetarget") val autoRetarget: Boolean = false,
-    @JsonProperty("overdriveEffect") val overdriveEffect: String? = null
+    @JsonProperty("overdriveEffect") val overdriveEffect: String? = null,
+    /**
+     * Тип урона (решение 2026-10-24): корпус сопротивляется по-разному.
+     * Default UNKNOWN — старые данные читаются без миграции.
+     */
+    @JsonProperty("damageType") val damageType: DamageType = DamageType.UNKNOWN,
 ) {
     init {
         require(damage >= 0) { "WeaponSpec damage must be >= 0, got $damage" }

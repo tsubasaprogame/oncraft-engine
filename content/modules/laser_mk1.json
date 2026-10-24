@@ -16,6 +16,7 @@
     "projectileSpeed": 0,
     "initiative": 5,
     "critSystemBias": 0.0,
-    "autoRetarget": false
+    "autoRetarget": false,
+    "damageType": "ENERGY"
   }
 }

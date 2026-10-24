@@ -36,6 +36,16 @@ data class HullBlueprint @JsonCreator constructor(
      * Действует после процентного щита: 100 урона, щит 10%, броня 2 → 88.
      */
     @JsonProperty("baseArmor") val baseArmor: Int = 0,
+    /**
+     * Процент сопротивления урону по типам (решение 2026-10-24, модель КР2).
+     *
+     * Действует **до** брони и модулей, после щита:
+     * 100 урона, щит 10% → 90, корпус держит 20% от кинетики → 72,
+     * броня −2 → 70, в корпус 70.
+     *
+     * Ключ — имя `DamageType`; отсутствующий тип = 0% сопротивления.
+     */
+    @JsonProperty("damageResistance") val damageResistance: Map<String, Int> = emptyMap(),
     @JsonProperty("baseMass") val baseMass: Int = 40,
     @JsonProperty("maxMass") val maxMass: Int = 100,
     @JsonProperty("allowOverload") val allowOverload: Boolean = false,

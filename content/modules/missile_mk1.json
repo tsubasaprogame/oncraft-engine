@@ -16,6 +16,7 @@
     "projectileSpeed": 8,
     "initiative": 2,
     "critSystemBias": 0.1,
-    "autoRetarget": true
+    "autoRetarget": true,
+    "damageType": "EXPLOSIVE"
   }
 }

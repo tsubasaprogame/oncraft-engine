@@ -28,7 +28,9 @@ data class Shot @JsonCreator constructor(
     @JsonProperty("crit") val crit: Boolean = false,
     @JsonProperty("skippedOverkill") val skippedOverkill: Boolean = false,
     @JsonProperty("moduleId") val moduleId: String = "",
-    @JsonProperty("slotIndex") val slotIndex: Int = 0
+    @JsonProperty("slotIndex") val slotIndex: Int = 0,
+    /** Тип урона оружия (решение 2026-10-24). UNKNOWN — сопротивления нет. */
+    @JsonProperty("damageType") val damageType: String = "UNKNOWN",
 ) {
     init {
         require(damage >= 0) { "Shot.damage must be >= 0, got $damage" }

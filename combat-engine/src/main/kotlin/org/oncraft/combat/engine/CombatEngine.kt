@@ -121,7 +121,8 @@ class CombatEngine(
                     // Событие публикуется в цикле применения (до урона), а не здесь:
                     // раньше оно шло дважды на выстрел, второе — без данных об оружии.
                     moduleId = w.moduleId,
-                    slotIndex = w.slotIndex
+                    slotIndex = w.slotIndex,
+                    damageType = w.damageType,
                 )
             }
         }
@@ -153,8 +154,20 @@ class CombatEngine(
                 )
             )
 
-            val damaged = target.withShip(target.ship.takeDamage(s.damage))
+            val damaged = target.withShip(target.ship.takeDamage(s.damage, s.damageType))
             newState = newState.withShip(damaged)
+            // Событие попадания должно нести РЕАЛЬНЫЕ числа после редукции:
+            // раньше там было `shieldAbsorbed = 0, hullDamage = s.damage`,
+            // то есть попапы показывали полный урон до щита и брони.
+            val pipeline = org.oncraft.ship.model.DamagePipeline.apply(
+                incoming = s.damage,
+                shieldReductionPercent = target.ship.stats["shieldReduction"] ?: 0,
+                hullArmor = target.ship.stats["hullArmor"] ?: 0,
+                moduleArmor = target.ship.stats["armor"] ?: 0,
+                typeResistancePercent = target.ship.stats[
+                    "resist${s.damageType.lowercase().replaceFirstChar { it.uppercase() }}"
+                ] ?: 0,
+            )
             // TD-80/3e-1: публикация ProjectileHitEvent (попадание).
             eventBus?.publish(
                 ProjectileHitEvent(
@@ -163,8 +176,8 @@ class CombatEngine(
                     shooterId = s.shooterId,
                     targetId = s.targetId,
                     damage = s.damage,
-                    shieldAbsorbed = 0,
-                    hullDamage = s.damage,
+                    shieldAbsorbed = pipeline.shieldAbsorbed,
+                    hullDamage = pipeline.hullDamage,
                     systemId = systemState.systemId,
                 )
             )

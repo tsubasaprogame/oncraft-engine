@@ -51,17 +51,25 @@ data class ShipInstance constructor(
     @get:JsonIgnore
     val hasShield: Boolean get() = shieldHp > 0
 
-    fun takeDamage(amount: Int): ShipInstance {
+    /**
+     * Нанести урон.
+     *
+     * @param amount урон
+     * @param damageType тип урона (`ENERGY` / `KINETIC` / `EXPLOSIVE` / `UNKNOWN`).
+     *   Строкой, а не enum: `:ship-model` не зависит от `:blueprint-model`.
+     *   Неизвестный тип = без сопротивления.
+     */
+    fun takeDamage(amount: Int, damageType: String = "UNKNOWN"): ShipInstance {
         require(amount >= 0) { "Damage must be >= 0, got $amount" }
-        // Решение 2026-10-24: щит — не пул, а процентная редукция.
-        // Щит > броня корпуса > прочие модули > hullHp.
-        // `shieldHp` больше НЕ поглощает урон и не тратится в бою:
-        // поле осталось ради совместимости сейвов (версия 1).
+        // Решение 2026-10-24: щит → сопротивление типа → броня → модули → hullHp.
+        // `shieldHp` больше НЕ поглощает урон: поле живо только ради сейвов v1.
+        val resistanceKey = "resist${damageType.lowercase().replaceFirstChar { it.uppercase() }}"
         val result = DamagePipeline.apply(
             incoming = amount,
             shieldReductionPercent = stats["shieldReduction"] ?: 0,
             hullArmor = stats["hullArmor"] ?: 0,
             moduleArmor = stats["armor"] ?: 0,
+            typeResistancePercent = stats[resistanceKey] ?: 0,
         )
         val newHull = (hullHp - result.hullDamage).coerceAtLeast(0)
         return copy(

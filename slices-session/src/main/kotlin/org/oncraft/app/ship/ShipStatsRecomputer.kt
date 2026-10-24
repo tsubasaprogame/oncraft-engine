@@ -129,6 +129,13 @@ object ShipStatsRecomputer {
             hull?.baseArmor?.takeIf { it != 0 }?.let {
                 add(StatModifier(hull.id, "hullArmor", StatOp.ADD, it))
             }
+            // Сопротивление типам урона (решение 2026-10-24): свойство корпуса.
+            // Ключи вида `resistKinetic` читает `ShipInstance.takeDamage`.
+            hull?.damageResistance?.forEach { (type, pct) ->
+                if (pct != 0) {
+                    add(StatModifier(hull.id, "resist$type", StatOp.ADD, pct))
+                }
+            }
         }
         val resolved = ShipStatsCalculator.resolve(
             typeScopedModifiers,
@@ -163,14 +170,17 @@ object ShipStatsRecomputer {
         val shieldReduction = resolved["shieldReduction"]?.toInt() ?: 0
         val hullArmor = resolved["hullArmor"]?.toInt() ?: 0
         val moduleArmor = resolved["armor"]?.toInt() ?: 0
+        // Сопротивления по типам урона — только заданные, чтобы не мусорить в stats.
+        val resistances = resolved
+            .filterKeys { it.startsWith("resist") }
+            .mapValues { it.value.toInt() }
         val newStats = ship.stats +
             mapOf(
                 "shieldReduction" to shieldReduction,
                 "hullArmor" to hullArmor,
                 "armor" to moduleArmor,
-            ) -
-            // Старый процентный `damageReduction` больше не используется:
-            // его роль занял `shieldReduction` с явной энергией.
+            ) +
+            resistances -
             "damageReduction"
 
         return ship.copy(

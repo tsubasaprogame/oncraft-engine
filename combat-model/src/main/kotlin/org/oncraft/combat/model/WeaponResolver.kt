@@ -24,5 +24,7 @@ data class ResolvedWeapon(
     val moduleId: String,
     val damage: Int,
     val range: Int,
-    val initiative: Int = 0
+    val initiative: Int = 0,
+    /** Тип урона (решение 2026-10-24): корпус сопротивляется по-разному. */
+    val damageType: String = "UNKNOWN",
 )
