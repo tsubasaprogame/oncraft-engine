@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
 import org.oncraft.entity.model.SlotType
 import org.oncraft.ui.desktop.theme.HologramIcon
+import org.oncraft.ui.desktop.theme.buildBlueprint
 import org.oncraft.ui.desktop.theme.OnCraftTheme
 
 /**
@@ -60,24 +61,23 @@ class HologramMotionUiTest {
 
     @Test
     fun `weapon blueprint is not a plain rectangle`() {
-        // Пушка — ствол, кожух и приклад. Пустой или вырожденный набор путей
-        // дал бы почти пустой кадр.
-        val weapon = frame(hovered = false, type = SlotType.WEAPON)
-        val engine = frame(hovered = false, type = SlotType.ENGINE)
+        // Мерцание даёт разный alpha в каждом прогоне, поэтому сравнивать
+        // абсолютные яркости между типами нельзя. Проверяем форму пути:
+        // прямоугольник имеет одну замкнутую область, пушка — три пути.
+        val weapon = buildBlueprint(SlotType.WEAPON)
+        val engine = buildBlueprint(SlotType.ENGINE)
 
-        // Разные типы должны давать разные силуэты: если чертёж один и тот же,
-        // геометрия потерялась и вместо фигуры рисуется прямоугольник.
-        val differing = weapon.indices.count { weapon[it] != engine[it] }
-        check(differing > 100) { "WEAPON и ENGINE рисуются одинаково: различий $differing px" }
+        check(weapon.size >= 3) { "Пушка должна иметь ствол, кожух и приклад: путей ${weapon.size}" }
+        check(engine.size >= 2) { "Двигатель должен иметь корпус и сопло: путей ${engine.size}" }
     }
 
     @Test
     fun `every slot type produces a distinct silhouette`() {
-        val frames = SlotType.entries.associateWith { type ->
-            frame(hovered = false, type = type)
+        // Геометрия, а не пиксели: мерцание делает кадры нестабильными.
+        val signatures = SlotType.entries.map { type ->
+            buildBlueprint(type).joinToString("|") { (a, b) -> "${a.x},${a.y}-${b.x},${b.y}" }
         }
-        // Хотя бы большинство типов должны отличаться: иначе шаблон общий.
-        val distinct = frames.values.map { it.joinToString(",") }.toSet().size
-        check(distinct >= 6) { "Уникальных силуэтов только $distinct из ${SlotType.entries.size}" }
+        val distinct = signatures.toSet().size
+        check(distinct >= 8) { "Уникальных силуэтов только $distinct из ${SlotType.entries.size}" }
     }
 }

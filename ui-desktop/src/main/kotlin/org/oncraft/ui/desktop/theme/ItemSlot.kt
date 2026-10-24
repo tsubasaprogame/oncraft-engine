@@ -168,11 +168,11 @@ fun ItemSlot(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                1f to colors.void.copy(alpha = 0.88f),
+                                1f to colors.void.copy(alpha = 0.72f),
                             ),
                         )
                     }
-                    .padding(top = 10.dp, bottom = 3.dp),
+                    .padding(top = 6.dp, bottom = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (label != null) {

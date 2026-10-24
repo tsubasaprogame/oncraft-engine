@@ -286,7 +286,7 @@ private fun BuyColumn(
                             HologramIcon(
                                 type = offer.slotType,
                                 hovered = hovered,
-                                iconSize = 44.dp,
+                                iconSize = 96.dp,
                             )
                         },
                         label = offer.abbr.ifBlank { offer.displayName },
@@ -296,7 +296,7 @@ private fun BuyColumn(
                         selected = selectedId == offer.templateId,
                         onClick = { onSelect(offer) },
                         onHoverChange = { inside -> onHover(offer, inside) },
-                        size = 96.dp,
+                        size = 120.dp,
                         tooltip = {
                             // Тултип живёт ВНУТРИ слота: тогда Popup берёт
                             // anchorBounds самой ячейки и выезжает рядом с ней.
