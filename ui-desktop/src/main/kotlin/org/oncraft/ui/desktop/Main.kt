@@ -1596,6 +1596,7 @@ navState.currentFacilityId = null
                                 player = player,
                                 returnTo = s.returnTo,
                                 marketId = s.facilityId,
+                                navState = navState,
                                 navigateTo = navigateTo,
                             )
                         }
