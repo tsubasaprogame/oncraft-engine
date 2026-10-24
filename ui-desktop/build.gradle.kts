@@ -30,6 +30,13 @@ dependencies {
     implementation(libs.jackson.module.kotlin)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
+
+    // TD-211: UI-тесты. Compose Desktop требует свой тестовый артефакт —
+    // JUnit4-раннер внутри, но запускать можно через JUnit Platform.
+    testImplementation(compose.desktop.uiTestJUnit4)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+    testImplementation(kotlin("test"))
 }
 
 // TD-142: при packaging IDE-пути (../content/...) не добавляем — иначе они

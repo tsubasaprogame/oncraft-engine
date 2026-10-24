@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -713,7 +715,9 @@ private fun ShipCanvas(
         val textMeasurer = rememberTextMeasurer()
 
         // Слой 1: рисование
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier.fillMaxSize()
+        ) {
             val cx = size.width / 2f
             val cy = size.height / 2f
             val hexRadiusPx = hexRadiusDp.dp.toPx()
@@ -849,6 +853,17 @@ private fun ShipCanvas(
                 modifier = Modifier
                     .offset(x = dx.dp, y = dy.dp)
                     .size((r * 2f).dp)
+                    // TD-211: гекс — единственный носитель жестов (tap + drag).
+                    // Публикуем его в семантике, иначе UI-тест не может
+                    // ни найти слот, ни кликнуть по нему: подписи рисуются
+                    // через drawText в Canvas и для семантики невидимы.
+                    .semantics {
+                        // Важно присваивать через `this.` — иначе читается
+                        // геттер свойства, и Compose падает с UnsupportedOperationException.
+                        this.contentDescription = "slot:${slot.index}:" +
+                            (slot.moduleId ?: slot.type.name) +
+                            if (slot.type == org.oncraft.entity.model.SlotType.HULL) ":hull" else ""
+                    }
                     .onGloballyPositioned { coords ->
                         onSlotBounds(slot.index, coords.boundsInRoot().topLeft)
                     }
