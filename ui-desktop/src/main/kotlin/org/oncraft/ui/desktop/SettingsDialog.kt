@@ -325,7 +325,10 @@ private fun LanguageChip(label: String, selected: Boolean, onClick: () -> Unit) 
     SoundButton(
         onClick = onClick,
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-            containerColor = if (selected) Color(0xFF6A5AE0) else Color(0x33FFFFFF)
+            // Выбранная — насыщенный фиолетовый, остальные — приглушённая
+            // подложка того же ряда: ряд кнопок остаётся однородным.
+            containerColor = if (selected) Color(0xFF6B4FBB) else Color(0x33FFFFFF),
+            contentColor = Color.White,
         )
     ) {
         Text(

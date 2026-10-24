@@ -448,7 +448,8 @@ fun QuestActivityScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = if (isDisabled) androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E)) else androidx.compose.material3.ButtonDefaults.buttonColors()
+                        // Цвета — из палитры (фиолетовые). Раньше здесь стояли
+                        // дефолты Material, то есть голубой primary.
                     ) {
                         Text(label, color = if (isDisabled) Color.Gray else Color.White)
                     }
