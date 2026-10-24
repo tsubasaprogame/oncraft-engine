@@ -71,7 +71,7 @@ class Wire3DTest {
             edges = listOf(Edge(0, 1)),
         )
         val frame = buildFrame(model, angleRad = 0f, size = 100f, inset = 0.10f)
-        val (a, b) = frame.single()
+        val (a, b) = frame.edges.single()
         // Вписано в 80% от 100 = 80px по большей оси.
         val spanX = abs(b.x - a.x)
         val spanY = abs(b.y - a.y)
@@ -88,11 +88,29 @@ class Wire3DTest {
         val idle = buildFrame(model, 0f, 100f)
         val turned = buildFrame(model, Math.toRadians(45.0).toFloat(), 100f)
 
-        val differ = idle.indices.any { i ->
-            abs(idle[i].first.x - turned[i].first.x) > 0.5f ||
-                abs(idle[i].second.y - turned[i].second.y) > 0.5f
+        val differ = idle.edges.indices.any { i ->
+            abs(idle.edges[i].first.x - turned.edges[i].first.x) > 0.5f ||
+                abs(idle.edges[i].second.y - turned.edges[i].second.y) > 0.5f
         }
         assertTrue(differ, "Поворот не меняет проекцию — 3D не работает")
+    }
+
+    @Test
+    fun `frame exposes vertices and bounds for blueprint details`() {
+        val model = wireModel(SlotType.ENGINE)
+        val frame = buildFrame(model, 0f, 100f, inset = 0.10f)
+
+        // Детали чертежа (узлы, размерные линии) берут вершины и габариты
+        // из кадра, а не пересчитывают их заново.
+        assertTrue(frame.vertices.isNotEmpty(), "Нет вершин для узлов чертежа")
+        assertTrue(frame.maxX > frame.minX, "Габарит по X вырожден")
+        assertTrue(frame.maxY > frame.minY, "Габарит по Y вырожден")
+        // Габариты должны совпадать с фактическим разбросом вершин.
+        assertTrue(abs(frame.minX - frame.vertices.minOf { it.x }) < 0.01f)
+        assertTrue(abs(frame.maxY - frame.vertices.maxOf { it.y }) < 0.01f)
+        // Центр кадра — внутри габарита.
+        assertTrue(frame.centerX in frame.minX..frame.maxX)
+        assertTrue(frame.centerY in frame.minY..frame.maxY)
     }
 
     @Test
