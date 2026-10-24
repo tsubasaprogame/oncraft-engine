@@ -35,7 +35,7 @@ data class AppColors(
     /** Единственный неон: hover, выбор, активная вкладка. */
     val neon: Color = Color(0xFF3FD8FF),
     /** Неон в покое — когда нужен намёк, но не привлечение взгляда. */
-    val neonDim: Color = Color(0xFF1A6E85),
+    val neonDim: Color = Color(0xFF2FA8C4),
 
     // --- Семантика ---
     /** Деньги. Уже используется в MarketScreen и HUD. */

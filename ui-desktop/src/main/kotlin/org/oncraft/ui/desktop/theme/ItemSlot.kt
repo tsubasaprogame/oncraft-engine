@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -54,7 +55,11 @@ import org.oncraft.audio.AudioEngine
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ItemSlot(
-    icon: @Composable () -> Unit,
+    /**
+     * Содержимое иконки. Получает флаг наведения — голограмма должна поворачиваться
+     * только у слота под курсором и сама решает, что именно анимировать.
+     */
+    icon: @Composable (hovered: Boolean) -> Unit,
     label: String? = null,
     /**
      * Уникальный ключ для семантики и тестов.
@@ -124,11 +129,16 @@ fun ItemSlot(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.fillMaxSize().padding(6.dp),
+            Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.Top,
         ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            // Иконка занимает верхние 2/3: текст прижат к низу, а не висит
+            // в центре пустоты — иначе слот читается как пустой.
+            Box(
+                Modifier.weight(2f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
                 // Затемнение снаружи иконки: `icon` — произвольный composable,
                 // навязывать ему альфу изнутри нельзя, а обёртка сохраняет
                 // инкапсуляцию — компонент просто рисуется поверх.
@@ -138,7 +148,7 @@ fun ItemSlot(
                         .alpha(if (blocked) 0.4f else 1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    icon()
+                    icon(hovered)
                 }
             }
 
@@ -148,7 +158,7 @@ fun ItemSlot(
                     style = typography.caption,
                     color = when {
                         locked -> colors.danger
-                        disabled -> colors.danger
+                        disabled -> colors.textLo
                         else -> colors.textMid
                     },
                     maxLines = 1,
@@ -161,7 +171,10 @@ fun ItemSlot(
                 Text(
                     text = price.toString(),
                     style = typography.statValue,
-                    color = if (disabled) colors.danger else colors.amber,
+                    // Красный — только для ошибок и запретов. «Не хватает денег»
+                    // это не ошибка, а состояние: янтарный = можно взять,
+                    // приглушённый = пока не по карману.
+                    color = if (disabled) colors.textLo else colors.amber,
                     maxLines = 1,
                 )
             }
