@@ -133,8 +133,10 @@ fun ActivityDetailScreen(
                 } else null
             }
 
-            // TEMP DEBUG — убрать после проверки
-            if (debugMode) {
+            // TEMP DEBUG — убрать после проверки.
+            // Только для активного квеста: на экране приёма отладочные
+            // флаги — шум, владелец сообщил об этом как о дефекте.
+            if (debugMode && isActive) {
                 val flagSuffixesForDay = playerFlags
                     .filter { it.startsWith("corelib.day") }
                     .mapNotNull { f ->
@@ -305,8 +307,11 @@ fun ActivityDetailScreen(
                 Spacer(Modifier.height(24.dp))
             }
 
-            // [DEBUG] полный список шагов — только при debugMode
-            if (debugMode) {
+            // [DEBUG] полный список шагов — только при debugMode.
+            // И только когда квест уже взят: на экране приёма (active == null)
+            // список шагов — спойлер и визуальный шум, игрок ещё не
+            // решил браться. Владелец сообщил об этом как о дефекте.
+            if (debugMode && isActive) {
                 Text(
                     "[debug] steps (${activity.steps.size})",
                     color = Color(0xFF546E7A),

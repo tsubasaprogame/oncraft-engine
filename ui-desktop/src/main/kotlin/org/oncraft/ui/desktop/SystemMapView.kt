@@ -686,8 +686,11 @@ fun SystemMapView(
             //
             // 0.018 вместо 0.18: при прежнем шаге за один ход (сотни тиков)
             // корабль успевал качнуться три раза и читался как болванчик.
-            val bobPhase = session.state.tick.toFloat() * 0.018f
-            val pathBobX = kotlin.math.sin(bobPhase) * 2f * pointScale
+            // 0.027 вместо 0.018 (+50% к скорости) и амплитуда 3px вместо 2px:
+            // владелец попросил заметнее. Шаг 0.18 был «болванчиком»
+            // (три колебания за ход), так что потолок не превышен.
+            val bobPhase = session.state.tick.toFloat() * 0.027f
+            val pathBobX = kotlin.math.sin(bobPhase) * 3f * pointScale
 
             // Combat waypoint preview (c.2.12): линия до флага + точка каждые N тиков.
             if (combatWaypoint != null) {
@@ -997,7 +1000,7 @@ fun SystemMapView(
                     // TD-79b-anim: NPC растворяется при Landing / проявляется при Takeoff.
                     val npcAlpha = npcAlphaFor(s.shipId)
                     if (npcAlpha > 0.01f) {
-                        val npcBob = kotlin.math.sin(bobPhase + 1.7f) * 2f * pointScale
+                        val npcBob = kotlin.math.sin(bobPhase + 1.7f) * 3f * pointScale
                         val npcSprite = resolveShipSprite(s, assetRegistry, moduleRegistry, hullRegistry)
                         if (npcSprite != null) {
                             val headingDegrees = renderState.headingDegreesFor(s.shipId, s.heading)

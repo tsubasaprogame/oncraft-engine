@@ -1278,8 +1278,15 @@ private fun OnCraftApp(
                                         val hubNpcId = facility.hubNpcId
                                         LaunchedEffect(s.facilityId) {
                                             // TD-21.6-f: auto-open hub-диалога через оверлей (без navigateTo).
-                                            // lastHubFacilityId защищает от повторного открытиѝ.
-                                            if (hubDialogueId != null && qState.lastHubFacilityId != s.facilityId) {
+                                            // lastHubFacilityId защищает от повторного открытия.
+                                            //
+                                            // Для рынка авто-диалог отключён: игрок идёт торговать,
+                                            // а не слушать NPC. Владелец: «когда я сразу нажимаю
+                                            // маркет, хочется увидеть сразу рынок».
+                                            val autoOpenAllowed = facility.type != FacilityType.MARKET
+                                            if (autoOpenAllowed && hubDialogueId != null &&
+                                                qState.lastHubFacilityId != s.facilityId
+                                            ) {
                                                 qState.lastHubFacilityId = s.facilityId
 navState.currentFacilityId = s.facilityId
                                                 qState.activeDialogueOverlay = hubDialogueId to (hubNpcId ?: "dispatcher")
