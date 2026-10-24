@@ -781,11 +781,11 @@ private fun ShipCanvas(
                 val isHover = slot.index == hoverSlot
                 val isHullSlot = slot.type == org.oncraft.entity.model.SlotType.HULL
                 val fill = when {
-                    isHover -> Color(0xFF42A5F5)         // голубой fill — target при drag
-                    isHullSlot -> Color(0xFF3A2A1F)       // корпус — тёплый оттенок
-                    slot.locked -> Color(0xFF1A1F26)
-                    slot.isEmpty -> Color(0xFF0F172A)
-                    else -> Color(0xFF1F3A2E)
+                    isHover -> Color(0xFF42A5F5).copy(alpha = 0.25f)  // голубой — полупрозрачный
+                    isHullSlot -> Color(0xFF3A2A1F).copy(alpha = 0.5f) // корпус — тёплый, полупрозрачный
+                    slot.locked -> Color(0xFF1A1F26).copy(alpha = 0.6f)
+                    slot.isEmpty -> Color(0xFF0F172A).copy(alpha = 0.5f)
+                    else -> Color(0xFF1F3A2E).copy(alpha = 0.4f) // занятый слот — полупрозрачный
                 }
                 val stroke = when {
                     isSelected -> Color(0xFFFFC107)
@@ -835,6 +835,21 @@ private fun ShipCanvas(
                     // Кеш измерений: без него textMeasurer.measure пересобирает
                     // layout на каждом кадре (мерцание в новой механике энергии).
                     val measured = textMeasurer.measure(label, style)
+                    
+                    // Тёмная подложка под текст — чтобы читался на любом фоне гекса.
+                    val pad = 2f.dp.toPx()
+                    drawRect(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        topLeft = Offset(
+                            hx - measured.size.width / 2f - pad,
+                            hy - measured.size.height / 2f - pad
+                        ),
+                        size = androidx.compose.ui.geometry.Size(
+                            measured.size.width + pad * 2f,
+                            measured.size.height + pad * 2f
+                        ),
+                    )
+                    
                     drawText(
                         textLayoutResult = measured,
                         topLeft = Offset(
