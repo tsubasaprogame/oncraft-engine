@@ -71,4 +71,47 @@ class BankDegreesTest {
         // Второй корабль стоит на месте — у него крена нет.
         assertEquals(0f, rs.bankDegrees("b", 100f))
     }
+
+    @Test
+    fun `bank ramps up instead of jumping`() {
+        val rs = RenderState()
+        rs.bankDegrees("a", 0f)
+        // Один резкий кадр не должен сразу дать полный крен.
+        val first = rs.bankDegrees("a", 40f)
+        assertTrue(abs(first) < 16f, "Крен прыгнул сразу на максимум: $first")
+    }
+
+    @Test
+    fun `sub-degree jitter does not grow the bank`() {
+        val rs = RenderState()
+        rs.bankDegrees("a", 0f)
+        rs.bankDegrees("a", 30f)
+        val settled = rs.bankDegrees("a", 30f)
+        // Округление курса даёт доли градуса — это шум, а не поворот.
+        // Крен от него не растёт: цель — ноль, сглаживание только тянет вниз.
+        val jittered = rs.bankDegrees("a", 30.4f)
+        assertTrue(abs(jittered) <= abs(settled), "Шум усилил крен: $settled -> $jittered")
+    }
+
+    @Test
+    fun `bank decays back to zero after the turn ends`() {
+        val rs = RenderState()
+        rs.bankDegrees("a", 0f)
+        // Несколько кадров реального поворота.
+        var h = 0f
+        repeat(20) {
+            h += 4f
+            rs.bankDegrees("a", h)
+        }
+        val duringTurn = rs.bankDegrees("a", h)
+        assertTrue(duringTurn > 1f, "Крен не появился: $duringTurn")
+
+        // Курс замер — крен должен успокоиться (сглаживание тянет к нулю).
+        var after = duringTurn
+        repeat(80) {
+            h += 0.5f
+            after = rs.bankDegrees("a", h)
+        }
+        assertTrue(abs(after) < abs(duringTurn) / 2f, "Крен не затухает: $after")
+    }
 }

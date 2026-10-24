@@ -870,6 +870,10 @@ fun SystemMapView(
             // wall-clock — в тестах и реплее картинка остаётся детерминированной.
             val bobPhase = session.state.tick.toFloat() * 0.18f
 
+            // Сдвиг качки тот же, что у спрайта: иначе огонь вылетает
+            // из пустоты рядом с кораблём.
+            val shipBobX = kotlin.math.sin(bobPhase) * 2f * pointScale
+
             // c.4.1: луч выстрела с анимацией (растёт + затухает за 300 мс).
             if (combatShots.isNotEmpty() && shotsAnimProgress < 1f) {
                 combatShots.filter { it.shooterId == s.shipId }.forEach { shot ->
@@ -884,6 +888,14 @@ fun SystemMapView(
                         playerInterpUpdated
                     )
 
+                    // Луч вылетает из носа корабля, а не из центра точки:
+                    // сдвигаем старт вперёд по курсу на половину спрайта и
+                    // добавляем качку — иначе при качании огонь «отрывается».
+                    val muzzleLen = 7f * pointScale
+                    val muzzleX = fromScr.x + kotlin.math.cos(s.heading.toFloat()) * muzzleLen + shipBobX
+                    val muzzleY = fromScr.y + kotlin.math.sin(s.heading.toFloat()) * muzzleLen
+                    val startScr = androidx.compose.ui.geometry.Offset(muzzleX, muzzleY)
+
                     // progress 0..0.5: луч растёт, alpha=1.
                     // progress 0.5..1: луч затухает, alpha падает.
                     val p = shotsAnimProgress
@@ -891,20 +903,20 @@ fun SystemMapView(
                     val fadeP = ((p - 0.5f) * 2f).coerceAtLeast(0f)
                     val alpha = (1f - fadeP).coerceIn(0f, 1f)
 
-                    val endX = fromScr.x + (toScr.x - fromScr.x) * growP
-                    val endY = fromScr.y + (toScr.y - fromScr.y) * growP
+                    val endX = startScr.x + (toScr.x - startScr.x) * growP
+                    val endY = startScr.y + (toScr.y - startScr.y) * growP
 
                     // Основной луч — жёлтый.
                     drawLine(
                         color = Color(0xFFFFEB3B).copy(alpha = alpha),
-                        start = fromScr,
+                        start = startScr,
                         end = androidx.compose.ui.geometry.Offset(endX, endY),
                         strokeWidth = 2.5f
                     )
                     // Дополнительная тонкая обводка — эффект свечения.
                     drawLine(
                         color = Color(0xFFFFF59D).copy(alpha = alpha * 0.6f),
-                        start = fromScr,
+                        start = startScr,
                         end = androidx.compose.ui.geometry.Offset(endX, endY),
                         strokeWidth = 1f
                     )
@@ -948,7 +960,7 @@ fun SystemMapView(
                         // Смещение в экранных координатах, а не в локальных:
                         // рисовать его надо ДО rotate, иначе поворот
                         // развернёт и сам сдвиг.
-                        val bob = kotlin.math.sin(bobPhase) * 2f * pointScale
+                        val bob = shipBobX
                         rotate(degrees = headingDegrees + bank, pivot = pos) {
                             drawImage(
                                 image = sprite,
