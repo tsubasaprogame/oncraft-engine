@@ -1622,8 +1622,24 @@ navState.currentFacilityId = null
                                 // Где мы находимся: от этого зависит только смена корпуса.
                                 // Обработчики лоадаута живут в ShipLoadoutHandlers.
                                 val shipReturnTo = (screen as? Screen.Ship)?.returnTo
+                                // Луны берём из модели загруженной системы. Префикс id не
+                                // годится: в контенте они luna, phobos, io, tc2_moon_a.
+                                fun systemIdOf(s: Screen?): String? = when (s) {
+                                    is Screen.System -> s.systemId
+                                    is Screen.Ship -> systemIdOf(s.returnTo)
+                                    is Screen.Market -> systemIdOf(s.returnTo)
+                                    is Screen.ActivityDetail -> systemIdOf(s.returnTo)
+                                    else -> null
+                                }
+                                val lunaIds: Set<String> = systemIdOf(screen)
+                                    ?.let { root.session.sessionLoader(it) }
+                                    ?.map
+                                    ?.planets
+                                    ?.flatMap { p -> p.moons.map { it.id } }
+                                    ?.toSet()
+                                    .orEmpty()
                                 val dock = org.oncraft.ui.desktop.loadout.ShipLoadoutHandlers
-                                    .dockingFor(shipReturnTo)
+                                    .dockingFor(shipReturnTo) { id -> id in lunaIds }
                                 val loadoutBlock = org.oncraft.app.ship.LoadoutRules.editBlockReason(dock, ship)
                                 org.oncraft.ui.desktop.loadout.ShipLoadoutHandlers.SyncSlotsOnEnter(
                                     root = root,

@@ -39,20 +39,27 @@ internal object ShipLoadoutHandlers {
      * Берётся из экрана возврата: `Facility` — станция, `Planet` — планета/луна,
      * всё остальное — открытый космос.
      */
-    internal fun dockingFor(returnTo: Screen?): DockingContext = when (returnTo) {
+    /**
+     * Где игрок находится — от этого зависит, можно ли менять корпус.
+     *
+     * @param isMoon предикат «этот id — луна». Передаётся снаружи, потому что
+     *   реестр галактики живёт в `RootSlices`, а этот метод чистый.
+     *   Раньше луна определялась по `id.startsWith("moon")`, но в контенте ни
+     *   одна луна так не называется — `luna`, `phobos`, `io`, `tc2_moon_a` — и все
+     *   они числились планетами.
+     */
+    internal fun dockingFor(
+        returnTo: Screen?,
+        isMoon: (String) -> Boolean = { false },
+    ): DockingContext = when (returnTo) {
         is Screen.Facility -> DockingContext.Docked(
             locationId = returnTo.facilityId,
             kind = DockingKind.STATION,
         )
-        is Screen.Planet -> {
-            // Луна или планета — по префиксу id: контент галактики недоступен
-            // здесь без suspend-вызова.
-            val planetId = returnTo.planetId
-            DockingContext.Docked(
-                locationId = planetId,
-                kind = if (planetId.startsWith("moon")) DockingKind.MOON else DockingKind.PLANET,
-            )
-        }
+        is Screen.Planet -> DockingContext.Docked(
+            locationId = returnTo.planetId,
+            kind = if (isMoon(returnTo.planetId)) DockingKind.MOON else DockingKind.PLANET,
+        )
         // Всё, что открывается С локации, — это тоже локальная работа:
         // диалог с NPC, склад, список заданий. Раньше они попадали в InFlight,
         // и игрок внутри здания на планете не мог сменить корпус
@@ -63,11 +70,7 @@ internal object ShipLoadoutHandlers {
         )
         is Screen.Storage -> DockingContext.Docked(
             locationId = returnTo.locationId,
-            kind = if (returnTo.locationId.startsWith("moon")) {
-                DockingKind.MOON
-            } else {
-                DockingKind.PLANET
-            },
+            kind = if (isMoon(returnTo.locationId)) DockingKind.MOON else DockingKind.PLANET,
         )
         is Screen.TasksList -> DockingContext.Docked(
             locationId = returnTo.facilityId ?: "tasks",
@@ -75,9 +78,9 @@ internal object ShipLoadoutHandlers {
         )
         // Ship и ActivityDetail несут свой returnTo: разворачиваем рекурсивно,
         // иначе вход в корабль из здания терял бы локальность.
-        is Screen.Ship -> dockingFor(returnTo.returnTo)
-        is Screen.ActivityDetail -> dockingFor(returnTo.returnTo)
-        is Screen.Market -> dockingFor(returnTo.returnTo)
+        is Screen.Ship -> dockingFor(returnTo.returnTo, isMoon)
+        is Screen.ActivityDetail -> dockingFor(returnTo.returnTo, isMoon)
+        is Screen.Market -> dockingFor(returnTo.returnTo, isMoon)
         else -> DockingContext.InFlight
     }
 
