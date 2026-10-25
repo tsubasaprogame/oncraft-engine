@@ -179,6 +179,8 @@ fun SystemMapView(
     /** Номер показа — перезапуск анимации и таймера. */
     actionBlockKey: Int = 0,
     onActionBlockExpired: () -> Unit = {},
+    /** Последние прыжки/исчезновения NPC — для отладки живого мира глазами. */
+    transferNotices: List<org.oncraft.ui.desktop.world.TransferNotice> = emptyList(),
     // TD-65 §2: колбэки действий радиального меню, требующие состояния из Main.kt.
     onLandRequest: (String) -> Unit = {},
     onScanRequest: (String) -> Unit = {},
@@ -1571,6 +1573,25 @@ fun SystemMapView(
             onExpired = onActionBlockExpired,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp),
         )
+
+        // Лента прыжков/деспавнов NPC — левый нижний угол, чтобы не мешать HUD.
+        if (transferNotices.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 48.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                transferNotices.forEach { notice ->
+                    Text(
+                        text = notice.render(),
+                        color = if (notice.destination != null) Color(0xFF8FA6BF) else Color(0xFFE06C75),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(vertical = 1.dp),
+                    )
+                }
+            }
+        }
 
         // Счётчик кораблей
         Text(

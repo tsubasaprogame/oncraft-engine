@@ -108,6 +108,25 @@ internal class SystemViewState {
     val actionBlockKey: Int get() = actionBlockSeq
 
     /**
+     * Лента транспортных событий: прыжки и исчезновения NPC.
+     *
+     * Владелец видел в логе десятки строк `[System] ... despawned (left bounds)`
+     * и не мог понять, куда делся корабль. Публикуем последние события в UI.
+     * Список ограничен — иначе растёт бесконечно за долгую сессию.
+     */
+    var transferNotices: List<TransferNotice> by mutableStateOf(emptyList())
+
+    /** Добавить событие в ленту; старые вытесняются. */
+    fun addTransferNotice(notice: TransferNotice) {
+        transferNotices = (transferNotices + notice).takeLast(MAX_TRANSFER_NOTICES)
+    }
+
+    companion object {
+        /** Сколько последних событий держать. Меньше — не видно истории, больше — шум. */
+        const val MAX_TRANSFER_NOTICES: Int = 5
+    }
+
+    /**
      * Счётчик изменений боевого состояния.
      *
      * `SystemSession.combatState` — обычное поле, не Compose-состояние,
@@ -187,6 +206,27 @@ internal class SystemViewState {
         combatShotsPlayedCount = 0
         playedVolleyIndices = emptySet()
         clearTool()
+    }
+}
+
+/**
+ * Событие перемещения NPC между системами или его исчезновения.
+ *
+ * Показывается в HUD, чтобы отлаживать живой мир глазами, а не по stderr.
+ */
+data class TransferNotice(
+    /** Краткое имя корабля/роль — то, что узнаёт игрок. */
+    val shipLabel: String,
+    /** Куда ушёл (например `sirius`); null — исчез за границей. */
+    val destination: String?,
+    /** Тик, на котором случилось событие — для порядка и дедупа. */
+    val tick: Long,
+) {
+    /** Готовая строка для UI. */
+    fun render(): String = if (destination != null) {
+        "$shipLabel → $destination"
+    } else {
+        "$shipLabel исчез (за границей)"
     }
 }
 
