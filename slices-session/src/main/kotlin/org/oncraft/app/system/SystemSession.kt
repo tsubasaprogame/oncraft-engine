@@ -60,6 +60,14 @@ class SystemSession(
     private val lootRoller: LootRoller = LootRoller(),
     private val blueprintRegistry: BlueprintRegistry = BlueprintRegistry(),
     /**
+     * Кэш навыков пилотов по `blueprintId`.
+     *
+     * `BlueprintRegistry.all()` — линейный поиск, а `NpcBehavior.update`
+     * вызывается на каждом тике решения для каждого NPC. Без кэша
+     * это был бы O(n²) по числу кораблей в системе.
+     */
+    private val pilotSkillsCache: MutableMap<String, Map<String, Int>> = mutableMapOf(),
+    /**
      * TD-230: лог команд для реплея.
      *
      * По умолчанию — свой экземпляр: сессия всегда готова к записи. Внешний
@@ -308,6 +316,13 @@ class SystemSession(
 
         repeat(n) {
             // TD-63: учёт хода. Один тик = один тик хода.
+            //
+            // `worldPhase` в RESOLVING — значит этот тик принадлежит ходу.
+            // Запоминаем ДО декремента: на последнем тике фаза уходит в PLANNING,
+            // но боевая ветка всё ещё должна отработать — иначе combatState
+            // навсегда останется в RESOLVING с tickRemaining=1, и следующий ход
+            // в бой не пустит (симптом: «после хода нельзя навести оружие»).
+            val tickBelongsToTurn = worldPhase == WorldPhase.RESOLVING
             if (worldPhase == WorldPhase.RESOLVING) {
                 worldTickRemaining = (worldTickRemaining - 1).coerceAtLeast(0)
                 if (worldTickRemaining == 0) {
@@ -321,7 +336,7 @@ class SystemSession(
 
             // TD-63 шаг 5: бой — часть общего цикла. Резолвер сам двигает корабли.
             val cs = combatState
-            if (cs != null && worldPhase == WorldPhase.RESOLVING) {
+            if (cs != null && tickBelongsToTurn) {
                 val beforeResolving = cs.isResolving
                 if (beforeResolving) {
                     val afterFire = if (cs.tickRemaining == cs.resolutionTicksTotal) {
@@ -442,6 +457,10 @@ class SystemSession(
                     val npcState = instanceRegistry.getState(inst.instanceId)
                     val role = npcState?.role ?: NpcRole.fromControllerType(ship.controller)
 
+                    // Навыки пилота из blueprint — влияют на выбор цели
+                    // (опытный охотнее патрулирует и преследует, торговец — торгует).
+                    val skills = pilotSkillsFor(ship.blueprintId)
+
                     // Обновить цель через NpcBehavior
                     NpcBehavior.update(
                         instanceId = inst.instanceId,
@@ -453,7 +472,8 @@ class SystemSession(
                         tick = state.tick,
                         rng = Random(map.id.hashCode().toLong() + state.tick),
                         isHostile = isHostile,
-                        reputationResolver = reputationResolver
+                        reputationResolver = reputationResolver,
+                        pilotSkills = skills
                     )
 
                     // Получить обновлённое состояние и waypoint
