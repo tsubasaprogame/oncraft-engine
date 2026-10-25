@@ -50,8 +50,11 @@ class FileGalaxySource(
      * есть дефолт `(0,0)`, и после десериализации «не задано» неотличимо
      * от «задано в ноль». Без этого флага вычисленные зоны перетирали бы
      * ручную раскладку автора контента.
+     *
+     * `internal` — чтобы классификация проверялась без `runBlocking`:
+     * `load()` suspend, а в тестовом classpath модуля нет корутин.
      */
-    private fun markExplicitCoordinates(system: StarSystem, rawJson: String): StarSystem {
+    internal fun markExplicitCoordinates(system: StarSystem, rawJson: String): StarSystem {
         val root = try {
             mapper.readTree(rawJson)
         } catch (e: Exception) {
