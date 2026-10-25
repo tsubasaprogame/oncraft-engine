@@ -171,17 +171,42 @@ DoD: каталог генерируется, diff-тест, валидатор 
 DoD: квест за 3/5/7 дней правкой только JSON; NO_SLEEP без d4; тест ADVANCE_DAY x7;
 миграция сейвов.
 
-## ФАЗА 3 — Финалы как данные (3 дня) → M3
-1. Condition sealed: FlagSet, FlagNotSet, StatAbove, StatBelow, StatBetween, And, Or, Not,
-   RandomChance(seeded), StepVisited, ItemHeld (через CHECK_ITEM из Фазы 4a, объявить сейчас).
-2. FinaleSpec в JSON: { id, priority, condition, outcome:{title,text} }. Секция finales
-   в corelib.json.
-3. Generic FinaleResolver: resolve(ctx) — sort by priority desc, first true. Чистый.
-4. Миграция 7 финалов (Сгорел, Свой, Вместе, С трещиной, Почти, Провал по предмету,
-   Мёртвый движок). Приоритет строго.
-5. RandomChance seeded: ключ (questId, day, stepId, rollId, playerId) — как TD-157.
-6. Тест паритета: SOLO с 1 участником == GROUP с 1 участником.
-DoD: 8-й финал = JSON; резолвер без if(burnout>…); тест каждого финала; тест паритета; реплей.
+## ФАЗА 3 — Финалы как данные — ✅ **СДЕЛАНО 2026-10-25** → M3
+
+**Что вошло в код:**
+- `FinaleCondition` sealed (13 типов) в `:activity-model`: `FlagSet`, `FlagNotSet`,
+  `StatAbove`, `StatBelow`, `StatBetween`, `TeamSumAtLeast`, `TeamSumAtLeastOffset`,
+  `And`, `Or`, `Not`, `RandomChance` (seeded), `StepVisited`, `ItemHeld`.
+  Плюс `evaluateFinaleCondition` — чистая функция.
+- `FinaleRule` + `FinaleOutcome` — правило финала с `priority` и текстом.
+- `Activity.finaleRules` — поле в JSON, пустое по умолчанию (обратная совместимость).
+- `DataDrivenFinaleResolver` — сортировка `priority desc` + `id` для детерминизма,
+  первый `true` побеждает. **Пустые правила → старый `FinaleResolver`** (защита corelib).
+- 7 финалов мигрированы в `content/activities/corelib.json` секцией `finaleRules`.
+- Подключено в `ActivityDetailHost` одной точкой — `resolveFinale(...)`.
+
+**Тесты:** +32.
+- `FinaleConditionTest` (20) — все типы, границы, детерминизм `RandomChance`.
+- `FinaleResolverParityTest` (12) — паритет старого и нового по каждому финалу,
+  падение на пустые правила, **8-й финал только данными**, приоритет важнее
+  порядка, SOLO == GROUP(1), два прогона идентичны.
+
+**Стражи corelib зелёные без правки ожиданий:** `QuestWalkthroughTest`,
+`FinaleBalanceTest`, `CorelibValidatorTest`, `CorelibWalkthroughUiTest`.
+
+**Отклонения от плана (обосновано):**
+- `Condition` уже занят условием **шага** (`TALK_TO`/`KILL`/`VISIT`).
+  Имя `Condition` в документе не годится — используются `FinaleCondition`/`FinaleRule`.
+- `FinaleSpec` уже существует как **декоративный** (строка-описание для author-lines).
+  Не тронут; новый тип называется `FinaleRule`.
+- Добавлены `TeamSumAtLeast` и `TeamSumAtLeastOffset` — без них правила
+  TOGETHER/CRACKED/ALMOST требуют прокидывать teamSum через `questStats`,
+  а это ложная зависимость резолвера от формы состояния.
+
+**Известная проблема (не регрессия):** `QuestMonteCarloTest` падает на
+`distribution is not degenerate` и `every finale is reachable`. Проверено
+через `git stash`: падает и **до** этой фазы — это баланс генератора
+случайного прохождения, а не резолвер. Задача отдельная.
 
 ## ФАЗА 4a — Panel Registry + ItemSource + ViewSwitcher + ImageView (4–5 дней). ДО 4b.
 1. ItemSource interface + QuestInventory (Map в questStats) + LinkedInventory (read-only:

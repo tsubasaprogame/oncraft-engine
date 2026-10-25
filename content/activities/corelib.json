@@ -1014,5 +1014,117 @@
       "Ты думаешь о дедлайне. Дедлайн не думает о тебе.",
       "Один монитор не выключился. Его свет ничего не освещает, но мешает."
     ]
-  }
+  },
+  "finaleRules": [
+    {
+      "id": "burned_out",
+      "priority": 100,
+      "finaleType": "BURNED_OUT",
+      "condition": { "type": "StatAbove", "stat": "burnout", "value": 100 },
+      "outcome": {
+        "title": "Сгорел",
+        "text": "Ты не дождался дедлайна. Ты упал раньше. Монитор горит. Ты — нет.",
+        "isSuccess": false
+      }
+    },
+    {
+      "id": "own",
+      "priority": 90,
+      "finaleType": "OWN",
+      "condition": {
+        "type": "And",
+        "all": [
+          { "type": "StatBetween", "stat": "burnout", "from": 75, "to": 100 },
+          { "type": "Not", "not": { "type": "FlagSet", "flag": "caught_lying_twice" } }
+        ]
+      },
+      "outcome": {
+        "title": "Свой",
+        "text": "Ты дошёл. Ты один. Ты выгорел. Ты не сдал. Ты — свой.",
+        "isSuccess": true
+      }
+    },
+    {
+      "id": "together",
+      "priority": 80,
+      "finaleType": "TOGETHER",
+      "condition": {
+        "type": "And",
+        "all": [
+          { "type": "TeamSumAtLeast" },
+          { "type": "FlagNotSet", "flag": "lied_something" },
+          { "type": "FlagNotSet", "flag": "caught_lying" },
+          { "type": "FlagNotSet", "flag": "stole_something" },
+          { "type": "FlagNotSet", "flag": "caught_stealing" }
+        ]
+      },
+      "outcome": {
+        "title": "Вместе",
+        "text": "Ты сдал. Они сдали. Никто не соврал. Это редкость. Это не награда. Это просто факт.",
+        "isSuccess": true
+      }
+    },
+    {
+      "id": "cracked",
+      "priority": 70,
+      "finaleType": "CRACKED",
+      "condition": {
+        "type": "And",
+        "all": [
+          { "type": "TeamSumAtLeast" },
+          {
+            "type": "Or",
+            "any": [
+              { "type": "FlagSet", "flag": "lied_something" },
+              { "type": "FlagSet", "flag": "caught_lying" },
+              { "type": "FlagSet", "flag": "stole_something" },
+              { "type": "FlagSet", "flag": "caught_stealing" }
+            ]
+          }
+        ]
+      },
+      "outcome": {
+        "title": "С трещиной",
+        "text": "Ты сдал. Кто-то — не ты — врал. Все получили результат. Один — с трещиной.",
+        "isSuccess": true
+      }
+    },
+    {
+      "id": "almost",
+      "priority": 60,
+      "finaleType": "ALMOST",
+      "condition": { "type": "TeamSumAtLeastOffset", "offset": 50 },
+      "outcome": {
+        "title": "Почти",
+        "text": "Ты почти. Не хватило одной ночи. Или одной правды. Или одного человека.",
+        "isSuccess": false
+      }
+    },
+    {
+      "id": "item_fail",
+      "priority": 50,
+      "finaleType": "ITEM_FAIL",
+      "condition": {
+        "type": "Not",
+        "not": { "type": "StatAbove", "stat": "minParam", "value": 0 }
+      },
+      "outcome": {
+        "title": "Провал по предмету",
+        "text": "Двое сдали. Один — нет. У одного параметр <25. Это не команда. Это двое и один.",
+        "isSuccess": false
+      }
+    },
+    {
+      "id": "dead_engine",
+      "priority": 0,
+      "finaleType": "DEAD_ENGINE",
+      "condition": { "type": "And", "all": [] },
+      "outcome": {
+        "title": "Мёртвый движок",
+        "text": "Заказчик ушёл. Без письма. Без объяснений. Просто тишина. corelib остаётся мёртвым. Ветка закрыта.",
+        "isSuccess": false
+      }
+    }
+  ]
+
 }
