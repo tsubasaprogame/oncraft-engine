@@ -76,12 +76,17 @@ object NpcBehavior {
         
         // 4. Decide next goal based on role and current state
         // TD-81: WaitAt (cooldown) — sticky goal, не перезаписывать до истечения
-        val currentGoal = state.goal
+        //
+        // ДЕФЕКТ 3 (2026-10-25): перед решением проверить, жива ли текущая цель.
+        // Живой ShipInSpace продолжал лететь к трупу или удалённому объекту.
+        val invalidated = invalidateDeadGoal(instanceId, state, registry, systemState, systemMap)
+        val stateForDecision = invalidated ?: state
+        val currentGoal = stateForDecision.goal
         val newGoal = if (currentGoal is NpcGoal.WaitAt && tick < currentGoal.untilTick) {
             // Cooldown не истёк — сохраняем WaitAt
             currentGoal
         } else {
-            decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng, isHostile, reputationResolver, pilotSkills)
+            decideNextGoal(role, stateForDecision, shipId, registry, systemState, systemMap, tick, rng, isHostile, reputationResolver, pilotSkills)
         }
 
         // 4b. TD-81 (6.2): синхронизация isFleeing по выбранному goal (порт поведения decideTrader,
@@ -136,6 +141,79 @@ object NpcBehavior {
         }
     }
     
+    /**
+     * Сбрасывает goal, если его цель больше не существует — иначе NPC
+     * «застревает»: летит к удалённому объекту или преследует мёртвый корабль
+     * и никогда не выбирает новую цель.
+     *
+     * Возвращает обновлённый state (уже записанный в registry) либо null,
+     * если goal валиден и менять нечего.
+     *
+     * `internal` — чтобы тесты могли позвать напрямую: при полном `update()`
+     * `decideNextGoal` в том же тике перезаписывает goal, и след сброса теряется.
+     *
+     * | Goal | Валиден, если |
+     * |---|---|
+     * | Pursue/Escort(X) | X есть в системе и жив |
+     * | TravelTo/DockAt/WaitAt/Landing(X) | объект X существует в карте |
+     * | FleeFrom(_, X) | X == null или объект X существует |
+     * | остальные | всегда валидны |
+     *
+     * Детерминизм: чистая проверка существования, без RNG и без времени.
+     */
+    internal fun invalidateDeadGoal(
+        instanceId: String,
+        state: NpcState,
+        registry: InstanceRegistry,
+        systemState: SystemState,
+        systemMap: StarSystem,
+    ): NpcState? {
+        val goal = state.goal
+        val lost = when (goal) {
+            is NpcGoal.Pursue -> systemState.findShip(goal.shipId)?.ship?.isAlive != true
+            is NpcGoal.Escort -> systemState.findShip(goal.shipId)?.ship?.isAlive != true
+            is NpcGoal.TravelTo -> !objectExists(systemMap, goal.objectId)
+            is NpcGoal.DockAt -> !objectExists(systemMap, goal.stationId)
+            is NpcGoal.WaitAt -> !objectExists(systemMap, goal.objectId)
+            is NpcGoal.Landing -> !objectExists(systemMap, goal.targetObjectId)
+            is NpcGoal.FleeFrom -> {
+                val tid = goal.targetObjectId
+                tid != null && !objectExists(systemMap, tid)
+            }
+            else -> false
+        }
+        if (!lost) return null
+
+        // Снимаем reservation с прежней цели — иначе она останется «занятой»
+        // мёртвым преследователем и другие пираты её проигнорируют.
+        if (goal is NpcGoal.Pursue) {
+            registry.getState(goal.shipId)
+                ?.takeIf { it.reservedBy == instanceId }
+                ?.let {
+                    registry.updateState(
+                        goal.shipId,
+                        it.copy(reservedBy = null, reservationExpiresTick = null),
+                    )
+                }
+        }
+
+        val cleared = state.copy(
+            goal = NpcGoal.Idle,
+            lastWaypointGoal = null,
+            isFleeing = false,
+        )
+        registry.updateState(instanceId, cleared)
+        return cleared
+    }
+
+    /** Существует ли объект карты (планета, луна, станция, jump point) с таким id. */
+    internal fun objectExists(map: StarSystem, id: String): Boolean {
+        if (map.findPlanet(id) != null) return true
+        if (map.findStation(id) != null) return true
+        if (map.jumpPoints.any { it.id == id || it.targetSystemId == id }) return true
+        return map.planets.any { it.findMoon(id) != null }
+    }
+
     /**
      * Throttling с jitter — со смещением по hash(instanceId).
      * TD-79b (фикс A2): goal-aware — в TravelTo чаще (5 тиков),

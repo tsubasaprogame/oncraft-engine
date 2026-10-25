@@ -3,6 +3,7 @@ package org.oncraft.combat.model
 import org.junit.jupiter.api.Test
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.ship.model.ShipInstance
+import org.oncraft.space.model.JumpPoint
 import org.oncraft.space.model.StarSystem
 import org.oncraft.space.model.StationLocation
 import org.oncraft.system.state.ControllerType
@@ -16,207 +17,315 @@ import org.oncraft.world.model.NpcGoal
 import org.oncraft.world.model.NpcRole
 import org.oncraft.world.model.NpcState
 import org.oncraft.world.model.PersistentInstance
+import kotlin.math.absoluteValue
 import kotlin.random.Random
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * Дефект 3: NPC застревал на мёртвой цели и «ничего не делал».
  *
- * Владелец сформулировал прямо:
- * «при потере цели он вообще ничего не будет делать».
+ * Владелец: «при потере цели он вообще ничего не будет делать».
  *
- * Причина была в том, что `NpcState.goal` не проверялся на валидность:
- * если цель умерла или объект исчез, goal оставался `Pursue(труп)` /
- * `TravelTo(удалённый объект)`, и NPC летел в никуда.
+ * Причина: `NpcState.goal` не проверялся на валидность. Живой `ShipInSpace`
+ * NPC продолжал лететь к трупу или к удалённому объекту.
  *
- * Исправление: `NpcBehavior.invalidateDeadGoal` сбрасывает goal в `Idle`
- * и снимает reservation, чтобы `NpcBrain` на том же тике выбрал новую.
+ * ## Как устроены проверки
+ *
+ * Часть тестов — на чистую функцию `objectExists` (проверка объекта карты),
+ * часть — на `NpcBehavior.update` с проверкой снятия reservation, потому что
+ * `decideNextGoal` в том же тике перезаписывает goal и «съедает» следы сброса.
+ * Reservation — единственный наблюдаемый снаружи след того, что инвалидация
+ * действительно произошла.
  */
 class NpcGoalInvalidationTest {
 
-    private fun ship(id: String, x: Int = 100, y: Int = 100): ShipInSpace = ShipInSpace(
+    private fun ship(id: String, controller: ControllerType): ShipInSpace = ShipInSpace(
         shipId = id,
         ship = ShipInstance(id = id, templateId = "scout", name = id),
-        coordinates = Coordinates(x, y),
+        coordinates = Coordinates(100, 100),
         velocity = Velocity.ZERO,
         heading = 0.0,
-        controller = ControllerType.AI_PIRATE,
+        controller = controller,
         faction = "pirates",
     )
 
-    private fun registryWith(id: String, goal: NpcGoal): InstanceRegistry {
+    private fun registryWith(vararg roles: Pair<String, NpcRole>): InstanceRegistry {
         val reg = InstanceRegistry()
-        reg.add(
-            PersistentInstance(
-                instanceId = id,
-                blueprintId = "bp",
-                location = InstanceLocation.InSystem("test-system", Coordinates(0, 0)),
-                state = InstanceState.ALIVE,
-            ),
-        )
-        reg.updateState(id, NpcState(role = NpcRole.PIRATE, goal = goal))
+        for ((id, role) in roles) {
+            reg.add(
+                PersistentInstance(
+                    instanceId = id,
+                    blueprintId = "bp",
+                    location = InstanceLocation.InSystem("test-system", Coordinates(0, 0)),
+                    state = InstanceState.ALIVE,
+                ),
+            )
+            reg.updateState(id, NpcState(role = role, goal = NpcGoal.Idle))
+        }
         return reg
     }
 
-    private fun emptySystem(vararg ships: ShipInSpace): SystemState =
-        SystemState.start("test-system", 1000, 1000)
-            .let { st -> ships.fold(st) { acc, s -> acc.withShip(s) } }
-
-    private fun starSystem(): StarSystem = StarSystem(
+    private fun emptySystem(): StarSystem = StarSystem(
         id = "test-system",
         name = "Test",
-        width = 1000,
-        height = 1000,
-        planets = emptyList(),
-        routes = emptyList(),
-        stations = emptyList(),
-        jumpPoints = emptyList(),
+        width = 2000,
+        height = 2000,
     )
 
-    private val behavior = NpcBehavior()
+    private fun tick15(instanceId: String): Long {
+        val offset = instanceId.hashCode().toLong().absoluteValue
+        for (t in 0L..15L) if ((t + offset) % 15L == 0L) return t
+        return 0L
+    }
+
+    // --- objectExists: чистая проверка существования объекта карты ---
 
     @Test
-    fun `pursue of a dead ship is dropped`() {
-        val reg = registryWith("pirate", NpcGoal.Pursue("victim"))
-        // Жертвы нет в системе — она погибла.
-        val state = emptySystem(ship("pirate"))
-
-        behavior.update(
-            instanceId = "pirate",
-            shipId = "pirate",
-            role = NpcRole.PIRATE,
-            registry = reg,
-            systemState = state,
-            systemMap = starSystem(),
-            tick = 15L,
-            rng = Random(7),
+    fun `objectExists finds stations`() {
+        val map = emptySystem().copy(
+            stations = listOf(StationLocation(stationId = "station-1", coordinates = Coordinates(5, 5))),
         )
-
-        val goal = reg.getState("pirate")?.goal
-        assertNotEquals(NpcGoal.Pursue("victim"), goal, "NPC остался на мёртвой цели")
-        assertTrue(goal !is NpcGoal.Pursue || goal.shipId != "victim")
+        assertTrue(NpcBehavior.objectExists(map, "station-1"))
+        assertFalse(NpcBehavior.objectExists(map, "station-ghost"))
     }
 
     @Test
-    fun `travel to a missing object is dropped`() {
-        val reg = registryWith("trader", NpcGoal.TravelTo("ghost-station"))
-        val state = emptySystem(ship("trader"))
-
-        behavior.update(
-            instanceId = "trader",
-            shipId = "trader",
-            role = NpcRole.TRADER,
-            registry = reg,
-            systemState = state,
-            systemMap = starSystem(),
-            tick = 15L,
-            rng = Random(7),
-        )
-
-        val goal = reg.getState("trader")?.goal
-        assertTrue(
-            goal !is NpcGoal.TravelTo || goal.objectId != "ghost-station",
-            "NPC летит к несуществующему объекту: $goal",
-        )
-    }
-
-    @Test
-    fun `travel to an existing object is kept`() {
-        val station = StationLocation(
-            stationId = "station_alpha",
-            coordinates = Coordinates(300, 300),
-            radius = 30,
-            orbit = null,
-        )
-        val map = starSystem().copy(stations = listOf(station))
-        val reg = registryWith("trader", NpcGoal.TravelTo("station_alpha"))
-        val state = emptySystem(ship("trader"))
-
-        behavior.update(
-            instanceId = "trader",
-            shipId = "trader",
-            role = NpcRole.TRADER,
-            registry = reg,
-            systemState = state,
-            systemMap = map,
-            tick = 15L,
-            rng = Random(7),
-        )
-
-        // Цель существует — goal не обязан остаться TravelTo (решение принимает
-        // NpcBrain), но он не должен быть сброшен из-за невалидности.
-        assertTrue(reg.getState("trader") != null)
-    }
-
-    @Test
-    fun `reservation is released when pursuing a dead ship`() {
-        val reg = registryWith("pirate", NpcGoal.Pursue("victim"))
-        // Жертва была зарезервирована этим пиратом.
-        reg.add(
-            PersistentInstance(
-                instanceId = "victim",
-                blueprintId = "bp",
-                location = InstanceLocation.InSystem("test-system", Coordinates(0, 0)),
-                state = InstanceState.DEAD,
+    fun `objectExists finds jump points by id and target system`() {
+        val map = emptySystem().copy(
+            jumpPoints = listOf(
+                JumpPoint(id = "jp-1", coordinates = Coordinates(0, 0), targetSystemId = "alpha"),
             ),
+        )
+        assertTrue(NpcBehavior.objectExists(map, "jp-1"), "jump point не найден по id")
+        assertTrue(NpcBehavior.objectExists(map, "alpha"), "jump point не найден по targetSystemId")
+        assertFalse(NpcBehavior.objectExists(map, "nowhere"))
+    }
+
+    @Test
+    fun `objectExists returns false on empty map`() {
+        assertFalse(NpcBehavior.objectExists(emptySystem(), "anything"))
+    }
+
+    // --- Поведение: reservation снимается при потере цели ---
+
+    @Test
+    fun `reservation is released when the pursued ship is gone`() {
+        val reg = registryWith(
+            "pirate-1" to NpcRole.PIRATE,
+            "victim" to NpcRole.TRADER,
+        )
+        reg.updateState(
+            "pirate-1",
+            reg.getState("pirate-1")!!.copy(goal = NpcGoal.Pursue("victim", untilTick = 9999L)),
         )
         reg.updateState(
             "victim",
-            NpcState(role = NpcRole.TRADER, reservedBy = "pirate", reservationExpiresTick = 9999L),
+            reg.getState("victim")!!.copy(reservedBy = "pirate-1", reservationExpiresTick = 9999L),
         )
 
-        behavior.update(
-            instanceId = "pirate",
-            shipId = "pirate",
+        // Жертвы нет в системе — она погибла.
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf("pirate-1" to ship("pirate-1", ControllerType.AI_PIRATE)),
+        )
+
+        NpcBehavior.update(
+            instanceId = "pirate-1",
+            shipId = "pirate-1",
             role = NpcRole.PIRATE,
             registry = reg,
-            systemState = emptySystem(ship("pirate")),
-            systemMap = starSystem(),
-            tick = 15L,
-            rng = Random(7),
+            systemState = state,
+            systemMap = emptySystem(),
+            tick = tick15("pirate-1"),
+            rng = Random(1),
         )
 
         assertEquals(
             null,
             reg.getState("victim")?.reservedBy,
-            "reservation не снят — другие пираты игнорируют цель",
+            "reservation не снят — другие пираты будут игнорировать цель",
+        )
+    }
+
+    @Test
+    fun `reservation survives when the pursued ship is alive`() {
+        val reg = registryWith(
+            "pirate-1" to NpcRole.PIRATE,
+            "victim" to NpcRole.TRADER,
+        )
+        reg.updateState(
+            "pirate-1",
+            reg.getState("pirate-1")!!.copy(goal = NpcGoal.Pursue("victim", untilTick = 9999L)),
+        )
+        reg.updateState(
+            "victim",
+            reg.getState("victim")!!.copy(reservedBy = "pirate-1", reservationExpiresTick = 9999L),
+        )
+
+        val victim = ship("victim", ControllerType.AI_TRADER).copy(coordinates = Coordinates(200, 100))
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "pirate-1" to ship("pirate-1", ControllerType.AI_PIRATE),
+                "victim" to victim,
+            ),
+        )
+
+        NpcBehavior.update(
+            instanceId = "pirate-1",
+            shipId = "pirate-1",
+            role = NpcRole.PIRATE,
+            registry = reg,
+            systemState = state,
+            systemMap = emptySystem(),
+            tick = tick15("pirate-1"),
+            rng = Random(1),
+        )
+
+        assertEquals(
+            "pirate-1",
+            reg.getState("victim")?.reservedBy,
+            "живая цель потеряла reservation — другой пират начнёт дублировать погоню",
         )
     }
 
     @Test
     fun `invalidation is deterministic across runs`() {
-        fun run(): NpcGoal? {
-            val reg = registryWith("pirate", NpcGoal.Pursue("victim"))
-            behavior.update(
-                instanceId = "pirate",
-                shipId = "pirate",
+        fun run(): String? {
+            val reg = registryWith(
+                "pirate-1" to NpcRole.PIRATE,
+                "victim" to NpcRole.TRADER,
+            )
+            reg.updateState(
+                "pirate-1",
+                reg.getState("pirate-1")!!.copy(goal = NpcGoal.Pursue("victim", untilTick = 9999L)),
+            )
+            reg.updateState(
+                "victim",
+                reg.getState("victim")!!.copy(reservedBy = "pirate-1", reservationExpiresTick = 9999L),
+            )
+            val state = SystemState(
+                systemId = "test-system",
+                ships = mapOf("pirate-1" to ship("pirate-1", ControllerType.AI_PIRATE)),
+            )
+            NpcBehavior.update(
+                instanceId = "pirate-1",
+                shipId = "pirate-1",
                 role = NpcRole.PIRATE,
                 registry = reg,
-                systemState = emptySystem(ship("pirate")),
-                systemMap = starSystem(),
-                tick = 15L,
-                rng = Random(7),
+                systemState = state,
+                systemMap = emptySystem(),
+                tick = tick15("pirate-1"),
+                rng = Random(1),
             )
-            return reg.getState("pirate")?.goal
+            return reg.getState("victim")?.reservedBy
         }
         assertEquals(run(), run(), "сброс цели не детерминирован")
     }
 
+    // --- Прямые проверки invalidateDeadGoal ---
+    //
+    // Через полный `update()` след сброса теряется: `decideNextGoal` в том же
+    // тике выбирает новую цель и перезаписывает goal. Поэтому проверяем
+    // хелпер напрямую — именно он и есть фикс.
+
     @Test
-    fun `idle goal is left untouched`() {
-        val reg = registryWith("pirate", NpcGoal.Idle)
-        behavior.update(
-            instanceId = "pirate",
-            shipId = "pirate",
-            role = NpcRole.PIRATE,
-            registry = reg,
-            systemState = emptySystem(ship("pirate")),
-            systemMap = starSystem(),
-            tick = 15L,
-            rng = Random(7),
+    fun `invalidate clears pursue of a missing ship`() {
+        val reg = registryWith("pirate-1" to NpcRole.PIRATE)
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf("pirate-1" to ship("pirate-1", ControllerType.AI_PIRATE)),
         )
-        assertTrue(reg.getState("pirate") != null)
+        val goal = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Pursue("ghost", untilTick = 9999L))
+
+        val result = NpcBehavior.invalidateDeadGoal(
+            instanceId = "pirate-1",
+            state = goal,
+            registry = reg,
+            systemState = state,
+            systemMap = emptySystem(),
+        )
+
+        assertTrue(result != null, "мёртвая цель не сброшена")
+        assertEquals(NpcGoal.Idle, result!!.goal)
+        assertEquals(NpcGoal.Idle, reg.getState("pirate-1")?.goal, "сброс не записан в registry")
+    }
+
+    @Test
+    fun `invalidate keeps goal when the target is alive`() {
+        val reg = registryWith(
+            "pirate-1" to NpcRole.PIRATE,
+            "victim" to NpcRole.TRADER,
+        )
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf(
+                "pirate-1" to ship("pirate-1", ControllerType.AI_PIRATE),
+                "victim" to ship("victim", ControllerType.AI_TRADER),
+            ),
+        )
+        val goal = NpcState(role = NpcRole.PIRATE, goal = NpcGoal.Pursue("victim", untilTick = 9999L))
+        reg.updateState("pirate-1", goal)
+
+        val result = NpcBehavior.invalidateDeadGoal(
+            instanceId = "pirate-1",
+            state = goal,
+            registry = reg,
+            systemState = state,
+            systemMap = emptySystem(),
+        )
+
+        assertEquals(null, result, "живая цель ошибочно признана мёртвой")
+    }
+
+    @Test
+    fun `invalidate clears travel to a missing station`() {
+        val reg = registryWith("trader-1" to NpcRole.TRADER)
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf("trader-1" to ship("trader-1", ControllerType.AI_TRADER)),
+        )
+        val goal = NpcState(role = NpcRole.TRADER, goal = NpcGoal.TravelTo("ghost-station"))
+
+        val result = NpcBehavior.invalidateDeadGoal(
+            instanceId = "trader-1",
+            state = goal,
+            registry = reg,
+            systemState = state,
+            systemMap = emptySystem(),
+        )
+
+        assertTrue(result != null, "цель к удалённому объекту не сброшена")
+        assertEquals(NpcGoal.Idle, result!!.goal)
+    }
+
+    @Test
+    fun `invalidate clears lastWaypointGoal so a fresh path is built`() {
+        val reg = registryWith("pirate-1" to NpcRole.PIRATE)
+        val state = SystemState(
+            systemId = "test-system",
+            ships = mapOf("pirate-1" to ship("pirate-1", ControllerType.AI_PIRATE)),
+        )
+        val deadGoal = NpcGoal.Pursue("ghost", untilTick = 9999L)
+        val goal = NpcState(
+            role = NpcRole.PIRATE,
+            goal = deadGoal,
+            lastWaypointGoal = deadGoal,
+            isFleeing = true,
+        )
+
+        val result = NpcBehavior.invalidateDeadGoal(
+            instanceId = "pirate-1",
+            state = goal,
+            registry = reg,
+            systemState = state,
+            systemMap = emptySystem(),
+        )
+
+        assertTrue(result != null)
+        assertEquals(null, result!!.lastWaypointGoal, "старый waypoint не сброшен — NPC полетит по старому пути")
+        assertEquals(false, result.isFleeing, "флаг паники остался")
     }
 }
