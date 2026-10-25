@@ -127,7 +127,7 @@ Living World — мир, который живёт без игрока. NPC ле
 | 0.1 | ~~`TickScheduler` — `ScheduledTask`, `TickAccumulator`, `TickIntervals`~~ ✅ **СДЕЛАНО 2026-10-24** | TD-88 | — | — |
 | 0.2 | `SimulationTier` (Active/Warm/Cold), `LodManager`, tier transitions — **СДЕЛАНО 2026-10-25**: `LodManager` + `WorldAggregateTicker` (`WorldTier` был готов раньше) | TD-20.7a | — | — |
 | 0.3 | `NpcDescriptor` — LOD-сущность: location, hullPercent, cargo, state, transit — **СДЕЛАНО 2026-10-25** (world-model; `hullPercent` добавлен в `NpcState`) | TD-20.7a | — | — |
-| 0.4 | `materialize`/`dematerialize` — **ЧАСТИЧНО**: материализация идёт через существующий `SystemSpawner.populate` (прибывшие из `InTransit`), отдельного метода нет | TD-20.7a | 1.5 | — |
+| 0.4 | `materialize`/`dematerialize` - ✅ **ЗАКРЫТО 2026-10-25**: материализация через `SystemSpawner.populate`, общая запись — `LodManager.dematerialize` + `SessionSlices.dematerializeSystem` (вызов на `onBack` и при прыжке) | TD-20.7a | 1.5 | - |
 
 **DoD:** NPC в Cold тике меняет `transit.progress` → при входе игрока в систему — материализуется в Active с правильным HP и грузом.
 

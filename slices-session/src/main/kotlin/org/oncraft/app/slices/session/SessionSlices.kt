@@ -56,6 +56,13 @@ data class SessionSlices(
     val sessionCache: SessionCacheStore,
     val sessionLoader: (String) -> FlightSession?,
     val aggregateTicker: AggregateTicker,
+    /**
+     * TD-20.7a: симуляция систем без игрока.
+     *
+     * Нужен снаружи для обратной записи состояния NPC при выходе из системы
+     * ([dematerializeSystem]) — иначе мир забывает урон и смену груза.
+     */
+    val lodManager: org.oncraft.world.engine.LodManager? = null,
     /** TD-230 Фаза 3.5: автосейв по событиям и по тикам. */
     val autoSaveCoordinator: org.oncraft.replay.save.AutoSaveCoordinator,
     val runtimeFactory: SystemRuntimeFactory,
@@ -331,6 +338,7 @@ data class SessionSlices(
                 sessionCache = sessionCache,
                 sessionLoader = sessionLoader,
                 aggregateTicker = aggregateTicker,
+                lodManager = lodManager,
                 autoSaveCoordinator = autoSaveCoordinator,
                 runtimeFactory = runtimeFactory,
                 activitySlices = activitySlices,
@@ -373,6 +381,22 @@ data class SessionSlices(
 
             playerEngine.restore(ps.copy(inventory = updated, version = ps.version + 1))
         }
+    }
+
+    /**
+     * Сохраняет состояние NPC активной системы в реестр при выходе игрока.
+     *
+     * Вызывать ДО того, как система перестанет быть активной (до выгрузки
+     * из кеша). Система берётся из кеша по id, поэтому вызывающему не нужно
+     * передавать её самому.
+     *
+     * @return сколько NPC записано (0 — система не загружена или пуста)
+     */
+    fun dematerializeSystem(systemId: String): Int {
+        val manager = lodManager ?: return 0
+        val session = sessionCache.get(systemId) ?: return 0
+        val sys = session as? org.oncraft.app.system.SystemSession ?: return 0
+        return manager.dematerialize(systemId, sys.state)
     }
 
     override fun close() {
