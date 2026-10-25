@@ -124,12 +124,40 @@ Living World — мир, который живёт без игрока. NPC ле
 
 | # | Задача | TD | Дней | Зависит от |
 |---|---|---|---|---|
-| 0.1 | `TickScheduler` — `ScheduledTask`, `TickAccumulator`, `TickIntervals` | TD-88 | 0.5 | — |
-| 0.2 | `SimulationTier` (Active/Warm/Cold), `LodManager`, tier transitions | TD-20.7a | 2 | 0.1 |
+| 0.1 | ~~`TickScheduler` — `ScheduledTask`, `TickAccumulator`, `TickIntervals`~~ ✅ **СДЕЛАНО 2026-10-24** | TD-88 | — | — |
+| 0.2 | `SimulationTier` (Active/Warm/Cold), `LodManager`, tier transitions | TD-20.7a | 2 | 0.1 ✅ |
 | 0.3 | `NpcDescriptor` — LOD-сущность: location, hullPercent, cargo, state, transit | TD-20.7a | 1 | 0.2 |
 | 0.4 | `LodManager.materialize()` / `dematerialize()` через `ShipFactory` | TD-20.7a | 1.5 | 0.2, TD-79b |
 
 **DoD:** NPC в Cold тике меняет `transit.progress` → при входе игрока в систему — материализуется в Active с правильным HP и грузом.
+
+> **Актуально на 2026-10-25.** `TickScheduler` готов и работает на двух потребителях
+> (`CombatTickTask`, `RepairDroidTask`). `LodManager` **не начат** — `AggregateTicker`
+> остаётся `NOOP`, мир без игрока не тикает. Это единственный незакрытый пункт
+> Playable Slice (см. [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) §4.1 п. 8).
+
+### Фаза 0.5 — Своё состояние NPC в решениях ✅ СДЕЛАНО 2026-10-25
+
+**Цель:** NPC перестают быть «слепыми» — HP, деньги и навыки влияют на выбор цели.
+
+До этой фазы `NpcContext.hp` был `null`, `credits` всегда 0, `PilotBlueprint.skills`
+не читались вообще. Решения принимались только по окружению.
+
+| Что | Где | Эффект |
+|---|---|---|
+| `NpcContext.hp` / `maxHp` / `hpFraction` | `NpcBehavior` → `self.ship.ship.hullHp` | раненый видит, что ранен |
+| `FleeConsideration` ×2.5 при HP < 30% | `NpcStateThresholds` | раненый бросает жертву и уходит |
+| `PursueConsideration` ×0.25 при HP < 30% | там же | раненый не лезет в драку |
+| `TradeConsideration` ×1.5 бедным / ×0.6 богатым | там же | нищий ищет работу, богатый не спешит |
+| потолок TRADE 0.45 под угрозой | там же | торговля больше не перебивает бегство |
+| `NpcContext.skills` из `EntityBlueprint.pilot.skills` | `SystemSession.pilotSkillsFor` (кэш) | опытный пилот патрулирует/преследует активнее |
+| `NpcEconomy.tick()` | `SystemSession` (ангар) | кредиты двигаются: бедный +, богатый − |
+| `NpcSpawnedEvent` | `SystemSpawner.populateHangars` | задел под `WorldEventEngine` |
+
+**Детерминизм:** экономика считается от `(instanceId, objectId, tick)`, а не от `Random` —
+иначе реплей (TD-230) расходился бы. Проверено тестами.
+
+**Не входит:** память, слухи, намерения (Фазы 3–6).
 
 ### Фаза 1 — Агрегированная симуляция (5–7 дней)
 

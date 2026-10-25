@@ -28,7 +28,27 @@ object TradeConsideration : Consideration {
     override fun score(ctx: NpcContext): Float {
         // Flee перебивает; если в flee — торговый интерес подавлен.
         if (ctx.fleeing) return 0f
-        return 0.5f
+
+        var score = 0.5f
+
+        // Бедный NPC ищет заработок активнее: ниже 100 кредитов «на ремонт не хватает».
+        if (ctx.credits < NpcStateThresholds.POOR_CREDITS) {
+            score *= NpcStateThresholds.POOR_TRADE_MULTIPLIER
+        } else if (ctx.credits > NpcStateThresholds.RICH_CREDITS) {
+            // Богатому заработок перестаёт быть мотивом, но торговлю не бросает.
+            score *= NpcStateThresholds.RICH_TRADE_MULTIPLIER
+        }
+
+        // Опытный торговец охотнее идёт по маршруту.
+        if (ctx.skill(NpcStateThresholds.SKILL_TRADING) >= NpcStateThresholds.SKILLED_THRESHOLD) {
+            score *= NpcStateThresholds.SKILLED_TRADE_MULTIPLIER
+        }
+
+        // Под угрозой торговля не должна перебивать бегство.
+        // Без этого ограничения множитель «бедный» (×1.5) поднимал TRADE выше
+        // FLEE у роли TRADER (веса 1.0 против 0.8), и перепуганный торговец
+        // спокойно летел к станции мимо пирата.
+        return score.coerceAtMost(NpcStateThresholds.TRADE_MAX_UNDER_THREAT)
     }
 
     override fun propose(ctx: NpcContext): NpcGoal? = proposeInternal(ctx)

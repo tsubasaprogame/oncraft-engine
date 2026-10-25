@@ -198,6 +198,7 @@ data class SessionSlices(
                 hullRegistry = registry.hull,
                 moduleRegistry = registry.module,
                 templateRegistry = registry.template,
+                eventBus = core.eventBus,
             )
             // TD-154: резолвер instanceId → templateId. ShipInstance не хранит
             // inventory — слот знает только moduleInstanceId, а шаблон лежит
