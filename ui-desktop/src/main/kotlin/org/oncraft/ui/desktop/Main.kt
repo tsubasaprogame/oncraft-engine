@@ -525,6 +525,10 @@ private fun OnCraftApp(
                     // Раз в 15 тиков обходим все системы, кроме текущей —
                     // NPC в них живут, летят и воюют без игрока.
                     root.session.aggregateTicker.tick(session.gameTime.tick)
+                    // Репутация затухает по игровым часам, не по wall clock:
+                    // +1 в час в сторону нуля, но не ниже планки −80.
+                    // Вызов идемпотентен — внутри хранится якорь последнего часа.
+                    root.session.tickReputationDecay(session.gameTime.totalHours.toLong())
                     val wp = sysSnap?.let { sys ->
                         if (sys.combatState == null) {
                             // c.2.7 fix: небоевой режим — тоже показываем флажок по target кораблѝ.
