@@ -20,13 +20,13 @@ import androidx.compose.ui.unit.IntSize
  * Не «FPS» — в headless-тестах его нет. Замеряется **время отрисовки
  * одного кадра** в миллисекундах; бюджет 60 fps — 16.6 мс.
  *
- * ## Модель корабля
+ * ## Координаты нормализованные
  *
- * Настоящие спрайты для 1000 объектов не нужны: стоимость отрисовки
- * определяется числом операций, а не содержимым картинки. Здесь
- * имитация «полного» корабля — спрайт + 3 слоя тени + 4 копии
- * контрового света + 8 частиц шлейфа, то есть 16 операций рисования,
- * как в реальном полном рендере.
+ * `BenchmarkShip.x/y` заданы в диапазоне 0..1 относительно viewport,
+ * а не в пикселях. Причина: `Modifier.size(1280.dp)` на Desktop может
+ * дать фактический канвас 1024px, и при жёстких пиксельных координатах
+ * центр экрана оказывался в другом месте — LOD считал дистанции
+ * от неверной точки и всегда возвращал FULL.
  */
 @Composable
 internal fun ShipLodBenchmark(
@@ -37,9 +37,18 @@ internal fun ShipLodBenchmark(
     Canvas(modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        ships.forEach { ship ->
+        // Корабли приходят в долях экрана — переводим в пиксели здесь,
+        // где фактический размер канваса уже известен.
+        val px = ships.map { BenchmarkShip(it.id, it.x * w, it.y * h) }
+        var culled = 0
+        var drawn = 0
+        px.forEach { ship ->
             val onScreen = isVisibleOnScreen(ship.x, ship.y, w, h)
-            if (!onScreen) return@forEach
+            if (!onScreen) {
+                culled++
+                return@forEach
+            }
+            drawn++
 
             val lod = if (useLod) {
                 lodFor(ship.x, ship.y, w, h, playerShipId = "", shipId = ship.id)
@@ -53,6 +62,7 @@ internal fun ShipLodBenchmark(
                 ShipLod.DOT -> drawDotShip(ship)
             }
         }
+        System.err.println("[BENCH] viewport=${w}x${h} drawn=$drawn culled=$culled useLod=$useLod")
     }
 }
 

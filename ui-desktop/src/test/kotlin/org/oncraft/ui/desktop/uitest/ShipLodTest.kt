@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.oncraft.ui.desktop.render.BenchmarkShip
 import org.oncraft.ui.desktop.render.ShipLod
 import org.oncraft.ui.desktop.render.ShipLodBenchmark
+import org.oncraft.ui.desktop.render.LodConfig
 import org.oncraft.ui.desktop.render.isVisibleOnScreen
 import org.oncraft.ui.desktop.render.lodFor
 import java.io.File
@@ -72,17 +73,25 @@ class ShipLodTest {
 
     @Test
     fun `ship near centre gets full detail`() {
-        assertEquals(ShipLod.FULL, lodFor(w / 2f + 100f, h / 2f, w, h, "me", "npc"))
+        assertEquals(
+            ShipLod.FULL,
+            lodFor(w / 2f + LodConfig.FULL_ENTER_PX - 50f, h / 2f, w, h, "me", "npc"),
+        )
     }
 
     @Test
     fun `mid distance drops to sprite only`() {
-        assertEquals(ShipLod.SPRITE, lodFor(w / 2f + 350f, h / 2f, w, h, "me", "npc"))
+        // Между порогами FULL и SPRITE — только спрайт, без эффектов.
+        val mid = (LodConfig.FULL_ENTER_PX + LodConfig.SPRITE_ENTER_PX) / 2f
+        assertEquals(ShipLod.SPRITE, lodFor(w / 2f + mid, h / 2f, w, h, "me", "npc"))
     }
 
     @Test
     fun `far distance drops to a dot`() {
-        assertEquals(ShipLod.DOT, lodFor(w - 5f, h - 5f, w, h, "me", "npc"))
+        assertEquals(
+            ShipLod.DOT,
+            lodFor(w / 2f + LodConfig.SPRITE_ENTER_PX + 100f, h / 2f, w, h, "me", "npc"),
+        )
     }
 
     @Test
@@ -90,7 +99,8 @@ class ShipLodTest {
         // При движении от центра детализация не должна улучшаться:
         // иначе на краю экрана рисовался бы полный рендер.
         val order = listOf(ShipLod.FULL, ShipLod.SPRITE, ShipLod.DOT)
-        val ladder = (0..700 step 25).map { d ->
+        val maxDist = (LodConfig.SPRITE_ENTER_PX + 200f).toInt()
+        val ladder = (0..maxDist step 25).map { d ->
             order.indexOf(lodFor(w / 2f + d, h / 2f, w, h, "me", "npc"))
         }
         assertEquals(ladder.sorted(), ladder, "LOD не монотонен")
@@ -99,11 +109,24 @@ class ShipLodTest {
     // --- Замеры ---
 
     private fun benchmarkShips(count: Int): List<BenchmarkShip> = List(count) { i ->
-        // Раскладываем с запасом больше экрана: часть обязана отсечься.
+        // Доли экрана: центр — 0.5. Три кольца вокруг центра так, чтобы
+        // на каждом уровне LOD было около трети кораблей. Пороги заданы
+        // в пикселях, поэтому переводим их в доли по высоте (720px):
+        // FULL до ~1.1 экрана, SPRITE до ~1.7, дальше DOT.
+        val ring = i % 3
+        val idx = i / 3
+        val perRing = (count + 2) / 3
+        val t = (idx + 0.5f) / perRing
+        val radius = when (ring) {
+            0 -> 0.20f + 0.45f * kotlin.math.sqrt(t)  // внутри экрана → FULL
+            1 -> 0.70f + 0.20f * kotlin.math.sqrt(t)  // на краю → SPRITE
+            else -> 1.00f + 0.40f * kotlin.math.sqrt(t) // за краем → DOT
+        }
+        val angle = idx * 2.39996f
         BenchmarkShip(
             id = "s$i",
-            x = (i % 40) * 40f - 200f,
-            y = (i / 40) * 40f - 200f,
+            x = 0.5f + kotlin.math.cos(angle) * radius,
+            y = 0.5f + kotlin.math.sin(angle) * radius,
         )
     }
 
