@@ -78,17 +78,43 @@ class NpcTransitArrivalTest {
         )
 
     private fun spawner(registry: InstanceRegistry) = SystemSpawner(
-        blueprints = BlueprintRegistry(),
+        blueprints = blueprintRegistry(),
         spawner = BlueprintSpawner(
-            templates = TemplateRegistry(),
+            templates = templateRegistry(),
             moduleRegistry = ModuleRegistry(),
             hullRegistry = HullRegistry(),
         ),
         instances = registry,
         hullRegistry = HullRegistry(),
         moduleRegistry = ModuleRegistry(),
-        templateRegistry = TemplateRegistry(),
+        templateRegistry = templateRegistry(),
     )
+
+    /**
+     * Шаблон и blueprint нужны материализации: `rebuildShip` ищет blueprint
+     * по `blueprintId` и возвращает null, если его нет. Пустые реестры
+     * делали тест тавтологичным — «не появился» проходило по любой причине.
+     */
+    private fun templateRegistry() = TemplateRegistry().apply {
+        register(
+            org.oncraft.template.model.ShipTemplate(
+                id = "scout", name = "Scout", description = "",
+                hullHp = 100, shieldHp = 0, maxFuel = 20,
+                cargoCapacity = 50, speed = 2,
+            )
+        )
+    }
+
+    private fun blueprintRegistry() = BlueprintRegistry().apply {
+        register(
+            org.oncraft.blueprint.model.EntityBlueprint(
+                id = "bp_trader",
+                kind = org.oncraft.blueprint.model.BlueprintKind.SHIP,
+                behavior = "trader",
+                ship = org.oncraft.blueprint.model.ShipBlueprint(templateId = "scout"),
+            )
+        )
+    }
 
     @Test
     fun `traveller arrives when arrivalTick elapsed, not when system is ticked`() {
@@ -201,6 +227,70 @@ class NpcTransitArrivalTest {
         }
 
         assertEquals(run(), run(), "детерминизм: одинаковый вход — одинаковый результат")
+    }
+
+    /**
+     * Главный сценарий владельца: «NPC улетают и нигде не появляются».
+     *
+     * `populate()` вызывается только при создании сессии. Если система уже
+     * в кеше, NPC из transit не появлялся никогда. Сессия сама должна
+     * материализовать его раз за ход через `materializeOne`.
+     */
+    @Test
+    fun `arrived npc appears in live session state`() {
+        val registry = InstanceRegistry()
+        registry.add(
+            traveller(arrivalTick = 100L).copy(
+                location = InstanceLocation.InSystem("sol", Coordinates(320, 240)),
+                state = InstanceState.ALIVE,
+            ),
+        )
+        val spawn = spawner(registry)
+        val session = SystemSession(
+            map = system(),
+            playerShipId = "player",
+            initialState = SystemState(systemId = "sol", tick = 0),
+            instanceRegistry = registry,
+            systemSpawner = spawn,
+            blueprintRegistry = blueprintRegistry(),
+        )
+
+        // Один ход — NPC из registry должен попасть в SystemState.
+        session.startTurn()
+        session.tick(1)
+
+        assertNotNull(
+            session.state.findShip("trader_1"),
+            "прибывший NPC обязан появиться в живом состоянии системы",
+        )
+    }
+
+    @Test
+    fun `materialization is idempotent - no duplicate ships`() {
+        val registry = InstanceRegistry()
+        registry.add(
+            traveller(arrivalTick = 100L).copy(
+                location = InstanceLocation.InSystem("sol", Coordinates(320, 240)),
+                state = InstanceState.ALIVE,
+            ),
+        )
+        val spawn = spawner(registry)
+        val session = SystemSession(
+            map = system(),
+            playerShipId = "player",
+            initialState = SystemState(systemId = "sol", tick = 0),
+            instanceRegistry = registry,
+            systemSpawner = spawn,
+            blueprintRegistry = blueprintRegistry(),
+        )
+
+        session.startTurn()
+        session.tick(1)
+        session.tick(1)
+        session.tick(1)
+
+        val count = session.state.ships.values.count { it.shipId == "trader_1" }
+        assertEquals(1, count, "повторная материализация не должна плодить дубликаты")
     }
 
     @Test

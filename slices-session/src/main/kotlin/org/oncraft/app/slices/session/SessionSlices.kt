@@ -278,6 +278,10 @@ data class SessionSlices(
                                 reputationResolver = ReputationResolver(registry.faction),
                                 lootRoller = lootRoller,
                                 blueprintRegistry = registry.blueprint,
+                                // Материализация прибывших: populate() идёт
+                                // только при создании сессии, а система
+                                // может быть уже в кеше.
+                                systemSpawner = systemSpawner,
                             )
                             session.weaponResolver = moduleWeaponResolver
                             session.aiProfileResolver = { factionId ->
