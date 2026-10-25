@@ -9,9 +9,17 @@ package org.oncraft.combat.model.ai
  */
 object NpcBrainLog {
 
-    /** Глобальный выключатель. */
+    /**
+     * Глобальный выключатель.
+     *
+     * По умолчанию **выключен**: при 50 NPC на систему лог пишется на каждый
+     * тик решения, это тысячи строк в секунду — и тормозит игру, и топит
+     * в консоли всё остальное.
+     * Включается флагом `-Doncraft.debug.npcBrain=true`.
+     */
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean =
+        System.getProperty("oncraft.debug.npcBrain", "false").toBoolean()
 
     /** Перехватчик (тесты/файл); null → println. */
     @Volatile

@@ -39,7 +39,6 @@ object FleeConsideration : Consideration {
 
     override fun score(ctx: NpcContext): Float {
         val threat = threatOf(ctx)
-        diagnoseThreat(ctx, "freighter--68bb195")
         logReputationDiagnostic(ctx, threat)
         if (threat == null) {
             // Угрозы нет — FLEE должен умереть, даже если NPC уже бежал.
@@ -212,26 +211,6 @@ object FleeConsideration : Consideration {
             .minByOrNull { distanceBetween(ship, it) }
             ?.shipId
     }
-
-    /** Diagnostic: log why freighter is not fleeing. */
-    private fun diagnoseThreat(ctx: NpcContext, shipId: String) {
-        if (ctx.self.ship.shipId != shipId) return
-        val ship = ctx.self.ship
-        val pirates = ctx.nearby.filter { it.shipId != ship.shipId && roleOf(it, ctx) == NpcRole.PIRATE }
-        if (pirates.isNotEmpty()) {
-            val hostileCount = pirates.count { ctx.hostile(ship.faction, it.faction) }
-            val nearCount = pirates.count { distanceBetween(ship, it) < THREAT_RADIUS }
-            val hostileNear = pirates.filter { ctx.hostile(ship.faction, it.faction) && distanceBetween(ship, it) < THREAT_RADIUS }
-            println("[FLEE-DEBUG] ${ship.shipId} piratesNear=${pirates.size} hostile=$hostileCount nearRadius=$nearCount hostileNear=${hostileNear.size}")
-            hostileNear.forEach {
-                val d = distanceBetween(ship, it)
-                println("[FLEE-DEBUG]   threat=${it.shipId} faction=${it.faction} dist=${d.toInt()} hostile=${ctx.hostile(ship.faction, it.faction)}")
-            }
-        } else {
-            println("[FLEE-DEBUG] ${ship.shipId} noPiratesNearby")
-        }
-    }
-
     private fun nearestHangarId(ctx: NpcContext): String? {
         // TD-81 (Фикс 2): приоритет целей побега — БЕЗ лун.
         //  1) станция (статична);

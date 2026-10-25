@@ -31,8 +31,15 @@ object NpcBrain {
         IdleConsideration
     )
 
-    /** Включить/выключить debug-логирование top-3 (по умолчанию — вкл., как просили). */
-    var debugEnabled: Boolean = true
+    /**
+     * Включить/выключить debug-логирование top-3.
+     *
+     * По умолчанию **выключено**: лог идёт на каждый тик решения для каждого
+     * NPC — при 50 NPC в системе это тысячи строк в секунду.
+     * Включать — `-Doncraft.debug.npcBrain=true`.
+     */
+    var debugEnabled: Boolean =
+        System.getProperty("oncraft.debug.npcBrain", "false").toBoolean()
 
     /**
      * Выбрать goal для NPC.
