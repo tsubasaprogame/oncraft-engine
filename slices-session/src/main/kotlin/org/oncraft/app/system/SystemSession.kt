@@ -61,6 +61,15 @@ class SystemSession(
     private val lootRoller: LootRoller = LootRoller(),
     private val blueprintRegistry: BlueprintRegistry = BlueprintRegistry(),
     /**
+     * Спонер для материализации прибывших NPC.
+     *
+     * `populate()` вызывается только при создании сессии — если система
+     * уже в кеше, NPC из transit не появлялся никогда. Сессия сама зовёт
+     * `materializeOne` раз за ход; без ссылки это невозможно.
+     * null — сессия без спонера (тесты и восстановление).
+     */
+    private val systemSpawner: SystemSpawner? = null,
+    /**
      * Кэш навыков пилотов по `blueprintId`.
      *
      * `BlueprintRegistry.all()` — линейный поиск, а `NpcBehavior.update`
@@ -450,6 +459,30 @@ class SystemSession(
             // Обновить поведение активных NPC (вне боя)
             // Важно: только в фазе RESOLVING, чтобы NPC не меняли мир во время планирования игрока
             if (instanceRegistry != null && worldPhase == WorldPhase.RESOLVING) {
+                // Прибывшие в эту систему, пока игрок уже в ней.
+                // `populate()` вызывается только при создании сессии;
+                // если система уже в кеше, NPC из transit не появлялся
+                // никогда — «улетает и нигде не появляется».
+                // materializeOne идемпотентен: для летящего возвращает null.
+                instanceRegistry.all()
+                    .filter { inst ->
+                        inst.location is InstanceLocation.InSystem &&
+                            (inst.location as InstanceLocation.InSystem).systemId == map.id &&
+                            inst.state == InstanceState.ALIVE &&
+                            state.findShip(inst.instanceId) == null
+                    }
+                    .sortedBy { it.instanceId } // детерминизм: порядок Map не гарантирован
+                    .forEach { inst ->
+                        val materialized = systemSpawner?.materializeOne(
+                            instanceId = inst.instanceId,
+                            systemId = map.id,
+                            seed = map.id.hashCode().toLong() + state.tick,
+                        )
+                        if (materialized != null) {
+                            state = state.withShip(materialized)
+                        }
+                    }
+
                 // Получить активные NPC инстансы в текущей системе
                 val activeNpcs = instanceRegistry.all().filter { inst ->
                     inst.location is InstanceLocation.InSystem &&
