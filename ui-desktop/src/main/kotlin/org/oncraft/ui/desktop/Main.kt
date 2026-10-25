@@ -557,14 +557,26 @@ private fun OnCraftApp(
                             worldState.combatLastDamage = 0
                         }
 
-                        // c.3.4: звук выѝтрела — на каждый новый shot игрока.
-                        val playerShots = shots.count { it.shooterId == sysSnap?.playerShipId }
-                        if (playerShots > worldState.combatShotsPlayedCount) {
-                            repeat(playerShots - worldState.combatShotsPlayedCount) {
-                                AudioEngine.play("audio/combat/laser.wav")
+                        // c.3.4 / TD-109c fix: звук выстрела — по одному в свой момент.
+                        //
+                        // Раньше все выстрелы игрока озвучивались разом при появлении
+                        // `combatShots`, хотя лучи теперь идут очередью (баг «звук играет
+                        // сразу»). Теперь звук привязан к `volleyElapsedTicks`, который
+                        // публикует `SystemMapView` в `worldState.volleyElapsedTicks`.
+                        val elapsedTicks = worldState.volleyElapsedTicks
+                        if (elapsedTicks < Float.MAX_VALUE) {
+                            val playerVolley = shots.filter { it.shooterId == sysSnap?.playerShipId }
+                            playerVolley.forEach { shot ->
+                                val key = shot.volleyIndex
+                                if (key in worldState.playedVolleyIndices) return@forEach
+                                if (elapsedTicks >= shot.delayTicks) {
+                                    AudioEngine.play("audio/combat/laser.wav")
+                                    worldState.playedVolleyIndices =
+                                        worldState.playedVolleyIndices + key
+                                }
                             }
                         }
-                        worldState.combatShotsPlayedCount = playerShots
+                        worldState.combatShotsPlayedCount = shots.count { it.shooterId == sysSnap?.playerShipId }
 
                         // c.3.4: звук попаданиѝ/взрыва по цели.
                         if (targetId != null) {
@@ -594,9 +606,10 @@ private fun OnCraftApp(
                             worldState.combatTargetHp = null
                         }
 
-                        // Еѝли игрок больше не ѝтрелѝл в ѝтом ходу — обнулим ѝчётчик длѝ ѝледующего RESOLVING.
+                        // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
                         if (sysSnap?.combatState?.isResolving != true) {
                             worldState.combatShotsPlayedCount = 0
+                            worldState.playedVolleyIndices = emptySet()
                         }
                     }
                     // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.

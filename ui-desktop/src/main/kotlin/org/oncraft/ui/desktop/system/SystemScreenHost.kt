@@ -78,6 +78,19 @@ internal fun SystemScreenHost(
         root.session.sessionLoader(systemId)
     }
 
+    // TD-109c fix: `worldPhase` живёт в домене как обычный `var`, а не Compose state.
+    // Опрашиваем его на каждом кадре и сообщаем UI о переходе — иначе после хода
+    // панель оружия остаётся на устаревшем плане (баг «не могу навестись»).
+    val phaseProbe = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(session) {
+        while (true) {
+            val sysPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
+            if (sysPhase != null) worldState.syncWorldPhase(sysPhase)
+            androidx.compose.runtime.withFrameNanos { }
+        }
+    }
+    @Suppress("UNUSED_EXPRESSION") phaseProbe.value
+
     // Синхронизировать galaxyEngine с этой системой
     LaunchedEffect(systemId) {
         val readyGalaxy = galaxyState as? GalaxyLoadState.Ready
@@ -148,6 +161,8 @@ internal fun SystemScreenHost(
             renderState = renderState,
             cameraState = cameraState,
             debugOverlay = debugOverlay,
+            // TD-109c fix: прогресс залпа нужен звуку в Main.kt.
+            onVolleyProgress = { worldState.volleyElapsedTicks = it },
             onBack = { navigateTo(Screen.Galaxy) },
             onWorldClick = { coords, celestialHit ->
                 // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ставится
