@@ -74,18 +74,23 @@
 Статус: фикс TD-154 + приёмка выполнены. `ModuleWeaponResolverTest` — 8 тестов,
 зелёные. См. шаг 0 в §4.
 
-### 3.2. Два источника истины для статов
-`ShipStatsRecomputer` пишет результаты **полями** `ShipInstance`:
-`speed`, `accel`, `turn`, `maxFuel`, `maxHullHp`, `maxShieldHp`,
-`interactionRadius`, `scannerPercent`, `grabRadius`, `pullSpeed`, `mass`, `maxMass`.
+### 3.2. Два источника статов — ЗАКРЫТО
+ShipStatsRecomputer пишет **оба места**, и это решено осознанно (не баг):
+- **Поля** ShipInstance: `speed`, `accel`, `turn`, `maxFuel`, `maxHullHp`,
+  `interactionRadius`, `scannerPercent`, `grabRadius`, `pullSpeed`, `mass`,
+  `maxMass` — быстрый доступ для рендера и UI.
+- **`ShipInstance.stats: Map<String, Int>`** — WC3-подобные редукции, которые
+  нельзя выразить полем: `shieldReduction`, `hullArmor`, `armor`,
+  `resistEnergy`/`resistKinetic`/`resistExplosive`, `repairRate`.
 
-При этом `damageReduction` и `repairRate` живут в **`ShipInstance.stats: Map<String, Int>`**:
-- `ShipInstance.takeDamage` читает `stats["damageReduction"]` (строка 44);
-- `CombatEngine.tick` читает `ship.stats["repairRate"]` (строка 70).
+**Конвейер урона (2026-10-24):** `DamagePipeline` принимает на вход
+проценты и плоские числа, а не пул HP:
+`щит % → сопротивление типу % → броня корпуса (число) → модули → hullHp`.
+`shieldHp`/`maxShieldHp` остались в модели **только ради сейвов v1** и в уроне
+не участвуют — не возвращать пул-щит.
 
-То есть часть бонусов — поля, часть — мапа. Для WC3-героя это ломается:
-«+2 к скорости» от предмета должно складываться с базой, а `speed` — поле,
-перезаписываемое целиком.
+Раньше тут был «два источника истины — баг». Разбор показал, что поля и мапа
+несут разные данные: первое — для отрисовки, второе — для расчётов.
 
 ### 3.3. `Map<String, Int>` без типа модификатора
 `ModuleBlueprint.stats` — плоская мапа. Нет `ADD` / `PERCENT` / `OVERRIDE`.

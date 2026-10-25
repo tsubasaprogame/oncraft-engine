@@ -44,8 +44,8 @@
 Не работает / не замкнуто:
 
 - **Living World:** Мир не живёт без игрока — NPC только в Active-системе. AggregateTicker = NOOP.
-- **Бой:** MVP, нет инерции per-ship, overdrive, per-weapon targeting (weaponTargets — заглушка), energy per-weapon.
-- **Экономика:** Static catalog, нет dynamic pricing, used goods, reputation gate для MarketSlices.
+- **Бой:** MVP. Работает: фазовая машина, per-weapon targeting (`weaponTargets`), энергия модулей, очередь залпа (TD-109c). Не сделано: effect-слой (TD-108a/b/c), PIERCE/SPLASH/CHAIN (TD-109b).
+- **Экономика:** рынок со скатами тиров и репутационным гейтом (`MarketAccess`), корпуса в продаже. Не сделано: dynamic pricing, used goods, restock.
 - **Co-op:** Только интерфейсы (MultiplayerEngineSingle), нет сетевого кода.
 - **Effect-слой:** TD-108a/b/c (EffectSpec, ActiveEffect, DamageDistributor) — 0 вхождений в проекте.
 - **Модули:** ShipStatsRecomputer перезаписывает поля целиком (не WC3-модель "+2 к скорости").
