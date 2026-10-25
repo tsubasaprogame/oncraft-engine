@@ -33,6 +33,11 @@ data class WeaponSpec @JsonCreator constructor(
      * Default UNKNOWN — старые данные читаются без миграции.
      */
     @JsonProperty("damageType") val damageType: DamageType = DamageType.UNKNOWN,
+    /**
+     * Эффект при попадании (TD-108b): «горит», «кровоточит».
+     * null — оружие не накладывает эффектов (большинство оружия).
+     */
+    @JsonProperty("applyEffect") val applyEffect: ApplyEffect? = null,
 ) {
     init {
         require(damage >= 0) { "WeaponSpec damage must be >= 0, got $damage" }

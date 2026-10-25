@@ -24,7 +24,15 @@ data class ShipInSpace(
     @JsonProperty("fractionalAccum") val fractionalAccum: Velocity = Velocity.ZERO,
     @JsonProperty("targetFloatX") val targetFloatX: Float? = null,
     @JsonProperty("targetFloatY") val targetFloatY: Float? = null,
-    @JsonProperty("pullingTowards") val pullingTowards: String? = null
+    @JsonProperty("pullingTowards") val pullingTowards: String? = null,
+    /**
+     * Длительные эффекты урона (TD-108b).
+     *
+     * Живут на корабле в пространстве, а не на `ShipInstance`: привязаны
+     * к ходам текущего боя. Пустой список = эффектов нет.
+     * Порядок стабилен (список, не Map) — детерминизм применения.
+     */
+    @JsonProperty("effects") val effects: List<DamageOverTime> = emptyList()
 ) {
     /**
      * Float-позиция корабля: coordinates + fractionalAccum.
@@ -68,4 +76,8 @@ data class ShipInSpace(
 
     fun withShip(newShip: ShipInstance): ShipInSpace =
         copy(ship = newShip)
+
+    /** Заменить список эффектов (уже отсортированный вызывающей стороной). */
+    fun withEffects(newEffects: List<DamageOverTime>): ShipInSpace =
+        copy(effects = newEffects)
 }

@@ -27,4 +27,9 @@ data class ResolvedWeapon(
     val initiative: Int = 0,
     /** Тип урона (решение 2026-10-24): корпус сопротивляется по-разному. */
     val damageType: String = "UNKNOWN",
+    /**
+     * TD-108b: эффект при попадании в формате `"BURN:2:3"` (тип:урон:тики).
+     * null — оружие не накладывает эффектов.
+     */
+    val applyEffect: String? = null,
 )

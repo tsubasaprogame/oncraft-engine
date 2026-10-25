@@ -47,6 +47,14 @@ data class Shot @JsonCreator constructor(
      * (`TickConfig.LOGIC_HZ`), и хардкод мс разошёлся бы с ней при смене.
      */
     @JsonProperty("delayTicks") val delayTicks: Int = 0,
+    /**
+     * TD-108b: эффект, который этот выстрел накладывает при попадании.
+     *
+     * Строки, а не объект `ApplyEffect`: `:combat-model` не зависит
+     * от `:blueprint-model`, а тащить его ради одного поля — лишняя
+     * связность. Формат: `"BURN:2:3"` (тип : урон : тики), null — нет эффекта.
+     */
+    @JsonProperty("applyEffect") val applyEffect: String? = null,
 ) {
     init {
         require(damage >= 0) { "Shot.damage must be >= 0, got $damage" }
