@@ -129,8 +129,8 @@ class LandingZoneTest {
     // --- Ближайшая точка посадки ---
 
     @Test
-    @DisplayName("ближайшая точка лежит на границе зоны со стороны корабля")
-    fun `nearest point is on the border towards the ship`() {
+    @DisplayName("ближайшая точка лежит ВНУТРИ зоны, а не на границе")
+    fun `nearest point is inside the zone, not on its border`() {
         val r = visualRadius(planetRadius)
         val farX = (planetX + r * 4).toInt()
         val s = session(farX, planetY)
@@ -141,11 +141,14 @@ class LandingZoneTest {
         val dist = kotlin.math.sqrt(
             ((point.x - planetX) * (point.x - planetX) + (point.y - planetY) * (point.y - planetY)).toDouble()
         )
-        // На границе (допуск 1 на округление до Int).
+        // 2026-10-26: точка — на доле радиуса (0.6), то есть заведомо ВНУТРИ —
+        // иначе автопилот останавливался на границе и `canLand`
+        // не срабатывал из-за округления координат.
         assertTrue(
-            kotlin.math.abs(dist - r) <= 1.5,
-            "точка должна лежать на границе зоны, dist=$dist r=$r",
+            dist <= r - 1.0,
+            "точка должна лежать ВНУТРИ зоны, dist=$dist r=$r",
         )
+        assertTrue(dist > r * 0.4, "точка не должна быть в самом центре, dist=$dist")
     }
 
     @Test

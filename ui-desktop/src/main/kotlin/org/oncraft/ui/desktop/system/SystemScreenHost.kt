@@ -424,13 +424,21 @@ internal fun SystemScreenHost(
                 val parentId = session.map.planets
                     .firstOrNull { p -> p.findMoon(targetId) != null }?.id
                 val sysNow = session as? org.oncraft.app.system.SystemSession
-                // Посадка в ЛЮБУЮ точку зоны (2026-10-25): автопилот ведём
-                // в ближайшую валидную точку ленд-зоны, а не в центр планеты.
-                // Центр — это один случай из многих: кликнув сбоку, игрок
-                // объезжал бы всю планету по кругу.
+                // Посадка в ЛЮБУЮ точку зоны (2026-10-26): автопилот ведём
+                // в точку ВНУТРИ ленд-зоны, а не в центр планеты и не на границу.
+                //
+                // Через `setAutopilotTarget` (а не `combatSetWaypoint`):
+                // `combatSetWaypoint` — боевой путь, он сбрасывается при
+                // смене фазы боя и не двигает корабль в PLANNING, из-за чего
+                // автопилот «не работал» вовсе.
                 val landingPoint = sysNow?.nearestLandingPoint(targetId)
                 if (sysNow != null && landingPoint != null) {
-                    sysNow.combatSetWaypoint(landingPoint)
+                    sysNow.setAutopilotTarget(
+                        org.oncraft.entity.model.Coordinates(
+                            landingPoint.x,
+                            landingPoint.y,
+                        )
+                    )
                     sysNow.startTurn()
                 } else {
                     session.setAutopilotTargetById(targetId)

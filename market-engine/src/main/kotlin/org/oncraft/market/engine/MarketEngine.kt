@@ -49,6 +49,7 @@ object MarketEngine {
             null -> Unit
             is MarketAccessBlock.TierTooLow -> return BuyResult.Locked
             is MarketAccessBlock.ReputationTooLow -> return BuyResult.ReputationTooLow
+            is MarketAccessBlock.MarketClosed -> return BuyResult.MarketClosed
             MarketAccessBlock.OfferMissing -> return BuyResult.NotFound
         }
 

@@ -27,8 +27,10 @@ import org.oncraft.event.model.EventListener
 import org.oncraft.market.engine.MarketEngine
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
+import org.oncraft.player.model.withReputation
 import org.oncraft.player.model.withShip
 import org.oncraft.reputation.engine.ReputationEngine
+import org.oncraft.reputation.model.ReputationThresholds
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.session.api.FlightSession
 import org.oncraft.world.engine.InstanceRegistry
@@ -72,6 +74,14 @@ data class SessionSlices(
     val lootRoller: LootRoller,
     val socialOrchestrator: SocialSessionOrchestrator,
     val reputationAdapter: ReputationEngineAdapter? = null,
+    /**
+     * TD-80: затухание репутации по игровым часам.
+     *
+     * Хранит якорь «до какого часа уже зачтено» — без него повторный
+     * вызов поднимал бы репутацию бесконечно (формула не идемпотентна).
+     * `null` — тесты без затухания (или старый сейв).
+     */
+    val reputationDecay: org.oncraft.reputation.engine.ReputationDecay? = null,
 ) : AutoCloseable {
     companion object {
         private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
@@ -274,7 +284,9 @@ data class SessionSlices(
                                 factionId?.let { registry.faction.get(it)?.aiProfile }
                                     ?.let { registry.aiProfile.get(it) }
                             }
-                            session.isHostile = { a, b -> registry.faction.isHostile(a, b) }
+                            session.isHostile = { a, b ->
+                                resolveHostility(registry, playerEngine, a, b)
+                            }
                             // TD-79b: фабрика корабля NPC при вылете из ангара.
                             session.npcShipFactory = { inst, coords ->
                                 systemSpawner.rebuildShip(inst, coords, kotlin.random.Random(systemSeed))
@@ -289,12 +301,18 @@ data class SessionSlices(
 
             // TD-80/3e-1: ReputationEngineAdapter — создаётся после sessionCache.
             // systemStateProvider ищет сессию по systemId из sessionCache.
-            val reputationAdapter = ReputationEngineAdapter(
+        val reputationAdapter = ReputationEngineAdapter(
                 engine = reputationEngine,
                 eventBus = core.eventBus,
                 instanceRegistry = instanceRegistry,
                 systemStateProvider = { systemId ->
                     sessionCache.get(systemId)?.state
+                },
+                // Синк в репутацию игрока: без него фракционные штрафы
+                // оседали только в relations NPC, и AI не видел вражды.
+                playerReputationSink = { factionId, delta ->
+                    playerEngine.adjustReputation(factionId, delta)
+                    Unit
                 }
             )
 
@@ -347,6 +365,7 @@ data class SessionSlices(
                 lootRoller = lootRoller,
                 socialOrchestrator = socialOrchestrator,
                 reputationAdapter = reputationAdapter,
+                reputationDecay = org.oncraft.reputation.engine.ReputationDecay(),
             )
         }
 
@@ -399,6 +418,32 @@ data class SessionSlices(
         return manager.dematerialize(systemId, sys.state)
     }
 
+    /**
+     * Применить затухание репутации по игровым часам.
+     *
+     * Вызывать перед любой проверкой вражды — иначе AI будет решать по
+     * устаревшим числам: игрок «отошёл» от убийства, но репутация не поднялась.
+     *
+     * @param currentHour игровой час (`GameTime.totalHours`)
+     * @return сколько фракций изменило значение
+     */
+    fun tickReputationDecay(currentHour: Long): Int {
+        val decay = reputationDecay ?: return 0
+        if (currentHour <= decay.lastDecayHour) return 0
+
+        var changed = 0
+        val snapshot = playerEngine.reputationSnapshot()
+        for ((factionId, value) in snapshot) {
+            val next = decay.tick(value, currentHour)
+            if (next != value) {
+                playerEngine.setReputation(factionId, next)
+                changed++
+            }
+        }
+        decay.markProcessed(currentHour)
+        return changed
+    }
+
     override fun close() {
         // Закрываем адаптер при уничтожении сессии.
         // SessionSlices создаётся один раз при старте игры (RootSlices.bootstrap),
@@ -406,4 +451,44 @@ data class SessionSlices(
         // адаптер корректно отпишется от EventBus.
         reputationAdapter?.close()
     }
+}
+
+/**
+ * Вражда между двумя фракциями с учётом репутации игрока.
+ *
+ * Два источника:
+ * 1. **Контент** (JSON фракций, поле `hostileTo`) — базовая матрица.
+ * 2. **Репутация игрока** — если одна из сторон — игрок.
+ *
+ * Почему репутация перевешивает контент для пары «игрок — фракция»:
+ * в `pirates.json` стоит `hostileTo: [..., "player"]`, то есть пираты
+ * формально враждебны игроку с первой секунды — весь район бросался на
+ * игрока после первого выстрела. Теперь атакуют только те, кто реально
+ * ненавидит игрока (`reputation <= HOSTILE`).
+ *
+ * Фракция против фракции остаётся по контенту — репутация игрока
+ * на это не влияет.
+ */
+internal fun resolveHostility(
+    registry: org.oncraft.app.slices.registry.RegistrySlices,
+    playerEngine: PlayerEngine,
+    a: String?,
+    b: String?,
+): Boolean {
+    if (a == null || b == null || a == b) return false
+
+    val contentHostile = registry.faction.isHostile(a, b)
+    val playerFaction = "player"
+    val other = when {
+        a == playerFaction -> b
+        b == playerFaction -> a
+        else -> null
+    }
+
+    // Фракция против фракции — только контент.
+    if (other == null) return contentHostile
+
+    // Игрок против фракции — решает репутация.
+    val reputation = playerEngine.reputationWith(other) ?: 0
+    return ReputationThresholds.isHostile(reputation)
 }

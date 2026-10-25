@@ -19,4 +19,13 @@ data class Success(
 
     /** TD-22 Ф3a: репутация у фракции-владельца рынка ниже требуемой. */
     data object ReputationTooLow : BuyResult
+
+    /**
+     * Фракция закрыла торговлю: репутация упала до порога
+     * [org.oncraft.reputation.model.ReputationThresholds.MARKET_BLOCK] или ниже.
+     *
+     * Отличие от [ReputationTooLow]: там не хватает допуска к топ-товару,
+     * а здесь закрыт весь рынок этой фракции.
+     */
+    data object MarketClosed : BuyResult
 }

@@ -10,6 +10,14 @@ data class ReputationContext(
     val playerId: String,
     val playerFactionId: String? = null,
     /**
+     * Фракция, к которой относится сам игрок (из `content/factions/player.json`).
+     *
+     * Нужна правилам, которые решают «был ли удар по игроку». Отдельно
+     * от [playerFactionId] не вводим: это одно и то же поле, а два
+     * источника истины уже дважды приводили к расхождениям.
+     */
+    val playerShipFaction: String? = playerFactionId,
+    /**
      * Свидетели события — NPC в той же системе, которые могут обновить factionOpinions.
      * Используется для factionOpinions: witness обновляет мнение о фракции attacker'а.
      * Пустой список = нет свидетелей (или witness system не подключена).

@@ -3,7 +3,7 @@
   "name": "Corsairs",
   "description": "Organized raiders with a code. They hold territory, tax traders instead of robbing them, and war with pirates over turf. Piracy, but professional.",
   "startingReputation": -20,
-  "hostileTo": ["pirates", "traders", "player"],
+  "hostileTo": ["pirates", "traders"],
   "alliedTo": [],
   "aiProfile": "corsair_calculated"
 }
