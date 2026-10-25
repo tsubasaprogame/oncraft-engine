@@ -80,13 +80,21 @@ class CombatEngine(
      * MVP: все выстрелы на первом тике RESOLVING. Всегда hit.
      * Post-MVP: per-tick, initiative, RNG.
      *
+     * TD-109c: выстрелы выстраиваются в очередь по `initiative` и получают
+     * `delayTicks`, чтобы визуал воспроизводил их по одному в пределах окна
+     * хода. Урон по-прежнему применяется сразу: разносится только картинка.
+     *
+     * @param resolutionTicksTotal длительность фазы RESOLVING в тиках
+     *   (`CombatState.resolutionTicksTotal`, сейчас 90 = 3 с при 30 Гц).
+     *   Именно в это окно укладывается весь залп.
      * @return Pair(новое состояние системы с уроном, список выстрелов для визуала)
      */
     fun resolveFire(
         systemState: SystemState,
         plans: Map<String, CombatPlan>,
         weaponResolver: WeaponResolver,
-        map: StarSystem
+        map: StarSystem,
+        resolutionTicksTotal: Int = DEFAULT_RESOLUTION_TICKS,
     ): Pair<SystemState, List<Shot>> {
         val rawShots = mutableListOf<Shot>()
 
@@ -131,8 +139,27 @@ class CombatEngine(
             compareByDescending<Shot> { it.initiative }.thenBy { it.shooterId }
         )
 
+        // TD-109c: очередь залпа.
+        //
+        // Весь залп раскладывается по окну разрешения хода равными шагами:
+        // при 6 выстрелах и 90 тиках шаг = 15 тиков (0.5 с), последний
+        // выстрел идёт на тике 75 — внутри окна, а не за его границей.
+        //
+        // `resolutionTicksTotal` может быть меньше числа выстрелов (20 оружий
+        // при 10 тиках) — тогда шаг станет 0 и несколько выстрелов совпадут
+        // по времени. Это допустимо: порядок всё равно задан `volleyIndex`,
+        // и визуал просто отрисует их в одном кадре, как было раньше.
+        val step = if (sorted.isEmpty()) {
+            0
+        } else {
+            (resolutionTicksTotal.coerceAtLeast(0)) / sorted.size
+        }
+        val queued = sorted.mapIndexed { index, shot ->
+            shot.copy(volleyIndex = index, delayTicks = index * step)
+        }
+
         var newState = systemState
-        for (s in sorted) {
+        for (s in queued) {
             val target = newState.findShip(s.targetId) ?: continue
             if (!target.ship.isAlive) continue
             val wasAlive = target.ship.isAlive
@@ -196,6 +223,19 @@ class CombatEngine(
             }
         }
 
-        return newState to sorted
+        return newState to queued
+    }
+
+    companion object {
+        /**
+         * Окно разрешения по умолчанию, тиков.
+         *
+         * Совпадает с `CombatState.resolutionTicksTotal` при настройках
+         * по умолчанию (`combatTickSeconds = 3.0`, `LOGIC_HZ = 30`).
+         * Параметр нужен только для тестов и для случаев, когда бой
+         * настроен иначе — вызывающая сторона обязана передать реальное
+         * значение из состояния боя.
+         */
+        const val DEFAULT_RESOLUTION_TICKS: Int = 90
     }
 }
