@@ -50,11 +50,11 @@ Living World — мир, который живёт без игрока. NPC ле
 
 | Компонент | Статус | Ключевые классы |
 |---|---|---|
-| **NPC AI** | ЗАКРЫТ (95%) | `NpcBrain`, `NpcState`, `NpcGoal` (7 вариантов), `Consideration`, `RoleWeights`, `PursueConsideration`, `decidePirate` |
+| **NPC AI** | Готово | `NpcBrain`, `NpcState`, `NpcGoal` (7 приоритетов), `Consideration` ×6, `RoleWeights`; **с 2026-10-25 HP/кредиты/навыки влияют на выбор** |
 | **Hangar cycle** | ЗАКРЫТ | `InstanceLocation.InHangar`, `NpcGoal.Landing/WaitInHangar/Takeoff`, `SystemSession.processHangarTransitions()`, `SystemSpawner.populateHangars()` |
 | **InstanceRegistry** | ЗАКРЫТ | `getState`/`updateState`/`flushDirty`, `byId`/`all()`, `PersistentInstance` |
 | **Reputation** | ЗАКРЫТ | `ReputationEngine` (4), `reputation` в `PlayerState:23`, `WitnessResolver` (158 вхождений) |
-| **Faction hostility** | ЧАСТИЧНО | `FactionRegistry.isHostile` есть, но в спавне не используется |
+| **Faction hostility** | ✅ **ПОДКЛЮЧЕНО** | `SessionSlices` прокидывает `faction.isHostile` → `SystemSession` → `NpcContext.isHostile`; используется в Flee/Pursue |
 | **Flight physics** | ЧАСТИЧНО | `autopilotTick` + `leadPositionFloat`, `ShipPhaseAlpha`, arrival mode |
 | **SystemSpawner** | ЧАСТИЧНО | `populate()`, `populateHangars()`, `npcShipFactory` |
 | **EventBus** | ЗАКРЫТ | 93+ подтипов `GameEvent`, `InMemoryEventBus` + `InMemoryEventStore` |
@@ -68,7 +68,7 @@ Living World — мир, который живёт без игрока. NPC ле
 | **NpcDescriptor** | НЕ НАЧАТ | TD-20.7a |
 | **Materialize/Dematerialize** | НЕ НАЧАТ | TD-20.7b |
 | **Aggregate combat** | НЕ НАЧАТ | TD-20.7b |
-| **TickScheduler** | НЕ НАЧАТ | TD-88 |
+| ~~**TickScheduler**~~ | ✅ **СДЕЛАНО 2026-10-24** — `CombatTickTask` + `RepairDroidTask` | TD-88 |
 | **Faction Wars** | НЕ НАЧАТ | TD-87 |
 | **Dynamic market** | НЕ НАЧАТ — **не здесь**, §6.1 | TD-22-f3 (владелец: [`ROADMAP.md`](ROADMAP.md) блок C) |
 | **Gossip/Memory** | НЕ НАЧАТ | TD-92/92b/92c |
