@@ -329,7 +329,9 @@ class SystemSession(
                             systemState = state,
                             plans = cs.plans,
                             weaponResolver = weaponResolver,
-                            map = map
+                            map = map,
+                            // TD-109c: окно залпа = фаза RESOLVING целиком.
+                            resolutionTicksTotal = cs.resolutionTicksTotal,
                         )
                         lastCombatShots = shots
                         fired

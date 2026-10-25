@@ -31,6 +31,22 @@ data class Shot @JsonCreator constructor(
     @JsonProperty("slotIndex") val slotIndex: Int = 0,
     /** Тип урона оружия (решение 2026-10-24). UNKNOWN — сопротивления нет. */
     @JsonProperty("damageType") val damageType: String = "UNKNOWN",
+    /**
+     * TD-109c: позиция в очереди залпа, 0 = первым.
+     *
+     * Заполняется в `resolveFire` после сортировки по `initiative`.
+     * Визуал воспроизводит выстрелы по этому индексу, а не все сразу.
+     */
+    @JsonProperty("volleyIndex") val volleyIndex: Int = 0,
+    /**
+     * TD-109c: задержка воспроизведения от старта хода, в тиках.
+     *
+     * Считается как `volleyIndex * (resolutionTicksTotal / shots.size)`,
+     * то есть весь залп укладывается ровно в окно разрешения хода.
+     * В тиках, а не в миллисекундах: частота симуляции — параметр
+     * (`TickConfig.LOGIC_HZ`), и хардкод мс разошёлся бы с ней при смене.
+     */
+    @JsonProperty("delayTicks") val delayTicks: Int = 0,
 ) {
     init {
         require(damage >= 0) { "Shot.damage must be >= 0, got $damage" }
