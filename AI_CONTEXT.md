@@ -1,9 +1,9 @@
-# OnCraft — AI Context (2026-10-23, v15.4)
+# OnCraft — AI Context (2026-10-25, v16.0)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-10-23 (v15.4). ЗАКРЫТЫ: INVENTORY шаг 0–2, CombatEngineResolveFireTest, WeaponFiredEvent fix, TD-219 (Tutorial), TD-220 (UI ChatLog/Buttons), TD-232/233/234 (UI Polish & Finale Fix), TD-22-reputation-adapter-leak, TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (задержка чата + фолбэк pendingChat), TD-22-Ф3a (рынок: тиры, репутация, корпуса).
+Обновлено: 2026-10-25 (v16.0). С прошлой ревизии закрыты: TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (чат), TD-22-Ф3a (рынок: тиры, репутация, корпуса), TD-109c (очередь залпа), а также полная переделка визуала космоса (LOD, куллинг, эффекты, спрайт-анимации).
+**1785 тестов, 0 падений.**
 Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
-1623 теста, 0 падений.
 
 ## TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
@@ -11,7 +11,7 @@
 Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 58 Gradle-модулей, **1461 тест в ~41 модуле, 0 падений** (169 TEST-*.xml). Демка играбельна.
+Состояние: 58 Gradle-модулей, **1785 тестов, 0 падений**. Демка играбельна: квест → награда → рынок → модуль → бой — проверено вживую.
 Фаза 2 (квест corelib) полностью переписана: 5 дней, 31 шаг, 7 внутренних финалов, социальный движок, система выгорания/энергии. 
 Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ (TD-110). Осталась только Activity-система.
 
@@ -42,14 +42,21 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 - **Терминал (UI):** Добавлен `VerticalScrollbar` с тёмной темой (`ScrollbarStyle`). Длинные тексты больше не обрезаются.
 - **Финал (UI):** При завершении квеста `activeActivity` становится `null`, но UI проверяет `PlayerState.flags` на наличие `finale_*`. Если финал есть, экран `QuestActivityScreen` продолжает отрисовываться для показа титров.
 
-**БОЕВОЙ ЦИКЛ — текущее состояние (2026-10-18)**
-- **Фазы:** `SystemSession.worldPhase` (`PLANNING`/`RESOLVING`) — **работают**. `startTurn()` — `SystemSession.kt:486`; auto-pause при `worldTickRemaining == 0`; `pauseAfterTurn` для отложенной паузы.
+**БОЕВОЙ ЦИКЛ — текущее состояние (2026-10-25)**
+- **Фазы:** `SystemSession.worldPhase` (`PLANNING`/`RESOLVING`) — работают. `startTurn()` — `SystemSession.kt`; auto-pause при `worldTickRemaining == 0`; `pauseAfterTurn` для отложенной паузы.
 - **Ход мира:** `TURN_TICKS` тиков в `RESOLVING`. Один тик = один тик хода.
-- **Ход боя:** `CombatState.tickRemaining` + `resolutionTicksTotal` (= `combatTickSeconds × TickConfig.LOGIC_HZ` = 3.0 × 30 = **90 тиков**). Резолв идёт внутри `SystemSession.tick()` (`:257-300`).
+- **Ход боя:** `CombatState.tickRemaining` + `resolutionTicksTotal` (= `combatTickSeconds × TickConfig.LOGIC_HZ` = 3.0 × 30 = **90 тиков**). Резолв идёт внутри `SystemSession.tick()`.
 - **Resolve-then-render:** `resolveFire` считает весь такт синхронно на первом тике `RESOLVING`, потом 90 тиков проигрывается анимация. **НЕ ПЕРЕДЕЛЫВАТЬ** (TD-157).
+- **Очередь залпа (TD-109c) — РАБОТАЕТ.** Все выстрелы хода = один пул, сортировка по `initiative` (убывание), `delayTicks = volleyIndex × (resolutionTicksTotal / n)`.
+  - **Разнесено только воспроизведение** (лучи + звук), урон мгновенный.
+  - Пример: 6 выстрелов, initiative 7..1 → тики 0,15,30,45,60,75 (500 мс).
+  - Мёртвая цель → выстрел пропускается, тайминги остальных не сдвигаются.
+  - Kill credit пишется в момент урона (`shooterId` = реальный стрелок).
 - **Регенерация hull:** раз в `regenIntervalTicks` (= `resolutionTicksTotal`) — TD-161.
-- **Оружие:** `ModuleWeaponResolver` + `instanceTemplateId` резолвер (TD-154, теста нет).
-- **Не сделано:** энергия/overdrive (20.2/20.4), повреждения модулей (20.3), effect-слой (TD-108a), per-weapon targeting (`weaponTargets` — заглушка).
+- **Оружие:** `ModuleWeaponResolver` + резолвер `moduleInstanceId` (TD-154, покрыто тестами).
+- **Per-weapon targeting (SR2):** `CombatPlan.weaponTargets[slotIndex]` — **РАБОТАЕТ**, не заглушка. `resolveFire` берёт цель на каждое оружие, откат на `plan.target`.
+- **Энергия модулей:** `allocation` 0..200%, форсаж >100% даёт износ. Выключенное/сломанное оружие не стреляет.
+- **Не сделано:** effect-слой (TD-108a/b/c), PIERCE/SPLASH/CHAIN (TD-109b).
 
 **ТЕРМИНАЛ КВЕСТА — UI (TD-164..TD-193)**
 Все в `ui-desktop/.../QuestActivityScreen.kt` + `ActivitySlices` / `SocialSessionOrchestrator`.
