@@ -85,6 +85,16 @@ class SystemSession(
      * а не начать её заново.
      */
     val commandLog: CommandLog = CommandLog(),
+    /**
+     * Приёмник событий перемещения NPC для UI.
+     *
+     * Слой домена не знает про Compose — он лишь сообщает «корабль ушёл
+     * туда-то». Без этого владелец видел только `stderr` и не понимал,
+     * куда деваются корабли.
+     *
+     * null — сессия без UI (тесты, реплей).
+     */
+    var transferNoticeSink: ((shipId: String, destination: String?, tick: Long) -> Unit)? = null,
 ) : FlightSession {
 
     /**
@@ -288,8 +298,12 @@ class SystemSession(
                         state = InstanceState.FLED
                     ))
                     System.err.println("[System] ${ship.shipId} → transit(goal) to ${goal.targetSystemId}")
+                    transferNoticeSink?.invoke(ship.shipId, goal.targetSystemId, state.tick)
                 } else {
                     System.err.println("[System] ${ship.shipId} despawned (left bounds)")
+                    // Молчаливое исчезновение читалось игроком как баг: «кто-то
+                    // даже исчез». Показываем в HUD с явной причиной.
+                    transferNoticeSink?.invoke(ship.shipId, null, state.tick)
                 }
                 s = s.withoutShip(ship.shipId)
             }
@@ -329,6 +343,7 @@ class SystemSession(
                         state = InstanceState.FLED
                     ))
                     System.err.println("[System] ${ship.shipId} escaped via jump point → $targetSystem")
+                    transferNoticeSink?.invoke(ship.shipId, targetSystem, state.tick)
                 }
                 s = s.withoutShip(ship.shipId)
             }

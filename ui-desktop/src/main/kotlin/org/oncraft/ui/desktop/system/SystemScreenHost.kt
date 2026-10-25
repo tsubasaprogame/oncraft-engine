@@ -34,6 +34,7 @@ import org.oncraft.ui.desktop.world.MapTool
 import org.oncraft.ui.desktop.world.NavigationState
 import org.oncraft.ui.desktop.world.QuestDialogueState
 import org.oncraft.ui.desktop.world.SystemViewState
+import org.oncraft.ui.desktop.world.TransferNotice
 import org.oncraft.ui.desktop.world.AppShellState
 
 /**
@@ -76,6 +77,24 @@ internal fun SystemScreenHost(
 ) {
     val session = remember(systemId) {
         root.session.sessionLoader(systemId)
+    }
+
+    // Лента прыжков/деспавнов в HUD: домен сообщает — UI показывает.
+    // Сбрасываем на смене сессии, чтобы не тащить события прошлой системы.
+    androidx.compose.runtime.DisposableEffect(session) {
+        (session as? org.oncraft.app.system.SystemSession)?.transferNoticeSink =
+            { shipId, destination, tick ->
+                worldState.addTransferNotice(
+                    TransferNotice(
+                        shipLabel = shipId.substringBefore('-').ifEmpty { shipId },
+                        destination = destination,
+                        tick = tick,
+                    )
+                )
+            }
+        onDispose {
+            (session as? org.oncraft.app.system.SystemSession)?.transferNoticeSink = null
+        }
     }
 
     // TD-109c fix: `worldPhase` живёт в домене как обычный `var`, а не Compose state.
@@ -288,6 +307,7 @@ internal fun SystemScreenHost(
             actionBlockReason = worldState.actionBlockReason,
             actionBlockKey = worldState.actionBlockKey,
             onActionBlockExpired = { worldState.actionBlockReason = null },
+            transferNotices = worldState.transferNotices,
             onToggleScanTool = {
                 // Эксклюзивный режим: сканер отключает оружие.
                 worldState.activeTool = if (
