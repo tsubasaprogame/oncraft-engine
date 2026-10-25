@@ -17,6 +17,7 @@
 | [HISTORY.md](HISTORY.md) | **История проекта** — что сделано по датам. Не план |
 | [LESSONS.md](LESSONS.md) | **Уроки и ловушки** — что уже ломалось и как не повторить |
 | [WORK-BREAKDOWN.md](WORK-BREAKDOWN.md) | **Фазы квестов 0–7** с деталями и зависимостями |
+| [TD-235-npc-comm.md](TD-235-npc-comm.md) | **Эфир и оклик** — NPC говорят в космосе (MVP 1–1.5 нед) |
 | [TD-REGISTRY.md](TD-REGISTRY.md) | **Реестр всех TD** — фактический статус каждого, проверенный по коду |
 | [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (подчинён бою и активности) |
