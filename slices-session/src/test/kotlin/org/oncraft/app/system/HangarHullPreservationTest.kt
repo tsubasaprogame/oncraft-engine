@@ -55,7 +55,7 @@ class HangarHullPreservationTest {
         return ShipInSpace(
             shipId = id,
             ship = base.copy(hullHp = hullHp, maxHullHp = maxHullHp),
-            coordinates = Coordinates(100, 100),
+            coordinates = Coordinates(500, 500),
             velocity = Velocity.ZERO,
             heading = 0.0,
             controller = ControllerType.AI_PIRATE,
@@ -113,9 +113,9 @@ class HangarHullPreservationTest {
             instanceRegistry = reg,
             eventBus = null,
         )
-
+        // Полный ход: finalizeNpcAnimations срабатывает при возврате в PLANNING.
         session.startTurn()
-        session.tick(5)
+        session.tick(SystemSession.TURN_TICKS)
 
         val state = reg.getState("pirate-1")
         assertNotNull(state, "состояние NPC должно существовать")
@@ -156,9 +156,9 @@ class HangarHullPreservationTest {
             instanceRegistry = reg,
             eventBus = null,
         )
-
+        // Полный ход: finalizeNpcAnimations срабатывает при возврате в PLANNING.
         session.startTurn()
-        session.tick(5)
+        session.tick(SystemSession.TURN_TICKS)
 
         assertEquals(100, reg.getState("pirate-2")?.hullPercent)
     }
@@ -205,9 +205,9 @@ class HangarHullPreservationTest {
             instanceRegistry = reg,
             eventBus = null,
         )
-
+        // Полный ход: finalizeNpcAnimations срабатывает при возврате в PLANNING.
         session.startTurn()
-        session.tick(5)
+        session.tick(SystemSession.TURN_TICKS)
 
         assertEquals(
             0,

@@ -92,7 +92,17 @@ class SystemSpawner(
         rng: Random
     ): ShipInSpace? {
         val loc = inst.location as? InstanceLocation.InSystem ?: return null
-        return rebuildShip(inst, loc.coordinates, rng)
+        // Дефект 2: если известна последняя позиция из dematerialize —
+        // ставим NPC туда, а не в координаты локации (те могли устареть).
+        val st = instances.getState(inst.instanceId)
+        val lx = st?.lastX
+        val ly = st?.lastY
+        val pos = if (lx != null && ly != null) {
+            Coordinates(lx, ly)
+        } else {
+            loc.coordinates
+        }
+        return rebuildShip(inst, pos, rng)
     }
 
     /**
@@ -125,12 +135,16 @@ class SystemSpawner(
             )
         } else rawShip
 
-        // TD-22-hull-slots fix: NPC появляется полностью здоровым.
-        // recompute не лечит вверх (для игрока — правильно), но при spawn NPC
-        // hullHp/shieldHp из template = 100/50, а max — из hull+модулей (180/170).
+        // TD-22-hull-slots fix: при сборке корабля HP берётся из hull+модулей.
+        //
+        // АБЬЮЗ-фикс (2026-10-25): раньше здесь было безусловное лечение
+        // до максимума — раненый NPC садился в ангар и вылетал невредимым.
+        // Теперь прочность восстанавливается из `NpcState.hullPercent`,
+        // которую записывает посадка. 100% (дефолт) = свежий корабль.
+        val percent = instances.getState(inst.instanceId)?.hullPercent ?: 100
         val healed = recomputed.copy(
-            hullHp = recomputed.maxHullHp,
-            shieldHp = recomputed.maxShieldHp,
+            hullHp = org.oncraft.world.model.HullPercent.toHp(percent, recomputed.maxHullHp),
+            shieldHp = org.oncraft.world.model.HullPercent.toHp(percent, recomputed.maxShieldHp),
         )
 
         val shipWithId = healed.copy(id = inst.instanceId)
