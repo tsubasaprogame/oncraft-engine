@@ -190,13 +190,20 @@ class LodManager(
             val instance = registry.byId(shipId) ?: continue
             val state = registry.getState(shipId) ?: NpcState()
 
-            val percent = if (ship.ship.maxHullHp > 0) {
-                (ship.ship.hullHp.toLong() * 100L / ship.ship.maxHullHp).toInt().coerceIn(0, 100)
-            } else {
-                0
-            }
+            // АБЬЮЗ-фикс и дефект 2: сохранить и прочность, и позицию.
+            // Без позиции при повторном входе `SystemSpawner.populate`
+            // раскладывает NPC заново — мир «забывает» где кто стоял.
+            val percent = org.oncraft.world.model.HullPercent
+                .fromHp(ship.ship.hullHp, ship.ship.maxHullHp)
 
-            registry.updateState(shipId, state.copy(hullPercent = percent))
+            registry.updateState(
+                shipId,
+                state.copy(
+                    hullPercent = percent,
+                    lastX = ship.coordinates.x,
+                    lastY = ship.coordinates.y,
+                ),
+            )
             registry.update(
                 instance.withState(
                     if (percent == 0) InstanceState.DEAD else InstanceState.ALIVE,
