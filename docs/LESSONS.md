@@ -157,6 +157,18 @@ perspective = d / (d - v.z)   // ✅ при камере на +z
 `ui.market.tab_hulls` встречался дважды. Правка `.properties` через PowerShell
 добавляет BOM и меняет CRLF — править `edit_file` по ASCII-якорю.
 
+### Молчаливый stub при ошибке парсинга
+
+`FileGalaxySource.loadSystemOrStub` ловит **все** исключения и возвращает stub:
+система теряет планеты и jump points **без единого сообщения**.
+
+Так пропала первая попытка убрать `coordinates` из JSON: `JumpPoint.coordinates`
+был non-nullable без default → `MissingKotlinParameterException` → stub →
+система без прыжков, и ни один тест не покраснел.
+
+**Правило:** если сериализуемое поле может отсутствовать в контенте — дать ему
+`default value`. И: `catch (Exception)` без лога — это будущая невидимая поломка.
+
 ---
 
 ## 7. Известные баги
