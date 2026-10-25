@@ -2,6 +2,7 @@ package org.oncraft.world.engine
 
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.system.state.SystemState
 import org.oncraft.world.model.HangarLocation
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
@@ -57,10 +58,18 @@ class LodManager(
      *
      * Перелёты сюда не входят: они не принадлежат ни одной системе,
      * пока не прибудут.
+     *
+     * ## Порядок стабильный
+     *
+     * Список отсортирован по `instanceId`. Реестр хранит NPC в `Map`, и без
+     * сортировки порядок зависел бы от истории вставок — а от него зависят
+     * агрегатные бои (`maxByOrNull` при равной силе) и вывод тестов.
+     * Правило проекта (TD-230): порядок обхода должен быть воспроизводим.
      */
     fun descriptorsFor(systemId: String): List<NpcDescriptor> =
         registry.alive()
             .filter { instance -> systemOf(instance.location) == systemId }
+            .sortedBy { it.instanceId }
             .map(::toDescriptor)
 
     /**
@@ -139,6 +148,63 @@ class LodManager(
             killed = killed,
             battles = battles,
         )
+    }
+
+    /**
+     * Обратная запись: сохранить состояние NPC из активной системы в реестр.
+     *
+     * ## Зачем нужна
+     *
+     * Без неё мир «забывает» всё, что произошло, пока игрок был в системе:
+     * NPC получали урон, тратили и зарабатывали кредиты — а при выходе
+     * дескрипторы оставались с прежними значениями. Вернувшись, игрок видел
+     * целых пиратов, которых только что добивал.
+     *
+     * ## Что переносится
+     *
+     * | Поле | Источник |
+     * |---|---|
+     * | `hullPercent` | `ShipInstance.hullHp / maxHullHp`, целочисленно |
+     * | `cargo`, `credits`, `goal` | уже в `NpcState` — их пишет `NpcBehavior` в живой системе |
+     * | `status` | `DEAD`, если `hullHp == 0` |
+     *
+     * Груз и кредиты НЕ перечитываются из `ShipInstance`: в `ShipInstance`
+     * их нет, владелец — `NpcState`. Переносить нечего, восстанавливать не нужно.
+     *
+     * ## Детерминизм
+     *
+     * Обход идёт в **отсортированном по instanceId порядке**, а не в порядке
+     * `Map` — иначе набор дескрипторов после двух одинаковых прогонов мог бы
+     * отличаться порядком, и рефлексия реплея (TD-230) расходилась бы.
+     * Плавающей арифметики нет: процент считается целочисленно.
+     *
+     * @return сколько NPC записано
+     */
+    fun dematerialize(systemId: String, systemState: SystemState): Int {
+        if (systemId.isBlank()) return 0
+
+        var written = 0
+        val ids = systemState.ships.keys.sorted()
+        for (shipId in ids) {
+            val ship = systemState.ships[shipId] ?: continue
+            val instance = registry.byId(shipId) ?: continue
+            val state = registry.getState(shipId) ?: NpcState()
+
+            val percent = if (ship.ship.maxHullHp > 0) {
+                (ship.ship.hullHp.toLong() * 100L / ship.ship.maxHullHp).toInt().coerceIn(0, 100)
+            } else {
+                0
+            }
+
+            registry.updateState(shipId, state.copy(hullPercent = percent))
+            registry.update(
+                instance.withState(
+                    if (percent == 0) InstanceState.DEAD else InstanceState.ALIVE,
+                ),
+            )
+            written++
+        }
+        return written
     }
 
     /** Собирает дескриптор из реестра. */

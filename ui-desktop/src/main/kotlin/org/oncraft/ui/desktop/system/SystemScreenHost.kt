@@ -109,6 +109,12 @@ internal fun SystemScreenHost(
             if (restored is Result.Failure) {
                 System.err.println("[Galaxy] restore failed: ${restored.error.message}")
             } else {
+                // TD-20.7a: прыжок = выход из ПРЕЖНЕЙ системы. Сохраняем её NPC
+                // в дескрипторы до того, как она перестанет быть активной.
+                if (fromSystemId.isNotBlank() && fromSystemId != systemId) {
+                    runCatching { root.session.dematerializeSystem(fromSystemId) }
+                        .onFailure { System.err.println("[LOD] dematerialize failed: ${it.message}") }
+                }
                 // TD-21: публикация SystemJumpedEvent для Activity progress.
                 if (fromSystemId.isNotBlank() && fromSystemId != systemId) {
                     root.core.eventBus.publish(
@@ -163,7 +169,13 @@ internal fun SystemScreenHost(
             debugOverlay = debugOverlay,
             // TD-109c fix: прогресс залпа нужен звуку в Main.kt.
             onVolleyProgress = { worldState.volleyElapsedTicks = it },
-            onBack = { navigateTo(Screen.Galaxy) },
+            // TD-20.7a: перед выходом из системы сохраняем состояние NPC
+            // в дескрипторы — иначе урон и смена груза забываются.
+            onBack = {
+                runCatching { root.session.dematerializeSystem(systemId) }
+                    .onFailure { System.err.println("[LOD] dematerialize failed: ${it.message}") }
+                navigateTo(Screen.Galaxy)
+            },
             onWorldClick = { coords, celestialHit ->
                 // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ставится
                 // через ПКМ → «Атаковать». Посадка — ПКМ → «Сесть».
