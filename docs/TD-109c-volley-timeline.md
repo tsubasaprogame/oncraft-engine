@@ -1,7 +1,7 @@
 # TD-109c: Volley Timeline — очередь залпа по инициативе
 
 Дата: 2026-10-25
-Статус: **НЕ НАЧАТ**
+Статус: **РЕАЛИЗОВАНО** (2026-10-25) — модель, движок и визуал очереди; 7 тестов в `VolleyTimelineTest`.
 Связь: `COMBAT-ROADMAP.md` §5, `TD-88-tick-scheduler.md`, `TD-109b-combat-targeting.md`
 
 ---
