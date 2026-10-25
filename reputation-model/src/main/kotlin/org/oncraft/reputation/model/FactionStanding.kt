@@ -6,7 +6,8 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * Расширенная модель отношения игрока к фракции.
  * Дополняет PlayerState.reputation простой Map<String, Int>.
  *
- * reputation: -100..+100 (те же границы, что у NpcRelation).
+ * reputation: -200..+100 — см. [ReputationThresholds] про то, почему нижняя
+ * граница глубже обычной сотни.
  * lastChangeTick: когда последний раз менялась.
  * history: последние N изменений (для LLM и UI).
  */
@@ -18,11 +19,13 @@ data class FactionStanding(
 ) {
     init {
         require(factionId.isNotBlank()) { "factionId must not be blank" }
-        require(reputation in -100..100) { "reputation must be in [-100, 100], got $reputation" }
+        require(reputation in ReputationThresholds.MIN..ReputationThresholds.MAX) {
+            "reputation must be in [${ReputationThresholds.MIN}, ${ReputationThresholds.MAX}], got $reputation"
+        }
     }
 
     fun adjusted(delta: Int, tick: Long, reason: String): FactionStanding {
-        val newRep = (reputation + delta).coerceIn(-100, 100)
+        val newRep = ReputationThresholds.clamp(reputation + delta)
         val newHistory = (history + ReputationDelta(mapOf(factionId to delta), reason))
             .takeLast(10)
         return copy(
@@ -32,16 +35,15 @@ data class FactionStanding(
         )
     }
 
-    /** Уровень отношения для UI/логики. */
+    /** Уровень отношения для UI/логики. Границы — из [ReputationThresholds]. */
     fun tier(): StandingTier = when {
-        reputation >= 60 -> StandingTier.ALLIED
-        reputation >= 20 -> StandingTier.FRIENDLY
-        reputation > -20 -> StandingTier.NEUTRAL
-        reputation > -60 -> StandingTier.UNFRIENDLY
-        else -> StandingTier.HOSTILE
+        ReputationThresholds.isHostile(reputation) -> StandingTier.HOSTILE
+        ReputationThresholds.isMarketBlocked(reputation) -> StandingTier.UNFRIENDLY
+        ReputationThresholds.isFriendly(reputation) -> StandingTier.FRIENDLY
+        else -> StandingTier.NEUTRAL
     }
 }
 
 enum class StandingTier {
-    ALLIED, FRIENDLY, NEUTRAL, UNFRIENDLY, HOSTILE
+    FRIENDLY, NEUTRAL, UNFRIENDLY, HOSTILE
 }

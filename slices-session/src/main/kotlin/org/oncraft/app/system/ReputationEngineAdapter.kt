@@ -16,6 +16,7 @@ import org.oncraft.reputation.engine.rules.TradeWitnessRule
 import org.oncraft.reputation.engine.rules.WeaponFiredRule
 import org.oncraft.reputation.model.ReputationContext
 import org.oncraft.reputation.model.ReputationDelta
+import org.oncraft.reputation.model.ReputationThresholds
 import org.oncraft.reputation.model.WitnessRef
 import org.oncraft.system.state.SystemState
 import org.oncraft.world.engine.InstanceRegistry
@@ -44,7 +45,18 @@ class ReputationEngineAdapter(
     private val engine: ReputationEngine,
     private val eventBus: EventBus,
     private val instanceRegistry: InstanceRegistry,
-    private val systemStateProvider: (systemId: String) -> SystemState?
+    private val systemStateProvider: (systemId: String) -> SystemState?,
+    /**
+     * Куда писать штрафы/награды фракций игрока.
+     *
+     * `PlayerState.reputation` — единственный источник истины о том, как
+     * относятся к игроку фракции. Раньше адаптер писал только в relations
+     * NPC (`InstanceRegistry`), и репутация игрока оставалась пустой —
+     * поэтому AI не мог отличить врага от нейтрала.
+     *
+     * `null` — допустимо (тесты без игрока): тогда пишем только в registry.
+     */
+    private val playerReputationSink: ((factionId: String, delta: Int) -> Unit)? = null,
 ) : AutoCloseable {
 
     private val unsubscribers = mutableListOf<() -> Unit>()
@@ -379,21 +391,36 @@ class ReputationEngineAdapter(
     }
 
     /**
-     * Применить ReputationDelta к InstanceRegistry.
-     * Для каждого actorId → delta: обновить relations (personal reputation).
+     * Применить ReputationDelta.
      *
-     * factionOpinions будет заполнен отдельной под-фазой (3e-5+).
-     * Сейчас пишем в relations (personal), что является partial implementation.
+     * Два адресата:
+     * 1. **Фракция игрока** (`PlayerState.reputation`) — основной канал:
+     *    именно по нему AI решает, враждебен ли игрок фракции, и по нему
+     *    же закрываются рынки.
+     * 2. **Личные relations NPC** — для тех правил, что пишут instanceId
+     *    в качестве ключа.
+     *
+     * Ключ дельты может быть как `factionId`, так и `instanceId` — проверяем
+     * оба, чтобы не зависеть от того, какой канал выбрало правило.
      */
     private fun applyDeltas(deltas: List<ReputationDelta>) {
         for (delta in deltas) {
             if (delta.isEmpty()) continue
 
             for ((actorId, change) in delta.changes) {
-                val instance = instanceRegistry.byId(actorId) ?: continue
+                // 1. Фракционный канал — репутация игрока к фракции.
+                val instance = instanceRegistry.byId(actorId)
+                if (instance == null) {
+                    // Ключ — не инстанс, значит это factionId.
+                    playerReputationSink?.invoke(actorId, change)
+                    continue
+                }
+
+                // 2. Личный канал — relation конкретного NPC.
                 val currentRelation = instance.relationFor(actorId)
                 val oldReputation = currentRelation.reputation
-                val newReputation = (oldReputation + change).coerceIn(-100, 100)
+                val newReputation = (oldReputation + change)
+                    .coerceIn(ReputationThresholds.MIN, ReputationThresholds.MAX)
 
                 if (newReputation != oldReputation) {
                     val updatedRelation = currentRelation
@@ -402,6 +429,9 @@ class ReputationEngineAdapter(
                     val updatedInstance = instance.withRelation(updatedRelation)
                     instanceRegistry.update(updatedInstance)
                 }
+
+                // Тот же ключ может быть и фракцией — пишем в оба.
+                playerReputationSink?.invoke(actorId, change)
             }
         }
     }

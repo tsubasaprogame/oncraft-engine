@@ -260,26 +260,27 @@ class SystemSession(
              ship.coordinates.y < -marginY || ship.coordinates.y > map.height + marginY)
         }
         if (outOfBounds.isNotEmpty()) {
+            // Раньше здесь был `map.jumpPoints.randomOrNull()` — вылет за карту
+            // телепортировал NPC в **случайную** соседнюю систему, игнорируя
+            // выбранную цель `JumpTo`. Теперь прыжок только через реальные
+            // jump point'ы (обрабатывается ниже в `atJump`), а вылет за карту
+            // без цели — деспавн: корабль покинул зону симуляции.
             var s = state
-            val jp = map.jumpPoints.randomOrNull()
             outOfBounds.forEach { ship ->
-                if (jp != null && instanceRegistry != null) {
-                    val existing = instanceRegistry.byId(ship.shipId)
-                    if (existing != null) {
-                        instanceRegistry.update(existing.copy(
-                            location = InstanceLocation.InTransit(
-                                fromSystemId = map.id,
-                                toSystemId = jp.targetSystemId,
-                                arrivalTick = state.tick + 900L
-                            ),
-                            state = InstanceState.FLED
-                        ))
-                        System.err.println("[System] ${ship.shipId} → transit to ${jp.targetSystemId}")
-                    } else {
-                        System.err.println("[System] ${ship.shipId} despawned (no instance)")
-                    }
+                val existing = instanceRegistry?.byId(ship.shipId)
+                val goal = existing?.let { instanceRegistry?.getState(it.instanceId)?.goal }
+                if (existing != null && goal is NpcGoal.JumpTo) {
+                    instanceRegistry.update(existing.copy(
+                        location = InstanceLocation.InTransit(
+                            fromSystemId = map.id,
+                            toSystemId = goal.targetSystemId,
+                            arrivalTick = state.tick + NPC_TRANSIT_TICKS
+                        ),
+                        state = InstanceState.FLED
+                    ))
+                    System.err.println("[System] ${ship.shipId} → transit(goal) to ${goal.targetSystemId}")
                 } else {
-                    System.err.println("[System] ${ship.shipId} despawned (no jump point)")
+                    System.err.println("[System] ${ship.shipId} despawned (left bounds)")
                 }
                 s = s.withoutShip(ship.shipId)
             }
@@ -305,15 +306,20 @@ class SystemSession(
                 }
                 val existing = instanceRegistry.byId(ship.shipId)
                 if (existing != null) {
+                    // Если у NPC есть явная цель `JumpTo` — летим туда, а не
+                    // в тот jump point, в чей радиус случайно попали.
+                    val goal = instanceRegistry.getState(existing.instanceId)?.goal
+                    val targetSystem = (goal as? NpcGoal.JumpTo)?.targetSystemId
+                        ?: jp.targetSystemId
                     instanceRegistry.update(existing.copy(
                         location = InstanceLocation.InTransit(
                             fromSystemId = map.id,
-                            toSystemId = jp.targetSystemId,
-                            arrivalTick = state.tick + 900L
+                            toSystemId = targetSystem,
+                            arrivalTick = state.tick + NPC_TRANSIT_TICKS
                         ),
                         state = InstanceState.FLED
                     ))
-                    System.err.println("[System] ${ship.shipId} escaped via jump point → ${jp.targetSystemId}")
+                    System.err.println("[System] ${ship.shipId} escaped via jump point → $targetSystem")
                 }
                 s = s.withoutShip(ship.shipId)
             }
@@ -1218,6 +1224,18 @@ class SystemSession(
      *
      * Если корабль уже ВНУТРИ зоны — возвращается его текущая позиция:
      * садиться на месте, а не уезжать к краю.
+     *
+     * ## Почему точка внутри, а не на границе (2026-10-26)
+     *
+     * Раньше возвращалась точка ровно на `radius`. Автопилот тормозит по
+     * `safeSpeed = sqrt(2·maxDecel·dist)` и **останавливается на границе**,
+     * а `canLand` проверяет `<= radius` с погрешностью округления координат
+     * в `Coordinates.toInt()`. Корабль замирал на волоске от посадки и
+     * посадка не срабатывала — это и был баг «автопилот не садится».
+     *
+     * Теперь цель — [LANDING_APPROACH_FRACTION] от радиуса, то есть заведомо
+     * внутри зоны. Подлёт остаётся прямолинейным (та же сторона), но
+     * финиш гарантированно внутри.
      */
     fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
@@ -1234,8 +1252,9 @@ class SystemSession(
                     ship.positionFloat.second.toInt(),
                 )
             }
-            // Иначе — ближайшая точка на границе окружности со стороны корабля.
-            val k = (radius / dist).toFloat()
+            // Иначе — точка ВНУТРИ зоны со стороны корабля, не на границе.
+            val target = radius * LANDING_APPROACH_FRACTION
+            val k = (target / dist).toFloat()
             return Coordinates(
                 (centerX + dx * k).toInt(),
                 (centerY + dy * k).toInt(),
@@ -1489,6 +1508,19 @@ class SystemSession(
     companion object {
         /** TD-22c: расстояние подбора лута. */
         const val PICKUP_DISTANCE: Float = 5f
+
+        /**
+         * Куда целиться при посадке — доля радиуса ленд-зоны от центра.
+         *
+         * 0.6 выбрано так, чтобы точка заведомо лежала **внутри** зоны
+         * с запасом на округление координат и тормозной путь автопилота.
+         * При 1.0 (на границе) корабль замирал в миллиметре от зоны,
+         * и `canLand` не срабатывал.
+         */
+        const val LANDING_APPROACH_FRACTION: Double = 0.6
+
+        /** Сколько тиков NPC летит в транзите между системами (30 сек при 30 Гц). */
+        const val NPC_TRANSIT_TICKS: Long = 900L
 
         /** TD-63 §2: длина хода в тиках (3 сек при LOGIC_HZ=30). */
         const val TURN_TICKS: Int = 90

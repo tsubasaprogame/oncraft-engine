@@ -110,6 +110,8 @@ internal fun MarketHost(
                         noHull -> messages.get("ui.market.no_hull")
                         block is org.oncraft.market.engine.MarketAccessBlock.ReputationTooLow ->
                             messages.get("ui.market.requires_rep", block.required, block.actual)
+                        block is org.oncraft.market.engine.MarketAccessBlock.MarketClosed ->
+                            messages.get("ui.market.market_closed", block.actual)
                         block is org.oncraft.market.engine.MarketAccessBlock.TierTooLow ->
                             messages.get("ui.market.requires_tier", block.requiredTier)
                         else -> null

@@ -58,15 +58,20 @@ class SystemSpawner(
             (inst.location as InstanceLocation.InTransit).toSystemId == map.id
         }
         arrived.forEach { inst ->
-            val jp = map.jumpPoints.randomOrNull()
-            val arrivalPos = jp?.coordinates ?: Coordinates(
+            val transit = inst.location as InstanceLocation.InTransit
+            // Прилёт — **со стороны системы, из которой пришли**: берём jump
+            // point, ведущий обратно в `fromSystemId`. Раньше брали случайный,
+            // и корабль появлялся в другом конце карты — выглядело как
+            // телепортация, а не как переход.
+            val backJump = map.jumpPoints.firstOrNull { it.targetSystemId == transit.fromSystemId }
+            val arrivalPos = backJump?.coordinates ?: Coordinates(
                 map.width / 2, map.height / 2
             )
             instances.update(inst.copy(
                 location = InstanceLocation.InSystem(map.id, arrivalPos),
                 state = InstanceState.ALIVE
             ))
-            System.err.println("[System] ${inst.instanceId} arrived from transit")
+            System.err.println("[System] ${inst.instanceId} arrived from transit via ${backJump?.id ?: "center"}")
         }
 
         // 2. Проверить реестр — есть ли уже instances в этой системе

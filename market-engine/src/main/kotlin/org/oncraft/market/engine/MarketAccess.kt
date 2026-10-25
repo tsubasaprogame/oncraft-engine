@@ -4,6 +4,7 @@ import org.oncraft.market.model.Market
 import org.oncraft.market.model.MarketOffer
 import org.oncraft.market.model.MarketTab
 import org.oncraft.player.model.PlayerState
+import org.oncraft.reputation.model.ReputationThresholds
 
 /**
  * TD-22 Ф3a: правила доступа к рынку.
@@ -68,6 +69,16 @@ object MarketAccess {
         /** Фракция-владелец рынка: у неё и спрашиваем репутацию. */
         marketFactionId: String? = null,
     ): MarketAccessBlock? {
+        // Фракция враждебна настолько, что не торгует вообще.
+        // Порог MARKET_BLOCK (-80) ниже порога вражды (-100): сначала
+        // закрывается торговля, и только потом фракция начинает стрелять.
+        if (marketFactionId != null) {
+            val standing = state.reputation[marketFactionId] ?: 0
+            if (ReputationThresholds.isMarketBlocked(standing)) {
+                return MarketAccessBlock.MarketClosed(standing)
+            }
+        }
+
         // Репутация проверяется до тира: если фракция тебя не любит,
         // уровень корпуса не поможет.
         if (offer.minReputation > 0) {
@@ -125,6 +136,17 @@ sealed interface MarketAccessBlock {
      * @param actual сколько есть — показываем в UI, чтобы игрок знал разрыв
      */
     data class ReputationTooLow(val required: Int, val actual: Int) : MarketAccessBlock
+
+    /**
+     * Фракция закрыла торговлю с игроком — репутация упала до порога
+     * [ReputationThresholds.MARKET_BLOCK] или ниже.
+     *
+     * Отличие от [ReputationTooLow]: там не хватает допуска к топ-товару,
+     * а здесь закрыт весь рынок целиком.
+     *
+     * @param actual текущая репутация с фракцией
+     */
+    data class MarketClosed(val actual: Int) : MarketAccessBlock
 
     /** Нет нужного товара на рынке — не отказ доступа, а отсутствие. */
     data object OfferMissing : MarketAccessBlock

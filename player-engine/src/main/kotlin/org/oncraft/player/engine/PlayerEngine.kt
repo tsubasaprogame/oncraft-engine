@@ -38,6 +38,56 @@ class PlayerEngine(
         return Result.Success(currentState.version)
     }
 
+    /**
+     * Синхронный доступ к репутации с фракцией — для AI-решений в игровом цикле.
+     * Без `suspend`: AI спрашивает вражду на каждом тике.
+     */
+    fun reputationWith(factionId: String): Int? =
+        (currentState as? PlayerState.Active)?.reputation?.get(factionId)
+
+    /**
+     * Снимок всей репутации — для массовых операций (затухание по часам).
+     * Возвращает копию: мутировать снимок снаружи нельзя.
+     */
+    fun reputationSnapshot(): Map<String, Int> =
+        (currentState as? PlayerState.Active)?.reputation?.toMap() ?: emptyMap()
+
+    /**
+     * Записать репутацию с фракцией без дельты — для затухания,
+     * которое само вычисляет новое значение.
+     */
+    fun setReputation(factionId: String, value: Int) {
+        if (factionId.isBlank()) return
+        val active = currentState as? PlayerState.Active ?: return
+        if (active.reputation[factionId] == value) return
+        currentState = active.withReputation(
+            factionId,
+            value.coerceIn(REPUTATION_MIN, REPUTATION_MAX),
+        )
+    }
+
+    /**
+     * Синхронно сдвинуть репутацию с фракцией.
+     *
+     * Зачем не через suspend: `ReputationEngineAdapter` вызывается **изнутри**
+     * подписки EventBus, то есть в синхронном контексте публикации события.
+     * Запускать корутину оттуда — значит менять состояние игрока раньше,
+     * чем остальные подписчики увидят событие, и терять детерминизм.
+     *
+     * Возвращает новое значение или `null`, если фракция неизвестна/нечего менять.
+     */
+    fun adjustReputation(factionId: String, delta: Int): Int? {
+        if (factionId.isBlank() || delta == 0) return null
+        val active = currentState as? PlayerState.Active ?: return null
+        val current = active.reputation[factionId] ?: 0
+        // Границы шкалы живут в `ReputationThresholds` (:reputation-model),
+        // но :player-engine не должен тянуть модель репутации ради двух чисел.
+        val updated = (current + delta).coerceIn(REPUTATION_MIN, REPUTATION_MAX)
+        if (updated == current) return current
+        currentState = active.withReputation(factionId, updated)
+        return updated
+    }
+
     override suspend fun addCredits(amount: Long): Result<PlayerState> {
         return try {
             require(amount > 0) { "Amount must be positive: $amount" }
@@ -227,5 +277,18 @@ class PlayerEngine(
         val active = current as? PlayerState.Active ?: return Result.Success(Unit)
         restore(transform(active))
         return Result.Success(Unit)
+    }
+
+    companion object {
+        /**
+         * Шкала репутации с фракцией: совпадает с `ReputationThresholds`.
+         *
+         * Дублируется здесь намеренно: `:player-engine` не зависит от
+         * `:reputation-model` (там только константы и правила), и тянуть
+         * целый модуль ради двух чисел — лишняя связь. Расхождение ловит
+         * тест `ReputationThresholdsScaleTest`.
+         */
+        private const val REPUTATION_MIN = -200
+        private const val REPUTATION_MAX = 100
     }
 }
