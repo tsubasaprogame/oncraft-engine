@@ -298,8 +298,26 @@ data class SessionSlices(
                 eventBus = core.eventBus
             )
 
-            // 6. Заглушки
-            val aggregateTicker = AggregateTicker.NOOP
+            // 6. Агрегатная симуляция систем без игрока (TD-20.7a).
+            //
+            // Раньше здесь стоял AggregateTicker.NOOP — мир замирал, стоило уйти
+            // из системы. Теперь раз в 15 тиков обходятся все системы, кроме
+            // активной, через LodManager.
+            //
+            // Галактика загружается лениво при первом тике: `galaxySource.load()`
+            // — suspend, а `SessionSlices.load` уже внутри runBlocking, повторно
+            // грузить весь граф на старте дорого.
+            val lodManager = org.oncraft.world.engine.LodManager(instanceRegistry)
+            val galaxyLazy = lazy {
+                runBlocking { content.galaxySource.load() }
+                    .let { if (it is Result.Success) it.value else null }
+            }
+            val aggregateTicker = WorldAggregateTicker(
+                registryProvider = { instanceRegistry },
+                galaxyProvider = { galaxyLazy.value },
+                activeSystemIdProvider = { sessionCache.currentSystemId() },
+                lodManagerProvider = { lodManager },
+            )
             val runtimeFactory = SystemRuntimeFactory.ROUND_TRIP_NOOP
 
             return SessionSlices(
