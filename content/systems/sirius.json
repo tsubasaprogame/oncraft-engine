@@ -65,8 +65,8 @@
     }
   ],
   "jumpPoints": [
-    { "id": "jp_sol", "targetSystemId": "sol", "coordinates": { "x": 100, "y": 200 }, "radius": 20 },
-    { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 900, "y": 800 }, "radius": 20 }
+    { "id": "jp_sol", "targetSystemId": "sol", "radius": 20 },
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "radius": 20 }
   ],
   "stations": [
     { "stationId": "sirius_mining", "coordinates": { "x": 300, "y": 700 }, "radius": 30 },

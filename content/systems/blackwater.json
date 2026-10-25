@@ -65,7 +65,7 @@
     }
   ],
   "jumpPoints": [
-    { "id": "jp_ironhold", "targetSystemId": "ironhold", "coordinates": { "x": 950, "y": 500 }, "radius": 20 }
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "radius": 20 }
   ],
   "stations": [
     { "stationId": "bw_platform", "coordinates": { "x": 700, "y": 300 }, "radius": 20 }

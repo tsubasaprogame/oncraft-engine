@@ -25,7 +25,15 @@ import org.oncraft.entity.model.Coordinates
 data class JumpPoint(
     @JsonProperty("id") val id: String,
     @JsonProperty("targetSystemId") val targetSystemId: String,
-    @JsonProperty("coordinates") val coordinates: Coordinates,
+    /**
+     * Координаты зоны.
+     *
+     * Дефолт `(0,0)` обязателен: контент может не задавать их вовсе — тогда
+     * зона вычисляется в [JumpZoneGeometry.zoneCenter]. Без дефолта
+     * Jackson падал на `MissingKotlinParameterException`, вся система
+     * молча заменялась stub-версией без jump points, и прыжок не работал.
+     */
+    @JsonProperty("coordinates") val coordinates: Coordinates = Coordinates(0, 0),
     @JsonProperty("radius") val radius: Int = 20,
     @JsonIgnore val coordinatesExplicit: Boolean = true,
 ) {

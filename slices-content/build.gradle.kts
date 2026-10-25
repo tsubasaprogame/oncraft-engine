@@ -28,3 +28,9 @@ dependencies {
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
 }
+
+tasks.test {
+    // FileGalaxySourceJumpZoneResolutionTest читает НАСТОЯЩИЙ content/systems.
+    // Рабочий каталог теста — модуль, поэтому передаём корень проекта явно.
+    systemProperty("oncraft.projectRoot", rootProject.projectDir.absolutePath)
+}

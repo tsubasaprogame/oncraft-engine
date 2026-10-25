@@ -1,28 +1,35 @@
-# TD-REGISTRY — фактический статус всех TD
+# TD-REGISTRY — ЕДИНСТВЕННЫЙ источник статусов TD
 
-**Дата ревизии:** 2026-10-21 (частичная)
-**Метод:** для каждого TD прочитан заявленный статус в самом документе (гипотеза),
-затем гипотеза проверена по коду через поиск ключевых символов, названных в TD.
-Где TD ссылается на коммиты — проверялся `git log`. Статус в самих TD-документах
-**не переписывался**; в начало каждого файла добавлена строка `> **Статус (ревизия 2026-10-20):** ...`.
+**Дата ревизии:** 2026-10-25
 
-**Новые TD (2026-10-20):**
-- **TD-219** — Обучение в JSON (SET_FLAG tutorial_done) — ЗАКРЫТ
-- **TD-220a** — Удалена кнопка "Прочитать лог" из действий — ЗАКРЫТ
-- **TD-220b** — Добавлен Empty State в ChatLog — ЗАКРЫТ
-- **TD-225** — Универсальный терминал (MessageType в ChatMessage) — ФИЧА НА БУДУЩЕЕ
-- **TD-226** — UI Themes (Шкурки и кастомизация интерфейса) — ФИЧА НА БУДУЩЕЕ
-- **TD-227** — Сетевой чат игроков в ChatLog (Кооп) — ФИЧА НА БУДУЩЕЕ
-- **TD-228** — Бортовой компьютер (LLM) через ChatLog — ФИЧА НА БУДУЩЕЕ
-- **TD-232** — Переключатель СЦЕНА/АРХИВ → кнопка в ДЕЙСТВИЯ — ЗАКРЫТ
-- **TD-233** — Фикс экрана финала после завершения квеста — ЗАКРЫТ
-- **TD-234** — VerticalScrollbar в терминале (тёмная тема) — ЗАКРЫТ
+## Правило (для человека и для агента)
 
-Опорные факты, принятые без перепроверки:
-- `./gradlew test` зелёный: **1461 тест, ~41 модуль, 0 падений**.
-- TD-110 закрыт — legacy missions/quests удалены полностью.
-- TD-116..125 закрыты (stat/social/finale/UI квестов).
-- TD-142 закрыт, TD-144/145 закрыты, TD-152 — решение, TD-153 — блокер.
+> **Статус TD живёт ТОЛЬКО здесь.**
+> `AI_CONTEXT.md`, `ROADMAP.md`, `AGENTS.md` и сами TD-документы **ссылаются** на реестр,
+> но не перечисляют статусы — иначе они расходятся (владелец наблёл 35 расхождений).
+
+Порядок работы:
+1. Закрыл TD — обнови **одну строку** здесь + одну строку статуса в шапке самого TD.
+2. Не пиши «закрыто/не начато» в других документах.
+3. Сомневаешься в статусе — **проверь по коду**, а не по документу.
+
+## Опорные факты (проверены 2026-10-25 по коду)
+
+| Что | Значение | Как проверено |
+|---|---|---|
+| Всего тестов | **2058** | сумма `tests` по всем `TEST-*.xml` |
+| `:combat-engine` | **6 файлов, 42 теста** | ResolveFire 9, RepairIntegration 4, TickTask 6, DamageOverTimeTask 7, VolleyTimeline 7, WeaponTargets 9 |
+| corelib шагов | **33** | `content/activities/corelib.json` |
+| UI-тестов | **15 файлов** `*UiTest.kt` | `ui-desktop/src/test` |
+| `TickScheduler` | есть | `:tick-model` |
+| `WorldPhase` | есть | `:session-api` |
+| `MarketAccess` | есть | `market-engine` |
+| DoT-эффекты | есть | 3 файла в `:system-state` |
+
+> Счётчик тестов ведётся **только в этой таблице**. Другие документы пишут
+> «см. TD-REGISTRY» и не дублируют число.
+
+
 
 ## Легенда
 
@@ -42,7 +49,7 @@
 | **TD-6b/6c** | TD-6-design.md, TD-6c-design.md | «design ready, реализация не начата» | **ЗАКРЫТ** | `AppContext` — **0 вхождений** в коде; `RootSlices` — 1 (data class). Slices-архитектура работает, 7 slice-модулей + `:session-api` |
 | **TD-15** | TD-15-design.md | «дизайн» | **ЗАКРЫТ** | `object TickConfig` и `TickConfig.LOGIC_HZ` в `:tick-model`; логика отделена от Compose-эффекта |
 | **TD-18** | TD-18-design.md | «дизайн» | **ЗАКРЫТ** | `ContentSnapshot` (1), `runValidators` (1), `:content-validator` с 44 тестами |
-| **TD-20** | TD-20-design.md | 7 подшагов, 4–5 недель | **ЧАСТИЧНО** | `resolveFire` + `Shot` + `CombatPlan` + `CombatPhase` есть. Нет: энергия (20.2), повреждения модулей (20.3), overdrive (20.4), расширенный AI (20.5), Plan/Resolution UI (20.6). Фазовая машина не крутится |
+| **TD-20** | TD-20-design.md | 7 подшагов, 4–5 недель | **ЗАКРЫТ (2026-10-25)** | `resolveFire` + `Shot` + `CombatPlan` + `Phase` + `AIPilot` + энергия модулей (allocation) + износ + DoT. Фазовая машина `IDLE→PLANNING→RESOLVING` работает (TD-156). Осталось: TD-108a/b/c (effect-слой) и TD-109b (PIERCE/SPLASH) — отдельные TD |
 | **TD-20.1** | TD-20.1-design.md | MVP стрельбы | **ЗАКРЫТ (MVP)** | `CombatEngine.resolveFire` + `Shot` + `ModuleWeaponResolver`. Оговорка: `fireRate`/`autoRetarget` не читаются, `weaponTargets` — заглушка |
 | **TD-20.7** | TD-22-f3-economy-design.md | (файл назван TD-20.7, внутри — TD-22 Ф3 Economy) | **НЕ НАЧАТ** | Экономика: нет `MarketAccess`, нет `condition`, нет restock. **Имя файла не соответствует содержимому** |
 | **TD-20.11** | TD-20.11-hud-ship-state.md | P0, «бой сломан» | **ЗАКРЫТ** | HUD получает HP через `resolvePlayerShip` из `SystemSession.state`, `playerShipRef` — 7 вхождений, используется правильно |
@@ -92,10 +99,10 @@
 | **TD-106** | TD-106-web-client.md | «🟣 условно» | **ФИЧА НА БУДУЩЕЕ** | — |
 | **TD-107** | TD-107-steam-workshop.md | «🟣 после релиза в Steam» | **ФИЧА НА БУДУЩЕЕ** | — |
 | **TD-108a** | TD-108a-combat-slots.md | «P0, до завершения MVP боя» | **НЕ НАЧАТ** | `EffectSpec`, `ActiveEffect`, `TargetMode`, `DamageDistributor` — 0 вхождений (TD-153) |
-| **TD-108b** | TD-108b-combat-effects.md | «P2» | **НЕ НАЧАТ** | зависит от TD-108a |
+| **TD-108b** | TD-108b-combat-effects.md | «P2» | **ЧАСТИЧНО (2026-10-25)** | DoT реализован: `DamageOverTime` + `DamageOverTimeResolver` в `:system-state`, `DamageOverTimeTask` в `:combat-engine`, `WeaponSpec.applyEffect` в JSON. 27 тестов. **Осталось:** `EffectMode` FLAT/STACKING/REPLACE и `checkEffects`/BONUS — это TD-108c. В контенте пока ни один модуль не имеет `applyEffect` |
 | **TD-108c** | TD-108c-effect-priority.md | «P3» | **НЕ НАЧАТ** | зависит от TD-108b |
 | **TD-109b** | TD-109b-combat-targeting.md | «P2» | **НЕ НАЧАТ** | `PierceDistributor`/`SplashDistributor`/`ChainDistributor` — 0 вхождений |
-| **TD-109c** | TD-109c-volley-timeline.md | «P1» | **НЕ НАЧАТ** | Очередь залпа по инициативе: `initiative` сейчас — только ключ сортировки, все шоты применяются и рисуются одновременно |
+| **TD-109c** | TD-109c-volley-timeline.md | «P1» | **✅ РЕАЛИЗОВАНО 2026-10-25** | Очередь залпа: `delayTicks = volleyIndex × (resolutionTicksTotal / n)`. Разнесено только воспроизведение (лучи + звук), урон мгновенный. 7 тестов `VolleyTimelineTest` |
 | **TD-110** | TD-110-unify-missions-into-activities.md | «open» | **ЗАКРЫТ** | `:mission-model`, `:mission-engine`, `parser-qm`, `parser-qmm`, `ui-cli` удалены; `DialogueValidator.kt:182` явно скипает `StartMission` |
 | **TD-113** | TD-113-action-registry.md | «open» | **НЕ НАЧАТ** | `class ActionRegistry` — 0, `interface GameAction` — 0. Есть только `QuestActionRegistry` (`activity`-система), это другая сущность |
 | **TD-115** | TD-115-session-render-cleanup.md | «open, 2-3 ч» | **ЧАСТИЧНО** | `prepareCombatTurn` — 2 вхождения (B0 не убран). Остальные пункты (B5, B6) — уточнять отдельно |

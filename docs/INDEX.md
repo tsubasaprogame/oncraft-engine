@@ -24,14 +24,12 @@
 | [TD-20-design.md](TD-20-design.md) | Combat design (model, planning, resolution) |
 | [TD-20.1-design.md](TD-20.1-design.md) | Combat MVP: fire resolution, weapons, targeting |
 | [TD-21-activities-design.md](TD-21-activities-design.md) | Unified Activity model (MVP v8.0) |
-| [TD-22-content-cleanup.md](TD-22-content-cleanup.md) | Content cleanup tasks |
 | [TD-50-blueprint-composition.md](TD-50-blueprint-composition.md) | Blueprint composition (celestial + systems) |
-| [TD-6-design.md](TD-6-design.md) | QuestCli refactor + slices bootstrap |
-| [TD-6c-design.md](TD-6c-design.md) | Slices architecture design (TD-6c) |
+| [TD-6-design.md](TD-6-design.md) | QuestCli refactor + slices bootstrap (TD-6b/6c закрыты) |
 | [TD-15-design.md](TD-15-design.md) | Tick/FPS separation |
 | [TD-18-design.md](TD-18-design.md) | Content validation (referential integrity) |
 | [TD-audio-design.md](TD-audio-design.md) | Sound design |
-| [AI_CONTEXT.md](../AI_CONTEXT.md) | AI assistant context (most current, v14.0) |
+| [AI_CONTEXT.md](../AI_CONTEXT.md) | Архитектура, API, правила. **Статусы TD здесь НЕ ведутся** — см. TD-REGISTRY.md |
 
 ## Роли роадмапов (без конфликтов)
 
