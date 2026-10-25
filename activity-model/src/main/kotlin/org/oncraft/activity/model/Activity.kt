@@ -46,6 +46,14 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("daySceneVariants") val daySceneVariants: Map<String, String> = linkedMapOf(),
     // TD-22-quest-corelib: финальные спецификации для author-line endings.
     @JsonProperty("internalFinales") val internalFinales: List<FinaleSpec> = emptyList(),
+    /**
+     * ACTIVITY Фаза 3: исполняемые правила финалов.
+     *
+     * Если пусто — работает старый захардкоженный `FinaleResolver.resolve()`.
+     * Это защита обратной совместимости: контент без секции `finaleRules`
+     * ведёт себя ровно как до фазы 3.
+     */
+    @JsonProperty("finaleRules") val finaleRules: List<FinaleRule> = emptyList(),
     // TD-22-quest-corelib: world-хуки — влияние на мир (репутация, предметы, NPC).
     @JsonProperty("worldHooks") val worldHooks: WorldHooks? = null,
     // ── Фаза 2 (TD-118) ──

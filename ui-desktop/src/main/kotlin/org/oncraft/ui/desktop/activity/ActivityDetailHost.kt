@@ -178,6 +178,26 @@ internal fun ActivityDetailHost(
         activity.steps.firstOrNull { it.id == a.currentStepId }
     }
 
+    /**
+     * ACTIVITY Фаза 3: единая точка разрешения финала.
+     *
+     * Если у активности есть `finaleRules` — работает data-driven
+     * резолвер; иначе — старый захардкоженный путь (обратная совместимость).
+     * Логика выбора живёт в [org.oncraft.activity.engine.DataDrivenFinaleResolver].
+     */
+    fun resolveFinale(
+        active: org.oncraft.activity.model.ActiveActivity,
+        config: org.oncraft.stat.model.StatConfig,
+        flags: Set<String>,
+    ): org.oncraft.activity.model.FinaleResult =
+        org.oncraft.activity.engine.DataDrivenFinaleResolver.resolve(
+            rules = activity?.finaleRules ?: emptyList(),
+            active = active,
+            statConfig = config,
+            playerFlags = flags,
+            seed = root.config.gameSeed,
+        )
+
     // TD-134: финал НЕ считается автоматически по фазе FINALE — только
     // восстановление потерянного шага на терминальном finale_*.
     LaunchedEffect(activeActivity?.currentStepId, currentStep?.id) {
@@ -190,7 +210,7 @@ internal fun ActivityDetailHost(
                     if (config != null) {
                         val threshold = config.schema.teamThreshold(4) ?: 400
                         val currentFlags = player?.flags ?: emptySet()
-                        val result = FinaleResolver.resolve(currentActive, config, threshold, currentFlags)
+                        val result = resolveFinale(currentActive, config, currentFlags)
                         finaleResult = result
 
                         if (currentFlags.none { it.startsWith("finale_") }) {
@@ -227,7 +247,7 @@ internal fun ActivityDetailHost(
         // Шаг потерялся на терминальном шаге — баг JSON.
         val threshold = statConfig?.schema?.teamThreshold(4) ?: 400
         val currentFlags = player?.flags ?: emptySet()
-        statConfig?.let { FinaleResolver.resolve(activeActivity!!, it, threshold, currentFlags) }
+        statConfig?.let { resolveFinale(activeActivity!!, it, currentFlags) }
     } else {
         null
     }
