@@ -66,7 +66,20 @@ data class NpcState(
      * материализации этот процент превращается обратно в абсолютные HP.
      * 100 — свежий корабль (дефолт, чтобы старые сейвы читались).
      */
-    @JsonProperty("hullPercent") val hullPercent: Int = 100
+    @JsonProperty("hullPercent") val hullPercent: Int = 100,
+    /**
+     * Последняя известная позиция NPC в системе (мировые координаты).
+     *
+     * Нужна, чтобы при выходе игрока из системы и повторном входе NPC
+     * оказался там же, где был — иначе `SystemSpawner.populate` раскладывает
+     * всех заново и мир «забывает» где кто стоял.
+     *
+     * Два Int-поля, а не `Coordinates`: `world-model` не зависит от
+     * `:entity-model`, и тянуть его ради пары чисел незачем. null — позиция
+     * ещё не записана (новый NPC или старый сейв).
+     */
+    @JsonProperty("lastX") val lastX: Int? = null,
+    @JsonProperty("lastY") val lastY: Int? = null
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.
