@@ -187,6 +187,8 @@ fun SystemMapView(
     moduleRegistry: org.oncraft.blueprint.model.ModuleRegistry? = null,
     hullRegistry: org.oncraft.blueprint.model.HullRegistry? = null,
     debugOverlay: Boolean = false,
+    /** TD-109c: публикует прогресс залпа наружу (в тиках) для синхронного звука. */
+    onVolleyProgress: (Float) -> Unit = {},
 ) {
     // Явное чтение Compose state — регистрирует зависимости recompose.
     // Без этого Canvas { } кешируется, prevCelestial/alpha не обновляются.
@@ -218,11 +220,17 @@ fun SystemMapView(
     var volleyElapsedTicks by remember {
         mutableStateOf(Float.MAX_VALUE)
     }
+    // TD-109c fix: публикуем прогресс наружу (в worldState), чтобы звук в Main.kt
+    // мог играть каждый выстрел в свой момент, а не всё разом.
+    androidx.compose.runtime.LaunchedEffect(volleyElapsedTicks) {
+        onVolleyProgress(volleyElapsedTicks)
+    }
     androidx.compose.runtime.LaunchedEffect(combatShots) {
         if (combatShots.isNotEmpty()) {
             // Последний луч заканчивается на `последняя задержка + SHOT_ANIM_TICKS`.
             val endTick = volleyTotalTicks(combatShots) + SHOT_ANIM_TICKS
             val ticksPerNs = org.oncraft.tick.model.TickConfig.LOGIC_HZ / 1_000_000_000.0
+            // Залп стартует ровно с нуля: `delayTicks = 0` — первый выстрел сразу.
             volleyElapsedTicks = 0f
             val startNs = System.nanoTime()
             while (volleyElapsedTicks < endTick) {
@@ -996,8 +1004,14 @@ fun SystemMapView(
                     val localTicks = volleyElapsedTicks - shot.delayTicks
                     if (localTicks < 0f || localTicks >= SHOT_ANIM_TICKS) return@forEach
 
+                    // TD-109c fix: старт луча — ТЕКУЩАЯ позиция корабля, а не
+                    // `shot.fromX/fromY`. В шоте — снимок момента выстрела, и если
+                    // корабль сместился за время очереди, луч вылетал из старой точки
+                    // (баг «спрайт идёт от старого места»).
+                    // Цель (`shot.toX/toY`) ОСТАВЛЯЕМ из шота: стреляли туда, где
+                    // цель была в момент выстрела.
                     val fromScr = cameraState.worldToScreenFloat(
-                        shot.fromX, shot.fromY,
+                        s.positionFloat.first, s.positionFloat.second,
                         widthPx, heightPx, systemMap.width, systemMap.height,
                         playerInterpUpdated
                     )

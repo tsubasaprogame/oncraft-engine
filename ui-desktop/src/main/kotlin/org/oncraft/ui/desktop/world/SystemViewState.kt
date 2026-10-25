@@ -46,6 +46,17 @@ internal class SystemViewState {
     /** Сколько выстрелов игрока уже озвучено — чтобы не дублировать звук. */
     var combatShotsPlayedCount: Int by mutableStateOf(0)
 
+    /**
+     * TD-109c: сколько тиков залпа уже проиграно (в тиках, не в мс).
+     *
+     * Раньше прогресс жил только в `SystemMapView` (локальный Compose state),
+     * поэтому звук в `Main.kt` не мог знать, когда именно играть каждый выстрел,
+     * и играл все разом. Теперь прогресс — общий: рендер пишет, звук читает.
+     *
+     * `Float.MAX_VALUE` — залп не идёт (нет выстрелов или всё отрисовано).
+     */
+    var volleyElapsedTicks: Float by mutableStateOf(Float.MAX_VALUE)
+
     /** HP цели (hull, shield). null — цели нет. */
     var combatTargetHp: Pair<Int, Int>? by mutableStateOf(null)
 
@@ -111,6 +122,49 @@ internal class SystemViewState {
         combatRevision++
     }
 
+    /**
+     * Последняя известная фаза мира, увиденная UI.
+     *
+     * `SystemSession.worldPhase` — обычный `var` в домене, а не Compose-состояние.
+     * Без отслеживания перехода RESOLVING -> PLANNING UI не узнавал, что ход
+     * закончился, и панель оружия продолжала показывать старый план: игрок
+     * не мог навести новое оружие (баг «после хода не могу навестись»).
+     */
+    var knownWorldPhase: org.oncraft.session.api.WorldPhase by
+        androidx.compose.runtime.mutableStateOf(org.oncraft.session.api.WorldPhase.PLANNING)
+
+    /**
+     * Зафиксировать текущую фазу мира.
+     *
+     * При смене фазы бампает [combatRevision] и сбрасывает выбор оружия:
+     * взведённые гексы относятся к плану прошлого хода и в новом невалидны.
+     *
+     * @return `true`, если фаза изменилась
+     */
+    fun syncWorldPhase(phase: org.oncraft.session.api.WorldPhase): Boolean {
+        if (phase == knownWorldPhase) return false
+        knownWorldPhase = phase
+        bumpCombatRevision()
+        // Ход начался или закончился — прежний выбор оружия больше не актуален.
+        selectedWeaponSlots = emptySet()
+        // Счётчик озвученных выстрелов сбрасываем на новом ходу: у нового
+        // залпа свои `volleyIndex`, и нумерация начинается заново.
+        if (phase == org.oncraft.session.api.WorldPhase.RESOLVING) {
+            combatShotsPlayedCount = 0
+            playedVolleyIndices = emptySet()
+        }
+        return true
+    }
+
+    /**
+     * Сколько выстрелов игрока уже озвучено в текущем залпе.
+     *
+     * TD-109c: залп идёт очередью, поэтому счётчик общий — недостаточно.
+     * Здесь хранятся именно `volleyIndex` озвученных выстрелов, чтобы
+     * каждый звук проигрывался ровно один раз в свой момент.
+     */
+    var playedVolleyIndices: Set<Int> by androidx.compose.runtime.mutableStateOf(emptySet())
+
     /** SR2-модель: выбранный гекс оружия (готов к наведению), null — ничего не выбрано. */
     /** SR2-модель: выбранные гексы оружия (готовы к наведению).
      *
@@ -131,6 +185,7 @@ internal class SystemViewState {
         combatTargetHp = null
         pendingAbort = false
         combatShotsPlayedCount = 0
+        playedVolleyIndices = emptySet()
         clearTool()
     }
 }
