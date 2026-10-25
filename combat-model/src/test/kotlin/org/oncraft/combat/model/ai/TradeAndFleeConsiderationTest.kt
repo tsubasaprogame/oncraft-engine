@@ -439,4 +439,59 @@ class TradeAndFleeConsiderationTest {
         assertEquals(goal, c.currentGoal)
         assertEquals(c.self.state.goal, c.currentGoal)
     }
+
+    // ---- Регрессия 2026-10-25: «рой» из-за замкнутой петли flee ----
+
+    @Test
+    fun `flee scores zero when already fleeing but no threat remains`() {
+        // Раньше здесь возвращалось 0.9f «для гистерезиса». В паре с
+        // `isFleeing = goal is FleeFrom` это давало вечную панику:
+        // flee держит 0.9 → goal FleeFrom → isFleeing true → flee держит 0.9.
+        val trader = ship("t1", 100, 100, ControllerType.AI_TRADER, "merchants")
+        val reg = registryWith(Triple("t1", NpcRole.TRADER, 0f))
+        reg.updateState("t1", NpcState(role = NpcRole.TRADER, goal = NpcGoal.Idle, isFleeing = true))
+        val c = ctx(
+            trader, NpcRole.TRADER,
+            nearby = listOf(trader), registry = reg, fleeing = true
+        )
+        assertEquals(0f, FleeConsideration.score(c), "без угрозы паника должна затухать")
+    }
+
+    @Test
+    fun `pirate does not flee from another pirate of the same faction`() {
+        // В логе владельца: pirate_gunship и raider_mk2 бегут друг от друга.
+        val p1 = ship("p1", 100, 100, ControllerType.AI_PIRATE, "pirates")
+        val p2 = ship("p2", 200, 100, ControllerType.AI_PIRATE, "pirates")
+        val reg = registryWith(
+            Triple("p1", NpcRole.PIRATE, 1.0f),
+            Triple("p2", NpcRole.PIRATE, 1.0f)
+        )
+        val c = ctx(p1, NpcRole.PIRATE, nearby = listOf(p1, p2), registry = reg)
+        assertEquals(0f, FleeConsideration.score(c), "пират не боится соседа-пирата")
+    }
+
+    @Test
+    fun `crowd of idle npcs without threats all score zero flee`() {
+        // Плотность 50 NPC на систему: если хотя бы один ошибочно попадёт
+        // в flee, соседи подхватят. Проверяем, что нет ни одного ложного срабатывания.
+        val reg = InstanceRegistry()
+        val ships = (1..50).map { i ->
+            val id = "n$i"
+            reg.add(
+                PersistentInstance(
+                    instanceId = id, blueprintId = "bp",
+                    location = InstanceLocation.InSystem("sys", Coordinates(0, 0)),
+                    state = InstanceState.ALIVE
+                )
+            )
+            reg.updateState(id, NpcState(role = NpcRole.TRADER, goal = NpcGoal.Idle, raidTendency = 0f))
+            ship(id, 100 + i, 100, ControllerType.AI_TRADER, "merchants")
+        }
+        val zero = ships.count { s ->
+            FleeConsideration.score(
+                ctx(s, NpcRole.TRADER, nearby = ships, registry = reg)
+            ) == 0f
+        }
+        assertEquals(50, zero, "в толпе без угроз flee = 0 у всех")
+    }
 }

@@ -42,9 +42,18 @@ object FleeConsideration : Consideration {
         diagnoseThreat(ctx, "freighter--68bb195")
         logReputationDiagnostic(ctx, threat)
         if (threat == null) {
-            // Угрозы нет, но если NPC уже в flee (гистерезис) — держим интерес,
-            // иначе он «застрянет» на полпути к ангару.
-            return if (ctx.fleeing) 0.9f else 0f
+            // Угрозы нет — FLEE должен умереть, даже если NPC уже бежал.
+            //
+            // Раньше здесь был `0.9f` под лозунгом гистерезиса. С флагом
+            // `isFleeing`, который выставляется ПО выбранному goal (см.
+            // `NpcBehavior.update`), это давало замкнутый круг: flee держит
+            // 0.9 → goal остаётся FleeFrom → `isFleeing` остаётся true →
+            // flee снова держит 0.9. С ростом плотности NPC (50 на систему)
+            // в петлю попадала вся система — владелец видел «рой».
+            //
+            // Гистерезис на выходе уже обеспечен радиусом: `threatOf`
+            // при `ctx.fleeing` расширяет радиус в `THREAT_EXIT_FACTOR` раз.
+            return 0f
         }
         val threatShip = ctx.nearby.find { it.shipId == threat }
         val opinion = threatShip?.faction?.let { ctx.reputation.factionReputation[it] } ?: 0
@@ -190,6 +199,11 @@ object FleeConsideration : Consideration {
             .asSequence()
             .filter { it.shipId != ship.shipId }
             .filter { roleOf(it, ctx) == NpcRole.PIRATE }
+            // Пират не боится пирата: угроза — только чужая фракция.
+            // Без этого фильтра пират в стае видел в соседе «враждебного
+            // пирата» (в логе — `pirate_gunship` и `raider_mk2` бегут друг
+            // от друга) и вся стая разбегалась.
+            .filter { other -> other.faction != ship.faction }
             .filter { other ->
                 // TD-80/3e: raidTendency удалён — используем только FactionRegistry.isHostile.
                 ctx.hostile(ship.faction, other.faction)
