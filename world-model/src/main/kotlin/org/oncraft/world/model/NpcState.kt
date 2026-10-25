@@ -57,7 +57,16 @@ data class NpcState(
      * (NPC сменил goal в обход NpcBehavior, save/load, crash).
      * Значение: tick + PursueConsideration.PURSUE_TIMEOUT (300) в момент acquire.
      */
-    @JsonProperty("reservationExpiresTick") val reservationExpiresTick: Long? = null
+    @JsonProperty("reservationExpiresTick") val reservationExpiresTick: Long? = null,
+    /**
+     * TD-20.7a: прочность корпуса в процентах (0..100) для систем без игрока.
+     *
+     * В активной системе HP живёт в `ShipInstance.hullHp`, но в чужой системе
+     * самого `ShipInstance` нет — есть только `NpcDescriptor`. При
+     * материализации этот процент превращается обратно в абсолютные HP.
+     * 100 — свежий корабль (дефолт, чтобы старые сейвы читались).
+     */
+    @JsonProperty("hullPercent") val hullPercent: Int = 100
 ) {
     /**
      * Флаг, что состояние изменилось и нужен flush в overrides.

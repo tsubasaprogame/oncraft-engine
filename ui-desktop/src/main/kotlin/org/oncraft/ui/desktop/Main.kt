@@ -521,6 +521,10 @@ private fun OnCraftApp(
                     }
                     didTick = true
                     val sysSnap = session as? org.oncraft.app.system.SystemSession
+                    // TD-20.7a: мир тикает и вне активной системы.
+                    // Раз в 15 тиков обходим все системы, кроме текущей —
+                    // NPC в них живут, летят и воюют без игрока.
+                    root.session.aggregateTicker.tick(session.gameTime.tick)
                     val wp = sysSnap?.let { sys ->
                         if (sys.combatState == null) {
                             // c.2.7 fix: небоевой режим — тоже показываем флажок по target кораблѝ.
