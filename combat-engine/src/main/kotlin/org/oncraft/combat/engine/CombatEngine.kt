@@ -11,6 +11,8 @@ import org.oncraft.flight.engine.FlightEngine
 import org.oncraft.space.model.StarSystem
 import org.oncraft.space.model.leadPositionFloat
 import org.oncraft.space.model.resolveObjectFloat
+import org.oncraft.system.state.DamageOverTime
+import org.oncraft.system.state.DamageOverTimeResolver
 import org.oncraft.system.state.SystemState
 
 /**
@@ -131,6 +133,7 @@ class CombatEngine(
                     moduleId = w.moduleId,
                     slotIndex = w.slotIndex,
                     damageType = w.damageType,
+                    applyEffect = w.applyEffect,
                 )
             }
         }
@@ -181,7 +184,18 @@ class CombatEngine(
                 )
             )
 
-            val damaged = target.withShip(target.ship.takeDamage(s.damage, s.damageType))
+            val damagedShip = target.ship.takeDamage(s.damage, s.damageType)
+            val damagedBase = target.withShip(damagedShip)
+            // TD-108b: эффект накладывается только при попадании и только пока
+            // цель жива. Мёртвому DoT не нужен — он уже не сгорит.
+            val encodedEffect = s.applyEffect
+            val damaged = if (damagedShip.isAlive && encodedEffect != null) {
+                parseDoT(encodedEffect, s.shooterId, s.damageType)
+                    ?.let { DamageOverTimeResolver.applyEffect(damagedBase, it) }
+                    ?: damagedBase
+            } else {
+                damagedBase
+            }
             newState = newState.withShip(damaged)
             // Событие попадания должно нести РЕАЛЬНЫЕ числа после редукции:
             // раньше там было `shieldAbsorbed = 0, hullDamage = s.damage`,
@@ -227,6 +241,28 @@ class CombatEngine(
     }
 
     companion object {
+        /**
+         * Разобрать закодированный эффект `"BURN:2:3"` в [DamageOverTime].
+         *
+         * Битый или неполный формат — `null`, а не исключение: контент
+         * с опечаткой не должен ронять бой, он должен просто не работать.
+         */
+        private fun parseDoT(encoded: String, sourceId: String, damageType: String): DamageOverTime? {
+            val parts = encoded.split(':')
+            if (parts.size != 3) return null
+            val type = parts[0].trim()
+            val dmg = parts[1].trim().toIntOrNull() ?: return null
+            val ticks = parts[2].trim().toIntOrNull() ?: return null
+            if (type.isEmpty() || dmg <= 0 || ticks <= 0) return null
+            return DamageOverTime(
+                type = type.uppercase(),
+                damagePerTick = dmg,
+                remainingTicks = ticks,
+                sourceShipId = sourceId,
+                damageType = damageType,
+            )
+        }
+
         /**
          * Окно разрешения по умолчанию, тиков.
          *

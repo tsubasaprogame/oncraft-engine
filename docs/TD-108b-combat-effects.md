@@ -141,3 +141,57 @@ fun tick(tick: Int) {
 - Обновить `:combat-engine/src/.../WeaponResolver.kt`
 - Обновить `:combat-engine/src/.../CombatEngine.kt`
 - `docs/TD-108b-combat-effects.md`
+
+---
+
+## СТАТУС: DoT РЕАЛИЗОВАН (2026-10-25)
+
+### Что ЕСТЬ в коде
+
+| Компонент | Где |
+|---|---|
+| `DamageOverTime` (тип, урон, тики, источник) | `:system-state` |
+| `DamageOverTimeResolver` (наложение + применение) | `:system-state` |
+| `ShipInSpace.effects: List<DamageOverTime>` | `:system-state` |
+| `ApplyEffect` в `WeaponSpec.applyEffect` | `:blueprint-model` |
+| `Shot.applyEffect` / `ResolvedWeapon.applyEffect` | `:combat-model` |
+| Наложение при попадании | `CombatEngine.resolveFire` |
+| `DamageOverTimeTask` (priority 30, раз за ход) | `:combat-engine` |
+| Регистрация в планировщике | `SystemSession` |
+
+**24 теста:** `DamageOverTimeTest` (17, чистая логика) + `DamageOverTimeTaskTest` (7, интеграция).
+
+### Решения, которые были приняты
+
+**Не стакается по типу — обновляется сильнейшим.** Три пушки одного типа
+не должны давать тройной DoT: иначе «огневой» билд становится
+единственным рабочим. Разные типы (BURN + BLEED) сосуществуют.
+
+**Приоритет 30 — после боя (10) и регенерации (20).** DoT должен видеть
+итог хода, иначе горящий корабль погибал бы до своего хода.
+
+**Абсолютный `tick % 90`, а не интервал планировщика.** Та же причина,
+что у `RepairDroidTask`: `CombatTickTask` работает каждый тик и сбрасывает
+`lastRunTick`.
+
+**Урон идёт через `DamagePipeline`.** Щит, сопротивление типу и броня
+работают на DoT так же, как на выстрелы.
+
+### Что ОСТАЛОСЬ
+
+1. **`EffectMode` (FLAT/STACKING/REPLACE) и `checkEffects`** — не сделаны.
+   Реализовано только «сильнейший побеждает», это ближе к REPLACE.
+2. **BONUS-эффекты** (баффы на стрелка) — не сделаны, это TD-108c.
+3. **Контент:** ни один модуль в `content/modules/*.json` пока не имеет
+   `applyEffect`. Механика есть, применять нечем.
+
+### Судьба лута при смерти — НЕ реализовано
+
+Владелец спрашивал про два случая — оба остаются открытыми:
+
+- **Лут с пониженной ценой на барахолке** — `MarketOffer.condition`
+  в модели есть, но никем не заполняется и не читается.
+- **Квестовые предметы в инвентарь планеты** — `PlayerState.locationInventories`
+  есть, но лут туда не попадает: `LootDrop` создаёт предмет на карте.
+
+Оба — отдельные задачи, не часть TD-108b.

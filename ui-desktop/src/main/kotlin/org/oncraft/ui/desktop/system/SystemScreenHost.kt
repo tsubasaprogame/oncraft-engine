@@ -424,12 +424,18 @@ internal fun SystemScreenHost(
                 val parentId = session.map.planets
                     .firstOrNull { p -> p.findMoon(targetId) != null }?.id
                 val sysNow = session as? org.oncraft.app.system.SystemSession
-                session.setAutopilotTargetById(targetId)
-                navState.planLanding(targetId, parentId)
-                // Двигаем мир, чтобы tick начал менять позицию.
-                if (sysNow != null && sysNow.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING) {
+                // Посадка в ЛЮБУЮ точку зоны (2026-10-25): автопилот ведём
+                // в ближайшую валидную точку ленд-зоны, а не в центр планеты.
+                // Центр — это один случай из многих: кликнув сбоку, игрок
+                // объезжал бы всю планету по кругу.
+                val landingPoint = sysNow?.nearestLandingPoint(targetId)
+                if (sysNow != null && landingPoint != null) {
+                    sysNow.combatSetWaypoint(landingPoint)
                     sysNow.startTurn()
+                } else {
+                    session.setAutopilotTargetById(targetId)
                 }
+                navState.planLanding(targetId, parentId)
                 onPaused(false)
                 appState.refreshPlayer()
             },

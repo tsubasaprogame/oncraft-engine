@@ -4,6 +4,7 @@ import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result as OnCraftResult
 import org.oncraft.combat.engine.CombatEngine
 import org.oncraft.combat.engine.CombatTickTask
+import org.oncraft.combat.engine.DamageOverTimeTask
 import org.oncraft.combat.engine.RepairDroidTask
 import org.oncraft.combat.model.CombatPhase
 import org.oncraft.combat.model.CombatState
@@ -140,8 +141,10 @@ class SystemSession(
      * RepairDroidTask (priority=20): hull regen via repairRate stat.
      *   interval = 90 ticks (resolutionTicksTotal, once per combat turn)
      *
-     * Порядок: combat (10) → repair_droid (20).
+     * Порядок: combat (10) → repair_droid (20) → damage_over_time (30).
      * Combat двигает корабли, repair чинит ПОСЛЕ — это важно для баланса.
+     * DoT — последним: он применяется к итогу хода, а не к кораблю,
+     * который этот ход ещё не отлетал.
      */
     private val scheduler = TickScheduler().apply {
         register(
@@ -152,6 +155,9 @@ class SystemSession(
             )
         )
         register(RepairDroidTask(intervalTicksParam = 90))
+        // TD-108b: длительные эффекты (горит/кровоточит). Приоритет 30 —
+        // после боя и регенерации, чтобы DoT видел итог хода.
+        register(DamageOverTimeTask(intervalTicksParam = 90, eventBus = eventBus))
     }
 
     /** TD-22c: отслеживаем живые корабли для детекта убийств. */
@@ -1159,30 +1165,96 @@ class SystemSession(
     }
 
     /**
+     * Радиус ленд-зоны планеты.
+     *
+     * Привязан к РЕНДЕРУ (`SystemMapView` рисует планету радиусом
+     * `radius * 0.52`). Менять здесь — значит изменить и визуальный размер,
+     * иначе игрок будет садиться в пустоту или наоборот не сможет сесть,
+     * визуально находясь на поверхности.
+     */
+    private fun landingRadiusOf(planet: org.oncraft.space.model.Planet): Double =
+        (planet.radius * 0.52f + 2f).coerceAtLeast(8f).toDouble()
+
+    /** Радиус ленд-зоны луны (тот же закон, что в рендере — `radius * 1.2`). */
+    private fun landingRadiusOf(moon: org.oncraft.space.model.Moon): Double =
+        (moon.radius * 1.2f + 2f).coerceAtLeast(5f).toDouble()
+
+    /**
      * Посадить на планету или луну, если рядом.
+     *
+     * Владелец 2026-10-25: садиться можно в **любую точку** ленд-зоны,
+     * а не только в центр. Поэтому проверяется расстояние до цепочки
+     * «точка клика → центр»: если игрок в зоне, посадка разрешена.
      */
     override fun canLand(targetId: String): Boolean {
         val ship = playerShip() ?: return false
         val tick = state.tick
 
-        // c.2.7: порог посадки = визуальный радиус на экране.
-        // Планеты рендерятся как radius * 0.52 (см. SystemMapView).
-        // Луны рендерятся как radius * 1.2.
         map.findPlanet(targetId)?.let { planet ->
             val pos = planet.positionAt(tick)
-            val visualRadius = (planet.radius * 0.52f + 2f).coerceAtLeast(8f)
-            return GridNavigator.distance(ship.coordinates, pos) <= visualRadius
+            return GridNavigator.distance(ship.coordinates, pos) <= landingRadiusOf(planet)
         }
 
         map.planets.forEach { planet ->
             planet.findMoon(targetId)?.let { moon ->
                 val moonPos = planet.positionOfMoon(moon, tick)
-                val visualRadius = (moon.radius * 1.2f + 2f).coerceAtLeast(5f)
-                return GridNavigator.distance(ship.coordinates, moonPos) <= visualRadius
+                return GridNavigator.distance(ship.coordinates, moonPos) <= landingRadiusOf(moon)
             }
         }
 
         return false
+    }
+
+    /**
+     * Ближайшая к кораблю валидная точка посадки на планете/луне.
+     *
+     * Владелец хотел «нажимаешь waypoint и он знает, где ленд-зона ближе
+     * и красиво в неё приземляется». Здесь выбирается точка на границе
+     * ленд-зоны со стороны корабля: она ближайшая и даёт прямолинейный
+     * подлёт без разворотов.
+     *
+     * Возвращает `null`, если цель не планета/луна или корабля нет.
+     * Координаты — в тех же единицах, что и `positionAt`.
+     *
+     * Если корабль уже ВНУТРИ зоны — возвращается его текущая позиция:
+     * садиться на месте, а не уезжать к краю.
+     */
+    fun nearestLandingPoint(targetId: String): Coordinates? {
+        val ship = playerShip() ?: return null
+        val tick = state.tick
+
+        fun pointTowards(centerX: Float, centerY: Float, radius: Double): Coordinates {
+            val dx = ship.positionFloat.first - centerX
+            val dy = ship.positionFloat.second - centerY
+            val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
+            // Уже в зоне — садимся там, где стоим.
+            if (dist <= radius) {
+                return Coordinates(
+                    ship.positionFloat.first.toInt(),
+                    ship.positionFloat.second.toInt(),
+                )
+            }
+            // Иначе — ближайшая точка на границе окружности со стороны корабля.
+            val k = (radius / dist).toFloat()
+            return Coordinates(
+                (centerX + dx * k).toInt(),
+                (centerY + dy * k).toInt(),
+            )
+        }
+
+        map.findPlanet(targetId)?.let { planet ->
+            val pos = planet.positionAtFloat(tick)
+            return pointTowards(pos.first, pos.second, landingRadiusOf(planet))
+        }
+
+        map.planets.forEach { planet ->
+            planet.findMoon(targetId)?.let { moon ->
+                val moonPos = planet.positionOfMoonFloat(moon, tick)
+                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon))
+            }
+        }
+
+        return null
     }
 
     /**
