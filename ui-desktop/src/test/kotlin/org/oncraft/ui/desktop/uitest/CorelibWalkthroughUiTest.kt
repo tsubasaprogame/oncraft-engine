@@ -2,16 +2,15 @@ package org.oncraft.ui.desktop.uitest
 
 import kotlinx.coroutines.runBlocking
 import org.oncraft.activity.engine.ActivityEngine
+import org.oncraft.activity.engine.ItemChecker
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
-import org.oncraft.activity.model.ActivityState
+import org.oncraft.activity.model.ConditionType
 import org.oncraft.app.slices.session.activity.ActivitySlices
-import org.oncraft.event.model.InMemoryEventBus
-import org.oncraft.item.model.ItemChecker
+import org.oncraft.event.engine.InMemoryEventBus
+import org.oncraft.inventory.model.Inventory
 import org.oncraft.player.engine.PlayerEngine
-import org.oncraft.player.model.PlayerInventory
 import org.oncraft.player.model.PlayerState
-import org.oncraft.player.model.PlayerStats
 import org.oncraft.stat.model.StatConfig
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -20,56 +19,52 @@ import kotlin.test.assertTrue
 
 /**
  * **Сквозное прохождение corelib через движок активности** — те же вызовы,
- * что делает `QuestActivityScreen` (`accept` / `chooseStep` / `enqueue`),
- * а не статический обход графа шагов.
+ * что делает `QuestActivityScreen` (`accept` / `chooseStep`), а не статический
+ * обход графа шагов.
  *
- * ## Что именно доказывается
+ * ## Что доказывается
  *
- * Квест проходим от принятия до **конкретного финала**: `corelib.ending.submit`.
- * Путь выбран детерминированно — все шаги CHOICE, никаких d20-бросков,
+ * Квест проходим от принятия до **конкретного финала** — `corelib.ending.submit`.
+ * Путь выбран детерминированно: все шаги маршрута — CHOICE без d20-бросков,
  * поэтому тест не флакует.
  *
- * ## Почему это ценнее [org.oncraft.activity.engine.QuestWalkthroughTest]
+ * ## Чем отличается от `QuestWalkthroughTest`
  *
- * Тот тест читает JSON и проверяет граф статически. Этот — гоняет состояние
- * через `ActivitySlices`, то есть проверяет **интеграцию**: инициализацию
+ * Тот читает JSON и проверяет граф статически. Этот гоняет состояние через
+ * `ActivitySlices`, то есть проверяет **интеграцию**: инициализацию
  * `questStats`, начисление наград, установку флагов в `PlayerState.flags`,
  * продвижение `currentStepId`.
  */
 class CorelibWalkthroughUiTest {
 
-    /** Контент читается из корня проекта (тесты идут из каталога модуля). */
+    private val mapper = com.fasterxml.jackson.databind.ObjectMapper()
+        .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+        .registerModule(com.fasterxml.jackson.module.kotlin.KotlinModule.Builder().build())
+
+    /** Контент читается из корня проекта: тест идёт из каталога модуля. */
     private fun readContent(path: String): String {
-        val candidates = listOf("$path", "../$path", "../../$path")
+        val candidates = listOf(path, "../$path", "../../$path")
         val file = candidates.map { java.io.File(it) }.firstOrNull { it.exists() }
             ?: error("не найден контент: $path (искали в $candidates)")
         return file.readText(Charsets.UTF_8)
     }
 
-    private val mapper = com.fasterxml.jackson.databind.ObjectMapper()
-        .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+    private fun loadActivity(): Activity =
+        mapper.readValue(readContent("content/activities/corelib.json"), Activity::class.java)
 
-    private fun loadActivity(): Activity {
-        val json = readContent("content/activities/corelib.json")
-        return mapper.readValue(json, Activity::class.java)
-    }
+    private fun loadStatConfig(): StatConfig =
+        mapper.readValue(readContent("content/stats/corelib.json"), StatConfig::class.java)
 
-    private fun loadStatConfig(): StatConfig {
-        val json = readContent("content/stats/corelib.json")
-        return mapper.readValue(json, StatConfig::class.java)
-    }
-
-    private fun emptyPlayer(id: String = "player"): PlayerState.Active = PlayerState.Active(
-        playerId = id,
-        credits = 0,
-        stats = PlayerStats(),
-        inventory = PlayerInventory(),
-    )
+    private fun emptyPlayer(id: String = "player"): PlayerState.Active =
+        PlayerState.Active(playerId = id, credits = 0L, inventory = Inventory.EMPTY)
 
     private fun slices(activity: Activity, statConfig: StatConfig): Pair<ActivitySlices, PlayerEngine> {
         val registry = ActivityRegistry()
         registry.register(activity)
-        val engine = ActivityEngine(registry)
+        // Ключ мапы — Activity.statConfigId (в corelib = "corelib").
+        val statConfigs = mapOf(activity.statConfigId!! to statConfig)
+        // TD-140: движок сам заполняет questStats, если знает конфиг.
+        val engine = ActivityEngine(registry, statConfigs)
         val eventBus = InMemoryEventBus()
         val playerEngine = PlayerEngine("player", emptyPlayer(), eventBus)
         val slices = ActivitySlices(
@@ -78,38 +73,43 @@ class CorelibWalkthroughUiTest {
             playerEngine = playerEngine,
             eventBus = eventBus,
             playerId = "player",
-            itemChecker = ItemChecker { true },
-            statConfigs = mapOf(statConfig.id to statConfig),
+            itemChecker = ItemChecker { _, _ -> true },
+            statConfigs = statConfigs,
         )
         return slices to playerEngine
     }
 
-    private fun PlayerEngine.stateBlocking(): PlayerState.Active =
-        runBlocking { (current() as org.oncraft.core.errors.Result.Success).value as PlayerState.Active }
+    private fun playerState(pe: PlayerEngine): PlayerState.Active = runBlocking {
+        (pe.current() as org.oncraft.core.errors.Result.Success).value as PlayerState.Active
+    }
 
     private fun activeOf(pe: PlayerEngine, activityId: String) =
-        pe.stateBlocking().activities.findActive(activityId)
+        playerState(pe).activities.findActive(activityId)
 
     /**
-     * Пройти цепочку CHOICE, пока не достигнут шаг финала.
+     * Пройти цепочку CHOICE до шага финала (условие TALK_TO).
      *
-     * Выбор берётся **первый доступный** в каждом шаге — путь детерминирован,
-     * потому что в corelib все шаги этого маршрута содержат только CHOICE
-     * и не зависят от бросков.
+     * Берётся **первый доступный** вариант — маршрут детерминирован, потому что
+     * в corelib на всём этом пути только CHOICE без бросков.
      */
-    private fun walkToFinale(slices: ActivitySlices, pe: PlayerEngine, activity: Activity): List<String> {
+    private fun walkToFinale(
+        slices: ActivitySlices,
+        pe: PlayerEngine,
+        activity: Activity,
+    ): List<String> {
         val visited = mutableListOf<String>()
         repeat(MAX_STEPS) {
             val active = activeOf(pe, activity.id) ?: return visited
             val stepId = active.currentStepId ?: return visited
             visited += stepId
 
-            // Финал: шаг с условием TALK_TO завершает квест.
             val step = activity.steps.firstOrNull { it.id == stepId }
                 ?: error("шаг $stepId отсутствует в Activity")
-            if (step.condition.type == org.oncraft.activity.model.ConditionType.TALK_TO) {
-                return visited
-            }
+            if (step.condition.type == ConditionType.TALK_TO) return visited
+
+            // Шаг финальной фазы — это выбор концовки; его делает тест.
+            // Сравниваем по phase, а не по choices: у d5_trigger три варианта.
+            if (step.phase == org.oncraft.activity.model.StepPhase.FINALE) return visited
 
             val choice = step.choices.firstOrNull()
                 ?: error("шаг $stepId без choices — путь не определён")
@@ -126,36 +126,29 @@ class CorelibWalkthroughUiTest {
         val (slices, pe) = slices(activity, statConfig)
 
         // --- 1. Принятие ---
-        val accepted = runBlocking { slices.accept(activity.id) }
-        assertTrue(accepted, "corelib не принялся")
+        assertTrue(runBlocking { slices.accept(activity.id) }, "corelib не принялся")
 
         val afterAccept = activeOf(pe, activity.id)
         assertNotNull(afterAccept, "активность не появилась в PlayerState")
         assertEquals("d0_prologue", afterAccept.currentStepId, "стартовый шаг не d0_prologue")
-
-        // questStats инициализированы из statConfig (TD-140).
         assertTrue(
             afterAccept.questStats.isNotEmpty(),
             "questStats пусты — инициализация из statConfig не сработала",
         )
 
-        // --- 2. Прохождение до финала ---
+        // --- 2. Прохождение ---
         val path = walkToFinale(slices, pe, activity)
         assertTrue(path.size >= 10, "путь подозрительно короткий: $path")
         assertEquals("d0_prologue", path.first(), "путь начинается не с пролога")
+        assertEquals("d5_trigger", path.last(), "финальный шаг не d5_trigger")
 
-        // --- 3. Финальный шаг достигнут ---
-        val finalActive = activeOf(pe, activity.id)
-        assertNotNull(finalActive, "активность пропала до финала")
-        assertEquals("d5_trigger", path.last(), "финальный выбор не d5_trigger")
+        // --- 3. Финальный выбор ---
+        val chooseOk = runBlocking { slices.chooseStep(activity.id, "d5_submit") }
+        assertTrue(chooseOk, "выбор d5_submit не применился")
 
-        // --- 4. Выбор финала submit ---
-        val ok = runBlocking { slices.chooseStep(activity.id, "d5_submit") }
-        assertTrue(ok, "финальный выбор d5_submit не применился")
+        val state = playerState(pe)
 
-        val state = pe.stateBlocking()
-
-        // --- 5. Флаги финала выставлены ---
+        // --- 4. Флаги финала ---
         assertTrue(
             state.hasFlag("corelib.ending.submit"),
             "флаг corelib.ending.submit не выставлен; флаги: ${state.flags}",
@@ -165,12 +158,12 @@ class CorelibWalkthroughUiTest {
             "флаг corelib.meta.finished.submit не выставлен",
         )
 
-        // --- 6. Награда начислена (GIVE_CREDITS: 500 в d5_submit.onComplete) ---
-        assertEquals(500, state.credits, "кредиты не начислены: ожидалось 500")
+        // --- 5. Награда: GIVE_CREDITS 500 в d5_submit.onComplete ---
+        assertEquals(500L, state.credits, "кредиты не начислены: ожидалось 500")
     }
 
     @Test
-    fun `quest is removed from active after finale`() {
+    fun `quest leaves active list after finale`() {
         val activity = loadActivity()
         val statConfig = loadStatConfig()
         val (slices, pe) = slices(activity, statConfig)
@@ -179,9 +172,8 @@ class CorelibWalkthroughUiTest {
         walkToFinale(slices, pe, activity)
         runBlocking { slices.chooseStep(activity.id, "d5_submit") }
 
-        val state = pe.stateBlocking()
         assertTrue(
-            !state.activities.isActive(activity.id),
+            !playerState(pe).activities.isActive(activity.id),
             "после финала активность осталась в списке активных",
         )
     }
@@ -193,15 +185,11 @@ class CorelibWalkthroughUiTest {
         val (slices, pe) = slices(activity, statConfig)
 
         runBlocking { slices.accept(activity.id) }
-        val before = activeOf(pe, activity.id)!!
-        assertEquals("d0_prologue", before.currentStepId)
+        assertEquals("d0_prologue", activeOf(pe, activity.id)?.currentStepId)
 
-        // d0_silent -> d1_morning: короткий путь, минует два шага правил.
-        val ok = runBlocking { slices.chooseStep(activity.id, "d0_silent") }
-        assertTrue(ok, "выбор d0_silent не применился")
-
-        val after = activeOf(pe, activity.id)!!
-        assertEquals("d1_morning", after.currentStepId, "шаг не сменился на d1_morning")
+        // d0_silent -> d1_morning: короткий путь, минует шаги правил.
+        assertTrue(runBlocking { slices.chooseStep(activity.id, "d0_silent") }, "d0_silent не применился")
+        assertEquals("d1_morning", activeOf(pe, activity.id)?.currentStepId, "шаг не сменился")
     }
 
     private companion object {

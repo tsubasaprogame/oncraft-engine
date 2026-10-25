@@ -91,14 +91,31 @@ class TwoPiratesBattleUiTest {
         weapon(3, initiative = 2),
     )
 
-    /** Прокрутить ход боя до возврата в PLANNING. */
+    /**
+     * Прокрутить ход боя до возврата в фазу планирования.
+     *
+     * Ждём именно `combatState.phase == PLANNING`.
+     *
+     * Почему не по `worldPhase`: в `tick()` мир уходит в PLANNING на
+     * `worldTickRemaining == 0` **до** того, как отработает боевая ветка.
+     * Выход по `worldPhase` обрывает цикл на тик раньше, план не сбрасывается,
+     * и следующий `combatSetWeaponTarget` получает отказ (фаза ещё RESOLVING).
+     */
     private fun runTurn(s: SystemSession) {
         s.startTurn()
         var guard = 0
-        while (s.worldPhase == WorldPhase.RESOLVING && guard < 500) {
+        while (guard < 500) {
+            val cs = s.combatState
+            if (cs == null) return
+            if (cs.phase != org.oncraft.combat.model.CombatPhase.RESOLVING &&
+                s.worldPhase == WorldPhase.PLANNING
+            ) {
+                return
+            }
             s.tick(1)
             guard++
         }
+        error("ход не завершился за 500 тиков: worldPhase=${s.worldPhase} phase=${s.combatState?.phase}")
     }
 
     private fun hullOf(s: SystemSession, id: String): Int =
