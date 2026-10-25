@@ -109,6 +109,25 @@ import org.oncraft.ui.desktop.systemmap.buildRmbMenuItems
 import org.oncraft.ui.desktop.systemmap.drawSpriteAt
 import org.oncraft.ui.desktop.systemmap.resolveHoverTarget
 
+/**
+ * TD-109c: длительность анимации одного выстрела в тиках.
+ *
+ * 9 тиков ≈ 300 мс при 30 Гц — та же длительность, что была до появления
+ * очереди залпа. Хранится в тиках, а не в мс, чтобы не разъезжаться
+ * со сменой `TickConfig.LOGIC_HZ`.
+ */
+private const val SHOT_ANIM_TICKS = 9f
+
+/**
+ * TD-109c: полная длительность залпа в тиках.
+ *
+ * Берётся из последнего выстрела: `delayTicks` последнего уже равен
+ * «окно минус один шаг». Прибавлять окно целиком не нужно — иначе
+ * анимация тянулась бы лишний шаг после последнего луча.
+ */
+private fun volleyTotalTicks(shots: List<org.oncraft.combat.model.Shot>): Float =
+    (shots.maxOfOrNull { it.delayTicks } ?: 0).toFloat()
+
 /** TD-65 §2.5: текст тултипа по id, когда объект уже зафиксирован. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -189,22 +208,31 @@ fun SystemMapView(
     @Suppress("UNUSED_EXPRESSION") camFreeXNow
     @Suppress("UNUSED_EXPRESSION") camFreeYNow
 
-    // c.4.1: анимация выстрела — 300 мс на появление + затухание.
-    var shotsAnimProgress by remember {
-        mutableStateOf(1f)
+    // c.4.1 / TD-109c: анимация выстрелов.
+    //
+    // Раньше был ОДИН прогресс на весь залп — все выстрелы летели в одном
+    // кадре. Теперь у каждого свой сдвиг `delayTicks` от начала хода,
+    // поэтому храним общий «прошедший тик» и считаем прогресс на месте.
+    // `Float.MAX_VALUE` — залп не проигрывается (нет выстрелов или всё
+    // уже отрисовано), это же значение использует рендер как стоп-флаг.
+    var volleyElapsedTicks by remember {
+        mutableStateOf(Float.MAX_VALUE)
     }
     androidx.compose.runtime.LaunchedEffect(combatShots) {
         if (combatShots.isNotEmpty()) {
-            shotsAnimProgress = 0f
+            // Последний луч заканчивается на `последняя задержка + SHOT_ANIM_TICKS`.
+            val endTick = volleyTotalTicks(combatShots) + SHOT_ANIM_TICKS
+            val ticksPerNs = org.oncraft.tick.model.TickConfig.LOGIC_HZ / 1_000_000_000.0
+            volleyElapsedTicks = 0f
             val startNs = System.nanoTime()
-            val durationNs = 300_000_000L
-            while (shotsAnimProgress < 1f) {
+            while (volleyElapsedTicks < endTick) {
                 androidx.compose.runtime.withFrameNanos { now ->
-                    shotsAnimProgress = ((now - startNs) / durationNs.toFloat()).coerceIn(0f, 1f)
+                    volleyElapsedTicks = ((now - startNs) * ticksPerNs).toFloat()
                 }
             }
+            volleyElapsedTicks = Float.MAX_VALUE
         } else {
-            shotsAnimProgress = 1f
+            volleyElapsedTicks = Float.MAX_VALUE
         }
     }
 
@@ -959,9 +987,15 @@ fun SystemMapView(
             // из пустоты рядом с кораблём.
             val shipBobX = pathBobX
 
-            // c.4.1: луч выстрела с анимацией (растёт + затухает за 300 мс).
-            if (combatShots.isNotEmpty() && shotsAnimProgress < 1f) {
+            // c.4.1 / TD-109c: луч выстрела. У каждого выстрела своё время
+            // воспроизведения (`delayTicks`), поэтому залп идёт очередью,
+            // а не одним кадром.
+            if (combatShots.isNotEmpty() && volleyElapsedTicks < Float.MAX_VALUE) {
                 combatShots.filter { it.shooterId == s.shipId }.forEach { shot ->
+                    // Ещё не время — выстрел просто не рисуется.
+                    val localTicks = volleyElapsedTicks - shot.delayTicks
+                    if (localTicks < 0f || localTicks >= SHOT_ANIM_TICKS) return@forEach
+
                     val fromScr = cameraState.worldToScreenFloat(
                         shot.fromX, shot.fromY,
                         widthPx, heightPx, systemMap.width, systemMap.height,
@@ -981,9 +1015,9 @@ fun SystemMapView(
                     val muzzleY = fromScr.y + kotlin.math.sin(s.heading.toFloat()) * muzzleLen
                     val startScr = androidx.compose.ui.geometry.Offset(muzzleX, muzzleY)
 
+                    val p = (localTicks / SHOT_ANIM_TICKS).coerceIn(0f, 1f)
                     // progress 0..0.5: луч растёт, alpha=1.
                     // progress 0.5..1: луч затухает, alpha падает.
-                    val p = shotsAnimProgress
                     val growP = (p * 2f).coerceAtMost(1f)
                     val fadeP = ((p - 0.5f) * 2f).coerceAtLeast(0f)
                     val alpha = (1f - fadeP).coerceIn(0f, 1f)
