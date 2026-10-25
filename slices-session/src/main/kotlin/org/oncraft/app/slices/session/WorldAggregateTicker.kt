@@ -57,7 +57,11 @@ class WorldAggregateTicker(
             .filter { it != activeSystemId }
             .mapNotNull { systemId ->
                 val tier = lod.tierFor(galaxy, activeSystemId ?: "", systemId)
-                if (tier == WorldTier.NEAR || tier == WorldTier.DORMANT) return@mapNotNull null
+                // NEAR ранее отсекался целиком — но тогда NPC, летящие В активную
+                // систему, не материализовались никогда: `SystemSpawner.populate`
+                // прошёл раньше, чем они прибыли. Теперь NEAR получает только
+                // перелёты (без агрегатных боёв — их ведёт `SystemSession`).
+                if (tier == WorldTier.DORMANT) return@mapNotNull null
                 lod.tickSystem(systemId, tier, elapsed)
             }
             .filterNot { it.isEmpty }
