@@ -10,9 +10,9 @@
 Из 1 994 строк только 374 относятся к бою (19%). Остальное — NPC AI (TD-78/81),
 загружаемый контентом профиль (`AiProfile`) и общие фазы корабля.
 
-**`:combat-engine` — 1 файл, 2 боевых теста-якоря.**
+**`:combat-engine` — 6 файлов, 42 теста** (было 1 файл, 2 якоря).
 
-> **Обновлено 2026-10-23.** Состояние изменилось существенно:
+> **Обновлено 2026-10-25.** Состояние изменилось существенно:
 > - `CombatEngineResolveFireTest` (9 тестов) + `WeaponTargetsTest` (9);
 > - фазовая машина работает (TD-156 закрыт), 11 тестов;
 > - SR2-модель: `CombatPlan.weaponTargets[slotIndex]` — своё оружие — своя цель;
@@ -187,13 +187,13 @@
 
 ## 7. Пробелы в тестах
 
-> **Обновлено 2026-10-23.** `:combat-engine` — **18 тестов в двух файлах**:
-> `CombatEngineResolveFireTest` (9, тест-якорь на `resolveFire`) и
-> `WeaponTargetsTest` (9, наведение каждого оружия на свою цель).
+> **Обновлено 2026-10-25.** `:combat-engine` — **42 теста в шести файлах**:
+> `CombatEngineResolveFireTest` (9), `WeaponTargetsTest` (9), `VolleyTimelineTest` (7),
+> `DamageOverTimeTaskTest` (7), `CombatTickTaskTest` (6), `CombatRepairIntegrationTest` (4).
 
 | Что | Тестов |
 |---|---|
-| `:combat-engine` | **2 файла, 18 тестов** (было 0) |
+| `:combat-engine` | **6 файлов, 42 теста** (было 0) |
 | `:combat-model` | 13 файлов, но **все про NPC AI** (`NpcBrainTest`, `PursueConsiderationTest`, `TradeAndFleeConsiderationTest`, `ReservationTest`, и т.д.) |
 | `CombatState` / `CombatPlan` / `CombatPhase` | 0 (нет собственных тестов) |
 | `CombatEngine.resolveFire` | **9** — урон, одно событие на выстрел, порядок, range, initiative |
