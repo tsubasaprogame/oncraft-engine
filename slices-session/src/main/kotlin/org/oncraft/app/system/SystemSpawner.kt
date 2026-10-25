@@ -33,6 +33,14 @@ class SystemSpawner(
     private val moduleRegistry: ModuleRegistry,
     private val templateRegistry: org.oncraft.template.model.TemplateRegistry,
     private val overloadModeProvider: () -> String = { "hull" },
+    /**
+     * Шина событий (опциональна).
+     *
+     * Нужна, чтобы публиковать `NpcSpawnedEvent` при материализации NPC:
+     * будущий `WorldEventEngine` подписывается на неё, а не сканирует реестр.
+     * null — спавнер работает в тестах без шины.
+     */
+    private val eventBus: org.oncraft.event.model.EventBus? = null,
 ) {
 
     fun populate(
@@ -204,6 +212,17 @@ class SystemSpawner(
                         role = role,
                         goal = NpcGoal.WaitInHangar(tick + waitTime),
                         homeObjectId = objectId
+                    )
+                )
+                // Событие спавна для будущего WorldEventEngine: подписчик узнаёт
+                // о новом NPC из шины, а не сканируя реестр на каждом тике.
+                eventBus?.publish(
+                    org.oncraft.event.model.NpcSpawnedEvent(
+                        eventId = org.oncraft.event.model.EventFactory.nextId(),
+                        timestampMs = org.oncraft.event.model.EventFactory.at(tick),
+                        npcId = instanceId,
+                        factionId = bp.faction,
+                        systemId = map.id,
                     )
                 )
                 created++

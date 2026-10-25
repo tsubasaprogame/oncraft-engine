@@ -51,11 +51,28 @@ object PursueConsideration : Consideration {
         // иначе NpcBrain сразу вернёт Pursue и WaitAt живёт один тик.
         val goal = state.goal
         if (goal is NpcGoal.WaitAt && ctx.tick < goal.untilTick) return 0f
-        if (goal is NpcGoal.Pursue) {
+
+        val base = if (goal is NpcGoal.Pursue) {
             // Уже преследуем — актуальность высокая (продолжаем/переоцениваем в propose).
-            return 1.0f
+            1.0f
+        } else {
+            if (candidate != null) 1.0f else 0f
         }
-        return if (candidate != null) 1.0f else 0f
+        if (base == 0f) return 0f
+
+        var score = base
+
+        // Раненый не лезет в драку: с 30% HP преследование почти бессмысленно,
+        // а FleeConsideration в это время растёт в 2.5 раза.
+        val wounded = (ctx.hpFraction ?: 1f) < NpcStateThresholds.WOUNDED_HP_FRACTION
+        if (wounded) score *= NpcStateThresholds.WOUNDED_PURSUE_MULTIPLIER
+
+        // Опытный пилот увереннее идёт в бой.
+        if (ctx.skill(NpcStateThresholds.SKILL_PILOTING) >= NpcStateThresholds.SKILLED_THRESHOLD) {
+            score *= NpcStateThresholds.SKILLED_PURSUE_MULTIPLIER
+        }
+
+        return score
     }
 
     override fun propose(ctx: NpcContext): NpcGoal? {

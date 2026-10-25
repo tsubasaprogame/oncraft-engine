@@ -48,7 +48,14 @@ object NpcBehavior {
         tick: Long,
         rng: Random,
         isHostile: ((String?, String?) -> Boolean)? = null,
-        reputationResolver: ReputationResolver? = null
+        reputationResolver: ReputationResolver? = null,
+        /**
+         * Навыки пилота из `EntityBlueprint.pilot.skills` ("piloting", "trading").
+         *
+         * Пусто — NPC без blueprint пилота, тогда все бонусы от навыков равны нулю
+         * и поведение остаётся прежним. Источник — SystemSession через BlueprintRegistry.
+         */
+        pilotSkills: Map<String, Int> = emptyMap()
     ) {
         // 1. Get or initialize state (нужно ДО троттлинга — для goal-aware интервала).
         // TD-79b (фикс F1): проверка боя убрана отсюда — единственный источник правды
@@ -74,7 +81,7 @@ object NpcBehavior {
             // Cooldown не истёк — сохраняем WaitAt
             currentGoal
         } else {
-            decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng, isHostile, reputationResolver)
+            decideNextGoal(role, state, shipId, registry, systemState, systemMap, tick, rng, isHostile, reputationResolver, pilotSkills)
         }
 
         // 4b. TD-81 (6.2): синхронизация isFleeing по выбранному goal (порт поведения decideTrader,
@@ -186,7 +193,8 @@ object NpcBehavior {
         tick: Long,
         rng: Random,
         isHostile: ((String?, String?) -> Boolean)? = null,
-        reputationResolver: ReputationResolver? = null
+        reputationResolver: ReputationResolver? = null,
+        pilotSkills: Map<String, Int> = emptyMap()
     ): NpcGoal {
         // TD-81 (6.5): ВСЕ роли → Utility AI (единый код-путь).
         // ALLY/RANGER теперь тоже trader-like (веса черновые, реальное поведение — Шаг 7).
@@ -198,6 +206,10 @@ object NpcBehavior {
             nearby = systemState.aliveShips().filter { it.shipId != shipId },
             tick = tick,
             currentGoal = state.goal,
+            // Раньше hp/maxHp были null — considerations не видели, насколько NPC ранен.
+            hp = ship.ship.hullHp,
+            maxHp = ship.ship.maxHullHp,
+            skills = pilotSkills,
             reputation = reputationResolver?.snapshotFor(
                 actorId = shipId,
                 factionId = registry.byId(shipId)?.factionId,

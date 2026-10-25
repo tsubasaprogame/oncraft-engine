@@ -26,8 +26,21 @@ object PatrolConsideration : Consideration {
 
     override val type = ConsiderationType.PATROL
 
-    override fun score(ctx: NpcContext): Float =
-        if (hasNearbyHostile(ctx)) 0.3f else 1.0f
+    override fun score(ctx: NpcContext): Float {
+        var score = if (hasNearbyHostile(ctx)) 0.3f else 1.0f
+
+        // Опытный пилот охотнее идёт в патруль: это его работа, и он её умеет.
+        if (ctx.skill(NpcStateThresholds.SKILL_PILOTING) >= NpcStateThresholds.SKILLED_THRESHOLD) {
+            score *= NpcStateThresholds.SKILLED_PATROL_MULTIPLIER
+        }
+
+        // Раненый патрульный отступает, а не продолжает обход.
+        if ((ctx.hpFraction ?: 1f) < NpcStateThresholds.WOUNDED_HP_FRACTION) {
+            score *= NpcStateThresholds.WOUNDED_PURSUE_MULTIPLIER
+        }
+
+        return score
+    }
 
     private fun hasNearbyHostile(ctx: NpcContext): Boolean =
         ctx.nearby.any { other ->

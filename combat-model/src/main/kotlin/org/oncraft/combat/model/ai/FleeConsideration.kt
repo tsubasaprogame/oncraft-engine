@@ -41,12 +41,19 @@ object FleeConsideration : Consideration {
         val threat = threatOf(ctx)
         diagnoseThreat(ctx, "freighter--68bb195")
         logReputationDiagnostic(ctx, threat)
-        return if (threat != null) {
-            val threatShip = ctx.nearby.find { it.shipId == threat }
-            val opinion = threatShip?.faction?.let { ctx.reputation.factionReputation[it] } ?: 0
-            val boost = if (opinion < NpcAiMath.HOSTILE_THRESHOLD) 1.5f else 1.0f
-            0.9f * boost
-        } else 0f
+        if (threat == null) {
+            // Угрозы нет, но если NPC уже в flee (гистерезис) — держим интерес,
+            // иначе он «застрянет» на полпути к ангару.
+            return if (ctx.fleeing) 0.9f else 0f
+        }
+        val threatShip = ctx.nearby.find { it.shipId == threat }
+        val opinion = threatShip?.faction?.let { ctx.reputation.factionReputation[it] } ?: 0
+        val boost = if (opinion < NpcAiMath.HOSTILE_THRESHOLD) 1.5f else 1.0f
+        val base = 0.9f * boost
+
+        // Раненый убегает заметно охотнее: с 30% HP остаётся один-два удара.
+        val wounded = (ctx.hpFraction ?: 1f) < NpcStateThresholds.WOUNDED_HP_FRACTION
+        return if (wounded) base * NpcStateThresholds.WOUNDED_FLEE_MULTIPLIER else base
     }
 
     override fun propose(ctx: NpcContext): NpcGoal? = proposeInternal(ctx)

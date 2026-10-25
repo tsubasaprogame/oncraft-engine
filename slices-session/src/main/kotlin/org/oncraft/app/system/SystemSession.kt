@@ -459,7 +459,7 @@ class SystemSession(
 
                     // Навыки пилота из blueprint — влияют на выбор цели
                     // (опытный охотнее патрулирует и преследует, торговец — торгует).
-                    val skills = pilotSkillsFor(ship.blueprintId)
+                    val skills = ship.blueprintId?.let { pilotSkillsFor(it) } ?: emptyMap()
 
                     // Обновить цель через NpcBehavior
                     NpcBehavior.update(
@@ -960,8 +960,11 @@ class SystemSession(
                 // --- 2. Стоянка в ангаре: WaitInHangar истёк → Takeoff ---
                 is NpcGoal.WaitInHangar -> {
                     val loc = inst.location as? InstanceLocation.InHangar ?: continue
-                    // TD-79b: заглушка экономики (TODO: TD-XX economy).
-                    org.oncraft.world.engine.NpcEconomy.tick(inst, loc.hangar, tick)
+                    // Минимальная экономика: кредиты двигаются, пока NPC в ангаре.
+                    // Возврат null — менять нечего, лишний updateState не нужен.
+                    org.oncraft.world.engine.NpcEconomy
+                        .tick(st, inst, loc.hangar, tick)
+                        ?.let { registry.updateState(inst.instanceId, it) }
                     if (tick < goal.untilTick) continue
                     if (targetsCache == null) targetsCache = tradeTargetIds()
                     val target = targetsCache.randomOrNull(rngFor(inst.instanceId)) ?: continue
@@ -1266,6 +1269,21 @@ class SystemSession(
             System.err.println("[Wear] ${worn.size} module(s) worn at tick ${state.tick}")
         }
     }
+
+    /**
+     * Навыки пилота для blueprintId, с кэшем.
+     *
+     * Пустая мапа, если блюпринт не найден или у него нет пилота —
+     * тогда considerations работают по-старому, без бонусов.
+     */
+    private fun pilotSkillsFor(blueprintId: String): Map<String, Int> =
+        pilotSkillsCache.getOrPut(blueprintId) {
+            blueprintRegistry.all()
+                .firstOrNull { it.id == blueprintId }
+                ?.pilot
+                ?.skills
+                ?: emptyMap()
+        }
 
     /**
      * TD-22c: спавн лута за корабли, убитые в боевом тике.
