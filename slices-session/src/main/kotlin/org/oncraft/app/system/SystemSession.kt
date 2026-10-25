@@ -616,6 +616,22 @@ class SystemSession(
                         registry.update(inst.copy(state = InstanceState.DEAD))
                         continue
                     }
+                    // Согласовано с `processHangarTransitions`: слишком далеко —
+                    // посадка откатывается в TravelTo, а не телепортирует в ангар.
+                    // Без этой проверки можно было «сесть» из другого конца системы.
+                    val targetPos = resolveTargetFloat(goal.targetObjectId, state.tick)
+                    val dist = targetPos?.let {
+                        org.oncraft.combat.model.ai.NpcAiMath.distance(
+                            ship.positionFloat.first, ship.positionFloat.second, it.first, it.second,
+                        )
+                    }
+                    if (dist == null || dist > org.oncraft.combat.model.ai.NpcAiMath.LANDING_COMPLETE_RADIUS) {
+                        registry.updateState(
+                            inst.instanceId,
+                            st.copy(goal = NpcGoal.TravelTo(goal.targetObjectId), lastWaypointGoal = null),
+                        )
+                        continue
+                    }
                     state = state.withoutShip(inst.instanceId)
                     val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
                     registry.update(inst.copy(
@@ -970,7 +986,7 @@ class SystemSession(
                                 target.first, target.second
                             )
                         }
-                        val landingLimit = org.oncraft.combat.model.ai.NpcAiMath.LANDING_ZONE_RADIUS * 1.5
+                        val landingLimit = org.oncraft.combat.model.ai.NpcAiMath.LANDING_COMPLETE_RADIUS
                         if (landingDistance == null || landingDistance > landingLimit) {
                             // Landing freezes movement, but cannot complete outside its target zone.
                             registry.updateState(
@@ -1008,21 +1024,30 @@ class SystemSession(
                         // TD-85: во время Landing корабль следует за планетой.
                         // Планета движется по орбите (positionAtFloat(tick)),
                         // но ship.positionFloat застыл. Без этого NPC «висит в пустоте».
+                        //
+                        // ВАЖНО (баг «не могут приземлиться»): берём **свежие**
+                        // координаты из `state`, а не из локального `ship` — тот
+                        // снят до записи `stoppedShip` выше. Иначе дрейф каждый
+                        // тик стартует с одного и того же места и не накапливается.
+                        //
+                        // И velocity НЕ выставляем: `FlightEngine.tick()` ниже
+                        // сам сдвигает корабль на velocity, и дрейф проезжал бы
+                        // двойное расстояние за тик.
+                        val live = state.findShip(inst.instanceId) ?: ship
                         val hangarPos = resolveTargetFloat(goal.targetObjectId, tick)
                         if (hangarPos != null) {
                             val (px, py) = hangarPos
-                            val currentCoords = ship.coordinates
-                            // Двигаем ship к текущей позиции планеты (интерполяция).
-                            // За 10 тиков (HANGAR_LANDING_TICKS) планета сдвигается ~10-20 units.
-                            // Делим на 10 → каждый тик ~1-2 units — плавно.
+                            val currentCoords = live.coordinates
+                            // За HANGAR_LANDING_TICKS (10) цель сдвигается на
+                            // десятки units. Шаг = 1/10 остатка — плавно и сходится.
                             val dx = (px - currentCoords.x) / 10.0
                             val dy = (py - currentCoords.y) / 10.0
-                            val driftedShip = ship.copy(
+                            val driftedShip = live.copy(
                                 coordinates = Coordinates(
                                     (currentCoords.x + dx).toInt(),
                                     (currentCoords.y + dy).toInt()
                                 ),
-                                velocity = Velocity(dx, dy)
+                                velocity = Velocity.ZERO,
                             )
                             state = state.copy(ships = state.ships + (inst.instanceId to driftedShip))
                         }

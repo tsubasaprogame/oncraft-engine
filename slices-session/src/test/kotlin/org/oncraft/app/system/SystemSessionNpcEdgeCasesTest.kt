@@ -668,12 +668,14 @@ class SystemSessionNpcEdgeCasesTest {
         session.tick(5)
 
         val ship = session.state.findShip("trader_001")!!
-        // Landing Zone: цель обнулена, скорость небольшая (следует за планетой),
-        // позиция слегка смещена (TD-85: ship follows planet during Landing).
+        // Landing Zone: цель обнулена (автопилот выключен).
         assertNull(ship.targetCoordinates, "Landing must clear target (autopilot off)")
-        // TD-85: velocity не ZERO — корабль следует за планетой (~40 units/тик к станции 500,500).
-        assertNotEquals(Velocity.ZERO, ship.velocity, "Landing ship follows planet (TD-85)")
-        // Позиция смещена к станции (станция 500,500, старт 100,100 → drift ~200 за 5 тиков).
+        // Скорость строго нулевая: `FlightEngine.tick()` сам двигает корабль
+        // на velocity, поэтому дрейф задаёт только координаты. Раньше здесь
+        // ставился `Velocity(dx, dy)`, и корабль проезжал двойное расстояние
+        // за тик — на орбите это давало рывки и промах зоны посадки.
+        assertEquals(Velocity.ZERO, ship.velocity, "Landing drift must not set velocity")
+        // Позиция смещена к станции (станция 500,500, старт 100,100).
         assertTrue(ship.coordinates.x > 100 && ship.coordinates.y > 100,
             "Ship must drift toward station during Landing: got (${ship.coordinates})")
     }
