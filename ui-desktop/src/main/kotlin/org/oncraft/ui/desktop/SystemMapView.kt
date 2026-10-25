@@ -78,6 +78,14 @@ import org.oncraft.ui.desktop.render.drawRenderStatsOverlay
 import org.oncraft.ui.desktop.render.drawShipShadow
 import org.oncraft.ui.desktop.render.drawShipRimLight
 import org.oncraft.ui.desktop.render.drawEngineMuzzleCone
+import org.oncraft.ui.desktop.render.drawLaser
+import org.oncraft.ui.desktop.render.LaserAssets
+import org.oncraft.ui.desktop.render.ExplosionAssets
+import org.oncraft.ui.desktop.render.ExplosionInstance
+import org.oncraft.ui.desktop.render.drawExplosion
+import org.oncraft.ui.desktop.render.drawShipSplitSquash
+import org.oncraft.ui.desktop.render.isFinished
+import org.oncraft.ui.desktop.render.loadExplosionSheet
 import org.oncraft.ui.desktop.render.exhaustDirection
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.i18n.Messages
@@ -219,29 +227,14 @@ fun SystemMapView(
         }
     }
 
-    // c.4.4: взрыв при смерти цели — 600 мс, расширяющийся круг + fade.
-    // Детект: HP цели упал до 0.
-    var explosionProgress by remember {
-        mutableStateOf(1f)
-    }
-    var explosionPos by remember {
-        mutableStateOf<Pair<Float, Float>?>(null)
-    }
-    val targetShipForExplosion = combatTarget?.let { session.state.findShip(it) }
-    androidx.compose.runtime.LaunchedEffect(targetShipForExplosion?.ship?.hullHp) {
-        val hp = targetShipForExplosion?.ship?.hullHp ?: return@LaunchedEffect
-        if (hp <= 0 && targetShipForExplosion.ship.isAlive == false) {
-            explosionPos = targetShipForExplosion.positionFloat
-            explosionProgress = 0f
-            val startNs = System.nanoTime()
-            val durationNs = 600_000_000L
-            while (explosionProgress < 1f) {
-                androidx.compose.runtime.withFrameNanos { now ->
-                    explosionProgress = ((now - startNs) / durationNs.toFloat()).coerceIn(0f, 1f)
-                }
-            }
-            explosionPos = null
-        }
+    // Взрывы: спрайт-лист boom.png (8x8, 64 кадра), кадр зависит ТОЛЬКО
+    // от тика — иначе реплей (TD-230) покажет другой взрыв.
+    var explosions by remember { mutableStateOf<List<ExplosionInstance>>(emptyList()) }
+    val explosionSheet = remember { loadExplosionSheet(AssetLoader::load) }
+    // Спрайт луча: если не найдётся, drawLaser нарисует линию.
+    val laserSprite = remember { AssetLoader.load(LaserAssets.PATH) }
+    if (explosionSheet == null) {
+        System.err.println("[explosion] нет ${ExplosionAssets.SHEET_PATH}, используется заглушка")
     }
 
     // c.4.5: всплывающие цифры урона.
@@ -352,6 +345,32 @@ fun SystemMapView(
     val playerShipId = session.playerShip()?.shipId
     val tick = session.state.tick
     val density = LocalDensity.current
+
+    // Спавн взрывов: взрыв рождается ровно в момент перехода «жив → мёртв»,
+    // а не каждый кадр. Состояние предыдущего кадра храним в remember —
+    // без него взрыв появлялся бы заново на каждом пересчёте.
+    val aliveSnapshot = remember { mutableMapOf<String, Boolean>() }
+    androidx.compose.runtime.LaunchedEffect(tick, rawShips.size) {
+        val nowTick = tick.toLong()
+        val fresh = mutableListOf<ExplosionInstance>()
+        rawShips.forEach { s ->
+            val alive = s.ship.isAlive
+            if (aliveSnapshot[s.shipId] == true && !alive) {
+                fresh += ExplosionInstance(
+                    id = "boom-${s.shipId}-$nowTick",
+                    x = s.positionFloat.first,
+                    y = s.positionFloat.second,
+                    startTick = nowTick,
+                    sizePx = 90f,
+                )
+            }
+            aliveSnapshot[s.shipId] = alive
+        }
+        if (fresh.isNotEmpty()) explosions = explosions + fresh
+        // Отыгравшие убираем: иначе список растёт всю сессию.
+        val alive = explosions.filterNot { it.isFinished(nowTick) }
+        if (alive.size != explosions.size) explosions = alive
+    }
 
     BoxWithConstraints(
         modifier.fillMaxSize()
@@ -972,19 +991,16 @@ fun SystemMapView(
                     val endX = startScr.x + (toScr.x - startScr.x) * growP
                     val endY = startScr.y + (toScr.y - startScr.y) * growP
 
-                    // Основной луч — жёлтый.
-                    drawLine(
-                        color = Color(0xFFFFEB3B).copy(alpha = alpha),
-                        start = startScr,
-                        end = androidx.compose.ui.geometry.Offset(endX, endY),
-                        strokeWidth = 2.5f
-                    )
-                    // Дополнительная тонкая обводка — эффект свечения.
-                    drawLine(
-                        color = Color(0xFFFFF59D).copy(alpha = alpha * 0.6f),
-                        start = startScr,
-                        end = androidx.compose.ui.geometry.Offset(endX, endY),
-                        strokeWidth = 1f
+                    // Луч рисуется спрайтом (Kenney) с BlendMode.Plus:
+                    // чёрный фон картинки не добавляет света и становится
+                    // прозрачным, а сам луч светится поверх звёзд.
+                    // Если ассет не найден — drawLaser рисует обычную линию.
+                    drawLaser(
+                        from = startScr,
+                        to = androidx.compose.ui.geometry.Offset(endX, endY),
+                        sprite = laserSprite,
+                        thickness = 8f * pointScale.coerceIn(0.6f, 2f),
+                        alpha = alpha,
                     )
                 }
             }
@@ -1039,19 +1055,24 @@ fun SystemMapView(
                                 val size = androidx.compose.ui.geometry.Size(drawW, drawH)
                                 val rect = Offset(pos.x - drawW / 2f, pos.y - drawH / 2f)
 
+                                // Тень и контровой свет — целым спрайтом: они
+                                // строятся из силуэта и не должны разваливаться
+                                // на половинки (иначе на стыке виден шов).
                                 rotate(degrees = headingDegrees + bank, pivot = pos) {
                                     drawShipShadow(sprite, rect, size)
                                     drawShipRimLight(sprite, rect, size, Color(0xFF3FD8FF))
-                                    drawImage(
-                                        image = sprite,
-                                        dstOffset = IntOffset(
-                                            (pos.x - drawW / 2f).toInt(),
-                                            (pos.y - drawH / 2f).toInt()
-                                        ),
-                                        dstSize = IntSize(drawW.toInt(), drawH.toInt()),
-                                        alpha = alpha
-                                    )
                                 }
+
+                                // Сам корпус — с эффектом крена: уходящая
+                                // половина сжимается и темнеет (псевдо-3D).
+                                drawShipSplitSquash(
+                                    image = sprite,
+                                    center = pos,
+                                    dstSize = size,
+                                    bankDegrees = bank,
+                                    headingDegrees = headingDegrees + bank,
+                                    alpha = alpha,
+                                )
 
                                 // Струя — тоже вне поворота: сопла смотрят
                                 // по курсу, а не по крену.
@@ -1201,39 +1222,20 @@ fun SystemMapView(
                 }
             }
 
-            // c.4.4: взрыв смерти.
-            if (explosionProgress < 1f && explosionPos != null) {
+            // Взрывы: спрайт-лист boom.png. Кадр берётся от тика, поэтому
+            // анимация детерминирована. Если лист не загрузился,
+            // drawExplosion сам нарисует расширяющееся кольцо.
+            val nowTick = tickCounterNow.toLong()
+            explosions.forEach { ex ->
                 val ep = cameraState.worldToScreenFloat(
-                    explosionPos!!.first,
-                    explosionPos!!.second,
+                    ex.x, ex.y,
                     widthPx, heightPx, systemMap.width, systemMap.height,
                     playerInterpUpdated
                 )
-                val p = explosionProgress
-                // Радиус 6 -> 60. Alpha 1 -> 0.
-                val r = 6f + p * 54f
-                val alpha = (1f - p).coerceIn(0f, 1f)
-
-                // Внешний круг — оранжевый.
-                drawCircle(
-                    color = Color(0xFFFF6D00).copy(alpha = alpha * 0.9f),
-                    radius = r,
-                    center = ep,
-                    style = Stroke(width = 3f)
-                )
-                // Внутренний круг — жёлтый, меньше.
-                drawCircle(
-                    color = Color(0xFFFFEB3B).copy(alpha = alpha * 0.7f),
-                    radius = r * 0.7f,
-                    center = ep,
-                    style = Stroke(width = 2f)
-                )
-                // Ядро — красное, полупрозрачное, сужается к центру.
-                drawCircle(
-                    color = Color(0xFFFF1744).copy(alpha = alpha * 0.5f),
-                    radius = r * 0.4f,
-                    center = ep,
-                    style = androidx.compose.ui.graphics.drawscope.Fill
+                drawExplosion(
+                    explosion = ex.copy(x = ep.x, y = ep.y),
+                    tick = nowTick,
+                    sheet = explosionSheet,
                 )
             }
 
