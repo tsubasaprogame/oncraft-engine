@@ -11,6 +11,7 @@ import org.oncraft.event.model.PlayerStateChangedEvent
 import org.oncraft.event.model.ReputationChangedEvent
 import org.oncraft.item.model.ItemFactory
 import org.oncraft.player.model.*
+import org.oncraft.reputation.model.ReputationThresholds
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -281,14 +282,14 @@ class PlayerEngine(
 
     companion object {
         /**
-         * Шкала репутации с фракцией: совпадает с `ReputationThresholds`.
+         * Шкала репутации — единый источник в `ReputationThresholds`.
          *
-         * Дублируется здесь намеренно: `:player-engine` не зависит от
-         * `:reputation-model` (там только константы и правила), и тянуть
-         * целый модуль ради двух чисел — лишняя связь. Расхождение ловит
-         * тест `ReputationThresholdsScaleTest`.
+         * Раньше числа дублировались здесь и в `:reputation-model`, а в
+         * комментарии стояла ссылка на страж-тест, которого не было —
+         * расхождение могло пройти незамеченным. Теперь значения берутся
+         * из модуля: одна правка меняет шкалу везде.
          */
-        private const val REPUTATION_MIN = -200
-        private const val REPUTATION_MAX = 100
+        private val REPUTATION_MIN = ReputationThresholds.MIN
+        private val REPUTATION_MAX = ReputationThresholds.MAX
     }
 }
