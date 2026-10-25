@@ -2,7 +2,7 @@
 Скидывать первым сообщением в новой сессии.
 
 Обновлено: 2026-10-25 (v16.0). С прошлой ревизии закрыты: TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (чат), TD-22-Ф3a (рынок: тиры, репутация, корпуса), TD-109c (очередь залпа), а также полная переделка визуала космоса (LOD, куллинг, эффекты, спрайт-анимации).
-**1785 тестов, 0 падений.**
+**2089 тестов, 0 падений** (единственный источник — ./gradlew test).
 Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
 
 ## TL;DR
@@ -11,7 +11,7 @@
 Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 58 Gradle-модулей, **1785 тестов, 0 падений**. Демка играбельна: квест → награда → рынок → модуль → бой — проверено вживую.
+Состояние: 58 Gradle-модулей, **2089 тестов, 0 падений**. Демка играбельна: квест → награда → рынок → модуль → бой — проверено вживую.
 Фаза 2 (квест corelib) полностью переписана: 5 дней, 31 шаг, 7 внутренних финалов, социальный движок, система выгорания/энергии. 
 Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ (TD-110). Осталась только Activity-система.
 
@@ -119,7 +119,6 @@ Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДА
 - **Файл `docs/TD-22-f3-economy-design.md` (уже переименован из `TD-20.7-design.md`)** — внутри TD-22 Ф3 Economy, а не бой. `TD-6c-design.md` переименован из `TD-6с-design.md` (кириллическая «с» ломала поиск).
 - **Устаревшие файлы уже удалены:** `TD-21-quests-as-activities.md` (промт), `TD-80-reputation.md` (дубль v1), `TD-81-landing-zone-debug.md` (историческая инструкция).
 - **TD-153 (БЛОКЕР перед TD-20): бой реализован не по дизайну.** `TD-20-design.md` (332 строки) и `TD-108a/b/c` + `TD-109b` (518 строк) описывают систему, которой в коде нет. Проверено: `EffectSpec`, `EffectCheck`, `EffectMode`, `ActiveEffect`, `TargetMode`, `DamageDistributor`, `PierceDistributor`, `SplashDistributor`, `ChainDistributor` — 0 вхождений в проекте. `resolveFire` всегда попадает (нет RNG), нет overkill-проверки, нет авторетаргета, `shieldAbsorbed = 0` хардкодом. Решение до старта TD-20: либо реализовать дизайн, либо переписать дизайн-доки под реальный MVP. Не начинать 20.2/20.3/20.6 при расхождении — иначе код и доки разойдутся ещё сильнее.
-- **TD-140 (открыт): `questStats` не инициализируется при accept/restart.** `ActivityEngine.kt:66` и `ActivitySlices.kt:231` создают `questStats = emptyMap()`. Ключи `bid` / `energy` / статы появляются только после первого изменения. Каждое чтение вынуждено писать fallback `?: statConfig.schema.findParameter(id)?.start ?: resources.findResource(id)?.start ?: 0` — сейчас так в `SocialSessionOrchestrator.kt:97-98` и в `QuestActivityScreen.kt` (`currentBid`). Фикс: инициализировать `questStats` из `statConfig` при создании `ActiveActivity` (accept/restart). Пока не сделано — кто добавит новое чтение без fallback, получит рассинхрон UI/движка.
 - **TD-141 (открыт): `burnout` в `cost.deltas` трактуется как расход.** Модель уже разделяет `cost` / `effects` / `risk` (`SocialActionSpec`). Проблема узкая: `burnout` лежит внутри `cost` с положительным значением (`content/social/corelib.json`: `lie` → +5, `steal` → +10). Валидация TD-139 (`SocialSessionOrchestrator.kt:95`, фильтр `amount < 0`) пропускает их случайно — `+N` не попадает под фильтр. Если добавят `burnout -N` в `cost` — валидация заблокирует действие при нулевом burnout. Фикс: перенести `burnout` из `cost` в `risk` (это последствие, а не цена) либо явно трактовать `amount > 0` в `cost` как начисление и не проверять.
 - **TD-142 (закрыт): путь к контенту не зависит от cwd.** `ContentSlices` резолвит пути через `Paths.get(prop)` без нормализации, поэтому `../content/...` в `.cfg` резолвился от cwd, а не от расположения `.exe` — при запуске из чужого каталога контент не находился. Решение — два набора jvmArgs в `ui-desktop/build.gradle.kts`: `application.jvmArgs` — только для IDE (`gradlew :ui-desktop:run`, cwd = `ui-desktop/`, пути `../content/...`), отключаются через `isPackaging`; `nativeDistributions.jvmArgs` — для exe, пути `$APPDIR/../content/...` (`$APPDIR` = `OnCraft/app`, JPackage разворачивает в абсолютный путь). `isPackaging = gradle.startParameter.taskNames.any { it.contains("createDistributable"|"package*") }`; пустой `taskNames` (IDE) → `false` → IDE-пути добавляются. В Kotlin строка пишется как `\$APPDIR`, иначе Kotlin подставит пустую переменную. Проверено: exe запущен с cwd = `%TEMP%` — все 17 путей загрузились, saves пишутся в `OnCraft/saves/`.
   - **TD-142a (открыт):** `ContentSlices` всё ещё не нормализует пути — 16 вызовов `System.getProperty(...)`, ни одного `toAbsolutePath()` / `normalize()`. Работает только за счёт `$APPDIR` в `.cfg`. Если `$APPDIR` перестанет поддерживаться (обновление JPackage) — сломается. Правильно: резолвить от `System.getProperty("compose.application.resources.dir")` в `ContentSlices`, fallback → `user.dir`.
@@ -233,7 +232,6 @@ TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 - TD-22-cargo-playtest: LootDrop.kt (21 строка, data class) + cargo_grabber_mk{1,2,3}.json + ShipStatsRecomputer.kt (фильтр cargo_grabber*). Проверить end-to-end: бой → спавн LootDrop → RMB-подбор → inventory.
 - TD-86b: TD-86 reservation convergence fix — ПОЛНОСТЬЮ РЕАЛИЗОВАН (NpcState.reservedBy + reservationExpiresTick + PursueConsideration.findLoneTrader + NpcBehavior.acquire/release). Осталась диагностика: пираты в Sol/TRADER — проверить, что reservation работает для Sol-системы.
 - TD-6c-session-cache: SessionCacheStore (40 строк) — mutableMapOf<String, SystemSession> ВНУТРИ. Помечен как "mutable edge" — это архитектурное решение, не баг.
-- TD-22-Ф3a (MarketAccess): MarketSlices — НЕТ проверки репутации для purchase limits. TODO.
 - TD-22-Ф3b (Барахолка): MarketEngine — stock=null (infinite), НЕТ б/у и динамического ценообразования. TODO TD-23.
 - TD-22.5 (Ship/Inventory hardening): ЧАСТИЧНО РЕАЛИЗОВАН. MarketSlices — mutex + atomic restore. PlayerEngine — restoreMutex. Но PlayerEngine.addCredits/spendCredits — НЕ атомарные с inventory.
 
@@ -252,7 +250,6 @@ TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 - TD-22-quest-endings: FinaleResolver.kt — 7 endings с priority.
 - TD-22-roll-quest-mode: d20 реализован в stat-engine (StatEngine).
 - TD-22-compiler-customer: corelib.json — проверить наличие Compiler/Customer реплик.
-- TD-22-Ф3a: MarketSlices — НЕТ reputation gate.
 - TD-22-Ф3b: MarketEngine — НЕТ dynamic pricing / used goods.
 - TD-22.5: Частично (MarketSlices mutex + PlayerEngine restoreMutex).
 
@@ -260,9 +257,8 @@ TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 1. Расширение контента corelib (второй квест, новые реплики, новые ночные лоры).
 2. TD-22-cargo-playtest — end-to-end: бой → LootDrop spawn → RMB pickup → inventory.
 3. TD-86b — диагностика Sol/TRADER reservation.
-4. TD-22-Ф3a — reputation gate для MarketSlices.
-5. TD-22-Ф3b — dynamic pricing / used goods (TD-23).
-6. Кооп (TD-35) — после стабилизации соло-контента.
+4. TD-22-Ф3b — dynamic pricing / used goods (TD-23).
+5. Кооп (TD-35) — после стабилизации соло-контента.
 
 ## 5.1 РЕЗУЛЬТАТЫ РЕВИЗИИ TD (2026-10-18, перепроверка)
 Полная проверка кодовой базы против всех TD:
@@ -279,7 +275,6 @@ TD-76 (Canvas-слои — SystemMapView разбит на 8 файлов).
 - ✅ TD-22-cargo-playtest: LootDrop.kt + cargo_grabber_mk{1,2,3} + ShipStatsRecomputer.
 - ✅ TD-22-reputation-adapter-leak: удален мёртвый дубль, рабочий адаптер AutoCloseable, SessionSlices AutoCloseable.
 - 🟠 TD-6c-session-cache: mutableMapOf ВНУТРИ SessionCacheStore — архитектурный mutable edge.
-- 🟠 TD-22-Ф3a: НЕТ reputation gate в MarketSlices.
 - 🟠 TD-22-Ф3b: НЕТ dynamic pricing / used goods в MarketEngine.
 - 🟠 TD-22.5: Частично (MarketSlices mutex + PlayerEngine restoreMutex, но addCredits/spendCredits ≠ атомарны с inventory).
 - 🟡 TD-61: canLand формула — низкий приоритет, не критично.

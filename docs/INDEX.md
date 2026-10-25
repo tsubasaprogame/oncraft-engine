@@ -13,7 +13,10 @@
 | [CLI.md](CLI.md) | CLI commands reference (LEGACY) |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | **ЧТО ЧИТАТЬ ПЕРВЫМ** — что значит «игра готова», контентный минимум, что вне 1.0, Playable Slice |
-| [ROADMAP.md](ROADMAP.md) | Project roadmap (v15.0) — статус и порядок блоков |
+| [ROADMAP.md](ROADMAP.md) | **План: что делать сейчас и дальше** (v16.0) — только актуальное |
+| [HISTORY.md](HISTORY.md) | **История проекта** — что сделано по датам. Не план |
+| [LESSONS.md](LESSONS.md) | **Уроки и ловушки** — что уже ломалось и как не повторить |
+| [WORK-BREAKDOWN.md](WORK-BREAKDOWN.md) | **Фазы квестов 0–7** с деталями и зависимостями |
 | [TD-REGISTRY.md](TD-REGISTRY.md) | **Реестр всех TD** — фактический статус каждого, проверенный по коду |
 | [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (подчинён бою и активности) |

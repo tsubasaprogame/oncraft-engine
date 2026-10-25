@@ -56,8 +56,8 @@ SessionSlices.load → RootSlices
 
 ### :slices-domain
 
-8 engines: `missionEngine`, `dialogueEngine`, `galaxyEngine`, `reputationEngine`, `itemResolver`, `blueprintSpawner`, `multiplayerEngine`, `questEngine`.
-- `QuestEngine` удалён (TD-110), `QuestLoader` не существует.
+7 engines: `missionEngine`, `dialogueEngine`, `galaxyEngine`, `reputationEngine`, `itemResolver`, `blueprintSpawner`, `multiplayerEngine`.
+- `QuestEngine` **удалён** (TD-110), `QuestLoader` не существует — не искать.
 - `MultiplayerEngine` initialized with `localPlayerId = "local_player"`
 
 ### :slices-player
