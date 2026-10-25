@@ -26,12 +26,24 @@ class ShipLodCurveTest {
 
     private fun measure(count: Int, useLod: Boolean): Double {
         val ships = List(count) { i ->
-            // Раскладка сеткой с шагом 40px: на 1280x720 влезает ~570,
-            // остальные отсекаются — как в реальной сцене.
+            // Доли экрана: центр — 0.5. Три кольца так, чтобы на каждом
+            // уровне LOD было около трети кораблей.
+            val ring = i % 3
+            val idx = i / 3
+            val perRing = (count + 2) / 3
+            val t = (idx + 0.5f) / perRing
+        // Полуразмеры viewport в долях: ширину и высоту нормируем отдельно,
+        // чтобы кольца были круглыми в пикселях.
+        val radius = when (ring) {
+            0 -> 0.20f + 0.45f * kotlin.math.sqrt(t)  // внутри экрана → FULL
+            1 -> 0.70f + 0.20f * kotlin.math.sqrt(t)  // на краю → SPRITE
+            else -> 1.00f + 0.40f * kotlin.math.sqrt(t) // за краем → DOT
+        }
+            val angle = idx * 2.39996f
             BenchmarkShip(
                 id = "s$i",
-                x = (i % 40) * 40f - 200f,
-                y = (i / 40) * 40f - 200f,
+                x = 0.5f + kotlin.math.cos(angle) * radius,
+                y = 0.5f + kotlin.math.sin(angle) * radius,
             )
         }
         var ms = 0.0
