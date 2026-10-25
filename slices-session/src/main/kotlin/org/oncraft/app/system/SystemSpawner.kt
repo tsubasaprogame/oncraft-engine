@@ -49,13 +49,51 @@ class SystemSpawner(
         currentState: SystemState,
         seed: Long
     ): SystemState {
+        populateWithArrivals(map, playerShipId, currentState, seed)
+        return currentState
+    }
+
+    /**
+     * Материализовать одного конкретного NPC в уже работающую систему.
+     *
+     * Зачем нужно: `populate()` вызывается **только** при создании сессии
+     * системы. Если NPC прилетел позже (его `arrivalTick` наступил, пока
+     * игрок уже был в системе), он оставался в `InTransit` навсегда —
+     * «улетают и нигде не появляются». `SystemSession` вызывает этот
+     * метод каждый тик для тех, кто прибыл.
+     *
+     * Возвращает корабль или null, если instance не в `InSystem` этой системы.
+     */
+    fun materializeOne(
+        instanceId: String,
+        systemId: String,
+        seed: Long,
+    ): ShipInSpace? {
+        val inst = instances.byId(instanceId) ?: return null
+        if (!inst.isAlive) return null
+        val loc = inst.location as? InstanceLocation.InSystem ?: return null
+        if (loc.systemId != systemId) return null
+        return restoreInstance(inst, Random(seed))
+    }
+
+    fun populateWithArrivals(
+        map: StarSystem,
+        playerShipId: String,
+        currentState: SystemState,
+        seed: Long
+    ): SystemState {
         val rng = Random(seed)
 
         // 1. Прилетевшие NPC (InTransit → toSystemId == map.id) — конвертируем в InSystem.
         val arrived = instances.all().filter { inst ->
-            inst.isAlive &&
+            // НЕ `isAlive`: в транзите NPC имеет состояние `FLED` («ушёл из системы»),
+            // и проверка на ALIVE отбрасывала всех прибывающих. Нужно «не мёртв».
+            inst.state != InstanceState.DEAD &&
             inst.location is InstanceLocation.InTransit &&
-            (inst.location as InstanceLocation.InTransit).toSystemId == map.id
+            (inst.location as InstanceLocation.InTransit).toSystemId == map.id &&
+            // Только те, чей срок уже наступил. Иначе NPC «прилетал»
+            // раньше времени, если сессия системы создавалась заново.
+            currentState.tick >= (inst.location as InstanceLocation.InTransit).arrivalTick
         }
         arrived.forEach { inst ->
             val transit = inst.location as InstanceLocation.InTransit
@@ -71,6 +109,15 @@ class SystemSpawner(
                 location = InstanceLocation.InSystem(map.id, arrivalPos),
                 state = InstanceState.ALIVE
             ))
+            // Позиция в NpcState — чтобы при выходе игрока `dematerialize`
+            // не откатила прибытие обратно в точку до входа (0,0).
+            instances.updateState(
+                inst.instanceId,
+                (instances.getState(inst.instanceId) ?: NpcState()).copy(
+                    lastX = arrivalPos.x,
+                    lastY = arrivalPos.y,
+                )
+            )
             System.err.println("[System] ${inst.instanceId} arrived from transit via ${backJump?.id ?: "center"}")
         }
 

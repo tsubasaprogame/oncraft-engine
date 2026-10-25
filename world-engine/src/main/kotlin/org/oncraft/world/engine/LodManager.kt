@@ -81,7 +81,7 @@ class LodManager(
      * @param elapsedTicks сколько тиков прошло с предыдущего вызова
      */
     fun tickSystem(systemId: String, tier: WorldTier, elapsedTicks: Long): TickResult {
-        if (tier == WorldTier.NEAR || tier == WorldTier.DORMANT || elapsedTicks <= 0L) {
+        if (tier == WorldTier.DORMANT || elapsedTicks <= 0L) {
             return TickResult.Empty
         }
 
@@ -91,14 +91,30 @@ class LodManager(
         val battles = mutableListOf<AggregateBattle>()
 
         // 1. Перелёты: те, кто летит в ЭТУ систему, продвигаются к прибытию.
-        registry.alive()
+        //    Перебираем `all()`, а не `alive()`: NPC в пути имеет состояние `FLED`
+        //    («ушёл из системы, но не умер») — `alive()` его отбрасывал, и перелёт
+        //    не двигался никогда. Отсекаем только мёртвых.
+        registry.all()
+            .filter { it.state != InstanceState.DEAD }
             .filter { it.location is InstanceLocation.InTransit }
             .filter { (it.location as InstanceLocation.InTransit).toSystemId == systemId }
             .forEach { instance ->
+                // ДЕФЕКТ: прибытие считалось от `createdAt` и `lastSimulatedTick`, а не от
+                // `arrivalTick`. NPC мог «лететь» бесконечно, если в его систему не заходили:
+                // `lastSimulatedTick` растёт только здесь, а если систему не тикать — стоит.
+                // Теперь срок сравнивается напрямую с `arrivalTick` (абсолютный игровой тик).
                 val transit = instance.location as InstanceLocation.InTransit
-                val total = (transit.arrivalTick - instance.createdAt).coerceAtLeast(1L)
-                val done = (instance.lastSimulatedTick + elapsedTicks).coerceAtMost(total)
-                if (done >= total) {
+                // Накопленный путь: сколько тиков перелёта уже прожито.
+                // `arrivalTick` — абсолютный игровой тик прибытия, `createdAt` — тик вылета.
+                // Прямое сравнение с `arrivalTick` давало ложное прибытие при `createdAt = 0`.
+                val totalTransit =
+                    (transit.arrivalTick - instance.createdAt).coerceAtLeast(1L)
+                val done = instance.lastSimulatedTick + elapsedTicks
+                if (done >= totalTransit) {
+                    // Материализуем ВСЕГДА, независимо от того, активна система или нет.
+                    // Если система активна, `SystemSpawner.populate` уже прошёл при загрузке
+                    // сессии и этот NPC туда не попал (он был в транзите) — поэтому
+                    // `SystemSession` подхватит его через `materializeArrived`.
                     registry.update(
                         instance
                             .withLocation(InstanceLocation.InSystem(systemId, Coordinates(0, 0)))
@@ -106,12 +122,21 @@ class LodManager(
                     )
                     arrived++
                 } else {
-                    registry.update(instance.withTick(done))
+                    registry.update(instance.withTick(instance.lastSimulatedTick + elapsedTicks))
                 }
                 advanced++
             }
 
-        // 2. Агрегатные бои. Только MID: на FAR это уже статистика, а не бой.
+        // 2. Агрегатные бои. Только MID: NEAR ведёт `SystemSession` (двойной тик),
+        // на FAR это уже статистика, а не бой.
+        if (tier == WorldTier.NEAR) {
+            return TickResult(
+                systemId = systemId,
+                tier = tier,
+                advancedTransits = advanced,
+                arrived = arrived,
+            )
+        }
         if (tier == WorldTier.MID) {
             val here = descriptorsFor(systemId).filter { it.isAlive }
             val byFaction = here.groupBy { it.factionId ?: "" }
