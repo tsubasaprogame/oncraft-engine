@@ -298,7 +298,13 @@ class SystemSpawner(
     }
 
     companion object {
-        /** TD-79b: сколько NPC создавать в каждом ангаре. */
-        const val NPC_PER_HANGAR: Int = 2
+        /**
+         * TD-79b: сколько NPC создавать в каждом ангаре по умолчанию.
+         *
+         * Синхронизировано с `AppConfig.DEFAULT_NPC_PER_HANGAR`: живое значение
+         * приходит из `AppConfig`, а эта константа — дефолт для тестов и
+         * вызовов без конфига. При расхождении прав тот, что в AppConfig.
+         */
+        const val NPC_PER_HANGAR: Int = 6
     }
 }

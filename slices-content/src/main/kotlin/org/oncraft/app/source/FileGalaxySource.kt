@@ -33,13 +33,45 @@ class FileGalaxySource(
         if (!Files.exists(path)) return stub
         return try {
             val sysJson = Files.readString(path, Charsets.UTF_8)
-            mapper.readValue(sysJson, StarSystem::class.java)
+            val loaded = mapper.readValue(sysJson, StarSystem::class.java)
+            markExplicitCoordinates(loaded, sysJson)
         } catch (e: Exception) {
             System.err.println(
                 "[FileGalaxySource] Failed to load system '$systemId': ${e.message}"
             )
             stub
         }
+    }
+
+    /**
+     * Помечает jump point, у которого координаты **пришли из JSON**.
+     *
+     * Проверяем сам текст файла, а не разобранный объект: у `coordinates`
+     * есть дефолт `(0,0)`, и после десериализации «не задано» неотличимо
+     * от «задано в ноль». Без этого флага вычисленные зоны перетирали бы
+     * ручную раскладку автора контента.
+     */
+    private fun markExplicitCoordinates(system: StarSystem, rawJson: String): StarSystem {
+        val root = try {
+            mapper.readTree(rawJson)
+        } catch (e: Exception) {
+            return system
+        }
+        val jpNodes = root.get("jumpPoints") ?: return system
+        if (!jpNodes.isArray) return system
+
+        // id -> были ли координаты в JSON у этой точки
+        val explicit = HashMap<String, Boolean>()
+        jpNodes.forEach { node ->
+            val id = node.get("id")?.asText() ?: return@forEach
+            explicit[id] = node.hasNonNull("coordinates")
+        }
+
+        return system.copy(
+            jumpPoints = system.jumpPoints.map { jp ->
+                jp.copy(coordinatesExplicit = explicit[jp.id] ?: false)
+            },
+        )
     }
 
     override suspend fun load(): Result<Galaxy> {
