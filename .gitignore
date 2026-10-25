@@ -43,6 +43,16 @@ capture*.png
 content/assets/example/
 *.docx
 
+# Исходники графики: в репозитории нужны только готовые PNG
+*.psd
+*.aseprite
+*.ase
+*.xcf
+*.blend
+
+# Черновики автора рядом с ассетами (проверка — готовые листы в sprait/)
+content/assets/sprait/**/Half Sized/
+
 .gigacode_vsc/
 .gigaide/
 
