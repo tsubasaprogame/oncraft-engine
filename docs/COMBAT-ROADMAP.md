@@ -144,6 +144,7 @@
 | `TD-108b-combat-effects.md` | 121 | **Не реализовано** |
 | `TD-108c-effect-priority.md` | 110 | **Не реализовано** |
 | `TD-109b-combat-targeting.md` | 160 | **Не реализовано** |
+| `TD-109c-volley-timeline.md` | ~200 | **Не реализовано** — очередь залпа по инициативе (★ новая, 2026-10-25) |
 
 Проверено поиском: классов `EffectSpec`, `ActiveEffect`, `TargetMode`,
 `DamageDistributor`, `PierceDistributor`, `SplashDistributor`, `ChainDistributor`

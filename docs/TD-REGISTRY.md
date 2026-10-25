@@ -95,6 +95,7 @@
 | **TD-108b** | TD-108b-combat-effects.md | «P2» | **НЕ НАЧАТ** | зависит от TD-108a |
 | **TD-108c** | TD-108c-effect-priority.md | «P3» | **НЕ НАЧАТ** | зависит от TD-108b |
 | **TD-109b** | TD-109b-combat-targeting.md | «P2» | **НЕ НАЧАТ** | `PierceDistributor`/`SplashDistributor`/`ChainDistributor` — 0 вхождений |
+| **TD-109c** | TD-109c-volley-timeline.md | «P1» | **НЕ НАЧАТ** | Очередь залпа по инициативе: `initiative` сейчас — только ключ сортировки, все шоты применяются и рисуются одновременно |
 | **TD-110** | TD-110-unify-missions-into-activities.md | «open» | **ЗАКРЫТ** | `:mission-model`, `:mission-engine`, `parser-qm`, `parser-qmm`, `ui-cli` удалены; `DialogueValidator.kt:182` явно скипает `StartMission` |
 | **TD-113** | TD-113-action-registry.md | «open» | **НЕ НАЧАТ** | `class ActionRegistry` — 0, `interface GameAction` — 0. Есть только `QuestActionRegistry` (`activity`-система), это другая сущность |
 | **TD-115** | TD-115-session-render-cleanup.md | «open, 2-3 ч» | **ЧАСТИЧНО** | `prepareCombatTurn` — 2 вхождения (B0 не убран). Остальные пункты (B5, B6) — уточнять отдельно |
