@@ -100,7 +100,7 @@
     }
   ],
   "jumpPoints": [
-    { "id": "jp_ac", "targetSystemId": "alpha_centauri", "coordinates": { "x": 950, "y": 500 }, "radius": 20 }
+    { "id": "jp_ac", "targetSystemId": "alpha_centauri", "radius": 20 }
   ],
   "stations": [
     { "stationId": "tc1_float",    "coordinates": { "x": 300, "y": 300 }, "radius": 25 },
