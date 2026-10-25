@@ -259,7 +259,10 @@ data class SessionSlices(
                                 systemSpawner.populateHangars(
                                     map = r.value,
                                     tick = initial.state.tick,
-                                    seed = systemSeed
+                                    seed = systemSeed,
+                                    // Плотность населения — параметр баланса из AppConfig
+                                    // (`-Doncraft.npcPerHangar`), а не константа в коде.
+                                    npcPerHangar = config.npcPerHangar,
                                 )
                             }
                             val populated = systemSpawner.populate(
