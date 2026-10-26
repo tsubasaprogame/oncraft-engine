@@ -47,6 +47,10 @@ internal fun ActivityDetailHost(
     facilityId: String?,
     navigateTo: (org.oncraft.ui.desktop.nav.Screen) -> Unit,
     returnTo: org.oncraft.ui.desktop.nav.Screen,
+    /** ACTIVITY Фаза 4a: корень `content/images` для панели IMAGE. */
+    imagesBaseDir: java.io.File = java.io.File(
+        System.getProperty("oncraft.images.dir") ?: "content/images"
+    ),
 ) {
     val activity = root.registry.activity.get(activityId)
     if (activity == null) {
@@ -285,6 +289,8 @@ internal fun ActivityDetailHost(
         playerFlags = player?.flags ?: emptySet(),
         finaleResult = finalToDisplay,
         extraLogEntries = emptyList(),
+        imageManifest = root.registry.imageManifest,
+        imagesBaseDir = imagesBaseDir,
         pendingPhrase = pendingPhrase,
         onPendingPhraseTyped = {
             val pc = root.session.socialOrchestrator.pendingChat
