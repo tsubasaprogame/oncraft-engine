@@ -40,7 +40,7 @@ data class VertexJson(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f)
 data class EdgeJson(val start: Int = 0, val end: Int = 0)
 
 /**
- * Загрузка каркасов из `content/models/*.json`.
+ * Загрузка каркасов из каталога моделей контента (`content/models`).
  *
  * Поведение при ошибках — как у [FileActivitySource]: битый файл
  * **пропускается с предупреждением**, остальные грузятся. Один испорченный
