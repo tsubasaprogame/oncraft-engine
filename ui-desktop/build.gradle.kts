@@ -113,3 +113,18 @@ tasks.withType<Test>().configureEach {
     systemProperty("oncraft.build.dir", layout.buildDirectory.get().asFile.absolutePath)
 }
 
+// Sandbox для подбора параметров деформации каркаса (исследование, не игра).
+// Отдельная задача, а не второй mainClass: `compose.desktop.application`
+// допускает только одну точку входа, а переключать её в build-файле — значит
+// ломать обычный запуск. JavaExec даёт независимую команду, которая
+// использует уже собранный classpath и не требует пересборки дистрибутива.
+//
+// Запуск:  .\gradlew.bat :ui-desktop:runDeformationSandbox
+tasks.register<JavaExec>("runDeformationSandbox") {
+    group = "verification"
+    description = "Deformation sandbox - подбор параметров изгиба 3D-каркаса"
+    mainClass.set("org.oncraft.ui.desktop.sandbox.DeformationSandboxKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    workingDir = projectDir
+}
+
