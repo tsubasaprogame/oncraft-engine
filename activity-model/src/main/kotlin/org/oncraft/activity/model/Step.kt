@@ -23,7 +23,18 @@ data class Step @JsonCreator constructor(
     // TD-22-quest-corelib: сценографический текст для активного шага (заменяет describeCondition).
     @JsonProperty("sceneText") val sceneText: String? = null,
     // TD-118 Фаза 2: фаза дня (MORNING/EVENING/SLEEP/FORK/FINALE/NEUTRAL).
-    @JsonProperty("phase") val phase: StepPhase? = null
+    @JsonProperty("phase") val phase: StepPhase? = null,
+    /**
+     * ACTIVITY Фаза 4a: картинка шага.
+     *
+     * Значение — `id` из `content/images/manifest.json` (например
+     * `corelib/screen_d0_prologue`), а не путь к файлу: путь живёт в манифесте,
+     * чтобы переименование не ломало контент молча.
+     *
+     * `null` — панель IMAGE покажет placeholder или скроется (решает UI).
+     * Валидатор проверяет, что непустой `imageId` есть в манифесте.
+     */
+    @JsonProperty("imageId") val imageId: String? = null
 ) {
     init {
         require(id.isNotBlank()) { "Step.id must not be blank" }
