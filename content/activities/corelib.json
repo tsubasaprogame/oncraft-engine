@@ -1127,4 +1127,19 @@
     }
   ]
 
+  ,
+  "screenConfig": {
+    "view": "switcher",
+    "panels": [
+      { "type": "chat", "id": "log", "title": "Terminal" },
+      { "type": "image", "id": "scene", "title": "Scene" },
+      { "type": "stats", "id": "stats", "title": "Params", "columns": 2 }
+    ],
+    "variants": {
+      "group": [
+        { "type": "chat", "id": "log", "title": "Terminal" },
+        { "type": "inventory", "id": "inv", "title": "Inventory", "source": "quest", "columns": 2 }
+      ]
+    }
+  }
 }
