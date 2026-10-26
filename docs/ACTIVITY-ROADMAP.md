@@ -223,6 +223,40 @@ DoD: квест за 3/5/7 дней правкой только JSON; NO_SLEEP �
 случайного прохождения, а не резолвер. Задача отдельная.
 
 ## ФАЗА 4a — Panel Registry + ItemSource + ViewSwitcher + ImageView (4–5 дней). ДО 4b.
+
+### Этап 1 — инвентарь квеста — ✅ **СДЕЛАНО 2026-10-25**
+
+**Что вошло в код:**
+- `ItemSource` enum (`quest` / `player` / `ship`) в `:activity-model`.
+  Строгий `@JsonCreator` бросает исключение на опечатке: `[null]` в списке
+  источников сдвинул бы падение в рантайм. Отдельный `fromIdOrNull` — для валидатора.
+- `Activity.inventorySources: List<ItemSource>` — пустой по умолчанию
+  (старый JSON читается без миграции).
+- `QuestInventory` — инвентарь **внутри `questStats`**, не отдельным полем:
+  ключи `inventory.<itemId>`, `applied.<stepId>.<commandId>`, `check.<stepId>.<query>`.
+  Сериализация бесплатна, миграция сейвов не нужна.
+- `QuestQuery` / `QueryType` — три проверки: `CHECK_ITEM`,
+  `CHECK_SHIP_STAT`, `CHECK_PLAYER_RESOURCE`.
+- `QuestCommand` sealed — только `GrantQuestItem` / `TakeQuestItem`,
+  мутирует **только** инвентарь квеста.
+- `QuestPrimitives` в `:activity-engine` — `evaluate`, `evaluateCached`,
+  `applyCommand`. Внешние источники — через функции-параметры (как `ItemChecker`),
+  чтобы не тянуть `:slices-player` в модель (LayerRulesTest).
+
+**Решения, принятые по ходу:**
+- `take` больше, чем есть → списывает сколько есть, **не уходит в минус**
+  и не возвращает отказ: команда уже исполнена (шаг пройден), откатить нельзя.
+- Кэш проверок ключуется `stepId` — при переходе на шаг старые записи
+  становятся недостижимыми, отдельная инвалидация не нужна.
+- Источник `ship` пока возвращает `0`: подключение к слотам — этап 2.
+
+**Тесты:** +45 (`QuestInventoryTest` — 26 в модели, `QuestPrimitivesTest` — 19 в движке).
+Покрыто: идемпотентность, отсутствие минуса, **проверки не мутируют** внешние
+источники, кэш по шагу, обратная совместимость JSON, детерминизм.
+
+**Стражи corelib зелёные без правки ожиданий.**
+
+### Этап 2 — Panel Registry / ViewSwitcher / UI (НЕ НАЧАТ)
 1. ItemSource interface + QuestInventory (Map в questStats) + LinkedInventory (read-only:
    PlayerEngine.current().inventory + ShipInstance). linked-write НЕ делать — Фаза 7.
 2. Activity.inventorySources: ["quest", "ship"|"player"]. Валидатор: itemId из content/items,
