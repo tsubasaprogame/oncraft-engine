@@ -255,7 +255,8 @@
       "sceneText": "Ночь. Ты закрываешь глаза. В тишине — тихий стук. Кто-то печатает в соседнем модуле. Коммит от n0de: '// TODO: починить этот мир'.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d1_night_done", "text": "Проснуться", "nextStepId": "d2_morning" }
+        { "id": "d1_night_done", "text": "Проснуться", "nextStepId": "d2_morning",
+          "onComplete": [ { "type": "ADVANCE_DAY", "toDay": 2 } ] }
       ]
     },
     {
@@ -424,7 +425,8 @@
       "sceneText": "Ты закрываешь глаза. В тишине — звук вентилятора. n0de не спит.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d2_night_done", "text": "Проснуться", "nextStepId": "d3_morning" }
+        { "id": "d2_night_done", "text": "Проснуться", "nextStepId": "d3_morning",
+          "onComplete": [ { "type": "ADVANCE_DAY", "toDay": 3 } ] }
       ]
     },
     {
@@ -584,7 +586,8 @@
       "sceneText": "Ты закрываешь глаза. В тишине — стук клавиш. n0de печатает. Коммит: 'Исправил мир. Теперь он не мёртвый. Просто спит'.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d3_night_done", "text": "Проснуться", "nextStepId": "d4_morning" }
+        { "id": "d3_night_done", "text": "Проснуться", "nextStepId": "d4_morning",
+          "onComplete": [ { "type": "ADVANCE_DAY", "toDay": 4 } ] }
       ]
     },
     {
@@ -755,7 +758,8 @@
       "sceneText": "Ты закрываешь глаза. В тишине — тишина.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d4_night_done", "text": "Проснуться", "nextStepId": "d5_morning" }
+        { "id": "d4_night_done", "text": "Проснуться", "nextStepId": "d5_morning",
+          "onComplete": [ { "type": "ADVANCE_DAY", "toDay": 5 } ] }
       ]
     },
     {

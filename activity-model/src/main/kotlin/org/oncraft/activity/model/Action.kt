@@ -36,4 +36,6 @@ data class Action @JsonCreator constructor(
     // STAT_ACTION (TD-120)
     @JsonProperty("statId") val statId: String? = null,
     @JsonProperty("multiplier") val multiplier: Int = 0,
+    // ACTIVITY Фаза 2 (ADVANCE_DAY): целевой день. Null — текущий + 1.
+    @JsonProperty("toDay") val toDay: Int? = null,
 )

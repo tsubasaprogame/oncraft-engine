@@ -1,6 +1,7 @@
 [versions]
 kotlin = "2.1.20"
 kotlin-coroutines = "1.10.1"
+ksp = "2.1.20-1.0.31"
 jline = "3.29.0"
 jackson = "2.18.2"
 junit = "5.11.4"
@@ -25,5 +26,6 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 compose = { id = "org.jetbrains.compose", version.ref = "compose" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

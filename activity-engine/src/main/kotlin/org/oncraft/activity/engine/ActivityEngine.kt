@@ -56,6 +56,26 @@ class ActivityEngine(
         private const val BURNOUT_LETHAL = 105
         private const val BURNOUT_PER_NIGHT = 25
 
+        /**
+         * ACTIVITY Фаза 2: ключ `questStats` с текущим днём квеста.
+         *
+         * Живёт в `questStats`, а не отдельным полем `ActiveActivity`: иначе
+         * пришлось бы менять формат сейва и мигрировать существующие сейвы.
+         * Значение 0 означает «день ещё не объявлен» — тогда UI и резолверы
+         * падают обратно на `Step.day`, как до фазы 2.
+         */
+        const val DAY_KEY = "current_day"
+
+        /**
+         * ACTIVITY Фаза 2: пометка «ночь за день N уже симулирована».
+         *
+         * Без неё два `ADVANCE_DAY` на один и тот же день (или `ADVANCE_DAY`
+         * плюс старый путь по `_morning`) симулировали бы ботов дважды —
+         * боты бы «жили вдвое быстрее», и баланс квеста разъехался бы
+         * незаметно. Храним номер дня, для которого ночь уже прошла.
+         */
+        const val NIGHT_SIMULATED_KEY = "night_simulated_day"
+
         /** Потолок ресурса: burnout живёт до 200 (docs/QUESTS.md), остальные — до 100. */
         private fun resourceMax(resourceId: String): Int =
             if (resourceId == "burnout") BURNOUT_CAP else 100
@@ -170,7 +190,7 @@ class ActivityEngine(
             it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
             it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
             it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-            it.type == ActionType.NO_SLEEP
+            it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY
         }
         // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
         actions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
@@ -224,23 +244,30 @@ class ActivityEngine(
                 }
             }
 
-            // TD-124: симуляция ботов при переходе на утро нового дня
+            // ACTIVITY Фаза 2: день теперь определяют данные, а не имя шага.
+            //
+            // 1. Если шаг объявил `ADVANCE_DAY` — день уже лежит в
+            //    questStats["current_day"] (applyQuestActions выше), и
+            //    симулируем ночь ровно один раз на этот день.
+            // 2. Если нет — работает старый путь по `_morning`:
+            //    8 активностей в контенте не имеют ADVANCE_DAY.
             val freshStep = activity.stepById(nextStepId)
-            val newDay = freshStep?.day ?: 0
+            val declaredDay = (state.active[activityId] ?: freshActive)
+                .questStats[DAY_KEY] ?: 0
+            val legacyDay = freshStep?.day ?: 0
             val isMorningTransition = nextStepId.contains("_morning")
-            val dayChanged = isMorningTransition && newDay > 1
 
-            var updatedBotStats = freshActive.botStats
-            var updatedQuestStats = freshActive.questStats
-            var updatedChatLog = freshActive.chatLog
-            if (dayChanged) {
-                updatedBotStats = simulateBotNight(freshActive.botStats, newDay)
-                val (qs, msgs) = simulateBotActions(freshActive.questStats, newDay, freshActive.chatLog)
-                updatedQuestStats = qs
-                // TD-202: болтовня ни о чём — отдельным пулом.
-                val banter = chatBotBanter(newDay)
-                updatedChatLog = (freshActive.chatLog + msgs + banter).takeLast(CHAT_LOG_LIMIT)
+            val targetDay = if (declaredDay > 0) {
+                declaredDay
+            } else if (isMorningTransition && legacyDay > 1) {
+                legacyDay
+            } else {
+                0
             }
+
+            val currentActive = state.active[activityId] ?: freshActive
+            val (updatedBotStats, updatedQuestStats, updatedChatLog) =
+                simulateNightOnce(currentActive, targetDay)
 
             state.withActive(freshActive.copy(
                 currentStepId = nextStepId,
@@ -308,7 +335,7 @@ class ActivityEngine(
                     it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
                     it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
                     it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-                    it.type == ActionType.NO_SLEEP
+                    it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY
                 }
                 // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
                 allActions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
@@ -324,9 +351,30 @@ class ActivityEngine(
                         state.withCompleted(activityId)
                     }
                 } else {
-                    state.withActive(active.copy(
+                    // ACTIVITY Фаза 2: шаг мог объявить ADVANCE_DAY — тогда
+                    // день уже в questStats, и ночь надо симулировать здесь же.
+                    // Без этого день бы менялся через событие (KILL/VISIT),
+                    // а боты бы оставались в прошлом дне — расхождение
+                    // между "какой день у игрока" и "какой у ботов".
+                    val afterActions = state.active[activityId] ?: active
+                    val declaredDay = afterActions.questStats[DAY_KEY] ?: 0
+                    val legacyStep = activity.stepById(nextStepId)
+                    val isMorning = nextStepId.contains("_morning")
+                    val targetDay = if (declaredDay > 0) {
+                        declaredDay
+                    } else if (isMorning && (legacyStep?.day ?: 0) > 1) {
+                        legacyStep!!.day
+                    } else {
+                        0
+                    }
+                    val (botStats, questStats, chatLog) =
+                        simulateNightOnce(afterActions, targetDay)
+                    state.withActive(afterActions.copy(
                         currentStepId = nextStepId,
                         progress = 0,
+                        botStats = botStats,
+                        questStats = questStats,
+                        chatLog = chatLog,
                     ))
                 }
                 allActions += playerActs
@@ -558,6 +606,39 @@ class ActivityEngine(
     // === TD-22-quest-corelib: quest-stats в ActivityState ===
 
     /**
+     * ACTIVITY Фаза 2: симулировать ночь один раз на день.
+     *
+     * Боты «живут» между днями: спят, торгуют, болтают. Симулировать это
+     * дважды за один день нельзя — за пять дней NPC прошли бы десять ночей.
+     * Поэтому пишем в `questStats[NIGHT_SIMULATED_KEY]` номер дня, для
+     * которого ночь уже прошла, и второй вызов для того же дня ничего не делает.
+     *
+     * Если день ещё не объявлен (0) — ничего не делаем: нечего симулировать.
+     *
+     * @return тройка (botStats, questStats, chatLog) после симуляции
+     */
+    private fun simulateNightOnce(
+        active: org.oncraft.activity.model.ActiveActivity,
+        day: Int,
+    ): Triple<Map<String, Map<String, Int>>, Map<String, Int>, List<ChatMessage>> {
+        val alreadyDone = active.questStats[NIGHT_SIMULATED_KEY] ?: 0
+        if (day <= 0 || day <= alreadyDone) {
+            return Triple(active.botStats, active.questStats, active.chatLog)
+        }
+        val botStats = simulateBotNight(active.botStats, day)
+        val (questStats, msgs) = simulateBotActions(active.questStats, day, active.chatLog)
+        val banter = chatBotBanter(day)
+        val chatLog = (active.chatLog + msgs + banter).takeLast(CHAT_LOG_LIMIT)
+        return Triple(
+            botStats,
+            questStats + (NIGHT_SIMULATED_KEY to day),
+            chatLog,
+        )
+    }
+
+    /**
+     * TD-124: симуляция ботов при переходе на утро нового дня.
+     *
      * Применяет quest-actions (ADD_QUEST_STAT, SET_QUEST_MODE) к ActivityState.
      * Эти действия мутируют состояние ActiveActivity, а не PlayerState.
      * Возвращает обновлённый ActivityState.
@@ -659,6 +740,19 @@ class ActivityEngine(
                             noSleepMessage = "Ролл провален ($currentStab < ${qa.threshold}). Уснул на 4 часа (+0🔥)."
                         }
                         newQuestStats["no_sleep_nights"] = noSleepNights + 1
+                    }
+                }
+                ActionType.ADVANCE_DAY -> {
+                    // ACTIVITY Фаза 2: день — данные, а не соглашение об именах.
+                    // `toDay` есть — берём его (явный переход), иначе +1.
+                    // День живёт в questStats["current_day"], чтобы не менять
+                    // формат сейва: старые сейвы читаются без миграции.
+                    val current = newQuestStats[DAY_KEY] ?: 0
+                    val target = qa.toDay?.coerceAtLeast(1) ?: ((current + 1).coerceAtLeast(1))
+                    // Только вперёд: назад день не откатывается — иначе
+                    // повторное применение действий в реплее отмотало бы день.
+                    if (target > current) {
+                        newQuestStats[DAY_KEY] = target
                     }
                 }
                 else -> {}
