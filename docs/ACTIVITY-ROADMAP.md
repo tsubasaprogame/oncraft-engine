@@ -10,6 +10,22 @@
 > **фазы 0–3 полностью**, Фаза 4a — частично (инвентарь в квестах полезен уже в Playable Slice),
 > **фазы 4b, 5, 6, 7 — пострелиз** (сеть, LLM, linked-write).
 
+## Состояние фаз (проверено 2026-10-25)
+
+| Фаза | Статус | Где |
+|---|---|---|
+| **0** Стабилизация | ✅ **СДЕЛАНО** | TD-140, TD-213/216/217 закрыты |
+| **1** KSP-каталог | ❌ **не начато** | `:primitive-catalog-ksp` — 0 файлов |
+| **2** Дни как данные | ❌ **не начато** | `ADVANCE_DAY` отсутствует |
+| **3** Финалы как данные | ✅ **СДЕЛАНО** | `FinaleCondition` (13 типов), `DataDrivenFinaleResolver`, 32 теста |
+| **4a** Панели + инвентарь | 🟠 **в работе** | Этап 1 (модель) — в работе; UI — этап 2 |
+| **4b–7** | ❌ не начато | Пострелиз |
+
+**Важно:** `content/images/` и `manifest.json` **не существуют** — `ImageView` (пункт 7
+Фазы 4a) упрётся в отсутствие контента. Сначала нужно создать структуру.
+
+---
+
 Ниже — единый документ. Сначала обоснования (ViewSwitcher, linked-write, imageId), потом сводка фаз, потом мастер-промт целиком с уже вклеенными правками по imageId, потом «что значит сегодня».
 
 ---
@@ -139,12 +155,10 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
 - ImageView без config. Читает currentStep.imageId → content/images/manifest.json.
   Валидатор ловит отсутствие файла на сборке контента, не в рантайме.
 
-## ФАЗА 0 — Стабилизация (1–2 дня)
-Закрыть TD-140 (init questStats), TD-216 (ChatMessage — единственное представление голосов,
-QuestLogBuilder на ChatMessage(NARRATOR), withoutDuplicatesOf сохранить), TD-217 (окно 40),
-TD-213 (1500 мс в настройки вместе с TD-194).
-DoD: мерж в main, тег v0.14.2-quest-playable, --rerun-tasks зелёный, тесты на init questStats
-и ChatMessage(NARRATOR), docs/TD-REGISTRY.md обновлён.
+## ФАЗА 0 — Стабилизация (1–2 дня) — ✅ **СДЕЛАНО 2026-10-23**
+
+> Закрыто: TD-140 (init `questStats`), TD-213 (задержка в настройки), TD-216/217.
+> Стражи: `CorelibWalkthroughUiTest`, `FinaleBalanceTest`, `QuestWalkthroughTest`.
 
 ## ФАЗА 1 — Каталог примитивов, KSP (2–3 дня)
 1. object Flags — константы для всех флагов, читаемых кодом. FinaleResolver и условия — на константах.
