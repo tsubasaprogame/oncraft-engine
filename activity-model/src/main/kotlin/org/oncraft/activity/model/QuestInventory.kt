@@ -1,5 +1,7 @@
 package org.oncraft.activity.model
 
+import org.oncraft.primitive.PrimitiveDoc
+
 /**
  * ACTIVITY Фаза 4a: инвентарь квеста поверх `questStats`.
  *
@@ -58,6 +60,11 @@ object QuestInventory {
      * Отрицательные значения трактуются как 0: контент, записавший
      * `-5`, не должен давать «отрицательный инвентарь».
      */
+    @PrimitiveDoc(
+        kind = "condition",
+        summary = "Проверить, сколько предметов нужного типа лежит в инвентаре квеста.",
+        params = ["itemId: идентификатор предмета", "count: требуемое количество"],
+    )
     fun count(questStats: Map<String, Int>, itemId: String): Int =
         (questStats[itemKey(itemId)] ?: 0).coerceAtLeast(0)
 
@@ -68,6 +75,11 @@ object QuestInventory {
      * инвентаря зависел бы от истории вставок (та же ловушка, что
      * в LOD-дескрипторах).
      */
+    @PrimitiveDoc(
+        kind = "condition",
+        summary = "Перечислить все непустые предметы инвентаря квеста.",
+        params = [],
+    )
     fun items(questStats: Map<String, Int>): List<Pair<String, Int>> =
         questStats
             .filterKeys { it.startsWith(ITEM_PREFIX) }
@@ -80,6 +92,11 @@ object QuestInventory {
      *
      * @param count сколько добавить; неположительное значение — без изменений
      */
+    @PrimitiveDoc(
+        kind = "action",
+        summary = "Выдать игроку предметы в инвентарь квеста.",
+        params = ["itemId: идентификатор предмета", "count: сколько выдать"],
+    )
     fun grant(questStats: Map<String, Int>, itemId: String, count: Int): Map<String, Int> {
         if (count <= 0) return questStats
         val key = itemKey(itemId)
@@ -98,6 +115,11 @@ object QuestInventory {
      *
      * @return пара (новая мапа, сколько **фактически** списано)
      */
+    @PrimitiveDoc(
+        kind = "action",
+        summary = "Забрать предметы из инвентаря квеста, не уходя в минус.",
+        params = ["itemId: идентификатор предмета", "count: сколько забрать"],
+    )
     fun take(questStats: Map<String, Int>, itemId: String, count: Int): Pair<Map<String, Int>, Int> {
         if (count <= 0) return questStats to 0
         val current = this.count(questStats, itemId)

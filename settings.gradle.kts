@@ -62,3 +62,9 @@ include(":social-engine")
 include(":market-model")
 include(":market-engine")
 include(":activity-engine")
+
+// ACTIVITY Фаза 1: KSP-каталог примитивов.
+// Два модуля: аннотация без KSP (её видят авторы примитивов) и сам
+// процессор — чтобы подключение KSP не протекало в обычные модули.
+include(":primitive-catalog")
+include(":primitive-catalog-ksp")

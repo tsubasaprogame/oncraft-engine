@@ -21,5 +21,12 @@ enum class ActionType {
     SET_RESOURCE,    // resourceId, value (жестко)
     ADD_RESOURCE,    // resourceId, amount (прибавка)
     // TD-123: no-sleep roll (stability check)
-    NO_SLEEP         // threshold (default 40)
+    NO_SLEEP,        // threshold (default 40)
+    // ACTIVITY Фаза 2: явный переход на следующий день.
+    //
+    // До этого день менялся только потому, что id шага содержал `_morning`:
+    // переименование шага в контенте молча ломало симуляцию ботов (ночь
+    // переставала считаться). Теперь день — данные: действие в шаге, а не
+    // соглашение об именах. `_morning` остаётся fallback для старых активностей.
+    ADVANCE_DAY,     // toDay (null = текущий + 1)
 }
