@@ -1,9 +1,11 @@
 package org.oncraft.ui.desktop.sandbox
 
-import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.KotlinModule
+import org.oncraft.app.source.EdgeJson
+import org.oncraft.app.source.VertexJson
+import org.oncraft.app.source.WireModelJson
 import org.oncraft.ui.desktop.theme.Edge
 import org.oncraft.ui.desktop.theme.Vertex3D
 import org.oncraft.ui.desktop.theme.WireModel
@@ -27,7 +29,7 @@ import org.oncraft.ui.desktop.theme.WireModel
  */
 
 /** Какой вид ортопроекции. */
-enum class OrthoView {
+internal enum class OrthoView {
     /** Вид спереди: смотрим вдоль −Z. Экран X ← модельный X, экран Y ← модельный Y. */
     FRONT,
 
@@ -45,7 +47,7 @@ enum class OrthoView {
  * поставленная в Front на высоте 0.5, в Side оказалась бы на другой высоте,
  * и «три проекции» перестали бы быть проекциями одного объекта.
  */
-data class ViewMetrics(
+internal data class ViewMetrics(
     val width: Float,
     val height: Float,
     val pixelsPerUnit: Float,
@@ -55,7 +57,7 @@ data class ViewMetrics(
 }
 
 /** Экранная точка → модельные координаты для конкретного вида. */
-data class EditPoint(val modelX: Float, val modelY: Float, val modelZ: Float)
+internal data class EditPoint(val modelX: Float, val modelY: Float, val modelZ: Float)
 
 /**
  * Обратная проекция: пиксель на экране вида → две модельные оси.
@@ -63,7 +65,7 @@ data class EditPoint(val modelX: Float, val modelY: Float, val modelZ: Float)
  * Третья ось берётся из [carried] — значения, «взятого» из предыдущей
  * операции. Иначе клик в Front не знает, на какой глубине ставить точку.
  */
-fun screenToModel(
+internal fun screenToModel(
     view: OrthoView,
     metrics: ViewMetrics,
     screenX: Float,
@@ -81,7 +83,7 @@ fun screenToModel(
 }
 
 /** Прямая проекция: модельная точка → пиксель в конкретном виде. */
-fun modelToScreen(
+internal fun modelToScreen(
     view: OrthoView,
     metrics: ViewMetrics,
     point: EditPoint,
@@ -102,7 +104,7 @@ fun modelToScreen(
  * в пикселях, не в модельных единицах: попадание мышью не должно зависеть
  * от масштаба вида.
  */
-fun pickVertex(
+internal fun pickVertex(
     view: OrthoView,
     metrics: ViewMetrics,
     vertices: List<Vertex3D>,
@@ -127,7 +129,7 @@ fun pickVertex(
 }
 
 /** Результат попытки добавить ребро — чтобы UI мог показать причину отказа. */
-sealed interface AddEdgeResult {
+internal sealed interface AddEdgeResult {
     data class Added(val edge: Edge) : AddEdgeResult
 
     /** Такое ребро уже есть (в любом направлении) — дубль не создаём. */
@@ -146,7 +148,7 @@ sealed interface AddEdgeResult {
  * Повтор A→B или B→A не создаёт второе ребро: при отрисовке это дало бы
  * двойную линию и удвоило нагрузку на рендер без визуальной разницы.
  */
-fun addEdge(
+internal fun addEdge(
     model: WireModel,
     from: Int,
     to: Int,
@@ -168,39 +170,17 @@ fun addEdge(
 }
 
 // ── JSON ──────────────────────────────────────────────────────────────
+//
+// Формат (`WireModelJson`) живёт в `:slices-content`: его читает загрузчик,
+// и второй такой же тип в UI означал бы две несовместимые модели данных.
 
-/** Вершина в JSON редактора. Имена полей короткие — файл читают руками. */
-data class VertexJson(
-    @JsonProperty("x") val x: Float = 0f,
-    @JsonProperty("y") val y: Float = 0f,
-    @JsonProperty("z") val z: Float = 0f,
-)
-
-/** Ребро в JSON редактора. */
-data class EdgeJson(
-    @JsonProperty("start") val start: Int = 0,
-    @JsonProperty("end") val end: Int = 0,
-)
-
-/**
- * Модель каркаса в JSON. Хранится в `content/models/<id>.json`.
- *
- * `id` есть в файле, а не только в имени: после `Save as...` файл может
- * называться иначе, и модель должна помнить, кто она.
- */
-data class WireModelJson(
-    @JsonProperty("id") val id: String = "",
-    @JsonProperty("vertices") val vertices: List<VertexJson> = emptyList(),
-    @JsonProperty("edges") val edges: List<EdgeJson> = emptyList(),
-)
-
-/** Общий маппер — тот же набор настроек, что в остальных источниках контента. */
+/** Маппер редактора: настройки те же, что у источников контента. */
 private val modelMapper: ObjectMapper = ObjectMapper()
     .registerModule(KotlinModule.Builder().build())
     .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
 /** Модель редактора → JSON-форма. */
-fun WireModel.toJson(id: String): WireModelJson = WireModelJson(
+internal fun WireModel.toJson(id: String): WireModelJson = WireModelJson(
     id = id,
     vertices = vertices.map { VertexJson(it.x, it.y, it.z) },
     edges = edges.map { EdgeJson(it.start, it.end) },
@@ -213,7 +193,7 @@ fun WireModel.toJson(id: String): WireModelJson = WireModelJson(
  * файл, собранный руками, часто содержит опечатку в одном ребре, и терять
  * из-за неё всю модель незачем.
  */
-fun WireModelJson.toModel(): WireModel {
+internal fun WireModelJson.toModel(): WireModel {
     val vs = vertices.map { Vertex3D(it.x, it.y, it.z) }
     val es = edges
         .filter { it.start in vs.indices && it.end in vs.indices && it.start != it.end }
@@ -223,7 +203,7 @@ fun WireModelJson.toModel(): WireModel {
 }
 
 /** Сериализовать в читаемый JSON. */
-fun WireModelJson.toJsonString(): String =
+internal fun WireModelJson.toJsonString(): String =
     modelMapper.writerWithDefaultPrettyPrinter().writeValueAsString(this)
 
 /**
@@ -231,7 +211,7 @@ fun WireModelJson.toJsonString(): String =
  * показать сообщение или продолжить. Исключение не бросается намеренно:
  * редактор не должен падать на опечатке в поле ввода.
  */
-fun parseModelJson(text: String): WireModelJson? = try {
+internal fun parseModelJson(text: String): WireModelJson? = try {
     modelMapper.readValue(text, WireModelJson::class.java)
 } catch (e: Exception) {
     System.err.println("ModelEditor: import failed: ${e.message}")

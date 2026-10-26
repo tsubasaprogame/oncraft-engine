@@ -128,3 +128,16 @@ tasks.register<JavaExec>("runDeformationSandbox") {
     workingDir = projectDir
 }
 
+// Редактор 3D-каркасов: три ортопроекции, соединение точек, сохранение в JSON.
+// Отдельная задача по той же причине, что и sandbox: одна точка входа в
+// compose.desktop.application, а менять её ради инструмента нельзя.
+//
+// Запуск:  .\gradlew.bat :ui-desktop:runModelEditor
+tasks.register<JavaExec>("runModelEditor") {
+    group = "verification"
+    description = "Model editor - рисование 3D-каркасов по трём проекциям"
+    mainClass.set("org.oncraft.ui.desktop.sandbox.ModelEditorKt")
+    classpath = sourceSets["main"].runtimeClasspath
+    workingDir = rootDir
+}
+
