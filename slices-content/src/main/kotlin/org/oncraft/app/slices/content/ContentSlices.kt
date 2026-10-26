@@ -15,6 +15,7 @@ import org.oncraft.app.source.FileItemSource
 import org.oncraft.app.source.FileMarketSource
 import org.oncraft.app.source.FileActivitySource
 import org.oncraft.app.source.FileHullSource
+import org.oncraft.app.source.FileImageManifestSource
 import org.oncraft.app.source.FileSocialConfigSource
 import org.oncraft.app.source.FileStatConfigSource
 import java.nio.file.Paths
@@ -43,6 +44,7 @@ data class ContentSlices(
     val activitySource: FileActivitySource,
     val statConfigSource: FileStatConfigSource,
     val socialConfigSource: FileSocialConfigSource,
+    val imageManifestSource: FileImageManifestSource,
 ) {
     companion object {
         fun load(config: AppConfig, core: CoreSlices): ContentSlices {
@@ -96,6 +98,9 @@ data class ContentSlices(
             val socialDir = Paths.get(
                 System.getProperty("oncraft.social.dir") ?: "content/social"
             )
+            val imagesDir = Paths.get(
+                System.getProperty("oncraft.images.dir") ?: "content/images"
+            )
 
             return ContentSlices(
                 templateSource = FileTemplateSource(templatesDir),
@@ -113,6 +118,7 @@ data class ContentSlices(
                 activitySource = FileActivitySource(activitiesDir),
                 statConfigSource = FileStatConfigSource(statsDir),
                 socialConfigSource = FileSocialConfigSource(socialDir),
+                imageManifestSource = FileImageManifestSource(imagesDir),
             )
         }
     }
