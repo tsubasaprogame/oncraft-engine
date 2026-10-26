@@ -13,6 +13,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.faction.model.FactionRegistry
 import org.oncraft.activity.model.ActivityRegistry
+import org.oncraft.activity.model.ImageManifest
 import org.oncraft.market.model.Market
 import org.oncraft.social.model.SocialConfig
 import org.oncraft.stat.model.StatConfig
@@ -45,6 +46,8 @@ data class RegistrySlices(
     val market: Map<String, Market>,
     val statConfigs: Map<String, StatConfig>,
     val socialConfigs: Map<String, SocialConfig>,
+    /** ACTIVITY Фаза 4a: каталог картинок. Пустой, если манифеста нет. */
+    val imageManifest: ImageManifest = ImageManifest(),
 ) {
     companion object {
         fun load(
@@ -180,6 +183,37 @@ data class RegistrySlices(
                 System.err.println("Warning: content validation failed: ${e.message}")
             }
 
+            // ACTIVITY Фаза 4a: каталог картинок.
+            // Отсутствие манифеста — норма (квест работает без картинок).
+            // Битый манифест или пропавшие файлы — предупреждение в stderr,
+            // а не молчание: без этого ссылки на картинки мертвы без следов.
+            val imageManifest: ImageManifest = try {
+                when (val r = content.imageManifestSource.load()) {
+                    is Result.Success -> {
+                        val problems = content.imageManifestSource.verify(r.value)
+                        problems.forEach {
+                            System.err.println("Warning: image manifest: $it")
+                        }
+                        if (r.value.images.isNotEmpty()) {
+                            System.err.println(
+                                "Loaded ${r.value.images.size} image entries" +
+                                    if (problems.isEmpty()) "" else " (${problems.size} problems)"
+                            )
+                        }
+                        r.value
+                    }
+                    is Result.Failure -> {
+                        System.err.println(
+                            "Warning: image manifest failed: ${r.error.message}"
+                        )
+                        ImageManifest()
+                    }
+                }
+            } catch (e: Exception) {
+                System.err.println("Warning: failed to load image manifest: ${e.message}")
+                ImageManifest()
+            }
+
             return RegistrySlices(
                 template = template,
                 faction = faction,
@@ -193,6 +227,7 @@ data class RegistrySlices(
                 market = market,
                 statConfigs = statConfigs,
                 socialConfigs = socialConfigs,
+                imageManifest = imageManifest,
             )
         }
 
