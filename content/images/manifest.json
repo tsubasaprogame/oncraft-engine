@@ -1,0 +1,28 @@
+{
+  "images": [
+    {
+      "id": "corelib/screen_d0_prologue",
+      "path": "corelib/screen_d0_prologue.png",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "id": "corelib/lost_signal",
+      "path": "corelib/lost_signal.jpg",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "id": "test/error_png",
+      "path": "test/error.png",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "id": "test/error_jpg",
+      "path": "test/error.jpg",
+      "width": 1024,
+      "height": 1024
+    }
+  ]
+}
