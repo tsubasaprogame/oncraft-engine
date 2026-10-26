@@ -68,7 +68,16 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("ambientEvents")  val ambientEvents: Map<String, List<String>> = emptyMap(),
     // TD-137: скрыть служебную Activity из списка задач (smoke-тесты, заглушки контента).
     // Влияет только на UI-список — auto-accept по событию/планете не затрагивает.
-    @JsonProperty("hidden")         val hidden: Boolean = false
+    @JsonProperty("hidden")         val hidden: Boolean = false,
+    /**
+     * ACTIVITY Фаза 4a: какие инвентари доступны квесту.
+     *
+     * Пусто — квест не работает с предметами (поведение до фазы 4a,
+     * обратная совместимость: старый JSON читается без миграции).
+     * Значение `ship` требует, чтобы у игрока был корабль — валидатор
+     * предупредит, если источник указан, а инвентаря нет.
+     */
+    @JsonProperty("inventorySources") val inventorySources: List<ItemSource> = emptyList()
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }
