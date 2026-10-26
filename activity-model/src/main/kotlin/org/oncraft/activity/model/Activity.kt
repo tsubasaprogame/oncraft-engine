@@ -77,7 +77,16 @@ data class Activity @JsonCreator constructor(
      * Значение `ship` требует, чтобы у игрока был корабль — валидатор
      * предупредит, если источник указан, а инвентаря нет.
      */
-    @JsonProperty("inventorySources") val inventorySources: List<ItemSource> = emptyList()
+    @JsonProperty("inventorySources") val inventorySources: List<ItemSource> = emptyList(),
+    /**
+     * ACTIVITY Фаза 4a: конфиг экрана (панели, табы, variants).
+     *
+     * `null` — поведение до фазы 4a: экран строит захардкоженная вёрстка
+     * в `ActivityDetailHost`. Это не временная заглушка, а часть контракта:
+     * контент без конфига должен работать вечно, иначе любая правка схемы
+     * ломает старые квесты.
+     */
+    @JsonProperty("screenConfig") val screenConfig: ScreenConfig? = null
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

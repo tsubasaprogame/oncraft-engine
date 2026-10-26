@@ -22,6 +22,7 @@
 | [COMBAT-ROADMAP.md](COMBAT-ROADMAP.md) | **Аудит боевого кода** — что где лежит, что не реализовано |
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | **Слоты → WC3-герой** — шаги, разрывы, оценки (подчинён бою и активности) |
 | [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | **Источник правды по активности/квестам** — фазы 0–7, panel registry, imageId, linked-write |
+| [QUEST-PRIMITIVES-ANALYSIS.md](QUEST-PRIMITIVES-ANALYSIS.md) | **34 квеста КР2 — что из них текстовые** и каких 5 примитивов не хватает (~6 дней до 11 из 11) |
 | [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | **Живой мир** — LOD, агрегат, войны, gossip; подчинён боя/инвентарю/активности |
 | [TD-200-chat-message-format.md](TD-200-chat-message-format.md) | **Живой лог квеста** — `ChatMessage`, кто что пишет, направления пузырей |
 | [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) | Отчёт серии TD-200..TD-210 (что сделано, что осталось) |
