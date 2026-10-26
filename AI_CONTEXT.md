@@ -341,6 +341,9 @@ Remove-Item ".\saves\player.json" -ErrorAction SilentlyContinue
 Remove-Item ".\saves\meta.json" -ErrorAction SilentlyContinue
 .\OnCraft.exe
 
+cd C:\Users\User\IdeaProjects\oncraft
+.\gradlew.bat :ui-desktop:runDeformationSandbox
+
 Сборка EXE:
 .\gradlew.bat :ui-desktop:createDistributable
 (скопировать content/ рядом с .exe)
