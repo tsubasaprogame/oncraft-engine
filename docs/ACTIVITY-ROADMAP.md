@@ -225,6 +225,34 @@ DoD: квест за 3/5/7 дней правкой только JSON; NO_SLEEP �
 
 ## ФАЗА 4a — Panel Registry + ItemSource + ViewSwitcher + ImageView (4–5 дней). ДО 4b.
 
+### Этап 2 — модель панелей — ✅ **СДЕЛАНО 2026-10-26**
+
+**Что вошло в код:**
+- `PanelType` enum (`chat`/`image`/`map`/`inventory`/`stats`/`text`) —
+  строгий `@JsonCreator`: опечатка `"imgae"` падает при чтении контента,
+  а не даёт пустую панель в рантайме.
+- `ViewType` enum (`single` / `switcher`). `switcher` без единой панели
+  отвергается в `init` — пустой экран с полосой табов не нужен никому.
+- `PanelConfig` (`type`, `id`, `title`, `source`, `columns`).
+  `source` — **строка, а не `ItemSource`**: у MAP это `"system"`,
+  у CHAT его нет; единый enum заставил бы `ItemSource` знать про карту.
+- `ScreenConfig` (`view`, `panels`, `variants`) + `panelsFor(mode)`:
+  приоритет `variants[mode]` → `panels`. Неизвестный режим даёт набор
+  по умолчанию — квест не ломается от незнакомого `questMode`.
+- `Activity.screenConfig: ScreenConfig?` — `null` = вёрстка до 4a.
+  Это **часть контракта**, а не временная заглушка: 8 активностей в контенте
+  не знают о панелях и должны работать вечно.
+- `Step.imageId: String?` — `id` из `manifest.json`, **не путь к файлу**.
+  Путь живёт в манифесте, чтобы переименование не ломалo контент молча.
+
+**Контент:** `screenConfig` добавлен в `content/activities/corelib.json`
+(отдельный `quest-screen.json` не создавался — `FileActivitySource` читает
+«один JSON = одна Activity», лишний файл дал бы ошибку загрузки).
+
+**Тесты:** 14 (`ScreenConfigTest`) — строгий парсинг, обратная совместимость
+на 8 реальных активностях, `variants`, `imageId`. Проверено удалением
+`@JsonProperty` и сменой `id` у `PanelType`: тест падает (6 из 14).
+
 ### Этап 1 — инвентарь квеста — ✅ **СДЕЛАНО 2026-10-25**
 
 **Что вошло в код:**
