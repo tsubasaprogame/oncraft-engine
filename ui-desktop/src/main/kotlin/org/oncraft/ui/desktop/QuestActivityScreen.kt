@@ -47,6 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import org.oncraft.activity.model.PanelConfig
+import org.oncraft.ui.desktop.activity.ImageView
+import org.oncraft.ui.desktop.activity.ViewSwitcher
 import org.oncraft.activity.engine.QuestLogBuilder
 import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
@@ -99,6 +104,12 @@ fun QuestActivityScreen(
     onPendingPhraseTyped: () -> Unit = {},
     // TD-213: задержка реплик бота (мс).
     botMessageDelayMs: Long = 1500,
+    // ACTIVITY Фаза 4a: каталог картинок для панели IMAGE.
+    imageManifest: org.oncraft.activity.model.ImageManifest =
+        org.oncraft.activity.model.ImageManifest(),
+    // ACTIVITY Фаза 4a: корень content/images. Отдельный параметр, а не
+    // константа: тесты подставляют временный каталог, не трогая настоящий.
+    imagesBaseDir: java.io.File = java.io.File("content/images"),
 ) {
     // ── Финальный экран: показываем СРАЗУ, даже если active уже null ──
     if (finaleResult != null) {
@@ -225,6 +236,115 @@ fun QuestActivityScreen(
     val resolvedScene: String? = remember(activity.id, currentStep?.id, playerFlags) {
         currentStep?.sceneText
             ?: if (currentDay > 0) SceneLineResolver.resolve(activity, currentDay, playerFlags) else null
+    }
+
+    // ═══════════════════════════════════════════
+    // ACTIVITY Фаза 4a: выбор вёрстки.
+    //
+    // `screenConfig == null` — 7 активностей без конфига живут на прежней
+    // захардкоженной сетке (терминал + лог, действия + социалка + статы).
+    // Это не «старый путь на удаление»: вёрстка работает и менять её нет
+    // причины. Конфиг включает панельный режим только там, где он объявлен.
+    // ═══════════════════════════════════════════
+    val screenConfig = activity.screenConfig
+    if (screenConfig != null && screenConfig.panels.isNotEmpty()) {
+        /**
+         * Режим игры из состояния активности: `group` (групповой квест) или
+         * `solo`. `ScreenConfig.panelsFor` отдаёт `variants[mode]`, если он
+         * объявлен, иначе общий набор `panels`.
+         */
+        val questMode = active?.questMode
+        val panels = screenConfig.panelsFor(questMode)
+
+        // Выбранный таб живёт в UI-состоянии и сбрасывается при смене
+        // набора панелей: иначе после перехода solo → group индекс может
+        // указывать на отсутствующую панель.
+        var selectedTab by remember(questMode, panels.size) { mutableStateOf(0) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0B1020))
+                .padding(16.dp)
+        ) {
+            ViewSwitcher(
+                panels = panels,
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it },
+                modifier = Modifier.fillMaxSize(),
+            ) { panel ->
+                when (panel.type) {
+                    org.oncraft.activity.model.PanelType.CHAT -> ChatLog(
+                        chatMessages = active?.chatLog ?: emptyList(),
+                        modifier = Modifier.fillMaxSize(),
+                        onSendMessage = onSendChatMessage,
+                        pendingPlayerPhrase = pendingPhrase,
+                        onPhraseTyped = { onPendingPhraseTyped() },
+                        botMessageDelayMs = botMessageDelayMs,
+                    )
+
+                    org.oncraft.activity.model.PanelType.IMAGE -> ImageView(
+                        imageId = currentStep?.imageId,
+                        manifest = imageManifest,
+                        imagesBaseDir = imagesBaseDir,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    org.oncraft.activity.model.PanelType.TEXT -> Column(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        val sceneText = (resolvedScene ?: currentStep?.sceneText)
+                            ?.takeIf { it.isNotBlank() }
+                        if (sceneText != null) {
+                            key(sceneText) {
+                                TerminalStream(
+                                    activityId = activity.id,
+                                    currentDay = currentDay,
+                                    stepId = currentStep?.id,
+                                    ambientText = null,
+                                    sceneText = sceneText,
+                                    voiceText = null,
+                                    systemText = null,
+                                )
+                            }
+                        } else {
+                            Text("Ожидание данных...", color = Color.Gray, fontSize = 14.sp)
+                        }
+                    }
+
+                    org.oncraft.activity.model.PanelType.STATS -> Column(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (statConfig != null) {
+                            QuestStatsBar(
+                                active = active,
+                                statConfig = statConfig,
+                                currentDay = currentDay,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text("Статы недоступны", color = Color.Gray, fontSize = 13.sp)
+                        }
+                    }
+
+                    org.oncraft.activity.model.PanelType.INVENTORY -> QuestInventoryPanel(
+                        active = active,
+                        panel = panel,
+                    )
+
+                    // Встраивание живого SystemMapView — отдельная задача: ему
+                    // нужна сессия, камера и рендер кораблей. Пока — честная
+                    // заглушка, а не пустой экран без объяснения.
+                    org.oncraft.activity.model.PanelType.MAP -> Text(
+                        "Карта системы — в разработке",
+                        color = Color(0xFF5C7C9E),
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+        return
     }
 
     Column(
@@ -1427,4 +1547,56 @@ private fun finaleExplanation(type: FinaleType): String? = when (type) {
         "Причина: команда взяла порог, но кто-то врал или крал. Результат есть, трещина осталась."
     FinaleType.DEAD_ENGINE ->
         "Причина: ни порог не взят, ни параметры не провалены. Заказчик просто ушёл."
+}
+
+/**
+ * Панель инвентаря квеста (ACTIVITY Фаза 4a, пункт 6).
+ *
+ * ## Почему пока только `questStats`
+ *
+ * Значения хранятся в `questStats["inventory.<itemId>"]` — так их читает
+ * `QuestInventory` из `:activity-model`. Полный UI с переносом предметов —
+ * отдельная задача: она требует выбора источника (`quest`/`ship`/`player`)
+ * и подтверждённых мутаций, а не только отображения.
+ *
+ * ## Почему префиксное чтение, а не отдельное поле
+ *
+ * Инвентарь квеста сериализуется вместе с остальными статами и переживает
+ * реплей без миграции (TD-230). Отдельное поле потребовало бы версионирования
+ * формата сейва.
+ */
+@Composable
+private fun QuestInventoryPanel(
+    active: ActiveActivity?,
+    panel: PanelConfig,
+) {
+    val prefix = "inventory."
+    val stats = active?.questStats ?: emptyMap()
+    val items = stats
+        .filterKeys { it.startsWith(prefix) && (stats[it] ?: 0) > 0 }
+        .map { (key, count) -> key.removePrefix(prefix) to count }
+        .sortedBy { it.first }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "ИНВЕНТАРЬ · ${panel.source ?: "quest"}",
+            color = Color(0xFF5C7C9E),
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        if (items.isEmpty()) {
+            Text("Пусто", color = Color.Gray, fontSize = 13.sp)
+        } else {
+            for ((id, count) in items) {
+                Text(
+                    text = "$id × $count",
+                    color = Color(0xFFD6E4F0),
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
 }
