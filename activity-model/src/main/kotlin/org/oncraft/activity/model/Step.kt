@@ -120,6 +120,16 @@ data class Step @JsonCreator constructor(
      */
     @JsonProperty("tickStats") val tickStats: List<TickStat> = emptyList(),
     /**
+     * ACTIVITY Фаза 5: мини-игра на шаге.
+     *
+     * `null` — обычный шаг. Задан — движение вперёд определяет исход игры,
+     * а не `Choice`: игрок играет, и `onWin`/`onLose` закрывают шаг.
+     *
+     * Ссылка строковая намеренно: модель квеста не знает конкретные игры
+     * (см. [MinigameRef]).
+     */
+    @JsonProperty("minigame") val minigame: MinigameRef? = null,
+    /**
      * ACTIVITY Фаза 5: явный следующий шаг, минуя `Choice`.
      *
      * В паре с `nextCondition` даёт ветку «ввод верный → сюда».
@@ -136,6 +146,10 @@ data class Step @JsonCreator constructor(
     /** ACTIVITY Фаза 5: требует ли шаг ввода. */
     @get:JsonIgnore
     val hasInput: Boolean get() = input != null
+
+    /** ACTIVITY Фаза 5: запускает ли шаг мини-игру. */
+    @get:JsonIgnore
+    val hasMinigame: Boolean get() = minigame != null
 
     @get:JsonIgnore
     val isTerminal: Boolean get() = nextStepId == null && choices.isEmpty()

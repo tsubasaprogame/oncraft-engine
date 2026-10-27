@@ -200,9 +200,20 @@
       "day": 1,
       "locationId": "facility:earth_station",
       "sync": true,
-      "sceneText": "Дворецкий молчит. Слишком долго.",
+      "sceneText": "Дворецкий молчит. Слишком долго. Прежде чем обвинить, надо проверить, что под обломками действительно было.",
       "objective": { "type": "TALK_TO", "target": "butler", "text": "Собраться и предъявить обвинение" },
       "condition": { "type": "CHOICE" },
+      "minigame": {
+        "gameId": "bomber",
+        "configId": "bomber",
+        "onWin": [
+          { "type": "SET_FLAG", "key": "bomber_cleared" },
+          { "type": "ADD_QUEST_STAT", "key": "evidence_score", "amount": 1 }
+        ],
+        "onLose": [
+          { "type": "SET_FLAG", "key": "bomber_failed" }
+        ]
+      },
       "choices": [
         {
           "id": "finish",

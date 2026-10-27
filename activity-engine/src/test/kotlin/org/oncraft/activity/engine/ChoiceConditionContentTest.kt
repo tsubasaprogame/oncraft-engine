@@ -351,4 +351,34 @@ class ChoiceConditionContentTest {
             }
         }
     }
+
+    @Test
+    fun `detective minigame step resolves to the bomber config`() {
+        val activity = loadDetective()
+        val step = activity.stepById("accuse_butler_step")
+        assertNotNull(step, "Шаг с мини-игрой должен быть в контенте")
+        assertTrue(step!!.hasMinigame)
+
+        val ref = step.minigame!!
+        assertEquals("bomber", ref.gameId)
+        assertEquals("bomber", ref.configId, "Конфиг лежит в content/minigames/bomber.json")
+        assertTrue(ref.onWin.isNotEmpty(), "Победа должна давать последствия")
+        assertTrue(ref.onLose.isNotEmpty(), "Поражение тоже")
+    }
+
+    @Test
+    fun `minigame on a non-game step does nothing`() {
+        val activity = loadDetective()
+        val engine = engineFor(activity)
+        var state = engine.start(activity.id, org.oncraft.activity.model.ActivityState(), 1L)
+
+        state = engine.chooseStep(activity.id, "inspect_body", state, 2L, "p1").newState
+        assertEquals("found_note", state.active.getValue(activity.id).currentStepId)
+
+        // found_note — обычный шаг без minigame: исход игры не должен
+        // его продвигать, иначе любой шаг можно было бы «выиграть».
+        val result = engine.completeMinigame(activity.id, "win", state, 5L, "p1")
+        assertFalse(result.advanced)
+        assertEquals(state, result.newState)
+    }
 }
