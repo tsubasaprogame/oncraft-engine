@@ -198,7 +198,7 @@ data class InputSpec(
 | ~~3~~ | ~~`Step.nextCondition` + `nextOnFalse`~~ | — | 3+ (Ксенолог, Легкая работа) | ✅ `19f72cf3` |
 | **4** | `INPUT` + `stringStats` | 1 | Ксенолог (пароль 8), Парк, Психушка | ✅ **СДЕЛАНО** |
 | **5** | `INPUT_SEQUENCE` | 1 | Эдельвейс, Парк, Амнезия | ☐ |
-| **6** | `PlayerState.attempts` (поверх `repeatable`) | 1–2 | все (повторы с вариациями) | ☐ |
+| **6** | `PlayerState.attempts` (поверх `repeatable`) | 1–2 | все (повторы с вариациями) | ✅ **СДЕЛАНО** |
 | **7** | `CommandKind.QUEST_*` + `ROLL_RANDOM` | 1.5 | 15 из 20 (без лога — половина пользы) | ☐ |
 | **8** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | 1 | 10+ (пространство) | ☐ |
 | **9** | TD-237 C: `QuestStage` + `ADVANCE_DAY` двигает стадию | 1 | 6+ (стареющие) | ☐ |
@@ -239,9 +239,28 @@ if (!activity.repeatable && currentState.isCompleted(activityId)) {
 
 В контенте `repeatable: true` стоит у 4 из 9 активностей.
 
-**Чего действительно не хватает** — не флага, а **истории попыток**:
-`attemptNumber`, `closedAtTick`, `finaleId`, `keptFlags`.
-Это дешевле, чем в справочнике.
+**Чего действительно не хватает** — не флага, а **истории попыток**.
+Добавлено (пункт 6): `ActivityAttempt` / `AttemptLog` в `PlayerState.attempts`.
+
+```kotlin
+data class ActivityAttempt(activityId, attemptNumber, closedAtTick, finaleId)
+data class AttemptLog(attempts: List<ActivityAttempt>) {
+    fun countFor(activityId): Int
+    fun nextAttemptNumber(activityId): Int   // первая — 1
+    fun isCooldownOver(activityId, nowTick, cooldownDays, ticksPerDay): Boolean
+}
+```
+
+**Где пишется:** в единственной точке записи состояния — `ActivitySlices.writeActivities`.
+Если бы вызов дублировался в `chooseStep`/`submitInput`/`processEvent`,
+один из них обязательно забыли бы, и `attemptNumber` для части квестов
+остался бы 1 навсегда. Запись идёт по **разнице** `completed` до и после,
+поэтому повторный вызов дубля не даёт.
+
+**Длина дня — не константа.** В проекте день — это
+`GameTime.SECONDS_PER_DAY / secondsPerTick` тиков, а `secondsPerTick`
+живёт в сейве. Поэтому `isCooldownOver` принимает `ticksPerDay` снаружи,
+а не угадывает его — иначе magic-число разошлось бы с реальным временем.
 
 **Скрытая связь:** при повторном старте создаётся новый `ActiveActivity` →
 `visitedCounts` пуст. Это правильно, но означает, что `STEP_VISITED` **не может

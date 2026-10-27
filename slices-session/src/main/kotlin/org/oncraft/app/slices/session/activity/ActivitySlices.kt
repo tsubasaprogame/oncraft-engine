@@ -509,8 +509,46 @@ class ActivitySlices(
 
     private suspend fun writeActivities(newState: ActivityState) {
         playerEngine.updateActive { current ->
-            current.copy(activities = newState)
+            val attempts = recordNewlyCompleted(current.attempts, current.activities, newState)
+            current.copy(activities = newState, attempts = attempts)
         }
+    }
+
+    /**
+     * ACTIVITY Фаза 5: записать попытку для каждой активности, закрытой
+     * в этом обновлении.
+     *
+     * Пишем именно здесь, в единственной точке записи состояния: иначе
+     * пришлось бы дублировать вызов в chooseStep, submitInput и
+     * processEvent, и один из них обязательно забыли бы — тогда
+     * `attemptNumber` для части квестов оставался бы 1 навсегда.
+     *
+     * Запись append-only и только для **новых** завершений (разница
+     * `completed` до и после), поэтому повторный вызов на том же состоянии
+     * дубля не даст.
+     */
+    private fun recordNewlyCompleted(
+        attempts: org.oncraft.activity.model.AttemptLog,
+        before: ActivityState,
+        after: ActivityState,
+    ): org.oncraft.activity.model.AttemptLog {
+        val newly = after.completed - before.completed
+        if (newly.isEmpty()) return attempts
+
+        var result = attempts
+        for (activityId in newly) {
+            val number = result.nextAttemptNumber(activityId)
+            result = result.withAttempt(
+                org.oncraft.activity.model.ActivityAttempt(
+                    activityId = activityId,
+                    attemptNumber = number,
+                    closedAtTick = currentTick,
+                    finaleId = after.active[activityId]?.currentStepId,
+                ),
+            )
+            System.err.println("[Activity] attempt #$number recorded for $activityId")
+        }
+        return result
     }
 
     private suspend fun applyRewards(rewards: List<Reward>) {

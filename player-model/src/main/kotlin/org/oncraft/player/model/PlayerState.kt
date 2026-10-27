@@ -55,7 +55,19 @@ sealed interface PlayerState {
          * конфликты владения стаком между локациями.
          */
         @JsonProperty("locationInventories")
-        val locationInventories: Map<String, Inventory> = emptyMap()
+        val locationInventories: Map<String, Inventory> = emptyMap(),
+        /**
+         * ACTIVITY Фаза 5: история завершённых попыток прохождения.
+         *
+         * `Activity.repeatable` разрешает повтор, но ничего не помнит.
+         * Журнал даёт cooldown (`closedAtTick`), номер попытки
+         * для вариаций контента и понимание «проходили ли вообще».
+         *
+         * `AttemptLog()` — поведение до этой фазы: старые сейвы читаются без миграции.
+         */
+        @JsonProperty("attempts")
+        val attempts: org.oncraft.activity.model.AttemptLog =
+            org.oncraft.activity.model.AttemptLog(),
     ) : PlayerState {
 
         /**
