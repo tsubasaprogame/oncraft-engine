@@ -53,6 +53,18 @@ class ActivityEngine(
      * вызывающий помнит о пост-обработке. Один забытый вызов — квест без статов.
      */
     private val statConfigs: Map<String, org.oncraft.stat.model.StatConfig> = emptyMap(),
+    /**
+     * ACTIVITY Фаза 5 (TD-237): «игрок сейчас в локации X?»
+     *
+     * Предикат, а не строковое поле в состоянии: мир знает, где игрок
+     * (`SystemSession` / `PlayerState`), а `:activity-engine` от мира
+     * не зависит и зависеть не должен — иначе сломается `LayerRulesTest`.
+     *
+     * `null` — проверок локации нет: `CHECK_LOCATION` даёт `false`.
+     * Это осознанный дефолт: лучше не пропустить шаг, чем пропустить
+     * его в неправильном месте.
+     */
+    private val locationProvider: ((locationId: String) -> Boolean)? = null,
 ) {
 
     companion object {
@@ -254,7 +266,7 @@ class ActivityEngine(
         // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
         actions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
         actions += choice.onComplete.filter { it.type == ActionType.SET_FLAG }
-        var state = applyQuestActions(currentState, activityId, questActs, playerId)
+        var state = applyQuestActions(currentState, activityId, questActs, playerId, currentTick)
         // TD-124: боты реагируют на действие игрока (только с шансом 15%)
         val rng = kotlin.random.Random.Default
         if (rng.nextInt(100) < 15) {
@@ -411,7 +423,7 @@ class ActivityEngine(
                     .filter { it.type == ActionType.SET_FLAG }
                     .mapNotNull { it.key }
                 allActions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
-                state = applyQuestActions(state, activityId, questActs, playerId)
+                state = applyQuestActions(state, activityId, questActs, playerId, currentTick)
                 // ACTIVITY Фаза 5: `nextCondition` считается с учётом флагов,
                 // поставленных самим step.onComplete. Флаги живут в PlayerState
                 // и применяются слоем игрока ПОСЛЕ движка, поэтому без этой
@@ -677,6 +689,9 @@ class ActivityEngine(
             // Оценивается в `conditionHoldsNow`, не здесь: счётчик — часть
             // состояния Activity, а не приходящего GameEvent.
             ConditionType.STEP_VISITED -> false
+            // ACTIVITY Фаза 5 (TD-237): проверяется event'ом (вход в локацию),
+            // плюс отдельно как «где я сейчас» в `conditionHoldsNow`.
+            ConditionType.CHECK_LOCATION -> false
         }
     }
 
@@ -697,6 +712,13 @@ class ActivityEngine(
             ConditionType.STEP_VISITED -> {
                 val stepId = condition.visitedStepId ?: return false
                 condition.visitCountMatches(active.visitCount(stepId))
+            }
+            // ACTIVITY Фаза 5 (TD-237): «игрок здесь сейчас».
+            // Без резолвера локации всегда false — лучше не пропустить шаг,
+            // чем пропустить его в неправильном месте.
+            ConditionType.CHECK_LOCATION -> {
+                val wanted = condition.locationId ?: return false
+                locationProvider?.invoke(wanted) ?: false
             }
             else -> false
         }
@@ -862,6 +884,7 @@ class ActivityEngine(
         activityId: String,
         actions: List<Action>,
         playerId: String,
+        currentTick: Long = 0L,
     ): ActivityState {
         var s = state
         val initialActive = s.active[activityId] ?: return state
@@ -996,7 +1019,39 @@ class ActivityEngine(
         val updated = s.active[activityId]?.let {
             it.copy(questStats = newQuestStats.toMap(), lastMessage = noSleepMessage)
         } ?: return s
-        return s.withActive(updated)
+        // ACTIVITY Фаза 5 (TD-237): граница дня — точка пересчёта стадии.
+        // Делаем это ЗДЕСЬ, а не в отдельном проходе: иначе стадия
+        // двигалась бы при любом событии, а не только при смене дня,
+        // и квест стал бы STALE посреди того же дня.
+        return s.withActive(stageAfterDayAdvance(registry.get(activityId), updated, currentTick))
+    }
+
+    /**
+     * ACTIVITY Фаза 5 (TD-237): пересчитать стадию по новому дню.
+     *
+     * Стадия считается от момента старта (`startedAtTick` → день 0).
+     * `stageChangedAtTick` обновляется только при реальной смене, чтобы UI
+     * мог отличить «только что стало STALE» от «висит в STALE третий день».
+     *
+     * Идемпотентно: повторный вызов на том же дне даёт ту же стадию и
+     * не трогает тик смены. Это важно для реплея — `ADVANCE_DAY` может
+     * примениться дважды при восстановлении состояния.
+     */
+    private fun stageAfterDayAdvance(
+        activity: Activity?,
+        active: ActiveActivity,
+        currentTick: Long = 0L,
+    ): ActiveActivity {
+        val rules = activity?.stageRules ?: return active
+        if (!rules.isEnabled) return active
+
+        // День 0 — день старта. `current_day` считает с 1 для UI,
+        // поэтому вычитаем единицу; отрицательное значение клампим.
+        val elapsed = ((active.questStats[DAY_KEY] ?: 1) - 1).coerceAtLeast(0)
+        val next = rules.stageAt(elapsed)
+        if (next == active.stage) return active
+
+        return active.copy(stage = next, stageChangedAtTick = currentTick)
     }
 
     /**

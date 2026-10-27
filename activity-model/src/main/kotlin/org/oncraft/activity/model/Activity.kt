@@ -86,7 +86,15 @@ data class Activity @JsonCreator constructor(
      * контент без конфига должен работать вечно, иначе любая правка схемы
      * ломает старые квесты.
      */
-    @JsonProperty("screenConfig") val screenConfig: ScreenConfig? = null
+    @JsonProperty("screenConfig") val screenConfig: ScreenConfig? = null,
+    /**
+     * ACTIVITY Фаза 5 (TD-237): правила старения квеста.
+     *
+     * `null` или `isEnabled == false` — квест не стареет и всегда `FRESH`.
+     * Это и есть поведение всех существующих активностей: они про старение
+     * не знают, и менять их не надо.
+     */
+    @JsonProperty("stageRules") val stageRules: StageRules? = null
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

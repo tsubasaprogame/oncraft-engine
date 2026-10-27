@@ -263,6 +263,20 @@ class ChoiceConditionContentTest {
     }
 
     @Test
+    fun `detective declares stage rules and a starting location`() {
+        val activity = loadDetective()
+
+        assertNotNull(activity.stageRules, "Детектив должен объявлять stageRules")
+        assertEquals(2, activity.stageRules!!.freshDays)
+        assertEquals(2, activity.stageRules!!.staleDays)
+
+        val scene = activity.stepById("crime_scene")!!
+        assertEquals("facility:earth_station", scene.locationId)
+        assertNotNull(scene.objective, "У стартового шага должна быть цель для UI")
+        assertEquals("Осмотреть место преступления", scene.objective!!.text)
+    }
+
+    @Test
     fun `unconditional choice is always open regardless of flags`() {
         val activity = loadDetective()
         val engine = engineFor(activity)

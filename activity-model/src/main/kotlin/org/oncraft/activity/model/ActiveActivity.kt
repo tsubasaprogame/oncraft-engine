@@ -62,6 +62,24 @@ data class ActiveActivity @JsonCreator constructor(
      * `emptyMap()` — поведение до этой фазы: старые сейвы читаются без миграции.
      */
     @JsonProperty("stringStats") val stringStats: Map<String, String> = emptyMap(),
+    /**
+     * ACTIVITY Фаза 5 (TD-237): стадия жизни квеста.
+     *
+     * Живёт здесь, а не в `questStats`: в `questStats` пишет и автор
+     * квеста через `SET_QUEST_STAT`, и стадию можно было бы перетереть
+     * из JSON. Здесь пишет только движок на границе дня.
+     *
+     * `FRESH` по умолчанию — поведение до этой фазы: старые сейвы
+     * читаются без миграции и ведут себя как раньше.
+     */
+    @JsonProperty("stage") val stage: QuestStage = QuestStage.FRESH,
+    /**
+     * Тик, на котором стадия сменилась в последний раз.
+     *
+     * Нужен UI, чтобы показать «срок истекает» и чтобы отличить
+     * «стадия только что сменилась» от «висит в STALE третий день».
+     */
+    @JsonProperty("stageChangedAtTick") val stageChangedAtTick: Long = 0L,
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }
