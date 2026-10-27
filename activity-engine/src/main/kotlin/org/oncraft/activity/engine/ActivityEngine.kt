@@ -93,6 +93,18 @@ class ActivityEngine(
          */
         const val NIGHT_SIMULATED_KEY = "night_simulated_day"
 
+        /** ACTIVITY Фаза 5: длина недели для `weeklyReset`, в игровых днях. */
+        const val DAYS_PER_WEEK = 7
+
+        /**
+         * ACTIVITY Фаза 5: статы, которыми владеет движок.
+         *
+         * `weeklyReset` не должен их трогать: обнуление `current_day`
+         * откатило бы календарь квеста назад, и `ADVANCE_DAY` начал бы
+         * считать день заново — квест стал бы непроходим по времени.
+         */
+        val SYSTEM_QUEST_STATS: Set<String> = setOf(DAY_KEY, NIGHT_SIMULATED_KEY)
+
         /** Потолок ресурса: burnout живёт до 200 (docs/QUESTS.md), остальные — до 100. */
         private fun resourceMax(resourceId: String): Int =
             if (resourceId == "burnout") BURNOUT_CAP else 100
@@ -1023,7 +1035,46 @@ class ActivityEngine(
         // Делаем это ЗДЕСЬ, а не в отдельном проходе: иначе стадия
         // двигалась бы при любом событии, а не только при смене дня,
         // и квест стал бы STALE посреди того же дня.
-        return s.withActive(stageAfterDayAdvance(registry.get(activityId), updated, currentTick))
+        val activity = registry.get(activityId)
+        val staged = stageAfterDayAdvance(activity, updated, currentTick)
+        // ACTIVITY Фаза 5: сброс недельных статов — та же граница дня.
+        return s.withActive(applyWeeklyReset(activity, staged, currentTick))
+    }
+
+    /**
+     * ACTIVITY Фаза 5: сбросить недельные статы в 0.
+     *
+     * Срабатывает только когда день реально сменился на начало новой недели
+     * (каждый 7-й день). Иначе `weeklyReset` стирал бы накопленное на каждом
+     * шаге, и менеджмент-квест был бы непроходим.
+     *
+     * Системные статы (`current_day`, `night_simulated_day`) сбрасывать
+     * нельзя: обнуление `current_day` откатило бы календарь квеста назад,
+     * и `ADVANCE_DAY` начал бы считать день заново.
+     */
+    private fun applyWeeklyReset(
+        activity: Activity?,
+        active: ActiveActivity,
+        currentTick: Long,
+    ): ActiveActivity {
+        val keys = activity?.weeklyReset ?: return active
+        if (keys.isEmpty()) return active
+
+        val day = active.questStats[DAY_KEY] ?: return active
+        // Сброс на границе недели: дни 7, 14, 21... День 1 — старт, не сброс.
+        if (day <= 1 || day % DAYS_PER_WEEK != 0) return active
+
+        val cleared = active.questStats.toMutableMap()
+        var changed = false
+        for (key in keys) {
+            if (key in SYSTEM_QUEST_STATS) continue
+            if (cleared[key] != 0) {
+                cleared[key] = 0
+                changed = true
+            }
+        }
+        if (!changed) return active
+        return active.copy(questStats = cleared)
     }
 
     /**

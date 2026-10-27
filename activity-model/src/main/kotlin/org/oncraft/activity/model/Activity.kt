@@ -94,7 +94,20 @@ data class Activity @JsonCreator constructor(
      * Это и есть поведение всех существующих активностей: они про старение
      * не знают, и менять их не надо.
      */
-    @JsonProperty("stageRules") val stageRules: StageRules? = null
+    @JsonProperty("stageRules") val stageRules: StageRules? = null,
+    /**
+     * ACTIVITY Фаза 5: статы, сбрасываемые в 0 при смене недели.
+     *
+     * Нужен менеджмент-симам: «Таксист» — 104 страницы и тираж каждую
+     * неделю, «Лыжный курорт» — бюджет на неделю, «Выборы» — агитация
+     * на день. Собрать это из `SET_QUEST_STAT 0` на каждом шаге значило бы
+     * 48 действий в JSON вместо шести имён — и любая правка баланса
+     * требовала бы правки в трёх местах.
+     *
+     * Пусто — поведение до этой фазы: ничего не сбрасывается.
+     * Системные статы (`current_day`) сбрасывать нельзя — их отсекает код.
+     */
+    @JsonProperty("weeklyReset") val weeklyReset: List<String> = emptyList()
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }
