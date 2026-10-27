@@ -49,6 +49,19 @@ data class ActiveActivity @JsonCreator constructor(
      * `emptyMap()` — поведение до этой фазы: старые сейвы читаются без миграции.
      */
     @JsonProperty("visitedCounts") val visitedCounts: Map<String, Int> = emptyMap(),
+    /**
+     * ACTIVITY Фаза 5: строковые статы квеста.
+     *
+     * Зачем отдельная карта, а не `questStats`: пароли и коды — текст
+     * («Сим-сим, откройся», «пятёрка»), а кодировать строку в число значит
+     * получить нечитаемый контент и LLM начнёт ошибаться при генерации.
+     *
+     * Числовые коды («8», «3060») вводить сюда НЕ нужно — их место
+     * в `questStats`, там уже работают `StatBetween` и сравнение.
+     *
+     * `emptyMap()` — поведение до этой фазы: старые сейвы читаются без миграции.
+     */
+    @JsonProperty("stringStats") val stringStats: Map<String, String> = emptyMap(),
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }
@@ -68,4 +81,12 @@ data class ActiveActivity @JsonCreator constructor(
      */
     fun withVisit(stepId: String): ActiveActivity =
         copy(visitedCounts = visitedCounts + (stepId to (visitCount(stepId) + 1)))
+
+    /** Строковый стат [key]. `null` — не задан. */
+    fun stringStat(key: String): String? = stringStats[key]
+
+    /** Записать строковый стат. Пустое значение удаляет ключ. */
+    fun withStringStat(key: String, value: String): ActiveActivity =
+        if (value.isEmpty()) copy(stringStats = stringStats - key)
+        else copy(stringStats = stringStats + (key to value))
 }

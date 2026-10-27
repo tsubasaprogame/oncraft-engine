@@ -58,6 +58,24 @@ data class Step @JsonCreator constructor(
      * а не получить молчаливый переход в никуда.
      */
     @JsonProperty("nextOnFalse") val nextOnFalse: String? = null,
+    /**
+     * ACTIVITY Фаза 5: поле ввода на шаге.
+     *
+     * `null` — обычный шаг. Задан — UI рисует поле ввода; введённое значение
+     * движок кладёт в `stringStats[stat]`, а дальше его сравнивает
+     * `StringEquals` в `Choice.condition` или `nextCondition`.
+     *
+     * Почему ввод — не Action: Action мутирует состояние в момент
+     * `onComplete`, а здесь значение приходит от игрока **до** выбора
+     * и должно быть видно условиям этого же шага.
+     */
+    @JsonProperty("input") val input: InputSpec? = null,
+    /**
+     * ACTIVITY Фаза 5: явный следующий шаг, минуя `Choice`.
+     *
+     * В паре с `nextCondition` даёт ветку «ввод верный → сюда».
+     * `null` при заданном `input` — переход по выбранному `Choice`.
+     */
 ) {
     init {
         require(id.isNotBlank()) { "Step.id must not be blank" }
@@ -65,6 +83,10 @@ data class Step @JsonCreator constructor(
 
     @get:JsonIgnore
     val hasChoices: Boolean get() = choices.isNotEmpty()
+
+    /** ACTIVITY Фаза 5: требует ли шаг ввода. */
+    @get:JsonIgnore
+    val hasInput: Boolean get() = input != null
 
     @get:JsonIgnore
     val isTerminal: Boolean get() = nextStepId == null && choices.isEmpty()

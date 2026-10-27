@@ -119,6 +119,32 @@ RandomChance, StepVisited, ItemHeld
 | **`Choice.condition`** | `condition: FinaleCondition?`, `hideIfLocked: Boolean` | `c847eddc` |
 | **`STEP_VISITED`** | `ConditionType.STEP_VISITED` + `visitedStepId/visitedMin/visitedMax`; `ActiveActivity.visitedCounts` | `6fe4a712` |
 | **`Step.nextCondition`** | `nextCondition: FinaleCondition?`, `nextOnFalse: String?` | `19f72cf3` |
+| **`INPUT` + `stringStats`** | `Step.input: InputSpec?`, `ActiveActivity.stringStats`, `FinaleCondition.StringEquals` | текущий |
+
+**`INPUT` — ввод с шага (пункт 4).**
+Ввод — **не** Action: Action мутирует состояние в момент `onComplete`,
+а значение приходит от игрока **до** выбора и обязано быть видно условиям
+этого же шага.
+
+```kotlin
+data class InputSpec(
+    val stat: String,
+    val prompt: String = "",
+    val numeric: Boolean = false,   // числа → questStats, текст → stringStats
+    val maxLength: Int = 0,         // 0 = без ограничения
+)
+```
+
+**Почему две карты, а не одна:** `questStats: Map<String,Int>` уже обслуживает
+числовые коды («3060») через `StatBetween`. Кодировать текст в число значило бы
+завести второй способ сравнивать числа, и LLM генерировала бы то один, то другой.
+`stringStats: Map<String,String>` — ровно для паролей («Сим-сим, откройся»).
+
+**`StringEquals(key, value)`** сравнивает точно и **с учётом регистра**:
+пароль, который принимается без учёта регистра — не пароль.
+
+**Мусор не пишется:** буквы в числовом поле → `submitInput` возвращает
+исходное состояние. Игрок видит поле, неверный символ — UX-фидбек, а не ошибка квеста.
 
 **`Choice.condition` — гейтинг опций.**
 Тип условия — `FinaleCondition`, а не новый enum: у него уже есть полное
@@ -170,7 +196,7 @@ RandomChance, StepVisited, ItemHeld
 | ~~1~~ | ~~`Choice.condition` + `hideIfLocked`~~ | — | 8+ квестов | ✅ `c847eddc` |
 | ~~2~~ | ~~`STEP_VISITED` + `visitedCounts`~~ | — | 5+ (Борзухан, Лабиринт, Ксенолог) | ✅ `6fe4a712` |
 | ~~3~~ | ~~`Step.nextCondition` + `nextOnFalse`~~ | — | 3+ (Ксенолог, Легкая работа) | ✅ `19f72cf3` |
-| **4** | `INPUT` + `stringStats` | 1 | Ксенолог (пароль 8), Парк, Психушка | ☐ |
+| **4** | `INPUT` + `stringStats` | 1 | Ксенолог (пароль 8), Парк, Психушка | ✅ **СДЕЛАНО** |
 | **5** | `INPUT_SEQUENCE` | 1 | Эдельвейс, Парк, Амнезия | ☐ |
 | **6** | `PlayerState.attempts` (поверх `repeatable`) | 1–2 | все (повторы с вариациями) | ☐ |
 | **7** | `CommandKind.QUEST_*` + `ROLL_RANDOM` | 1.5 | 15 из 20 (без лога — половина пользы) | ☐ |
@@ -552,8 +578,9 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `ChoiceConditionContentTest` | 7 | **реальный JSON**: детектив, цикл `witness_loop`, развилка `professor_door`, совместимость всех 9 активностей |
 | `StepVisitedTest` | 10 | счётчик при старте/переходах/возвратах, `min`/`max`, старый сейв, round-trip, гейт |
 | `NextConditionTest` | 11 | безусловный переход, true/false, флаг из `onComplete`, остановка, терминал |
+| `InputTest` | 15 | `InputSpec.normalize` (обрезка, `maxLength`, мусор), числа → `questStats`, текст → `stringStats`, гейтинг `StringEquals`/`StatBetween`, регистр, старый сейв |
 
-Итого по Фазе 5: **41 тест**. Всего в проекте: **2304 теста, 0 падений**.
+Итого по Фазе 5: **57 тестов**.
 
 **Тесты «на дурака»:**
 - `locked choice is rejected even when its id is sent directly` — прямой вызов с

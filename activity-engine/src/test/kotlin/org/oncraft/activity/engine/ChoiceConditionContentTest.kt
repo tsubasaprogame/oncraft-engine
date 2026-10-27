@@ -194,6 +194,40 @@ class ChoiceConditionContentTest {
     }
 
     @Test
+    fun `safe code step accepts only the computed number`() {
+        // Реальный JSON: шаг с input(numeric) + гейт StatBetween на введённое.
+        val activity = loadDetective()
+        val safe = activity.stepById("safe_code")
+        assertNotNull(safe, "Шаг с вводом должен быть в контенте")
+        assertTrue(safe!!.hasInput, "Шаг safe_code должен объявлять input")
+        assertTrue(safe.input!!.numeric, "Код сейфа — число")
+
+        val engine = engineFor(activity)
+        var state = engine.start(activity.id, org.oncraft.activity.model.ActivityState(), 1L)
+        state = state.withActive(
+            state.active.getValue(activity.id).copy(currentStepId = "safe_code", progress = 0),
+        )
+
+        val open = safe.choiceById("safe_open")!!
+        assertFalse(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), open),
+            "Без ввода сейф не открыть",
+        )
+
+        state = engine.submitInput(activity.id, "61", state)
+        assertFalse(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), open),
+            "Неверный код не открывает сейф",
+        )
+
+        state = engine.submitInput(activity.id, "60", state)
+        assertTrue(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), open),
+            "Верный код должен открыть сейф",
+        )
+    }
+
+    @Test
     fun `unconditional choice is always open regardless of flags`() {
         val activity = loadDetective()
         val engine = engineFor(activity)

@@ -12,6 +12,7 @@ import org.oncraft.activity.model.Choice
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
 import org.oncraft.activity.model.FinaleConditionContext
+import org.oncraft.activity.model.InputSpec
 import org.oncraft.activity.model.Step
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Reward
@@ -154,6 +155,39 @@ class ActivityEngine(
         activityId: String,
         currentState: ActivityState,
     ): ActivityState = currentState.withoutActive(activityId)
+
+    /**
+     * ACTIVITY Фаза 5: принять ввод игрока на текущем шаге.
+     *
+     * Возвращает обновлённое состояние или **исходное без изменений**,
+     * если шаг не ждёт ввода или значение не прошло [InputSpec.normalize]
+     * (например, буквы в числовом поле). Тишина здесь допустима: игрок
+     * видит поле ввода, неверный символ — это UX-фидбек, а не ошибка квеста.
+     *
+     * Значение кладётся в `questStats` (numeric) или `stringStats` (текст).
+     * Само сравнение с ожидаемым делает `StringEquals`/`StatBetween`
+     * в условиях — движок не знает, «правильный» ли это пароль.
+     */
+    fun submitInput(
+        activityId: String,
+        rawValue: String,
+        currentState: ActivityState,
+    ): ActivityState {
+        val active = currentState.findActive(activityId) ?: return currentState
+        val activity = registry.get(activityId) ?: return currentState
+        val step = activity.stepById(active.currentStepId) ?: return currentState
+        val spec = step.input ?: return currentState
+
+        val normalized = spec.normalize(rawValue) ?: return currentState
+
+        val updated = if (spec.numeric) {
+            val number = normalized.toIntOrNull() ?: return currentState
+            active.copy(questStats = active.questStats + (spec.stat to number))
+        } else {
+            active.withStringStat(spec.stat, normalized)
+        }
+        return currentState.withActive(updated)
+    }
 
     /**
      * Игрок выбрал choice в активном step.
@@ -608,6 +642,7 @@ class ActivityEngine(
             ?: { stepId -> active.visitCount(stepId) > 0 }
         val ctx = FinaleConditionContext(
             questStats = active.questStats,
+            stringStats = active.stringStats,
             playerFlags = playerFlags.filter { it.isNotBlank() }.toSet(),
             currentStepId = active.currentStepId,
             questId = activity.id,
@@ -702,6 +737,7 @@ class ActivityEngine(
             { stepId -> active.visitCount(stepId) > 0 }
         val ctx = FinaleConditionContext(
             questStats = active.questStats,
+            stringStats = active.stringStats,
             playerFlags = playerFlags.filter { it.isNotBlank() }.toSet(),
             currentStepId = active.currentStepId,
             questId = active.activityId,

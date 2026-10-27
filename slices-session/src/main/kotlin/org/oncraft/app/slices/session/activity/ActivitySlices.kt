@@ -453,6 +453,28 @@ class ActivitySlices(
         }
     }
 
+    /**
+     * ACTIVITY Фаза 5: ввод игрока на шаге с `Step.input`.
+     *
+     * Аналог [chooseStep], но источник — поле ввода, а не кнопка.
+     * Возвращает `true`, если значение принято и состояние изменилось:
+     * неверный символ в числовом поле — это не ошибка квеста, а обычный
+     * UX-фидбек, поэтому `false` без исключения.
+     */
+    suspend fun submitInput(activityId: String, value: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            val updated = engine.submitInput(
+                activityId = activityId,
+                rawValue = value,
+                currentState = currentState.activities,
+            )
+            if (updated == currentState.activities) return@withLock false
+            writeActivities(updated)
+            true
+        }
+    }
+
     private suspend fun processEvent(event: GameEvent) {
         System.err.println("[Activity] processEvent: ${event::class.simpleName}")
 
