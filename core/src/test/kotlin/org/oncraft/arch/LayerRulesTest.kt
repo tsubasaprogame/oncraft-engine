@@ -105,6 +105,45 @@ class LayerRulesTest {
         }
     }
 
+    /**
+     * ACTIVITY Фаза 5: мини-игры — соседний слой, а не часть квест-движка.
+     *
+     * Если мини-игра начнёт импортировать `:activity-model`, то правила
+     * игры протекут в модель квеста, и `ActivityEngine` обрастёт боевой
+     * логикой, физикой и карточными правилами. Если потянет UI — её нельзя
+     * будет прогнать в тесте без Compose.
+     */
+    @Test
+    fun `minigame-model must not import activity or UI`() {
+        checkNoImports(
+            moduleDir = "minigame-model",
+            forbidden = listOf(
+                "org.oncraft.ui.",
+                "androidx.compose.",
+                "org.oncraft.activity.",
+            ),
+            reason = "Мини-игра — чистый слой: ни UI, ни activity-model",
+        )
+    }
+
+    /**
+     * ACTIVITY Фаза 5: квест-движок не должен знать конкретные мини-игры.
+     *
+     * Он видит только `MinigameOutcome`; знание о «Бомбере» здесь означало бы,
+     * что новая игра требует правки движка.
+     */
+    @Test
+    fun `activity-model must not import concrete minigames`() {
+        checkNoImports(
+            moduleDir = "activity-model",
+            forbidden = listOf(
+                "org.oncraft.minigame.bomber.",
+                "org.oncraft.minigame.citadels.",
+            ),
+            reason = "Модель квеста не знает о конкретных мини-играх",
+        )
+    }
+
     // === helpers ===
 
     private fun checkNoImports(

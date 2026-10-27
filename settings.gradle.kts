@@ -71,3 +71,8 @@ include(":activity-engine")
 include(":primitive-annotation")
 include(":primitive-catalog")
 include(":primitive-catalog-ksp")
+
+// ACTIVITY Фаза 5: мини-игры как отдельный слой.
+// Контракт (Minigame) и игры (BomberGame) не зависят ни от UI,
+// ни от :activity-model — проверяется LayerRulesTest.
+include(":minigame-model")
