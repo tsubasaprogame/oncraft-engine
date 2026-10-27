@@ -168,7 +168,7 @@ class ActivityEngine(
             registryVersion = activity.version,
             questStats = initialQuestStats(activity),
             botStats = emptyMap(),
-        ).withVisit(startStepId ?: firstStep.id)
+        ).let { entered(it, firstStep) }.withVisit(startStepId ?: firstStep.id)
         return currentState.withActive(active)
     }
 
@@ -352,13 +352,18 @@ class ActivityEngine(
             val (updatedBotStats, updatedQuestStats, updatedChatLog) =
                 simulateNightOnce(currentActive, targetDay)
 
-            state.withActive(freshActive.copy(
-                currentStepId = nextStepId,
-                progress = 0,
-                botStats = updatedBotStats,
-                questStats = updatedQuestStats,
-                chatLog = updatedChatLog
-            ).withVisit(nextStepId))
+            state.withActive(
+                entered(
+                    freshActive.copy(
+                        currentStepId = nextStepId,
+                        progress = 0,
+                        botStats = updatedBotStats,
+                        questStats = updatedQuestStats,
+                        chatLog = updatedChatLog,
+                    ),
+                    activity.stepById(nextStepId),
+                ).withVisit(nextStepId),
+            )
         }
 
         return ProgressResult(
@@ -477,13 +482,18 @@ class ActivityEngine(
                     }
                     val (botStats, questStats, chatLog) =
                         simulateNightOnce(afterActions, targetDay)
-                    state = state.withActive(afterActions.copy(
-                        currentStepId = nextStepId,
-                        progress = 0,
-                        botStats = botStats,
-                        questStats = questStats,
-                        chatLog = chatLog,
-                    ).withVisit(nextStepId))
+                    state = state.withActive(
+                        entered(
+                            afterActions.copy(
+                                currentStepId = nextStepId,
+                                progress = 0,
+                                botStats = botStats,
+                                questStats = questStats,
+                                chatLog = chatLog,
+                            ),
+                            activity.stepById(nextStepId),
+                        ).withVisit(nextStepId),
+                    )
                 }
                 // иначе: условие ложно без nextOnFalse — квест встаёт на месте,
                 // состояние не трогаем.
@@ -1052,6 +1062,32 @@ class ActivityEngine(
      * нельзя: обнуление `current_day` откатило бы календарь квеста назад,
      * и `ADVANCE_DAY` начал бы считать день заново.
      */
+    /**
+     * ACTIVITY Фаза 5: применить `Step.tickStats` при входе в шаг.
+     *
+     * Только при **первом** входе: `visitCount` читается ДО инкремента
+     * этого входа, поэтому 0 означает «здесь ещё не были». Без этой
+     * проверки точка возврата стала бы фармом ресурса — игрок ходит
+     * туда-обратно и бесконечно восстанавливает кислород.
+     *
+     * Результат клампится в 0 снизу: отрицательный кислород или
+     * боеприпасы — это не «долг», а ошибка модели.
+     */
+    private fun entered(active: ActiveActivity, step: Step?): ActiveActivity {
+        if (step == null || step.tickStats.isEmpty()) return active
+        if (active.visitCount(step.id) > 0) return active
+
+        val stats = active.questStats.toMutableMap()
+        for (tick in step.tickStats) {
+            // Системные статы не трогаем: сдвиг `current_day` из шага
+            // сломал бы календарь квеста и стадию.
+            if (tick.stat in SYSTEM_QUEST_STATS) continue
+            val current = stats[tick.stat] ?: 0
+            stats[tick.stat] = (current + tick.amount).coerceAtLeast(0)
+        }
+        return active.copy(questStats = stats)
+    }
+
     private fun applyWeeklyReset(
         activity: Activity?,
         active: ActiveActivity,

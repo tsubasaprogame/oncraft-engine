@@ -112,6 +112,14 @@ data class Step @JsonCreator constructor(
      */
     @JsonProperty("sync") val sync: Boolean = false,
     /**
+     * ACTIVITY Фаза 5: ресурсы, меняющиеся при **первом** входе в шаг.
+     *
+     * Пусто — поведение до этой фазы: шаг не трогает статы сам.
+     * Применяется только при первом посещении (`visitCount == 0`),
+     * иначе точка возврата стала бы фармом ресурса.
+     */
+    @JsonProperty("tickStats") val tickStats: List<TickStat> = emptyList(),
+    /**
      * ACTIVITY Фаза 5: явный следующий шаг, минуя `Choice`.
      *
      * В паре с `nextCondition` даёт ветку «ввод верный → сюда».
