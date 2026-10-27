@@ -125,6 +125,15 @@ data class SessionSlices(
             // 4b: Activity actor + subscribe
             val activityEngine = ActivityEngine(registry.activity, registry.statConfigs)
             val itemChecker = PlayerItemChecker(playerEngine)
+            // ACTIVITY Фаза 5: ОДИН журнал на всю сессию.
+            //
+            // Раньше `AutoSaveCoordinator` получал свежий `CommandLog()`,
+            // а `SystemSession` создавал свой собственный — то есть
+            // автосейв сохранял пустой лог. Теперь экземпляр один:
+            // его пишут сессия (полёт/бой) и ActivitySlices (квест),
+            // его же сохраняет автосейв.
+            val commandLog = org.oncraft.replay.log.CommandLog()
+
             val activitySlices = ActivitySlices(
                 engine = activityEngine,
                 registry = registry.activity,
@@ -133,6 +142,7 @@ data class SessionSlices(
                 playerId = "local_player",
                 itemChecker = itemChecker,
                 statConfigs = registry.statConfigs,
+                commandLog = commandLog,
             )
             // TD-140: миграция старых сейвов — инициализировать questStats.
             CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
@@ -178,7 +188,7 @@ data class SessionSlices(
                 trigger = org.oncraft.replay.save.AutoSaveTrigger(),
                 snapshotter = org.oncraft.replay.save.SessionSnapshotter(autoSaveService),
                 service = autoSaveService,
-                commandLog = org.oncraft.replay.log.CommandLog(),
+                commandLog = commandLog,
                 seed = config.gameSeed,
             )
 
@@ -281,6 +291,8 @@ data class SessionSlices(
                                 reputationResolver = ReputationResolver(registry.faction),
                                 lootRoller = lootRoller,
                                 blueprintRegistry = registry.blueprint,
+                                // ACTIVITY Фаза 5: тот же журнал, что у слайса и автосейва.
+                                commandLog = commandLog,
                                 // Материализация прибывших: populate() идёт
                                 // только при создании сессии, а система
                                 // может быть уже в кеше.

@@ -93,6 +93,16 @@ internal class SessionCommandExecutor(
                 val shipId = targetIdOf(command.payload, "shipId") ?: return false
                 session.requestPickup(lootId, shipId)
             }
+            // ACTIVITY Фаза 5: квестовые команды обрабатывает не сессия,
+            // а `ActivitySlices` — у неё есть `PlayerEngine` и реестр.
+            // Здесь они — no-op, и это осознанно: `SessionCommandExecutor`
+            // исполняет команды уровня полёта/боя. Возвращаем `true`,
+            // чтобы реплей не считал такие записи сбоем: их штатно
+            // проиграет другой исполнитель.
+            CommandKind.QUEST_INPUT,
+            CommandKind.QUEST_CHOICE,
+            CommandKind.QUEST_STEP,
+            CommandKind.QUEST_ROLL -> true
         }
     } catch (e: Exception) {
         // Реплей обязан дойти до конца: потеря одной команды лучше,

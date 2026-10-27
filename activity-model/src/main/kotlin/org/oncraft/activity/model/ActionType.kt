@@ -29,4 +29,10 @@ enum class ActionType {
     // переставала считаться). Теперь день — данные: действие в шаге, а не
     // соглашение об именах. `_morning` остаётся fallback для старых активностей.
     ADVANCE_DAY,     // toDay (null = текущий + 1)
+    // ACTIVITY Фаза 5: seeded-ролл в questStats (15 из 20 квестов SR2).
+    //
+    // Детерминизм — требование реплея: seed считается хешем от
+    // (questId, stepId, rollId), а не последовательным вызовом Random.
+    // Иначе порядок вычисления действий влиял бы на результат.
+    ROLL_RANDOM,     // statId, rollMin, rollMax, rollId
 }
