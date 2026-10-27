@@ -162,6 +162,38 @@ class ChoiceConditionContentTest {
     }
 
     @Test
+    fun `professor step branches by a flag it sets itself`() {
+        // Автопереход: шаг professor_door ставит флаг professor_dead в onComplete
+        // и сразу же проверяет его в nextCondition. Если условие считается
+        // до применения onComplete — уйдёт не туда (ловушка «читает то,
+        // что ещё не записано»).
+        val activity = loadDetective()
+        val door = activity.stepById("professor_door")
+        assertNotNull(door, "Шаг с автопереходом должен быть в контенте")
+        assertTrue(door!!.hasConditionalTransition)
+        assertEquals("professor_dead_step", door.nextStepId)
+        assertEquals("professor_alive_step", door.nextOnFalse)
+
+        val engine = engineFor(activity)
+        var state = engine.start(activity.id, org.oncraft.activity.model.ActivityState(), 1L)
+        state = engine.chooseStep(activity.id, "visit_professor", state, 2L, "p1", setOf("examined_body")).newState
+        assertEquals("professor_door", state.active.getValue(activity.id).currentStepId)
+
+        val result = engine.progress(
+            org.oncraft.event.model.TimeHourPassedEvent("e", 0L, 3L, 3L),
+            state,
+            3L,
+            "p1",
+        )
+
+        assertEquals(
+            "professor_dead_step",
+            result.newState.active.getValue(activity.id).currentStepId,
+            "Флаг из onComplete должен увести в живую ветку professor_dead_step",
+        )
+    }
+
+    @Test
     fun `unconditional choice is always open regardless of flags`() {
         val activity = loadDetective()
         val engine = engineFor(activity)

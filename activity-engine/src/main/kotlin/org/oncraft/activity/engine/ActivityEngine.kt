@@ -12,6 +12,7 @@ import org.oncraft.activity.model.Choice
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
 import org.oncraft.activity.model.FinaleConditionContext
+import org.oncraft.activity.model.Step
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Reward
 import org.oncraft.activity.model.evaluateFinaleCondition
@@ -320,6 +321,10 @@ class ActivityEngine(
         currentTick: Long,
         playerId: String,
         itemChecker: ItemChecker = ItemChecker.NONE,
+        // ACTIVITY Фаза 5: нужны для `Step.nextCondition`; без них условие
+        // с FlagSet/ItemHeld всегда давало бы false и квест встал бы на шаге.
+        playerFlags: Set<String> = emptySet(),
+        itemHeldProvider: ((String, String) -> Boolean)? = null,
     ): ProgressResult {
         var state = currentState
         var advanced = false
@@ -333,6 +338,10 @@ class ActivityEngine(
         val activeSnapshot = state.active.toMap()
         for ((activityId, active) in activeSnapshot) {
             val activity = registry.get(activityId) ?: continue
+            // ACTIVITY Фаза 5: флаг «остановились на месте» —declared на уровне
+            // итерации, потому что используется и внутри ветки завершения шага,
+            // и при выставлении `advanced` после неё.
+            var isStalled = false
             val step = activity.stepById(active.currentStepId) ?: continue
             val matched = matchCondition(step.condition, event, itemChecker) ||
                 conditionHoldsNow(step.condition, active)
@@ -362,19 +371,34 @@ class ActivityEngine(
                     it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY
                 }
                 // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
+                val stepFlags = step.onComplete
+                    .filter { it.type == ActionType.SET_FLAG }
+                    .mapNotNull { it.key }
                 allActions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
                 state = applyQuestActions(state, activityId, questActs, playerId)
+                // ACTIVITY Фаза 5: `nextCondition` считается с учётом флагов,
+                // поставленных самим step.onComplete. Флаги живут в PlayerState
+                // и применяются слоем игрока ПОСЛЕ движка, поэтому без этой
+                // строки условие того же шага их бы не увидело — типичная
+                // ловушка «условие читает то, что ещё не записано».
+                val effectiveFlags = playerFlags + stepFlags
                 // TD-128: мгновенная смерть при Выгорании > 100
                 state = checkBurnoutDeath(state, activityId, activity)
-                val nextStepId = step.nextStepId
-                state = if (nextStepId == null) {
+                // ACTIVITY Фаза 5: условие считается на СВЕЖЕМ состоянии —
+                // уже после onComplete, иначе флаг, поставленный самим
+                // шагом, был бы невиден.
+                val isTerminalStep = step.nextStepId == null && step.nextCondition == null
+                val freshForTransition = state.active[activityId] ?: active
+                val nextStepId = if (isTerminalStep) null
+                else resolveNextStepId(step, freshForTransition, effectiveFlags, itemHeldProvider)
+                if (nextStepId == null && isTerminalStep) {
                     // TD-21.6: терминальный шаг.
-                    if (activity.returnToGiver) {
+                    state = if (activity.returnToGiver) {
                         state.markReadyToTurnIn(activityId)
                     } else {
                         state.withCompleted(activityId)
                     }
-                } else {
+                } else if (nextStepId != null) {
                     // ACTIVITY Фаза 2: шаг мог объявить ADVANCE_DAY — тогда
                     // день уже в questStats, и ночь надо симулировать здесь же.
                     // Без этого день бы менялся через событие (KILL/VISIT),
@@ -393,7 +417,7 @@ class ActivityEngine(
                     }
                     val (botStats, questStats, chatLog) =
                         simulateNightOnce(afterActions, targetDay)
-                    state.withActive(afterActions.copy(
+                    state = state.withActive(afterActions.copy(
                         currentStepId = nextStepId,
                         progress = 0,
                         botStats = botStats,
@@ -401,6 +425,13 @@ class ActivityEngine(
                         chatLog = chatLog,
                     ).withVisit(nextStepId))
                 }
+                // иначе: условие ложно без nextOnFalse — квест встаёт на месте,
+                // состояние не трогаем.
+                // ACTIVITY Фаза 5: ложное условие без nextOnFalse — это ОСТАНОВКА,
+                // а не терминал. Квест не завершается и не сдаётся: шаг просто
+                // ждёт следующего события, когда условие станет истинным.
+                val isStalledLocal = nextStepId == null && !isTerminalStep
+                isStalled = isStalledLocal
                 allActions += playerActs
                 // stepCompleted — только если есть следующий шаг.
                 // Для терминального — только completed/readyToTurnIn.
@@ -412,7 +443,7 @@ class ActivityEngine(
                         nextStepId = nextStepId,
                     )
                 }
-                if (nextStepId == null) {
+                if (nextStepId == null && !isStalled) {
                     if (activity.returnToGiver) {
                         // TD-21.6: событие "готово к сдаче", без reward.
                         allEvents += ActivityEventFactory.readyToTurnIn(
@@ -434,7 +465,11 @@ class ActivityEngine(
             } else {
                 state = state.withActive(active.copy(progress = newProgress))
             }
-            advanced = true
+            // ACTIVITY Фаза 5: `advanced` означает «состояние шага изменилось».
+            // При остановке (ложное nextCondition без nextOnFalse) мы сознательно
+            // остаёмся на месте — сообщать о продвижении нельзя, иначе
+            // вызывающий опубликует StepChanged, которого не было.
+            advanced = !isStalled
         }
 
         return ProgressResult(
@@ -639,6 +674,43 @@ class ActivityEngine(
     fun isStepConditionMet(activity: Activity, active: ActiveActivity): Boolean {
         val step = activity.stepById(active.currentStepId) ?: return false
         return conditionHoldsNow(step.condition, active)
+    }
+
+    /**
+     * ACTIVITY Фаза 5: куда ведёт условный автопереход шага.
+     *
+     * Возвращает `null`, если условие ложно и `nextOnFalse` не задан —
+     * тогда шаг не продвигается.
+     *
+     * **Семантика `null`:**
+     *  - нет `nextCondition` → безусловный `nextStepId` (старое поведение);
+     *  - есть `nextCondition` → `nextStepId` при true, `nextOnFalse` при false;
+     *  - `nextOnFalse == null` при false → `null` зна**чит «остаться на шаге».
+     *
+     * Двойной смысл `null` (терминал или стоп) разведён именно тем, что
+     * вызывающий смотрит на `step.nextStepId == null && step.nextCondition == null`
+     * для терминала — а не на результат этой функции.
+     */
+    fun resolveNextStepId(
+        step: Step,
+        active: ActiveActivity,
+        playerFlags: Set<String> = emptySet(),
+        itemHeldProvider: ((String, String) -> Boolean)? = null,
+    ): String? {
+        val condition = step.nextCondition ?: return step.nextStepId
+        val effectiveVisited: (String) -> Boolean =
+            { stepId -> active.visitCount(stepId) > 0 }
+        val ctx = FinaleConditionContext(
+            questStats = active.questStats,
+            playerFlags = playerFlags.filter { it.isNotBlank() }.toSet(),
+            currentStepId = active.currentStepId,
+            questId = active.activityId,
+            day = active.questStats["day"] ?: active.questStats[DAY_KEY] ?: 0,
+            itemHeldProvider = itemHeldProvider,
+            visitedStepsProvider = effectiveVisited,
+        )
+        return if (evaluateFinaleCondition(condition, ctx)) step.nextStepId
+        else step.nextOnFalse
     }
 
     private fun matchTalkTo(condition: Condition, event: GameEvent): Boolean {
