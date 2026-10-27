@@ -15,7 +15,7 @@
 | Фаза | Статус | Где |
 |---|---|---|
 | **0** Стабилизация | ✅ **СДЕЛАНО** | TD-140, TD-213/216/217 закрыты |
-| **1** KSP-каталог | ✅ **СДЕЛАНО** | `:primitive-catalog` + `:primitive-catalog-ksp`, 4 примитива, 5 тестов |
+| **1** KSP-каталог | ✅ **СДЕЛАНО** | `:primitive-annotation` + `:primitive-catalog` + `:primitive-catalog-ksp`, 4 примитива, 5 тестов |
 | **2** Дни как данные | ✅ **СДЕЛАНО** | `ActionType.ADVANCE_DAY`, `current_day`, 8 тестов |
 | **3** Финалы как данные | ✅ **СДЕЛАНО** | `FinaleCondition` (13 типов), `DataDrivenFinaleResolver`, 32 теста |
 | **4a** Панели + инвентарь | ✅ **СДЕЛАНО** | Этапы 1–3 + каталог картинок |
@@ -149,7 +149,7 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
 ```
 # OnCraft — мастер-промт по фазам (v17)
 
-ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 58 модулей, 1461 тест.
+ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 59 модулей, ~2263 тест.
 ПУТЬ: C:\Users\User\IdeaProjects\oncraft. Терминал: PowerShell 5.1, UTF-8 (chcp 65001).
 
 ## ГЛОБАЛЬНЫЕ ИНВАРИАНТЫ (в каждый промт)
@@ -183,8 +183,11 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
         "content/images").
    @ImageRef — на Step.imageId (включая variants). KSP включает imageId в каталог
    как валидируемое поле, ссылающееся на content/images/manifest.json.
-3. Новый модуль :primitive-catalog-ksp (KSP, не рефлексия). Генерирует
-   content/catalog/primitives.json в build/. Поле без аннотации → "doc":"MISSING" → валидация падает.
+3. Модули:
+   - `:primitive-annotation` — чистая аннотация `@PrimitiveDoc` (без тестов, без KSP)
+   - `:primitive-catalog` — `PrimitiveEntry` + тесты каталога
+   - `:primitive-catalog-ksp` — KSP-процессор (генерирует `GeneratedPrimitiveCatalog`)
+   Генерирует content/catalog/primitives.json в build/. Поле без аннотации → "doc":"MISSING" → валидация падает.
 4. Секции: actions, conditions, flags (read-set из кода), stats, socialActions,
    characters, itemSources, panelTypes, viewTypes, images.
 5. Diff-тест: перегенерация == закоммиченный файл.
