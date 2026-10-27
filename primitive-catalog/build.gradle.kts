@@ -3,14 +3,12 @@ plugins {
 }
 
 /**
- * ACTIVITY Фаза 1: аннотация для каталога квестовых примитивов.
+ * ACTIVITY Фаза 1: каталог примитивов (PrimitiveEntry + GeneratedPrimitiveCatalog).
  *
- * Модуль намеренно **без KSP**: аннотацию видят авторы примитивов
- * (например, `activity-model`), а процессор живёт отдельно
- * (`:primitive-catalog-ksp`). Иначе KSP-плагин пришлось бы подключать
- * в каждый модуль, где есть примитивы — а он тянет symbol-processing
- * в classpath и замедляет сборку.
+ * Зависит от `:primitive-annotation` (аннотация), но сам **без KSP**:
+ * аннотацию видят авторы примитивов напрямую, а процессор живёт отдельно.
  */
 dependencies {
+    api(project(":primitive-annotation"))
     testImplementation(libs.kotlin.test)
 }
