@@ -20,7 +20,7 @@ import org.oncraft.activity.model.ConditionType
  * здесь JSON читается с диска (`content/activities/detective_case.json`)
  * и проходит через настоящий `ActivityRegistry` → `ActivityEngine`.
  *
- * Сценарий — «минимальный детектив» из ACTIVITY-UNIVERSALITY-PLAN §6:
+ * Сценарий — «минимальный детектив» из ACTIVITY-ROADMAP.md, часть 4.1:
  * только предметы и условия «есть/нет», ни выгорания, ни соцдействий.
  * Если он не работает, заявленная универсальность ложна.
  */
