@@ -107,7 +107,15 @@ data class Activity @JsonCreator constructor(
      * Пусто — поведение до этой фазы: ничего не сбрасывается.
      * Системные статы (`current_day`) сбрасывать нельзя — их отсекает код.
      */
-    @JsonProperty("weeklyReset") val weeklyReset: List<String> = emptyList()
+    @JsonProperty("weeklyReset") val weeklyReset: List<String> = emptyList(),
+    /**
+     * ACTIVITY Фаза 5: какие механики активны в этом квесте.
+     *
+     * `null` — поведение до этой фазы: всё включено. Заданный список
+     * выключает всё, чего в нём нет — детектив с одним инвентарём
+     * не должен выгорать.
+     */
+    @JsonProperty("mechanics") val mechanics: MechanicsConfig? = null
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

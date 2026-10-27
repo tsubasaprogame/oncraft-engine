@@ -910,6 +910,9 @@ class ActivityEngine(
     ): ActivityState {
         var s = state
         val initialActive = s.active[activityId] ?: return state
+        // ACTIVITY Фаза 5: механики читаются из реестра, а не из параметра —
+        // сигнатура уже длинная, а реестр здесь доступен.
+        val questActivity = registry.get(activityId)
         // Накопление дельт в мутабельную копию questStats
         val newQuestStats = initialActive.questStats.toMutableMap()
         // TD-123: сообщение о результате NO_SLEEP (отдельно от questStats)
@@ -968,6 +971,14 @@ class ActivityEngine(
                     newQuestStats[resourceId] = (current + qa.resourceAmount).coerceIn(0, resourceMax(resourceId))
                 }
                 ActionType.NO_SLEEP -> {
+                    // ACTIVITY Фаза 5: квест может выключить сон и выгорание.
+                    // Иначе NO_SLEEP писал бы burnout напрямую, минуя конфиг,
+                    // и детектив с одним инвентарём выгорал бы, хотя
+                    // выгорание ему не нужно вовсе.
+                    if (questActivity?.mechanics?.sleepEnabled == false) {
+                        noSleepMessage = null
+                        continue
+                    }
                     // TD-123: жёсткий фикс — 105 выгорания при >3 ночей.
                     // TD-133: счётчик ночей живёт в questStats["no_sleep_nights"] и
                     // должен читаться тем же кодом, который его пишет — иначе правило
