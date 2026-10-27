@@ -228,6 +228,41 @@ class ChoiceConditionContentTest {
     }
 
     @Test
+    fun `wall lock accepts the sequence with any separators`() {
+        // Реальный JSON: sequenceLength=4 + StringEquals на канонический вид.
+        val activity = loadDetective()
+        val lock = activity.stepById("wall_lock")
+        assertNotNull(lock, "Шаг с последовательностью должен быть в контенте")
+        assertTrue(lock!!.hasInput)
+        assertTrue(lock.input!!.isSequence, "Шаг должен требовать последовательность")
+
+        val engine = engineFor(activity)
+        var state = engine.start(activity.id, org.oncraft.activity.model.ActivityState(), 1L)
+        state = state.withActive(
+            state.active.getValue(activity.id).copy(currentStepId = "wall_lock", progress = 0),
+        )
+
+        val open = lock.choiceById("lock_open")!!
+        assertFalse(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), open),
+            "Без ввода замок закрыт",
+        )
+
+        state = engine.submitInput(activity.id, "2-3-1", state)
+        assertFalse(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), open),
+            "Три барабана вместо четырёх не подходят",
+        )
+
+        // Игрок вводит через запятую — это должно работать так же, как через дефис.
+        state = engine.submitInput(activity.id, "2, 3, 1, 2", state)
+        assertTrue(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), open),
+            "Разделитель не должен ломать головоломку",
+        )
+    }
+
+    @Test
     fun `unconditional choice is always open regardless of flags`() {
         val activity = loadDetective()
         val engine = engineFor(activity)
