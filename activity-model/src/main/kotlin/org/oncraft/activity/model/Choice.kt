@@ -14,7 +14,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
  * Тип — [FinaleCondition], а не новый enum: у него уже есть полное
  * выражение-дерево (FlagSet, StatAbove, And/Or/Not, ItemHeld, StepVisited,
  * RandomChance) и он сериализуется в JSON. Второй механизм условий
- * разошёлся бы с первым — это правило из ACTIVITY-UNIVERSALITY-PLAN.
+ * разошёлся бы с первым — это правило из ACTIVITY-ROADMAP.md, часть 2.1.
  *
  * `null` — выбор доступен всегда (поведение до этой фазы: старый
  * `corelib.json` читается без миграции).
