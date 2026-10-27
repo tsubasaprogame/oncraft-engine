@@ -34,10 +34,38 @@ data class ActiveActivity @JsonCreator constructor(
     val legacyBotActionsLog: List<String> = emptyList(),
     // TD-170: уже использованные фразы соцдействий — чтобы не повторяться.
     @JsonProperty("usedSocialPhrases") val usedSocialPhrases: Set<String> = emptySet(),
+    /**
+     * ACTIVITY Фаза 5: сколько раз игрок входил в каждый шаг.
+     *
+     * Зачем отдельный счётчик, если есть `questStats`: автор квеста может
+     * свободно писать в `questStats` (SET_QUEST_STAT/ADD_QUEST_STAT) и
+     * случайно перетереть счётчик посещений. Здесь же пишет только движок,
+     * при входе в шаг, — перетереть неоткуда.
+     *
+     * Нужен для циклов и повторов SR2: «вернись и попробуй снова»,
+     * «ты уже был здесь», «на третий раз откроется» (Борзухан — капкан,
+     * Лабиринт — тупики, Ксенолог — три вопроса про диски).
+     *
+     * `emptyMap()` — поведение до этой фазы: старые сейвы читаются без миграции.
+     */
+    @JsonProperty("visitedCounts") val visitedCounts: Map<String, Int> = emptyMap(),
 ) {
     init {
         require(activityId.isNotBlank()) { "ActiveActivity.activityId must not be blank" }
         require(currentStepId.isNotBlank()) { "ActiveActivity.currentStepId must not be blank" }
         require(progress >= 0) { "ActiveActivity.progress must be >= 0" }
     }
+
+    /** Сколько раз игрок входил в шаг [stepId]. 0 = ни разу. */
+    fun visitCount(stepId: String): Int = visitedCounts[stepId] ?: 0
+
+    /**
+     * Отметить вход в шаг [stepId].
+     *
+     * Идемпотентности здесь нет намеренно: каждый вход — это новый вход.
+     * Защита от двойного счёта живёт у вызывающего (движок считает только
+     * реальную смену `currentStepId`).
+     */
+    fun withVisit(stepId: String): ActiveActivity =
+        copy(visitedCounts = visitedCounts + (stepId to (visitCount(stepId) + 1)))
 }

@@ -437,6 +437,11 @@ class ActivitySlices(
                 // без них любой Choice.condition с FlagSet/FlagNotSet
                 // всегда давал бы false и блокировал все условные выборы.
                 playerFlags = currentState.flags,
+                // ACTIVITY Фаза 5: гейтинг по посещениям тоже должен
+                // работать при прямом вызове, не только в UI.
+                visitedStepsProvider = { stepId ->
+                    currentState.activities.findActive(activityId)?.visitCount(stepId)?.let { it > 0 } ?: false
+                },
             )
             if (!result.advanced) return@withLock false
 

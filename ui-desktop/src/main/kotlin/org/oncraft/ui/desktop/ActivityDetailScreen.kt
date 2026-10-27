@@ -406,5 +406,15 @@ private fun describeCondition(condition: org.oncraft.activity.model.Condition): 
         ConditionType.WAIT -> "Wait"
         ConditionType.CHOICE -> "Choice"
         ConditionType.FLAG_NOT_SET -> "Skip if ${condition.flag} is set"
+        // ACTIVITY Фаза 5: циклы/повторы по счётчику посещений.
+        ConditionType.STEP_VISITED -> buildString {
+            append("Visited ${condition.visitedStepId ?: "?"}")
+            append(" ${condition.visitedMin}..")
+            append(
+                if (condition.visitedMax == Int.MAX_VALUE) "∞"
+                else condition.visitedMax.toString()
+            )
+            append(" times")
+        }
     }
 }

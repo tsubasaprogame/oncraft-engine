@@ -200,6 +200,11 @@ internal fun ActivityDetailHost(
             statConfig = config,
             playerFlags = flags,
             seed = root.config.gameSeed,
+            // ACTIVITY Фаза 5: настоящий счётчик посещений.
+            // Без этой строки `FinaleCondition.StepVisited` всегда даёт false
+            // (провайдер по умолчанию null) — финал на посещении не сработал бы
+            // никогда, причём молча.
+            visitedStepsProvider = { stepId -> active.visitCount(stepId) > 0 },
         )
 
     // TD-134: финал НЕ считается автоматически по фазе FINALE — только

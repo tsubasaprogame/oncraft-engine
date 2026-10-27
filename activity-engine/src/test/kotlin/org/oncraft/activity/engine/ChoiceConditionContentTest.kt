@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
+import org.oncraft.activity.model.ConditionType
 
 /**
  * ACTIVITY Фаза 5: гейтинг опций на **реальном контенте**.
@@ -114,6 +115,49 @@ class ChoiceConditionContentTest {
                 playerFlags = setOf("examined_body", "found_fingerprint"),
             ),
             "С двумя флагами обвинение доступно",
+        )
+    }
+
+    @Test
+    fun `detective loop step counts visits and closes after the declared maximum`() {
+        val activity = loadDetective()
+        val loop = activity.stepById("witness_loop")
+        assertNotNull(loop, "В детективе должен быть цикл опроса свидетелей")
+        assertEquals(
+            ConditionType.STEP_VISITED,
+            loop!!.condition.type,
+            "Шаг цикла должен объявлять STEP_VISITED, а не полагаться на questStats",
+        )
+        assertEquals("witness_loop", loop.condition.visitedStepId)
+
+        val engine = engineFor(activity)
+        var state = engine.start(activity.id, org.oncraft.activity.model.ActivityState(), 1L)
+
+        // crime_scene → witness_loop (первый заход)
+        state = engine.chooseStep(activity.id, "interview_witnesses", state, 2L, "p1").newState
+        var active = state.active.getValue(activity.id)
+        assertEquals("witness_loop", active.currentStepId)
+        assertEquals(1, active.visitCount("witness_loop"))
+
+        // witness_loop уже посещён, поэтому опция interview_witnesses
+        // объявлена как Not(StepVisited) и должна быть ЗАБЛОКИРОВАНА.
+        // Это и есть цикл «ровно 3 раза»: гейт не пускает дальше сам,
+        // без всяких счётчиков в questStats.
+        state = state.withActive(
+            state.active.getValue(activity.id).copy(currentStepId = "crime_scene", progress = 0),
+        )
+        val scene = activity.stepById("crime_scene")!!
+        val interview = scene.choiceById("interview_witnesses")!!
+        assertFalse(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), interview),
+            "После первого захода в цикл опция должна закрыться гейтом Not(StepVisited)",
+        )
+        val denied = engine.chooseStep(activity.id, "interview_witnesses", state, 3L, "p1")
+        assertFalse(denied.advanced, "Повторный заход сверх лимита не должен проходить")
+        assertEquals(
+            1,
+            denied.newState.active.getValue(activity.id).visitCount("witness_loop"),
+            "Счётчик не должен вырасти на отвергнутом выборе",
         )
     }
 
