@@ -8,6 +8,9 @@ dependencies {
     api(project(":blueprint-model"))
     api(project(":dialogue-model"))
     api(project(":faction-model"))
+    // ACTIVITY Фаза 6: проверка плейсхолдеров в текстах требует модели
+    // активности (PlaceholderResolver живёт рядом с ней, а не в валидаторе).
+    api(project(":activity-model"))
 
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))

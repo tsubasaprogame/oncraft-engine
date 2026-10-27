@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import org.oncraft.activity.model.PanelConfig
+// ACTIVITY Фаза 6: подстановка значений состояния в текст.
+import org.oncraft.activity.model.PlaceholderResolver
+import org.oncraft.ui.desktop.text.PlayerPlaceholderContext
 import org.oncraft.ui.desktop.activity.ImageView
 import org.oncraft.ui.desktop.activity.ViewSwitcher
 import org.oncraft.activity.engine.QuestLogBuilder
@@ -95,6 +98,11 @@ fun QuestActivityScreen(
     onConfirmSocial: (String?, org.oncraft.social.model.SocialActionSpec) -> Unit,
     finaleResult: FinaleResult?,
     playerFlags: Set<String> = emptySet(),
+    // ACTIVITY Фаза 6: источники для подстановки в текст.
+    // Переданы отдельными параметрами, а не PlayerState: экран не должен
+    // зависеть от всего мира игрока ради двух чисел.
+    playerCredits: Long = 0L,
+    playerReputation: Map<String, Int> = emptyMap(),
     extraLogEntries: List<LogEntry> = emptyList(),
     // TD-166: отправка свободного сообщения в живой лог (без механики).
     onSendChatMessage: ((String) -> Unit)? = null,
@@ -238,6 +246,26 @@ fun QuestActivityScreen(
             ?: if (currentDay > 0) SceneLineResolver.resolve(activity, currentDay, playerFlags) else null
     }
 
+    // ACTIVITY Фаза 6: подстановка значений состояния в текст.
+    //
+    // Резолв идёт ЗДЕСЬ, при рендере, а не при загрузке контента:
+    // «350 кредитов» обязано стать «250», когда игрок потратит 100.
+    //
+    // Ключ remember включает кредиты и репутацию — иначе после покупки
+    // текст остался бы прежним до смены шага.
+    val placeholderContext = remember(playerCredits, playerReputation, playerFlags, currentDay, active) {
+        PlayerPlaceholderContext(
+            credits = playerCredits,
+            reputation = playerReputation,
+            flags = playerFlags,
+            questStats = active?.questStats ?: emptyMap(),
+            day = currentDay,
+        )
+    }
+    val resolvedSceneBound: String? = remember(resolvedScene, placeholderContext) {
+        resolvedScene?.let { PlaceholderResolver.resolve(it, placeholderContext).plain }
+    }
+
     // ═══════════════════════════════════════════
     // ACTIVITY Фаза 4a: выбор вёрстки.
     //
@@ -293,7 +321,7 @@ fun QuestActivityScreen(
                     org.oncraft.activity.model.PanelType.TEXT -> Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val sceneText = (resolvedScene ?: currentStep?.sceneText)
+                        val sceneText = (resolvedSceneBound ?: currentStep?.sceneText)
                             ?.takeIf { it.isNotBlank() }
                         if (sceneText != null) {
                             key(sceneText) {
@@ -396,7 +424,7 @@ fun QuestActivityScreen(
                 val sceneText = if (showLoreArchive.value) {
                     loreText
                 } else {
-                    (resolvedScene ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
+                    (resolvedSceneBound ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
                 }
 
                 // 3. Голоса n0de и compiler БОЛЬШЕ НЕ ИДУТ в терминал (TD-225).
@@ -659,35 +687,63 @@ fun TypewriterText(
     fontSize: androidx.compose.ui.unit.TextUnit,
     modifier: Modifier = Modifier
 ) {
-    val displayedText = remember { mutableStateOf("") }
-    // Набор уже проигранных блоков — переживает смену шага внутри экрана.
+    TypewriterAnnotatedText(
+        text = androidx.compose.ui.text.AnnotatedString(text),
+        blockId = blockId,
+        color = color,
+        fontSize = fontSize,
+        modifier = modifier,
+    )
+}
+
+/**
+ * ACTIVITY Фаза 6: то же, но с подсветкой подставленных значений.
+ *
+ * Печать идёт по **плоскому** тексту: `AnnotatedString` режется
+ * по длине, стили диапазонов при этом сохраняются. Иначе счётчик
+ * символов сбивался бы на границе фрагмента.
+ *
+ * Стили применяются **после** нарезки: `AnnotatedString.subSequence`
+ * отдаёт диапазон вместе с его разметкой.
+ */
+@Composable
+fun TypewriterAnnotatedText(
+    text: androidx.compose.ui.text.AnnotatedString,
+    blockId: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier
+) {
+    val full = remember(text) { text.text }
+    val displayedLength = remember { mutableStateOf(0) }
     val playedBlocks = remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    LaunchedEffect(text, blockId) {
-        if (text.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(full, blockId) {
+        if (full.isEmpty()) return@LaunchedEffect
 
         if (blockId in playedBlocks.value) {
-            // Повтор — без анимации, сразу целым текстом.
-            displayedText.value = text
+            displayedLength.value = full.length
             return@LaunchedEffect
         }
 
         playedBlocks.value = playedBlocks.value + blockId
-        displayedText.value = ""
-        val chars = text.toCharArray()
-        for (i in chars.indices) {
-            displayedText.value += chars[i]
+        displayedLength.value = 0
+        for (i in full.indices) {
+            displayedLength.value = i + 1
             kotlinx.coroutines.delay(20)
         }
     }
 
+    val visible = remember(text, displayedLength.value) {
+        if (displayedLength.value >= full.length) text
+        else text.subSequence(0, displayedLength.value.coerceIn(0, full.length))
+    }
+
     Text(
-        text = displayedText.value,
+        text = visible,
         color = color,
         fontSize = fontSize,
-        // TD-168: плотный межстрочный интервал (1.15 вместо дефолтных ~1.4).
-        // Тогда пустая строка между абзацами читается как разрыв, а не как
-        // ещё одна строка текста. Ставить здесь больше — абзацы разъезжаются.
+        // TD-168: плотный межстрочный интервал.
         lineHeight = fontSize * 1.15f,
         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
         modifier = modifier
