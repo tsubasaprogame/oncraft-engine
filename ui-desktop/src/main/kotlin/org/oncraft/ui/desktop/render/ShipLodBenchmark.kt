@@ -20,6 +20,18 @@ import androidx.compose.ui.unit.IntSize
  * Не «FPS» — в headless-тестах его нет. Замеряется **время отрисовки
  * одного кадра** в миллисекундах; бюджет 60 fps — 16.6 мс.
  *
+ * ## Почему время — плохой контракт
+ *
+ * Замер на 2026-10-27 показал 490.33 мс без LOD и 490.51 мс с LOD —
+ * то есть **разницы нет**. Причина: `captureFrame()` в headless-режиме
+ * включает растеризацию и синхронизацию Skia, которые при 1000 кораблях
+ * доминируют и полностью перекрывают разницу между 16 примитивами
+ * и одним. Время остаётся полезным как отчёт (build/lod-report.md),
+ * но не как утверждение.
+ *
+ * Поэтому контракт — **число операций отрисовки**, см. [estimateDrawOps].
+ * Оно детерминировано и не зависит от загрузки CPU.
+ *
  * ## Координаты нормализованные
  *
  * `BenchmarkShip.x/y` заданы в диапазоне 0..1 относительно viewport,
@@ -139,3 +151,55 @@ internal fun DrawScope.drawBenchmarkSprite(
 
 /** Размер подложки бенчмарка: типичный размер окна игры. */
 internal val BENCHMARK_VIEWPORT = Size(1280f, 720f)
+
+/**
+ * Стенд для LOD-замеров.
+ *
+ * Больше игрового окна намеренно: пороги LOD (FULL 800px, SPRITE 1200px)
+ * при 1280x720 недостижимы внутри экрана — максимум дистанции от центра
+ * около 734px. На таком стенде каждый режим реально встречается,
+ * и сравнение «с LOD / без LOD» что-то значит.
+ */
+internal val BENCHMARK_LOD_VIEWPORT = Size(2600f, 2600f)
+
+/**
+ * Сколько операций отрисовки стоит корабль на каждом уровне LOD.
+ *
+ * Числа совпадают с реальными функциями ниже: полный рендер — 3 тени
+ * + 4 контровых + 1 тело + 8 частиц = 16, sprite = 1, dot = 1.
+ */
+internal fun drawOpsFor(lod: ShipLod): Int = when (lod) {
+    ShipLod.FULL -> 16
+    ShipLod.SPRITE -> 1
+    ShipLod.DOT -> 1
+}
+
+/**
+ * Число операций отрисовки для кадра без запуска Skia.
+ *
+ * Детерминированный эквивалент [ShipLodBenchmark]: считает ровно то же
+ * самое — видимость и уровень LOD каждого корабля, — но без растеризации.
+ * Именно это число является контрактом, а время кадра — только отчётом.
+ *
+ * @param ships корабли в долях экрана (0..1)
+ * @param useLod `false` — все считаются как FULL
+ * @param viewport размер канваса в пикселях
+ */
+internal fun estimateDrawOps(
+    ships: List<BenchmarkShip>,
+    useLod: Boolean,
+    viewport: Size = BENCHMARK_VIEWPORT,
+): Int {
+    val w = viewport.width
+    val h = viewport.height
+    var total = 0
+    ships.forEach { ship ->
+        val x = ship.x * w
+        val y = ship.y * h
+        if (!isVisibleOnScreen(x, y, w, h)) return@forEach
+        val lod = if (useLod) lodFor(x, y, w, h, playerShipId = "", shipId = ship.id)
+        else ShipLod.FULL
+        total += drawOpsFor(lod)
+    }
+    return total
+}

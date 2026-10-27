@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test
 import org.oncraft.ui.desktop.render.BenchmarkShip
 import org.oncraft.ui.desktop.render.ShipLod
 import org.oncraft.ui.desktop.render.ShipLodBenchmark
+import org.oncraft.ui.desktop.render.estimateDrawOps
+import org.oncraft.ui.desktop.render.BENCHMARK_LOD_VIEWPORT
 import org.oncraft.ui.desktop.render.LodConfig
 import org.oncraft.ui.desktop.render.isVisibleOnScreen
 import org.oncraft.ui.desktop.render.lodFor
@@ -109,24 +111,44 @@ class ShipLodTest {
     // --- Замеры ---
 
     private fun benchmarkShips(count: Int): List<BenchmarkShip> = List(count) { i ->
-        // Доли экрана: центр — 0.5. Три кольца вокруг центра так, чтобы
-        // на каждом уровне LOD было около трети кораблей. Пороги заданы
-        // в пикселях, поэтому переводим их в доли по высоте (720px):
-        // FULL до ~1.1 экрана, SPRITE до ~1.7, дальше DOT.
+        // Доли экрана: центр — 0.5.
+        //
+        // Пороги LOD заданы в пикселях и отсчитываются от центра экрана:
+        //   FULL   до 800px, SPRITE до 1200px, дальше DOT.
+        //
+        // На канвасе 1280x720 максимальная дистанция от центра — около
+        // 734px по диагонали. То есть ВСЁ, что видно на экране, попадает
+        // в FULL, а SPRITE/DOT достижимы только за его границей — где
+        // куллинг всё равно убирает корабли.
+        //
+        // Историческая справка: до 2026-10-27 кольца строились в долях
+        // экрана без учёта этой геометрии. Два измерения подряд показали
+        // 1.0x по времени и 16000:16000 по операциям — тест сравнивал
+        // два одинаковых режима и ничего не проверял.
+        //
+        // Поэтому стенд строится на канвасе, где все три уровня реально
+        // достижимы: 2600x2600 даёт дистанции до ~1838px.
+        val maxRadius = LodConfig.SPRITE_ENTER_PX * 1.3f
         val ring = i % 3
         val idx = i / 3
         val perRing = (count + 2) / 3
         val t = (idx + 0.5f) / perRing
-        val radius = when (ring) {
-            0 -> 0.20f + 0.45f * kotlin.math.sqrt(t)  // внутри экрана → FULL
-            1 -> 0.70f + 0.20f * kotlin.math.sqrt(t)  // на краю → SPRITE
-            else -> 1.00f + 0.40f * kotlin.math.sqrt(t) // за краем → DOT
+        val radiusPx = when (ring) {
+            0 -> LodConfig.FULL_ENTER_PX * 0.15f + LodConfig.FULL_ENTER_PX * 0.60f * kotlin.math.sqrt(t)
+            1 -> LodConfig.FULL_ENTER_PX + (LodConfig.SPRITE_ENTER_PX - LodConfig.FULL_ENTER_PX) * (0.15f + 0.70f * kotlin.math.sqrt(t))
+            else -> LodConfig.SPRITE_ENTER_PX + (maxRadius - LodConfig.SPRITE_ENTER_PX) * kotlin.math.sqrt(t)
         }
         val angle = idx * 2.39996f
+        // `x/y` — доля ВСЕГО экрана (0..1), поэтому переводим относительно
+        // полного размера, а не половины. Ошибка «делить на half * 2» —
+        // то же, что делить на полный, но записанное дважды и путающее.
+        val w = BENCHMARK_LOD_VIEWPORT.width
+        val h = BENCHMARK_LOD_VIEWPORT.height
         BenchmarkShip(
             id = "s$i",
-            x = 0.5f + kotlin.math.cos(angle) * radius,
-            y = 0.5f + kotlin.math.sin(angle) * radius,
+            // radiusPx отсчитан от центра, поэтому сдвигаем на полразмера.
+            x = 0.5f + kotlin.math.cos(angle) * radiusPx / w,
+            y = 0.5f + kotlin.math.sin(angle) * radiusPx / h,
         )
     }
 
@@ -138,7 +160,7 @@ class ShipLodTest {
                 ShipLodBenchmark(
                     ships = ships,
                     useLod = useLod,
-                    modifier = Modifier.size(1280.dp, 720.dp),
+                    modifier = Modifier.size(2600.dp, 2600.dp),
                 )
             }
             // Прогрев: первый кадр включает инициализацию Skia.
@@ -155,6 +177,8 @@ class ShipLodTest {
         val ships = benchmarkShips(1000)
         val noLod = measure(ships, useLod = false)
         val withLod = measure(ships, useLod = true)
+        val opsNoLod = estimateDrawOps(ships, useLod = false, viewport = BENCHMARK_LOD_VIEWPORT)
+        val opsWithLod = estimateDrawOps(ships, useLod = true, viewport = BENCHMARK_LOD_VIEWPORT)
 
         val budget = 16.6
         val report = buildString {
@@ -165,18 +189,35 @@ class ShipLodTest {
             appendLine("| Без LOD и куллинга | ${"%.2f".format(noLod)} | ${verdict(noLod, budget)} |")
             appendLine("| С LOD и куллингом | ${"%.2f".format(withLod)} | ${verdict(withLod, budget)} |")
             appendLine()
+            appendLine("Операций отрисовки за кадр — **это контракт**, время выше — наблюдение:")
+            appendLine()
+            appendLine("| Режим | Операций |")
+            appendLine("|---|---:|")
+            appendLine("| Без LOD | $opsNoLod |")
+            appendLine("| С LOD | $opsWithLod |")
             appendLine("Ускорение: ${"%.1f".format(noLod / withLod)}x")
         }
         File("build/lod-report.md").apply { parentFile?.mkdirs() }.writeText(report)
 
-        // LOD обязан быть не ХУЖЕ полного рендера с учётом шума измерения.
-        // Жёсткое `withLod < noLod` флакало на ±0.3% разницы между прогонами:
-        // в headless-замере один кадр рисуется в холодном контексте, и
-        // накладные расходы Skia перевешивают разницу в числе примитивов.
-        // Честный вывод по замерам — в docs/RENDER-PERFORMANCE.md.
+        // Контракт — ЧИСЛО ОПЕРАЦИЙ, а не время.
+        //
+        // Замер 2026-10-27: 490.33 мс без LOD против 490.51 мс с LOD, то есть
+        // ускорение 1.0x. Время в headless-режиме включает растеризацию
+        // и синхронизацию Skia, которые при 1000 кораблях перекрывают
+        // разницу между 16 примитивами и одним — поэтому по времени
+        // нельзя утверждать ничего.
+        //
+        // Число операций детерминировано и не зависит от загрузки CPU.
+        // Время остаётся в отчёте build/lod-report.md как наблюдение.
         assertTrue(
-            withLod <= noLod * 1.05f,
-            "LOD заметно замедлил кадр: без LOD $noLod мс, с LOD $withLod мс",
+            opsWithLod < opsNoLod,
+            "LOD не сократил работу: без LOD $opsNoLod операций, с LOD $opsWithLod",
+        )
+        // Ожидание по раскладке колец: две трети кораблей уходят в SPRITE/DOT,
+        // то есть работа должна упасть более чем вдвое.
+        assertTrue(
+            opsWithLod * 2 < opsNoLod,
+            "LOD дал меньше двухкратного выигрыша: $opsNoLod → $opsWithLod",
         )
     }
 
