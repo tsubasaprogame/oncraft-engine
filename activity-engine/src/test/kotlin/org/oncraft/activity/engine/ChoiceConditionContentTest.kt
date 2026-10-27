@@ -277,6 +277,37 @@ class ChoiceConditionContentTest {
     }
 
     @Test
+    fun `sync point does not change solo behaviour`() {
+        // Главная страховка Фазы 4b: шаг с sync=true в соло ведёт себя
+        // точно так же, как без него. Если этот тест упадёт — значит
+        // барьер протёк в логику, которая знать о нём не должна.
+        val activity = loadDetective()
+        val syncStep = activity.stepById("accuse_butler_step")
+        assertNotNull(syncStep, "Шаг обвинения должен быть в контенте")
+        assertTrue(syncStep!!.sync, "Шаг обвинения — точка сбора")
+
+        // Соло: один принятый игрок — барьер всегда пройден.
+        assertTrue(syncStep.syncSatisfied(arrived = 1, accepted = 1))
+
+        val engine = engineFor(activity)
+        var state = engine.start(activity.id, org.oncraft.activity.model.ActivityState(), 1L)
+        state = state.withActive(
+            state.active.getValue(activity.id).copy(currentStepId = "accuse_butler_step", progress = 0),
+        )
+
+        // Выбор на sync-шаге работает как на любом другом.
+        val finish = syncStep.choiceById("finish")!!
+        assertTrue(
+            engine.isChoiceAvailable(activity, state.active.getValue(activity.id), finish),
+            "В соло выбор на точке сбора не должен быть заблокирован",
+        )
+
+        val result = engine.chooseStep(activity.id, "finish", state, 2L, "p1")
+        assertTrue(result.advanced, "Квест должен завершиться как обычно")
+        assertTrue(result.newState.isCompleted(activity.id))
+    }
+
+    @Test
     fun `unconditional choice is always open regardless of flags`() {
         val activity = loadDetective()
         val engine = engineFor(activity)

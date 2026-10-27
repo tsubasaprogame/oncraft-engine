@@ -197,7 +197,10 @@
     {
       "id": "accuse_butler_step",
       "day": 1,
+      "locationId": "facility:earth_station",
+      "sync": true,
       "sceneText": "Дворецкий молчит. Слишком долго.",
+      "objective": { "type": "TALK_TO", "target": "butler", "text": "Собраться и предъявить обвинение" },
       "condition": { "type": "CHOICE" },
       "choices": [
         {
