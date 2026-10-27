@@ -8,10 +8,13 @@ import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.ActionType
 import org.oncraft.activity.model.Chat
 import org.oncraft.activity.model.ChatMessage
+import org.oncraft.activity.model.Choice
 import org.oncraft.activity.model.Condition
 import org.oncraft.activity.model.ConditionType
+import org.oncraft.activity.model.FinaleConditionContext
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Reward
+import org.oncraft.activity.model.evaluateFinaleCondition
 import org.oncraft.event.model.GameEvent
 import org.oncraft.stat.engine.StatEngine
 import org.oncraft.stat.model.StatId
@@ -163,6 +166,8 @@ class ActivityEngine(
         currentState: ActivityState,
         currentTick: Long,
         playerId: String,
+        playerFlags: Set<String> = emptySet(),
+        itemHeldProvider: ((String, String) -> Boolean)? = null,
     ): ProgressResult {
         val active = currentState.findActive(activityId)
             ?: return ProgressResult.noChange(currentState)
@@ -173,6 +178,15 @@ class ActivityEngine(
         if (!step.hasChoices) return ProgressResult.noChange(currentState)
         val choice = step.choiceById(choiceId)
             ?: return ProgressResult.noChange(currentState)
+
+        // ACTIVITY Фаза 5: заблокированный выбор не применяется.
+        //
+        // Проверка именно здесь, а не только в UI: choiceId приходит
+        // из клиента (и в будущем — из сета), то есть недоверенный.
+        // Скрыть кнопку недостаточно — прямой вызов обязан быть отвергнут.
+        if (!isChoiceAvailable(activity, active, choice, playerFlags, itemHeldProvider)) {
+            return ProgressResult.noChange(currentState)
+        }
 
         val nextStepId = choice.nextStepId
 
@@ -514,6 +528,42 @@ class ActivityEngine(
             }
             else -> false
         }
+    }
+
+    /**
+     * ACTIVITY Фаза 5: доступен ли выбор игроку прямо сейчас.
+     *
+     * Чистая функция: состояние берётся из `active` + `playerFlags`,
+     * никаких внешних эффектов. Одно и то же значение должны получать
+     * и UI (что рисовать), и движок (что применять) — иначе игрок
+     * увидит доступную кнопку, а нажатие молча не сработает.
+     *
+     * `condition == null` → доступен всегда. Это важно: старый контент
+     * (весь `corelib.json`) идёт по этому пути, поведение не меняется.
+     *
+     * @param itemHeldProvider без него `ItemHeld` даёт `false`
+     *   (лучше заблокировать выбор, чем открыть по ложному «предмет есть»)
+     * @param visitedStepsProvider без него `StepVisited` даёт `false`
+     */
+    fun isChoiceAvailable(
+        activity: Activity,
+        active: ActiveActivity,
+        choice: Choice,
+        playerFlags: Set<String> = emptySet(),
+        itemHeldProvider: ((String, String) -> Boolean)? = null,
+        visitedStepsProvider: ((String) -> Boolean)? = null,
+    ): Boolean {
+        val condition = choice.condition ?: return true
+        val ctx = FinaleConditionContext(
+            questStats = active.questStats,
+            playerFlags = playerFlags.filter { it.isNotBlank() }.toSet(),
+            currentStepId = active.currentStepId,
+            questId = activity.id,
+            day = active.questStats["day"] ?: active.questStats[DAY_KEY] ?: 0,
+            itemHeldProvider = itemHeldProvider,
+            visitedStepsProvider = visitedStepsProvider,
+        )
+        return evaluateFinaleCondition(condition, ctx)
     }
 
     /**
