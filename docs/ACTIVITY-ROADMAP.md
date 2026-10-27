@@ -211,8 +211,8 @@ data class InputSpec(
 | **5** | `INPUT_SEQUENCE` | 1 | Эдельвейс, Парк, Амнезия | ✅ **СДЕЛАНО** |
 | **6** | `PlayerState.attempts` (поверх `repeatable`) | 1–2 | все (повторы с вариациями) | ✅ **СДЕЛАНО** |
 | **7** | `CommandKind.QUEST_*` + `ROLL_RANDOM` | 1.5 | 15 из 20 (без лога — половина пользы) | ✅ **СДЕЛАНО** |
-| **8** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | 1 | 10+ (пространство) | ☐ |
-| **9** | TD-237 C: `QuestStage` + `ADVANCE_DAY` двигает стадию | 1 | 6+ (стареющие) | ☐ |
+| **8** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | 1 | 10+ (пространство) | ✅ **СДЕЛАНО** |
+| **9** | TD-237 C: `QuestStage` + `ADVANCE_DAY` двигает стадию | 1 | 6+ (стареющие) | ✅ **СДЕЛАНО** |
 | **10** | `weeklyReset` + `SUM_OF_STATS` | 1 | Таксист, Лыжный курорт, Выборы | ☐ |
 | **11** | `TICK_STAT` | 0.5 | Эдельвейс, Стелс, Музыка | ☐ |
 | **12** | `resources`/`socialEnabled` + валидатор | 1.5 | «квест без выгорания» | ☐ |
@@ -284,6 +284,54 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 **Скрытая связь:** при повторном старте создаётся новый `ActiveActivity` →
 `visitedCounts` пуст. Это правильно, но означает, что `STEP_VISITED` **не может
 отличить первое прохождение от второго**. Для «NPC помнит» нужен `attemptNumber`.
+
+### 3.4. TD-237: пространство и время квеста (пункты 8–9)
+
+Шаг теперь знает **где** он происходит и **что игрок должен сделать**,
+а квест умеет **стареть**.
+
+```kotlin
+// Step
+@JsonProperty("locationId") val locationId: String? = null,   // system:<id> | facility:<id>
+@JsonProperty("objective")  val objective: ObjectiveSpec? = null,
+
+// ActiveActivity
+@JsonProperty("stage")               val stage: QuestStage = QuestStage.FRESH,
+@JsonProperty("stageChangedAtTick")  val stageChangedAtTick: Long = 0L,
+
+// Activity
+@JsonProperty("stageRules") val stageRules: StageRules? = null
+```
+
+**Отдельного реестра локаций нет.** `system:<id>` и `facility:<id>` уже есть
+в мире (`StarSystem`/`Facility`); третий список неизбежно разошёлся бы с ними.
+Проверка «игрок здесь» — `ConditionType.CHECK_LOCATION` + предикат
+`locationProvider`, который передаёт вызывающий слой. `:activity-engine`
+от мира не зависит и зависеть не должен — иначе сломается `LayerRulesTest`.
+
+**`objective` — только UI.** В проверке не участвует: логика живёт в
+`condition`. Два источника правды разошлись бы при первой правке контента —
+поправили условие, забыли текст, игрок видит одно, квест требует другого.
+
+**Стадия — не в `questStats`.** Туда пишет и автор квеста (`SET_QUEST_STAT`),
+и стадию можно было бы перетереть из JSON — «квест стареет» молча
+перестало бы работать.
+
+**Границы:** `freshDays = 2` означает, что дни 0 и 1 ещё `FRESH`,
+а день 2 — уже `STALE`. Порог — «сколько полных дней прошло», а не
+«какой сейчас номер дня»: так формула не зависит от нумерации.
+
+**Пустые правила = не стареть.** Без явной ветки `!isEnabled -> FRESH`
+`StageRules(0,0)` дал бы `CLOSED` на любой день (0 < 0 ложно, 0 < 0 ложно
+→ `CLOSED`), и квест без объявленных правил закрывался бы сразу.
+Поймано тестом `zero rules mean never stale`.
+
+**Стадия двигается только на границе дня** — внутри `applyQuestActions`
+после `ADVANCE_DAY`, а не на каждом событии. Иначе квест стал бы `STALE`
+посреди того же дня, и игрок не понял бы почему.
+
+**`stageChangedAtTick` обновляется только при реальной смене** — чтобы UI
+отличил «только что стало STALE» от «висит в STALE третий день».
 
 ---
 

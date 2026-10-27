@@ -416,5 +416,7 @@ private fun describeCondition(condition: org.oncraft.activity.model.Condition): 
             )
             append(" times")
         }
+        // ACTIVITY Фаза 5 (TD-237): шаг требует присутствия в локации.
+        ConditionType.CHECK_LOCATION -> "Be at ${condition.locationId ?: "?"}"
     }
 }

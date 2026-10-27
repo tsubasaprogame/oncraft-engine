@@ -32,6 +32,8 @@ data class Condition @JsonCreator constructor(
     @JsonProperty("visitedStepId") val visitedStepId: String? = null,
     @JsonProperty("visitedMin") val visitedMin: Int = 0,
     @JsonProperty("visitedMax") val visitedMax: Int = Int.MAX_VALUE,
+    // CHECK_LOCATION (ACTIVITY Фаза 5, TD-237): где игрок должен быть.
+    @JsonProperty("locationId") val locationId: String? = null,
 ) {
     @get:JsonIgnore
     val isChoice: Boolean get() = type == ConditionType.CHOICE

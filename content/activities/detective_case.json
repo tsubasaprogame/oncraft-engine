@@ -3,11 +3,14 @@
   "kind": "WORK",
   "title": "Дело о пятне, которое не кровь",
   "description": "Минимальный детектив: только предметы и условия «есть/нет». Ни выгорания, ни соцдействий, ни броска. Проверка того, что движок не навязывает механики.",
+  "stageRules": { "freshDays": 2, "staleDays": 2 },
   "steps": [
     {
       "id": "crime_scene",
       "day": 1,
+      "locationId": "facility:earth_station",
       "sceneText": "Тело. Кровь. И пятно, которое не кровь.",
+      "objective": { "type": "VISIT", "target": "facility:earth_station", "text": "Осмотреть место преступления" },
       "condition": { "type": "CHOICE" },
       "choices": [
         {

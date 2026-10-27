@@ -71,6 +71,24 @@ data class Step @JsonCreator constructor(
      */
     @JsonProperty("input") val input: InputSpec? = null,
     /**
+     * ACTIVITY Фаза 5 (TD-237): где шаг происходит.
+     *
+     * Формат — `system:<id>` или `facility:<id>`. Отдельного реестра
+     * локаций нет: оба вида уже есть в мире (`StarSystem`/`Facility`),
+     * и третий список неизбежно разошёлся бы с первыми двумя.
+     *
+     * `null` — шаг не привязан к месту (сцена в космосе, разговор в чате).
+     * Проверка «игрок здесь» — `ConditionType.CHECK_LOCATION`, не это поле.
+     */
+    @JsonProperty("locationId") val locationId: String? = null,
+    /**
+     * ACTIVITY Фаза 5 (TD-237): цель шага для отображения.
+     *
+     * Только UI: в проверке не участвует (логика — в `condition`).
+     * `null` — UI построит цель из `condition`.
+     */
+    @JsonProperty("objective") val objective: ObjectiveSpec? = null,
+    /**
      * ACTIVITY Фаза 5: явный следующий шаг, минуя `Choice`.
      *
      * В паре с `nextCondition` даёт ветку «ввод верный → сюда».

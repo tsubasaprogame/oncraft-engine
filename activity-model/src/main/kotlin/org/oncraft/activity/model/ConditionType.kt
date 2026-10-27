@@ -18,4 +18,9 @@ enum class ConditionType {
     // в questStats пишет и автор квеста — счётчик мог бы быть перетёрт.
     // Нужен для циклов и повторов (Борзухан, Лабиринт, Ксенолог).
     STEP_VISITED,
+    // ACTIVITY Фаза 5 (TD-237): игрок физически в этой локации сейчас.
+    //
+    // `locationId` — строковый ключ из `Step.locationId` (`facility:<id>`),
+    // резолвится в `:slices-registry`. Движок получает готовый предикат.
+    CHECK_LOCATION,
 }
