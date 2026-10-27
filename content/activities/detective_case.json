@@ -82,7 +82,32 @@
       "sceneText": "Профессор мёртв. На столе — стакан и недописанная записка.",
       "condition": { "type": "CHOICE" },
       "choices": [
+        { "id": "dead_lock", "text": "Открыть настенный замок", "nextStepId": "wall_lock" },
         { "id": "dead_back", "text": "Вернуться на место", "nextStepId": "crime_scene" }
+      ]
+    },
+    {
+      "id": "wall_lock",
+      "day": 1,
+      "sceneText": "На стене — механический замок с четырьмя барабанами. На полях записки: 2-3-1-2.",
+      "condition": { "type": "CHOICE" },
+      "input": {
+        "stat": "wall_sequence",
+        "prompt": "Четыре барабана",
+        "sequenceLength": 4
+      },
+      "choices": [
+        {
+          "id": "lock_open",
+          "text": "Провернуть барабаны",
+          "nextStepId": "crime_scene",
+          "condition": { "type": "StringEquals", "key": "wall_sequence", "value": "2-3-1-2" }
+        },
+        {
+          "id": "lock_leave",
+          "text": "Отойти от замка",
+          "nextStepId": "crime_scene"
+        }
       ]
     },
     {
