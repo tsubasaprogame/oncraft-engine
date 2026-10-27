@@ -52,6 +52,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(FinaleCondition.StepVisited::class, name = "StepVisited"),
     JsonSubTypes.Type(FinaleCondition.ItemHeld::class, name = "ItemHeld"),
     JsonSubTypes.Type(FinaleCondition.StringEquals::class, name = "StringEquals"),
+    JsonSubTypes.Type(FinaleCondition.SumOfStats::class, name = "SumOfStats"),
 )
 sealed interface FinaleCondition {
 
@@ -162,6 +163,30 @@ sealed interface FinaleCondition {
         @JsonProperty("key") val key: String,
         @JsonProperty("value") val value: String,
     ) : FinaleCondition
+
+    /**
+     * ACTIVITY Фаза 5: сумма нескольких статов в диапазоне.
+     *
+     * Нужен для менеджмент-квестов, где распределяются ограниченные ресурсы:
+     * «Таксист» — 104 страницы по 6 рубрикам, «Лыжный курорт» — бюджет по
+     * трассам и отелям, «Выборы» — агитация по расам.
+     *
+     * `StatBetween` этого не умеет: он про **один** стат. Проверить
+     * «ровно 104 страницы» через него нельзя — только «каждая рубрика
+     * от 0 до 104», а это не то же самое: можно раздуть одну рубрику
+     * и обнулить остальные.
+     *
+     * Границы включительные, как у `StatBetween`.
+     *
+     * @param stats имена статов в `questStats`
+     * @param min нижняя граница суммы
+     * @param max верхняя граница суммы
+     */
+    data class SumOfStats(
+        @JsonProperty("stats") val stats: List<String> = emptyList(),
+        @JsonProperty("min") val min: Int = Int.MIN_VALUE,
+        @JsonProperty("max") val max: Int = Int.MAX_VALUE,
+    ) : FinaleCondition
 }
 
 /**
@@ -245,4 +270,13 @@ fun evaluateFinaleCondition(
     is FinaleCondition.ItemHeld ->
         ctx.itemHeldProvider?.invoke(condition.itemId, condition.source) ?: false
     is FinaleCondition.StringEquals -> ctx.stringStats[condition.key] == condition.value
+    is FinaleCondition.SumOfStats -> {
+        // Пустой список — не «сумма 0», а ошибка контента: такое условие
+        // ничего не проверяет, и молча давать true нельзя.
+        if (condition.stats.isEmpty()) false
+        else {
+            val sum = condition.stats.sumOf { ctx.stat(it) }
+            sum in condition.min..condition.max
+        }
+    }
 }
