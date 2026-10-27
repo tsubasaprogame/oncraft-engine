@@ -194,7 +194,7 @@ MVP «плюс пространство» (+5,6) — **5.5 дней**. Полн�
 |---|---|---|
 | **1** | `Choice.condition` + `hideIfLocked` | ✅ **СДЕЛАНО** 2026-10-27 |
 | **2** | `ConditionType.STEP_VISITED` + `visitedCounts` | ✅ **СДЕЛАНО** 2026-10-27 |
-| **3** | `Step.nextCondition` + `nextOnFalse` | ☐ не начато |
+| **3** | `Step.nextCondition` + `nextOnFalse` | ✅ **СДЕЛАНО** 2026-10-27 |
 | **4** | `INPUT`-условие + проверка значения | ☐ не начато |
 | **5** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | ☐ не начато |
 | **6** | TD-237 C: `QuestStage` + `ADVANCE_DAY` двигает стадию | ☐ не начато |
@@ -313,6 +313,42 @@ fun visitCountMatches(count: Int): Boolean = count in visitedMin..visitedMax
 Тест «на дурака» в цикле: повторный выбор сверх лимита отвергается движком,
 и счётчик при этом **не растёт** — иначе обход через прямой вызов `chooseStep`
 накрутил бы посещения и выключил защиту.
+
+### 3.7. Что именно сделано в пункте 3 (`nextCondition`)
+
+**Модель** — `Step`:
+
+```kotlin
+@JsonProperty("nextCondition") val nextCondition: FinaleCondition? = null,
+@JsonProperty("nextOnFalse")   val nextOnFalse: String? = null,
+@get:JsonIgnore val hasConditionalTransition: Boolean get() = nextCondition != null
+```
+
+**Движок** — `resolveNextStepId(step, active, playerFlags, itemHeldProvider)`:
+чистая функция, три исхода: `nextStepId` (истина), `nextOnFalse` (ложь), `null` (ложь без ветки).
+
+**Три дефекта, найденные тестами при реализации:**
+
+| Симптом | Корневая причина | Исправление |
+|---|---|---|
+| Флаг из `onComplete` не виден `nextCondition` | `SET_FLAG` уходит в `pendingActions` и применяется слоем игрока **после** движка | `effectiveFlags = playerFlags + stepFlags` при оценке перехода |
+| `advanced = true` даже когда шаг остался на месте | флаг выставлялся безусловно в конце итерации | `advanced = !isStalled` — иначе вызывающий публикует несуществующий `StepChanged` |
+| Ложное условие без `nextOnFalse` завершало квест | `nextStepId == null` означало одновременно «терминал» и «нет перехода» | разведено через `isTerminalStep = nextStepId == null && nextCondition == null` |
+
+**Семантика остановки:** шаг, чьё `nextCondition` ложно, а `nextOnFalse` не задан,
+**не продвигается и не завершает квест** — он ждёт следующего события,
+когда условие станет истинным. Это проверено тестом `stalled step still advances once the condition becomes true`.
+
+**`playerFlags` в `progress()`:** добавлен параметр с дефолтом `emptySet()`.
+Без него `FlagSet`/`ItemHeld` в `nextCondition` всегда давали бы `false` —
+квест молча вставал бы на каждом условном шаге.
+
+### 3.8. Тесты пункта 3
+
+| Файл | Тестов | Что покрывает |
+|---|---|---|
+| `NextConditionTest` | 11 | безусловный переход (совместимость), true→`nextStepId`, false→`nextOnFalse`, флаг из `onComplete`, остановка без завершения, продолжение после истины, терминал |
+| `ChoiceConditionContentTest` | +1 | развилка в реальном JSON (`professor_door`: «жив/мёртв») |
 
 ---
 

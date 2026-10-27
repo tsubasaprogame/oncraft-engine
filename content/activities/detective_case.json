@@ -55,7 +55,43 @@
           "id": "leave",
           "text": "Уйти, не разобравшись",
           "nextStepId": null
+        },
+        {
+          "id": "visit_professor",
+          "text": "Идти к профессору",
+          "nextStepId": "professor_door",
+          "condition": { "type": "FlagSet", "flag": "examined_body" }
         }
+      ]
+    },
+    {
+      "id": "professor_door",
+      "day": 1,
+      "sceneText": "Дверь кабинета приоткрыта. Внутри тихо — слишком тихо.",
+      "condition": { "type": "WAIT", "ticks": 1 },
+      "onComplete": [
+        { "type": "SET_FLAG", "key": "professor_dead" }
+      ],
+      "nextStepId": "professor_dead_step",
+      "nextCondition": { "type": "FlagSet", "flag": "professor_dead" },
+      "nextOnFalse": "professor_alive_step"
+    },
+    {
+      "id": "professor_dead_step",
+      "day": 1,
+      "sceneText": "Профессор мёртв. На столе — стакан и недописанная записка.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "dead_back", "text": "Вернуться на место", "nextStepId": "crime_scene" }
+      ]
+    },
+    {
+      "id": "professor_alive_step",
+      "day": 1,
+      "sceneText": "Профессор жив и очень не рад вас видеть.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "alive_back", "text": "Вернуться на место", "nextStepId": "crime_scene" }
       ]
     },
     {

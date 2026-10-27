@@ -34,7 +34,30 @@ data class Step @JsonCreator constructor(
      * `null` — панель IMAGE покажет placeholder или скроется (решает UI).
      * Валидатор проверяет, что непустой `imageId` есть в манифесте.
      */
-    @JsonProperty("imageId") val imageId: String? = null
+    @JsonProperty("imageId") val imageId: String? = null,
+    /**
+     * ACTIVITY Фаза 5: условие автоперехода на [nextStepId].
+     *
+     * Без него единственный ветвитель — игрок (`Choice`). Мир не мог
+     * повернуть квест сам: «есть предмет X → шаг Y, иначе Z» выразить
+     * было нечем (Ксенолог — выиграл/проиграл в игру акабосов,
+     * Легкая работа — профессор жив/мёртв).
+     *
+     * Оценивается в момент завершения шага, на свежем состоянии — то есть
+     * уже после `onComplete`, иначе флаг, поставленный самим шагом, был бы
+     * невиден (типичная ловушка «условие читает то, что ещё не записано»).
+     *
+     * `null` — старое поведение: переход по `nextStepId` безусловен.
+     */
+    @JsonProperty("nextCondition") val nextCondition: FinaleCondition? = null,
+    /**
+     * ACTIVITY Фаза 5: куда идти, если [nextCondition] ложно.
+     *
+     * `null` + ложное условие → шаг не продвигается (_остаётся текущим_).
+     * Это осознанно: автор, забывший ветку «иначе», должен это заметить,
+     * а не получить молчаливый переход в никуда.
+     */
+    @JsonProperty("nextOnFalse") val nextOnFalse: String? = null,
 ) {
     init {
         require(id.isNotBlank()) { "Step.id must not be blank" }
@@ -45,6 +68,10 @@ data class Step @JsonCreator constructor(
 
     @get:JsonIgnore
     val isTerminal: Boolean get() = nextStepId == null && choices.isEmpty()
+
+    /** ACTIVITY Фаза 5: есть ли условный автопереход. */
+    @get:JsonIgnore
+    val hasConditionalTransition: Boolean get() = nextCondition != null
 
     /**
      * Найти choice по id.
