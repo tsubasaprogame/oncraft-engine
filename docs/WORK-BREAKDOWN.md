@@ -70,8 +70,11 @@ seq и snapshot (5). PendingRewards — при загрузке: player → ship
 TD-217 (окно 40), TD-213 (1500 мс в настройки). ✅ закрыта.
 
 **Фаза 1 (KSP)** — `object Flags` (константы), аннотации (`@PrimitiveDoc`,
-`@Range`, `@StatRef`, `@FlagRef`, `@ItemRef`, `@ImageRef`), модуль
-`:primitive-catalog-ksp`, генерация `primitives.json`, diff-тест, read-set `FinaleResolver`.
+`@Range`, `@StatRef`, `@FlagRef`, `@ItemRef`, `@ImageRef`), модули
+`(:primitive-annotation — чистая аннотация, без тестов;
+ :primitive-catalog — PrimitiveEntry + тесты;
+ :primitive-catalog-ksp — KSP-процессор)`,
+генерация `primitives.json`, diff-тест, read-set `FinaleResolver`.
 
 **Фаза 2** — `ADVANCE_DAY` примитив, `NO_SLEEP` читает порог из stats,
 миграция `corelib.json` (d0..d5 → граф с `ADVANCE_DAY`), ночной лор по day/seed.
@@ -127,3 +130,4 @@ typewriterSpeedMs). `CompositionLocal` (`LocalUiTheme`). Темы в
 
 **TD-228** — Панель «Связь с ИИ» (через ViewSwitcher). Ввод игрока → промт в LLM
 → ответ в `ChatMessage(author=NARRATOR, type=CHAT)` → `ChatLog`.
+
