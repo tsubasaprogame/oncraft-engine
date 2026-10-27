@@ -55,6 +55,9 @@ import org.oncraft.activity.model.PlaceholderResolver
 import org.oncraft.ui.desktop.text.PlayerPlaceholderContext
 import org.oncraft.ui.desktop.activity.ImageView
 import org.oncraft.ui.desktop.activity.ViewSwitcher
+// ACTIVITY Фаза 5 (TD-237): индикатор стадии и строка цели.
+import org.oncraft.ui.desktop.activity.QuestStageBanner
+import org.oncraft.ui.desktop.activity.StepObjectiveLine
 import org.oncraft.activity.engine.QuestLogBuilder
 import org.oncraft.activity.engine.SceneLineResolver
 import org.oncraft.activity.model.Activity
@@ -402,6 +405,13 @@ fun QuestActivityScreen(
                     .border(1.dp, Color(0xFF3E5063), RoundedCornerShape(8.dp))
                     .padding(24.dp)
             ) {
+                // ACTIVITY Фаза 5 (TD-237, пункт 14): стадия и цель.
+                //
+                // Выше сцены, а не в HUD: цель относится к текущему шагу
+                // и читается вместе с текстом. `null` objective — блока нет,
+                // чтобы старые квесты не получили пустую строку.
+                QuestStageBanner(stage = active?.stage)
+                StepObjectiveLine(objective = currentStep?.objective)
                 // TD-172: терминал — ПОТОК блоков.
                 // Внутри дня блоки копятся снизу вверх: новая сцена и новые голоса
                 // добавляются, старые уезжают выше и остаются видимыми.
