@@ -51,6 +51,17 @@ class ActivitySlices(
     private val playerId: String,
     private val itemChecker: ItemChecker,
     private val statConfigs: Map<String, org.oncraft.stat.model.StatConfig>,
+    /**
+     * ACTIVITY Фаза 5: журнал команд для реплея.
+     *
+     * Раньше лог вёл только `SystemSession` (полёт/бой), и ни одно
+     * квестовое действие в реплей не попадало — расхождение было
+     * невидимым до несовпадения финала. Теперь тот же экземпляр
+     * получает и сессия, и этот слайс.
+     *
+     * `null` — тесты и сценарии без реплея.
+     */
+    private val commandLog: org.oncraft.replay.log.CommandLog? = null,
 ) {
 
     private val channel = Channel<GameEvent>(Channel.UNLIMITED)
@@ -445,6 +456,14 @@ class ActivitySlices(
             )
             if (!result.advanced) return@withLock false
 
+            // ACTIVITY Фаза 5: пишем ПОСЛЕ проверки advanced — иначе
+            // заблокированный выбор оставлял бы в логе запись о действии,
+            // которого не было, и реплей разошёлся бы с реальностью.
+            logQuestCommand(
+                kind = org.oncraft.replay.model.CommandKind.QUEST_CHOICE,
+                payload = mapOf("activityId" to activityId, "choiceId" to choiceId),
+            )
+
             applyRewards(result.pendingRewards)
             applyActions(result.pendingActions)
             writeActivities(result.newState)
@@ -470,8 +489,37 @@ class ActivitySlices(
                 currentState = currentState.activities,
             )
             if (updated == currentState.activities) return@withLock false
+            // Пишем только принятый ввод: мусор в числовом поле
+            // не должен попадать в реплей как действие.
+            logQuestCommand(
+                kind = org.oncraft.replay.model.CommandKind.QUEST_INPUT,
+                payload = mapOf("activityId" to activityId, "value" to value),
+            )
             writeActivities(updated)
             true
+        }
+    }
+
+    /**
+     * ACTIVITY Фаза 5: записать квестовую команду в журнал реплея.
+     *
+     * Не бросает: сбой записи — это потеря реплея, а не потеря сессии.
+     * Ровно та же политика, что у `SystemSession.logCommand`.
+     */
+    private fun logQuestCommand(
+        kind: org.oncraft.replay.model.CommandKind,
+        payload: Any,
+    ) {
+        val log = commandLog ?: return
+        try {
+            log.append(
+                tick = currentTick,
+                playerId = playerId,
+                kind = kind,
+                payload = org.oncraft.replay.log.CommandPayload.encode(payload),
+            )
+        } catch (e: Exception) {
+            System.err.println("[Activity] quest command log failed: ${e.message}")
         }
     }
 
@@ -651,6 +699,10 @@ class ActivitySlices(
                 // ничего не делаем, иначе день сдвинулся бы дважды.
                 // Day advancement is handled by the engine, not the activity slice.
                 ActionType.ADVANCE_DAY -> {}
+                // ACTIVITY Фаза 5: ролл пишет движок (у него есть activityId
+                // и текущий шаг для seed) — здесь не повторяем, иначе значение
+                // перетёрлось бы другим seed'ом.
+                ActionType.ROLL_RANDOM -> {}
                 // TD-22-quest-corelib: quest-actions обрабатываются в engine — игнорируем здесь.
                 ActionType.ADD_QUEST_STAT, ActionType.SET_QUEST_MODE, ActionType.ROLL_QUEST_MODE -> {}
             }

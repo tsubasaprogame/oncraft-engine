@@ -248,7 +248,8 @@ class ActivityEngine(
             it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
             it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
             it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-            it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY
+            it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY ||
+            it.type == ActionType.ROLL_RANDOM
         }
         // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
         actions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
@@ -402,7 +403,8 @@ class ActivityEngine(
                     it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
                     it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
                     it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-                    it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY
+                    it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY ||
+                    it.type == ActionType.ROLL_RANDOM
                 }
                 // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
                 val stepFlags = step.onComplete
@@ -966,6 +968,25 @@ class ActivityEngine(
                     if (target > current) {
                         newQuestStats[DAY_KEY] = target
                     }
+                }
+                ActionType.ROLL_RANDOM -> {
+                    // ACTIVITY Фаза 5: seeded-ролл в questStats.
+                    //
+                    // Seed — хеш от (activityId, текущий шаг, rollId), а не
+                    // последовательный вызов Random: при последовательном
+                    // порядке результат зависел бы от того, сколько других
+                    // действий стоит выше в списке, и реплей разошёлся бы
+                    // с реальностью.
+                    val statKey = qa.statId ?: continue
+                    val rollId = qa.rollId ?: statKey
+                    val lo = qa.rollMin
+                    val hi = qa.rollMax
+                    if (hi < lo) continue
+                    val span = hi - lo + 1
+                    val key = "$activityId|${s.active[activityId]?.currentStepId}|$rollId"
+                    val hashed = key.hashCode().toLong()
+                    val value = lo + (((hashed * 2654435761L) ushr 1) % span).toInt()
+                    newQuestStats[statKey] = value
                 }
                 else -> {}
             }

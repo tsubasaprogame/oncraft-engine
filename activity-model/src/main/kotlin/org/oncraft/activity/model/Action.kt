@@ -38,4 +38,12 @@ data class Action @JsonCreator constructor(
     @JsonProperty("multiplier") val multiplier: Int = 0,
     // ACTIVITY Фаза 2 (ADVANCE_DAY): целевой день. Null — текущий + 1.
     @JsonProperty("toDay") val toDay: Int? = null,
+    // ACTIVITY Фаза 5 (ROLL_RANDOM): диапазон ролла и стабильный id ролла.
+    //
+    // `rollId` ОБЯЗАТЕЛЕН по смыслу: два ролла в одном шаге без
+    // разных `rollId` дали бы одинаковый результат — игрок заметит это
+    // как баг, а не как задумку. Валидатор проверяет непустоту.
+    @JsonProperty("rollMin") val rollMin: Int = 1,
+    @JsonProperty("rollMax") val rollMax: Int = 6,
+    @JsonProperty("rollId") val rollId: String? = null,
 )
