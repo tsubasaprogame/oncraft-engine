@@ -28,7 +28,20 @@ data class Condition @JsonCreator constructor(
     @JsonProperty("ticks") val ticks: Long = 0,
     // FLAG_NOT_SET (TD-219)
     @JsonProperty("flag") val flag: String? = null,
+    // STEP_VISITED (ACTIVITY Фаза 5): сколько раз игрок входил в шаг.
+    @JsonProperty("visitedStepId") val visitedStepId: String? = null,
+    @JsonProperty("visitedMin") val visitedMin: Int = 0,
+    @JsonProperty("visitedMax") val visitedMax: Int = Int.MAX_VALUE,
 ) {
     @get:JsonIgnore
     val isChoice: Boolean get() = type == ConditionType.CHOICE
+
+    /**
+     * ACTIVITY Фаза 5: попадает ли [count] входов в объявленный диапазон.
+     *
+     * `visitedMax` по умолчанию `Int.MAX_VALUE`: автор, написавший только
+     * `visitedMin`, получает «минимум N раз, дальше без ограничения» —
+     * это то, что нужно в 90% случаев («ты уже был здесь»).
+     */
+    fun visitCountMatches(count: Int): Boolean = count in visitedMin..visitedMax
 }

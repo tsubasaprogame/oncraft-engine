@@ -193,7 +193,7 @@ MVP «плюс пространство» (+5,6) — **5.5 дней**. Полн�
 | # | Задача | Статус |
 |---|---|---|
 | **1** | `Choice.condition` + `hideIfLocked` | ✅ **СДЕЛАНО** 2026-10-27 |
-| **2** | `ConditionType.STEP_VISITED` + `visitedCounts` | ☐ не начато |
+| **2** | `ConditionType.STEP_VISITED` + `visitedCounts` | ✅ **СДЕЛАНО** 2026-10-27 |
 | **3** | `Step.nextCondition` + `nextOnFalse` | ☐ не начато |
 | **4** | `INPUT`-условие + проверка значения | ☐ не начато |
 | **5** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | ☐ не начато |
@@ -255,6 +255,64 @@ MVP «плюс пространство» (+5,6) — **5.5 дней**. Полн�
 **Найден и исправлен побочный дефект:** `ScreenConfigTest` фиксировал
 `assertEquals(8, files.size)` — тест падал от добавления любой новой активности,
 хотя проверяет лишь, что схема читает существующий контент. Заменено на `>= 8`.
+
+### 3.4. Что именно сделано в пункте 2 (`STEP_VISITED`)
+
+**Модель** — `ActiveActivity`:
+
+```kotlin
+@JsonProperty("visitedCounts") val visitedCounts: Map<String, Int> = emptyMap()
+fun visitCount(stepId: String): Int
+fun withVisit(stepId: String): ActiveActivity
+```
+
+**Модель** — `Condition` / `ConditionType`:
+
+```kotlin
+STEP_VISITED,
+@JsonProperty("visitedStepId") val visitedStepId: String? = null,
+@JsonProperty("visitedMin")    val visitedMin: Int = 0,
+@JsonProperty("visitedMax")    val visitedMax: Int = Int.MAX_VALUE,
+fun visitCountMatches(count: Int): Boolean = count in visitedMin..visitedMax
+```
+
+**Почему отдельный счётчик, а не `questStats`:** в `questStats` пишет и автор
+квеста (`SET_QUEST_STAT`/`ADD_QUEST_STAT`). Счётчик посещений мог бы быть
+перетёрт из JSON — и цикл «на третий раз откроется» молча сломался бы.
+В `visitedCounts` пишет **только движок**.
+
+**Где инкрементится:** три реальные точки входа в шаг — `start()` (включая
+пропуск пролога по `FLAG_NOT_SET`), `chooseStep()` и `progress()`.
+
+**Оценка условия:** `conditionHoldsNow` — отдельная ветка, а не `matchCondition`,
+потому что `STEP_VISITED` не привязан к событию: он читает счётчик из состояния.
+Смешивать их значило бы протаскивать `ActiveActivity` туда, где он не нужен.
+Публичный `isStepConditionMet(activity, active)` — для UI и валидатора.
+
+### 3.5. Найден второй «мёртвый» дефект
+
+`FinaleCondition.StepVisited` существовал с Фазы 3, но **никогда не получал данных**:
+`visitedStepsProvider` везде по умолчанию `null`, а без провайдера условие
+всегда даёт `false`. То есть финал на посещении не сработал бы **никогда**,
+и это было бы неотличимо от «условие не выполнено».
+
+Исправлено: `ActivityDetailHost.resolveFinale` теперь передаёт
+`visitedStepsProvider = { stepId -> active.visitCount(stepId) > 0 }`.
+
+Аналогично закрыта ловушка в `isChoiceAvailable`: если провайдер не передали,
+он берёт счётчик прямо из `active` — иначе `StepVisited` в `Choice.condition`
+блокировал бы выбор всегда.
+
+### 3.6. Тесты пункта 2
+
+| Файл | Тестов | Что покрывает |
+|---|---|---|
+| `StepVisitedTest` | 10 | счётчик при старте/переходах/многократных возвратах, `min`/`max`, `only min without upper bound`, старый сейв, round-trip, гейт выбора на посещении |
+| `ChoiceConditionContentTest` | +1 | цикл в реальном JSON (`witness_loop`: `STEP_VISITED` + гейт `Not(StepVisited)`) |
+
+Тест «на дурака» в цикле: повторный выбор сверх лимита отвергается движком,
+и счётчик при этом **не растёт** — иначе обход через прямой вызов `chooseStep`
+накрутил бы посещения и выключил защиту.
 
 ---
 

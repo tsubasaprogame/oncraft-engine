@@ -12,4 +12,10 @@ enum class ConditionType {
     WAIT,      // подождать (ticks)
     CHOICE,    // выбор игрока (в Condition — только type)
     FLAG_NOT_SET, // пропуск шага, если flag уже установлен (flag)
+    // ACTIVITY Фаза 5: сколько раз игрок входил в шаг (visitedStepId, visitedMin/Max).
+    //
+    // Счётчик живёт в `ActiveActivity.visitedCounts`, а не в `questStats`:
+    // в questStats пишет и автор квеста — счётчик мог бы быть перетёрт.
+    // Нужен для циклов и повторов (Борзухан, Лабиринт, Ксенолог).
+    STEP_VISITED,
 }

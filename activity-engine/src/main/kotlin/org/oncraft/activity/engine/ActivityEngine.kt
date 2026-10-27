@@ -142,7 +142,7 @@ class ActivityEngine(
             registryVersion = activity.version,
             questStats = initialQuestStats(activity),
             botStats = emptyMap(),
-        )
+        ).withVisit(startStepId ?: firstStep.id)
         return currentState.withActive(active)
     }
 
@@ -168,6 +168,7 @@ class ActivityEngine(
         playerId: String,
         playerFlags: Set<String> = emptySet(),
         itemHeldProvider: ((String, String) -> Boolean)? = null,
+        visitedStepsProvider: ((String) -> Boolean)? = null,
     ): ProgressResult {
         val active = currentState.findActive(activityId)
             ?: return ProgressResult.noChange(currentState)
@@ -184,7 +185,15 @@ class ActivityEngine(
         // Проверка именно здесь, а не только в UI: choiceId приходит
         // из клиента (и в будущем — из сета), то есть недоверенный.
         // Скрыть кнопку недостаточно — прямой вызов обязан быть отвергнут.
-        if (!isChoiceAvailable(activity, active, choice, playerFlags, itemHeldProvider)) {
+        if (!isChoiceAvailable(
+                activity,
+                active,
+                choice,
+                playerFlags,
+                itemHeldProvider,
+                visitedStepsProvider,
+            )
+        ) {
             return ProgressResult.noChange(currentState)
         }
 
@@ -289,7 +298,7 @@ class ActivityEngine(
                 botStats = updatedBotStats,
                 questStats = updatedQuestStats,
                 chatLog = updatedChatLog
-            ))
+            ).withVisit(nextStepId))
         }
 
         return ProgressResult(
@@ -325,7 +334,8 @@ class ActivityEngine(
         for ((activityId, active) in activeSnapshot) {
             val activity = registry.get(activityId) ?: continue
             val step = activity.stepById(active.currentStepId) ?: continue
-            val matched = matchCondition(step.condition, event, itemChecker)
+            val matched = matchCondition(step.condition, event, itemChecker) ||
+                conditionHoldsNow(step.condition, active)
             if (!matched) continue
 
             // Прогресс: для KILL — инкремент, для остальных — сразу.
@@ -389,7 +399,7 @@ class ActivityEngine(
                         botStats = botStats,
                         questStats = questStats,
                         chatLog = chatLog,
-                    ))
+                    ).withVisit(nextStepId))
                 }
                 allActions += playerActs
                 // stepCompleted — только если есть следующий шаг.
@@ -554,6 +564,13 @@ class ActivityEngine(
         visitedStepsProvider: ((String) -> Boolean)? = null,
     ): Boolean {
         val condition = choice.condition ?: return true
+        // `FinaleCondition.StepVisited` без провайдера всегда false — это
+        // осознанный дефолт для фильтра, но для выбора он означал бы
+        // «условие на посещение блокирует выбор всегда». Поэтому если
+        // провайдер не передали, читаем счётчик прямо из `active`:
+        // для этого типа условия данные уже под рукой.
+        val effectiveVisited = visitedStepsProvider
+            ?: { stepId -> active.visitCount(stepId) > 0 }
         val ctx = FinaleConditionContext(
             questStats = active.questStats,
             playerFlags = playerFlags.filter { it.isNotBlank() }.toSet(),
@@ -561,7 +578,7 @@ class ActivityEngine(
             questId = activity.id,
             day = active.questStats["day"] ?: active.questStats[DAY_KEY] ?: 0,
             itemHeldProvider = itemHeldProvider,
-            visitedStepsProvider = visitedStepsProvider,
+            visitedStepsProvider = effectiveVisited,
         )
         return evaluateFinaleCondition(condition, ctx)
     }
@@ -584,7 +601,44 @@ class ActivityEngine(
             ConditionType.DELIVER -> matchDeliver(condition, event, itemChecker)
             ConditionType.CHOICE -> false  // CHOICE продвигается через chooseStep()
             ConditionType.FLAG_NOT_SET -> false  // FLAG_NOT_SET обрабатывается в start()
+            // ACTIVITY Фаза 5: зависит от счётчика посещений, а не от события.
+            // Оценивается в `conditionHoldsNow`, не здесь: счётчик — часть
+            // состояния Activity, а не приходящего GameEvent.
+            ConditionType.STEP_VISITED -> false
         }
+    }
+
+    /**
+     * ACTIVITY Фаза 5: выполняется ли условие шага **на текущем состоянии**,
+     * безотносительно к событию.
+     *
+     * Отдельно от [matchCondition] потому, что часть условий (сейчас только
+     * `STEP_VISITED`) не привязана к событию вообще: она читает счётчик
+     * посещений из [ActiveActivity]. Смешивать их в одном `when` значило бы
+     * протаскивать `ActiveActivity` в функции, которым он не нужен.
+     *
+     * Условия, зависящие от события, здесь дают `false` — их обрабатывает
+     * [matchCondition]. Так две ветки не дублируют друг друга.
+     */
+    private fun conditionHoldsNow(condition: Condition, active: ActiveActivity): Boolean =
+        when (condition.type) {
+            ConditionType.STEP_VISITED -> {
+                val stepId = condition.visitedStepId ?: return false
+                condition.visitCountMatches(active.visitCount(stepId))
+            }
+            else -> false
+        }
+
+    /**
+     * ACTIVITY Фаза 5: выполняется ли условие шага на текущем состоянии,
+     * безотносительно к событию.
+     *
+     * Публичная — для UI и валидатора: им нужно знать, «активен ли шаг
+     * прямо сейчас», не эмулируя событие.
+     */
+    fun isStepConditionMet(activity: Activity, active: ActiveActivity): Boolean {
+        val step = activity.stepById(active.currentStepId) ?: return false
+        return conditionHoldsNow(step.condition, active)
     }
 
     private fun matchTalkTo(condition: Condition, event: GameEvent): Boolean {

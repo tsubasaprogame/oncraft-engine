@@ -38,6 +38,20 @@
           "hideIfLocked": true
         },
         {
+          "id": "interview_witnesses",
+          "text": "Опять опросить свидетелей (нужно 3 раза)",
+          "nextStepId": "witness_loop",
+          "condition": {
+            "type": "Not",
+            "not": {
+              "type": "And",
+              "all": [
+                { "type": "StepVisited", "stepId": "witness_loop" }
+              ]
+            }
+          }
+        },
+        {
           "id": "leave",
           "text": "Уйти, не разобравшись",
           "nextStepId": null
@@ -75,6 +89,21 @@
           "nextStepId": "crime_scene"
         }
       ]
+    },
+    {
+      "id": "witness_loop",
+      "day": 1,
+      "sceneText": "Третий свидетель говорит то же, что и первый. Совпадения закончились.",
+      "condition": {
+        "type": "STEP_VISITED",
+        "visitedStepId": "witness_loop",
+        "visitedMin": 1,
+        "visitedMax": 2
+      },
+      "onComplete": [
+        { "type": "ADD_QUEST_STAT", "key": "interviews", "amount": 1 }
+      ],
+      "nextStepId": "crime_scene"
     },
     {
       "id": "accuse_butler_step",
