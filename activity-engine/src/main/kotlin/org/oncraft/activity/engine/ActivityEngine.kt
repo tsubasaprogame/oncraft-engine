@@ -173,6 +173,102 @@ class ActivityEngine(
     }
 
     /**
+     * ACTIVITY Фаза 5: исход мини-игры на текущем шаге.
+     *
+     * Мини-игра завершилась — шаг переходит дальше и применяет действия
+     * соответствующей ветки (`onWin`/`onLose`/`onAbort`).
+     *
+     * **Почему исход передаётся строкой, а не типом `MinigameOutcome`:**
+     * `:activity-engine` не зависит от `:minigame-model` (требование слоёв).
+     * Движок квеста не должен знать про конкретные игры — только про факт
+     * «игра закончилась так-то».
+     *
+     * Неизвестный исход — не ошибка: шаг остаётся на месте, вызывающий
+     * слой уже сообщил о проблеме. Ронять квест из-за опечатки нельзя.
+     *
+     * @param outcome `"win"`, `"lose"` или `"abort"`
+     */
+    fun completeMinigame(
+        activityId: String,
+        outcome: String,
+        currentState: ActivityState,
+        currentTick: Long,
+        playerId: String,
+        playerFlags: Set<String> = emptySet(),
+    ): ProgressResult {
+        val active = currentState.findActive(activityId)
+            ?: return ProgressResult.noChange(currentState)
+        val activity = registry.get(activityId)
+            ?: return ProgressResult.noChange(currentState)
+        val step = activity.stepById(active.currentStepId)
+            ?: return ProgressResult.noChange(currentState)
+        val ref = step.minigame
+            ?: return ProgressResult.noChange(currentState)
+
+        val actions = when (outcome.lowercase()) {
+            "win" -> ref.onWin
+            "lose" -> ref.onLose
+            "abort" -> ref.onAbort
+            else -> return ProgressResult.noChange(currentState)
+        }
+
+        // Тот же путь, что у обычного завершения шага: разделяем
+        // quest- и player-действия, чтобы флаги/статы применились
+        // к правильному слою.
+        val (questActs, playerActs) = actions.partition {
+            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
+            it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
+            it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
+            it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY ||
+            it.type == ActionType.ROLL_RANDOM
+        }
+        var state = applyQuestActions(currentState, activityId, questActs, playerId, currentTick)
+
+        val stepFlags = actions
+            .filter { it.type == ActionType.SET_FLAG }
+            .mapNotNull { it.key }
+        val fresh = state.active[activityId] ?: active
+        val nextStepId = resolveNextStepId(step, fresh, playerFlags + stepFlags, null)
+            ?: step.nextStepId
+
+        val events = mutableListOf<GameEvent>()
+        if (nextStepId != null) {
+            val target = state.active[activityId] ?: active
+            state = state.withActive(
+                entered(
+                    target.copy(currentStepId = nextStepId, progress = 0),
+                    activity.stepById(nextStepId),
+                ).withVisit(nextStepId),
+            )
+            events += ActivityEventFactory.stepCompleted(
+                playerId = playerId,
+                activityId = activityId,
+                stepId = step.id,
+                nextStepId = nextStepId,
+            )
+        } else {
+            state = if (activity.returnToGiver) {
+                state.markReadyToTurnIn(activityId)
+            } else {
+                state.withCompleted(activityId)
+            }
+            events += ActivityEventFactory.completed(
+                playerId = playerId,
+                activity = activity,
+                reward = activity.reward,
+            )
+        }
+
+        return ProgressResult(
+            newState = state,
+            publishedEvents = events,
+            pendingActions = playerActs.filter { it.type == ActionType.SET_FLAG },
+            pendingRewards = emptyList(),
+            advanced = true,
+        )
+    }
+
+    /**
      * Отменить Activity. Удаляет из active.
      */
     fun abandon(

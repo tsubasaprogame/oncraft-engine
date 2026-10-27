@@ -501,6 +501,44 @@ class ActivitySlices(
     }
 
     /**
+     * ACTIVITY Фаза 5: завершить мини-игру на текущем шаге.
+     *
+     * Вызывается слоем UI, когда игра дошла до исхода. Исход передаётся
+     * строкой (`"win"`/`"lose"`/`"abort"`): `ActivitySlices` не зависит
+     * от `:minigame-model` так же, как и движок.
+     *
+     * Неизвестный исход или шаг без игры возвращают `false` без исключения:
+     * это может быть устаревший клиент или повторная доставка события.
+     */
+    suspend fun completeMinigame(activityId: String, outcome: String): Boolean {
+        return mutex.withLock {
+            val currentState = readPlayerState() ?: return@withLock false
+            val result = engine.completeMinigame(
+                activityId = activityId,
+                outcome = outcome,
+                currentState = currentState.activities,
+                currentTick = currentTick,
+                playerId = playerId,
+                playerFlags = currentState.flags,
+            )
+            if (!result.advanced) return@withLock false
+
+            // Пишем только состоявшийся исход: попытка завершить игру,
+            // которой нет, не должна попадать в реплей.
+            logQuestCommand(
+                kind = org.oncraft.replay.model.CommandKind.QUEST_STEP,
+                payload = mapOf("activityId" to activityId, "minigame" to outcome),
+            )
+
+            applyRewards(result.pendingRewards)
+            applyActions(result.pendingActions)
+            writeActivities(result.newState)
+            result.publishedEvents.forEach { eventBus.publish(it) }
+            true
+        }
+    }
+
+    /**
      * ACTIVITY Фаза 5: записать квестовую команду в журнал реплея.
      *
      * Не бросает: сбой записи — это потеря реплея, а не потеря сессии.
