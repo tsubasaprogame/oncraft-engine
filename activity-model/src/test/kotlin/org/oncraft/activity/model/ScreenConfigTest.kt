@@ -198,7 +198,16 @@ class ScreenConfigTest {
             assertTrue(activity.steps.isNotEmpty(), "activity ${activity.id} has no steps")
         }
 
-        assertEquals(8, files.size, "expected 8 activities, found: ${files.map { it.fileName }}")
+        // Точное число файлов здесь намеренно НЕ фиксируется.
+        //
+        // Раньше стояло `assertEquals(8, ...)`: тест падал от добавления
+        // любой новой активности, хотя проверяет он совсем другое —
+        // что схема читает весь существующий контент. Смысл сохранён
+        // проверкой «файлы есть и все разбираются» выше.
+        assertTrue(
+            files.size >= 8,
+            "expected at least the 8 original activities, found: ${files.map { it.fileName }}",
+        )
     }
 
     @Test

@@ -433,6 +433,10 @@ class ActivitySlices(
                 currentState = currentState.activities,
                 currentTick = currentTick,
                 playerId = playerId,
+                // ACTIVITY Фаза 5: гейтинг опций требует флаги игрока;
+                // без них любой Choice.condition с FlagSet/FlagNotSet
+                // всегда давал бы false и блокировал все условные выборы.
+                playerFlags = currentState.flags,
             )
             if (!result.advanced) return@withLock false
 

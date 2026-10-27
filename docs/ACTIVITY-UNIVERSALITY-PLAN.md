@@ -177,7 +177,7 @@ sealed interface MinigameOutcome { object Win; object Lose; object Abort; data c
 | **1** | `Choice.condition` + `hideIfLocked` | 1 | 8+ квестов (Банкет, Пицца, Выборы, Сваркок, Ксенопарк…) | — |
 | **2** | `ConditionType.STEP_VISITED` + `visitedCounts` | 0.5 | 5+ (Борзухан, Лабиринт, Ксенолог, Министерство) | — |
 | **3** | `Step.nextCondition` + `nextOnFalse` | 1 | 3+ (Ксенолог, Легкая работа, Амнезия) | — |
-| **4** | `INPUT`-условие + проверка значения | 1 | 5 (Амнезия, Ксенолог, Легкая работа, Фараон, Пилиот) | 2 |
+| **4** | `INPUT`-условие + проверка значения | 1 | 5 (Амнезия, Ксенолог, Легкая работа, Фараон, Пилот) | 2 |
 | **5** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | 1 | 10+ (пространство) | — |
 | **6** | TD-237 C: `QuestStage` + `ADVANCE_DAY` двигает стадию | 1 | 6+ (стареющие) | 5 |
 | **7** | `resources`/`socialEnabled` + валидатор | 1.5 | «квест без выгорания» (детектив) | — |
@@ -188,7 +188,76 @@ sealed interface MinigameOutcome { object Win; object Lose; object Abort; data c
 **Итого:** ~11.5 дней. MVP «любой сюжетный квест» (классы A+B) — пункты 1–4 = **3.5 дня**.
 MVP «плюс пространство» (+5,6) — **5.5 дней**. Полный SR2 (включая мини-игры) — **11.5**.
 
+### 3.1. Статус
+
+| # | Задача | Статус |
+|---|---|---|
+| **1** | `Choice.condition` + `hideIfLocked` | ✅ **СДЕЛАНО** 2026-10-27 |
+| **2** | `ConditionType.STEP_VISITED` + `visitedCounts` | ☐ не начато |
+| **3** | `Step.nextCondition` + `nextOnFalse` | ☐ не начато |
+| **4** | `INPUT`-условие + проверка значения | ☐ не начато |
+| **5** | TD-237 A+B: `locationId`, `objective`, `CHECK_LOCATION` | ☐ не начато |
+| **6** | TD-237 C: `QuestStage` + `ADVANCE_DAY` двигает стадию | ☐ не начато |
+| **7** | `resources`/`socialEnabled` + валидатор | ☐ не начато |
+| **8** | `Minigame` контракт + реестр + `BomberGame` | ☐ не начато |
+| **9** | `Step.objective` UI + маркер карты + индикатор стадии | ☐ не начато |
+| **10** | Тесты всех уровней (§5) | 🟠 частично (пункт 1 покрыт) |
+
+### 3.2. Что именно сделано в пункте 1
+
+**Модель** — `Choice.kt`:
+
+```kotlin
+@JsonProperty("condition")    val condition: FinaleCondition? = null,
+@JsonProperty("hideIfLocked") val hideIfLocked: Boolean = false,
+@get:JsonIgnore val isAlwaysAvailable: Boolean get() = condition == null
+```
+
+**Ключевое решение:** тип условия — `FinaleCondition`, а **не** новый enum.
+У него уже есть полное выражение-дерево (`FlagSet`, `FlagNotSet`, `StatAbove`,
+`StatBelow`, `StatBetween`, `And`, `Or`, `Not`, `ItemHeld`, `StepVisited`,
+`RandomChance`) и он уже сериализуется в JSON. Второй механизм условий
+разошёлся бы с первым — это ровно тот класс дефектов, от которого уходили.
+
+**Движок** — `ActivityEngine`:
+
+- `isChoiceAvailable(activity, active, choice, playerFlags, itemHeldProvider, visitedStepsProvider)` —
+  чистая функция, строит `FinaleConditionContext` и вызывает `evaluateFinaleCondition`.
+- `chooseStep(..., playerFlags, itemHeldProvider)` — **отвергает** заблокированный
+  выбор в самом начале.
+
+**Почему проверка в движке, а не только в UI:** `choiceId` приходит из клиента
+(и в будущем — из сета), то есть недоверенный. Скрыть кнопку недостаточно:
+прямой вызов обязан быть отвергнут. Это и есть «проверка на дурака».
+
+**Проводка** — `ActivitySlices.chooseStep` передаёт `currentState.flags`.
+Без этого любой `FlagSet`/`FlagNotSet` в выборе давал бы `false` и блокировал
+все условные выборы — фича выглядела бы рабочей, но не работала бы ни разу.
+
+### 3.3. Тесты пункта 1
+
+| Файл | Тестов | Что покрывает |
+|---|---|---|
+| `ChoiceConditionTest` | 13 | модель в коде: флаги, статы, `And`, `ItemHeld`, пустые флаги, round-trip JSON, отказ движка |
+| `ChoiceConditionContentTest` | 5 | **реальный JSON с диска**: `content/activities/detective_case.json` через настоящий `ActivityRegistry` |
+
+Тесты «на дурака» (проверяют, что обойти гейт нельзя):
+
+- `locked choice is rejected even when its id is sent directly` — прямой `chooseStep`
+  с заблокированным id не продвигает квест и не меняет состояние;
+- `locked choice does not apply its onComplete actions` — побочные действия
+  заблокированного выбора не уходят в очередь;
+- `ItemHeld without provider is false not true` — без провайдера предметов
+  выбор блокируется, а не открывается по ложному «предмет есть»;
+- `blank player flags do not accidentally satisfy FlagNotSet` — пустая строка
+  в наборе флагов не считается флагом.
+
+**Найден и исправлен побочный дефект:** `ScreenConfigTest` фиксировал
+`assertEquals(8, files.size)` — тест падал от добавления любой новой активности,
+хотя проверяет лишь, что схема читает существующий контент. Заменено на `>= 8`.
+
 ---
+
 
 ## 4. Что НЕ делать (и почему)
 
