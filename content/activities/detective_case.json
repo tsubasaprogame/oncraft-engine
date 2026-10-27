@@ -95,6 +95,31 @@
       ]
     },
     {
+      "id": "safe_code",
+      "day": 1,
+      "sceneText": "Сейф в кабинете. На крышке нацарапано: «сколько лет вдове». Вдова родилась в 1963-м, сейчас 2023-й.",
+      "condition": { "type": "CHOICE" },
+      "input": {
+        "stat": "safe_code",
+        "prompt": "Код сейфа",
+        "numeric": true,
+        "maxLength": 4
+      },
+      "choices": [
+        {
+          "id": "safe_open",
+          "text": "Открыть сейф",
+          "nextStepId": "crime_scene",
+          "condition": { "type": "StatBetween", "stat": "safe_code", "from": 60, "to": 60 }
+        },
+        {
+          "id": "safe_leave",
+          "text": "Уйти, не открыв",
+          "nextStepId": "crime_scene"
+        }
+      ]
+    },
+    {
       "id": "found_note",
       "day": 1,
       "sceneText": "В кармане — записка с адресом. Почерк женский, чернила дешёвые.",

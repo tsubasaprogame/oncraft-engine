@@ -51,6 +51,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(FinaleCondition.RandomChance::class, name = "RandomChance"),
     JsonSubTypes.Type(FinaleCondition.StepVisited::class, name = "StepVisited"),
     JsonSubTypes.Type(FinaleCondition.ItemHeld::class, name = "ItemHeld"),
+    JsonSubTypes.Type(FinaleCondition.StringEquals::class, name = "StringEquals"),
 )
 sealed interface FinaleCondition {
 
@@ -145,6 +146,22 @@ sealed interface FinaleCondition {
         @JsonProperty("itemId") val itemId: String,
         @JsonProperty("source") val source: String = "player",
     ) : FinaleCondition
+
+    /**
+     * ACTIVITY Фаза 5: строковый стат равен ожидаемому значению.
+     *
+     * Нужен для ввода паролей и кодов: «Сим-сим, откройся», «8».
+     * Читает `ActiveActivity.stringStats`, а не `questStats` — числа
+     * остаются в `questStats`, где уже работают `StatBetween` и сравнение.
+     *
+     * Сравнение **точное и с учётом регистра** намеренно: пароль, который
+     * принимается без учёта регистра — это не пароль, и игрок не должен
+     * ломать голову, почему `SIM-SIM` прошёл.
+     */
+    data class StringEquals(
+        @JsonProperty("key") val key: String,
+        @JsonProperty("value") val value: String,
+    ) : FinaleCondition
 }
 
 /**
@@ -165,6 +182,8 @@ sealed interface FinaleCondition {
  */
 data class FinaleConditionContext(
     val questStats: Map<String, Int> = emptyMap(),
+    /** ACTIVITY Фаза 5: строковые статы (пароли, коды). */
+    val stringStats: Map<String, String> = emptyMap(),
     val playerFlags: Set<String> = emptySet(),
     val teamSum: Int = 0,
     val teamThreshold: Int = 0,
@@ -225,4 +244,5 @@ fun evaluateFinaleCondition(
         ctx.visitedStepsProvider?.invoke(condition.stepId) ?: false
     is FinaleCondition.ItemHeld ->
         ctx.itemHeldProvider?.invoke(condition.itemId, condition.source) ?: false
+    is FinaleCondition.StringEquals -> ctx.stringStats[condition.key] == condition.value
 }
