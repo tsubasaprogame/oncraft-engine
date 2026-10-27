@@ -121,11 +121,30 @@ sealed interface FinaleCondition {
      * @param chance вероятность в процентах 0..100
      * @param rollId стабильный id ролла: два разных `RandomChance` в одном
      *   финале не должны коррелировать
+     * @param modifierStat стат, сдвигающий шанс (например `car_speed`)
+     * @param modifierPerPoint на сколько процентных пунктов сдвигает
+     *   каждая единица стата; отрицательное значение — штраф
      */
     data class RandomChance(
         @JsonProperty("chance") val chance: Int,
         @JsonProperty("rollId") val rollId: String = "default",
-    ) : FinaleCondition
+        @JsonProperty("modifierStat") val modifierStat: String? = null,
+        @JsonProperty("modifierPerPoint") val modifierPerPoint: Int = 0,
+    ) : FinaleCondition {
+        /**
+         * Итоговый шанс с учётом стата, всегда 0..100.
+         *
+         * Кламп обязателен: без него 10 пунктов стата при `perPoint = 15`
+         * дают 150% и условие «всегда истинно»
+         * даже когда автор задумывал рискованный бросок.
+         */
+        fun chanceFor(questStats: Map<String, Int>): Int {
+            val stat = modifierStat
+            if (stat == null || modifierPerPoint == 0) return chance
+            val bonus = (questStats[stat] ?: 0) * modifierPerPoint
+            return (chance + bonus).coerceIn(0, 100)
+        }
+    }
 
     /**
      * Шаг был посещён.
@@ -260,10 +279,13 @@ fun evaluateFinaleCondition(
     is FinaleCondition.And -> condition.all.all { evaluateFinaleCondition(it, ctx) }
     is FinaleCondition.Or -> condition.any.any { evaluateFinaleCondition(it, ctx) }
     is FinaleCondition.Not -> !evaluateFinaleCondition(condition.not, ctx)
-    is FinaleCondition.RandomChance -> when {
-        condition.chance <= 0 -> false
-        condition.chance >= 100 -> true
-        else -> ctx.roll(condition.rollId) < condition.chance
+    is FinaleCondition.RandomChance -> {
+        val effective = condition.chanceFor(ctx.questStats)
+        when {
+            effective <= 0 -> false
+            effective >= 100 -> true
+            else -> ctx.roll(condition.rollId) < effective
+        }
     }
     is FinaleCondition.StepVisited ->
         ctx.visitedStepsProvider?.invoke(condition.stepId) ?: false
