@@ -64,6 +64,9 @@ internal fun ActivityDetailHost(
             onCompleteTurnIn = {},
             onChooseStep = {},
             playerFlags = player?.flags ?: emptySet(),
+            // ACTIVITY Фаза 6: значения для подстановки в текст.
+            playerCredits = player?.credits ?: 0L,
+            playerReputation = player?.reputation ?: emptyMap(),
             playerId = root.session.playerEngine.playerId,
             onBack = { navigateTo(returnTo) },
             messages = messages,
@@ -116,6 +119,9 @@ internal fun ActivityDetailHost(
                 scope.launch { root.session.activitySlices.chooseStep(activityId, choiceId) }
             },
             playerFlags = player?.flags ?: emptySet(),
+            // ACTIVITY Фаза 6: значения для подстановки в текст.
+            playerCredits = player?.credits ?: 0L,
+            playerReputation = player?.reputation ?: emptyMap(),
             playerId = root.session.playerEngine.playerId,
             onBack = { navigateTo(returnTo) },
             messages = messages,
@@ -292,6 +298,8 @@ internal fun ActivityDetailHost(
         isSocialUsedToday = isSocialUsedToday,
         playerId = root.session.playerEngine.playerId,
         playerFlags = player?.flags ?: emptySet(),
+        playerCredits = player?.credits ?: 0L,
+        playerReputation = player?.reputation ?: emptyMap(),
         finaleResult = finalToDisplay,
         extraLogEntries = emptyList(),
         imageManifest = root.registry.imageManifest,

@@ -46,6 +46,9 @@ fun ActivityDetailScreen(
     onCompleteTurnIn: () -> Unit,
     onChooseStep: (choiceId: String) -> Unit = {},
     playerFlags: Set<String> = emptySet(),
+    // ACTIVITY Фаза 6: источники для подстановки в текст.
+    playerCredits: Long = 0L,
+    playerReputation: Map<String, Int> = emptyMap(),
     playerId: String = "",
     onBack: () -> Unit,
     messages: Messages,
@@ -127,10 +130,30 @@ fun ActivityDetailScreen(
             }
 
             // TD-22-quest-corelib: сцена дня по флагам (variant-строки).
-            val sceneText: String? = remember(activity.id, active?.currentStepId, playerFlags) {
-                if (currentStepDay > 0) {
+            val sceneText: String? = remember(
+                activity.id,
+                active?.currentStepId,
+                playerFlags,
+                playerCredits,
+                playerReputation,
+                active?.questStats,
+            ) {
+                val raw = if (currentStepDay > 0) {
                     SceneLineResolver.resolve(activity, currentStepDay, playerFlags)
                 } else null
+                // ACTIVITY Фаза 6: подстановка при рендере, не при загрузке.
+                raw?.let {
+                    org.oncraft.activity.model.PlaceholderResolver.resolve(
+                        it,
+                        org.oncraft.ui.desktop.text.PlayerPlaceholderContext(
+                            credits = playerCredits,
+                            reputation = playerReputation,
+                            flags = playerFlags,
+                            questStats = active?.questStats ?: emptyMap(),
+                            day = currentStepDay,
+                        ),
+                    ).plain
+                }
             }
 
             // TEMP DEBUG — убрать после проверки.

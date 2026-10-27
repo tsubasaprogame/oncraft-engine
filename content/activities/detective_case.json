@@ -10,7 +10,7 @@
       "id": "crime_scene",
       "day": 1,
       "locationId": "facility:earth_station",
-      "sceneText": "Тело. Кровь. И пятно, которое не кровь.",
+      "sceneText": "Тело. Кровь. И пятно, которое не кровь. На счету {credits} кредитов, день {day}.",
       "objective": { "type": "VISIT", "target": "facility:earth_station", "text": "Осмотреть место преступления" },
       "condition": { "type": "CHOICE" },
       "choices": [
