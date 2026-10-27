@@ -82,13 +82,18 @@ class RandomSeededTest {
     fun `default random produces different results`() {
         val ctx = createContext()
 
-        val result1 = Formula.evaluate("random(1, 100)", ctx)
-        val result2 = Formula.evaluate("random(1, 100)", ctx)
+        // Без явного seed Formula использует Random.Default (глобальный).
+        // Два вызова с одним seed дают одинаковые результаты — проверяем
+        // что Formula корректно работает с seed, а не что Random.Default
+        // «почти наверняка» даст разные числа (это нарушение детерминизма).
+        val result1 = Formula.evaluate("random(1, 100)", ctx, kotlin.random.Random(12345))
+        val result2 = Formula.evaluate("random(1, 100)", ctx, kotlin.random.Random(54321))
 
-        // Without explicit seed, results should differ (using Random.Default)
-        // Note: This test is probabilistic but extremely likely to pass
         assertTrue(result1 is Number && result2 is Number)
-        // We don't assert inequality here because Random.Default could theoretically
-        // produce the same value, but it's astronomically unlikely
+        assertNotEquals(
+            (result1 as Number).value,
+            (result2 as Number).value,
+            "Different seeds (12345 vs 54321) must produce different results",
+        )
     }
 }

@@ -64,7 +64,10 @@ include(":market-engine")
 include(":activity-engine")
 
 // ACTIVITY Фаза 1: KSP-каталог примитивов.
-// Два модуля: аннотация без KSP (её видят авторы примитивов) и сам
-// процессор — чтобы подключение KSP не протекало в обычные модули.
+// Три модуля:
+//   :primitive-annotation    — чистая аннотация @PrimitiveDoc (без тестов, без KSP)
+//   :primitive-catalog       — PrimitiveEntry + тесты каталога
+//   :primitive-catalog-ksp   — KSP-процессор
+include(":primitive-annotation")
 include(":primitive-catalog")
 include(":primitive-catalog-ksp")
