@@ -449,6 +449,29 @@ fun SystemMapView(
         // Измеритель текста для бейджей оружия над целью (SR2-модель).
         val textMeasurerForBadges = androidx.compose.ui.text.rememberTextMeasurer()
 
+        // ACTIVITY Фаза 6 / Д1: замер кадра.
+        //
+        // Раньше `RenderStats.frameMillis` никто не записывал, и F3 всегда
+        // показывал `FPS: 0`: механизм замера был, но не подключён.
+        //
+        // Замер живёт ЗДЕСЬ, а не в `HologramIcon`: тот — `DrawScope`,
+        // а `withFrameMillis` — composable-эффект.
+        //
+        // `RenderStats` создаётся внутри Canvas на каждый кадр (счётчики
+        // локальны), поэтому время передаём снаружи готовым числом.
+        val frameMillisState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            var previous = 0L
+            while (true) {
+                androidx.compose.runtime.withFrameMillis { now ->
+                    if (previous != 0L) {
+                        frameMillisState.floatValue = (now - previous).toFloat()
+                    }
+                    previous = now
+                }
+            }
+        }
+
         // Слой 1: Canvas — фигуры
         Canvas(
             Modifier
@@ -900,6 +923,7 @@ fun SystemMapView(
             val spriteRadiusPx = 11f * pointScale / 2f
             val lodCache = HashMap<String, org.oncraft.ui.desktop.render.ShipLod>()
             val stats = org.oncraft.ui.desktop.render.RenderStats()
+            stats.frameMillis = frameMillisState.floatValue
             stats.totalShips = rawShips.size
 
             // Кто участвует в текущем бою — тем полная детализация даже вдали.
