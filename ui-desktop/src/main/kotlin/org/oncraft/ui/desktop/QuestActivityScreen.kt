@@ -526,8 +526,22 @@ fun QuestActivityScreen(
         }
 
         // ═══════════════════════════════════════════
-        // НИЖНЯЯ ЧАСТЬ (Действия + Социалка + Статы)
+        // НИЖНЯЯ ЧАСТЬ (Пространство·время + Действия + Статы)
         // ═══════════════════════════════════════════
+        // ACTIVITY Фаза 6: разделение зон.
+        // Перемещения живут в левой колонке, разговоры и предметы — в центре.
+        // Вычисляется ЗДЕСЬ, а не внутри колонок: оба списка и блокировка
+        // нужны двум зонам одновременно.
+        val isActionRequiredPhase = currentStep?.id?.contains("_sleep") == true ||
+                                    currentStep?.id?.contains("_evening") == true ||
+                                    currentStep?.id?.contains("_night") == true ||
+                                    currentStep?.phase == StepPhase.SLEEP ||
+                                    currentStep?.phase == StepPhase.EVENING ||
+                                    currentStep?.phase == StepPhase.NIGHT_LORE
+        val mustDoSocial = isActionRequiredPhase && !isSocialUsedToday
+        val spatialChoices = currentStep?.choices?.filter { it.isSpatial }.orEmpty()
+        val actionChoices = currentStep?.choices?.filterNot { it.isSpatial }.orEmpty()
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -535,7 +549,11 @@ fun QuestActivityScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // ЛЕВО: ДЕЙСТВИЯ (35%)
+            // ЛЕВО: ПРОСТРАНСТВО И ВРЕМЯ (35%)
+            // Зона «где я и сколько сейчас»: перемещение между локациями
+            // и кнопки времени (вечер, завершить день). Взаимодействия
+            // с NPC и предметами живут в центральной зоне — иначе игрок
+            // ищет разговор там же, где «подождать».
             Column(
                 modifier = Modifier
                     .weight(0.35f)
@@ -545,7 +563,7 @@ fun QuestActivityScreen(
                     .padding(12.dp)
                     // Убрали verticalScroll, чтобы не ломать лэйаут
             ) {
-                Text("ДЕЙСТВИЯ", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                Text("ПРОСТРАНСТВО · ВРЕМЯ", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
                 
                 val phaseLabel = when (currentStep?.phase) {
                     StepPhase.MORNING -> "УТРО"
@@ -561,16 +579,7 @@ fun QuestActivityScreen(
                     Text(phaseLabel, color = Color(0xFFFFD54F), fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
                 }
 
-                // Проверяем, не нужно ли сделать соцдействие (блокируем Вечер, Ночь и Сон)
-                val isSocialRequiredPhase = currentStep?.id?.contains("_sleep") == true || 
-                                            currentStep?.id?.contains("_evening") == true || 
-                                            currentStep?.id?.contains("_night") == true || 
-                                            currentStep?.phase == StepPhase.SLEEP || 
-                                            currentStep?.phase == StepPhase.EVENING || 
-                                            currentStep?.phase == StepPhase.NIGHT_LORE
-
-                val mustDoSocial = isSocialRequiredPhase && !isSocialUsedToday
-
+                // Соцдействие блокирует кнопки перехода — проверено выше, до Row.
                 if (mustDoSocial) {
                     Text(
                         text = "⚠️ Сначала сделайте социальное действие (даже если это «Молчать»)",
@@ -580,8 +589,11 @@ fun QuestActivityScreen(
                     )
                 }
 
-                currentStep?.choices?.forEach { choice ->
-                    val isSleep = currentStep.phase == StepPhase.SLEEP || 
+                // ACTIVITY Фаза 6: в левую зону идут только перемещения.
+                // Раньше здесь рисовались ВСЕ выборы — и разговоры, и ходьба,
+                // поэтому игрок искал ответ NPC там же, где «подождать».
+                spatialChoices.forEach { choice ->
+                    val isSleep = currentStep?.phase == StepPhase.SLEEP ||
                                   choice.text.contains("Рано") || 
                                   choice.text.contains("Норма") || 
                                   choice.text.contains("Поздно") || 
@@ -636,7 +648,9 @@ fun QuestActivityScreen(
 
             }
 
-            // ЦЕНТР: СОЦИАЛЬНОЕ (35%)
+            // ЦЕНТР: ДЕЙСТВИЯ (35%)
+            // Зона взаимодействий: разговоры с NPC, взаимодействие
+            // с предметами, а в кооп-игре — с другими игроками.
             Column(
                 modifier = Modifier
                     .weight(0.35f)
@@ -646,7 +660,7 @@ fun QuestActivityScreen(
                     .padding(12.dp)
             ) {
                 if (socialConfig != null && currentStep?.id != "d0_prologue") {
-                    SocialWizardPanel(
+                    ActionsPanel(
                         socialConfig = socialConfig,
                         candidates = socialCandidates,
                         isUsedToday = isSocialUsedToday,
@@ -659,8 +673,31 @@ fun QuestActivityScreen(
                         onConfirm = onConfirmSocial
                     )
                 } else {
-                    Text("СОЦИАЛЬНОЕ", color = Color.Gray, fontSize = 12.sp)
+                    Text("ДЕЙСТВИЯ", color = Color.Gray, fontSize = 12.sp)
                     Text("(в разработке)", color = Color.DarkGray, fontSize = 13.sp)
+                }
+
+                // ACTIVITY Фаза 6: остальные выборы — разговоры, предметы,
+                // финалы — живут здесь, рядом с социальной панелью.
+                // Без этого блока после разделения они бы ИСЧЕЗЛИ с экрана:
+                // левая зона теперь рисует только `isSpatial`.
+                if (actionChoices.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("ВЫБОР", color = Color.Gray, fontSize = 11.sp)
+                    actionChoices.forEach { choice ->
+                        val enabled = !mustDoSocial
+                        SoundButton(
+                            onClick = {
+                                if (!isProcessing.value && enabled) {
+                                    isProcessing.value = true
+                                    onChooseChoice(choice.id)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
+                            Text(choice.text, color = if (enabled) Color.White else Color.Gray)
+                        }
+                    }
                 }
             }
 

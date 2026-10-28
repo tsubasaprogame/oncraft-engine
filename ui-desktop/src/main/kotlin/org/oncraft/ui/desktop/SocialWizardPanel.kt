@@ -24,7 +24,7 @@ sealed interface WizardStep {
 }
 
 @Composable
-fun SocialWizardPanel(
+fun ActionsPanel(
     socialConfig: SocialConfig,
     candidates: List<String>,
     isUsedToday: Boolean,
@@ -40,7 +40,7 @@ fun SocialWizardPanel(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()) // Скролл на случай, если экран маленький
     ) {
-        Text("СОЦИАЛЬНОЕ", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Text("ДЕЙСТВИЯ", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
 
         if (isUsedToday) {
             Text("✓ использовано сегодня", color = Color(0xFF66BB6A), fontSize = 13.sp)

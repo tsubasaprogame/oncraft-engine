@@ -120,7 +120,7 @@
       "condition": { "type": "CHOICE" },
       "choices": [
         { "id": "d0_why_rules", "text": "Показать карточки (как это работает?)", "nextStepId": "d0_rules" },
-        { "id": "d0_why_go", "text": "Взяться за работу", "nextStepId": "d1_morning" }
+        { "id": "d0_why_go", "kind": "MOVE", "text": "Взяться за работу", "nextStepId": "d1_morning" }
       ]
     },
     {
@@ -131,7 +131,7 @@
       "condition": { "type": "CHOICE" },
       "onComplete": [ { "type": "SET_FLAG", "key": "tutorial_done", "value": "true" } ],
       "choices": [
-        { "id": "d0_rules_go", "text": "[ЗАВЕРШИТЬ ОБУЧЕНИЕ] Приступить к работе", "nextStepId": "d1_morning" }
+        { "id": "d0_rules_go", "kind": "MOVE", "text": "[ЗАВЕРШИТЬ ОБУЧЕНИЕ] Приступить к работе", "nextStepId": "d1_morning" }
       ]
     },
     {
@@ -857,7 +857,7 @@
       "sceneText": "Время собирать финальный билд. В логе — три уведомления. k0s, mur1 и gr1m прислали свои коммиты. Ты объединяешь код.",
       "condition": { "type": "CHOICE" },
       "choices": [
-        { "id": "d5_go_final", "text": "Перейти к сдаче", "nextStepId": "d5_trigger" }
+        { "id": "d5_go_final", "kind": "MOVE", "text": "Перейти к сдаче", "nextStepId": "d5_trigger" }
       ]
     },
     {
