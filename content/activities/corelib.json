@@ -131,7 +131,7 @@
       "condition": { "type": "CHOICE" },
       "onComplete": [ { "type": "SET_FLAG", "key": "tutorial_done", "value": "true" } ],
       "choices": [
-        { "id": "d0_rules_go", "kind": "MOVE", "text": "[ЗАВЕРШИТЬ ОБУЧЕНИЕ] Приступить к работе", "nextStepId": "d1_morning" }
+        { "id": "d0_rules_go", "kind": "MOVE", "text": "[ЗАВЕРШЕНИЕ СМЕНЫ] Проснуться и работать (день {day})", "nextStepId": "d1_morning" }
       ]
     },
     {
