@@ -1296,6 +1296,12 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
   а `Set-Content -Encoding UTF8` в PowerShell 5.1 добавляет **BOM**, и Jackson
   падает: `Unexpected character 0xfeff`. Правильно — `ReadAllLines` +
   `UTF8Encoding($false)` + `WriteAllLines`.
+- **Обязательное поле действия проверяет валидатор, а не движок.** Находка
+  на квесте-стенде: `ROLL_RANDOM` читает **`statId`**, а все остальные
+  действия — `key`. Автор пишет `key` по аналогии, движок молча
+  пропускает ролл (`?: continue`), шаг не падает. Теперь ловится как ERROR
+  в `MechanicsValidator` — и **без** `mechanics`, потому что ошибка
+  не связана с механиками.
 - **Правя значение в JSON, читай его глазами после записи.** Вставка через
   `LastIndexOf('"')` попала не в `text`, а в `nextStepId`: шаг стал
   `"d1_morning (день {day})"` — сломанная ссылка, и два UI-теста упали
@@ -1331,6 +1337,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `CoopTeamSumTest` | 9 | напарники в `teamSum`; **себя не считаем дважды**; боты сохранены |
 | `SyncPolicyTest` | 16 | три режима барьера; соло-паритет; старый JSON без поля |
 | `GroupPanelContentTest` | 9 | соло без вкладок; участники/сборы/флаги; стабильный порядок |
+| `MechanicsShowcaseTest` | 5 | **сквозной стенд**: 9 шагов, все механики срабатывают |
 | `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |

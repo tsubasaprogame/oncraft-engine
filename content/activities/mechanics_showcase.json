@@ -1,0 +1,251 @@
+{
+  "id": "mechanics_showcase",
+  "kind": "WORK",
+  "title": "Стенд механик",
+  "description": "Один квест, прогоняющий все примитивы ACTIVITY: гейтинг опций, ввод, последовательность, счётчик посещений, автопереход, тик ресурса, недельный сброс, сумма статов, старение, механики, точка сбора, мини-игра, плейсхолдеры, условный текст, цель и локация.",
+  "source": "STATION",
+  "repeatable": false,
+  "version": 1,
+  "giverFacilityId": "earth_bar",
+  "giverNpcId": "barkeeper",
+  "statConfigId": "corelib",
+  "stageRules": { "freshDays": 3, "staleDays": 3 },
+  "weeklyReset": ["paperwork"],
+  "mechanics": { "enabled": ["DICE", "RESOURCES"] },
+  "reward": { "credits": 300 },
+  "steps": [
+    {
+      "id": "briefing",
+      "day": 1,
+      "locationId": "facility:earth_bar",
+      "sceneText": "Бармен вытирает стакан. «На счету у тебя {credits} кредитов, день {day}. Репутация у торговцев: {rep:traders}».",
+      "objective": { "type": "TALK_TO", "target": "barkeeper", "text": "Выслушать задание" },
+      "condition": { "type": "CHOICE" },
+      "tickStats": [{ "stat": "paperwork", "amount": 5 }],
+      "choices": [
+        {
+          "id": "take_job",
+          "text": "Взяться за работу",
+          "nextStepId": "safe_code",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "job_taken" },
+            { "type": "ADD_REPUTATION", "factionId": "traders", "delta": 2 }
+          ]
+        },
+        {
+          "id": "ask_more",
+          "text": "Расспросить подробнее",
+          "nextStepId": "briefing",
+          "condition": { "type": "Not", "not": { "type": "FlagSet", "flag": "asked_details" } },
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "asked_details" }
+          ]
+        },
+        {
+          "id": "secret_offer",
+          "text": "Намекнуть, что знаешь больше",
+          "nextStepId": "secret_branch",
+          "condition": { "type": "FlagSet", "flag": "knows_secret" },
+          "hideIfLocked": true
+        },
+        {
+          "id": "decline",
+          "text": "Отказаться и уйти",
+          "nextStepId": null
+        }
+      ]
+    },
+    {
+      "id": "secret_branch",
+      "day": 1,
+      "locationId": "facility:earth_bar",
+      "sceneText": "Бармен опускает стакан. «{if flag:job_taken}Ты уже в деле, назад дороги нет.{/if} Ладно, слушай».",
+      "objective": { "type": "TALK_TO", "target": "barkeeper", "text": "Узнать больше" },
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "back_to_briefing",
+          "text": "Вернуться к разговору",
+          "nextStepId": "briefing"
+        }
+      ]
+    },
+    {
+      "id": "safe_code",
+      "day": 1,
+      "locationId": "facility:earth_station",
+      "sceneText": "Сейф. На панели три цифры. В блокноте бармена выгорание записано как {stat:burnout}.",
+      "objective": { "type": "SCAN", "target": "safe", "text": "Подобрать код сейфа" },
+      "condition": { "type": "CHOICE" },
+      "input": { "stat": "safe_code", "prompt": "Код сейфа", "numeric": true, "maxLength": 3 },
+      "choices": [
+        {
+          "id": "open_safe",
+          "text": "Открыть сейф",
+          "nextStepId": "sequence_lock",
+          "condition": { "type": "StatBetween", "stat": "safe_code", "from": 742, "to": 742 }
+        },
+        {
+          "id": "give_up_safe",
+          "text": "Оставить сейф в покое",
+          "nextStepId": "sequence_lock"
+        }
+      ]
+    },
+    {
+      "id": "sequence_lock",
+      "day": 1,
+      "locationId": "facility:earth_station",
+      "sceneText": "Второй замок — четыре тумблера. Порядок не важен, значение важно.",
+      "objective": { "type": "SCAN", "target": "lock", "text": "Выставить комбинацию" },
+      "condition": { "type": "CHOICE" },
+      "input": { "stat": "tumblers", "prompt": "Комбинация", "sequenceLength": 4 },
+      "choices": [
+        {
+          "id": "open_lock",
+          "text": "Повернуть ключ",
+          "nextStepId": "patrol_sync",
+          "condition": {
+            "type": "StringEquals",
+            "key": "tumblers",
+            "value": "2-3-1-2"
+          }
+        },
+        {
+          "id": "force_lock",
+          "text": "Сорвать замок силой",
+          "nextStepId": "patrol_sync",
+          "onComplete": [
+            { "type": "ADD_REPUTATION", "factionId": "traders", "delta": -3 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "patrol_sync",
+      "day": 2,
+      "locationId": "system:sol",
+      "sync": true,
+      "syncPolicy": { "mode": "WAIT_WITH_TIMEOUT", "timeoutTicks": 12 },
+      "sceneText": "Патруль ждёт у шлюза. Надо собраться, прежде чем идти на склад.",
+      "objective": { "type": "VISIT", "target": "system:sol", "text": "Собраться у шлюза" },
+      "condition": { "type": "WAIT", "ticks": 1 },
+      "tickStats": [{ "stat": "paperwork", "amount": 3 }],
+      "onComplete": [
+        { "type": "ROLL_RANDOM", "statId": "patrol_mood", "rollMin": 1, "rollMax": 6, "rollId": "patrol" }
+      ],
+      "nextStepId": "warehouse",
+      "nextCondition": { "type": "StatAbove", "stat": "patrol_mood", "value": 1 },
+      "nextOnFalse": "warehouse_cold"
+    },
+    {
+      "id": "warehouse_cold",
+      "day": 2,
+      "locationId": "system:sol",
+      "sceneText": "Патруль не в духе. «Проходи, но быстро».",
+      "objective": { "type": "VISIT", "target": "system:sol", "text": "Пройти к складу" },
+      "condition": { "type": "CHOICE" },
+      "tickStats": [{ "stat": "paperwork", "amount": 2 }],
+      "choices": [
+        {
+          "id": "to_warehouse",
+          "text": "Пройти на склад",
+          "nextStepId": "warehouse"
+        }
+      ]
+    },
+    {
+      "id": "warehouse",
+      "day": 2,
+      "locationId": "system:sol",
+      "sceneText": "Склад. В углу — ящик с минами. Придётся расчистить подход.",
+      "objective": { "type": "KILL", "target": "pirates", "count": 1, "text": "Расчистить подход" },
+      "condition": { "type": "CHOICE" },
+      "minigame": {
+        "gameId": "bomber",
+        "configId": "bomber",
+        "onWin": [
+          { "type": "SET_FLAG", "key": "warehouse_clear" },
+          { "type": "ADD_QUEST_STAT", "key": "evidence_score", "amount": 2 }
+        ],
+        "onLose": [
+          { "type": "SET_FLAG", "key": "warehouse_failed" }
+        ]
+      },
+      "nextStepId": "report"
+    },
+    {
+      "id": "report",
+      "day": 3,
+      "locationId": "facility:earth_bar",
+      "sceneText": "Бармен ждёт отчёта. Ты принёс {stat:evidence_score} улик. {if flag:warehouse_clear}Ящик разобран, подход чист.{/if}{if flag:warehouse_failed}Пришлось уйти ни с чем.{/if}",
+      "objective": { "type": "TALK_TO", "target": "barkeeper", "text": "Сдать отчёт" },
+      "condition": { "type": "CHOICE" },
+      "tickStats": [{ "stat": "paperwork", "amount": 4 }],
+      "choices": [
+        {
+          "id": "hand_in",
+          "text": "Сдать отчёт",
+          "nextStepId": "verdict",
+          "condition": {
+            "type": "And",
+            "all": [
+              { "type": "FlagSet", "flag": "job_taken" },
+              {
+                "type": "Not",
+                "not": {
+                  "type": "SumOfStats",
+                  "stats": ["evidence_score", "paperwork"],
+                  "min": 0,
+                  "max": 0
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "walk_away",
+          "text": "Уйти молча",
+          "nextStepId": "verdict"
+        }
+      ]
+    },
+    {
+      "id": "verdict",
+      "day": 3,
+      "locationId": "facility:earth_bar",
+      "sceneText": "Дело закрыто. На счету {credits} кредитов.",
+      "objective": { "type": "TALK_TO", "target": "barkeeper", "text": "Закрыть дело" },
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "finish",
+          "text": "Закончить",
+          "nextStepId": null
+        }
+      ]
+    }
+  ],
+  "finaleRules": [
+    {
+      "id": "showcase_success",
+      "priority": 100,
+      "condition": { "type": "FlagSet", "flag": "warehouse_clear" },
+      "outcome": {
+        "title": "Склад чист",
+        "text": "Подход расчищен, улики собраны.",
+        "isSuccess": true
+      }
+    },
+    {
+      "id": "showcase_partial",
+      "priority": 50,
+      "condition": { "type": "FlagSet", "flag": "warehouse_failed" },
+      "outcome": {
+        "title": "Пришлось уйти",
+        "text": "Склад остался заперт.",
+        "isSuccess": false
+      }
+    }
+  ]
+}

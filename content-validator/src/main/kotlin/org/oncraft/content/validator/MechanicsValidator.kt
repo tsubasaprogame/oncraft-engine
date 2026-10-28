@@ -50,17 +50,20 @@ object MechanicsValidator {
     /**
      * Проверить все действия активности против её `mechanics`.
      *
-     * `mechanics == null` — всё включено, проверять нечего.
+     * `mechanics == null` — механики включены все, но **обязательные поля
+     * действий всё равно проверяются**: ошибка в `statId` не связана
+     * с механиками и молчит одинаково в любом квесте.
      */
     fun validate(activity: Activity): List<ValidationIssue> {
-        val mechanics = activity.mechanics ?: return emptyList()
         val issues = mutableListOf<ValidationIssue>()
         val source = "activity:${activity.id}"
+        val mechanics = activity.mechanics
 
         /** @param where откуда пришло действие — для сообщения */
         fun check(actions: List<Action>, where: String) {
             actions.forEach { action ->
-                when {
+                // Блок механик — только когда конфиг объявлен.
+                if (mechanics != null) when {
                     action.type in RESOURCE_ACTIONS && !mechanics.resourcesEnabled -> {
                         issues += issue(
                             source, Severity.WARNING,
@@ -89,6 +92,49 @@ object MechanicsValidator {
                         )
                     }
                 }
+
+                // ACTIVITY Фаза 5: обязательные поля действий.
+                //
+                // Найдено на квесте-стенде: `ROLL_RANDOM` читает **`statId`**,
+                // а все остальные действия — `key`. Автор пишет `key` по
+                // аналогии, движок молча пропускает ролл (`?: continue`),
+                // и ошибка невидима: шаг не падает, стат просто не пишется.
+                when (action.type) {
+                    ActionType.ROLL_RANDOM -> if (action.statId.isNullOrBlank()) {
+                        issues += issue(
+                            source, Severity.ERROR,
+                            where, action,
+                            "ROLL_RANDOM требует поле 'statId' (не 'key'): без него ролл " +
+                                "молча пропускается и стат не записывается.",
+                        )
+                    }
+
+                    ActionType.ADD_QUEST_STAT -> if (action.key.isNullOrBlank()) {
+                        issues += issue(
+                            source, Severity.ERROR,
+                            where, action,
+                            "ADD_QUEST_STAT требует поле 'key'.",
+                        )
+                    }
+
+                    ActionType.UNLOCK_ACTIVITY -> if (action.activityId.isNullOrBlank()) {
+                        issues += issue(
+                            source, Severity.ERROR,
+                            where, action,
+                            "UNLOCK_ACTIVITY требует поле 'activityId'.",
+                        )
+                    }
+
+                    ActionType.UNLOCK_FACILITY -> if (action.facilityId.isNullOrBlank()) {
+                        issues += issue(
+                            source, Severity.ERROR,
+                            where, action,
+                            "UNLOCK_FACILITY требует поле 'facilityId'.",
+                        )
+                    }
+
+                    else -> Unit
+                }
             }
         }
 
@@ -104,7 +150,7 @@ object MechanicsValidator {
         }
 
         // Механика включена, но подсистема не подключена — наоборот тоже дефект.
-        if (mechanics.resourcesEnabled && activity.statConfigId == null) {
+        if (mechanics != null && mechanics.resourcesEnabled && activity.statConfigId == null) {
             issues += ValidationIssue(
                 severity = Severity.WARNING,
                 source = source,
@@ -114,7 +160,7 @@ object MechanicsValidator {
                     "ресурсы неоткуда взять.",
             )
         }
-        if (mechanics.socialEnabled && activity.socialConfigId == null) {
+        if (mechanics != null && mechanics.socialEnabled && activity.socialConfigId == null) {
             issues += ValidationIssue(
                 severity = Severity.WARNING,
                 source = source,
