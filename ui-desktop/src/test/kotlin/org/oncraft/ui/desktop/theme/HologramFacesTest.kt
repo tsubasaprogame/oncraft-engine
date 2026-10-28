@@ -34,6 +34,16 @@ class HologramFacesTest {
     }
 
     @Test
+    fun `all reactor tiers carry faces`() {
+        // У всех тиров куб идёт первой частью (вершины 0..7),
+        // дальше кольца — грани на них не ссылаются.
+        listOf(1, 2, 3).forEach { tier ->
+            val model = wireModel(SlotType.REACTOR, tier = tier)
+            assertEquals(6, model.faces.size, "У реактора mk$tier шесть граней куба")
+        }
+    }
+
+    @Test
     fun `other models have no faces yet`() {
         // Честная граница: у составных моделей индексы частей не сдвинуты.
         listOf(
