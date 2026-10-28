@@ -520,7 +520,7 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 | 1 | `playerId` из `MultiplayerState.localPlayerId` вместо литерала | 0.5 | ✅ `LocalPlayerIdConsistencyTest` (4) |
 | 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | ✅ `GroupActivity` + `GroupActivityTest` (13) |
 | 3 | `syncArrivals` в `boards` | 0.5 | ✅ `isSyncSatisfied` + `SyncPolicy` (`SyncPolicyTest`, 16) |
-| 4 | `teamSum` учитывает напарников | 0.5 | `TeamSumAtLeast` работает в коопе |
+| 4 | `teamSum` учитывает напарников | 0.5 | ✅ `coopSum` + `CoopTeamSumTest` (9) |
 | 5 | `WAIT_ALL` + правило активности | 0.5 | sync-шаг ждёт всех |
 | 6 | Политика отвала (таймаут) | 0.5 | — |
 
@@ -1327,6 +1327,8 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `QuestMarkerTest` | 11 | событие → маркер; маркер только в текущей системе; round-trip |
 | `LocalPlayerIdConsistencyTest` | 4 | id игрока из одного источника; соло-дефолт неизменен |
 | `GroupActivityTest` | 13 | соло = `shared` без копий; кооп — доска на игрока; `syncArrivals` |
+| `CoopTeamSumTest` | 9 | напарники в `teamSum`; **себя не считаем дважды**; боты сохранены |
+| `SyncPolicyTest` | 16 | три режима барьера; соло-паритет; старый JSON без поля |
 | `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |

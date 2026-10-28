@@ -98,6 +98,22 @@ object DataDrivenFinaleResolver {
         seed: Long = 0L,
         itemHeldProvider: ((String, String) -> Boolean)? = null,
         visitedStepsProvider: ((String) -> Boolean)? = null,
+        /**
+         * ACTIVITY Фаза 4b: состояние группы или `null` в соло.
+         *
+         * В соло `teamSum` остаётся прежним (игрок + боты соцдействий).
+         * В коопе туда добавляются напарники — иначе `TeamSumAtLeast`
+         * считал бы команду по одному игроку.
+         */
+        group: org.oncraft.activity.model.GroupActivity? = null,
+        /** Кто считается напарниками: все принятые игроки. */
+        acceptedPlayerIds: Set<String> = emptySet(),
+        /**
+         * id текущего игрока. Нужен, чтобы **не посчитать себя дважды**:
+         * мой прогресс уже в `playerSum`, а `group.boards` содержит
+         * доску каждого, включая мою.
+         */
+        selfPlayerId: String? = null,
     ): FinaleConditionContext {
         val activeParams = statConfig.schema.activeParameters()
         val playerSum = activeParams.sumOf { active.questStats[it.id.raw] ?: it.start }
@@ -108,7 +124,7 @@ object DataDrivenFinaleResolver {
         return FinaleConditionContext(
             questStats = active.questStats,
             playerFlags = playerFlags,
-            teamSum = playerSum + botSum,
+            teamSum = playerSum + botSum + coopSum(group, acceptedPlayerIds, active.activityId, statConfig, selfPlayerId),
             teamThreshold = resolveTeamThreshold(active, statConfig),
             currentStepId = active.currentStepId,
             questId = active.activityId,
@@ -117,6 +133,48 @@ object DataDrivenFinaleResolver {
             itemHeldProvider = itemHeldProvider,
             visitedStepsProvider = visitedStepsProvider,
         )
+    }
+
+    /**
+     * ACTIVITY Фаза 4b: вклад напарников в `teamSum`.
+     *
+     * ## Почему не суммируем всё подряд
+     *
+     * `group.boards` содержит доску **каждого** игрока, включая моего.
+     * Мой прогресс уже посчитан как `playerSum` по `active.questStats`.
+     * Если прибавить его ещё раз, сумма удвоится — и порог команды
+     * сработает вдвое раньше, чем задумал автор.
+     *
+     * Поэтому мой id исключается, и остаются только напарники.
+     *
+     * ## Почему берём `shared`, если доски нет
+     *
+     * Игрок мог ещё не открыть квест — `stateOf` вернёт `shared`,
+     * и он посчитается как базовый. Это лучше, чем пропустить
+     * участника молча.
+     */
+    private fun coopSum(
+        group: org.oncraft.activity.model.GroupActivity?,
+        acceptedPlayerIds: Set<String>,
+        activityId: String,
+        statConfig: StatConfig,
+        selfPlayerId: String?,
+    ): Int {
+        // Соло: группы нет — прибавки ноль, поведение прежнее.
+        if (group == null || group.isSolo) return 0
+
+        val params = statConfig.schema.activeParameters()
+        val candidates = acceptedPlayerIds.ifEmpty { group.boards.keys }
+        // Без id себя мы не знаем, кого исключать — безопаснее не считать
+        // никого, чем посчитать себя дважды и сломать порог.
+        val partners = if (selfPlayerId == null) emptySet() else candidates - selfPlayerId
+
+        return partners.sumOf { partnerId ->
+            val state = group.stateOf(partnerId)
+            val active = state.findActive(activityId)
+                ?: return@sumOf 0   // не открыл этот квест — не участвует
+            params.sumOf { active.questStats[it.id.raw] ?: it.start }
+        }
     }
 
     /**
