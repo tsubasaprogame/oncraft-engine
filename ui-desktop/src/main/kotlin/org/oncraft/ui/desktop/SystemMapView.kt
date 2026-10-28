@@ -143,6 +143,8 @@ fun SystemMapView(
     modifier: Modifier = Modifier,
     combatWaypoint: Coordinates? = null,
     combatTarget: String? = null,
+    /** ACTIVITY Фаза 6: маркер цели квеста (подсказка «что делать»). */
+    questMarker: org.oncraft.ui.desktop.world.QuestMarker? = null,
     combatShots: List<org.oncraft.combat.model.Shot> = emptyList(),
     landingProgress: Float = 0f,
     landingActive: Boolean = false,
@@ -743,6 +745,36 @@ fun SystemMapView(
             // TD-65 §2: синхронизируем список для построения RMB-меню.
             // Построение меню — разовое при открытии, но список должен быть свежим.
             celestialsForMenu = celestials.toList()
+
+            // ACTIVITY Фаза 6: маркер цели квеста.
+            //
+            // Рисуется после небесных тел, чтобы быть поверх них:
+            // подсказка должна бросаться в глаза, а не тонуть в спрайте
+            // планеты. Фаза пульса берётся от `tick`, а не от wall-clock —
+            // в тестах и реплее картинка остаётся детерминированной.
+            questMarker?.let { marker ->
+                val targetPos: Offset? = if (marker.isSystemLevel) {
+                    null
+                } else {
+                    celestials.firstOrNull { it.hit.toString().contains(marker.targetId!!) }
+                        ?.let { Offset(it.screenX, it.screenY) }
+                }
+
+                if (targetPos != null) {
+                    val pulse = 0.5f + 0.5f * kotlin.math.sin(session.state.tick.toFloat() * 0.08f)
+                    drawCircle(
+                        color = Color(0xFFFFD54F).copy(alpha = 0.25f + 0.35f * pulse),
+                        radius = 18f * pointScale + 6f * pulse,
+                        center = targetPos,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f * pointScale),
+                    )
+                    drawCircle(
+                        color = Color(0xFFFFD54F),
+                        radius = 3f * pointScale,
+                        center = targetPos,
+                    )
+                }
+            }
 
             // Покачивание невесомости: фаза от тика симуляции, а не от
             // wall-clock — в тестах и реплее картинка остаётся детерминированной.

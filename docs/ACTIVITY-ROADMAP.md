@@ -1220,6 +1220,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `MinigameSessionTest` | 12 | реестр игр, детерминизм seed, ходы/исход, провод исхода в строку |
 | `ConditionalTextTest` | 13 | `{if flag:x}…{/if}`: показ/скрытие, плейсхолдеры внутри, битые блоки |
 | `MechanicsValidatorTest` | 12 | действие в выключенную механику; `NO_SLEEP` без `SLEEP` — ERROR |
+| `QuestMarkerTest` | 11 | событие → маркер; маркер только в текущей системе; round-trip |
 | `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |
@@ -1299,7 +1300,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | # | Что | Почему отложено |
 |---|---|---|
 | 1 | ~~Экран запуска мини-игры~~ | ✅ `BomberScreen` + `MinigameSession` + загрузчик конфига |
-| 2 | Маркер цели на карте системы | нужен `PUBLISH_EVENT(quest.hint)` и поле в `SystemViewState` — другой экран |
+| 2 | ~~Маркер цели на карте системы~~ | ✅ `QuestHintEvent` + `QuestMarker` + слой в `SystemMapView` |
 | 3 | ~~Условный текст `{if flag:x}…{/if}`~~ | ✅ `PlaceholderResolver.expandConditionals` + валидатор формы |
 | 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
 | 5 | ~~`resources`/`socialEnabled` как гейт валидатора~~ | ✅ `MechanicsValidator` (WARNING; `NO_SLEEP` без `SLEEP` — ERROR) |
@@ -1336,3 +1337,4 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2026-10-27 | **Экран мини-игры**: `BomberScreen`, мост `MinigameSession`, загрузчик конфига |
 | 2026-10-27 | Условный текст `{if flag:x}…{/if}`; валидатор проверяет форму, не значение |
 | 2026-10-27 | `MechanicsValidator`: действие в выключенную механику не молчит |
+| 2026-10-27 | **Маркер цели на карте**: `QuestHintEvent` → `QuestMarker`, сброс при финале |

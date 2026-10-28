@@ -186,6 +186,10 @@ internal fun SystemScreenHost(
             renderState = renderState,
             cameraState = cameraState,
             debugOverlay = debugOverlay,
+            // ACTIVITY Фаза 6: подсказка квеста («что делать») — рисуется
+            // поверх небесных тел. Приходит из `QuestHintEvent`
+            // в подписке `Main.kt`.
+            questMarker = worldState.questMarker,
             // TD-109c fix: прогресс залпа нужен звуку в Main.kt.
             onVolleyProgress = { worldState.volleyElapsedTicks = it },
             // TD-20.7a: перед выходом из системы сохраняем состояние NPC
