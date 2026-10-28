@@ -631,7 +631,13 @@ fun QuestActivityScreen(
                         // Цвета — из палитры (фиолетовые). Раньше здесь стояли
                         // дефолты Material, то есть голубой primary.
                     ) {
-                        Text(label, color = if (isDisabled) Color.Gray else Color.White)
+                        // ACTIVITY Фаза 6: плейсхолдеры в подписи кнопки.
+                        // Тот же контекст, что у сцены: {day} и {credits}
+                        // в кнопке должны показывать актуальное значение.
+                        Text(
+                            text = PlaceholderRenderer.render(label, placeholderContext),
+                            color = if (isDisabled) Color.Gray else Color.White,
+                        )
                     }
                 }
 
@@ -695,7 +701,10 @@ fun QuestActivityScreen(
                             },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
-                            Text(choice.text, color = if (enabled) Color.White else Color.Gray)
+                            Text(
+                                text = PlaceholderRenderer.render(choice.text, placeholderContext),
+                                color = if (enabled) Color.White else Color.Gray,
+                            )
                         }
                     }
                 }

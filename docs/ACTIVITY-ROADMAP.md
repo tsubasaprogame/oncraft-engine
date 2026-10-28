@@ -14,7 +14,8 @@
 > **фазы 0–3 полностью**, Фаза 4a — частично; **4b, 5, 6, 7 — пострелиз**.
 >
 > **Последняя сверка с кодом:** 2026-10-27. Все утверждения ниже проверены
-> чтением файлов, а не по памяти. Текущее состояние: **2304 теста, 0 падений**.
+> чтением файлов, а не по памяти. Текущее состояние: **2559 тестов, 0 падений,
+> 60 модулей** (было 2539 тестов и 60 модулей на момент аудита).
 
 ---
 
@@ -41,10 +42,11 @@
 | **0** Стабилизация | ✅ **СДЕЛАНО** | TD-140, TD-213/216/217 закрыты |
 | **1** KSP-каталог | ✅ **СДЕЛАНО** | `:primitive-annotation` + `:primitive-catalog` + `:primitive-catalog-ksp`, 4 примитива, 5 тестов |
 | **2** Дни как данные | ✅ **СДЕЛАНО** | `ActionType.ADVANCE_DAY`, `current_day`, 8 тестов |
-| **3** Финалы как данные | ✅ **СДЕЛАНО** | `FinaleCondition` (14 типов), `DataDrivenFinaleResolver`, 32 теста |
+| **Фаза 3** Финалы как данные | ✅ **СДЕЛАНО** | `FinaleCondition` (15 типов), `DataDrivenFinaleResolver` |
 | **4a** Панели + инвентарь | ✅ **СДЕЛАНО** | Этапы 1–3 + каталог картинок |
 | **4b–7** | ❌ не начато | Пострелиз |
-| **Фаза 5 (универсальность)** | 🟠 **в работе** | Пункты 1–3 сделаны, 4–15 нет — см. [Часть 3](#часть-3-порядок-работ) |
+| **Фаза 5 (универсальность)** | ✅ **СДЕЛАНО** | 17 пунктов; бэклог — §9.5 |
+| **Фаза 6 (текст и зоны)** | ✅ **СДЕЛАНО** | интерполяция, подсветка, две зоны экрана |
 
 **Фаза 2 — что именно изменилось:** день больше не выводится из имени шага.
 `ADVANCE_DAY` (с `toDay` или без) пишет `questStats["current_day"]`, а
@@ -75,7 +77,7 @@
 | Механизм | Тип | Где | Что означает | Кто вычисляет |
 |---|---|---|---|---|
 | **Событийное условие** | `Condition` + `ConditionType` (8 типов) | `Step.condition` | «какое **событие** завершает шаг» | `ActivityEngine.matchCondition(condition, event, itemChecker)` |
-| **Условие-выражение** | `FinaleCondition` (14 типов) | `Choice.condition`, `Step.nextCondition`, `FinaleRule.condition` | «истинно ли выражение **прямо сейчас**» | `evaluateFinaleCondition(condition, ctx)` |
+| **Условие-выражение** | `FinaleCondition` (15 типов) | `Choice.condition`, `Step.nextCondition`, `FinaleRule.condition` | «истинно ли выражение **прямо сейчас**» | `evaluateFinaleCondition(condition, ctx)` |
 
 Класса `ConditionEvaluator` **не существует** — это одна из ошибок внешнего
 справочника (см. [Часть 5](#часть-5-сверка-внешнего-справочника-с-кодом)).
@@ -97,15 +99,18 @@ TALK_TO, KILL, VISIT, DELIVER, WAIT, CHOICE, FLAG_NOT_SET, STEP_VISITED
 ```
 GIVE_CREDITS, GIVE_ITEM, ADD_REPUTATION, UNLOCK_ACTIVITY, UNLOCK_FACILITY,
 SET_FLAG, PUBLISH_EVENT, ADD_QUEST_STAT, SET_QUEST_MODE, ROLL_QUEST_MODE,
-STAT_ACTION, SET_RESOURCE, ADD_RESOURCE, NO_SLEEP, ADVANCE_DAY
+STAT_ACTION, SET_RESOURCE, ADD_RESOURCE, NO_SLEEP, ADVANCE_DAY, ROLL_RANDOM
 ```
 
-### 2.4. `FinaleCondition` — 14 типов (выражения)
+Все 16 покрыты: 9 обрабатывает `ActivityEngine.applyQuestActions`,
+7 — `ActivitySlices` (player-слой). Проверено аудитом 2026-10-27.
+
+### 2.4. `FinaleCondition` — 15 типов (выражения)
 
 ```
 FlagSet, FlagNotSet, StatAbove, StatBelow, StatBetween,
 TeamSumAtLeast, TeamSumAtLeastOffset, And, Or, Not,
-RandomChance, StepVisited, ItemHeld
+RandomChance, StepVisited, ItemHeld, StringEquals, SumOfStats
 ```
 
 `RandomChance(chance: Int 0..100, rollId)` — детерминирован: ролл считается
@@ -119,7 +124,20 @@ RandomChance, StepVisited, ItemHeld
 | **`Choice.condition`** | `condition: FinaleCondition?`, `hideIfLocked: Boolean` | `c847eddc` |
 | **`STEP_VISITED`** | `ConditionType.STEP_VISITED` + `visitedStepId/visitedMin/visitedMax`; `ActiveActivity.visitedCounts` | `6fe4a712` |
 | **`Step.nextCondition`** | `nextCondition: FinaleCondition?`, `nextOnFalse: String?` | `19f72cf3` |
-| **`INPUT` + `stringStats`** | `Step.input: InputSpec?`, `ActiveActivity.stringStats`, `FinaleCondition.StringEquals` | текущий |
+| **`INPUT` + `stringStats`** | `Step.input: InputSpec?`, `ActiveActivity.stringStats`, `FinaleCondition.StringEquals` | `f2464e6d` |
+| **`INPUT_SEQUENCE`** | `InputSpec.sequenceLength`; разделители эквивалентны | `085a57fe` |
+| **История попыток** | `ActivityAttempt` / `AttemptLog` в `PlayerState.attempts` | `4c44977b` |
+| **`CommandKind.QUEST_*` + `ROLL_RANDOM`** | 4 команды в логе; seeded-ролл в `questStats` | `9aa59d22` |
+| **TD-237: локации/цели/стадии** | `Step.locationId`, `Step.objective`, `QuestStage`, `StageRules`, `CHECK_LOCATION` | `d1b2ce04` |
+| **`weeklyReset` + `SumOfStats`** | `Activity.weeklyReset`, `FinaleCondition.SumOfStats` | `cda1c35d` |
+| **`TICK_STAT`** | `Step.tickStats`, тик только при первом входе | `6fd30496` |
+| **`mechanics`** | `Activity.mechanics: MechanicsConfig?` | `64b0a6e0` |
+| **`RandomChance.modifier`** | `modifierStat` / `modifierPerPoint`, кламп 0..100 | `42f542e0` |
+| **`Step.sync`** | `sync: Boolean`, `syncSatisfied(arrived, accepted)` | `e7d6e45c` |
+| **Мини-игры** | модуль `:minigame-model`, `BomberGame`, `Step.minigame: MinigameRef?` | `97dd4b91`, `e90ffff2` |
+| **UI стадии/цели** | `QuestStageBanner`, `StepObjectiveLine` | `c28b2c18` |
+| **Интерполяция** | `PlaceholderResolver`, `PlaceholderValidator` | `587c6903` |
+| **Две зоны кнопок** | `Choice.kind` (`AUTO`/`MOVE`), `ActionsPanel` | `619781cb` |
 
 **`INPUT` — ввод с шага (пункт 4).**
 Ввод — **не** Action: Action мутирует состояние в момент `onComplete`,
@@ -224,7 +242,8 @@ data class InputSpec(
 | **17** | Кооп-барьеры: `GroupActivity` + `TeamState` + `syncArrivals` | 3–4 | чередование PARALLEL/SYNC | **Фаза 4b** |
 | — | `StatEquals` | **не делать** | выражается через `StatBetween [n,n]` | — |
 
-**Остаток: ~14 дней.** MVP «любой сюжетный квест» (классы A+B) — пункты 4–8 ≈ 4.5 дня.
+**Остаток:** только пункты 13 (экран игры), 17 (Фаза 4b) и маркер цели.
+MVP «любой сюжетный квест» (классы A+B) **закрыт**.
 
 ### 3.2. Почему `CommandLog` стоит раньше `ROLL_RANDOM`
 
@@ -914,6 +933,17 @@ interface Minigame<C, S, M> {
 В зоне действий теперь живут не только соцдействия, но и предметы,
 и в будущем — взаимодействие с игроками в коопе.
 
+### Плейсхолдеры в кнопках
+
+Подпись выбора — такой же авторский текст, поэтому резолв вызывается
+и там: `PlaceholderRenderer.render(label, placeholderContext)` в обеих
+зонах (`QuestActivityScreen.kt:634`, `:698`).
+
+В `corelib.json` проверено на `d0_rules_go` — «(день {day})».
+Тест `ChoiceLabelPlaceholderTest` держит 8 случаев: подстановка,
+подсветка, несколько значений в одной кнопке, неизвестное остаётся
+видимым, ноль — тоже значение.
+
 ### Ловушка при правке JSON
 
 `ConvertTo-Json` переформатирует файл **целиком** (2089/-1146 строк),
@@ -982,7 +1012,7 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
 ```
 # OnCraft — мастер-промт по фазам (v17)
 
-ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 59 модулей, 2304 теста.
+ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 60 модулей, 2559 тестов.
 ПУТЬ: C:\\Users\\User\\IdeaProjects\\oncraft. Терминал: PowerShell 5.1, UTF-8.
 
 ## ГЛОБАЛЬНЫЕ ИНВАРИАНТЫ (в каждый промт)
@@ -1136,6 +1166,16 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
   квест не потребует того же.
 - **Проверку ставить в движке, не только в UI.** `choiceId`/ввод приходят
   из клиента и недоверенны.
+- **Правка JSON — только построчно.** `ConvertFrom-Json | ConvertTo-Json`
+  переписывает файл целиком (в `corelib.json` — 3235 строк диффа при правке трёх),
+  а `Set-Content -Encoding UTF8` в PowerShell 5.1 добавляет **BOM**, и Jackson
+  падает: `Unexpected character 0xfeff`. Правильно — `ReadAllLines` +
+  `UTF8Encoding($false)` + `WriteAllLines`.
+- **Правя значение в JSON, читай его глазами после записи.** Вставка через
+  `LastIndexOf('"')` попала не в `text`, а в `nextStepId`: шаг стал
+  `"d1_morning (день {day})"` — сломанная ссылка, и два UI-теста упали
+  с «шаг d1_morning отсутствует в Activity». Поймал только прогон;
+  `json.load` такой дефект **не видит** — файл остаётся валидным.
 
 ### 9.2. Тесты, покрывающие сделанное
 
@@ -1152,31 +1192,40 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `StepObjectiveTest` | 10 | подписи цели без Compose, пустой `text` — fallback |
 | `NextConditionTest` | 11 | безусловный переход, true/false, флаг из `onComplete`, остановка, терминал |
 | `InputTest` | 15 | `InputSpec.normalize` (обрезка, `maxLength`, мусор), числа → `questStats`, текст → `stringStats`, гейтинг `StringEquals`/`StatBetween`, регистр, старый сейв |
+| `ChoiceZoneSplitTest` | 9 | `AUTO`/`MOVE`, старый JSON без `kind`, **сумма зон равна списку** |
+| `ChoiceLabelPlaceholderTest` | 8 | плейсхолдеры **в подписи кнопки**: подстановка, подсветка, несколько значений, ноль |
+| `PlaceholderHighlightReachTest` | 8 | подсветка доходит до `TerminalEntry`; нарезка под печать не теряет стили |
+| `RealContentPlaceholderTest` | 3 | валидатор на **реальном контенте** + контроль с внедрённой опечаткой |
+| `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |
+| `WeeklyResetTest` / `TickStatTest` | 9 / 9 | сброс только на границе недели; тик только при первом входе |
+| `MechanicsIsolationTest` | 8 | квест без `SLEEP` не получает `burnout` |
+| `RollRandomTest` / `QuestCommandLogTest` | 9 / 5 | seeded-ролл, команды в логе |
+| `AttemptLogTest` | 12 | нумерация, cooldown, старый сейв |
+| `StepSyncTest` | 9 | `syncSatisfied`, соло-паритет |
 
-Итого по Фазе 5: **57 тестов**.
+Итого по Фазе 5–6: **~290 тестов** в перечисленных файлах; весь проект — **2559**.
 
 **Тесты «на дурака»:**
 - `locked choice is rejected even when its id is sent directly` — прямой вызов с
   заблокированным id не продвигает квест;
 - `locked choice does not apply its onComplete actions` — побочные действия не уходят в очередь;
 - `ItemHeld without provider is false not true` — без провайдера блокируем, а не открываем;
-- в цикле: повторный выбор отвергается и **счётчик не растёт**.
+- в цикле: повторный выбор отвергается и **счётчик не растёт**;
+- `unknown outcome changes nothing` — клиент не может «выиграть» квест подделкой исхода;
+- `split preserves every choice` — сумма двух зон равна исходному списку кнопок;
+- `validator reports a typo in a copy of real content` — валидатор ловит опечатку в копии живого файла.
 
 ### 9.3. Тесты, которые ещё нужны
 
-| # | Тест | Что ловит |
-|---|---|---|
-| 1 | `INPUT` верный/неверный код | ввод |
-| 2 | `CHECK_LOCATION` true/false | пространство |
-| 3 | `FRESH → STALE` через `freshDays`, в логе `QUEST_STAGE` | стадия |
-| 4 | Повторный `ADVANCE_DAY` в том же дне не двигает стадию | идемпотентность |
-| 5 | `Minigame`: `initial → legalMoves → apply → outcome=Win` | контракт |
-| 6 | `BomberGame`: ветер 10 → снос ровно 1 сектор | правила из конфига |
-| 7 | `BomberGame`: Д2 + сейсмический → `Lose` | hazard |
-| 8 | `resources: []` → `burnout` не появляется за прогон | **страж универсальности** |
-| 9 | `LayerRulesTest`: `:minigame-*` не импортирует `:activity-model` | слои |
+Блок закрыт: все пункты ниже реализованы и покрыты — `InputTest`,
+`StageAndLocationTest`, `BomberGameTest`, `MechanicsIsolationTest`, `TickStatTest`.
 
-Тест 8 — самый важный: доказывает, что движок **не навязывает** механики.
+Остаётся только то, что ждёт Фазы 4b: барьер `SYNC` с `syncArrivals`
+(сейчас есть только `syncSatisfied` и тест соло-паритета).
+
+`MechanicsIsolationTest` — **страж универсальности**: доказывает,
+что движок **не навязывает** механики. `LayerRulesTest` держит
+слои мини-игр в обе стороны.
 
 ### 9.2.1. Урок: измеряющий тест должен утверждать о числах, а не о времени
 
@@ -1229,9 +1278,11 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 3 | Условный текст `{if flag:x}…{/if}` | парсер плейсхолдеров готов; нужен слой блоков |
 | 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
 | 5 | `resources`/`socialEnabled` как гейт валидатора | модель есть; осталось ругаться на невыключенные механики |
-| 6 | **Две зоны экрана**: движение ↔ взаимодействие | часть 6.0 — развести `chatLog` и `sceneText` по панелям |
+| 5a | **Валидатор битых `nextStepId`** | инцидент 2026-10-27: JSON валиден, но ссылка сломана — ловилось только прогоном |
+| 6 | **Две зоны э��рана**: движение ↔ взаимодействие | часть 6.0 — **кнопки разведены** (`619781cb`); осталось развести **контент** |
 | ~~7~~ | ~~Подсветка в `TerminalStream`~~ | ✅ сделано: `TerminalEntry.rich` + `sceneRich` |
 | ~~8~~ | ~~`PlaceholderValidator` в `runValidators`~~ | ✅ сделано: `RegistrySlices.runValidators` |
+| ~~9~~ | ~~Плейсхолдеры в подписях кнопок~~ | ✅ сделано: `ChoiceLabelPlaceholderTest` |
 
 ---
 
@@ -1253,3 +1304,5 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2026-10-27 | **Аудит по коду**: 2539 тестов, 60 модулей; найдены 3 блокера (§6.0, §9.5) |
 | 2026-10-27 | Решение 6.0: две зоны (движение / взаимодействие), а не два `Screen` |
 | 2026-10-27 | **Аудит закрыт**: подсветка дошла до `TerminalStream`; `PlaceholderValidator` в `runValidators` |
+| 2026-10-27 | **Две зоны кнопок**: `Choice.kind` (`AUTO`/`MOVE`), `SocialWizardPanel` → `ActionsPanel` |
+| 2026-10-27 | Плейсхолдеры в подписях кнопок; документ сверен, счётчики обновлены до 2559 / 60 |
