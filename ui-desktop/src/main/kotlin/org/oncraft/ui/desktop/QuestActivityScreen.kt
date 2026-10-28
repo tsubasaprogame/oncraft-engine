@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import org.oncraft.activity.model.PanelConfig
 // ACTIVITY Фаза 6: подстановка значений состояния в текст.
 import org.oncraft.activity.model.PlaceholderResolver
+import org.oncraft.ui.desktop.text.PlaceholderRenderer
 import org.oncraft.ui.desktop.text.PlayerPlaceholderContext
 import org.oncraft.ui.desktop.activity.ImageView
 import org.oncraft.ui.desktop.activity.ViewSwitcher
@@ -265,9 +266,13 @@ fun QuestActivityScreen(
             day = currentDay,
         )
     }
-    val resolvedSceneBound: String? = remember(resolvedScene, placeholderContext) {
-        resolvedScene?.let { PlaceholderResolver.resolve(it, placeholderContext).plain }
-    }
+    val resolvedSceneBound: androidx.compose.ui.text.AnnotatedString? =
+        remember(resolvedScene, placeholderContext) {
+            // ACTIVITY Фаза 6: подсветка обязана дойти до экрана.
+            // Раньше здесь брался `.plain` и `FragmentKind` терялся —
+            // текст подставлялся, но все значения были одного цвета.
+            resolvedScene?.let { PlaceholderRenderer.render(it, placeholderContext) }
+        }
 
     // ═══════════════════════════════════════════
     // ACTIVITY Фаза 4a: выбор вёрстки.
@@ -324,7 +329,9 @@ fun QuestActivityScreen(
                     org.oncraft.activity.model.PanelType.TEXT -> Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val sceneText = (resolvedSceneBound ?: currentStep?.sceneText)
+                        val sceneRich = resolvedSceneBound
+                            ?.takeIf { it.text.isNotBlank() }
+                        val sceneText = (sceneRich?.text ?: currentStep?.sceneText)
                             ?.takeIf { it.isNotBlank() }
                         if (sceneText != null) {
                             key(sceneText) {
@@ -336,6 +343,7 @@ fun QuestActivityScreen(
                                     sceneText = sceneText,
                                     voiceText = null,
                                     systemText = null,
+                                    sceneRich = sceneRich,
                                 )
                             }
                         } else {
@@ -431,10 +439,11 @@ fun QuestActivityScreen(
                 // 2. Сцена (variant-строка по флагам приоритетнее Step.sceneText).
                 // TD-231: если открыт Архив голосов — он ЗАМЕНЯЕТ сцену.
                 // loreText вычисляется всегда (см. выше), здесь только выбор источника.
+                val sceneRich = if (showLoreArchive.value) null else resolvedSceneBound
                 val sceneText = if (showLoreArchive.value) {
                     loreText
                 } else {
-                    (resolvedSceneBound ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
+                    (sceneRich?.text ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
                 }
 
                 // 3. Голоса n0de и compiler БОЛЬШЕ НЕ ИДУТ в терминал (TD-225).
@@ -476,6 +485,7 @@ fun QuestActivityScreen(
                             sceneText = sceneText,
                             voiceText = voiceText,
                             systemText = systemText,
+                            sceneRich = sceneRich,
                         )
                     }
                 } else {
@@ -825,6 +835,8 @@ fun TerminalStream(
     sceneText: String?,
     voiceText: String?,
     systemText: String?,
+    /** Раскрашенный вариант [sceneText]; `null` — рисуем как обычную строку. */
+    sceneRich: androidx.compose.ui.text.AnnotatedString? = null,
 ) {
     // Блоки текущего дня — в порядке появления.
     // TD-179: remember БЕЗ currentDay — иначе при смене дня список
@@ -866,7 +878,15 @@ fun TerminalStream(
     // Какие блоки относятся к текущему шагу.
     val newEntries = buildList {
         if (ambientText != null) add(TerminalEntry("$currentDay:ambient", ambientText, Color(0xFF8FA3B8), 15.sp))
-        if (sceneText != null) add(TerminalEntry("$currentDay:${stepId ?: "?"}:scene", sceneText, Color.White, 16.sp))
+        if (sceneText != null) add(
+            TerminalEntry(
+                "$currentDay:${stepId ?: "?"}:scene",
+                sceneText,
+                Color.White,
+                16.sp,
+                rich = sceneRich,
+            )
+        )
         if (voiceText != null) add(TerminalEntry("$currentDay:${stepId ?: "?"}:voices", voiceText, Color(0xFFB0C4DE), 15.sp))
         if (systemText != null) add(TerminalEntry("$currentDay:${stepId ?: "?"}:system", systemText, Color(0xFFFFB74D), 14.sp))
     }
@@ -1215,7 +1235,12 @@ private fun TerminalEntryView(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = entry.text.take(cursor.intValue),
+                    // ACTIVITY Фаза 6: если у блока есть разметка — печатаем её.
+                    // `subSequence` режет `AnnotatedString` вместе со стилями,
+                    // поэтому подсветка не слетает на середине печати.
+                    text = entry.rich
+                        ?.subSequence(0, cursor.intValue.coerceAtMost(entry.text.length))
+                        ?: androidx.compose.ui.text.AnnotatedString(entry.text.take(cursor.intValue)),
                     color = if (dimmed) entry.color.copy(alpha = 0.55f) else entry.color,
                     fontSize = entry.fontSize,
                     lineHeight = entry.fontSize * 1.15f,
@@ -1233,6 +1258,16 @@ data class TerminalEntry(
     val text: String,
     val color: Color,
     val fontSize: androidx.compose.ui.unit.TextUnit,
+    /**
+     * ACTIVITY Фаза 6: размеченный вариант текста, если в нём были
+     * плейсхолдеры. `null` — обычная строка, рисуется как раньше.
+     *
+     * Текст хранится дважды намеренно: `text` нужен для сравнения
+     * при добавлении блоков (`it.text == entry.text`, :906) и для
+     * `blockId`. Переводить всё на `AnnotatedString` значило бы менять
+     * ещё и ключи дедупликации — риск без пользы.
+     */
+    val rich: androidx.compose.ui.text.AnnotatedString? = null,
 )
 
 /**
