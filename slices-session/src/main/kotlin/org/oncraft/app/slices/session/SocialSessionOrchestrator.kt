@@ -85,11 +85,24 @@ class SocialSessionOrchestrator(
             // записываем только если он ещё не обнулён (см. вызов с передачей
             // PendingChat ниже).
             val newLog = (act.chatLog + messages).takeLast(CHAT_LOG_LIMIT)
-            state.copy(
-                activities = state.activities.copy(
-                    active = state.activities.active + (activityId to act.copy(chatLog = newLog))
-                )
+            val updated = state.activities.copy(
+                active = state.activities.active + (activityId to act.copy(chatLog = newLog))
             )
+            // ACTIVITY Фаза 4b: в коопе писать надо в ЛИЧНУЮ ДОСКУ.
+            //
+            // `stateOfGroup` читает `group.stateOf(playerId)`, а не
+            // `activities`, поэтому без этой ветки сообщения уходили бы
+            // в состояние, которое в коопе никто не читает — игрок
+            // видел бы анимацию набора без своего пузыря в чате.
+            val group = state.group
+            if (group == null) {
+                state.copy(activities = updated)
+            } else {
+                state.copy(
+                    activities = updated,
+                    group = group.withStateOf(playerEngine.playerId, updated, forceCoop = true),
+                )
+            }
         }
         pendingChat = null
         return ok
@@ -419,12 +432,25 @@ class SocialSessionOrchestrator(
                 )
 
                 applied = true
-                state.copy(
-                    flags = socialApplied.flags + extraFlags,
-                    activities = state.activities.copy(
-                        active = state.activities.active + (activityId to updatedActivity)
-                    )
+                val updated = state.activities.copy(
+                    active = state.activities.active + (activityId to updatedActivity)
                 )
+                // ACTIVITY Фаза 4b: та же ветка, что у чата —
+                // в коопе писать в личную доску, иначе изменения
+                // соцдействия не увидят `stateOfGroup`.
+                val group = state.group
+                if (group == null) {
+                    state.copy(
+                        flags = socialApplied.flags + extraFlags,
+                        activities = updated,
+                    )
+                } else {
+                    state.copy(
+                        flags = socialApplied.flags + extraFlags,
+                        activities = updated,
+                        group = group.withStateOf(playerEngine.playerId, updated, forceCoop = true),
+                    )
+                }
             }
         } catch (e: Exception) {
             return Result.failure(e)

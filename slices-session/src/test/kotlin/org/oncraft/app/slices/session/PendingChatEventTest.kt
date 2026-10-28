@@ -44,9 +44,18 @@ class PendingChatEventTest {
         val assignment = text.indexOf("pendingChat = PendingChat(")
         assertTrue(assignment > 0, "присваивание pendingChat должно существовать")
 
-        // Ищем вызов уведомления в пределах 2000 символов после присваивания:
-        // между ними лежит обновление questStats, но не больше.
-        val tail = text.substring(assignment, minOf(text.length, assignment + 2000))
+        // Ищем вызов уведомления в пределах ТЕЛА МЕТОДА, а не по числу
+        // символов.
+        //
+        // Раньше здесь стоял лимит 2000 символов, и любая правка между
+        // присваиванием и вызовом ломала тест, хотя свойство не менялось:
+        // зеркалирование записи в доску группы (ACTIVITY Фаза 4b) добавило
+        // 159 символов и тест упал при живом уведомлении.
+        val methodEnd = run {
+            val next = text.indexOf("\n    }", assignment)
+            if (next < 0) text.length else next
+        }
+        val tail = text.substring(assignment, methodEnd)
 
         assertTrue(
             tail.contains("playerEngine.updateActive") || tail.contains("eventBus?.publish"),
