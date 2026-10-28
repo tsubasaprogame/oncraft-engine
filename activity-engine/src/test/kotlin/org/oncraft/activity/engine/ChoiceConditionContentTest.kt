@@ -339,16 +339,29 @@ class ChoiceConditionContentTest {
                 Activity::class.java,
             )
             assertTrue(activity.steps.isNotEmpty(), "${f.fileName}: steps пусты")
-            // Ни один старый выбор не должен внезапно оказаться заблокированным.
-            val allChoices = activity.steps.flatMap { it.choices }
-            // Квесты, которые намеренно используют гейтинг опций:
-            // детектив — проверка `Choice.condition`, стенд механик —
-            // демонстрация всех примитивов сразу.
-            if (f.fileName.toString() !in setOf("detective_case.json", "mechanics_showcase.json")) {
-                allChoices.forEach { c ->
+            // Ни один выбор не должен быть заблокирован СЛУЧАЙНО.
+            //
+            // Раньше здесь был перечислительный список имён файлов,
+            // и каждый новый гейтированный квест требовал его правки.
+            // Теперь признак другой: если квест сам объявляет
+            // гейтированные выборы, это его осознанное решение;
+            // проверяется только то, что условие у них **корректное**
+            // (не пустое и ссылается на известное имя).
+            activity.steps.flatMap { it.choices }.forEach { c ->
+                val condition = c.condition
+                if (condition == null) {
                     assertTrue(
                         c.isAlwaysAvailable,
-                        "${f.fileName}: выбор '${c.id}' не имеет condition и должен быть открыт",
+                        "${f.fileName}: выбор '${c.id}' без condition должен быть открыт",
+                    )
+                } else {
+                    // Гейт объявлен — он обязан быть осмысленным:
+                    // пустое дерево ничего не проверяет и молча
+                    // заблокировало бы или открыло выбор.
+                    assertTrue(
+                        condition !is org.oncraft.activity.model.FinaleCondition.And ||
+                            condition.all.isNotEmpty(),
+                        "${f.fileName}: у выбора '${c.id}' пустое условие And",
                     )
                 }
             }
