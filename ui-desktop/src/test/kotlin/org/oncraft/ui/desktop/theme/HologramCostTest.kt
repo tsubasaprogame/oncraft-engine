@@ -87,4 +87,19 @@ class HologramCostTest {
         println("Сетка из ${slots.size} слотов с гранями: $ops вызовов")
         assertTrue(ops < 5000, "С гранями сетка должна остаться в бюджете: $ops")
     }
+
+    @Test
+    fun `faces cost under five percent even if every model had them`() {
+        // Верхняя граница: у всех 12 слотов по шесть граней.
+        // Сейчас грани есть только у реактора, но решение «включать
+        // в сетке» должно выдерживать и полное покрытие.
+        val without = HologramCost.gridOps(typicalGrid(), withFaces = false)
+        val worstCase = without + typicalGrid().size * 6
+
+        println("Худший случай (6 граней × 12 слотов): $worstCase вызовов")
+        assertTrue(
+            worstCase < without * 1.05,
+            "Даже при полном покрытии прирост под 5%: $without -> $worstCase",
+        )
+    }
 }

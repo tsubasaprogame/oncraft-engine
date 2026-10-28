@@ -247,6 +247,7 @@ Z-buffer недоступен — только painter's algorithm. Для вы�
 | `boxFaces()` — шесть граней куба | `Wire3D.kt` |
 | Backface culling + painter's | `buildFrame`: `.filter { normal.z >= -1e-4f }.sortedBy { avgZ }` |
 | `drawPath` + `Fill` до линий | `HologramIcon.kt` |
+| Заливка включена в сетке маркета | `MarketScreen.kt` — `withFaces = true` |
 | Замер кадра (FPS) | `SystemMapView` → `RenderStats.frameMillis` |
 
 ### Замер стоимости сетки — **цифра есть**
