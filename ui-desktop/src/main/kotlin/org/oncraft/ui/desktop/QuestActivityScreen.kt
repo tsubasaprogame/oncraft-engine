@@ -329,10 +329,32 @@ fun QuestActivityScreen(
                     org.oncraft.activity.model.PanelType.TEXT -> Column(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val sceneRich = resolvedSceneBound
+                        // ACTIVITY Фаза 6: в панельном режиме Архив n0de
+                        // раньше был НЕДОСТУПЕН — переключатель жил только
+                        // в fallback-раскладке, а `corelib` идёт через панели.
+                        // Голоса n0de при этом из чата отфильтрованы (TD-225),
+                        // то есть игрок их не видел вообще.
+                        if (loreText != null) {
+                            SoundButton(
+                                onClick = { showLoreArchive.value = !showLoreArchive.value },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            ) {
+                                Text(
+                                    if (showLoreArchive.value) "← Вернуться к сцене" else "Прочитать архив n0de",
+                                    color = Color(0xFF8FA3B8),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+
+                        val archiveShown = showLoreArchive.value && loreText != null
+                        val sceneRich = if (archiveShown) null else resolvedSceneBound
                             ?.takeIf { it.text.isNotBlank() }
-                        val sceneText = (sceneRich?.text ?: currentStep?.sceneText)
-                            ?.takeIf { it.isNotBlank() }
+                        val sceneText = if (archiveShown) {
+                            loreText
+                        } else {
+                            (sceneRich?.text ?: currentStep?.sceneText)?.takeIf { it.isNotBlank() }
+                        }
                         if (sceneText != null) {
                             key(sceneText) {
                                 TerminalStream(
