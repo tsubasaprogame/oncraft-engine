@@ -854,6 +854,46 @@ class ActivityEngine(
     }
 
     /**
+     * ACTIVITY Фаза 4b: пройден ли барьер `sync`-шага.
+     *
+     * **Единственная** точка ответа на вопрос «можно ли идти дальше»
+     * для точек сбора. Второй способ означал бы два источника правды
+     * для одного решения.
+     *
+     * Соло даёт `true` без обращения к группе: у одиночного игрока
+     * группа не создаётся вообще.
+     *
+     * @param group состояние группы или `null` в соло
+     * @param elapsedTicks сколько тиков уже стоим на шаге
+     * @param idlePlayerIds кто простаивал — для политики `WAIT_WITH_KICK`
+     */
+    fun isSyncSatisfied(
+        activity: Activity,
+        active: ActiveActivity,
+        group: org.oncraft.activity.model.GroupActivity? = null,
+        acceptedPlayers: Set<String> = emptySet(),
+        elapsedTicks: Int = 0,
+        idlePlayerIds: Set<String> = emptySet(),
+    ): Boolean {
+        val step = activity.stepById(active.currentStepId) ?: return true
+        if (!step.isSyncPoint) return true
+
+        // Соло: барьера нет — тот же контракт, что в `syncSatisfied`.
+        if (group == null || group.isSolo) return true
+
+        val accepted = acceptedPlayers.ifEmpty { group.boards.keys }
+        if (accepted.isEmpty()) return true
+
+        val arrived = group.arrivalsAt(step.id).count { it in accepted }
+        return step.syncSatisfied(
+            arrived = arrived,
+            accepted = accepted.size,
+            elapsedTicks = elapsedTicks,
+            idlePlayerIds = idlePlayerIds,
+        )
+    }
+
+    /**
      * ACTIVITY Фаза 5: куда ведёт условный автопереход шага.
      *
      * Возвращает `null`, если условие ложно и `nextOnFalse` не задан —

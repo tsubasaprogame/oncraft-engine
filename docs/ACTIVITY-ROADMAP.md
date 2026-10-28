@@ -435,6 +435,29 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 `WAIT_ALL` + общий `questStats` на sync-шаге покрывает большинство сценариев
 («все собрались, капитан решает»).
 
+### 3.5.5a. Политика барьера — три режима, все в данных
+
+`SyncPolicy` на шаге задаёт, **что делать, если пришли не все**:
+
+```json
+{ "sync": true, "syncPolicy": { "mode": "WAIT_WITH_KICK", "kickIdleTicks": 3 } }
+```
+
+| Режим | Сценарий | Поведение |
+|---|---|---|
+| `WAIT_ALL` | «собрались у сейфа» | ждёт всех; с `timeoutTicks > 0` — таймаут |
+| `WAIT_WITH_TIMEOUT` | «облава через три хода» | идём без опоздавших, но никто не выкинут |
+| `WAIT_WITH_KICK` | «турнир» | выкинутые перестают считаться — барьер **пересчитывается** |
+
+**Дефолт:** `WAIT_ALL` без таймаута — ровно поведение до политики.
+Старый контент не знает про поле и работает как раньше.
+
+**Единственная точка ответа:** `ActivityEngine.isSyncSatisfied`. Второй
+способ спросить «можно идти?» дал бы два источника правды.
+
+**Соло-паритет:** при `accepted <= 1` любой режим даёт `true`.
+Это закреплено и в старом `StepSyncTest`, и в новом `SyncPolicyTest`.
+
 ### 3.5.6. Что делать
 
 1. ✅ **Сделано (пункт 16):** `Step.sync: Boolean = false` + `syncSatisfied(arrived, accepted)`
@@ -496,7 +519,7 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 |---|---|---|---|
 | 1 | `playerId` из `MultiplayerState.localPlayerId` вместо литерала | 0.5 | ✅ `LocalPlayerIdConsistencyTest` (4) |
 | 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | ✅ `GroupActivity` + `GroupActivityTest` (13) |
-| 3 | `syncArrivals` в `boards` | 0.5 | барьер считает |
+| 3 | `syncArrivals` в `boards` | 0.5 | ✅ `isSyncSatisfied` + `SyncPolicy` (`SyncPolicyTest`, 16) |
 | 4 | `teamSum` учитывает напарников | 0.5 | `TeamSumAtLeast` работает в коопе |
 | 5 | `WAIT_ALL` + правило активности | 0.5 | sync-шаг ждёт всех |
 | 6 | Политика отвала (таймаут) | 0.5 | — |
