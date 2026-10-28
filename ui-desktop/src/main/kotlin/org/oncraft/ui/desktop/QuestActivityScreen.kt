@@ -108,6 +108,12 @@ fun QuestActivityScreen(
     onCompleteMinigame: (outcome: String) -> Unit = {},
     finaleResult: FinaleResult?,
     playerFlags: Set<String> = emptySet(),
+    /**
+     * ACTIVITY Фаза 4b: состояние группы для вкладки «ОБЩЕЕ».
+     *
+     * `null` в соло — переключатель вкладок тогда не рисуется вообще.
+     */
+    playerGroup: org.oncraft.activity.model.GroupActivity? = null,
     // ACTIVITY Фаза 6: источники для подстановки в текст.
     // Переданы отдельными параметрами, а не PlayerState: экран не должен
     // зависеть от всего мира игрока ради двух чисел.
@@ -773,14 +779,21 @@ fun QuestActivityScreen(
                     .border(1.dp, Color(0xFF3E5063), RoundedCornerShape(8.dp)) // Добавили рамку
                     .padding(12.dp)
             ) {
-                if (statConfig != null) {
-                    QuestStatsBar(
-                        active = active,
-                        statConfig = statConfig,
-                        currentDay = currentDay,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                // ACTIVITY Фаза 4b: переключатель ЛИЧНОЕ/ОБЩЕЕ.
+                // В соло переключателя нет — `GroupPanel` сам его скрывает.
+                org.oncraft.ui.desktop.world.GroupPanel(
+                    group = playerGroup,
+                    personal = {
+                        if (statConfig != null) {
+                            QuestStatsBar(
+                                active = active,
+                                statConfig = statConfig,
+                                currentDay = currentDay,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                )
             }
         }
     }
