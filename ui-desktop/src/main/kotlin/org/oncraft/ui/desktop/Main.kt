@@ -265,6 +265,29 @@ private fun OnCraftApp(
                     appState.refreshPlayer()
                 }
             }
+
+            // ACTIVITY Фаза 6: подсказка квеста → маркер на карте.
+            //
+            // Событие несёт намерение, а не команду экрану: карта сама
+            // решает, как рисовать. Система сверяется с текущей внутри
+            // `showQuestMarker` — маркер в другой системе не поставится.
+            if (event is org.oncraft.event.model.QuestHintEvent) {
+                val marker = org.oncraft.ui.desktop.world.QuestMarker.from(event)
+                if (marker != null) {
+                    scope.launch {
+                        val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
+                        if (gs != null) worldState.showQuestMarker(marker, gs.currentSystemId)
+                    }
+                }
+            }
+
+            // Квест закончился — маркер больше неактуален:
+            // стрелка к пройденному квесту хуже, чем её отсутствие.
+            if (event is org.oncraft.event.model.QuestCompletedEvent ||
+                event is org.oncraft.event.model.QuestFailedEvent
+            ) {
+                worldState.clearQuestMarker()
+            }
         })
         onDispose { unsub() }
     }

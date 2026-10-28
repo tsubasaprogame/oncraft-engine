@@ -31,6 +31,28 @@ internal class SystemViewState {
     /** id цели боя (корабль). Показывается в панели цели. */
     var combatTarget: String? by mutableStateOf(null)
 
+    /**
+     * ACTIVITY Фаза 6: маркер цели квеста на карте.
+     *
+     * `null` — подсказки нет. Сбрасывается при смене системы и при
+     * закрытии квеста: маркер, ведущий в уже пройденный квест, хуже
+     * отсутствующего.
+     */
+    var questMarker: QuestMarker? by mutableStateOf(null)
+        private set
+
+    /** Поставить маркер; система сверяется с текущей. */
+    fun showQuestMarker(marker: QuestMarker, currentSystemId: String): Boolean {
+        if (marker.systemId != currentSystemId) return false
+        questMarker = marker
+        return true
+    }
+
+    /** Убрать маркер (квест закрыт или сменилась система). */
+    fun clearQuestMarker() {
+        questMarker = null
+    }
+
     /** Выстрелы текущего разрешения хода — для отрисовки траекторий. */
     var combatShots: List<Shot> by mutableStateOf(emptyList())
 
@@ -214,7 +236,7 @@ internal class SystemViewState {
  *
  * Показывается в HUD, чтобы отлаживать живой мир глазами, а не по stderr.
  */
-data class TransferNotice(
+    data class TransferNotice(
     /** Краткое имя корабля/роль — то, что узнаёт игрок. */
     val shipLabel: String,
     /** Куда ушёл (например `sirius`); null — исчез за границей. */

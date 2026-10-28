@@ -20,7 +20,9 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
     JsonSubTypes.Type(value = QuestCompletedEvent::class, name = "quest.completed"),
     JsonSubTypes.Type(value = QuestFailedEvent::class, name = "quest.failed"),
     JsonSubTypes.Type(value = LocationEnteredEvent::class, name = "quest.location_entered"),
-    JsonSubTypes.Type(value = TransitionChosenEvent::class, name = "quest.transition_chosen"),
+        JsonSubTypes.Type(value = TransitionChosenEvent::class, name = "quest.transition_chosen"),
+        // ACTIVITY Фаза 6: маркер цели на карте системы.
+        JsonSubTypes.Type(value = QuestHintEvent::class, name = "quest.hint"),
     // Player
     JsonSubTypes.Type(value = CreditsChangedEvent::class, name = "player.credits_changed"),
     JsonSubTypes.Type(value = ItemAddedEvent::class, name = "player.item_added"),
