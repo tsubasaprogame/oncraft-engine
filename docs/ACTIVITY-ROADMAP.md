@@ -14,8 +14,8 @@
 > **фазы 0–3 полностью**, Фаза 4a — частично; **4b, 5, 6, 7 — пострелиз**.
 >
 > **Последняя сверка с кодом:** 2026-10-27. Все утверждения ниже проверены
-> чтением файлов, а не по памяти. Текущее состояние: **2559 тестов, 0 падений,
-> 60 модулей** (было 2539 тестов и 60 модулей на момент аудита).
+> чтением файлов, а не по памяти. Текущее состояние: **2642 теста, 0 падений,
+> 60 модулей**.
 
 ---
 
@@ -1032,7 +1032,7 @@ ImageView читает `currentStep.imageId` → `content/images/manifest.json` 
 ```
 # OnCraft — мастер-промт по фазам (v17)
 
-ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 60 модулей, 2559 тестов.
+ПРОЕКТ: Kotlin 2.1.20, JVM 17, Gradle 8.13, 60 модулей, 2642 теста.
 ПУТЬ: C:\\Users\\User\\IdeaProjects\\oncraft. Терминал: PowerShell 5.1, UTF-8.
 
 ## ГЛОБАЛЬНЫЕ ИНВАРИАНТЫ (в каждый промт)
@@ -1230,7 +1230,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `AttemptLogTest` | 12 | нумерация, cooldown, старый сейв |
 | `StepSyncTest` | 9 | `syncSatisfied`, соло-паритет |
 
-Итого по Фазе 5–6: **~290 тестов** в перечисленных файлах; весь проект — **2559**.
+Итого по Фазе 5–6: **~330 тестов** в перечисленных файлах; весь проект — **2642**.
 
 **Тесты «на дурака»:**
 - `locked choice is rejected even when its id is sent directly` — прямой вызов с
@@ -1295,20 +1295,28 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | Рост `ActivityEngine` | новые примитивы — `when`-ветки по 5–10 строк; логика в резолверах |
 | Квестовые действия не в реплее | 3.2 — `CommandKind.QUEST_*` обязателен |
 
-### 9.5. Бэклог (не входит в сделанное)
+### 9.5. Бэклог
+
+Всё, что относилось к универсальности квестов, закрыто. Остался **один**
+пункт — и он ждёт не доработки квестов, а новой сущности мира.
 
 | # | Что | Почему отложено |
 |---|---|---|
-| 1 | ~~Экран запуска мини-игры~~ | ✅ `BomberScreen` + `MinigameSession` + загрузчик конфига |
-| 2 | ~~Маркер цели на карте системы~~ | ✅ `QuestHintEvent` + `QuestMarker` + слой в `SystemMapView` |
-| 3 | ~~Условный текст `{if flag:x}…{/if}`~~ | ✅ `PlaceholderResolver.expandConditionals` + валидатор формы |
-| 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
-| 5 | ~~`resources`/`socialEnabled` как гейт валидатора~~ | ✅ `MechanicsValidator` (WARNING; `NO_SLEEP` без `SLEEP` — ERROR) |
-| 5a | ~~Валидатор битых `nextStepId`~~ | ✅ `GraphValidator` + `GraphValidatorTest` (10 тестов) |
-| 6 | **Две зоны экрана**: движение ↔ взаимодействие | часть 6.0 — кнопки и контент разведены (`619781cb`, `5feb8d35`) |
-| ~~7~~ | ~~Подсветка в `TerminalStream`~~ | ✅ сделано: `TerminalEntry.rich` + `sceneRich` |
-| ~~8~~ | ~~`PlaceholderValidator` в `runValidators`~~ | ✅ сделано: `RegistrySlices.runValidators` |
-| ~~9~~ | ~~Плейсхолдеры в подписях кнопок~~ | ✅ сделано: `ChoiceLabelPlaceholderTest` |
+| 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | **Фаза 4b**: нужны `TeamState` и `GroupActivity`. `ActivitySlices` — синглтон на одного игрока, `syncArrivals` некуда положить |
+
+**Закрыто в этой сессии:**
+
+| # | Что | Где |
+|---|---|---|
+| 1 | Экран запуска мини-игры | `BomberScreen` + `MinigameSession` + загрузчик конфига |
+| 2 | Маркер цели на карте системы | `QuestHintEvent` + `QuestMarker` + слой в `SystemMapView` |
+| 3 | Условный текст `{if flag:x}…{/if}` | `PlaceholderResolver.expandConditionals` + валидатор формы |
+| 5 | `resources`/`socialEnabled` как гейт валидатора | `MechanicsValidator` (WARNING; `NO_SLEEP` без `SLEEP` — ERROR) |
+| 5a | Валидатор битых `nextStepId` | `GraphValidator` + `GraphValidatorTest` |
+| 6 | Две зоны экрана | кнопки (`619781cb`) и контент (`2ff7a4cf`) разведены |
+| 7 | Подсветка в `TerminalStream` | `TerminalEntry.rich` + `sceneRich` |
+| 8 | `PlaceholderValidator` в `runValidators` | `RegistrySlices.runValidators` |
+| 9 | Плейсхолдеры в подписях кнопок | `ChoiceLabelPlaceholderTest` |
 
 ---
 
