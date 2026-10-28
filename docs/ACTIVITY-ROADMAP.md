@@ -1219,6 +1219,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `GraphValidatorTest` | 10 | битые `nextStepId`/`nextOnFalse`, воспроизведение инцидента, недостижимые шаги — WARNING |
 | `MinigameSessionTest` | 12 | реестр игр, детерминизм seed, ходы/исход, провод исхода в строку |
 | `ConditionalTextTest` | 13 | `{if flag:x}…{/if}`: показ/скрытие, плейсхолдеры внутри, битые блоки |
+| `MechanicsValidatorTest` | 12 | действие в выключенную механику; `NO_SLEEP` без `SLEEP` — ERROR |
 | `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |
@@ -1301,7 +1302,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2 | Маркер цели на карте системы | нужен `PUBLISH_EVENT(quest.hint)` и поле в `SystemViewState` — другой экран |
 | 3 | ~~Условный текст `{if flag:x}…{/if}`~~ | ✅ `PlaceholderResolver.expandConditionals` + валидатор формы |
 | 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
-| 5 | `resources`/`socialEnabled` как гейт валидатора | модель есть; осталось ругаться на невыключенные механики |
+| 5 | ~~`resources`/`socialEnabled` как гейт валидатора~~ | ✅ `MechanicsValidator` (WARNING; `NO_SLEEP` без `SLEEP` — ERROR) |
 | 5a | ~~Валидатор битых `nextStepId`~~ | ✅ `GraphValidator` + `GraphValidatorTest` (10 тестов) |
 | 6 | **Две зоны экрана**: движение ↔ взаимодействие | часть 6.0 — кнопки и контент разведены (`619781cb`, `5feb8d35`) |
 | ~~7~~ | ~~Подсветка в `TerminalStream`~~ | ✅ сделано: `TerminalEntry.rich` + `sceneRich` |
@@ -1334,3 +1335,4 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2026-10-27 | `GraphValidator`: битые `nextStepId` ловятся при загрузке, а не прогоном |
 | 2026-10-27 | **Экран мини-игры**: `BomberScreen`, мост `MinigameSession`, загрузчик конфига |
 | 2026-10-27 | Условный текст `{if flag:x}…{/if}`; валидатор проверяет форму, не значение |
+| 2026-10-27 | `MechanicsValidator`: действие в выключенную механику не молчит |

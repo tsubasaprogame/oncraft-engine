@@ -21,6 +21,7 @@ import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
 import org.oncraft.content.validator.BlueprintValidator
 import org.oncraft.content.validator.GraphValidator
+import org.oncraft.content.validator.MechanicsValidator
 import org.oncraft.content.validator.PlaceholderValidator
 import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.Severity
@@ -320,6 +321,17 @@ data class RegistrySlices(
                 }
             } catch (e: Exception) {
                 System.err.println("Warning: GraphValidator failed: ${e.message}")
+            }
+
+            // ACTIVITY Фаза 5: согласованность mechanics с содержимым.
+            // Действие с выключенной механикой молча ничего не делает —
+            // автор ищет причину в движке вместо своего JSON.
+            try {
+                activity.all().forEach { act ->
+                    allIssues += MechanicsValidator.validate(act)
+                }
+            } catch (e: Exception) {
+                System.err.println("Warning: MechanicsValidator failed: ${e.message}")
             }
 
             val errors = allIssues.filter { it.severity == Severity.ERROR }
