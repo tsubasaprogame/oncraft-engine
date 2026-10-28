@@ -29,10 +29,39 @@ internal data class Vertex3D(val x: Float, val y: Float, val z: Float)
 /** Ребро — индексы двух вершин в списке модели. */
 internal data class Edge(val start: Int, val end: Int)
 
-/** Готовая модель: вершины и то, какие из них соединять. */
+/**
+ * ACTIVITY Фаза 6: грань — замкнутый контур вершин, который **заливается**.
+ *
+ * ## Почему рёбра не дают граней
+ *
+ * У куба 12 рёбер и 6 граней. По графу рёбер нельзя понять, какие четыре
+ * образуют грань: циклов в кубе много, и большинство из них — не грани.
+ * Поэтому грани описываются явно там, где вершины строятся,
+ * и модель передаёт их вместе с рёбрами.
+ *
+ * ## Зачем [normal], если она меняется при повороте
+ *
+ * Нормаль здесь — **в системе координат модели**. Используется как база
+ * для backface culling и flat shading: после `rotateY` она поворачивается
+ * той же матрицей, что и вершины. Считать её каждый кадр из рёбер
+ * значило бы делать ту же работу заново.
+ */
+internal data class Face(
+    val vertices: List<Int>,
+    val normal: Vertex3D,
+)
+
+/** Готовая модель: вершины, рёбра и грани для заливки. */
 internal data class WireModel(
     val vertices: List<Vertex3D>,
     val edges: List<Edge>,
+    /**
+     * Грани для заливки. Пусто у моделей, где заливка не нужна.
+     *
+     * Дефолт пустой намеренно: старые вызовы `WireModel(v, e)`
+     * продолжают компилироваться и работать как раньше.
+     */
+    val faces: List<Face> = emptyList(),
 )
 
 /**
@@ -88,6 +117,13 @@ internal data class WireFrame(
     val maxX: Float,
     val minY: Float,
     val maxY: Float,
+    /**
+     * ACTIVITY Фаза 6: грани для заливки в координатах канваса.
+     *
+     * Уже отсеяны по обращению и отсортированы от дальних к ближним,
+     * поэтому рендер может рисовать их подряд без дополнительной логики.
+     */
+    val faces: List<Pair<List<Offset>, Float>> = emptyList(),
 ) {
     val centerX: Float get() = (minX + maxX) / 2f
     val centerY: Float get() = (minY + maxY) / 2f
@@ -135,6 +171,27 @@ internal fun buildFrame(
     )
 
     val placed = flat.map(::place)
+
+    // ACTIVITY Фаза 6: грани в координатах канваса.
+    //
+    // 1. Нормаль поворачивается той же матрицей, что и вершины.
+    // 2. Backface culling: камера на +z смотрит в −z, поэтому лицевая
+    //    грань имеет normal.z > 0 (знак обратен привычному — проверять
+    //    на кубе, иначе рисуется изнанка).
+    // 3. Painter's algorithm: от дальних к ближним по средней z.
+    val rotatedFaces = model.faces.map { face ->
+        val normal = rotateY(face.normal, angleRad)
+        val pts = face.vertices.map { placed[it] }
+        val avgZ = face.vertices.map { rotated[it].z }.average().toFloat()
+        Triple(pts, normal, avgZ)
+    }
+        // Полуоткрытый интервал: грань ровно в плоскости обзора
+        // (normal.z == 0) не отбрасывается. Строгое `> 0` у куба
+        // при нулевом угле оставляло одну грань вместо трёх.
+        .filter { (_, normal, _) -> normal.z >= -1e-4f }
+        .sortedBy { (_, _, avgZ) -> avgZ }
+        .map { (pts, normal, _) -> pts to normal.z }
+
     return WireFrame(
         edges = model.edges.map { e -> placed[e.start] to placed[e.end] },
         vertices = placed,
@@ -142,6 +199,7 @@ internal fun buildFrame(
         maxX = placed.maxOf { it.x },
         minY = placed.minOf { it.y },
         maxY = placed.maxOf { it.y },
+        faces = rotatedFaces,
     )
 }
 
@@ -170,6 +228,12 @@ private fun box(
         // Стойки
         0 to 4, 1 to 5, 2 to 6, 3 to 7,
     ).map { (a, b) -> Edge(a, b) }
+
+    // ACTIVITY Фаза 6: грани куба.
+    //
+    // Вершины УЖЕ сгруппированы по четыре: 0-3 задняя, 4-7 передняя.
+    // Обход по часовой стрелке, если смотреть на грань СНАРУЖИ —
+    // так нормаль смотрит наружу, и `flat shading` не выворачивается.
     return v to e
 }
 
@@ -491,6 +555,28 @@ private fun plate(
 }
 
 /**
+ * ACTIVITY Фаза 6: грани куба по уже построенным вершинам.
+ *
+ * Вершины `box()` идут двумя четвёрками — задняя и передняя грань, —
+ * поэтому грани получаются без вывода циклов по рёбрам.
+ *
+ * Порядок обхода **важен**: нормаль считается по правилу правой руки,
+ * и перепутанный обход вывернет грань наизнанку (culling тогда
+ * отсечёт лицевые грани и оставит изнанку).
+ */
+private fun boxFaces(): List<Face> = listOf(
+    // Задняя грань (вершины 0..3) смотрит в -z.
+    Face(listOf(0, 1, 2, 3), Vertex3D(0f, 0f, -1f)),
+    // Передняя грань (4..7) смотрит в +z.
+    Face(listOf(4, 7, 6, 5), Vertex3D(0f, 0f, 1f)),
+    // Боковые: верх, низ, левая, правая.
+    Face(listOf(0, 4, 5, 1), Vertex3D(0f, 1f, 0f)),
+    Face(listOf(2, 6, 7, 3), Vertex3D(0f, -1f, 0f)),
+    Face(listOf(0, 3, 7, 4), Vertex3D(-1f, 0f, 0f)),
+    Face(listOf(1, 5, 6, 2), Vertex3D(1f, 0f, 0f)),
+)
+
+/**
  * Модель по типу слота и тиру.
  *
  * Тир меняет **геометрию**, а не цвет: Mk1 — одна ствол, Mk2 — два, Mk3 —
@@ -699,5 +785,14 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         vertices += vs
         es.forEach { e -> edges += Edge(base + e.start, base + e.end) }
     }
-    return WireModel(vertices, edges)
+
+    // ACTIVITY Фаза 6: грани только у одиночного куба.
+    //
+    // Почему не у всех: у составных моделей (пушка = три бокса, дрон =
+    // капсула + сфера + манипуляторы) грани каждой части лежат в своих
+    // индексах, и без сдвига они заливали бы чужие вершины. Пока грани
+    // нужны только для проверки заливки на одном объекте — честная
+    // граница, а не недоделка.
+    val faces = if (type == SlotType.REACTOR && t == 1) boxFaces() else emptyList()
+    return WireModel(vertices, edges, faces)
 }

@@ -173,6 +173,30 @@ fun HologramIcon(
         // Обвязка чертежа: сетка + осевые всегда, размерные — только
         // под курсором. На 24 слотах размерные линии превратили бы
         // сетку в частокол.
+        // ACTIVITY Фаза 6: заливка граней ПЕРЕД линиями.
+        //
+        // Порядок важен: контур должен лежать поверх заливки, иначе
+        // грани перекроют рёбра и чертёж превратится в пятно.
+        // Грани уже отсеяны по обращению и отсортированы в buildFrame.
+        frame.faces.forEach { (points, normalZ) ->
+            if (points.size >= 3) {
+                val path = Path().apply {
+                    moveTo(points[0].x, points[0].y)
+                    for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+                    close()
+                }
+                // Flat shading: грань, смотрящая прямо на камеру, светлее.
+                // Диапазон узкий намеренно — при широком куб превращается
+                // в пятно из разных цветов.
+                val shade = (0.10f + normalZ.coerceIn(0f, 1f) * 0.18f)
+                drawPath(
+                    path = path,
+                    color = colors.neon.copy(alpha = shade),
+                    style = androidx.compose.ui.graphics.drawscope.Fill,
+                )
+            }
+        }
+
         drawBlueprintDetails(frame, colors.neon, includeDimensions = hovered)
 
         // Свечение — только при наведении.
