@@ -41,17 +41,23 @@ object PlaceholderResolver {
     /**
      * Разобрать [template] с подстановкой значений из [ctx].
      *
+     * Сначала разворачиваются условные блоки (`{if flag:x}…{/if}`), затем
+     * подставляются значения. Порядок важен: блок решает, **что** показывать,
+     * а плейсхолдер — **как**.
+     *
      * Никогда не бросает: любой мусор внутри скобок становится
      * `UNKNOWN`-фрагментом.
      */
     fun resolve(template: String, ctx: PlaceholderContext): ResolvedText {
+        val expansion = expandConditionals(template, ctx)
         val fragments = mutableListOf<ResolvedFragment>()
-        val unknown = mutableListOf<String>()
+        val unknown = expansion.broken.toMutableList()
         val plain = StringBuilder()
+        val source = expansion.text
 
         var i = 0
-        while (i < template.length) {
-            val ch = template[i]
+        while (i < source.length) {
+            val ch = source[i]
             if (ch != OPEN) {
                 plain.append(ch)
                 i++
@@ -65,14 +71,14 @@ object PlaceholderResolver {
             // `{{credits}}` разобрался бы как `{` + плейсхолдер + `}`,
             // то есть подстановка всё равно произошла бы. Поэтому
             // проверяем обе скобки сразу.
-            if (i + 1 < template.length && template[i + 1] == OPEN) {
-                val escapeEnd = findEscapeEnd(template, i + 2)
+            if (i + 1 < source.length && source[i + 1] == OPEN) {
+                val escapeEnd = findEscapeEnd(source, i + 2)
                 if (escapeEnd >= 0) {
                     // Экранирование даёт ЛИТЕРАЛ: `{{credits}}` → `{credits}`,
                     // то есть внешние двойные скобки снимаются, внутренние
                     // остаются как часть текста.
                     plain.append(OPEN)
-                    plain.append(template, i + 2, escapeEnd + 1)
+                    plain.append(source, i + 2, escapeEnd + 1)
                     i = escapeEnd + 2
                     continue
                 }
@@ -82,19 +88,19 @@ object PlaceholderResolver {
                 continue
             }
 
-            val close = template.indexOf(CLOSE, i + 1)
+            val close = source.indexOf(CLOSE, i + 1)
             if (close < 0) {
                 // Незакрытая скобка — не ошибка рендера: остаток текста
                 // пишется как есть.
-                plain.append(template, i, template.length)
-                i = template.length
+                plain.append(source, i, source.length)
+                i = source.length
                 break
             }
 
             // Сбрасываем накопленный авторский текст перед вставкой.
             flushPlain(plain, fragments)
 
-            val raw = template.substring(i + 1, close)
+            val raw = source.substring(i + 1, close)
             val resolved = resolveOne(raw, ctx)
             if (resolved == null) {
                 unknown += "{$raw}"
@@ -202,4 +208,108 @@ object PlaceholderResolver {
             else -> null
         }
     }
+
+    // ══════════════════════════════════════════════════════════════
+    // ACTIVITY Фаза 6: условные блоки `{if flag:x}…{/if}`
+    // ══════════════════════════════════════════════════════════════
+
+    /**
+     * Развернуть условные блоки в тексте.
+     *
+     * Вызывается **до** [resolve]: блок решает, какой кусок текста вообще
+     * существует, а плейсхолдеры внутри уже подставляются обычным путём.
+     * Иначе пришлось бы смешивать две разные задачи в одном цикле.
+     *
+     * ## Синтаксис
+     *
+     * ```
+     * {if flag:lied}Оксана смотрит с подозрением.{/if}
+     * ```
+     *
+     * Поддерживается только `flag`, намеренно: это единственное условие,
+     * которое не требует арифметики и не спорит с `Step.condition`.
+     * «Если кредитов больше 100» уже выражается через шаги и `Choice.condition`,
+     * и второй способ проверки только запутал бы автора.
+     *
+     * ## Почему незакрытый блок нельзя оставлять как есть
+     *
+     * Если `{/if}` потерян, текст после `{if …}` попал бы в плейсхолдер-парсер
+     * как `UNKNOWN`-скобка — игрок увидел бы сырую разметку и не понял
+     * причину. Здесь такая конструкция **отбрасывается целиком** (условие
+     * ложно) и попадает в [ResolvedText.unknown] как маркер ошибки.
+     */
+    fun expandConditionals(template: String, ctx: PlaceholderContext): ConditionalExpansion {
+        val open = "{if "
+        val close = "{/if}"
+        val out = StringBuilder()
+        val broken = mutableListOf<String>()
+        var i = 0
+
+        while (i < template.length) {
+            val start = template.indexOf(open, i)
+            if (start < 0) {
+                out.append(template, i, template.length)
+                break
+            }
+
+            out.append(template, i, start)
+
+            // Ищем конец открывающей скобки ищем после `{if `.
+            val headerEnd = template.indexOf('}', start + open.length)
+            val end = template.indexOf(close, start)
+
+            if (headerEnd < 0 || end < 0 || headerEnd > end) {
+                // Незакрытая или битая конструкция: выбрасываем её вместе
+                // с остатком — честнее, чем показать сырую разметку.
+                broken += template.substring(start, minOf(template.length, start + 40))
+                i = template.length
+                break
+            }
+
+            val condition = template.substring(start + open.length, headerEnd).trim()
+            val body = template.substring(headerEnd + 1, end)
+            val keep = evaluateCondition(condition, ctx)
+
+            if (keep == true) out.append(body)
+            if (keep == null) broken += "{if $condition}"
+
+            i = end + close.length
+        }
+
+        return ConditionalExpansion(text = out.toString(), broken = broken)
+    }
+
+    /**
+     * Значение условия блока.
+     *
+     * `null` — условие не распознано или данных нет: блок не показывается,
+     * но и не считается выполненным. Молчаливое `true` показало бы
+     * секретный текст при любой опечатке.
+     */
+    private fun evaluateCondition(condition: String, ctx: PlaceholderContext): Boolean? {
+        val colon = condition.indexOf(':')
+        if (colon < 0) return null
+        val kind = condition.substring(0, colon).trim()
+        val arg = condition.substring(colon + 1).trim()
+        if (arg.isEmpty()) return null
+
+        return when (kind) {
+            "flag" -> ctx.flag(arg)
+            "item" -> ctx.item(arg)?.let { it > 0 }
+            else -> null
+        }
+    }
+}
+
+/**
+ * Результат [PlaceholderResolver.expandConditionals].
+ *
+ * @param text текст без условных блоков
+ * @param broken битые условия — для валидатора и диагностики
+ */
+data class ConditionalExpansion(
+    val text: String,
+    val broken: List<String> = emptyList(),
+) {
+    val hasBroken: Boolean get() = broken.isNotEmpty()
 }
