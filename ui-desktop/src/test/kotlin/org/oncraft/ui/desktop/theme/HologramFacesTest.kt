@@ -44,15 +44,10 @@ class HologramFacesTest {
     }
 
     @Test
-    fun `other models have no faces yet`() {
-        // Честная граница: у составных моделей индексы частей не сдвинуты.
-        listOf(
-            wireModel(SlotType.WEAPON, tier = 1),
-            wireModel(SlotType.SHIELD, tier = 1),
-            wireModel(SlotType.ENGINE, tier = 1),
-        ).forEach { model ->
-            assertTrue(model.faces.isEmpty(), "Граней нет, пока не сдвинуты индексы")
-        }
+    fun `weapon fills its cube body`() {
+        // Корпус пушки — куб, он заливается; стволы и приклад — тоже кубы.
+        val model = wireModel(SlotType.WEAPON, tier = 1)
+        assertTrue(model.faces.isNotEmpty(), "У корпуса-куба есть грани")
     }
 
     // ── 2. Backface culling ──────────────────────────────────────────────
@@ -75,11 +70,13 @@ class HologramFacesTest {
     }
 
     @Test
-    fun `no faces means no culling work`() {
-        val model = wireModel(SlotType.WEAPON, tier = 1)
-        val frame = buildFrame(model, angleRad = 1f, size = size)
-
-        assertTrue(frame.faces.isEmpty())
+    fun `models without cubes cull nothing`() {
+        // Щит и двигатель собраны из цилиндров и колец — кубов нет.
+        listOf(SlotType.SHIELD, SlotType.ENGINE).forEach { type ->
+            val model = wireModel(type, tier = 1)
+            val frame = buildFrame(model, angleRad = 1f, size = size)
+            assertTrue(frame.faces.isEmpty(), "$type: граней быть не должно")
+        }
     }
 
     // ── 3. Painter's algorithm ───────────────────────────────────────────

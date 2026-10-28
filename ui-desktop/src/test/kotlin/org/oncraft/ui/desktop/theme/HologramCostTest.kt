@@ -1,5 +1,6 @@
 package org.oncraft.ui.desktop.theme
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.oncraft.entity.model.SlotType
@@ -61,14 +62,19 @@ class HologramCostTest {
 
     @Test
     fun `faces only add where the model has them`() {
-        // У реактора грани есть, у пушки — нет.
+        // Реактор и пушка содержат кубические части — прибавка есть.
         val reactor = HologramCost.opsFor(SlotType.REACTOR, 1, hovered = false, withFaces = true) -
             HologramCost.opsFor(SlotType.REACTOR, 1, hovered = false, withFaces = false)
         val weapon = HologramCost.opsFor(SlotType.WEAPON, 1, hovered = false, withFaces = true) -
             HologramCost.opsFor(SlotType.WEAPON, 1, hovered = false, withFaces = false)
 
         assertTrue(reactor > 0, "У реактора заливка стоит $reactor вызовов")
-        assertTrue(weapon == 0, "У пушки граней нет — прибавки быть не должно, а было $weapon")
+        assertTrue(weapon > 0, "У пушки тоже есть кубический корпус: $weapon")
+
+        // У двигателя кубов нет — прибавки быть не должно.
+        val engine = HologramCost.opsFor(SlotType.ENGINE, 1, hovered = false, withFaces = true) -
+            HologramCost.opsFor(SlotType.ENGINE, 1, hovered = false, withFaces = false)
+        assertEquals(0, engine, "У двигателя только цилиндры и кольца")
     }
 
     @Test

@@ -790,16 +790,42 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         es.forEach { e -> edges += Edge(base + e.start, base + e.end) }
     }
 
-    // Грани — только когда куб идёт ПЕРВОЙ частью модели.
+    // Грани строятся по ИНДЕКСАМ КУБИЧЕСКИХ ЧАСТЕЙ со сдвигом `base`.
     //
-    // Так устроен REACTOR всех тиров: сначала куб (вершины 0..7),
-    // дальше кольца. Грани куба ссылаются на 0..7 и не затрагивают
-    // вершины колец, поэтому сдвиг не нужен.
+    // Признак «8 вершин» не годится: `plate()` тоже даёт восемь вершин,
+    // но его грани — шестиугольники, а не четырёхугольники. Поэтому
+    // список кубических частей задаётся явно по типу модели.
     //
-    // Для остальных моделей (WEAPON = корпус + стволы + приклад,
-    // DRONE = купол + сфера + манипуляторы) куб стоит не первым,
-    // и без сдвига индексов заливка попала бы на чужие вершины —
-    // там грани не строятся, это честная граница, а не недоделка.
-    val faces = if (type == SlotType.REACTOR) boxFaces() else emptyList()
+    // Сдвиг считается тем же проходом, что и для рёбер — один `base` на часть.
+    val boxPartIndexes: List<Int> = when (type) {
+        // Корпус — первый куб, остальное стволы и приклад.
+        SlotType.WEAPON -> listOf(0)
+        // Бак — первый куб, дальше обручи; выше тира есть второй куб в конце.
+        SlotType.FUEL -> if (t >= 3) listOf(0, 4) else listOf(0)
+        // Карго — все части кубы, их число зависит от тира.
+        SlotType.CARGO -> when (t) {
+            1 -> listOf(0, 1)
+            2 -> listOf(0, 1, 2)
+            else -> listOf(0, 1, 2, 3)
+        }
+        // Реактор — первый куб, дальше кольца.
+        SlotType.REACTOR -> listOf(0)
+        // Локатор — первый куб, дальше антенна и кольца.
+        SlotType.LOCATOR -> listOf(0)
+        else -> emptyList()
+    }
+
+    val faces = mutableListOf<Face>()
+    run {
+        var base = 0
+        parts.forEachIndexed { index, part ->
+            if (index in boxPartIndexes) {
+                boxFaces().forEach { f ->
+                    faces += Face(f.vertices.map { base + it }, f.normal)
+                }
+            }
+            base += part.first.size
+        }
+    }
     return WireModel(vertices, edges, faces)
 }
