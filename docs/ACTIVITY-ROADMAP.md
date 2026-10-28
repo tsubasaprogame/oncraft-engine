@@ -1216,6 +1216,8 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `ChoiceLabelPlaceholderTest` | 8 | плейсхолдеры **в подписи кнопки**: подстановка, подсветка, несколько значений, ноль |
 | `PlaceholderHighlightReachTest` | 8 | подсветка доходит до `TerminalEntry`; нарезка под печать не теряет стили |
 | `RealContentPlaceholderTest` | 3 | валидатор на **реальном контенте** + контроль с внедрённой опечаткой |
+| `GraphValidatorTest` | 10 | битые `nextStepId`/`nextOnFalse`, воспроизведение инцидента, недостижимые шаги — WARNING |
+| `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |
 | `WeeklyResetTest` / `TickStatTest` | 9 / 9 | сброс только на границе недели; тик только при первом входе |
 | `MechanicsIsolationTest` | 8 | квест без `SLEEP` не получает `burnout` |
@@ -1298,7 +1300,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 3 | Условный текст `{if flag:x}…{/if}` | парсер плейсхолдеров готов; нужен слой блоков |
 | 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
 | 5 | `resources`/`socialEnabled` как гейт валидатора | модель есть; осталось ругаться на невыключенные механики |
-| 5a | **Валидатор битых `nextStepId`** | инцидент 2026-10-27: JSON валиден, но ссылка сломана — ловилось только прогоном |
+| 5a | ~~Валидатор битых `nextStepId`~~ | ✅ `GraphValidator` + `GraphValidatorTest` (10 тестов) |
 | 6 | **Две зоны экрана**: движение ↔ взаимодействие | часть 6.0 — кнопки и контент разведены (`619781cb`, `5feb8d35`) |
 | ~~7~~ | ~~Подсветка в `TerminalStream`~~ | ✅ сделано: `TerminalEntry.rich` + `sceneRich` |
 | ~~8~~ | ~~`PlaceholderValidator` в `runValidators`~~ | ✅ сделано: `RegistrySlices.runValidators` |
@@ -1326,3 +1328,5 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2026-10-27 | **Аудит закрыт**: подсветка дошла до `TerminalStream`; `PlaceholderValidator` в `runValidators` |
 | 2026-10-27 | **Две зоны кнопок**: `Choice.kind` (`AUTO`/`MOVE`), `SocialWizardPanel` → `ActionsPanel` |
 | 2026-10-27 | Плейсхолдеры в подписях кнопок; документ сверен, счётчики обновлены до 2559 / 60 |
+| 2026-10-27 | Разведение **контента** по зонам; Архив n0de доступен в панельном режиме (`2ff7a4cf`) |
+| 2026-10-27 | `GraphValidator`: битые `nextStepId` ловятся при загрузке, а не прогоном |
