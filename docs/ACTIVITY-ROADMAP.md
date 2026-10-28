@@ -454,6 +454,67 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 **Главное правило:** sync-шаг читает только `TeamState`. Иначе кооп будет
 недетерминированным — тот же класс, что `pendingChat` и `STEP_VISITED`.
 
+### 3.5.7. Исследование Фазы 4b: что реально есть в коде
+
+Проверено чтением файлов перед планированием. **Главная новость:**
+кооп ближе к готовности, чем казалось при оценке в §3.5.3.
+
+#### Уже есть — переиспользовать, не дублировать
+
+| Что | Где | Что даёт |
+|---|---|---|
+| `MultiplayerState` (4 режима) | `multiplayer-model` | список `players: List<PlayerRef>`, `localPlayerId`, режимы `Single/TurnBased/Bg3/Async` |
+| `PlayerRef` | `multiplayer-model/PlayerRef.kt` | `id`, `name`, `isHost`, `isMaster`, `connected` |
+| `playerFactory(playerId, initial)` | `PlayerSlices.kt:21` | **уже параметризован по игроку** — можно создать N движков |
+| `FinaleCondition.TeamSumAtLeast` / `...Offset` | `FinaleCondition.kt:89, 99` | **уже реализованы и вычисляются** |
+| `ActiveActivity.botStats` | `ActiveActivity.kt` | уже есть карта «участник → статы» |
+
+#### Что это меняет в оценке
+
+В §3.5.3 было написано «нужен `TeamState` как новая сущность».
+**По коду это неточно:** `teamSum` **уже вычисляется** в
+`DataDrivenFinaleResolver.kt:111` как `playerSum + botSum`.
+
+Но смысл другой: сейчас «команда» = **игрок + боты**, а не «игрок + игрок».
+`botStats` — это статы ботов из соцдействий (TD-119), не напарников.
+
+**Вывод:** `TeamState` как новый тип не нужен. Нужно расширить источник
+`teamSum` на других **игроков**, когда они есть. Это аддитивно.
+
+#### Что действительно блокирует
+
+| Блокер | Где | Почему блокер |
+|---|---|---|
+| `playerId = "local_player"` захардкожен | `SessionSlices.kt:89, 123, 142` | три места, не одно: `MultiplayerEngine`, `playerFactory`, `ActivitySlices` |
+| `ActivitySlices` — синглтон | `SessionSlices.kt:137` | один `ActivityState` на игру; `syncArrivals` класть некуда |
+| `playerShipRef: ShipInstance` один | `SessionSlices.kt:55` | N игроков — N кораблей |
+| Квестовый слой не видит `MultiplayerState` | ни одной ссылки | связи нет ни в одну сторону |
+
+#### Порядок работ (уточнён после исследования)
+
+| # | Шаг | Дней | Проверяемо |
+|---|---|---|---|
+| 1 | `playerId` из `MultiplayerState.localPlayerId` вместо литерала | 0.5 | соло не меняется (тест) |
+| 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | соло-путь нетронут |
+| 3 | `syncArrivals` в `boards` | 0.5 | барьер считает |
+| 4 | `teamSum` учитывает напарников | 0.5 | `TeamSumAtLeast` работает в коопе |
+| 5 | `WAIT_ALL` + правило активности | 0.5 | sync-шаг ждёт всех |
+| 6 | Политика отвала (таймаут) | 0.5 | — |
+
+**Итого: ~3.5 дня** — оценка §3.5.3 (3–4 дня) подтвердилась, но
+**состав работ другой**: не «создать `TeamState`», а «параметризовать то,
+что уже параметризовано в `playerFactory`, и расширить `teamSum`».
+
+#### Ловушка, которую видно только по коду
+
+`SessionSlices.kt` содержит **три** независимых `"local_player"`.
+Замена одного и забвение других даст состояние, где квест думает, что
+игрок один, а мультиплеер — что их трое. Это тот же класс, что уже
+ловили: одно решение, два источника правды.
+
+**Как проверять:** тест на согласованность — `multiplayer.localPlayerId`,
+`playerEngine.playerId`, `activitySlices.playerId` обязаны совпадать.
+
 ### 3.6. Менеджмент-квесты: `weeklyReset` + `SumOfStats` (пункт 10)
 
 ```kotlin
@@ -1302,7 +1363,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 
 | # | Что | Почему отложено |
 |---|---|---|
-| 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | **Фаза 4b**: нужны `TeamState` и `GroupActivity`. `ActivitySlices` — синглтон на одного игрока, `syncArrivals` некуда положить |
+| 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | **Фаза 4b** — исследование и уточнённый план в §3.5.7 (~3.5 дня) |
 
 **Закрыто в этой сессии:**
 
