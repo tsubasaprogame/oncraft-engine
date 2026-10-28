@@ -112,6 +112,14 @@ data class Step @JsonCreator constructor(
      */
     @JsonProperty("sync") val sync: Boolean = false,
     /**
+     * ACTIVITY Фаза 4b: поведение барьера, когда пришли не все.
+     *
+     * Дефолт — ждать вечно: ровно то, что делал `syncSatisfied` до
+     * появления политики. Старый контент не знает про поле и работает
+     * как раньше.
+     */
+    @JsonProperty("syncPolicy") val syncPolicy: SyncPolicy = SyncPolicy.WAIT_ALL_FOREVER,
+    /**
      * ACTIVITY Фаза 5: ресурсы, меняющиеся при **первом** входе в шаг.
      *
      * Пусто — поведение до этой фазы: шаг не трогает статы сам.
@@ -182,10 +190,36 @@ data class Step @JsonCreator constructor(
      *
      * @param arrived число дошедших игроков
      * @param accepted число принятых игроков (в соло — 1)
+     * @param elapsedTicks сколько тиков ждём на этом шаге
+     * @param idlePlayerIds кто простаивал (для `WAIT_WITH_KICK`)
      */
-    fun syncSatisfied(arrived: Int, accepted: Int): Boolean {
+    fun syncSatisfied(
+        arrived: Int,
+        accepted: Int,
+        elapsedTicks: Int = 0,
+        idlePlayerIds: Set<String> = emptySet(),
+    ): Boolean {
         if (!sync) return true
+
+        // Соло: барьер всегда пройден — держится и после появления политики.
         if (accepted <= 1) return true
-        return arrived >= accepted
+
+        // Сбор полный — никакая политика не нужна.
+        if (arrived >= accepted) return true
+
+        return when (syncPolicy.mode) {
+            // Ждём всех: истёкший timeoutTicks превращает это в таймаут.
+            SyncMode.WAIT_ALL ->
+                !syncPolicy.isUnbounded && syncPolicy.isTimedOut(elapsedTicks)
+
+            // Таймаут: продолжаем без опоздавших, но никто не выкинут.
+            SyncMode.WAIT_WITH_TIMEOUT -> syncPolicy.isTimedOut(elapsedTicks)
+
+            // Кик: выкинутые перестают считаться — барьер пересчитывается.
+            // Простой без данных о киках равен обычному ожиданию.
+            SyncMode.WAIT_WITH_KICK ->
+                idlePlayerIds.isNotEmpty() &&
+                    (accepted - idlePlayerIds.size) <= arrived
+        }
     }
 }
