@@ -57,6 +57,13 @@ class ReputationEngineAdapter(
      * `null` — допустимо (тесты без игрока): тогда пишем только в registry.
      */
     private val playerReputationSink: ((factionId: String, delta: Int) -> Unit)? = null,
+    /**
+     * ACTIVITY Фаза 4b: идентификатор локального игрока.
+     *
+     * Раньше литерал `"local_player"` стоял в четырёх событиях этого
+     * адаптера. В коопе это дало бы события от чужого имени.
+     */
+    private val playerId: String = "local_player",
 ) : AutoCloseable {
 
     private val unsubscribers = mutableListOf<() -> Unit>()
@@ -146,7 +153,7 @@ class ReputationEngineAdapter(
         val context = ReputationContext(
             currentReputation = emptyMap(),
             currentTick = systemState.tick,
-            playerId = "local_player",
+            playerId = playerId,
             shooterFaction = shooterFaction,
             targetFaction = targetFaction,
             witnesses = witnesses
@@ -175,7 +182,7 @@ class ReputationEngineAdapter(
         val context = ReputationContext(
             currentReputation = emptyMap(),
             currentTick = systemState.tick,
-            playerId = "local_player",
+            playerId = playerId,
             shooterFaction = shooterFaction,
             targetFaction = targetFaction,
             witnesses = witnesses
@@ -215,7 +222,7 @@ class ReputationEngineAdapter(
         val context = ReputationContext(
             currentReputation = emptyMap(),
             currentTick = systemState.tick,
-            playerId = "local_player",
+            playerId = playerId,
             shooterFaction = shooterFaction,
             targetFaction = victimFaction,
             witnesses = witnesses
@@ -253,7 +260,7 @@ class ReputationEngineAdapter(
         val context = ReputationContext(
             currentReputation = emptyMap(),
             currentTick = systemState.tick,
-            playerId = "local_player",
+            playerId = playerId,
             shooterFaction = faction,
             targetFaction = faction,
             witnesses = witnesses

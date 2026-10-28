@@ -485,7 +485,7 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 
 | Блокер | Где | Почему блокер |
 |---|---|---|
-| `playerId = "local_player"` захардкожен | `SessionSlices.kt:89, 123, 142` | три места, не одно: `MultiplayerEngine`, `playerFactory`, `ActivitySlices` |
+| `playerId = "local_player"` захардкожен | **шесть мест**: `DomainSlices.kt:42`, `SessionSlices.kt:89,123,142`, `MarketSlices.kt:94,116`, `ReputationEngineAdapter.kt×4`, `DialogueHost.kt:54` | исследование нашло три, оказалось шесть |
 | `ActivitySlices` — синглтон | `SessionSlices.kt:137` | один `ActivityState` на игру; `syncArrivals` класть некуда |
 | `playerShipRef: ShipInstance` один | `SessionSlices.kt:55` | N игроков — N кораблей |
 | Квестовый слой не видит `MultiplayerState` | ни одной ссылки | связи нет ни в одну сторону |
@@ -494,7 +494,7 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 
 | # | Шаг | Дней | Проверяемо |
 |---|---|---|---|
-| 1 | `playerId` из `MultiplayerState.localPlayerId` вместо литерала | 0.5 | соло не меняется (тест) |
+| 1 | `playerId` из `MultiplayerState.localPlayerId` вместо литерала | 0.5 | ✅ `LocalPlayerIdConsistencyTest` (4) |
 | 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | соло-путь нетронут |
 | 3 | `syncArrivals` в `boards` | 0.5 | барьер считает |
 | 4 | `teamSum` учитывает напарников | 0.5 | `TeamSumAtLeast` работает в коопе |
@@ -504,6 +504,26 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 **Итого: ~3.5 дня** — оценка §3.5.3 (3–4 дня) подтвердилась, но
 **состав работ другой**: не «создать `TeamState`», а «параметризовать то,
 что уже параметризовано в `playerFactory`, и расширить `teamSum`».
+
+#### Панель группы (СПРАВА) — решение 2026-10-27
+
+Правая колонка сейчас — «СТАТЫ И ИНВЕНТАРЬ». В коопе она становится
+**панелью группы** с переключаемой вкладкой:
+
+| Вкладка | Что показывает |
+|---|---|
+| **ЛИЧНОЕ** | статы и инвентарь **моего** персонажа (как в D&D: свой лист) |
+| **ОБЩЕЕ** | общие ресурсы группы: кошелёк, склад, флаги квеста |
+
+Это **не** новая сущность, а расширение `PanelType.STATS`: вкладка
+переключается на месте, без смены экрана — тот же принцип, что у
+`ViewSwitcher` (§6.1).
+
+**Ловушка:** показывать общее нужно из **одного** источника, а не
+копировать в каждого игрока. Копии сразу разойдутся — это тот же класс,
+что `TeamState`-копия вместо `teamSum`.
+
+**Цена:** 0.5 дня после шага 2 (когда появится `boards`).
 
 #### Ловушка, которую видно только по коду
 

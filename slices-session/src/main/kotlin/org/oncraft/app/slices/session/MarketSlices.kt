@@ -91,7 +91,7 @@ class MarketSlices(
             TradeCompletedEvent(
                 eventId = EventFactory.nextId(),
                 timestampMs = EventFactory.now(),
-                playerId = "local_player",
+                playerId = playerEngine.playerId,
                 marketFaction = marketFaction,
                 systemId = systemId,
                 type = type,
@@ -113,7 +113,7 @@ class MarketSlices(
             TradeCompletedEvent(
                 eventId = EventFactory.nextId(),
                 timestampMs = EventFactory.now(),
-                playerId = "local_player",
+                playerId = playerEngine.playerId,
                 marketFaction = marketFaction,
                 systemId = systemId,
                 type = type,

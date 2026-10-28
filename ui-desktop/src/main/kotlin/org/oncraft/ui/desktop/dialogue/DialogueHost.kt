@@ -51,7 +51,9 @@ internal fun DialogueHost(
         }
     } else {
         LaunchedEffect(dialogueId) {
-            val r = de.start(dialogueId, npcId, "local_player")
+            // ACTIVITY Фаза 4b: идентификатор из единого источника,
+            // а не литерал: в коопе диалог должен открываться от своего имени.
+            val r = de.start(dialogueId, npcId, root.domain.multiplayerEngine.localPlayerId)
             if (r is Result.Success) {
                 onSessionCreated(r.value.sessionId)
             }

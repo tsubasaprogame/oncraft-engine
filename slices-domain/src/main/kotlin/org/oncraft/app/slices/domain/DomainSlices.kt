@@ -28,6 +28,13 @@ data class DomainSlices(
         fun load(
             config: AppConfig,
             core: CoreSlices,
+            /**
+             * ACTIVITY Фаза 4b: единственный источник идентификатора игрока.
+             *
+             * Все остальные слайсы берут его отсюда через
+             * `multiplayerEngine.localPlayerId`, а не пишут литерал.
+             */
+            localPlayerId: String = "local_player",
             registry: RegistrySlices,
         ): DomainSlices {
             val dialogueEngine = DialogueEngine(registry.dialogue, eventBus = core.eventBus)
@@ -39,7 +46,7 @@ data class DomainSlices(
                 hullRegistry = registry.hull,
                 lootRoller = LootRoller(),
             )
-            val multiplayerEngine = MultiplayerEngine(localPlayerId = "local_player")
+            val multiplayerEngine = MultiplayerEngine(localPlayerId = localPlayerId)
 
             return DomainSlices(
                 dialogueEngine = dialogueEngine,

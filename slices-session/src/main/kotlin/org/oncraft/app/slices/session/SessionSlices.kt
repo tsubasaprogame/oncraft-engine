@@ -84,9 +84,11 @@ data class SessionSlices(
     val reputationDecay: org.oncraft.reputation.engine.ReputationDecay? = null,
 ) : AutoCloseable {
     companion object {
-        private fun createNewPlayer(): org.oncraft.player.model.PlayerState.Active {
+        private fun createNewPlayer(
+            playerId: String = "local_player",
+        ): org.oncraft.player.model.PlayerState.Active {
             return org.oncraft.player.model.PlayerState.Active(
-                playerId = "local_player",
+                playerId = playerId,
                 name = "Ranger",
                 credits = 1000L,
                 inventory = org.oncraft.inventory.model.Inventory.EMPTY,
@@ -109,18 +111,26 @@ data class SessionSlices(
             player: PlayerSlices,
             savedInstances: List<org.oncraft.world.model.PersistentInstance> = emptyList(),
         ): SessionSlices {
+            // ACTIVITY Фаза 4b: ОДИН источник идентификатора игрока.
+            //
+            // До этого `"local_player"` был продублирован в нескольких
+            // местах. Замена одного при забвении других дала бы состояние,
+            // где квест считает игрока одним, а мультиплеер — другим.
+            // Теперь всё идёт через `MultiplayerEngine.localPlayerId`.
+            val localPlayerId = domain.multiplayerEngine.localPlayerId
+
             // 1. Загрузить PlayerState (suspend через runBlocking — временно)
             val loadResult = runBlocking { content.playerSource.load() }
             val initialPlayer = when (loadResult) {
                 is Result.Success -> loadResult.value
                 is Result.Failure -> {
                     System.err.println("[Session] No save found, creating new player: ${loadResult.error.message}")
-                    createNewPlayer()
+                    createNewPlayer(localPlayerId)
                 }
             }
 
             // 2. PlayerEngine через фабрику (НЕ хранит в PlayerSlices)
-            val playerEngine = player.playerFactory("local_player", initialPlayer)
+            val playerEngine = player.playerFactory(localPlayerId, initialPlayer)
 
             // 4b: Activity actor + subscribe
             val activityEngine = ActivityEngine(registry.activity, registry.statConfigs)
@@ -139,7 +149,7 @@ data class SessionSlices(
                 registry = registry.activity,
                 playerEngine = playerEngine,
                 eventBus = core.eventBus,
-                playerId = "local_player",
+                playerId = localPlayerId,
                 itemChecker = itemChecker,
                 statConfigs = registry.statConfigs,
                 commandLog = commandLog,
@@ -332,7 +342,9 @@ data class SessionSlices(
                 playerReputationSink = { factionId, delta ->
                     playerEngine.adjustReputation(factionId, delta)
                     Unit
-                }
+                },
+                // ACTIVITY Фаза 4b: события от имени локального игрока.
+                playerId = localPlayerId,
             )
 
             // TD-119: SocialSessionOrchestrator — оркестратор социальных действий.

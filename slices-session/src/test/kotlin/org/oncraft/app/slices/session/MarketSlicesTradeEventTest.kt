@@ -53,7 +53,9 @@ class MarketSlicesTradeEventTest {
         assertIs<SellResult.Success>(slices.sell("market-1", itemId, 1))
 
         assertEquals(listOf("buy", "sell"), events.map { it.type })
-        assertEquals(listOf("local_player", "local_player"), events.map { it.playerId })
+        // ACTIVITY Фаза 4b: событие несёт РЕАЛЬНЫЙ id игрока, а не литерал
+        // `"local_player"`. Тестовый игрок — `player-1`.
+        assertEquals(listOf("player-1", "player-1"), events.map { it.playerId })
         assertEquals(listOf("traders", "traders"), events.map { it.marketFaction })
         assertEquals(listOf("sol", "sol"), events.map { it.systemId })
         assertEquals(listOf("ore", "ore"), events.map { it.templateId })
