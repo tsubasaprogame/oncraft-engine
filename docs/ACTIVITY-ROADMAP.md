@@ -1217,6 +1217,8 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `PlaceholderHighlightReachTest` | 8 | подсветка доходит до `TerminalEntry`; нарезка под печать не теряет стили |
 | `RealContentPlaceholderTest` | 3 | валидатор на **реальном контенте** + контроль с внедрённой опечаткой |
 | `GraphValidatorTest` | 10 | битые `nextStepId`/`nextOnFalse`, воспроизведение инцидента, недостижимые шаги — WARNING |
+| `MinigameSessionTest` | 12 | реестр игр, детерминизм seed, ходы/исход, провод исхода в строку |
+| `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |
 | `WeeklyResetTest` / `TickStatTest` | 9 / 9 | сброс только на границе недели; тик только при первом входе |
@@ -1294,8 +1296,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 
 | # | Что | Почему отложено |
 |---|---|---|
-| 1 | **Экран запуска мини-игры** | `Step.minigame` и `completeMinigame` готовы; нужен Compose-экран
-  над `legalMoves`/`apply`. Контракт уже тестируется на числах |
+| 1 | ~~Экран запуска мини-игры~~ | ✅ `BomberScreen` + `MinigameSession` + загрузчик конфига |
 | 2 | Маркер цели на карте системы | нужен `PUBLISH_EVENT(quest.hint)` и поле в `SystemViewState` — другой экран |
 | 3 | Условный текст `{if flag:x}…{/if}` | парсер плейсхолдеров готов; нужен слой блоков |
 | 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
@@ -1330,3 +1331,4 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2026-10-27 | Плейсхолдеры в подписях кнопок; документ сверен, счётчики обновлены до 2559 / 60 |
 | 2026-10-27 | Разведение **контента** по зонам; Архив n0de доступен в панельном режиме (`2ff7a4cf`) |
 | 2026-10-27 | `GraphValidator`: битые `nextStepId` ловятся при загрузке, а не прогоном |
+| 2026-10-27 | **Экран мини-игры**: `BomberScreen`, мост `MinigameSession`, загрузчик конфига |
