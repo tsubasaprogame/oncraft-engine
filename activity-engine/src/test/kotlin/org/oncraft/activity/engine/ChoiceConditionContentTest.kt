@@ -341,7 +341,10 @@ class ChoiceConditionContentTest {
             assertTrue(activity.steps.isNotEmpty(), "${f.fileName}: steps пусты")
             // Ни один старый выбор не должен внезапно оказаться заблокированным.
             val allChoices = activity.steps.flatMap { it.choices }
-            if (f.fileName.toString() != "detective_case.json") {
+            // Квесты, которые намеренно используют гейтинг опций:
+            // детектив — проверка `Choice.condition`, стенд механик —
+            // демонстрация всех примитивов сразу.
+            if (f.fileName.toString() !in setOf("detective_case.json", "mechanics_showcase.json")) {
                 allChoices.forEach { c ->
                     assertTrue(
                         c.isAlwaysAvailable,

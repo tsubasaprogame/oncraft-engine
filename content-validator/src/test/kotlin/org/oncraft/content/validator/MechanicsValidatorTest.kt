@@ -113,7 +113,9 @@ class MechanicsValidatorTest {
         val act = activityOf(
             mechanics = "\"RESOURCES\"",
             statConfigId = "corelib",
-            steps = arrayOf(stepWith(action(ActionType.ROLL_RANDOM, "jury"))),
+            steps = arrayOf(
+                stepWith(Action(type = ActionType.ROLL_RANDOM, statId = "jury")),
+            ),
         )
 
         val issues = MechanicsValidator.validate(act)
@@ -130,7 +132,9 @@ class MechanicsValidatorTest {
                 stepWith(
                     action(ActionType.ROLL_QUEST_MODE),
                     action(ActionType.STAT_ACTION),
-                    action(ActionType.ROLL_RANDOM),
+                    // У ROLL_RANDOM обязателен statId — без него это уже
+                    // отдельная ошибка, которая проверяется своим тестом.
+                    Action(type = ActionType.ROLL_RANDOM, statId = "jury"),
                 ),
             ),
         )
@@ -192,6 +196,61 @@ class MechanicsValidatorTest {
         val issues = MechanicsValidator.validate(act)
         assertEquals(1, issues.size)
         assertEquals("socialConfigId", issues.single().field)
+    }
+
+    @Test
+    fun `roll random with key instead of statId is an error`() {
+        // Находка на квесте-стенде: `ROLL_RANDOM` читает `statId`,
+        // а все остальные действия — `key`. Автор пишет `key`
+        // по аналогии, и ролл молча пропускается.
+        val act = activityOf(
+            mechanics = "\"DICE\"",
+            steps = arrayOf(
+                stepWith(Action(type = ActionType.ROLL_RANDOM, key = "jury")),
+            ),
+        )
+
+        val issues = MechanicsValidator.validate(act)
+        assertEquals(1, issues.size, "Ролл без statId должен ловиться")
+        assertEquals(Severity.ERROR, issues.single().severity)
+        assertTrue(issues.single().message.contains("statId"))
+    }
+
+    @Test
+    fun `roll random with statId is fine`() {
+        val act = activityOf(
+            mechanics = "\"DICE\"",
+            steps = arrayOf(
+                stepWith(Action(type = ActionType.ROLL_RANDOM, statId = "jury")),
+            ),
+        )
+
+        assertTrue(MechanicsValidator.validate(act).isEmpty())
+    }
+
+    @Test
+    fun `field check works even without mechanics config`() {
+        // Ошибка в statId не связана с механиками: молчит в любом квесте.
+        val act = activityOf(
+            mechanics = null,
+            steps = arrayOf(
+                stepWith(Action(type = ActionType.ROLL_RANDOM, key = "jury")),
+            ),
+        )
+
+        assertEquals(1, MechanicsValidator.validate(act).size)
+    }
+
+    @Test
+    fun `add quest stat without key is an error`() {
+        val act = activityOf(
+            mechanics = null,
+            steps = arrayOf(stepWith(Action(type = ActionType.ADD_QUEST_STAT))),
+        )
+
+        val issues = MechanicsValidator.validate(act)
+        assertEquals(1, issues.size)
+        assertTrue(issues.single().message.contains("key"))
     }
 
     // ── 6. Реальный контент ──────────────────────────────────────────────
