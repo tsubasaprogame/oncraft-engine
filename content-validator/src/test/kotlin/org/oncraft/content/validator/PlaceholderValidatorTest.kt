@@ -184,4 +184,42 @@ class PlaceholderValidatorTest {
         assertNull(PlaceholderValidator.problemOf("name:npc:sidorov"))
         assertNull(PlaceholderValidator.problemOf("name:faction:pirates"))
     }
+
+    // ── ACTIVITY Фаза 6: условные блоки ────────────────────────────
+
+    @Test
+    fun `closed conditional block is not an error`() {
+        val act = activityOf(
+            sceneStep("Пришёл. {if flag:lied}Смотрит с подозрением.{/if} Конец."),
+        )
+
+        assertTrue(PlaceholderValidator.validate(act).isEmpty())
+    }
+
+    @Test
+    fun `unclosed conditional block is an error`() {
+        // Игрок увидел бы обрезанный текст — ловим при загрузке.
+        val act = activityOf(sceneStep("Начало {if flag:lied}хвост без закрытия"))
+        val issues = PlaceholderValidator.validate(act)
+
+        assertEquals(1, issues.size)
+        assertEquals(Severity.ERROR, issues.single().severity)
+        assertTrue(issues.single().message.contains("не закрыт"))
+    }
+
+    @Test
+    fun `conditional without argument is an error`() {
+        val act = activityOf(sceneStep("{if flag}текст{/if}"))
+
+        assertEquals(1, PlaceholderValidator.validate(act).size)
+    }
+
+    @Test
+    fun `placeholders inside a block are still validated`() {
+        val act = activityOf(sceneStep("{if flag:x}У тебя {credits_TYPO}.{/if}"))
+        val issues = PlaceholderValidator.validate(act)
+
+        assertEquals(1, issues.size, "Опечатка внутри блока тоже должна ловиться")
+        assertTrue(issues.single().value.contains("credits_TYPO"))
+    }
 }

@@ -1,6 +1,7 @@
 package org.oncraft.content.validator
 
 import org.oncraft.activity.model.Activity
+import org.oncraft.activity.model.PlaceholderContext
 import org.oncraft.activity.model.PlaceholderResolver
 
 /**
@@ -26,6 +27,25 @@ import org.oncraft.activity.model.PlaceholderResolver
  */
 object PlaceholderValidator {
 
+    /**
+     * Контекст для проверки **формы** условных блоков.
+     *
+     * Возвращает `false` вместо `null`: валидатор не знает состояния
+     * игрока, и `null` ("неизвестно") означал бы «битое условие» для
+     * любого корректного блока. Битость здесь — это только отсутствие
+     * `{/if}` или нераспознанный тип условия.
+     */
+    private val ShapeContext: PlaceholderContext = object : PlaceholderContext {
+        override fun credits(): Long? = 0L
+        override fun reputation(factionId: String): Int? = 0
+        override fun flag(flag: String): Boolean? = false
+        override fun item(itemId: String): Int? = 0
+        override fun stat(statId: String): Int? = 0
+        override fun day(): Int? = 1
+        override fun npcName(npcId: String): String? = npcId
+        override fun factionName(factionId: String): String? = factionId
+    }
+
     /** Типы без аргумента. */
     private val NO_ARGUMENT = setOf("credits", "day")
 
@@ -45,7 +65,35 @@ object PlaceholderValidator {
 
         fun check(field: String, text: String?) {
             if (text.isNullOrBlank()) return
+
+            // ACTIVITY Фаза 6: битые условные блоки.
+            // `{if flag:x} без {/if}` не должен доживать до игрока:
+            // он увидел бы обрезанный текст и не понял причину.
+            //
+            // Валидатор проверяет **форму**, а не значение: контекста игрока
+            // здесь нет, и `EMPTY.flag()` вернул бы `null` даже для корректного
+            // блока. Поэтому значение флага всегда `false`, а о битости
+            // судит только отсутствие `{/if}`.
+            val expansion = PlaceholderResolver.expandConditionals(text, ShapeContext)
+            expansion.broken.forEach { broken ->
+                issues += ValidationIssue(
+                    severity = Severity.ERROR,
+                    source = source,
+                    field = field,
+                    value = broken,
+                    message = "Условный блок не закрыт или не распознан: '$broken'",
+                )
+            }
+
+            // Плейсхолдеры проверяются по ИСХОДНОМУ тексту: блок может
+            // быть скрыт значением флага, но опечатка внутри всё равно
+            // должна ловиться.
             for (placeholder in PlaceholderResolver.extract(text)) {
+                // Служебные части условного блока — не плейсхолдеры.
+                // `{if flag:x}` и `{/if}` разбирает `expandConditionals`,
+                // а `problemOf` о них ничего не знает и ругался бы зря.
+                if (placeholder.startsWith("if ") || placeholder == "/if") continue
+
                 val problem = problemOf(placeholder)
                 if (problem != null) {
                     issues += ValidationIssue(
