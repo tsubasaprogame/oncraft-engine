@@ -1,4 +1,4 @@
-﻿package org.oncraft.app.slices.session.activity
+package org.oncraft.app.slices.session.activity
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +158,7 @@ class ActivitySlices(
         mutex.withLock {
             val currentState = readPlayerState() ?: return@withLock
             var changed = false
-            val updatedActive = currentState.activities.active.mapValues { (activityId, active) ->
+            val updatedActive = stateOfGroup(currentState).active.mapValues { (activityId, active) ->
                 if (active.questStats.isEmpty()) {
                     val activity = registry.get(activityId)
                     if (activity != null && activity.statConfigId != null) {
@@ -179,7 +179,7 @@ class ActivitySlices(
             }
             if (changed) {
                 playerEngine.updateActive {
-                    currentState.copy(activities = currentState.activities.copy(active = updatedActive))
+                    currentState.copy(activities = stateOfGroup(currentState).copy(active = updatedActive))
                 }
             }
         }
@@ -216,7 +216,7 @@ class ActivitySlices(
      */
     private suspend fun acceptLocked(activityId: String): Boolean {
         val currentState = readPlayerState() ?: return false
-        if (currentState.activities.isActive(activityId)) {
+        if (stateOfGroup(currentState).isActive(activityId)) {
             System.err.println("[Activity] $activityId already active — skip")
             return false
         }
@@ -225,17 +225,17 @@ class ActivitySlices(
             System.err.println("[Activity] $activityId not found in registry")
             return false
         }
-        if (!activity.repeatable && currentState.activities.isCompleted(activityId)) {
+        if (!activity.repeatable && stateOfGroup(currentState).isCompleted(activityId)) {
             System.err.println("[Activity] $activityId completed (non-repeatable) — skip")
             return false
         }
         val newActivitiesState = engine.start(
             activityId = activityId,
-            currentState = currentState.activities,
+            currentState = stateOfGroup(currentState),
             currentTick = currentTick,
             playerFlags = currentState.flags,
         )
-        if (newActivitiesState == currentState.activities) {
+        if (newActivitiesState == stateOfGroup(currentState)) {
             System.err.println("[Activity] $activityId no state change — skip")
             return false
         }
@@ -306,8 +306,8 @@ class ActivitySlices(
     suspend fun abandon(activityId: String): Boolean {
         return mutex.withLock {
             val currentState = readPlayerState() ?: return@withLock false
-            if (!currentState.activities.isActive(activityId)) return@withLock false
-            val newActivitiesState = engine.abandon(activityId, currentState.activities)
+            if (!stateOfGroup(currentState).isActive(activityId)) return@withLock false
+            val newActivitiesState = engine.abandon(activityId, stateOfGroup(currentState))
             playerEngine.updateActive { currentState.copy(activities = newActivitiesState) }
             eventBus.publish(
                 ActivityEventFactory.abandoned(
@@ -383,9 +383,9 @@ class ActivitySlices(
     suspend fun toggleTracked(activityId: String): Boolean {
         return mutex.withLock {
             val currentState = readPlayerState() ?: return@withLock false
-            if (!currentState.activities.isActive(activityId)) return@withLock false
-            val newActivitiesState = currentState.activities.toggleTracked(activityId)
-            if (newActivitiesState == currentState.activities) return@withLock false
+            if (!stateOfGroup(currentState).isActive(activityId)) return@withLock false
+            val newActivitiesState = stateOfGroup(currentState).toggleTracked(activityId)
+            if (newActivitiesState == stateOfGroup(currentState)) return@withLock false
             playerEngine.updateActive { currentState.copy(activities = newActivitiesState) }
             true
         }
@@ -402,13 +402,13 @@ class ActivitySlices(
     suspend fun completeTurnIn(activityId: String): Boolean {
         return mutex.withLock {
             val currentState = readPlayerState() ?: return@withLock false
-            val active = currentState.activities.findActive(activityId)
+            val active = stateOfGroup(currentState).findActive(activityId)
                 ?: return@withLock false
             if (!active.readyToTurnIn) return@withLock false
 
             val result = engine.turnIn(
                 activityId = activityId,
-                currentState = currentState.activities,
+                currentState = stateOfGroup(currentState),
                 playerId = playerId,
             )
             if (!result.advanced) return@withLock false
@@ -441,7 +441,7 @@ class ActivitySlices(
             val result = engine.chooseStep(
                 activityId = activityId,
                 choiceId = choiceId,
-                currentState = currentState.activities,
+                currentState = stateOfGroup(currentState),
                 currentTick = currentTick,
                 playerId = playerId,
                 // ACTIVITY Фаза 5: гейтинг опций требует флаги игрока;
@@ -451,7 +451,7 @@ class ActivitySlices(
                 // ACTIVITY Фаза 5: гейтинг по посещениям тоже должен
                 // работать при прямом вызове, не только в UI.
                 visitedStepsProvider = { stepId ->
-                    currentState.activities.findActive(activityId)?.visitCount(stepId)?.let { it > 0 } ?: false
+                    stateOfGroup(currentState).findActive(activityId)?.visitCount(stepId)?.let { it > 0 } ?: false
                 },
             )
             if (!result.advanced) return@withLock false
@@ -486,9 +486,9 @@ class ActivitySlices(
             val updated = engine.submitInput(
                 activityId = activityId,
                 rawValue = value,
-                currentState = currentState.activities,
+                currentState = stateOfGroup(currentState),
             )
-            if (updated == currentState.activities) return@withLock false
+            if (updated == stateOfGroup(currentState)) return@withLock false
             // Пишем только принятый ввод: мусор в числовом поле
             // не должен попадать в реплей как действие.
             logQuestCommand(
@@ -516,7 +516,7 @@ class ActivitySlices(
             val result = engine.completeMinigame(
                 activityId = activityId,
                 outcome = outcome,
-                currentState = currentState.activities,
+                currentState = stateOfGroup(currentState),
                 currentTick = currentTick,
                 playerId = playerId,
                 playerFlags = currentState.flags,
@@ -575,7 +575,7 @@ class ActivitySlices(
         val currentState = readPlayerState() ?: return
         val result = engine.progress(
             event = event,
-            currentState = currentState.activities,
+            currentState = stateOfGroup(currentState),
             currentTick = currentTick,
             playerId = playerId,
             itemChecker = itemChecker,
@@ -593,10 +593,32 @@ class ActivitySlices(
         return (current as? org.oncraft.core.errors.Result.Success)?.value as? PlayerState.Active
     }
 
+    /**
+     * ACTIVITY Фаза 4b: квестовое состояние *моего* игрока.
+     *
+     * В соло ([GroupActivity.isSolo] или отсутствие группы) — это
+     * `activities` игрока. В коопе — его личная доска внутри группы.
+     *
+     * Отдельной ветки «соло» нет намеренно: `GroupActivity.stateOf`
+     * уже возвращает `shared`, когда личных досок нет.
+     */
+    private fun stateOfGroup(player: PlayerState.Active): org.oncraft.activity.model.ActivityState =
+        player.group?.stateOf(playerId) ?: player.activities
+
     private suspend fun writeActivities(newState: ActivityState) {
         playerEngine.updateActive { current ->
             val attempts = recordNewlyCompleted(current.attempts, current.activities, newState)
-            current.copy(activities = newState, attempts = attempts)
+            val group = current.group
+            if (group == null) {
+                current.copy(activities = newState, attempts = attempts)
+            } else {
+                // Кооп: пишем в личную доску, не трогая чужой прогресс.
+                current.copy(
+                    activities = newState,
+                    group = group.withStateOf(playerId, newState),
+                    attempts = attempts,
+                )
+            }
         }
     }
 
@@ -661,7 +683,7 @@ class ActivitySlices(
         }
         // Берём activeActivity один раз — нужен и для STAT_ACTION, и для ресурсов
         val currentState = readPlayerState() ?: return
-        val activeActivity = currentState.activities.active.values.firstOrNull() ?: return
+        val activeActivity = stateOfGroup(currentState).active.values.firstOrNull() ?: return
 
         for (action in actions) {
             when (action.type) {
