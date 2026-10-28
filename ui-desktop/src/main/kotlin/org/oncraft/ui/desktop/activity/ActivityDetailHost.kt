@@ -298,6 +298,8 @@ internal fun ActivityDetailHost(
         isSocialUsedToday = isSocialUsedToday,
         playerId = root.session.playerEngine.playerId,
         playerFlags = player?.flags ?: emptySet(),
+        // ACTIVITY Фаза 4b: группа для вкладки «ОБЩЕЕ».
+        playerGroup = player?.group,
         playerCredits = player?.credits ?: 0L,
         playerReputation = player?.reputation ?: emptyMap(),
         finaleResult = finalToDisplay,

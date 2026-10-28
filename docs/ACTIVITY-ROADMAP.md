@@ -521,8 +521,9 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 | 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | ✅ `GroupActivity` + `GroupActivityTest` (13) |
 | 3 | `syncArrivals` в `boards` | 0.5 | ✅ `isSyncSatisfied` + `SyncPolicy` (`SyncPolicyTest`, 16) |
 | 4 | `teamSum` учитывает напарников | 0.5 | ✅ `coopSum` + `CoopTeamSumTest` (9) |
-| 5 | `WAIT_ALL` + правило активности | 0.5 | sync-шаг ждёт всех |
-| 6 | Политика отвала (таймаут) | 0.5 | — |
+| 5 | `WAIT_ALL` + правило активности | 0.5 | ✅ `isSyncSatisfied` + `SyncPolicyTest` (16) |
+| 6 | Политика отвала (три режима) | 0.5 | ✅ `WAIT_ALL` / `WAIT_WITH_TIMEOUT` / `WAIT_WITH_KICK` |
+| 7 | Вкладка «ОБЩЕЕ» в панели группы | 0.5 | ✅ `GroupPanel` + `GroupPanelContentTest` (9) |
 
 **Итого: ~3.5 дня** — оценка §3.5.3 (3–4 дня) подтвердилась, но
 **состав работ другой**: не «создать `TeamState`», а «параметризовать то,
@@ -1329,6 +1330,7 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `GroupActivityTest` | 13 | соло = `shared` без копий; кооп — доска на игрока; `syncArrivals` |
 | `CoopTeamSumTest` | 9 | напарники в `teamSum`; **себя не считаем дважды**; боты сохранены |
 | `SyncPolicyTest` | 16 | три режима барьера; соло-паритет; старый JSON без поля |
+| `GroupPanelContentTest` | 9 | соло без вкладок; участники/сборы/флаги; стабильный порядок |
 | `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |
