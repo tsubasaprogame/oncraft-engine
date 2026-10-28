@@ -35,7 +35,24 @@ data class Choice @JsonCreator constructor(
      * `true` — скрыть совсем: для опций, о которых игрок не должен знать.
      */
     @JsonProperty("hideIfLocked") val hideIfLocked: Boolean = false,
+    /**
+     * ACTIVITY Фаза 6: к какой зоне экрана относится выбор.
+     *
+     * `AUTO` (по умолчанию) — выбор рисуется в зоне действий: разговоры,
+     * предметы, финалы. Это поведение до разделения зон, поэтому старый
+     * контент ничего не знает о поле и продолжает работать как раньше.
+     * `MOVE` — перемещение во времени и пространстве («идти в бар»,
+     * «завершить день»): игрок ищет его там же, где следит за временем.
+     *
+     * Почему не выводить из `nextStepId` или `targetId`: связь выбора
+     * с локацией — смысл автора, а не следствие структуры графа.
+     */
+    @JsonProperty("kind") val kind: ChoiceKind = ChoiceKind.AUTO,
 ) {
     @get:JsonIgnore
     val isAlwaysAvailable: Boolean get() = condition == null
+
+    /** Идёт ли выбор в зону «пространство · время». */
+    @get:JsonIgnore
+    val isSpatial: Boolean get() = kind == ChoiceKind.MOVE
 }
