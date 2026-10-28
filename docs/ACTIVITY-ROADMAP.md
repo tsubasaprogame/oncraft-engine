@@ -495,7 +495,7 @@ data class AttemptLog(attempts: List<ActivityAttempt>) {
 | # | Шаг | Дней | Проверяемо |
 |---|---|---|---|
 | 1 | `playerId` из `MultiplayerState.localPlayerId` вместо литерала | 0.5 | ✅ `LocalPlayerIdConsistencyTest` (4) |
-| 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | соло-путь нетронут |
+| 2 | `boards: Map<playerId, ActivityState>` рядом с одиночным (аддитивно) | 1 | ✅ `GroupActivity` + `GroupActivityTest` (13) |
 | 3 | `syncArrivals` в `boards` | 0.5 | барьер считает |
 | 4 | `teamSum` учитывает напарников | 0.5 | `TeamSumAtLeast` работает в коопе |
 | 5 | `WAIT_ALL` + правило активности | 0.5 | sync-шаг ждёт всех |
@@ -1302,6 +1302,8 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | `ConditionalTextTest` | 13 | `{if flag:x}…{/if}`: показ/скрытие, плейсхолдеры внутри, битые блоки |
 | `MechanicsValidatorTest` | 12 | действие в выключенную механику; `NO_SLEEP` без `SLEEP` — ERROR |
 | `QuestMarkerTest` | 11 | событие → маркер; маркер только в текущей системе; round-trip |
+| `LocalPlayerIdConsistencyTest` | 4 | id игрока из одного источника; соло-дефолт неизменен |
+| `GroupActivityTest` | 13 | соло = `shared` без копий; кооп — доска на игрока; `syncArrivals` |
 | `MinigameConfigLoaderTest` | 7 | **реальный** `content/minigames/bomber.json`, кэш, битый JSON → `null` |
 | `ContentZoneSplitTest` | 7 | сообщение ровно в одной зоне; контент делится без потерь |
 | `StageRulesTest` / `StageAndLocationTest` | 9 / 11 | `FRESH→STALE→CLOSED`, граница дня, `CHECK_LOCATION` |

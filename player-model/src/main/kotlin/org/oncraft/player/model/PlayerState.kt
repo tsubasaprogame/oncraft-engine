@@ -44,6 +44,15 @@ sealed interface PlayerState {
         @JsonProperty("activities")
         override val activities: org.oncraft.activity.model.ActivityState =
             org.oncraft.activity.model.ActivityState.EMPTY,
+        /**
+         * ACTIVITY Фаза 4b: квестовое состояние группы.
+         *
+         * `null` — соло: единственный источник это [activities].
+         * Так старые сейвы читаются без миграции, а соло-путь
+         * не получает ни одной новой ветки кода.
+         */
+        @JsonProperty("group")
+        val group: org.oncraft.activity.model.GroupActivity? = null,
         @JsonProperty("ships") val ships: List<ShipInstance> = emptyList(),
         @JsonProperty("activeShipId") val activeShipId: String? = null,
         /**
