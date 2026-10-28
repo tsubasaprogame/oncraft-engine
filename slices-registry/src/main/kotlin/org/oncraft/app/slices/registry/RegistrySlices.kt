@@ -20,6 +20,7 @@ import org.oncraft.stat.model.StatConfig
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
 import org.oncraft.content.validator.BlueprintValidator
+import org.oncraft.content.validator.PlaceholderValidator
 import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.Severity
 import org.oncraft.galaxy.model.Galaxy
@@ -178,7 +179,7 @@ data class RegistrySlices(
             try {
                 val snapshot = buildContentSnapshot(content, core, faction,
                     blueprint, dialogue)
-                runValidators(blueprint, snapshot)
+                runValidators(blueprint, snapshot, activity)
             } catch (e: Exception) {
                 System.err.println("Warning: content validation failed: ${e.message}")
             }
@@ -286,6 +287,7 @@ data class RegistrySlices(
         private fun runValidators(
             blueprint: BlueprintRegistry,
             snapshot: ContentSnapshot,
+            activity: ActivityRegistry,
         ) {
             val allIssues = mutableListOf<org.oncraft.content.validator.ValidationIssue>()
 
@@ -294,6 +296,17 @@ data class RegistrySlices(
                 allIssues += bpReport.issues
             } catch (e: Exception) {
                 System.err.println("Warning: BlueprintValidator failed: ${e.message}")
+            }
+
+            // ACTIVITY Фаза 6: проверка плейсхолдеров в текстах квестов.
+            // Без неё опечатка вроде {credits_total} доходит до игрока:
+            // он видит фигурные скобки и решает, что игра сломана.
+            try {
+                activity.all().forEach { act ->
+                    allIssues += PlaceholderValidator.validate(act)
+                }
+            } catch (e: Exception) {
+                System.err.println("Warning: PlaceholderValidator failed: ${e.message}")
             }
 
             val errors = allIssues.filter { it.severity == Severity.ERROR }

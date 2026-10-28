@@ -1197,8 +1197,8 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 4 | `VOTE` / `CONTRIBUTE` и кооп-барьеры | ждут Фазы 4b: `TeamState`, `GroupActivity` |
 | 5 | `resources`/`socialEnabled` как гейт валидатора | модель есть; осталось ругаться на невыключенные механики |
 | 6 | **Две зоны экрана**: движение ↔ взаимодействие | часть 6.0 — развести `chatLog` и `sceneText` по панелям |
-| 7 | Подсветка в `TerminalStream` | аудит 2026-10-27: `:269` берёт `.plain`, `PlaceholderRender` не вызывается |
-| 8 | `PlaceholderValidator` в `runValidators` | аудит: валидатор написан, но вызывается только из теста |
+| ~~7~~ | ~~Подсветка в `TerminalStream`~~ | ✅ сделано: `TerminalEntry.rich` + `sceneRich` |
+| ~~8~~ | ~~`PlaceholderValidator` в `runValidators`~~ | ✅ сделано: `RegistrySlices.runValidators` |
 
 ---
 
@@ -1219,3 +1219,4 @@ INVENTORY шаги 0–2  →  COMBAT (фазовая машина, 20.x)  →  
 | 2026-10-27 | **`Step.minigame`**: проводка исход → действия, без зависимости движка от игр |
 | 2026-10-27 | **Аудит по коду**: 2539 тестов, 60 модулей; найдены 3 блокера (§6.0, §9.5) |
 | 2026-10-27 | Решение 6.0: две зоны (движение / взаимодействие), а не два `Screen` |
+| 2026-10-27 | **Аудит закрыт**: подсветка дошла до `TerminalStream`; `PlaceholderValidator` в `runValidators` |

@@ -15,4 +15,6 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    // ACTIVITY Фаза 6: тест на реальном контенте читает JSON с диска.
+    testImplementation(libs.jackson.module.kotlin)
 }
