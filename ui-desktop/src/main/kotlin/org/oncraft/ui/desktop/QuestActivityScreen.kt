@@ -53,6 +53,9 @@ import org.oncraft.activity.model.PanelConfig
 // ACTIVITY Фаза 6: подстановка значений состояния в текст.
 import org.oncraft.activity.model.PlaceholderResolver
 import org.oncraft.ui.desktop.text.PlaceholderRenderer
+import org.oncraft.ui.desktop.minigame.BomberScreen
+import org.oncraft.ui.desktop.minigame.MinigameConfigLoader
+import org.oncraft.ui.desktop.minigame.MinigameSession
 import org.oncraft.ui.desktop.text.PlayerPlaceholderContext
 import org.oncraft.ui.desktop.activity.ImageView
 import org.oncraft.ui.desktop.activity.ViewSwitcher
@@ -100,6 +103,9 @@ fun QuestActivityScreen(
     onAbandon: () -> Unit,
     onToggleTracked: () -> Unit,
     onConfirmSocial: (String?, org.oncraft.social.model.SocialActionSpec) -> Unit,
+    // ACTIVITY Фаза 5: исход мини-игры. Строка — чтобы экран не зависел
+    // от того, какая именно игра его вызвала.
+    onCompleteMinigame: (outcome: String) -> Unit = {},
     finaleResult: FinaleResult?,
     playerFlags: Set<String> = emptySet(),
     // ACTIVITY Фаза 6: источники для подстановки в текст.
@@ -703,6 +709,32 @@ fun QuestActivityScreen(
                 } else {
                     Text("ДЕЙСТВИЯ", color = Color.Gray, fontSize = 12.sp)
                     Text("(в разработке)", color = Color.DarkGray, fontSize = 13.sp)
+                }
+
+                // ACTIVITY Фаза 5: мини-игра шага. Экран рисуется в зоне
+                // действий, а не в терминале: это взаимодействие, не описание
+                // мира. `onCompleteMinigame` — тот же путь, что у выбора:
+                // исход уходит в движок и продвигает шаг.
+                val gameRef = currentStep?.minigame
+                if (gameRef != null && MinigameSession.isKnown(gameRef)) {
+                    val bomberConfig = remember(gameRef.configId) {
+                        MinigameConfigLoader.bomber(gameRef.configId)
+                    }
+                    if (bomberConfig != null) {
+                        BomberScreen(
+                            config = bomberConfig,
+                            activityId = activity.id,
+                            stepId = currentStep?.id ?: "?",
+                            onFinished = onCompleteMinigame,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        )
+                    } else {
+                        Text(
+                            "Мини-игра '${gameRef.gameId}' не загружена",
+                            color = Color(0xFFFFB74D),
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
 
                 // ACTIVITY Фаза 6: остальные выборы — разговоры, предметы,

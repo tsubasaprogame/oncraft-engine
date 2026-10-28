@@ -26,7 +26,10 @@ dependencies {
     implementation(project(":session-api"))
     implementation(project(":slices-root"))
     implementation(project(":save-model"))
-    implementation(project(":world-engine"))
+implementation(project(":world-engine"))
+// ACTIVITY Фаза 5: экран мини-игры. Движок квестов от игр не зависит
+// (`LayerRulesTest`), но UI — это слой, которому видно всё.
+implementation(project(":minigame-model"))
     implementation(libs.jackson.module.kotlin)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)

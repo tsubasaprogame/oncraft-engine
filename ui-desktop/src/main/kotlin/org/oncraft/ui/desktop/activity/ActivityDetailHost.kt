@@ -407,5 +407,13 @@ internal fun ActivityDetailHost(
                 }
             }
         },
+        // ACTIVITY Фаза 5: исход мини-игры → движок квестов.
+        // Строка ('win'/'lose'/'abort') — экран не знает, какой исход
+        // правильный: это решает сама игра через `outcome()`.
+        onCompleteMinigame = { outcome ->
+            scope.launch {
+                root.session.activitySlices.completeMinigame(activityId, outcome)
+            }
+        },
     )
 }
