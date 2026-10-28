@@ -20,6 +20,7 @@ import org.oncraft.stat.model.StatConfig
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
 import org.oncraft.content.validator.BlueprintValidator
+import org.oncraft.content.validator.GraphValidator
 import org.oncraft.content.validator.PlaceholderValidator
 import org.oncraft.content.validator.ContentSnapshot
 import org.oncraft.content.validator.Severity
@@ -307,6 +308,18 @@ data class RegistrySlices(
                 }
             } catch (e: Exception) {
                 System.err.println("Warning: PlaceholderValidator failed: ${e.message}")
+            }
+
+            // ACTIVITY Фаза 6: связность графа (битые nextStepId).
+            // Инцидент 2026-10-27: правка подписи попала в nextStepId,
+            // JSON остался валидным, и ловилось это только прогоном тестов.
+            try {
+                val knownIds = activity.all().map { it.id }.toSet()
+                activity.all().forEach { act ->
+                    allIssues += GraphValidator.validate(act, knownIds)
+                }
+            } catch (e: Exception) {
+                System.err.println("Warning: GraphValidator failed: ${e.message}")
             }
 
             val errors = allIssues.filter { it.severity == Severity.ERROR }
