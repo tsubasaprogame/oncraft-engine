@@ -290,6 +290,9 @@ private fun BuyColumn(
                                 hovered = hovered,
                                 iconSize = 96.dp,
                                 tier = offer.tier,
+                                // Заливка включена: замер показал +0.3% вызовов
+                                // на сетку (HOLOGRAM-FACES-RESEARCH §8a).
+                                withFaces = true,
                             )
                         },
                         label = offer.abbr.ifBlank { offer.displayName },

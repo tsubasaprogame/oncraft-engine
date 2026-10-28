@@ -69,6 +69,14 @@ fun HologramIcon(
      * у Mk3 — три плюс рёбра. Игрок видит силу прямо в сетке.
      */
     tier: Int = 1,
+    /**
+     * ACTIVITY Фаза 6: заливать ли грани.
+     *
+     * Выключено по умолчанию, чтобы старый вид не менялся молча.
+     * Включать можно смело: `HologramCost` показал, что заливка
+     * добавляет ~0.3% вызовов на сетку (см. HOLOGRAM-FACES-RESEARCH §8a).
+     */
+    withFaces: Boolean = false,
 ) {
     val colors = appColors
 
@@ -179,7 +187,7 @@ fun HologramIcon(
         // грани перекроют рёбра и чертёж превратится в пятно.
         // Грани уже отсеяны по обращению и отсортированы в buildFrame.
         frame.faces.forEach { (points, normalZ) ->
-            if (points.size >= 3) {
+            if (withFaces && points.size >= 3) {
                 val path = Path().apply {
                     moveTo(points[0].x, points[0].y)
                     for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
