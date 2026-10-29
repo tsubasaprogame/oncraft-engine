@@ -109,6 +109,23 @@ class ActivityEngine(
          */
         val SYSTEM_QUEST_STATS: Set<String> = setOf(DAY_KEY, NIGHT_SIMULATED_KEY)
 
+        /**
+         * Префиксы, которые принадлежат `QuestInventory`, а не автору квеста.
+         *
+         * Инвентарь живёт в тех же `questStats` (`inventory.`, `applied.`, `check.`).
+         * Без этого отсечения `ADD_QUEST_STAT("inventory.red_card", 99)`
+         * перезаписал бы инвентарь, а `weeklyReset` с этим ключом стёр бы предмет.
+         */
+        private val RESERVED_QUEST_STAT_PREFIXES: List<String> = listOf(
+            org.oncraft.activity.model.QuestInventory.ITEM_PREFIX,
+            org.oncraft.activity.model.QuestInventory.APPLIED_PREFIX,
+            org.oncraft.activity.model.QuestInventory.CHECK_PREFIX,
+        )
+
+        /** Ключ принадлежит инвентарю/кэшу квеста — автору его трогать нельзя. */
+        private fun isReservedQuestStatKey(key: String): Boolean =
+            RESERVED_QUEST_STAT_PREFIXES.any { key.startsWith(it) }
+
         /** Потолок ресурса: burnout живёт до 200 (docs/QUESTS.md), остальные — до 100. */
         private fun resourceMax(resourceId: String): Int =
             if (resourceId == "burnout") BURNOUT_CAP else 100
@@ -1068,6 +1085,11 @@ class ActivityEngine(
             when (qa.type) {
                 ActionType.ADD_QUEST_STAT -> {
                     val key = qa.key ?: continue
+                    // Защита инвентаря квеста: `QuestInventory` держит предметы
+                    // и маркеры в тех же `questStats` под префиксами. Авторский
+                    // стат с таким именем перезаписал бы инвентарь — и предмет
+                    // бесследно исчез бы. Молча пропускаем, как системные статы.
+                    if (isReservedQuestStatKey(key)) continue
                     val delta = qa.amount.toInt()
                     val cur = newQuestStats[key] ?: 0
                     newQuestStats[key] = (cur + delta).coerceAtLeast(0)
@@ -1089,6 +1111,7 @@ class ActivityEngine(
                 }
                 ActionType.STAT_ACTION -> {
                     val statId = qa.statId ?: continue
+                    if (isReservedQuestStatKey(statId)) continue
                     val multiplier = qa.multiplier
                     // d20 roll с бонусами — тоже детерминированно.
                     val rollRaw = seededRoll1to20(
@@ -1115,11 +1138,13 @@ class ActivityEngine(
                 }
                 ActionType.SET_RESOURCE -> {
                     val resourceId = qa.resourceId ?: continue
+                    if (isReservedQuestStatKey(resourceId)) continue
                     val value = qa.resourceAmount.coerceIn(0, resourceMax(resourceId))
                     newQuestStats[resourceId] = value
                 }
                 ActionType.ADD_RESOURCE -> {
                     val resourceId = qa.resourceId ?: continue
+                    if (isReservedQuestStatKey(resourceId)) continue
                     val current = newQuestStats[resourceId] ?: 0
                     newQuestStats[resourceId] = (current + qa.resourceAmount).coerceIn(0, resourceMax(resourceId))
                 }
@@ -1246,6 +1271,7 @@ class ActivityEngine(
             // Системные статы не трогаем: сдвиг `current_day` из шага
             // сломал бы календарь квеста и стадию.
             if (tick.stat in SYSTEM_QUEST_STATS) continue
+            if (isReservedQuestStatKey(tick.stat)) continue
             val current = stats[tick.stat] ?: 0
             stats[tick.stat] = (current + tick.amount).coerceAtLeast(0)
         }
@@ -1268,6 +1294,7 @@ class ActivityEngine(
         var changed = false
         for (key in keys) {
             if (key in SYSTEM_QUEST_STATS) continue
+            if (isReservedQuestStatKey(key)) continue
             if (cleared[key] != 0) {
                 cleared[key] = 0
                 changed = true
