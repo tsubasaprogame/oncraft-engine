@@ -66,6 +66,7 @@ class ModuleWeaponResolver(
                 // :combat-model не зависел от :blueprint-model.
                 applyEffect = spec.applyEffect?.let { e -> "${e.type}:${e.damagePerTick}:${e.ticks}" },
                 accuracy = spec.accuracy,
+                autoRetarget = spec.autoRetarget,
             )
         }
         return result

@@ -39,4 +39,10 @@ data class ResolvedWeapon(
      * а весь текущий контент попадает всегда.
      */
     val accuracy: Int = 100,
+    /**
+     * Автоперенаведение при смерти цели (TD-20.4).
+     *
+     * Default `false`: старое поведение — выстрел пропадает.
+     */
+    val autoRetarget: Boolean = false,
 )

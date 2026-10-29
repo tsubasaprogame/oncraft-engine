@@ -116,9 +116,9 @@
 |---|---|---|
 | RNG seeded по `(turnNumber, actorId, weaponId, targetId)` | ✅ `HitRoll.hits(accuracy, tick, shooterId, slotIndex, targetId)` — хеш, не `Random` | ✅ |
 | Промахи / попадания | ✅ `WeaponSpec.accuracy` (default `100` — старый контент попадает всегда) | ✅ |
-| Overkill не стреляет | Не проверяется | 🔴 следующий |
+| Overkill не стреляет | ✅ пропускается: `if (!target.ship.isAlive && !w.autoRetarget) continue` | ✅ |
 | Same initiative → одновременное разрешение | Просто сортировка, урон применяется последовательно | желтый |
-| Auto-retarget при смерти цели (`autoRetarget`) | Нет | желтый |
+| Auto-retarget при смерти цели (`autoRetarget`) | ✅ сделано 2026-10-27: `findRetarget` ищет ближайшего живого врага в радиусе, ничья — по `shipId` | ✅ |
 | Shield absorb | ✅ работает: `DamagePipeline.apply` в `CombatEngine.kt:200` | ✅ |
 | Kill credit по инициативе / пропорции / RNG | Только `shooterId` | желтый |
 | Инициатива per-weapon | Есть в `Shot.initiative`, применяется | ✅ |
