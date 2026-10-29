@@ -418,6 +418,29 @@ private fun flange(
 }
 
 /**
+ * Грани плоского кольца-фланца.
+ *
+ * `flange` имеет **толщину** (`rInner..rOuter`), в отличие от `ring`,
+ * у которого одна окружность. Поэтому здесь есть что заливать:
+ * каждая грань — квад между внутренней и внешней окружностями.
+ *
+ * @param segments число сегментов кольца
+ */
+private fun flangeFaces(segments: Int): List<Face> {
+    val n = segments.coerceAtLeast(3)
+    val result = mutableListOf<Face>()
+    repeat(n) { i ->
+        val j = (i + 1) % n
+        result += Face(
+            vertices = listOf(i, j, n + j, n + i),
+            // Фланец лежит в плоскости XY, нормаль — по Z (к камере).
+            normal = Vertex3D(0f, 0f, 1f),
+        )
+    }
+    return result
+}
+
+/**
  * Рёбра жёсткости вдоль обечайки.
  *
  * Главный слой «инженерности» с референсов: часто посаженные короткие
@@ -947,6 +970,19 @@ internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireMod
         else -> emptyMap()
     }
 
+    // Фланцы: индекс части → число сегментов.
+    //
+    // `flange` — единственный «плоский» примитив с толщиной
+    // (`rInner..rOuter`), поэтому его есть чем залить, в отличие
+    // от `ring` с одной окружностью.
+    //
+    // 12 у `ENGINE` — не `det(12)`: там `flange` вызывается
+    // с дефолтным `segments`, и расхождение сломало бы индексы.
+    val flangeParts: Map<Int, Int> = when (type) {
+        SlotType.ENGINE -> mapOf(1 to 12)
+        else -> emptyMap()
+    }
+
     val faces = mutableListOf<Face>()
     run {
         var base = 0
@@ -978,6 +1014,13 @@ internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireMod
             val capSeg = capsuleParts[index]
             if (capSeg != null) {
                 capsuleFaces(capSeg).forEach { f ->
+                    faces += Face(f.vertices.map { base + it }, f.normal)
+                }
+            }
+            // Фланец — кольцо с толщиной.
+            val flSeg = flangeParts[index]
+            if (flSeg != null) {
+                flangeFaces(flSeg).forEach { f ->
                     faces += Face(f.vertices.map { base + it }, f.normal)
                 }
             }
