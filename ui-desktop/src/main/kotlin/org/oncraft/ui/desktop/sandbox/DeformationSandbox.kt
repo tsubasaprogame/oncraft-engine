@@ -41,7 +41,10 @@ import org.oncraft.entity.model.SlotType
 import org.oncraft.ui.desktop.SoundButton
 import org.oncraft.ui.desktop.theme.DeformPivot
 import org.oncraft.ui.desktop.theme.buildFrame
+import org.oncraft.ui.desktop.theme.bomberModel
 import org.oncraft.ui.desktop.theme.deform
+import org.oncraft.ui.desktop.theme.detailForIconSize
+import org.oncraft.ui.desktop.theme.interceptorModel
 import org.oncraft.ui.desktop.theme.wireModel
 
 /**
@@ -93,6 +96,9 @@ fun DeformationSandboxScreen() {
     // Мышиное вращение: углы накапливаются перетаскиванием.
     var dragAngle by remember { mutableStateOf(0f) }
     var dragTilt by remember { mutableStateOf(0f) }
+    // Корабли: 0 — модули, 1 — истребитель, 2 — бомбардировщик.
+    // Отдельно от modelType: корабль — не модуль, у него нет тира.
+    var shipKind by remember { mutableStateOf(0) }
 
     // Время в секундах, но от счётчика кадров, а не от системных часов:
     // так поза воспроизводима при тех же настройках.
@@ -126,7 +132,13 @@ fun DeformationSandboxScreen() {
             contentAlignment = Alignment.Center,
         ) {
             val angle = dragAngle + if (spin) time * 0.6f else 0.6f
-            val base = remember(modelType, tier) { wireModel(modelType, tier = tier) }
+            val base = remember(modelType, tier, shipKind) {
+                when (shipKind) {
+                    1 -> interceptorModel(detail = detailForIconSize(96f))
+                    2 -> bomberModel(detail = detailForIconSize(96f))
+                    else -> wireModel(modelType, tier = tier)
+                }
+            }
             val deformed = deform(
                 vertices = base.vertices,
                 time = time,
@@ -235,6 +247,25 @@ fun DeformationSandboxScreen() {
                         Text(
                             text = p.name,
                             color = if (pivot == p) Color.White else Color.Gray,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("SHIP", color = TEXT_DIM, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    0 to "MODULE",
+                    1 to "INTERCEPTOR",
+                    2 to "BOMBER",
+                ).forEach { (kind, name) ->
+                    SoundButton(onClick = { shipKind = kind }) {
+                        Text(
+                            text = name,
+                            color = if (shipKind == kind) Color.White else Color.Gray,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                         )

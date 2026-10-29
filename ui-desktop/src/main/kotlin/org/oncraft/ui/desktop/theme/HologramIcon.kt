@@ -84,11 +84,7 @@ fun HologramIcon(
     //
     // Ключ remember включает detail: иначе после смены размера
     // осталась бы модель со старой густотой линий.
-    val detail = when {
-        iconSize.value < 56f -> 8
-        iconSize.value < 80f -> 10
-        else -> 14
-    }
+    val detail = detailForIconSize(iconSize.value)
     val model = remember(type, tier, detail) { wireModel(type, tier, detail) }
 
     // Поворот вокруг Y: при наведении -45° → +45° и обратно.
