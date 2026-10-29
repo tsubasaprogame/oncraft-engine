@@ -71,6 +71,24 @@ class HologramRingFacesTest {
     }
 
     @Test
+    fun `drone capsule faces stay inside the model`() {
+        // Капсула занимает первые 4n вершин, а ее грани адресуются
+        // от `base` части 0. Сдвиг обязателен: без него индексы
+        // попадут в чужие вершины и заливка станет мусором.
+        (1..3).forEach { tier ->
+            val model = wireModel(SlotType.SPECIAL, tier = tier)
+            model.faces.forEach { face ->
+                face.vertices.forEach { v ->
+                    assertTrue(
+                        v in model.vertices.indices,
+                        "mk$tier: индекс $v вне модели (${model.vertices.size})",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun `engine keeps its visible faces under culling`() {
         val model = wireModel(SlotType.ENGINE, tier = 2)
 
