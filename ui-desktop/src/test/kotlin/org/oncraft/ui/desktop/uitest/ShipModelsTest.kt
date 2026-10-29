@@ -83,6 +83,44 @@ class ShipModelsTest {
     }
 
     @Test
+    fun `ships carry faces so the fill is visible`() {
+        // Главный дефект до этой правки: mergeShip собирал только вершины
+        // и рёбра, поэтому заливки у кораблей не было вообще —
+        // ни одной грани.
+        ships.forEach { (name, model) ->
+            assertTrue(model.faces.isNotEmpty(), "$name: граней нет — заливка не рисуется")
+        }
+    }
+
+    @Test
+    fun `ship face indexes stay inside the model`() {
+        // Сдвиг индексов при склейке частей — самое хрупкое место:
+        // ошибка даёт заливку по чужим вершинам без исключения.
+        ships.forEach { (name, model) ->
+            model.faces.forEach { f ->
+                f.vertices.forEach { v ->
+                    assertTrue(
+                        v in model.vertices.indices,
+                        "$name: индекс грани $v вышел за ${model.vertices.size} вершин",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `interceptor wings are longer than wide`() {
+        // Крыло самолёта вытянуто вдоль корпуса, а не торчит в стороны.
+        // До правки было наоборот — читалось как лопата по бокам.
+        val wings = interceptorModel().faces
+        assertTrue(wings.isNotEmpty(), "у истребителя нет граней")
+        val maxZ = interceptorModel().vertices.maxOf { it.z }
+        val minZ = interceptorModel().vertices.minOf { it.z }
+        val maxX = interceptorModel().vertices.maxOf { it.x }
+        assertTrue(maxZ - minZ > maxX * 1.2f, "силуэт шире, чем длиннее — крылья в стороны")
+    }
+
+    @Test
     fun `both ships differ from each other`() {
         // Защита от копипасты: если модели случайно одинаковые, стенд
         // покажет один и тот же корабль под двумя кнопками.

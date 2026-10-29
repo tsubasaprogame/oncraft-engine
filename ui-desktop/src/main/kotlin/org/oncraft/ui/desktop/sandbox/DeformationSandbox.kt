@@ -193,24 +193,35 @@ fun DeformationSandboxScreen() {
                                 }
                                 close()
                             }
-                            val shade = 0.10f + normalZ.coerceIn(0f, 1f) * 0.18f
+                            // Flat shading: яркость и оттенок от нормали.
+                            //
+                            // Только alpha давал серую заливку: объём почти
+                            // не читался. Теперь верхние грани уходят
+                            // в бирюзу, нижние — в тёмный синий.
+                            val lit = normalZ.coerceIn(0f, 1f)
+                            val faceColor = androidx.compose.ui.graphics.lerp(
+                                Color(0xFF0A2740),
+                                Color(0xFF7FE9FF),
+                                lit,
+                            )
                             drawPath(
                                 path = path,
-                                color = LINE.copy(alpha = shade),
+                                color = faceColor.copy(alpha = 0.18f + lit * 0.30f),
                                 style = androidx.compose.ui.graphics.drawscope.Fill,
                             )
                         }
                     }
                 }
 
+                // Три прохода по каждому ребру — как в `HologramIcon`:
+                // широкий тусклый ореол, средний слой и яркое ядро.
+                // Один проход читается как чертёж, три — как голограмма.
                 frameData.edges.forEach { (a, b) ->
-                    drawLine(
-                        color = LINE,
-                        start = Offset(a.x + ox, a.y + oy),
-                        end = Offset(b.x + ox, b.y + oy),
-                        strokeWidth = 1.6f,
-                        cap = StrokeCap.Round,
-                    )
+                    val p1 = Offset(a.x + ox, a.y + oy)
+                    val p2 = Offset(b.x + ox, b.y + oy)
+                    drawLine(LINE.copy(alpha = 0.07f), p1, p2, strokeWidth = 7f, cap = StrokeCap.Round)
+                    drawLine(LINE.copy(alpha = 0.22f), p1, p2, strokeWidth = 3.2f, cap = StrokeCap.Round)
+                    drawLine(LINE, p1, p2, strokeWidth = 1.6f, cap = StrokeCap.Round)
                 }
                 frameData.vertices.forEach { v ->
                     drawCircle(
