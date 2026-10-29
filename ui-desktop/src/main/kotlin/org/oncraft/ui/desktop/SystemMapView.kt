@@ -1185,6 +1185,12 @@ fun SystemMapView(
                                             speed = newFlame,
                                             maxSpeed = 1f,
                                         ),
+                                    // Тангаж — «клюёт носом» на резком развороте.
+                                    // Порог высокий: на штатном вираже — ноль.
+                                    pitchDegrees = renderState.pitchDegrees(
+                                        s.shipId,
+                                        headingDegrees,
+                                    ),
                                 )
 
                                 // Струя — тоже вне поворота: сопла смотрят

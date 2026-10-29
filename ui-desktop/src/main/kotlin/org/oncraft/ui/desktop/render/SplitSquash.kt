@@ -60,6 +60,23 @@ internal fun squashForBank(bankDegrees: Float, maxBankDegrees: Float = 16f): Flo
 /** Максимальное растяжение спрайта вдоль курса на полной скорости. */
 internal const val MAX_ELONGATION = 1.18f
 
+/** Максимальный сдвиг носа по вертикали при резком развороте. */
+internal const val MAX_PITCH_SHIFT = 0.12f
+
+/**
+ * Сдвиг половины спрайта по Y от тангажа.
+ *
+ * `+1` — нос клюёт вниз (передняя половина уходит вниз),
+ * `-1` — нос задирается. Масштаб — доля высоты спрайта.
+ *
+ * Ноль при нулевом тангаже: без манёвра картинка не меняется вовсе.
+ */
+internal fun pitchShiftFor(pitchDegrees: Float, maxPitchDegrees: Float = 5f): Float {
+    if (maxPitchDegrees <= 0f) return 0f
+    val t = (pitchDegrees / maxPitchDegrees).coerceIn(-1f, 1f)
+    return t * MAX_PITCH_SHIFT
+}
+
 /**
  * Растяжение вдоль курса от скорости.
  *
@@ -88,6 +105,7 @@ internal fun DrawScope.drawShipSplitSquash(
     maxBankDegrees: Float = 16f,
     alpha: Float = 1f,
     elongation: Float = 1f,
+    pitchDegrees: Float = 0f,
 ) {
     val w = dstSize.width
     val hRaw = dstSize.height
@@ -124,12 +142,19 @@ internal fun DrawScope.drawShipSplitSquash(
         val top = center.y - h / 2f
         val halfSrcW = image.width / 2
 
+        // Тангаж: правый край (нос) и левый (корма) уходят по Y
+        // в противоположные стороны — спрайт «клюёт носом».
+        // Ноль — сдвига нет, обе половины на одной линии.
+        val pitchPx = h * pitchShiftFor(pitchDegrees)
+        val leftTop = top - pitchPx
+        val rightTop = top + pitchPx
+
         // Левая половина: источник 0..halfSrcW.
         drawImage(
             image = image,
             srcOffset = IntOffset(0, 0),
             srcSize = IntSize(halfSrcW, image.height),
-            dstOffset = IntOffset(left.toInt(), top.toInt()),
+            dstOffset = IntOffset(left.toInt(), leftTop.toInt()),
             dstSize = IntSize(leftWidth.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1)),
             alpha = alpha,
         )
@@ -140,7 +165,7 @@ internal fun DrawScope.drawShipSplitSquash(
             image = image,
             srcOffset = IntOffset(halfSrcW, 0),
             srcSize = IntSize(image.width - halfSrcW, image.height),
-            dstOffset = IntOffset(rightX.toInt(), top.toInt()),
+            dstOffset = IntOffset(rightX.toInt(), rightTop.toInt()),
             dstSize = IntSize(
                 rightWidth.toInt().coerceAtLeast(1),
                 h.toInt().coerceAtLeast(1),
