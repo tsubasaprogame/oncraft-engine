@@ -144,22 +144,97 @@ fun main() = application {
                     val onLoad: (String) -> Unit = { slot: String ->
                         when (val result = gameSaveService.load(slot)) {
                             is Success -> {
-                                val instancesNode = result.value.sections["instances"]
-                                if (instancesNode != null && !instancesNode.isNull) {
-                                    val instances = com.fasterxml.jackson.databind.ObjectMapper()
-                                        .registerModule(KotlinModule.Builder().build())
-                                        .treeToValue(instancesNode, Array<PersistentInstance>::class.java)
+                                val sections = result.value.sections
+                                val sectionMapper = com.fasterxml.jackson.databind.ObjectMapper()
+                                    .registerModule(KotlinModule.Builder().build())
+                                    .configure(
+                                        com.fasterxml.jackson.databind.DeserializationFeature
+                                            .FAIL_ON_UNKNOWN_PROPERTIES,
+                                        false,
+                                    )
+                                val restored = mutableListOf<String>()
+
+                                // Инстансы — сначала: от них зависят корабли в системах.
+                                sections["instances"]?.takeIf { !it.isNull }?.let { node ->
+                                    val instances = sectionMapper
+                                        .treeToValue(node, Array<PersistentInstance>::class.java)
                                         .toList()
                                     root.session.instanceRegistry.load(instances)
                                     // Clear session cache so next system visit rebuilds
                                     // SystemState.ships from restored instanceRegistry
                                     root.session.sessionCache.clear()
-                                    println("[UI-Desktop] Loaded instances: ${instances.size}, cleared session cache")
-                                } else {
-                                    println("[UI-Desktop] No instances in save: $slot")
+                                    restored += "instances(${instances.size})"
+                                }
+
+                                // Игрок: кредиты, инвентарь, флаги, квесты, группа.
+                                // Без этого загрузка давала нового игрока с нулём
+                                // кредитов и пустым инвентарём — сейв писал секцию,
+                                // но её никто не читал.
+                                sections["player"]?.takeIf { !it.isNull }?.let { node ->
+                                    runCatching {
+                                        val state = sectionMapper.treeToValue(
+                                            node,
+                                            PlayerState::class.java,
+                                        )
+                                        kotlinx.coroutines.runBlocking {
+                                            root.session.playerEngine.restore(state)
+                                        }
+                                        restored += "player"
+                                    }.onFailure {
+                                        System.err.println(
+                                            "[UI-Desktop] player restore failed: ${it.message}",
+                                        )
+                                    }
+                                }
+
+                                // Галактика и мультиплеер пишутся в сейв — значит должны и читаться.
+                                sections["galaxy"]?.takeIf { !it.isNull }?.let { node ->
+                                    runCatching {
+                                        val state = sectionMapper.treeToValue(
+                                            node,
+                                            org.oncraft.galaxy.model.GalaxyState::class.java,
+                                        )
+                                        kotlinx.coroutines.runBlocking {
+                                            when (val loaded = root.content.galaxySource.load()) {
+                                                is Result.Success ->
+                                                    root.domain.galaxyEngine.restore(loaded.value, state)
+                                                is Result.Failure -> Unit
+                                            }
+                                        }
+                                        restored += "galaxy"
+                                    }.onFailure {
+                                        System.err.println(
+                                            "[UI-Desktop] galaxy restore failed: ${it.message}",
+                                        )
+                                    }
+                                }
+
+                                sections["multiplayer"]?.takeIf { !it.isNull }?.let { node ->
+                                    runCatching {
+                                        val state = sectionMapper.treeToValue(
+                                            node,
+                                            org.oncraft.multiplayer.model.MultiplayerState::class.java,
+                                        )
+                                        kotlinx.coroutines.runBlocking {
+                                            root.domain.multiplayerEngine.restore(state)
+                                        }
+                                        restored += "multiplayer"
+                                    }.onFailure {
+                                        System.err.println(
+                                            "[UI-Desktop] multiplayer restore failed: ${it.message}",
+                                        )
+                                    }
+                                }
+
+                                println("[UI-Desktop] Loaded sections: ${restored.joinToString()}")
+                                if (restored.isEmpty()) {
+                                    System.err.println(
+                                        "[UI-Desktop] Save '$slot' has no restorable sections",
+                                    )
                                 }
                             }
-                            is Failure -> System.err.println("[UI-Desktop] Load failed: ${result.error.message}")
+                            is Failure ->
+                                System.err.println("[UI-Desktop] Load failed: ${result.error.message}")
                         }
                     }
 

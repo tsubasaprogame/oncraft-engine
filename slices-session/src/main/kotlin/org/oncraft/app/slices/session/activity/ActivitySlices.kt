@@ -568,7 +568,8 @@ class ActivitySlices(
     }
 
     private suspend fun processEvent(event: GameEvent) {
-        System.err.println("[Activity] processEvent: ${event::class.simpleName}")
+        // TD-AUDIT: отладочный println убран — он писал на КАЖДОЕ событие,
+        // а события идут на каждом тике (движение, бой). Лог был мусором.
 
         // TD-21.2: сначала — auto-accept новых activity по триггеру.
         try {
