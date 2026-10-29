@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.oncraft.combat.model.Shot
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.ui.desktop.theme.DEBRIS_LIFETIME_TICKS
+import org.oncraft.ui.desktop.theme.DebrisFlight
+import org.oncraft.ui.desktop.theme.MAX_TRACKED_DEBRIS
 
 /**
  * TD-74 Шов 3, группа 1: состояние экрана системы — бой и мир.
@@ -51,6 +54,35 @@ internal class SystemViewState {
     /** Убрать маркер (квест закрыт или сменилась система). */
     fun clearQuestMarker() {
         questMarker = null
+    }
+
+    /**
+     * Оторванные детали — для отрисовки разлёта.
+     *
+     * Список живёт в UI, а не в домене: это чисто визуальный след
+     * события `ModuleDestroyedEvent`. Исчезает сам по сроку жизни
+     * (`DEBRIS_LIFETIME_TICKS`), поэтому чистить его руками не нужно.
+     */
+    var debris: List<DebrisFlight> by mutableStateOf(emptyList())
+        private set
+
+    /** Запомнить отрыв: деталь полетит от `origin`. */
+    fun addDebris(flight: DebrisFlight) {
+        // Защита от мусора в памяти: если игрок долго не тикал,
+        // десятки устаревших деталей не должны копиться.
+        debris = (debris + flight).takeLast(MAX_TRACKED_DEBRIS)
+    }
+
+    /** Убрать отлетевшие детали к текущему тику. */
+    fun pruneDebris(nowTick: Long) {
+        if (debris.isEmpty()) return
+        val alive = debris.filter { nowTick - it.destroyedAt < DEBRIS_LIFETIME_TICKS }
+        if (alive.size != debris.size) debris = alive
+    }
+
+    /** Стереть всё — при смене системы обломки старой не нужны. */
+    fun clearDebris() {
+        debris = emptyList()
     }
 
     /** Выстрелы текущего разрешения хода — для отрисовки траекторий. */
