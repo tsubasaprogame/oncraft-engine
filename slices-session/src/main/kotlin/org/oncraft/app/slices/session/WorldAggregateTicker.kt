@@ -55,6 +55,11 @@ class WorldAggregateTicker(
 
         lastResults = galaxy.systems.keys
             .filter { it != activeSystemId }
+            // Детерминизм (TD-230): порядок Map не гарантирован. Сейчас он
+            // не влияет: системы тикаются независимо. Но `WorldEventEngine`
+            // на этом списке уже будет зависеть от порядка — например, какая
+            // из двух систем первой заявит конфликт.
+            .sorted()
             .mapNotNull { systemId ->
                 val tier = lod.tierFor(galaxy, activeSystemId ?: "", systemId)
                 // NEAR ранее отсекался целиком — но тогда NPC, летящие В активную

@@ -499,11 +499,16 @@ class SystemSession(
                     }
 
                 // Получить активные NPC инстансы в текущей системе
-                val activeNpcs = instanceRegistry.all().filter { inst ->
-                    inst.location is InstanceLocation.InSystem &&
-                    (inst.location as InstanceLocation.InSystem).systemId == map.id &&
-                    inst.state == InstanceState.ALIVE
-                }
+                // Детерминизм: порядок Map не гарантирован (см. цикл materialize выше).
+                // Без сортировки NPC обновляются в порядке вставки в реестр, а он зависит
+                // от истории прибытия кораблей — реплей и кооп расходятся.
+                val activeNpcs = instanceRegistry.all()
+                    .filter { inst ->
+                        inst.location is InstanceLocation.InSystem &&
+                            (inst.location as InstanceLocation.InSystem).systemId == map.id &&
+                            inst.state == InstanceState.ALIVE
+                    }
+                    .sortedBy { it.instanceId }
 
                 // Обновить поведение каждого NPC
                 activeNpcs.forEach { inst ->
@@ -889,6 +894,17 @@ class SystemSession(
         )
         combatState = initial
         worldPhase = WorldPhase.PLANNING
+        // TD-AUDIT: перерегистрируем периодические боевые задачи под РЕАЛЬНУЮ
+        // длину хода. Раньше `RepairDroidTask` и `DamageOverTimeTask` были
+        // зашиты с `intervalTicksParam = 90`, а `resolutionTicksTotal`
+        // считается как `combatTickSeconds × LOGIC_HZ`. При другом
+        // `combatTickSeconds` регенерация и DoT срабатывали бы не в конце
+        // хода, а посреди него — баланс ломался бы молча.
+        val turnTicks = initial.resolutionTicksTotal.coerceAtLeast(1)
+        scheduler.register(RepairDroidTask(intervalTicksParam = turnTicks))
+        scheduler.register(
+            DamageOverTimeTask(intervalTicksParam = turnTicks, eventBus = eventBus)
+        )
         return OnCraftResult.Success(initial)
     }
 
