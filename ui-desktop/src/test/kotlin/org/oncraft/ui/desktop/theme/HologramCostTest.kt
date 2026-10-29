@@ -71,10 +71,15 @@ class HologramCostTest {
         assertTrue(reactor > 0, "У реактора заливка стоит $reactor вызовов")
         assertTrue(weapon > 0, "У пушки тоже есть кубический корпус: $weapon")
 
-        // У двигателя кубов нет — прибавки быть не должно.
+        // У щита только кольца — прибавки быть не должно.
+        val shield = HologramCost.opsFor(SlotType.SHIELD, 1, hovered = false, withFaces = true) -
+            HologramCost.opsFor(SlotType.SHIELD, 1, hovered = false, withFaces = false)
+        assertEquals(0, shield, "У щита только кольца без толщины")
+
+        // У двигателя грани появились вместе с телом вращения.
         val engine = HologramCost.opsFor(SlotType.ENGINE, 1, hovered = false, withFaces = true) -
             HologramCost.opsFor(SlotType.ENGINE, 1, hovered = false, withFaces = false)
-        assertEquals(0, engine, "У двигателя только цилиндры и кольца")
+        assertTrue(engine > 0, "У двигателя есть грани цилиндра: $engine")
     }
 
     @Test

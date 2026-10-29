@@ -71,12 +71,11 @@ class HologramFacesTest {
 
     @Test
     fun `models without cubes cull nothing`() {
-        // Щит и двигатель собраны из цилиндров и колец — кубов нет.
-        listOf(SlotType.SHIELD, SlotType.ENGINE).forEach { type ->
-            val model = wireModel(type, tier = 1)
-            val frame = buildFrame(model, angleRad = 1f, size = size)
-            assertTrue(frame.faces.isEmpty(), "$type: граней быть не должно")
-        }
+        // У щита только кольца: граней нет, отсекать нечего.
+        // ENGINE сюда больше не входит — у его цилиндра грани появились.
+        val model = wireModel(SlotType.SHIELD, tier = 1)
+        val frame = buildFrame(model, angleRad = 1f, size = size)
+        assertTrue(frame.faces.isEmpty(), "SHIELD: граней быть не должно")
     }
 
     // ── 3. Painter's algorithm ───────────────────────────────────────────
