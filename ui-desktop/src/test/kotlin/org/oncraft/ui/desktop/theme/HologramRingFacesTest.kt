@@ -61,7 +61,13 @@ class HologramRingFacesTest {
 
         // У боковой грани нормаль радиальная: её z равен нулю,
         // а длина в плоскости XY близка к единице.
-        model.faces.filter { it.vertices.size == 4 }.forEach { face ->
+        // В гранях тела вращения нормаль радиальная: по z равен нулю.
+        //
+        // Фланец даёт тоже квады, но с нормалью по Z (кольцо лежит
+        // в плоскости XY) — его отсеиваем, иначе проверка ловит
+        // заведомо законные грани другого примитива.
+        model.faces.filter { it.vertices.size == 4 && kotlin.math.abs(it.normal.z) < 1e-3f }
+            .forEach { face ->
             val planar = kotlin.math.sqrt(
                 face.normal.x * face.normal.x + face.normal.y * face.normal.y,
             )
