@@ -41,10 +41,12 @@ import org.oncraft.entity.model.SlotType
 import org.oncraft.ui.desktop.SoundButton
 import org.oncraft.ui.desktop.theme.DeformPivot
 import org.oncraft.ui.desktop.theme.buildFrame
+import org.oncraft.ui.desktop.theme.MountedModule
 import org.oncraft.ui.desktop.theme.bomberModel
 import org.oncraft.ui.desktop.theme.deform
 import org.oncraft.ui.desktop.theme.detailForIconSize
 import org.oncraft.ui.desktop.theme.interceptorModel
+import org.oncraft.ui.desktop.theme.shipWithModules
 import org.oncraft.ui.desktop.theme.wireModel
 
 /**
@@ -96,9 +98,11 @@ fun DeformationSandboxScreen() {
     // Мышиное вращение: углы накапливаются перетаскиванием.
     var dragAngle by remember { mutableStateOf(0f) }
     var dragTilt by remember { mutableStateOf(0f) }
-    // Корабли: 0 — модули, 1 — истребитель, 2 — бомбардировщик.
+    // Корабли: 0 — модули, 1 — истребитель, 2 — бомбардировщик, 3 — корабль из слотов.
     // Отдельно от modelType: корабль — не модуль, у него нет тира.
     var shipKind by remember { mutableStateOf(0) }
+    // Доля целых модулей: ползунок показывает отрыв вживую.
+    var intactModules by remember { mutableStateOf(0.6f) }
 
     // Время в секундах, но от счётчика кадров, а не от системных часов:
     // так поза воспроизводима при тех же настройках.
@@ -132,10 +136,26 @@ fun DeformationSandboxScreen() {
             contentAlignment = Alignment.Center,
         ) {
             val angle = dragAngle + if (spin) time * 0.6f else 0.6f
-            val base = remember(modelType, tier, shipKind) {
+            val base = remember(modelType, tier, shipKind, intactModules) {
                 when (shipKind) {
                     1 -> interceptorModel(detail = detailForIconSize(96f))
                     2 -> bomberModel(detail = detailForIconSize(96f))
+                    3 -> {
+                        // Корабль из слотов: часть модулей «оторвана» ползунком.
+                        val total = 6
+                        val intact = (total * intactModules).toInt()
+                        val modules = (0 until total).map { i ->
+                            MountedModule(
+                                slotType = if (i % 2 == 0) SlotType.WEAPON else SlotType.ENGINE,
+                                durabilityRatio = if (i < intact) 1f else 0f,
+                            )
+                        }
+                        shipWithModules(
+                            hull = wireModel(SlotType.HULL, tier = tier),
+                            modules = modules,
+                            detail = detailForIconSize(96f),
+                        )
+                    }
                     else -> wireModel(modelType, tier = tier)
                 }
             }
@@ -238,6 +258,15 @@ fun DeformationSandboxScreen() {
                 range = 0f..20f,
                 onChange = { phase = it },
             )
+            // Доля целых модулей: 1 — всё на месте, 0 — всё оторвано.
+            // Видно, что стирание геометрии — это «минус» нагрузка,
+            // а не дополнительная работа.
+            SliderRow(
+                label = "Modules intact",
+                value = intactModules,
+                range = 0f..1f,
+                onChange = { intactModules = it },
+            )
 
             Spacer(Modifier.height(10.dp))
             Text("PIVOT", color = TEXT_DIM, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
@@ -261,6 +290,7 @@ fun DeformationSandboxScreen() {
                     0 to "MODULE",
                     1 to "INTERCEPTOR",
                     2 to "BOMBER",
+                    3 to "LOADOUT",
                 ).forEach { (kind, name) ->
                     SoundButton(onClick = { shipKind = kind }) {
                         Text(
