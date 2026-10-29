@@ -111,7 +111,11 @@ class CombatEngine(
                 // нет записи — падаем на общий `plan.target` (старое поведение).
                 val targetId = plan.weaponTargets[w.slotIndex] ?: plan.target ?: continue
                 val target = systemState.findShip(targetId) ?: continue
-                if (!target.ship.isAlive) continue
+                // Цель мертва — выстрел без перенаведения не нужен.
+                // С `autoRetarget` оружие всё равно стреляет: новую цель
+                // оно найдёт в моменте применения, когда станет ясно,
+                // кто ещё жив к очереди этого выстрела.
+                if (!target.ship.isAlive && !w.autoRetarget) continue
 
                 val dx = (target.positionFloat.first - shooter.positionFloat.first).toDouble()
                 val dy = (target.positionFloat.second - shooter.positionFloat.second).toDouble()
@@ -147,6 +151,8 @@ class CombatEngine(
                     slotIndex = w.slotIndex,
                     damageType = w.damageType,
                     applyEffect = w.applyEffect,
+                    autoRetarget = w.autoRetarget,
+                    rangeForRetarget = w.range,
                 )
             }
         }
@@ -176,8 +182,20 @@ class CombatEngine(
 
         var newState = systemState
         for (s in queued) {
-            val target = newState.findShip(s.targetId) ?: continue
-            if (!target.ship.isAlive) continue
+            val originalTarget = newState.findShip(s.targetId)
+
+            // Цель погибла до этого выстрела — залп по мёртвому не идёт.
+            //
+            // Если у оружия `autoRetarget`, перенаводимся на ближайшего
+            // живого врага в радиусе: в КР2 такое оружие не теряет залп
+            // из-за того, что союзники убили цель раньше.
+            val target = if (originalTarget != null && originalTarget.ship.isAlive) {
+                originalTarget
+            } else if (s.autoRetarget) {
+                findRetarget(newState, s) ?: continue
+            } else {
+                continue
+            }
             val wasAlive = target.ship.isAlive
 
             // COMBAT-ROADMAP §5: единственная публикация WeaponFiredEvent на выстрел.
@@ -254,6 +272,40 @@ class CombatEngine(
     }
 
     companion object {
+        /**
+         * Ближайший живой враг в радиусе — для автоперенаведения.
+         *
+         * Почему не в `rawShots`: там цель ещё жива и все в порядке.
+         * Перенаводиться нужно **в моменте применения**, когда союзник
+         * уже убил цель. Поэтому — отдельная функция.
+         *
+         * Ничья по расстоянию решается по `shipId`: иначе два одинаково
+         * близких врага давали бы разный выбор при одинаковом состоянии,
+         * и реплей разошёлся бы.
+         */
+        private fun findRetarget(
+            state: SystemState,
+            shot: Shot,
+        ): org.oncraft.system.state.ShipInSpace? {
+            val shooter = state.findShip(shot.shooterId) ?: return null
+            // Дальность — та же, что была у оружия: не придумываем новую.
+            val maxRange = shot.rangeForRetarget
+            return state.ships.values
+                .filter { it.ship.isAlive }
+                .filter { it.faction != shooter.faction }
+                .map { candidate ->
+                    val dx = (candidate.positionFloat.first - shooter.positionFloat.first).toDouble()
+                    val dy = (candidate.positionFloat.second - shooter.positionFloat.second).toDouble()
+                    candidate to kotlin.math.sqrt(dx * dx + dy * dy)
+                }
+                .filter { (_, dist) -> dist <= maxRange }
+                .minWithOrNull(
+                    compareBy<Pair<org.oncraft.system.state.ShipInSpace, Double>> { it.second }
+                        .thenBy { it.first.shipId },
+                )
+                ?.first
+        }
+
         /**
          * Разобрать закодированный эффект `"BURN:2:3"` в [DamageOverTime].
          *

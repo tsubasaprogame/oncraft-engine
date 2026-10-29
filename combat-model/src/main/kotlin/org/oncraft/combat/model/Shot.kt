@@ -55,6 +55,20 @@ data class Shot @JsonCreator constructor(
      * связность. Формат: `"BURN:2:3"` (тип : урон : тики), null — нет эффекта.
      */
     @JsonProperty("applyEffect") val applyEffect: String? = null,
+    /**
+     * Автоперенаведение при смерти цели (TD-20.4).
+     *
+     * Default `false`: старое поведение — выстрел пропадает.
+     */
+    @JsonProperty("autoRetarget") val autoRetarget: Boolean = false,
+
+    /**
+     * Дальность оружия — нужна для автоперенаведения.
+     *
+     * Default `0`: без явного значения перенаведение не находит целей,
+     * то есть старое поведение сохраняется.
+     */
+    @JsonProperty("range") val rangeForRetarget: Int = 0,
 ) {
     init {
         require(damage >= 0) { "Shot.damage must be >= 0, got $damage" }
