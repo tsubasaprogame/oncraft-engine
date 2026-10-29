@@ -79,9 +79,9 @@ object AIPilot {
         val retaliateTargetId = lastAttackers[shipId]
         val target = if (retaliateTargetId != null) {
             enemies.firstOrNull { it.shipId == retaliateTargetId }
-                ?: selectTarget(self, enemies, profile.targetStrategy)
+                ?: selectTarget(self, enemies, profile.targetStrategy, weaponResolver)
         } else {
-            selectTarget(self, enemies, profile.targetStrategy)
+            selectTarget(self, enemies, profile.targetStrategy, weaponResolver)
         }
         val weapons = weaponResolver.weaponsFor(self.ship)
         val maxRange = weapons.maxOfOrNull { it.range } ?: 0
@@ -104,10 +104,26 @@ object AIPilot {
         }
     }
 
+    /**
+     * Выбор цели по стратегии профиля.
+     *
+     * ## Два исправленных дефекта
+     *
+     * **`HIGHEST_DPS` был дублем `WEAKEST`:** обе ветки делали
+     * `minByOrNull { hullHp }`. Профили `corsair_calculated` и
+     * `federation_elite` задумывались как «бьёт самого опасного»,
+     * а на деле добивали самого слабого. Теперь считается суммарный
+     * урон оружия цели — это и есть «высокий DPS».
+     *
+     * **`RANDOM` использовал `enemies.random()`** — не seeded, то есть
+     * реплей и кооп расходились. Заменено на детерминированный выбор
+     * по `shipId`.
+     */
     private fun selectTarget(
         self: ShipInSpace,
         enemies: List<ShipInSpace>,
-        strategy: TargetStrategy
+        strategy: TargetStrategy,
+        weaponResolver: WeaponResolver,
     ): ShipInSpace {
         return when (strategy) {
             TargetStrategy.WEAKEST -> enemies.minByOrNull { it.ship.hullHp } ?: enemies.first()
@@ -118,8 +134,16 @@ object AIPilot {
             TargetStrategy.FARTHEST -> enemies.maxByOrNull {
                 distanceSq(self.positionFloat, it.positionFloat)
             } ?: enemies.first()
-            TargetStrategy.RANDOM -> enemies.random()
-            TargetStrategy.HIGHEST_DPS -> enemies.minByOrNull { it.ship.hullHp } ?: enemies.first()
+            // Детерминированная «случайность»: без Random, иначе реплей
+            // и кооп выбирают разные цели при одинаковом состоянии.
+            TargetStrategy.RANDOM -> enemies.minByOrNull {
+                kotlin.math.abs((self.shipId + it.shipId).hashCode())
+            } ?: enemies.first()
+            TargetStrategy.HIGHEST_DPS -> enemies.maxByOrNull { enemy ->
+                val weapons = runCatching { weaponResolver.weaponsFor(enemy.ship) }
+                    .getOrDefault(emptyList())
+                weapons.sumOf { it.damage }
+            } ?: enemies.first()
         }
     }
 
