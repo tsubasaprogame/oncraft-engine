@@ -723,8 +723,16 @@ class ActivitySlices(
                     val statConfigId = activity?.statConfigId ?: continue
                     val statConfig = statConfigs[statConfigId] ?: continue
                     
-                    // Бросок d20
-                    val rng = kotlin.random.Random.Default  // MVP: unseed random
+                    // Бросок d20 — детерминированно.
+                    //
+                    // Раньше здесь стоял `Random.Default` с пометкой
+                    // «MVP: unseed random». В `corelib` 81 STAT_ACTION,
+                    // то есть каждый ход игрока давал другой результат
+                    // при воспроизведении — и реплей расходился с записью.
+                    // Сид — хеш от (activityId, шаг, statId): те же числа
+                    // всегда дают тот же бросок, а разные статы не слипаются.
+                    val seedKey = "${activeActivity.activityId}|${activeActivity.currentStepId}|$statIdRaw"
+                    val rng = kotlin.random.Random(seedKey.hashCode())
                     val roll = org.oncraft.stat.engine.StatEngine.roll(statId, statConfig.roll, rng)
                     
                     // Дельта = бросок * множитель

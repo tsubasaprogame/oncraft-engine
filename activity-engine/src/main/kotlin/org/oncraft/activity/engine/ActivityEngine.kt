@@ -375,9 +375,15 @@ class ActivityEngine(
         actions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
         actions += choice.onComplete.filter { it.type == ActionType.SET_FLAG }
         var state = applyQuestActions(currentState, activityId, questActs, playerId, currentTick)
-        // TD-124: боты реагируют на действие игрока (только с шансом 15%)
-        val rng = kotlin.random.Random.Default
-        if (rng.nextInt(100) < 15) {
+        // TD-124: боты реагируют на действие игрока (только с шансом 15%).
+        //
+        // Реакция — часть состояния: `chatLog` сохраняется и попадает в реплей.
+        // Поэтому шанс тоже должен быть детерминированным, иначе при
+        // воспроизведении боты скажут другое (или промолчат).
+        val reactionRng = kotlin.random.Random(
+            "${activityId}|${step.id}|$choiceId".hashCode(),
+        )
+        if (reactionRng.nextInt(100) < 15) {
             val botReactions = generateBotReactionToAction(choiceId, step.day)
             if (botReactions.isNotEmpty()) {
                 val freshActive = state.active[activityId] ?: active
@@ -1070,15 +1076,22 @@ class ActivityEngine(
                     val active = s.active[activityId] ?: continue
                     // Если уже роллили — не перекатываем (save-friendly).
                     if (active.questMode != null) continue
-                    val roll = kotlin.random.Random.nextInt(1, 21)  // 1..20
+                    // Детерминированный ролл: реплей должен давать тот же режим.
+                    // Раньше здесь стоял `Random.nextInt` — при воспроизведении
+                    // один и тот же квест получал «lies» вместо «truth».
+                    val roll = seededRoll1to20(activityId, active.currentStepId, "mode")
                     val mode = if (roll <= 10) "lies" else "truth"
                     s = s.withActive(active.copy(questMode = mode))
                 }
                 ActionType.STAT_ACTION -> {
                     val statId = qa.statId ?: continue
                     val multiplier = qa.multiplier
-                    // d20 roll с бонусами
-                    val rollRaw = kotlin.random.Random.nextInt(1, 21)
+                    // d20 roll с бонусами — тоже детерминированно.
+                    val rollRaw = seededRoll1to20(
+                        activityId,
+                        s.active[activityId]?.currentStepId,
+                        statId,
+                    )
                     val bonus = when {
                         rollRaw <= 2 -> -5       // крит. провал
                         rollRaw >= 19 -> 25      // крит. успех
@@ -1319,6 +1332,22 @@ class ActivityEngine(
      *   - +8 к случайному стату (средний ролл d20)
      *   - -4 к другому случайному стату (усталость)
      */
+    /**
+     * Детерминированный d20 от `(activityId, stepId, salt)`.
+     *
+     * Заменяет `Random.nextInt(1, 21)` в механиках: при воспроизведении
+     * реплея бросок обязан дать то же значение, иначе режим квеста
+     * или результат проверки стата расходятся с записью.
+     */
+    private fun seededRoll1to20(activityId: String, stepId: String?, salt: String): Int {
+        var h = activityId.hashCode()
+        h = h * 31 + (stepId?.hashCode() ?: 0)
+        h = h * 31 + salt.hashCode()
+        // Приводим к 1..20 без отрицательных значений.
+        val normalized = ((h.toLong() * 2654435761L) ushr 1).toInt()
+        return (normalized.mod(20)) + 1
+    }
+
     private fun simulateBotNight(
         botStats: Map<String, Map<String, Int>>,
         day: Int
