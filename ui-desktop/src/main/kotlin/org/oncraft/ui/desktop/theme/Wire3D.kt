@@ -661,8 +661,14 @@ private fun boxFaces(): List<Face> = listOf(
  * три плюс радиаторные рёбра. Игрок видит разницу в силе прямо в сетке,
  * не открывая тултип.
  */
-internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
+internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireModel {
     val t = tier.coerceIn(1, 3)
+    // 3D-ROADMAP 2.2: детализация по размеру иконки.
+    //
+    // На 48dp двенадцать сегментов дают кашу: линии сливаются.
+    // Масштабируем число сегментов, зажав его в 6..16.
+    val k = (detail.toFloat() / 12f).coerceIn(0.5f, 1.35f)
+    fun det(base: Int): Int = (base * k).toInt().coerceIn(6, 16)
     val parts: List<Pair<List<Vertex3D>, List<Edge>>> = when (type) {
         // Пушка: корпус + N стволов + приклад
         SlotType.WEAPON -> buildList {
@@ -691,24 +697,24 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         // линия там, где две детали соединяются.
         SlotType.ENGINE -> buildList {
             // Корпус и передний стык
-            add(cylinder(0.42f, 0.62f, Axis.Z, cz = 0.18f, segments = 12))
+            add(cylinder(0.42f, 0.62f, Axis.Z, cz = 0.18f, segments = det(12)))
             add(flange(0.42f, 0.52f, Axis.Z, at = 0.50f))
 
             when (t) {
                 1 -> {
-                    add(cone(0.34f, 0.52f, 0.40f, Axis.Z, cz = -0.34f, segments = 12))
+                    add(cone(0.34f, 0.52f, 0.40f, Axis.Z, cz = -0.34f, segments = det(12)))
                     add(ribs(4, 0.48f, -0.44f, -0.30f))
                 }
                 2 -> {
                     // Два сопла симметрично по X
-                    add(cone(0.24f, 0.36f, 0.34f, Axis.Z, cx = -0.26f, cz = -0.34f, segments = 10))
-                    add(cone(0.24f, 0.36f, 0.34f, Axis.Z, cx = 0.26f, cz = -0.34f, segments = 10))
+                    add(cone(0.24f, 0.36f, 0.34f, Axis.Z, cx = -0.26f, cz = -0.34f, segments = det(10)))
+                    add(cone(0.24f, 0.36f, 0.34f, Axis.Z, cx = 0.26f, cz = -0.34f, segments = det(10)))
                     add(ribs(4, 0.34f, -0.42f, -0.30f, cx = -0.26f))
                     add(ribs(4, 0.34f, -0.42f, -0.30f, cx = 0.26f))
                 }
                 else -> {
                     // Большое сопло + внешняя обечайка на фланцах
-                    add(cone(0.40f, 0.66f, 0.46f, Axis.Z, cz = -0.38f, segments = 14))
+                    add(cone(0.40f, 0.66f, 0.46f, Axis.Z, cz = -0.38f, segments = det(14)))
                     add(flange(0.42f, 0.58f, Axis.Z, at = -0.14f))
                     add(flange(0.60f, 0.70f, Axis.Z, at = -0.58f))
                     add(ribs(6, 0.56f, -0.58f, -0.20f))
@@ -762,8 +768,8 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             }
             if (t >= 3) {
                 // Башня: цилиндр + фланец основания
-                add(cylinder(0.22f, 0.30f, Axis.Z, cz = 0.46f, segments = 10))
-                add(flange(0.22f, 0.32f, Axis.Z, at = 0.32f, segments = 10))
+                add(cylinder(0.22f, 0.30f, Axis.Z, cz = 0.46f, segments = det(10)))
+                add(flange(0.22f, 0.32f, Axis.Z, at = 0.32f, segments = det(10)))
             }
         }
 
@@ -778,7 +784,7 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             // Опорная плита
             add(box(0.22f, 0.04f, 0.22f, cy = -0.64f))
             // Диск — маленькое кольцо в плоскости XY
-            add(ring(if (t == 1) 0.30f else 0.38f, cz = top, segments = 12))
+            add(ring(if (t == 1) 0.30f else 0.38f, cz = top, segments = det(12)))
             // Фокус в центре диска
             add(listOf(Vertex3D(0f, top, 0f), Vertex3D(0f, top + 0.16f, 0f)) to listOf(Edge(0, 1)))
             // Усы/приёмники: чем выше тир, тем больше
@@ -796,9 +802,9 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         SlotType.LOCATOR -> buildList {
             add(box(0.24f, 0.24f, 0.40f))
             add(listOf(Vertex3D(0f, 0.40f, 0f), Vertex3D(0f, 0.92f, 0f)) to listOf(Edge(0, 1)))
-            add(ring(0.18f, cz = 0.92f, segments = 10))
-            if (t >= 2) add(ring(0.30f, cz = 0.60f, segments = 12))
-            if (t >= 3) add(ring(0.42f, cz = 0.20f, segments = 14))
+            add(ring(0.18f, cz = 0.92f, segments = det(10)))
+            if (t >= 2) add(ring(0.30f, cz = 0.60f, segments = det(12)))
+            if (t >= 3) add(ring(0.42f, cz = 0.20f, segments = det(14)))
         }
 
         // Топливо: бак + обручи; выше тир — больше обручей
@@ -824,14 +830,14 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         // робот читается головой и руками; их и строим.
         SlotType.SPECIAL, SlotType.UTILITY -> buildList {
             // Корпус
-            add(capsule(0.34f, 0.44f, Axis.Z, cz = -0.10f, segments = 12))
+            add(capsule(0.34f, 0.44f, Axis.Z, cz = -0.10f, segments = det(12)))
             // Купол
-            add(sphere(0.26f, cz = 0.38f, meridians = 6, parallels = 3, segments = 10))
+            add(sphere(0.26f, cz = 0.38f, meridians = 6, parallels = 3, segments = det(10)))
             // Стык купола с корпусом
-            add(flange(0.26f, 0.36f, Axis.Z, at = 0.14f, segments = 12))
+            add(flange(0.26f, 0.36f, Axis.Z, at = 0.14f, segments = det(12)))
             // Антиграв-опора
-            add(ring(0.34f, cz = -0.44f, segments = 12))
-            add(cylinder(0.18f, 0.10f, Axis.Z, cz = -0.40f, segments = 10))
+            add(ring(0.34f, cz = -0.44f, segments = det(12)))
+            add(cylinder(0.18f, 0.10f, Axis.Z, cz = -0.40f, segments = det(10)))
 
             // Руки-манипуляторы: плечо + предплечье со сдвигом
             add(box(0.20f, 0.06f, 0.06f, cx = -0.46f, cy = 0.02f))
@@ -841,7 +847,7 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
 
             if (t >= 2) {
                 // Второе кольцо антиграва и антенна
-                add(ring(0.40f, cz = -0.50f, segments = 12))
+                add(ring(0.40f, cz = -0.50f, segments = det(12)))
                 add(
                     listOf(Vertex3D(0.10f, 0.62f, 0f), Vertex3D(0.20f, 0.88f, 0f)) to
                         listOf(Edge(0, 1)),
@@ -850,7 +856,7 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             if (t >= 3) {
                 // Третий манипулятор снизу + сенсор в куполе
                 add(box(0.06f, 0.22f, 0.06f, cy = -0.54f))
-                add(sphere(0.10f, cz = 0.38f, meridians = 4, parallels = 2, segments = 8))
+                add(sphere(0.10f, cz = 0.38f, meridians = 4, parallels = 2, segments = det(8)))
             }
         }
     }
@@ -902,9 +908,9 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
     val ringSegments: Map<Int, Int> = when (type) {
         // Корпус двигателя + раструбы сопел.
         SlotType.ENGINE -> when (t) {
-            1 -> mapOf(0 to 12, 2 to 12)
-            2 -> mapOf(0 to 12, 2 to 10, 3 to 10)
-            else -> mapOf(0 to 12, 2 to 10, 3 to 10, 4 to 10)
+            1 -> mapOf(0 to det(12), 2 to det(12))
+            2 -> mapOf(0 to det(12), 2 to det(10), 3 to det(10))
+            else -> mapOf(0 to det(12), 2 to det(10), 3 to det(10), 4 to det(14))
         }
         // Капсула целиком в части 0 — для неё отдельная схема ниже.
         SlotType.SPECIAL, SlotType.UTILITY -> emptyMap()
@@ -919,15 +925,15 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
     // индексы граней разъедутся молча.
     val sphereParts: Map<Int, Triple<Int, Int, Int>> = when (type) {
         SlotType.SPECIAL, SlotType.UTILITY -> buildMap {
-            put(1, Triple(6, 3, 10))
-            if (t >= 3) put(11, Triple(4, 2, 8))
+            put(1, Triple(6, 3, det(10)))
+            if (t >= 3) put(11, Triple(4, 2, det(8)))
         }
         else -> emptyMap()
     }
 
     // Капсулы: индекс части → число сегментов.
     val capsuleParts: Map<Int, Int> = when (type) {
-        SlotType.SPECIAL, SlotType.UTILITY -> mapOf(0 to 12)
+        SlotType.SPECIAL, SlotType.UTILITY -> mapOf(0 to det(12))
         else -> emptyMap()
     }
 

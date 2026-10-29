@@ -80,8 +80,16 @@ fun HologramIcon(
 ) {
     val colors = appColors
 
-    // Кэш модели: ключ — тип слота.
-    val model = remember(type, tier) { wireModel(type, tier) }
+    // 3D-ROADMAP 2.2: число сегментов от размера иконки.
+    //
+    // Ключ remember включает detail: иначе после смены размера
+    // осталась бы модель со старой густотой линий.
+    val detail = when {
+        iconSize.value < 56f -> 8
+        iconSize.value < 80f -> 10
+        else -> 14
+    }
+    val model = remember(type, tier, detail) { wireModel(type, tier, detail) }
 
     // Поворот вокруг Y: при наведении -45° → +45° и обратно.
     // Именно матрица + перспектива дают реальное вращение, а не сжатие.
