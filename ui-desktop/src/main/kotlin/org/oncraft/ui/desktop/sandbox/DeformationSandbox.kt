@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
@@ -83,6 +84,10 @@ fun DeformationSandboxScreen() {
     var pivot by remember { mutableStateOf(DeformPivot.ROOT) }
     var modelType by remember { mutableStateOf(SlotType.WEAPON) }
     var spin by remember { mutableStateOf(true) }
+    // ACTIVITY Фаза 6: заливка граней и тир. Стенд существует ровно
+    // для того, чтобы видеть результат 3D-роадмапа без запуска игры.
+    var withFaces by remember { mutableStateOf(true) }
+    var tier by remember { mutableStateOf(2) }
 
     // Время в секундах, но от счётчика кадров, а не от системных часов:
     // так поза воспроизводима при тех же настройках.
@@ -102,7 +107,7 @@ fun DeformationSandboxScreen() {
             contentAlignment = Alignment.Center,
         ) {
             val angle = if (spin) time * 0.6f else 0.6f
-            val base = remember(modelType) { wireModel(modelType, tier = 2) }
+            val base = remember(modelType, tier) { wireModel(modelType, tier = tier) }
             val deformed = deform(
                 vertices = base.vertices,
                 time = time,
@@ -123,6 +128,28 @@ fun DeformationSandboxScreen() {
                 // Центрируем: buildFrame вписывает в квадрат size=620
                 val ox = (size.width - 620f) / 2f
                 val oy = (size.height - 620f) / 2f
+
+                // ACTIVITY Фаза 6: заливка граней ПЕРЕД линиями.
+                // То же порядок, что в HologramIcon: контур ложится сверху.
+                if (withFaces) {
+                    frameData.faces.forEach { (points, normalZ) ->
+                        if (points.size >= 3) {
+                            val path = Path().apply {
+                                moveTo(points[0].x + ox, points[0].y + oy)
+                                for (i in 1 until points.size) {
+                                    lineTo(points[i].x + ox, points[i].y + oy)
+                                }
+                                close()
+                            }
+                            val shade = 0.10f + normalZ.coerceIn(0f, 1f) * 0.18f
+                            drawPath(
+                                path = path,
+                                color = LINE.copy(alpha = shade),
+                                style = androidx.compose.ui.graphics.drawscope.Fill,
+                            )
+                        }
+                    }
+                }
 
                 frameData.edges.forEach { (a, b) ->
                     drawLine(
@@ -197,6 +224,9 @@ fun DeformationSandboxScreen() {
 
             Spacer(Modifier.height(10.dp))
             Text("MODEL", color = TEXT_DIM, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            // Все девять типов: стенд показывает всё, что умеет wireModel.
+            // Грани есть только у моделей с кубическими частями —
+            // переключение withFaces показывает, где именно.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
                     SlotType.WEAPON to "GUN",
@@ -214,6 +244,52 @@ fun DeformationSandboxScreen() {
                     }
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    SlotType.SHIELD to "SHLD",
+                    SlotType.REACTOR to "REACT",
+                    SlotType.CARGO to "CARGO",
+                    SlotType.FUEL to "FUEL",
+                    SlotType.SCANNER to "SCAN",
+                    SlotType.LOCATOR to "LOC",
+                    SlotType.HULL to "HULL",
+                ).forEach { (type, name) ->
+                    SoundButton(onClick = { modelType = type }) {
+                        Text(
+                            text = name,
+                            color = if (modelType == type) Color.White else Color.Gray,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text("TIER", color = TEXT_DIM, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                (1..3).forEach { t ->
+                    SoundButton(onClick = { tier = t }) {
+                        Text(
+                            text = "Mk$t",
+                            color = if (tier == t) Color.White else Color.Gray,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            SoundButton(onClick = { withFaces = !withFaces }) {
+                Text(
+                    text = if (withFaces) "FACES: ON" else "FACES: OFF",
+                    color = if (withFaces) LINE else Color.Gray,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
             SoundButton(onClick = { spin = !spin }) {
@@ -228,7 +304,15 @@ fun DeformationSandboxScreen() {
                 fontFamily = FontFamily.Monospace,
             )
             Text(
-                "Вершин: ${wireModel(modelType, 2).vertices.size}",
+                "Вершин: ${wireModel(modelType, tier).vertices.size}",
+                color = TEXT_DIM,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            // Цена кадра в вызовах — тот же счётчик, что в HologramCost,
+            // чтобы стенд показывал не только картинку, но и стоимость.
+            Text(
+                "Вызовов: ${org.oncraft.ui.desktop.theme.HologramCost.opsFor(modelType, tier, hovered = false, withFaces = withFaces)}",
                 color = TEXT_DIM,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
