@@ -215,14 +215,29 @@ fun HologramIcon(
 
         drawBlueprintDetails(frame, colors.neon, includeDimensions = hovered)
 
-        // Свечение — только при наведении.
+        // Свечение — три прохода, как на референсе: широкий ореол,
+        // средний слой и яркое ядро поверх. Один проход читается
+        // как толстая линия, а не как свет.
+        //
+        // Без наведения остаётся слабый ореол: голограмма должна
+        // светиться всегда, иначе в сетке она выглядит мёртвой.
+        val glowAlpha = if (hovered) 0.16f else 0.07f
+        frame.edges.forEach { (a, b) ->
+            drawLine(
+                color = colors.neon.copy(alpha = glowAlpha),
+                start = a,
+                end = b,
+                strokeWidth = stroke * 3f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+        }
         if (hovered) {
             frame.edges.forEach { (a, b) ->
                 drawLine(
-                    color = colors.neon.copy(alpha = 0.16f),
+                    color = colors.neon.copy(alpha = 0.32f),
                     start = a,
                     end = b,
-                    strokeWidth = stroke * 3f,
+                    strokeWidth = stroke * 1.8f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
                 )
             }

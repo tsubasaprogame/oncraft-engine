@@ -50,14 +50,14 @@ class HologramCostTest {
     }
 
     @Test
-    fun `hover triples edge cost`() {
+    fun `hover adds one glow pass`() {
         val idle = HologramCost.opsFor(SlotType.WEAPON, 3, hovered = false, withFaces = false)
         val hovered = HologramCost.opsFor(SlotType.WEAPON, 3, hovered = true, withFaces = false)
 
-        // Под наведением каждое ребро рисуется трижды, значит разница
-        // равна двум проходам по числу рёбер.
+        // Слабый ореол рисуется всегда, наведение добавляет один
+        // средний слой — значит разница ровно `edges`.
         val edges = wireModel(SlotType.WEAPON, 3).edges.size
-        assertTrue(hovered - idle == edges * 2, "Свечение добавляет 2×рёбер: ${hovered - idle}")
+        assertEquals(edges, hovered - idle, "Наведение даёт один лишний проход: ${hovered - idle}")
     }
 
     @Test
