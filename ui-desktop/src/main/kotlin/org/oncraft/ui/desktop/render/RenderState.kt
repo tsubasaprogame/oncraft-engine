@@ -216,4 +216,59 @@ class RenderState {
         smoothedBank[shipId] = next
         return next
     }
+
+    /** Сглаженный тангаж — отдельно от крена, чтобы не дёргался вместе с ним. */
+    private val smoothedPitch = mutableMapOf<String, Float>()
+
+    /**
+     * Курс на предыдущем кадре — **свой** снимок для тангажа.
+     *
+     * Отдельный от [prevHeadingByShip] намеренно: `bankDegrees` **перезаписывает**
+     * тот снимок (`put`), и если читать его после крена — дельта всегда 0.
+     * Тангаж тогда не включался бы никогда, молча.
+     */
+    private val prevHeadingForPitch = mutableMapOf<String, Float>()
+
+    /**
+     * «Заваливание» носа при резком развороте — псевдо-3D тангаж.
+     *
+     * ## Зачем отдельно от крена
+     *
+     * Крен показывает, что корабль **ложится на крыло**. Тангаж показывает,
+     * что он **клюёт носом** — это другой манёвр (резкий поворот на месте),
+     * и он должен быть заметно реже. Поэтому порочи входа здесь выше:
+     * штатные 4°/кадр дают ноль, тангаж появляется только на резких манёврах.
+     *
+     * ## Почему знак берётся от направления разворота
+     *
+     * Разворот влево и вправо должны заваливать нос в противоположные
+     * стороны, иначе модель «клеит» один и тот же вид на оба манёвра.
+     *
+     * @return тангаж в градусах, `±[maxPitch]` максимум; `0` — ровно
+     */
+    fun pitchDegrees(shipId: String, headingDegrees: Float, maxPitch: Float = 5f): Float {
+        val prev = prevHeadingForPitch.put(shipId, headingDegrees) ?: return 0f
+
+        var delta = headingDegrees - prev
+        while (delta > 180f) delta -= 360f
+        while (delta < -180f) delta += 360f
+
+        // Порог выше, чем у крена: тангаж — только на резком манёвре.
+        // При штатном повороте (~4°/кадр) дельта/10 = 0.4·maxPitch и плавно
+        // угасает, но входной порог 8° оставляет тангаж нулевым.
+        val absDelta = kotlin.math.abs(delta)
+        val current = smoothedPitch[shipId] ?: 0f
+        val target = if (absDelta <= 8f) {
+            0f
+        } else {
+            (delta / 10f * maxPitch).coerceIn(-maxPitch, maxPitch)
+        }
+
+        // Набор медленнее возврата — как у крена: манёвр читается
+        // как «завалился и выровнялся», а не как дрожание спрайта.
+        val speed = if (kotlin.math.abs(target) > kotlin.math.abs(current)) 0.05f else 0.12f
+        val next = current + (target - current) * speed
+        smoothedPitch[shipId] = next
+        return next
+    }
 }
