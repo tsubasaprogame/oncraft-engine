@@ -145,6 +145,8 @@ fun SystemMapView(
     combatTarget: String? = null,
     /** ACTIVITY Фаза 6: маркер цели квеста (подсказка «что делать»). */
     questMarker: org.oncraft.ui.desktop.world.QuestMarker? = null,
+    /** Оторванные детали — визуальный след `ModuleDestroyedEvent`. */
+    debris: List<org.oncraft.ui.desktop.theme.DebrisFlight> = emptyList(),
     combatShots: List<org.oncraft.combat.model.Shot> = emptyList(),
     landingProgress: Float = 0f,
     landingActive: Boolean = false,
@@ -1266,6 +1268,45 @@ fun SystemMapView(
                         flameAlphaCache[s.shipId] = newFlameNpc
                         drawEngineFlames(s, pos, pointScale, newFlameNpc, bobX = npcBob)
                     }
+                }
+            }
+
+            // Разлёт оторванных деталей.
+            //
+            // Рисуем после кораблей: обломок должен быть поверх корпуса,
+            // а не под ним. Направление берётся из `debrisAt` — оно
+            // детерминировано (tick, shipId, slotIndex), поэтому у хоста,
+            // гостя и в реплее полёт совпадает.
+            if (debris.isNotEmpty()) {
+                debris.forEach { flight ->
+                    val flyer = org.oncraft.ui.desktop.theme.debrisAt(
+                        destroyedAt = flight.destroyedAt,
+                        nowTick = session.state.tick,
+                        shipId = flight.shipId,
+                        slotIndex = flight.slotIndex,
+                    ) ?: return@forEach
+
+                    // Место отрыва — корабль. Если его уже нет (уничтожен
+                    // в том же тике), обломок не рисуется: летящий мусор
+                    // из ниоткуда хуже, чем его отсутствие.
+                    val ship = session.state.findShip(flight.shipId) ?: return@forEach
+                    val pos = cameraState.worldToScreenFloat(
+                        ship.positionFloat.first,
+                        ship.positionFloat.second,
+                        widthPx, heightPx, systemMap.width, systemMap.height,
+                        playerInterpUpdated,
+                    )
+
+                    val drift = 26f * pointScale
+                    val dx = pos.x + flyer.dx * drift
+                    val dy = pos.y + flyer.dy * drift
+
+                    // Осколок — маленький тускнеющий ромб.
+                    drawCircle(
+                        color = Color(0xFFFF8A65).copy(alpha = flyer.alpha * 0.8f),
+                        radius = 2.5f * pointScale * (0.4f + flyer.alpha),
+                        center = Offset(dx, dy),
+                    )
                 }
             }
 
