@@ -2,7 +2,7 @@
 
 Дата: 2026-10-23
 Статус: **основа сделана, расширение запланировано**
-Связь: `COMBAT-ROADMAP.md`, `LIVING-WORLD-ROADMAP.md`, `AI_CONTEXT.md`, `HOLOGRAM-DETAIL-RESEARCH.md`
+Связь: `COMBAT-ROADMAP.md`, `LIVING-WORLD-ROADMAP.md`, `AI_CONTEXT.md`, `3D-ROADMAP.md`
 
 ---
 
