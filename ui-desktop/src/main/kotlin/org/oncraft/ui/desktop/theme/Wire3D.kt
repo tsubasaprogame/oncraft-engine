@@ -578,6 +578,60 @@ private fun plate(
     return v to e
 }
 
+private fun sphereFaces(
+    meridians: Int,
+    parallels: Int,
+    segments: Int,
+): List<Face> {
+    val m = meridians.coerceAtLeast(2)
+    val p = parallels.coerceAtLeast(1)
+    val n = segments.coerceAtLeast(3)
+    val result = mutableListOf<Face>()
+
+    // Меридианы — это полукруги. Квады строятся между соседними
+    // полукругами: всего `m` полос по `n` сегментов.
+    repeat(m - 1) { mi ->
+        val a = mi * n
+        val b = (mi + 1) * n
+        repeat(n) { i ->
+            val j = (i + 1) % n
+            // Нормаль — наружу от центра сферы, по середине грани.
+            val phi = Math.PI * (mi + 0.5) / m
+            val t = Math.PI * 2 * (i + 0.5) / n
+            result += Face(
+                vertices = listOf(a + i, a + j, b + j, b + i),
+                normal = Vertex3D(
+                    (sin(phi) * cos(t)).toFloat(),
+                    (sin(phi) * sin(t)).toFloat(),
+                    cos(phi).toFloat(),
+                ),
+            )
+        }
+    }
+
+    // Параллели идут после меридианов, полосами той же ширины.
+    val parallelBase = m * n
+    repeat(p) { pi ->
+        val a = parallelBase + pi * n
+        val b = if (pi + 1 < p) a + n else parallelBase
+        repeat(n) { i ->
+            val j = (i + 1) % n
+            val phi = Math.PI * (pi + 1) / (p + 1)
+            val t = Math.PI * 2 * (i + 0.5) / n
+            result += Face(
+                vertices = listOf(a + i, a + j, b + j, b + i),
+                normal = Vertex3D(
+                    (sin(phi) * cos(t)).toFloat(),
+                    (sin(phi) * sin(t)).toFloat(),
+                    cos(phi).toFloat(),
+                ),
+            )
+        }
+    }
+
+    return result
+}
+
 /**
  * ACTIVITY Фаза 6: грани куба по уже построенным вершинам.
  *
@@ -852,8 +906,22 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             2 -> mapOf(0 to 12, 2 to 10, 3 to 10)
             else -> mapOf(0 to 12, 2 to 10, 3 to 10, 4 to 10)
         }
-        // Антиграв-опора дроида — последняя часть.
-        SlotType.SPECIAL, SlotType.UTILITY -> emptyMap()
+        // Антиграв-опора дроида: цилиндр рядом с кольцом.
+        SlotType.SPECIAL, SlotType.UTILITY -> mapOf(4 to 10)
+        else -> emptyMap()
+    }
+
+    // Сферы: индекс части → (меридианы, параллели, сегменты).
+    //
+    // Порядок частей дроида: 0 капсула, 1 купол, 2 фланец, 3 кольцо,
+    // 4 цилиндр, 5-8 кубы-руки; выше тира — кольцо, антенна, куб,
+    // сенсор. Числа должны совпадать с вызовами `sphere()` — иначе
+    // индексы граней разъедутся молча.
+    val sphereParts: Map<Int, Triple<Int, Int, Int>> = when (type) {
+        SlotType.SPECIAL, SlotType.UTILITY -> buildMap {
+            put(1, Triple(6, 3, 10))
+            if (t >= 3) put(11, Triple(4, 2, 8))
+        }
         else -> emptyMap()
     }
 
@@ -874,6 +942,13 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             val seg = ringSegments[index] ?: 0
             if (seg > 0) {
                 ringFaces(seg).forEach { f ->
+                    faces += Face(f.vertices.map { base + it }, f.normal)
+                }
+            }
+            // Сфера: грани по меридианам и параллелям.
+            val sph = sphereParts[index]
+            if (sph != null) {
+                sphereFaces(sph.first, sph.second, sph.third).forEach { f ->
                     faces += Face(f.vertices.map { base + it }, f.normal)
                 }
             }

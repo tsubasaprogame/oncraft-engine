@@ -20,7 +20,7 @@
 | Примитивы | `theme/Wire3D.kt` | ✅ **все девять**: `box`, `ring`, `cylinder`, `cone`, `flange`, `ribs`, `sphere`, `capsule`, `plate` |
 | Сборка моделей | `wireModel(type, tier)` | ✅ 10 типов слотов, тир меняет геометрию |
 | Рендер | `theme/HologramIcon.kt` | ✅ `drawPath`+`Fill` до `drawLine`, `withFaces` |
-| Заливка граней | `HologramIcon` + `MarketScreen` | ✅ кубы + тела вращения (цилиндр, конус) |
+| Заливка граней | `HologramIcon` + `MarketScreen` | ✅ кубы + тела вращения + сфера |
 | Замер кадра | `render/RenderStats.kt` + `SystemMapView` | ✅ `frameMillis` пишется через `withFrameMillis` |
 | Стоимость в вызовах | `theme/HologramCost.kt` | ✅ `opsFor`, `gridOps`, `HologramCostTest` |
 | Стенд 3D (sandbox) | `sandbox/DeformationSandbox.kt` | ✅ 9 типов, заливка граней, тир, **вращение мышью (X + Y)**, счётчик вызовов |
@@ -233,8 +233,9 @@ F3 показывает реальный FPS.
 именно границы частей, а не факт наличия граней.
 
 **Осталось:** `SHIELD` (только кольца — у `ring` нет толщины, грани
-не строятся), `SCANNER`, `SPECIAL` (сфера и капсула), `FLANGE`, `RIBS`.
-Для `sphere` и `capsule` нужны квады меридианов — отдельная схема.
+не строятся), `SCANNER`, `FLANGE`, `RIBS`, `CAPSULE`.
+Сфера закрыта: `sphereFaces` строит квады меридианов и параллелей,
+дрон (`SPECIAL`) заливается куполом и сенсором.
 
 ### Шаг 2. Адаптивное число сегментов — 0.5 дня
 
