@@ -60,23 +60,33 @@ Living World — мир, который живёт без игрока. NPC ле
 | **EventBus** | ЗАКРЫТ | 93+ подтипов `GameEvent`, `InMemoryEventBus` + `InMemoryEventStore` |
 | **Save/Load** | ЧАСТИЧНО | `GameSaveService`, `SaveMigrator`, `InstanceRegistry` persisted |
 
-### ❌ Не реализовано
+### ✅ Реализовано (сверка с кодом 2026-10-27)
 
-| Компонент | Статус | TD |
+| Компонент | Факт в коде |
+|---|---|
+| **LOD tiers** | `world-engine/LodManager.kt` — **354 строка**, `WorldTier`, `tickSystem` |
+| **NpcDescriptor** | `world-model/NpcDescriptor.kt` — есть |
+| **AggregateTicker** | `WorldAggregateTicker.kt` — **подключён** в `SessionSlices.kt:371`, не `NOOP` |
+| **Materialize/Dematerialize** | 38 и 25 вхождений — работают |
+| **WorldEventEngine** | 4 вхождения — заготовка |
+| **TickScheduler** | `CombatTickTask` + `RepairDroidTask` |
+
+**Главное:** мир тикает без игрока — `WorldAggregateTicker` обходит
+все системы кроме активной раз в `AGGREGATE_STEP_TICKS`, через
+`LodManager.tickSystem`. Фаза 1 закрыта.
+
+### ❌ Действительно не начато
+
+| Компонент | Факт (грепом, 0 вхождений) | TD |
 |---|---|---|
-| **LOD tiers (Warm/Cold)** | НЕ НАЧАТ | TD-20.7a, TD-79 |
-| **NpcDescriptor** | НЕ НАЧАТ | TD-20.7a |
-| **Materialize/Dematerialize** | НЕ НАЧАТ | TD-20.7b |
-| **Aggregate combat** | НЕ НАЧАТ | TD-20.7b |
-| ~~**TickScheduler**~~ | ✅ **СДЕЛАНО 2026-10-24** — `CombatTickTask` + `RepairDroidTask` | TD-88 |
-| **Faction Wars** | НЕ НАЧАТ | TD-87 |
-| **Dynamic market** | НЕ НАЧАТ — **не здесь**, §6.1 | TD-22-f3 (владелец: [`ROADMAP.md`](ROADMAP.md) блок C) |
-| **Gossip/Memory** | НЕ НАЧАТ | TD-92/92b/92c |
-| **Named NPCs** | НЕ НАЧАТ | TD-90 |
-| **Captain Perks** | НЕ НАЧАТ | TD-93 |
-| **WorldEventEngine** | НЕ НАЧАТ | TD-20.7d |
-| **News log** | НЕ НАЧАТ | TD-20.7d |
-| **AggregateTicker** | NOOP | — |
+| **Gossip/Memory** | `GossipEngine` = 0, `NpcMemory` = 0 | TD-92/92b/92c |
+| **News log** | `NewsLog` = 0 | TD-20.7d |
+| **Faction Wars** | `FactionWar` = 0 | TD-87 |
+| **Aggregate combat** | не найден отдельным движком | TD-20.7b |
+| **Dynamic market** | **не здесь**, §6.1 | TD-22-f3 (владелец: [`ROADMAP.md`](ROADMAP.md) блок C) |
+| **Named NPCs** | не начато | TD-90 |
+| **Captain Perks** | не начато | TD-93 |
+| **WorldEventEngine** | только заготовка (4 вхождения) | TD-20.7d |
 
 ## 3. Архитектура Living World
 
