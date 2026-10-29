@@ -85,6 +85,24 @@ internal fun rotateY(v: Vertex3D, angleRad: Float): Vertex3D {
 }
 
 /**
+ * Поворот вокруг X — наклон «сверху-снизу».
+ *
+ * Нужен только мышиному вращению в песочнице. Применяется **после**
+ * [rotateY], чтобы перетаскивание мышью читалось как естественное
+ * вращение шара, а не как раздельные оси.
+ */
+internal fun rotateX(v: Vertex3D, angleRad: Float): Vertex3D {
+    if (angleRad == 0f) return v
+    val c = cos(angleRad)
+    val s = sin(angleRad)
+    return Vertex3D(
+        x = v.x,
+        y = v.y * c - v.z * s,
+        z = v.y * s + v.z * c,
+    )
+}
+
+/**
  * Перспективная проекция на плоскость экрана.
  *
  * `perspective = d / (d − z)`: камера стоит на `+d` и смотрит в `−z`,
@@ -141,12 +159,17 @@ internal fun buildFrame(
     angleRad: Float,
     size: Float,
     inset: Float = 0.10f,
+    /**
+     * Наклон по X — для мышиного вращения в песочнице.
+     * 0 — вид строго по горизонтали, как было до появления мыши.
+     */
+    tiltRad: Float = 0f,
 ): WireFrame {
     if (model.vertices.isEmpty()) {
         return WireFrame(emptyList(), emptyList(), 0f, size, 0f, size)
     }
 
-    val rotated = model.vertices.map { rotateY(it, angleRad) }
+    val rotated = model.vertices.map { rotateX(rotateY(it, angleRad), tiltRad) }
     val flat = rotated.map { project(it, cameraDistance = 3.2f) }
 
     val minX = flat.minOf { it.x }
@@ -180,7 +203,7 @@ internal fun buildFrame(
     //    на кубе, иначе рисуется изнанка).
     // 3. Painter's algorithm: от дальних к ближним по средней z.
     val rotatedFaces = model.faces.map { face ->
-        val normal = rotateY(face.normal, angleRad)
+            val normal = rotateX(rotateY(face.normal, angleRad), tiltRad)
         val pts = face.vertices.map { placed[it] }
         val avgZ = face.vertices.map { rotated[it].z }.average().toFloat()
         Triple(pts, normal, avgZ)

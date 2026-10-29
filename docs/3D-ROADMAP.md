@@ -23,7 +23,7 @@
 | Заливка граней | `HologramIcon` + `MarketScreen` | ✅ включена в сетке маркета |
 | Замер кадра | `render/RenderStats.kt` + `SystemMapView` | ✅ `frameMillis` пишется через `withFrameMillis` |
 | Стоимость в вызовах | `theme/HologramCost.kt` | ✅ `opsFor`, `gridOps`, `HologramCostTest` |
-| Деформация (sandbox) | `sandbox/DeformationSandbox.kt` | ✅ волновая, 14 тестов |
+| Стенд 3D (sandbox) | `sandbox/DeformationSandbox.kt` | ✅ 9 типов, заливка граней, тир, **вращение мышью (X + Y)**, счётчик вызовов |
 | Редактор каркасов | `sandbox/ModelEditor.kt` | ✅ 3 ортопроекции, сохранение в JSON |
 | Сжатие половин спрайта | `render/SplitSquash.kt` | ✅ `drawShipSplitSquash`, крен |
 | Тень корабля | `drawShipShadow` | ✅ силуэт через `ColorFilter.tint` |
