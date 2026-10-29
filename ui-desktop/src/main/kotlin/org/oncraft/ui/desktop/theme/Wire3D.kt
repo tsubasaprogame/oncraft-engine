@@ -749,17 +749,23 @@ internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireMod
         // поперечные шпангоуты. Два блока разного сечения дают силуэт,
         // шпангоуты — «инженерность».
         SlotType.HULL -> buildList {
-            // Носовая часть уже, кормовая шире — силуэт читается как судно.
-            add(box(0.56f, 0.20f, 0.28f, cx = -0.30f, cy = 0.04f))
-            add(box(0.78f, 0.26f, 0.32f, cx = 0.16f))
+            // 3D-ROADMAP 2.4: обтекаемый силуэт.
+            //
+            // Два куба читались как два кирпича, а не как корпус.
+            // Нос — усечённый конус (сужение вперёд), корпус —
+            // прямоугольный мидель, корма — расширение.
+            add(cone(0.30f, 0.10f, 0.62f, Axis.X, cx = -0.55f, segments = det(10)))
+            add(box(0.56f, 0.22f, 0.34f, cx = -0.02f))
+            // Корма шире миделя — силуэт читается как судно.
+            add(plate(0.30f, 0.13f, 0.20f, cornerCut = 0.35f, cx = 0.44f))
             // Палуба: продольная линия по центру
             add(
-                listOf(Vertex3D(-0.86f, 0.30f, 0f), Vertex3D(0.94f, 0.30f, 0f)) to
+                listOf(Vertex3D(-0.86f, 0.24f, 0f), Vertex3D(0.74f, 0.24f, 0f)) to
                     listOf(Edge(0, 1)),
             )
             // Шпангоуты — поперечные рёбра на палубе
-            add(ribs(3, 0.26f, 0.30f, 0.30f, Axis.X, cx = -0.30f))
-            add(ribs(4, 0.32f, 0.30f, 0.30f, Axis.X, cx = 0.16f))
+            add(ribs(3, 0.26f, 0.24f, 0.26f, Axis.X, cx = -0.20f))
+            add(ribs(2, 0.30f, 0.24f, 0.30f, Axis.X, cx = 0.36f))
 
             if (t >= 2) {
                 // Бронеплиты по бортам
@@ -896,6 +902,8 @@ internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireMod
         SlotType.REACTOR -> listOf(0)
         // Локатор — первый куб, дальше антенна и кольца.
         SlotType.LOCATOR -> listOf(0)
+        // Корпус: мидель — куб (часть 1); нос — конус, корма — плита.
+        SlotType.HULL -> listOf(1)
         else -> emptyList()
     }
 
@@ -914,6 +922,8 @@ internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireMod
         }
         // Капсула целиком в части 0 — для неё отдельная схема ниже.
         SlotType.SPECIAL, SlotType.UTILITY -> emptyMap()
+        // Нос корпуса — усечённый конус.
+        SlotType.HULL -> mapOf(0 to det(10))
         else -> emptyMap()
     }
 
