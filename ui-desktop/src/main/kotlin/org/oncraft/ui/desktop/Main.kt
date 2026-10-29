@@ -218,25 +218,20 @@ private fun OnCraftApp(
     val scope = rememberCoroutineScope()
     // c.9.4: вѝе переходы через navigateTo — двухфазный crossfade.
     val navigateTo: (Screen) -> Unit = { target ->
-        println("[NAV] called: target=$target, screen=$screen, equal=${target == screen}")
         if (target != screen) {
             scope.launch {
                 try {
-                    println("[NAV] coroutine start: -> $target")
                     screenFade.animateTo(
                         targetValue = 1f,
                         animationSpec = tween(durationMillis = 200, easing = LinearEasing)
                     )
-                    println("[NAV] fade-in done, setting screen=$target")
                     screen = target
                     kotlinx.coroutines.delay(40)
                     screenFade.animateTo(
                         targetValue = 0f,
                         animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
                     )
-                    println("[NAV] done: $target")
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    println("[NAV] CANCELLED: $target")
                     throw e
                 }
             }

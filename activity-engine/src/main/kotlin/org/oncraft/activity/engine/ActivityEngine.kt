@@ -69,8 +69,12 @@ class ActivityEngine(
 
     companion object {
         // TD-133: жизнь выгорания. Lethal — порог, с которого BURNED_OUT гарантирован.
-        private const val BURNOUT_CAP = 200
-        private const val BURNOUT_LETHAL = 105
+        //
+        // `BURNOUT_CAP` публичный: тот же потолок нужен в `:slices-session`
+        // (`ActivitySlices` инициализирует ресурсы). Два одинаковых числа
+        // в двух модулях разошлись бы при правке одного из них.
+        const val BURNOUT_CAP = 200
+        const val BURNOUT_LETHAL = 105
         private const val BURNOUT_PER_NIGHT = 25
 
         /**

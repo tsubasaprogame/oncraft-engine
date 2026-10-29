@@ -69,8 +69,14 @@ class ActivitySlices(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     companion object {
-        /** TD-133: burnout живёт до 200 (docs/QUESTS.md), остальные ресурсы — до 100. */
-        private const val BURNOUT_CAP = 200
+        /**
+         * TD-133: burnout живёт до 200 (docs/QUESTS.md), остальные ресурсы — до 100.
+         *
+         * Берётся из `ActivityEngine`: единственный источник правды.
+         * Раньше здесь было своё `200` — и правка одного числа
+         * в одном модуле оставляла другое врать.
+         */
+        private val BURNOUT_CAP = ActivityEngine.BURNOUT_CAP
 
         private fun resourceMax(resourceId: String): Int =
             if (resourceId == "burnout") BURNOUT_CAP else 100

@@ -23,6 +23,21 @@ import org.oncraft.stat.model.StatConfig
 object FinaleResolver {
 
     /**
+     * Пороги выгорания — вынесены из тела, а не зашиты числами.
+     *
+     * Раньше `burnout > 100` и `burnout in 75..100` стояли литералами
+     * в середине метода, а `BURNOUT_LETHAL = 105` живёт в `ActivityEngine`.
+     * Три числа в трёх местах — и любое расхождение меняет финал молча.
+     */
+    private const val BURNOUT_LETHAL_THRESHOLD = 100
+
+    /** Окно OWN: три ночи без сна без двойной поимки (TD-133). */
+    private val OWN_BURNOUT_RANGE = 75..100
+
+    /** Два и более попадания на лжи — OWN больше не выдаётся. */
+    private const val OWN_MAX_CATCHES = 2
+
+    /**
      * Разрешить финал по состоянию квеста.
      *
      * @param active          ActiveActivity с questStats + botStats
@@ -60,18 +75,19 @@ object FinaleResolver {
             val hasStolen = playerFlags.contains("stole_something") || playerFlags.contains("caught_stealing")
             val isClean = !hasLied && !hasStolen
 
-            println("[FinaleResolver] Called! PlayerMinParam: $playerMinParam, TeamSum: $teamSum, Burnout: $burnout, Threshold: $teamThreshold, ActiveParams: ${activeParams.map { it.id.raw }}")
-            println("[FinaleResolver] playerSum=$playerSum, botSum=$botSum, caughtLying=$caughtLyingCount, hasStolen=$hasStolen, isClean=$isClean")
-
             val statsDetails = "Команда: $teamSum / $teamThreshold | Мин. параметр: $playerMinParam | Выгорание: $burnout"
 
             // Приоритеты
-            if (burnout > 100) return createResultByType(FinaleType.BURNED_OUT).copy(details = statsDetails)
-        // TD-133: порог OWN 90..100 был структурно недостижим:
-        // единственные источники burnout — NO_SLEEP (+25/ночь, max 3 → 75)
-        // и поимка (+20). Между 75 и 105 нет ни одного шага. Окно 75..100:
-        // OWN = «три ночи без сна и без двойной поимки».
-        if (burnout in 75..100 && caughtLyingCount < 2) return createResultByType(FinaleType.OWN).copy(details = statsDetails)
+            if (burnout > BURNOUT_LETHAL_THRESHOLD) {
+                return createResultByType(FinaleType.BURNED_OUT).copy(details = statsDetails)
+            }
+            // TD-133: порог OWN 90..100 был структурно недостижим:
+            // единственные источники burnout — NO_SLEEP (+25/ночь, max 3 → 75)
+            // и поимка (+20). Между 75 и 105 нет ни одного шага. Окно 75..100:
+            // OWN = «три ночи без сна и без двойной поимки».
+            if (burnout in OWN_BURNOUT_RANGE && caughtLyingCount < OWN_MAX_CATCHES) {
+                return createResultByType(FinaleType.OWN).copy(details = statsDetails)
+            }
 
             if (teamSum >= teamThreshold) {
                 return if (isClean) createResultByType(FinaleType.TOGETHER).copy(details = statsDetails)
