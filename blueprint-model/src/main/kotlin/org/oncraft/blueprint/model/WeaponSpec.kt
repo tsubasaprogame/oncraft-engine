@@ -38,11 +38,20 @@ data class WeaponSpec @JsonCreator constructor(
      * null — оружие не накладывает эффектов (большинство оружия).
      */
     @JsonProperty("applyEffect") val applyEffect: ApplyEffect? = null,
+    /**
+     * Шанс попадания в процентах, `1..100`.
+     *
+     * Default `100` — оружие всегда попадает: старый контент и все
+     * существующие тесты читаются без миграции и без изменения
+     * баланса. Промах появляется только там, где автор его задал явно.
+     */
+    @JsonProperty("accuracy") val accuracy: Int = 100,
 ) {
     init {
         require(damage >= 0) { "WeaponSpec damage must be >= 0, got $damage" }
         require(range >= 0) { "WeaponSpec range must be >= 0, got $range" }
         require(fireRate >= 1) { "WeaponSpec fireRate must be >= 1, got $fireRate" }
+        require(accuracy in 1..100) { "WeaponSpec accuracy must be in 1..100, got $accuracy" }
         require(projectileSpeed >= 0) { "WeaponSpec projectileSpeed must be >= 0, got $projectileSpeed" }
         require(critSystemBias in 0.0..1.0) { "WeaponSpec critSystemBias must be in [0.0, 1.0], got $critSystemBias" }
     }

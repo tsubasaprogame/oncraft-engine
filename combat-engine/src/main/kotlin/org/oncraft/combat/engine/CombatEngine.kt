@@ -118,6 +118,19 @@ class CombatEngine(
                 val dist = kotlin.math.sqrt(dx * dx + dy * dy)
                 if (dist > w.range) continue
 
+                // Промах — выстрела нет. Бросок детерминирован
+                // (tick, стрелок, слот, цель): реплей даёт тот же результат.
+                if (!HitRoll.hits(
+                        accuracy = w.accuracy,
+                        tick = systemState.tick,
+                        shooterId = shooterId,
+                        slotIndex = w.slotIndex,
+                        targetId = targetId,
+                    )
+                ) {
+                    continue
+                }
+
                 rawShots += Shot(
                     shooterId = shooterId,
                     targetId = targetId,
