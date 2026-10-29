@@ -1475,7 +1475,6 @@ class SystemSession(
             lastAliveShipIds = state.ships.keys
             return
         }
-        println("[TD-22c] Loot spawn: ${deadThisTick.size} ship(s) died at tick ${state.tick}")
         val rng = Random(map.id.hashCode().toLong() + state.tick)
         for (shipId in deadThisTick) {
             val ship = state.findShip(shipId) ?: continue
@@ -1492,7 +1491,6 @@ class SystemSession(
                 originShipId = shipId,
             )
             state = state.withLootDrop(drop)
-            println("[TD-22c]   Spawned ${items.size} item(s) at (${drop.x}, ${drop.y})")
         }
         lastAliveShipIds = state.ships.keys
     }
