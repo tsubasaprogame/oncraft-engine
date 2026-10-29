@@ -205,7 +205,17 @@ fun QuestActivityScreen(
 
     // TD-231: текст голосов — вычисляем ВСЕГДА, не только при открытой вкладке.
     // Иначе при смене шага на открытой вкладке «АРХИВ» текст остаётся старый.
+    //
+    // Архив есть только у квестов, у которых голоса n0de/compiler вообще
+    // бывают: `compilerLines` в контенте или непустой лог при запуске.
+    // Раньше заголовок был вшит в код, и кнопка «Прочитать архив» висела
+    // даже в квестах без голосов — например, в стенде механик.
     val loreText: String? = run {
+        val hasVoices = activity.compilerLines.isNotEmpty() ||
+            activity.authorLines.isNotEmpty() ||
+            logEntries.isNotEmpty()
+        if (!hasVoices) return@run null
+
         val header = "ПРОЧИТАТЬ ЛОГ\n\n" +
             "n0de — голос из мёртвой сети, автор кода 2003 года.\n" +
             "compiler — старый компилятор, говорит сухо и редко.\n"

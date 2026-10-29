@@ -121,6 +121,21 @@
 игрок этого не видит: новостей и слухов нет. Без них тикающая симуляция
 бесполезна.
 
+## 4.1. Аудит 2026-10-27: найденные дефекты
+
+| # | Дефект | Где | Статус |
+|---|---|---|---|
+| 1 | `STAT_ACTION` ролл — `Random.Default` с пометкой «MVP: unseed random». В `corelib` **81 вхождение**: каждый ход давал другой результат при воспроизведении | `ActivitySlices.kt:727` | ✅ сид от `(activityId, stepId, statId)` |
+| 2 | `ROLL_QUEST_MODE` — `Random.nextInt(1,21)` | `ActivityEngine.kt:1073` | ✅ `seededRoll1to20` |
+| 3 | `STAT_ACTION` в движке — тоже `Random` | `ActivityEngine.kt:1081` | ✅ `seededRoll1to20` |
+| 4 | **Реакция ботов** — 15% шанс на `Random.Default`; реакция попадает в `chatLog` и в реплей | `ActivityEngine.kt:380` | ✅ сид от `(activityId, stepId, choiceId)` |
+| 5 | Архив n0de показывался **в любом** квесте: заголовок про n0de вшит в код, а не в контент | `QuestActivityScreen.kt:207` | ✅ только если есть `compilerLines`/`authorLines`/лог |
+
+**Осталось (не трогал):**
+- `simulateBotNight` и генераторы баттера — `Random.Default` (`ActivityEngine.kt:1327, 1365, 1429, 1492`). Это фоновая симуляция ночи, а не прямой ход игрока.
+
+---
+
 ### Что НЕ делать в этом срезе
 
 - **Сеть (Фаза 5)** — `playerShipRef` один на всех, `Screen` глобальный.
