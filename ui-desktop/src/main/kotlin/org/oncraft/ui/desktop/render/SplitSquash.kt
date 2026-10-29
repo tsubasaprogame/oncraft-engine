@@ -57,6 +57,21 @@ internal fun squashForBank(bankDegrees: Float, maxBankDegrees: Float = 16f): Flo
     return 1f - (1f - MAX_HALF_SQUASH) * t
 }
 
+/** Максимальное растяжение спрайта вдоль курса на полной скорости. */
+internal const val MAX_ELONGATION = 1.18f
+
+/**
+ * Растяжение вдоль курса от скорости.
+ *
+ * Стоящий корабль — 1.0 (без искажений), на максимальной скорости — [MAX_ELONGATION].
+ * Это читается как «разгон» без анимации кадров.
+ */
+internal fun elongationForSpeed(speed: Float, maxSpeed: Float): Float {
+    if (maxSpeed <= 0f) return 1f
+    val t = (speed / maxSpeed).coerceIn(0f, 1f)
+    return 1f + (MAX_ELONGATION - 1f) * t
+}
+
 /**
  * Рисует корабль с эффектом крена.
  *
@@ -72,9 +87,13 @@ internal fun DrawScope.drawShipSplitSquash(
     headingDegrees: Float,
     maxBankDegrees: Float = 16f,
     alpha: Float = 1f,
+    elongation: Float = 1f,
 ) {
     val w = dstSize.width
-    val h = dstSize.height
+    val hRaw = dstSize.height
+    // Растяжение вдоль курса: 1.0 — норма, > 1 — корабль «вытянулся» на разгоне.
+    // Зажимаем, иначе при ошибочном значении спрайт вылезет из слота.
+    val h = hRaw * elongation.coerceIn(0.5f, 2f)
     if (w <= 0f || h <= 0f) return
 
     // Малый крен — рисуем целиком: иначе шов на стыке половин заметен,

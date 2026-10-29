@@ -1178,6 +1178,13 @@ fun SystemMapView(
                                     bankDegrees = bank,
                                     headingDegrees = headingDegrees + bank,
                                     alpha = alpha,
+                                    // Растяжение вдоль курса от тяги: 0 — покой,
+                                    // 1 — полный газ. Тяга уже сглажена в newFlame.
+                                    elongation =
+                                        org.oncraft.ui.desktop.render.elongationForSpeed(
+                                            speed = newFlame,
+                                            maxSpeed = 1f,
+                                        ),
                                 )
 
                                 // Струя — тоже вне поворота: сопла смотрят

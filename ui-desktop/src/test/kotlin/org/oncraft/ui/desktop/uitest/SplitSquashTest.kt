@@ -11,7 +11,9 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.oncraft.ui.desktop.render.MIN_BANK_FOR_SPLIT
+import org.oncraft.ui.desktop.render.MAX_ELONGATION
 import org.oncraft.ui.desktop.render.drawShipSplitSquash
+import org.oncraft.ui.desktop.render.elongationForSpeed
 import org.oncraft.ui.desktop.render.squashForBank
 import org.junit.jupiter.api.Test
 import java.awt.image.BufferedImage
@@ -186,5 +188,32 @@ class SplitSquashTest {
         // Защита от «разрыва»: картинка не должна разрастаться на весь кадр.
         assertTrue(drawn < 128 * 128 / 2, "спрайт раздулся: $drawn пикселей")
         assertTrue(abs(squashForBank(90f) - 0.75f) < 1e-4f)
+    }
+
+    @Test
+    fun `standing ship is not stretched`() {
+        assertEquals(1f, elongationForSpeed(speed = 0f, maxSpeed = 100f))
+    }
+
+    @Test
+    fun `full speed gives max elongation`() {
+        assertTrue(abs(elongationForSpeed(100f, 100f) - MAX_ELONGATION) < 1e-4f)
+    }
+
+    @Test
+    fun `elongation is monotonic in speed`() {
+        val low = elongationForSpeed(25f, 100f)
+        val high = elongationForSpeed(75f, 100f)
+        assertTrue(low > 1f, "на четверти газа уже есть растяжение")
+        assertTrue(high > low, "больше газа — больше растяжение")
+        assertTrue(high < MAX_ELONGATION, "но меньше максимума")
+    }
+
+    @Test
+    fun `over speed and zero max do not break the sprite`() {
+        // Свыше максимума — зажимаем на MAX_ELONGATION, а не растягиваем бесконечно.
+        assertTrue(abs(elongationForSpeed(500f, 100f) - MAX_ELONGATION) < 1e-4f)
+        // Нулевой максимум — не делим на ноль, возвращаем норму.
+        assertEquals(1f, elongationForSpeed(10f, 0f))
     }
 }
