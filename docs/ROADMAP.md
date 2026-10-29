@@ -121,6 +121,50 @@
 игрок этого не видит: новостей и слухов нет. Без них тикающая симуляция
 бесполезна.
 
+## 4.11. Детерминизм поведения NPC (2026-10-27)
+
+### Проверено и в порядке
+
+`NpcBehavior` принимает `rng` **параметром**, а не создаёт свой.
+`SystemSession:525` передаёт `Random(map.id.hashCode() + tick)` —
+сид от `(система, тик)`. Троттлинг `shouldUpdate` тоже детерминирован:
+`(tick + hash(instanceId)) % interval`.
+
+`PatrolConsideration` и `AIPilot` `rng` берут параметром.
+`combat-model` чист от `Random.Default` в рабочем коде.
+
+### Найдено и исправлено: одинаковый сид отстройки кораблей
+
+```kotlin
+// было (SessionSlices:321)
+val systemSeed = config.gameSeed.xor(systemId.hashCode().toLong())
+rebuildShip(inst, coords, Random(systemSeed))
+```
+
+Сид **один на систему** — два корабля, вылетающие в одной системе,
+получали одинаковый ролл лута и модулей. Игрок видит это как
+«все пираты в системе дропают одно и то же».
+
+**Исправлено:** сид включает `instanceId`. Детерминизм сохранён
+(тот же корабль в том же сейве всегда собирается одинаково),
+но потоки случайности у кораблей разные.
+
+### Исправлено: UI подавал `Random.Default` в социальные действия
+
+`ActivityDetailHost:407`: `rng = kotlin.random.Random.Default`.
+Тик и id действия были рядом — теперь сид `(activityId, actionId, tick)`.
+
+### Записано, но не трогалось
+
+`Random.Default` остался в `ActivityEngine` (4 места — ночная
+симуляция ботов и генераторы баттера), `SocialSessionOrchestrator:292`,
+`MultiplayerEngine.startBg3/turnBased` (аргумент API; оба метода
+пока не вызываются в игре) и `Formula`/`StatRange` (дефолт параметра).
+
+**Стражи:** `NpcShipSeedTest` (3).
+
+---
+
 ## 4.10. AI боя: две стратегии работали неправильно (2026-10-27)
 
 Проверен `AIPilot.selectTarget` — выбор цели по профилю.

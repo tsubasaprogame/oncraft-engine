@@ -394,6 +394,13 @@ internal fun ActivityDetailHost(
         onConfirmSocial = { targetId, action ->
             scope.launch {
                 if (socialConfig != null && statConfig != null) {
+                    // Детерминированный rng: тик и id уже есть рядом.
+                    //
+                    // Раньше здесь стоял `Random.Default` — социальное действие
+                    // давало разные последствия (и разные реплики в `chatLog`)
+                    // при воспроизведении одного и того же сейва.
+                    val tick = root.core.worldClock.currentTick()
+                    val seed = ("${activity.id}|${action.id}|$tick").hashCode()
                     root.session.socialOrchestrator.applySocialAction(
                         actionId = action.id,
                         socialConfig = socialConfig,
@@ -403,8 +410,8 @@ internal fun ActivityDetailHost(
                         targetId = targetId,
                         currentDay = currentStepDay,
                         systemId = null,
-                        tick = root.core.worldClock.currentTick(),
-                        rng = kotlin.random.Random.Default,
+                        tick = tick,
+                        rng = kotlin.random.Random(seed),
                     )
                 }
             }
