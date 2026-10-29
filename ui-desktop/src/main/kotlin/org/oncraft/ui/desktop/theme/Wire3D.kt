@@ -1211,3 +1211,97 @@ internal fun bomberModel(detail: Int = 12): WireModel {
     }
     return mergeShip(parts)
 }
+
+// ─── Корабль из слотов: загрузка + отрыв ─────────────────────────────
+
+/** Модуль, надетый на конкретный слот корпуса. */
+internal data class MountedModule(
+    val slotType: SlotType,
+    /** 0..1 — доля прочности; `0` — модуль оторвало. */
+    val durabilityRatio: Float,
+)
+
+/**
+ * Позиция модуля на корпусе в долях габарита: `x` влево-вправо,
+ * `y` вверх-вниз, `z` вперёд-назад.
+ *
+ * Вынесено отдельно от `Slot`, чтобы сборку можно было тестировать
+ * без домена: здесь только геометрия.
+ */
+internal data class SlotAnchor(val x: Float, val y: Float, val z: Float)
+
+/**
+ * Раскладка слотов на корпусе.
+ *
+ * Гнездо `(row, col)` в сетке слотов переводится в точку 3D простым
+ * правилом: ряд — это крыло, колонка — продольная позиция.
+ *
+ * ## Почему без таблицы на каждый корпус
+ *
+ * Ручная таблица координат для пяти корпусов × до десяти слотов —
+ * это 50 чисел, которые никто не проверит глазами. А правило даёт
+ * читаемую раскладку сразу и не требует правки при добавлении корпуса.
+ */
+internal fun anchorForSlot(row: Int, col: Int, cols: Int): SlotAnchor {
+    // `row` 0 — центр, 1 — верх/право, -1 — низ/лево.
+    val lateral = row * 0.34f
+    // Колонки идут от носа (z+) к корме (z-).
+    val span = 0.9f
+    val t = if (cols <= 1) 0.5f else col.toFloat() / (cols - 1).toFloat()
+    val longitudinal = span * (0.5f - t)
+    return SlotAnchor(x = lateral, y = 0.12f, z = longitudinal)
+}
+
+/**
+ * Собирает корабль из слотов: корпус + то, что надето.
+ *
+ * ## Пропавшие модули — бесплатно
+ *
+ * Сломанный (`durabilityRatio == 0`) или пустой слот просто **не добавляет
+ * геометрию**. Это и есть «отрыв»: линий становится меньше, кадр легче.
+ * Отдельного «эффекта отрыва» здесь нет — он был бы только визуальной
+ * заменой того же самого.
+ *
+ * @param hull модель корпуса (обычно `wireModel(SlotType.HULL, tier)`)
+ * @param modules надетые модули; пустые и сломанные отфильтруются внутри
+ */
+internal fun shipWithModules(
+    hull: WireModel,
+    modules: List<MountedModule>,
+    detail: Int = 12,
+): WireModel {
+    val parts = mutableListOf<Pair<List<Vertex3D>, List<Edge>>>()
+    parts += hull.vertices to hull.edges
+
+    var mounted = 0
+    modules.forEach { module ->
+        // Оторванный или пустой модуль геометрии не даёт.
+        if (module.durabilityRatio <= 0f) return@forEach
+        if (module.slotType == SlotType.HULL) return@forEach
+
+        val anchor = anchorForSlot(row = 0, col = mounted, cols = 5)
+        val piece = moduleModel(module.slotType, detail)
+        val shifted = piece.first.map { v ->
+            Vertex3D(v.x * 0.55f + anchor.x, v.y * 0.55f + anchor.y, v.z * 0.55f + anchor.z)
+        }
+        parts += shifted to piece.second
+        mounted += 1
+    }
+    return mergeShip(parts)
+}
+
+/** Модель надетого модуля — компактная, чтобы читалась на корпусе. */
+private fun moduleModel(type: SlotType, detail: Int): Pair<List<Vertex3D>, List<Edge>> = when (type) {
+    SlotType.WEAPON -> box(hx = 0.08f, hy = 0.05f, hz = 0.22f)
+    SlotType.ENGINE -> cylinder(radius = 0.08f, length = 0.16f, axis = Axis.Z, segments = detail)
+    SlotType.REACTOR -> box(hx = 0.09f, hy = 0.09f, hz = 0.09f)
+    SlotType.SHIELD -> ring(radius = 0.14f, cz = 0f, segments = detail)
+    SlotType.FUEL -> box(hx = 0.08f, hy = 0.08f, hz = 0.14f)
+    SlotType.CARGO -> box(hx = 0.1f, hy = 0.06f, hz = 0.1f)
+    SlotType.SCANNER -> ring(radius = 0.1f, cz = 0f, segments = detail)
+    SlotType.LOCATOR -> box(hx = 0.05f, hy = 0.05f, hz = 0.12f)
+    SlotType.SPECIAL -> sphere(radius = 0.08f, segments = detail)
+    SlotType.UTILITY -> box(hx = 0.07f, hy = 0.07f, hz = 0.07f)
+    SlotType.HULL -> box(hx = 0.1f, hy = 0.1f, hz = 0.1f)
+    SlotType.SHIELD_SPECIAL -> ring(radius = 0.12f, cz = 0f, segments = detail)
+}
