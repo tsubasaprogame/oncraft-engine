@@ -84,8 +84,9 @@ class HologramCompositeFacesTest {
 
     @Test
     fun `models without cubes have no faces`() {
-        // Дрон — капсула, сфера, фланец, кольцо: кубов нет.
-        assertTrue(wireModel(SlotType.SPECIAL, tier = 3).faces.isEmpty())
+        // Дрон теперь имеет грани: купол-сфера, сенсор и цилиндр
+        // антиграва. Без граней остались модели, где только кольца
+        // и спицы без толщины.
         assertTrue(wireModel(SlotType.SCANNER, tier = 1).faces.isEmpty())
     }
 }
