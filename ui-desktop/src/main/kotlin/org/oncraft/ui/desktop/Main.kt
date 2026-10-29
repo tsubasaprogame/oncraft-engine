@@ -288,6 +288,25 @@ private fun OnCraftApp(
             ) {
                 worldState.clearQuestMarker()
             }
+
+            // Деталь оторвало — запускаем разлёт.
+            //
+            // Позицию берём из текущего состояния системы, а не из события:
+            // событие несёт факт, но не координаты. Если корабля уже нет
+            // (уничтожен в том же тике), обломок просто не появится —
+            // это лучше, чем летящий мусор из ниоткуда.
+            if (event is org.oncraft.event.model.ModuleDestroyedEvent) {
+                worldState.addDebris(
+                    org.oncraft.ui.desktop.theme.DebrisFlight(
+                        shipId = event.shipId,
+                        slotIndex = event.slotIndex,
+                        // Тик из события — база детерминизма.
+                        // Старые записи без tick дают 0 — разлёт просто
+                        // не покажется, вместо того чтобы показаться не там.
+                        destroyedAt = event.tick,
+                    ),
+                )
+            }
         })
         onDispose { unsub() }
     }

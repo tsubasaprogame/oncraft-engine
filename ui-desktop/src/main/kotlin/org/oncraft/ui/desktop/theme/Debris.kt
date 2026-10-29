@@ -28,6 +28,26 @@ internal data class Debris(
 /** Сколько тиков деталь видна. */
 internal const val DEBRIS_LIFETIME_TICKS = 30L
 
+/**
+ * Ограничение на число отслеживаемых обломков.
+ *
+ * Без него длинный бой накопил бы тысячи записей: `pruneDebris`
+ * вызывается на тик, но забить список можно быстрее.
+ */
+const val MAX_TRACKED_DEBRIS = 32
+
+/**
+ * Начало полёта детали — место и момент отрыва.
+ *
+ * Хранится в UI, а не в домене: `SystemSession` не должен знать
+ * про анимацию. Источник данных — `ModuleDestroyedEvent`.
+ */
+data class DebrisFlight(
+    val shipId: String,
+    val slotIndex: Int,
+    val destroyedAt: Long,
+)
+
 /** Максимальный разлёт от места крепления. */
 internal const val DEBRIS_MAX_DRIFT = 0.8f
 
