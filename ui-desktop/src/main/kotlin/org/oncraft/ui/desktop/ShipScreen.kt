@@ -757,13 +757,51 @@ private fun ShipCanvas(
             val cy = size.height / 2f
             val hexRadiusPx = hexRadiusDp.dp.toPx()
 
-            // Корпус — квадрат-плейсхолдер, пропорционален гексу.
+            // Габарит корпуса — пропорционален гексу.
             val bodyHalf = hexRadiusPx * 0.7f
-            drawRect(
-                color = Color(0xFF37474F),
-                topLeft = Offset(cx - bodyHalf, cy - bodyHalf),
-                size = Size(bodyHalf * 2f, bodyHalf * 2f),
+
+            // Корпус: 3D-голограмма корабля из слотов.
+            //
+            // Раньше здесь был квадрат-плейсхолдер: он ничего не говорил
+            // о том, что надето. Теперь корпус собирается из тех же
+            // слотов, что и сетка вокруг, а сломанный модуль просто
+            // не добавляет геометрии — отрыв виден сразу.
+            val hullModel = org.oncraft.ui.desktop.theme.shipWithModules(
+                hull = org.oncraft.ui.desktop.theme.wireModel(
+                    org.oncraft.entity.model.SlotType.HULL,
+                    tier = 1,
+                    detail = org.oncraft.ui.desktop.theme.detailForIconSize(hexRadiusDp * 4f),
+                ),
+                modules = org.oncraft.ui.desktop.theme.ShipModelBridge.modulesOf(
+                    ship,
+                    durabilityOf = instanceDurability,
+                ),
+                detail = org.oncraft.ui.desktop.theme.detailForIconSize(hexRadiusDp * 4f),
             )
+            val bodyFrame = org.oncraft.ui.desktop.theme.buildFrame(
+                model = hullModel,
+                size = bodyHalf * 2f,
+                inset = 0.05f,
+                angleRad = 0.6f,
+            )
+            // Проекция `buildFrame` центрирована в (0,0), а канвас — нет.
+            drawContext.canvas.save()
+            drawContext.canvas.translate(cx - bodyHalf, cy - bodyHalf)
+            bodyFrame.faces.forEach { (points, shade) ->
+                val path = Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+                    close()
+                }
+                drawPath(
+                    path = path,
+                    color = Color(0xFF3FD8FF).copy(alpha = 0.10f + shade * 0.15f),
+                )
+            }
+            bodyFrame.edges.forEach { (a, b) ->
+                drawLine(Color(0xFF3FD8FF).copy(alpha = 0.55f), a, b, strokeWidth = 1f)
+            }
+            drawContext.canvas.restore()
 
             // Слоты
             ship.slots.forEach { slot ->
