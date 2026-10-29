@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop.theme
 
 import androidx.compose.ui.geometry.Offset
 import org.oncraft.entity.model.SlotType
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -838,6 +839,24 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
         else -> emptyList()
     }
 
+    // Грани тел вращения: индекс части → число сегментов.
+    //
+    // Сегменты известны только внутри вызова `cylinder()`/`cone()`,
+    // поэтому они дублируются здесь. Число должно совпадать
+    // с тем, что передано в примитив, иначе индексы граней разъедутся
+    // с вершинами — молча, без исключения. Проверяется тестом.
+    val ringSegments: Map<Int, Int> = when (type) {
+        // Корпус двигателя + раструбы сопел.
+        SlotType.ENGINE -> when (t) {
+            1 -> mapOf(0 to 12, 2 to 12)
+            2 -> mapOf(0 to 12, 2 to 10, 3 to 10)
+            else -> mapOf(0 to 12, 2 to 10, 3 to 10, 4 to 10)
+        }
+        // Антиграв-опора дроида — последняя часть.
+        SlotType.SPECIAL, SlotType.UTILITY -> emptyMap()
+        else -> emptyMap()
+    }
+
     val faces = mutableListOf<Face>()
     run {
         var base = 0
@@ -847,8 +866,64 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
                     faces += Face(f.vertices.map { base + it }, f.normal)
                 }
             }
+            // ACTIVITY Фаза 6 / 3D-ROADMAP 2.1: грани тел вращения.
+            //
+            // Цилиндр и конус строятся как два кольца по `segments`
+            // вершин, поэтому их грани выводятся по индексам внутри
+            // части — тот же `base`, что и у рёбер.
+            val seg = ringSegments[index] ?: 0
+            if (seg > 0) {
+                ringFaces(seg).forEach { f ->
+                    faces += Face(f.vertices.map { base + it }, f.normal)
+                }
+            }
             base += part.first.size
         }
     }
     return WireModel(vertices, edges, faces)
+}
+
+/**
+ * Грани тела вращения из двух колец по [segments] вершин.
+ *
+ * ## Порядок вершин колец
+ *
+ * `cylinder()` и `cone()` кладут сначала заднее кольцо (индексы
+ * `0 until n`), затем переднее (`n until 2n`), а ось смотрит в `+z`.
+ * Значит боковые грани — это `(i, i+1, n+i+1, n+i)`.
+ *
+ * ## Нормали
+ *
+ * Считаются по центру грани относительно оси: у боковой грани нормаль
+ * радиальная, у торца — осевая. Нормаль нужна для culling и flat shading,
+ * поэтому она не может быть нулевой.
+ *
+ * ## Торцы
+ *
+ * Крышки описываются как один многоугольник из `n` вершин:
+ * `drawPath` рисует любой замкнутый контур, и дробить на треугольники
+ * незачем.
+ */
+private fun ringFaces(segments: Int): List<Face> {
+    val n = segments.coerceAtLeast(3)
+    val result = mutableListOf<Face>()
+
+    // Боковые грани: квад между соответствующими вершинами колец.
+    repeat(n) { i ->
+        val j = (i + 1) % n
+        val angle = 2.0 * PI * (i + 0.5) / n
+        result += Face(
+            vertices = listOf(i, j, n + j, n + i),
+            // Радиальная нормаль наружу: cos по X, sin по Y.
+            normal = Vertex3D(cos(angle).toFloat(), sin(angle).toFloat(), 0f),
+        )
+    }
+
+    // Торцы: задний смотрит в −z, передний в +z.
+    val backRing = (0 until n).toList()
+    val frontRing = (n until 2 * n).toList()
+    result += Face(backRing, Vertex3D(0f, 0f, -1f))
+    result += Face(frontRing, Vertex3D(0f, 0f, 1f))
+
+    return result
 }
