@@ -190,6 +190,9 @@ internal fun SystemScreenHost(
             // поверх небесных тел. Приходит из `QuestHintEvent`
             // в подписке `Main.kt`.
             questMarker = worldState.questMarker,
+            // Оторванные детали: позиция берётся из корабля в рендере,
+            // поэтому здесь передаётся только факт отрыва.
+            debris = worldState.debris,
             // TD-109c fix: прогресс залпа нужен звуку в Main.kt.
             onVolleyProgress = { worldState.volleyElapsedTicks = it },
             // TD-20.7a: перед выходом из системы сохраняем состояние NPC
