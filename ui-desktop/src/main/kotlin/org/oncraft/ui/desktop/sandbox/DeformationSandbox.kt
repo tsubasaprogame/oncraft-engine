@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop.sandbox
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,6 +90,9 @@ fun DeformationSandboxScreen() {
     // для того, чтобы видеть результат 3D-роадмапа без запуска игры.
     var withFaces by remember { mutableStateOf(true) }
     var tier by remember { mutableStateOf(2) }
+    // Мышиное вращение: углы накапливаются перетаскиванием.
+    var dragAngle by remember { mutableStateOf(0f) }
+    var dragTilt by remember { mutableStateOf(0f) }
 
     // Время в секундах, но от счётчика кадров, а не от системных часов:
     // так поза воспроизводима при тех же настройках.
@@ -103,10 +108,24 @@ fun DeformationSandboxScreen() {
     Row(Modifier.fillMaxSize().background(BG)) {
         // ── Сцена ──────────────────────────────────────────────────────
         Box(
-            Modifier.weight(1f).fillMaxHeight().padding(24.dp),
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(24.dp)
+                // Мышиное вращение: тянем вправо — модель крутится вокруг Y,
+                // вверх-вниз — наклон по X. Оба угла накапливаются,
+                // чтобы можно было докрутить любое положение.
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        dragAngle += dragAmount.x * 0.01f
+                        dragTilt = (dragTilt + dragAmount.y * 0.01f)
+                            .coerceIn(-1.4f, 1.4f)
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
-            val angle = if (spin) time * 0.6f else 0.6f
+            val angle = dragAngle + if (spin) time * 0.6f else 0.6f
             val base = remember(modelType, tier) { wireModel(modelType, tier = tier) }
             val deformed = deform(
                 vertices = base.vertices,
@@ -122,6 +141,7 @@ fun DeformationSandboxScreen() {
                 angleRad = angle,
                 size = 620f,
                 inset = 0.06f,
+                tiltRad = dragTilt,
             )
 
             Canvas(Modifier.fillMaxSize()) {
