@@ -1067,3 +1067,104 @@ private fun ringFaces(segments: Int): List<Face> {
 
     return result
 }
+
+// ─── Корабли из примитивов ────────────────────────────────────────────────
+
+/**
+ * Число сегментов у круглых частей по размеру иконки.
+ *
+ * На 48dp двенадцать сегментов дают кашу из линий; на 96dp восемь
+ * читаются как многоугольник. Одна точка правды и для игры,
+ * и для стенда.
+ */
+internal fun detailForIconSize(sizeDp: Float): Int = when {
+    sizeDp < 56f -> 8
+    sizeDp < 80f -> 10
+    else -> 14
+}
+
+/**
+ * Склеивает части корабля в одну модель со сдвигом индексов рёбер.
+ *
+ * Нужен именно для кораблей: они собираются из десятка примитивов
+ * (в отличие от модуля, где частей два-три), и складывать рёбра руками
+ * с пересчётом смещений — гарантированная ошибка.
+ */
+private fun mergeShip(parts: List<Pair<List<Vertex3D>, List<Edge>>>): WireModel {
+    val vertices = mutableListOf<Vertex3D>()
+    val edges = mutableListOf<Edge>()
+    parts.forEach { (v, e) ->
+        val offset = vertices.size
+        vertices += v
+        e.forEach { edges += Edge(it.start + offset, it.end + offset) }
+    }
+    return WireModel(vertices = vertices, edges = edges)
+}
+
+/**
+ * Лёгкий истребитель — «хищная птица».
+ *
+ * Читается по силуэту: обтекаемый нос, стреловидные крылья назад,
+ * пушки вперёд. Текстуры и блики `Wire3D` не умеет — и не должен:
+ * на 96dp узнаётся контур, а не заклёпки.
+ *
+ * @param detail число сегментов у круглых частей (адаптивное из
+ *   `HologramIcon`: на мелком гексе 12 сегментов дают кашу)
+ */
+internal fun interceptorModel(detail: Int = 12): WireModel {
+    val parts = buildList {
+        // Корпус-капсула: скруглённый нос бесплатно, без отдельной сферы.
+        add(capsule(radius = 0.15f, length = 0.62f, axis = Axis.Z, segments = detail))
+
+        // Кабина — сфера сверху, меньше корпуса: на 96dp читается фонарём.
+        add(sphere(radius = 0.11f, cy = 0.16f, meridians = 4, parallels = 2, segments = detail))
+
+        // Крылья: плиты со срезанными углами, сдвинуты назад (cz < 0).
+        add(plate(hx = 0.34f, hy = 0.025f, hz = 0.17f, cornerCut = 0.4f, cx = -0.38f, cz = -0.16f))
+        add(plate(hx = 0.34f, hy = 0.025f, hz = 0.17f, cornerCut = 0.4f, cx = 0.38f, cz = -0.16f))
+
+        // Двигатели в корне крыльев + раструбы сопел.
+        add(cylinder(radius = 0.1f, length = 0.4f, axis = Axis.Z, cx = -0.36f, cz = -0.3f, segments = detail))
+        add(cylinder(radius = 0.1f, length = 0.4f, axis = Axis.Z, cx = 0.36f, cz = -0.3f, segments = detail))
+        add(cone(r0 = 0.1f, r1 = 0.05f, length = 0.16f, axis = Axis.Z, cx = -0.36f, cz = -0.48f, segments = detail))
+        add(cone(r0 = 0.1f, r1 = 0.05f, length = 0.16f, axis = Axis.Z, cx = 0.36f, cz = -0.48f, segments = detail))
+
+        // Пушки на концах крыльев — торчат вперёд, читаются как оружие.
+        add(box(hx = 0.022f, hy = 0.022f, hz = 0.24f, cx = -0.6f, cz = 0.1f))
+        add(box(hx = 0.022f, hy = 0.022f, hz = 0.24f, cx = 0.6f, cz = 0.1f))
+    }
+    return mergeShip(parts)
+}
+
+/**
+ * Тяжёлый бомбардировщик — «ступенчатая броня».
+ *
+ * Три наложенных короба дают уступы на силуэте, четыре двигателя
+ * с рёбрами — ощущение массы сзади, усечённый конус — тяжёлый нос.
+ */
+internal fun bomberModel(detail: Int = 12): WireModel {
+    val parts = buildList {
+        // Ступенчатый корпус: три короба разной ширины.
+        add(box(hx = 0.25f, hy = 0.12f, hz = 0.45f, cz = -0.05f))
+        add(box(hx = 0.31f, hy = 0.1f, hz = 0.3f, cz = -0.22f))
+        add(box(hx = 0.19f, hy = 0.15f, hz = 0.25f, cz = 0.2f))
+
+        // Нос — усечённый конус.
+        add(cone(r0 = 0.2f, r1 = 0.09f, length = 0.3f, axis = Axis.Z, cz = 0.48f, segments = detail))
+
+        // Массивные крылья вниз и в стороны.
+        add(plate(hx = 0.46f, hy = 0.045f, hz = 0.28f, cornerCut = 0.3f, cx = -0.66f, cy = -0.05f, cz = -0.15f))
+        add(plate(hx = 0.46f, hy = 0.045f, hz = 0.28f, cornerCut = 0.3f, cx = 0.66f, cy = -0.05f, cz = -0.15f))
+
+        // Четыре двигателя с рёбрами жёсткости.
+        listOf(-0.45f, -0.15f, 0.15f, 0.45f).forEach { x ->
+            add(cylinder(radius = 0.11f, length = 0.5f, axis = Axis.Z, cx = x, cz = -0.48f, segments = detail))
+            add(ribs(count = 3, radius = 0.12f, fromAt = -0.25f, toAt = 0.25f, axis = Axis.Z, cx = x, cz = -0.48f, segments = detail))
+        }
+
+        // Надстройки — башни на палубе.
+        add(box(hx = 0.07f, hy = 0.06f, hz = 0.07f, cy = 0.2f, cz = 0.26f))
+        add(box(hx = 0.07f, hy = 0.06f, hz = 0.07f, cy = 0.2f, cz = -0.3f))
+    }
+    return mergeShip(parts)
+}
