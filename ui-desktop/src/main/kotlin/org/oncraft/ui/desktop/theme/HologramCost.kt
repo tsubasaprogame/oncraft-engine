@@ -37,8 +37,11 @@ internal object HologramCost {
         // Рёбра: база — одно `drawLine` на ребро.
         var ops = model.edges.size
 
-        // Свечение — ещё два прохода по каждому ребру (ореол и средний).
-        if (hovered) ops += model.edges.size * 2
+        // Ореол теперь всегда: без наведения — слабый, с ним — яркий.
+        ops += model.edges.size
+
+        // Средний слой — только при наведении.
+        if (hovered) ops += model.edges.size
 
         // Узлы в вершинах — по одному `drawCircle`.
         ops += model.vertices.size
