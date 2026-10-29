@@ -812,8 +812,17 @@ fun SystemMapView(
             val bobPhase = session.state.tick.toFloat() * 0.027f
             val pathBobX = kotlin.math.sin(bobPhase) * 3f * pointScale
 
+            // Линия автопилота.
+            //
+            // Раньше она рисовалась только при `combatWaypoint != null`, то есть
+            // **только в бою**. В обычном полёте «ПКМ → Лететь» корабль ехал,
+            // а линии не было — игрок не видел, куда летит и докуда.
+            // Теперь источник — цель самого корабля: если она есть, рисуем.
+            val autopilotTarget: Coordinates? = combatWaypoint
+                ?: session.playerShip()?.targetCoordinates
+
             // Combat waypoint preview (c.2.12): линия до флага + точка каждые N тиков.
-            if (combatWaypoint != null) {
+            if (autopilotTarget != null) {
                 val playerShip = session.playerShip()
                 if (playerShip != null) {
                     // N = resolutionTicksTotal из CombatState (не хардкод).
@@ -823,9 +832,9 @@ fun SystemMapView(
                     // Симуляция автопилота: путь от корабля до флага.
                     val flightEngine = org.oncraft.flight.engine.FlightEngine()
                     var simShip = playerShip.copy(
-                        targetCoordinates = combatWaypoint,
-                        targetFloatX = combatWaypoint.x.toFloat(),
-                        targetFloatY = combatWaypoint.y.toFloat()
+                        targetCoordinates = autopilotTarget,
+                        targetFloatX = autopilotTarget.x.toFloat(),
+                        targetFloatY = autopilotTarget.y.toFloat()
                     )
                     val simPoints = mutableListOf<Pair<Float, Float>>()
                     simPoints += simShip.positionFloat
@@ -854,7 +863,7 @@ fun SystemMapView(
                         playerInterpUpdated
                     ).let { androidx.compose.ui.geometry.Offset(it.x + pathBobX, it.y) }
                     val flagScr = cameraState.worldToScreenFloat(
-                        combatWaypoint.x.toFloat(), combatWaypoint.y.toFloat(),
+                        autopilotTarget.x.toFloat(), autopilotTarget.y.toFloat(),
                         widthPx, heightPx, systemMap.width, systemMap.height,
                         playerInterpUpdated
                     )
