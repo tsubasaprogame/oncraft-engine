@@ -221,8 +221,14 @@ class SocialSessionOrchestrator(
                 // TD-126: поймали с поличным — штраф +20 выгорания
                 // TD-133: burnout живёт до 200; потолок 100 съедал выгорание и делал
                 // BURNED_OUT (burnout > 100) недостижимым в живом коде.
+                //
+                // Потолок берётся из `ActivityEngine.BURNOUT_CAP`, а не литералом:
+                // здесь был свой `200`, и правка одного числа оставляла второе врать.
                 val caughtBurnout = if (result.wasCaught) {
-                    mapOf("burnout" to ((act.questStats["burnout"] ?: 0) + 20).coerceAtMost(200))
+                    mapOf(
+                        "burnout" to ((act.questStats["burnout"] ?: 0) + 20)
+                            .coerceAtMost(org.oncraft.activity.engine.ActivityEngine.BURNOUT_CAP),
+                    )
                 } else {
                     emptyMap()
                 }

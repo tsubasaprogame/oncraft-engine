@@ -121,6 +121,36 @@
 игрок этого не видит: новостей и слухов нет. Без них тикающая симуляция
 бесполезна.
 
+## 4.13. Социальные действия: механика цела (2026-10-27)
+
+Проверена цепочка `applySocialAction`: проверка оплаты → `SocialEngine.resolve`
+→ `SocialApplier.apply` → `playerEngine.updateActive`.
+
+| Что | Факт |
+|---|---|
+| Проверка достаточности до resolve | есть, с fallback на конфиг (TD-139) |
+| `cost.deltas` применяются | да — `SocialApplier:44`: `costDeltas + selfEffectDeltas` |
+| Эффекты цели | отдельно в `botStats` того же актора |
+| Флаги поимки | `caughtFlag` в `flags` актора |
+| Clamp | через `StatEngine.applyDeltas` со `statConfig` |
+| Выбор фраз | `pickFresh` — без повторов внутри одной активности (TD-170) |
+| `WitnessResolver` | seeded RNG, `List` а не `Set` — осознанно, для детерминизма |
+
+### Исправлено: литерал `200` вместо константы
+
+`SocialSessionOrchestrator:225` считал штраф за поимку с `coerceAtMost(200)`.
+Это третья копия `BURNOUT_CAP` (две другие — в `ActivityEngine`
+и `ActivitySlices`, исправлены ранее).
+
+**Теперь:** `ActivityEngine.BURNOUT_CAP`.
+
+### Осталось `Random.Default`
+
+`SocialSessionOrchestrator:292` — выбор фразы бота. Влияет только
+на текст в чате, но попадает в `chatLog` и в сейв. Уже в списке §4.11.
+
+---
+
 ## 4.12. Диалоги: `else -> true` и четыре заглушки (2026-10-27)
 
 ### Найдено: неизвестное условие считается выполненным
