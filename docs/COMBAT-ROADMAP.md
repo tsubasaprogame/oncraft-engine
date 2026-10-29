@@ -106,23 +106,22 @@
 > багов: MVP сознательно сделан без RNG.
 >
 > **Приоритет по влиянию на игру:**
-> 1. **Seeded RNG** — без него нет промахов, критов и вариативности;
->    бой сейчас детерминирован до скуки. Делать первым.
-> 2. **Shield absorb** — сейчас `0` хардкодом, то есть щиты в отчётах
->    не работают, хотя урон по ним идёт.
+> 1. ~~**Seeded RNG**~~ — **сделано 2026-10-27**: `HitRoll` + `WeaponSpec.accuracy`.
+> 2. ~~**Shield absorb**~~ — **уже работал**: `CombatEngine.kt:200` вызывает
+>    `DamagePipeline.apply`, щит считается реально (аудит ошибся).
 > 3. **Overkill / auto-retarget** — без них корабль с 1 HP танкует залп.
 > 4. Остальное — после первого играбельного боя.
 
 | Обещано в дизайне | Факт в коде | Приоритет |
 |---|---|---|
-| RNG seeded по `(turnNumber, actorId, weaponId, targetId)` | RNG нет вообще |
-| Промахи / попадания | **Всегда hit** — «MVP: все выстрелы на первом тике RESOLVING. Всегда hit» |
-| Overkill не стреляет | Не проверяется |
-| Same initiative → одновременное разрешение | Просто сортировка, урон применяется последовательно |
-| Auto-retarget при смерти цели (`autoRetarget`) | Нет |
-| Shield absorb | `shieldAbsorbed = 0` хардкодом в событии |
-| Kill credit по инициативе / пропорции / RNG | Только `shooterId` |
-| Инициатива per-weapon | Есть в `Shot.initiative`, применяется |
+| RNG seeded по `(turnNumber, actorId, weaponId, targetId)` | ✅ `HitRoll.hits(accuracy, tick, shooterId, slotIndex, targetId)` — хеш, не `Random` | ✅ |
+| Промахи / попадания | ✅ `WeaponSpec.accuracy` (default `100` — старый контент попадает всегда) | ✅ |
+| Overkill не стреляет | Не проверяется | 🔴 следующий |
+| Same initiative → одновременное разрешение | Просто сортировка, урон применяется последовательно | желтый |
+| Auto-retarget при смерти цели (`autoRetarget`) | Нет | желтый |
+| Shield absorb | ✅ работает: `DamagePipeline.apply` в `CombatEngine.kt:200` | ✅ |
+| Kill credit по инициативе / пропорции / RNG | Только `shooterId` | желтый |
+| Инициатива per-weapon | Есть в `Shot.initiative`, применяется | ✅ |
 | `WeaponFiredEvent` | **единственная** публикация, с идентичностью оружия | ✅ исправлено (§5) |
 
 ## 5. Дефект двойной публикации `WeaponFiredEvent` — ✅ ИСПРАВЛЕНО 2026-10-21

@@ -65,6 +65,7 @@ class ModuleWeaponResolver(
                 // TD-108b: эффект при попадании кодируется строкой, чтобы
                 // :combat-model не зависел от :blueprint-model.
                 applyEffect = spec.applyEffect?.let { e -> "${e.type}:${e.damagePerTick}:${e.ticks}" },
+                accuracy = spec.accuracy,
             )
         }
         return result
