@@ -906,8 +906,8 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             2 -> mapOf(0 to 12, 2 to 10, 3 to 10)
             else -> mapOf(0 to 12, 2 to 10, 3 to 10, 4 to 10)
         }
-        // Антиграв-опора дроида: цилиндр рядом с кольцом.
-        SlotType.SPECIAL, SlotType.UTILITY -> mapOf(4 to 10)
+        // Капсула целиком в части 0 — для неё отдельная схема ниже.
+        SlotType.SPECIAL, SlotType.UTILITY -> emptyMap()
         else -> emptyMap()
     }
 
@@ -922,6 +922,12 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
             put(1, Triple(6, 3, 10))
             if (t >= 3) put(11, Triple(4, 2, 8))
         }
+        else -> emptyMap()
+    }
+
+    // Капсулы: индекс части → число сегментов.
+    val capsuleParts: Map<Int, Int> = when (type) {
+        SlotType.SPECIAL, SlotType.UTILITY -> mapOf(0 to 12)
         else -> emptyMap()
     }
 
@@ -952,10 +958,53 @@ internal fun wireModel(type: SlotType, tier: Int = 1): WireModel {
                     faces += Face(f.vertices.map { base + it }, f.normal)
                 }
             }
+            // Капсула.
+            val capSeg = capsuleParts[index]
+            if (capSeg != null) {
+                capsuleFaces(capSeg).forEach { f ->
+                    faces += Face(f.vertices.map { base + it }, f.normal)
+                }
+            }
             base += part.first.size
         }
     }
     return WireModel(vertices, edges, faces)
+}
+
+/**
+ * ACTIVITY Фаза 6: грани капсулы.
+ *
+ * `capsule()` = `cylinder()` (два кольца по `segments`) плюс два
+ * торцевых кольца того же размера. Значит индексы известны точно:
+ * `0..n-1` заднее, `n..2n-1` переднее, `2n..3n-1` и `3n..4n-1` — торцы.
+ *
+ * Боковые грани строятся как у цилиндра, торцевые — как квады между
+ * кольцом тела и торцевым кольцом.
+ */
+private fun capsuleFaces(segments: Int): List<Face> {
+    val n = segments.coerceAtLeast(3)
+    val result = ringFaces(n).toMutableList()
+
+    // Торцевые полосы: от торца тела к внешнему кольцу.
+    // Задняя — между кольцом 0 и кольцом 2n, передняя — между n и 3n.
+    listOf(0 to 2 * n, n to 3 * n).forEach { (bodyBase, capBase) ->
+        repeat(n) { i ->
+            val j = (i + 1) % n
+            val angle = 2.0 * PI * (i + 0.5) / n
+            result += Face(
+                vertices = listOf(
+                    bodyBase + i, bodyBase + j, capBase + j, capBase + i,
+                ),
+                normal = Vertex3D(cos(angle).toFloat(), sin(angle).toFloat(), 0f),
+            )
+        }
+    }
+
+    // Внешние торцы капсулы — два многоугольника.
+    result += Face((2 * n until 3 * n).toList(), Vertex3D(0f, 0f, -1f))
+    result += Face((3 * n until 4 * n).toList(), Vertex3D(0f, 0f, 1f))
+
+    return result
 }
 
 /**
