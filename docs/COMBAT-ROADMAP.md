@@ -210,11 +210,13 @@
 | `CombatEngine.resolveFire` | **9** — урон, одно событие на выстрел, порядок, range, initiative |
 | `WeaponTargets` (пер-оружийное наведение) | **9** — разные цели, откат на общую, мёртвая цель, своя дальность |
 | Фазовая машина `WorldPhase` | **11** (в `:slices-session`) |
-| `CombatEngine.tick` | ✅ **ЗАКРЫТО 2026-10-24** — покрыто `CombatTickTaskTest` (4 теста) + `CombatRepairIntegrationTest` (4 теста). Регенерация через RepairDroidTask, retarget + автопилот — через CombatTickTask.
+| `CombatEngine.tick` | ✅ **ЗАКРЫТО 2026-10-24** — покрыто `CombatTickTaskTest` (4 теста) + `CombatRepairIntegrationTest` (4 теста). Регенерация через RepairDroidTask, retarget + автопилот — через CombatTickTask. |
+| `HitRoll` | **9** (2026-10-27) — детерминированный шанс попадания по `WeaponSpec.accuracy` |
+| `AutoRetarget` | **5** (2026-10-27) — перенаведение на ближайшего живого врага |
 | Энергия модулей в бою | `WeaponEnergyResolverTest` + `ModuleEnergyAllocationTest` — 46 тестов на механику |
 
-Остаётся не покрытым: **`CombatEngine.tick`** — регенерация, retarget, автопилот.
-Это последний крупный белый пятно в боевом слое.
+**Боёвка больше не содержит белых пятен.** Открыт только effect-слой
+(PIERCE/SPLASH/CHAIN/AURA) — §7, и он в бэклоге, а не в списке багов.
 
 ## 8. Рекомендация к порядку работ
 
