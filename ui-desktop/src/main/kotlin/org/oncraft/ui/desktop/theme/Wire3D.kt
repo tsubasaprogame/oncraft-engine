@@ -1133,15 +1133,114 @@ internal fun detailForIconSize(sizeDp: Float): Int = when {
  * (в отличие от модуля, где частей два-три), и складывать рёбра руками
  * с пересчётом смещений — гарантированная ошибка.
  */
-private fun mergeShip(parts: List<Pair<List<Vertex3D>, List<Edge>>>): WireModel {
+/**
+ * Часть корабля: вершины, рёбра **и грани**.
+ *
+ * `wireModel` собирает грани отдельно, зная карту «индекс части →
+ * число сегментов». Для корабля такая карта была бы списком на десяток
+ * индексов — и любая правка модели её ломала бы. Поэтому часть несёт
+ * грани сразу, а `mergeShip` только сдвигает индексы.
+ */
+private data class ShipPart(
+    val vertices: List<Vertex3D>,
+    val edges: List<Edge>,
+    val faces: List<Face> = emptyList(),
+)
+
+private fun boxPart(
+    hx: Float, hy: Float, hz: Float,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+): ShipPart {
+    val (v, e) = box(hx, hy, hz, cx, cy, cz)
+    return ShipPart(v, e, boxFaces())
+}
+
+private fun platePart(
+    hx: Float, hy: Float, hz: Float,
+    cornerCut: Float = 0.25f,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+): ShipPart {
+    val (v, e) = plate(hx, hy, hz, cornerCut, cx, cy, cz)
+    return ShipPart(v, e)
+}
+
+private fun cylinderPart(
+    radius: Float, length: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+): ShipPart {
+    val (v, e) = cylinder(radius, length, axis, cx, cy, cz, segments)
+    return ShipPart(v, e, ringFaces(segments))
+}
+
+private fun conePart(
+    r0: Float, r1: Float, length: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+): ShipPart {
+    val (v, e) = cone(r0, r1, length, axis, cx, cy, cz, segments)
+    return ShipPart(v, e, ringFaces(segments))
+}
+
+private fun spherePart(
+    radius: Float,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    meridians: Int = 6, parallels: Int = 4, segments: Int = 12,
+): ShipPart {
+    val (v, e) = sphere(radius, cx, cy, cz, meridians, parallels, segments)
+    return ShipPart(v, e, sphereFaces(meridians, parallels, segments))
+}
+
+private fun capsulePart(
+    radius: Float, length: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+): ShipPart {
+    val (v, e) = capsule(radius, length, axis, cx, cy, cz, segments)
+    return ShipPart(v, e, capsuleFaces(segments))
+}
+
+/** Кольцо — без граней: у него нет толщины, заливать нечего. */
+private fun ringPart(radius: Float, cz: Float, segments: Int = 16): ShipPart {
+    val (v, e) = ring(radius, cz, segments)
+    return ShipPart(v, e)
+}
+
+private fun ribsPart(
+    count: Int, radius: Float, fromAt: Float, toAt: Float,
+    axis: Axis = Axis.Z,
+    cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    segments: Int = 12,
+): ShipPart {
+    val (v, e) = ribs(count, radius, fromAt, toAt, axis, cx, cy, cz, segments)
+    return ShipPart(v, e)
+}
+
+/**
+ * Склеивает части корабля в одну модель со сдвигом индексов рёбер и граней.
+ *
+ * Нужен именно для кораблей: они собираются из десятка примитивов
+ * (в отличие от модуля, где частей два-три), и складывать рёбра руками
+ * с пересчётом смещений — гарантированная ошибка.
+ */
+private fun mergeShip(parts: List<ShipPart>): WireModel {
     val vertices = mutableListOf<Vertex3D>()
     val edges = mutableListOf<Edge>()
-    parts.forEach { (v, e) ->
+    val faces = mutableListOf<Face>()
+    parts.forEach { part ->
         val offset = vertices.size
-        vertices += v
-        e.forEach { edges += Edge(it.start + offset, it.end + offset) }
+        vertices += part.vertices
+        part.edges.forEach { edges += Edge(it.start + offset, it.end + offset) }
+        // Грани сдвигаются тем же `offset`: без этого заливка легла бы
+        // на вершины соседних частей и молча рисовала бы мусор.
+        part.faces.forEach { f ->
+            faces += Face(f.vertices.map { it + offset }, f.normal)
+        }
     }
-    return WireModel(vertices = vertices, edges = edges)
+    return WireModel(vertices = vertices, edges = edges, faces = faces)
 }
 
 /**
@@ -1157,24 +1256,28 @@ private fun mergeShip(parts: List<Pair<List<Vertex3D>, List<Edge>>>): WireModel 
 internal fun interceptorModel(detail: Int = 12): WireModel {
     val parts = buildList {
         // Корпус-капсула: скруглённый нос бесплатно, без отдельной сферы.
-        add(capsule(radius = 0.15f, length = 0.62f, axis = Axis.Z, segments = detail))
+        add(capsulePart(radius = 0.15f, length = 0.62f, axis = Axis.Z, segments = detail))
 
         // Кабина — сфера сверху, меньше корпуса: на 96dp читается фонарём.
-        add(sphere(radius = 0.11f, cy = 0.16f, meridians = 4, parallels = 2, segments = detail))
+        add(spherePart(radius = 0.11f, cy = 0.16f, meridians = 4, parallels = 2, segments = detail))
 
-        // Крылья: плиты со срезанными углами, сдвинуты назад (cz < 0).
-        add(plate(hx = 0.34f, hy = 0.025f, hz = 0.17f, cornerCut = 0.4f, cx = -0.38f, cz = -0.16f))
-        add(plate(hx = 0.34f, hy = 0.025f, hz = 0.17f, cornerCut = 0.4f, cx = 0.38f, cz = -0.16f))
+        // Крылья: стреловидные назад, а не в стороны.
+        //
+        // Было наоборот: плита широкая по X и короткая по Z — читалась
+        // как лопата сбоку корпуса. Теперь узкая по X, длинная по Z,
+        // сдвинута назад — как крыло самолёта.
+        add(platePart(hx = 0.17f, hy = 0.022f, hz = 0.42f, cornerCut = 0.35f, cx = -0.34f, cy = -0.02f, cz = -0.22f))
+        add(platePart(hx = 0.17f, hy = 0.022f, hz = 0.42f, cornerCut = 0.35f, cx = 0.34f, cy = -0.02f, cz = -0.22f))
 
         // Двигатели в корне крыльев + раструбы сопел.
-        add(cylinder(radius = 0.1f, length = 0.4f, axis = Axis.Z, cx = -0.36f, cz = -0.3f, segments = detail))
-        add(cylinder(radius = 0.1f, length = 0.4f, axis = Axis.Z, cx = 0.36f, cz = -0.3f, segments = detail))
-        add(cone(r0 = 0.1f, r1 = 0.05f, length = 0.16f, axis = Axis.Z, cx = -0.36f, cz = -0.48f, segments = detail))
-        add(cone(r0 = 0.1f, r1 = 0.05f, length = 0.16f, axis = Axis.Z, cx = 0.36f, cz = -0.48f, segments = detail))
+        add(cylinderPart(radius = 0.09f, length = 0.34f, axis = Axis.Z, cx = -0.3f, cz = -0.42f, segments = detail))
+        add(cylinderPart(radius = 0.09f, length = 0.34f, axis = Axis.Z, cx = 0.3f, cz = -0.42f, segments = detail))
+        add(conePart(r0 = 0.09f, r1 = 0.045f, length = 0.14f, axis = Axis.Z, cx = -0.3f, cz = -0.62f, segments = detail))
+        add(conePart(r0 = 0.09f, r1 = 0.045f, length = 0.14f, axis = Axis.Z, cx = 0.3f, cz = -0.62f, segments = detail))
 
         // Пушки на концах крыльев — торчат вперёд, читаются как оружие.
-        add(box(hx = 0.022f, hy = 0.022f, hz = 0.24f, cx = -0.6f, cz = 0.1f))
-        add(box(hx = 0.022f, hy = 0.022f, hz = 0.24f, cx = 0.6f, cz = 0.1f))
+        add(boxPart(hx = 0.02f, hy = 0.02f, hz = 0.30f, cx = -0.46f, cz = 0.05f))
+        add(boxPart(hx = 0.02f, hy = 0.02f, hz = 0.30f, cx = 0.46f, cz = 0.05f))
     }
     return mergeShip(parts)
 }
@@ -1188,26 +1291,29 @@ internal fun interceptorModel(detail: Int = 12): WireModel {
 internal fun bomberModel(detail: Int = 12): WireModel {
     val parts = buildList {
         // Ступенчатый корпус: три короба разной ширины.
-        add(box(hx = 0.25f, hy = 0.12f, hz = 0.45f, cz = -0.05f))
-        add(box(hx = 0.31f, hy = 0.1f, hz = 0.3f, cz = -0.22f))
-        add(box(hx = 0.19f, hy = 0.15f, hz = 0.25f, cz = 0.2f))
+        add(boxPart(hx = 0.25f, hy = 0.12f, hz = 0.45f, cz = -0.05f))
+        add(boxPart(hx = 0.31f, hy = 0.1f, hz = 0.3f, cz = -0.22f))
+        add(boxPart(hx = 0.19f, hy = 0.15f, hz = 0.25f, cz = 0.2f))
 
         // Нос — усечённый конус.
-        add(cone(r0 = 0.2f, r1 = 0.09f, length = 0.3f, axis = Axis.Z, cz = 0.48f, segments = detail))
+        add(conePart(r0 = 0.2f, r1 = 0.09f, length = 0.3f, axis = Axis.Z, cz = 0.48f, segments = detail))
 
-        // Массивные крылья вниз и в стороны.
-        add(plate(hx = 0.46f, hy = 0.045f, hz = 0.28f, cornerCut = 0.3f, cx = -0.66f, cy = -0.05f, cz = -0.15f))
-        add(plate(hx = 0.46f, hy = 0.045f, hz = 0.28f, cornerCut = 0.3f, cx = 0.66f, cy = -0.05f, cz = -0.15f))
+        // Массивные крылья: длинные вдоль корпуса, а не «полки в стороны».
+        //
+        // Было hx = 0.46 при cx = ±0.66 — тяжёлая плита, висящая сбоку.
+        // Для бомбардировщика нужна плоскость вдоль фюзеляжа.
+        add(platePart(hx = 0.22f, hy = 0.04f, hz = 0.52f, cornerCut = 0.3f, cx = -0.42f, cy = -0.04f, cz = -0.16f))
+        add(platePart(hx = 0.22f, hy = 0.04f, hz = 0.52f, cornerCut = 0.3f, cx = 0.42f, cy = -0.04f, cz = -0.16f))
 
         // Четыре двигателя с рёбрами жёсткости.
         listOf(-0.45f, -0.15f, 0.15f, 0.45f).forEach { x ->
-            add(cylinder(radius = 0.11f, length = 0.5f, axis = Axis.Z, cx = x, cz = -0.48f, segments = detail))
-            add(ribs(count = 3, radius = 0.12f, fromAt = -0.25f, toAt = 0.25f, axis = Axis.Z, cx = x, cz = -0.48f, segments = detail))
+            add(cylinderPart(radius = 0.11f, length = 0.5f, axis = Axis.Z, cx = x, cz = -0.48f, segments = detail))
+            add(ribsPart(count = 3, radius = 0.12f, fromAt = -0.25f, toAt = 0.25f, axis = Axis.Z, cx = x, cz = -0.48f, segments = detail))
         }
 
         // Надстройки — башни на палубе.
-        add(box(hx = 0.07f, hy = 0.06f, hz = 0.07f, cy = 0.2f, cz = 0.26f))
-        add(box(hx = 0.07f, hy = 0.06f, hz = 0.07f, cy = 0.2f, cz = -0.3f))
+        add(boxPart(hx = 0.07f, hy = 0.06f, hz = 0.07f, cy = 0.2f, cz = 0.26f))
+        add(boxPart(hx = 0.07f, hy = 0.06f, hz = 0.07f, cy = 0.2f, cz = -0.3f))
     }
     return mergeShip(parts)
 }
@@ -1270,8 +1376,8 @@ internal fun shipWithModules(
     modules: List<MountedModule>,
     detail: Int = 12,
 ): WireModel {
-    val parts = mutableListOf<Pair<List<Vertex3D>, List<Edge>>>()
-    parts += hull.vertices to hull.edges
+    val parts = mutableListOf<ShipPart>()
+    parts += ShipPart(hull.vertices, hull.edges, hull.faces)
 
     var mounted = 0
     modules.forEach { module ->
@@ -1281,27 +1387,27 @@ internal fun shipWithModules(
 
         val anchor = anchorForSlot(row = 0, col = mounted, cols = 5)
         val piece = moduleModel(module.slotType, detail)
-        val shifted = piece.first.map { v ->
+        val shifted = piece.vertices.map { v ->
             Vertex3D(v.x * 0.55f + anchor.x, v.y * 0.55f + anchor.y, v.z * 0.55f + anchor.z)
         }
-        parts += shifted to piece.second
+        parts += ShipPart(shifted, piece.edges, piece.faces)
         mounted += 1
     }
     return mergeShip(parts)
 }
 
 /** Модель надетого модуля — компактная, чтобы читалась на корпусе. */
-private fun moduleModel(type: SlotType, detail: Int): Pair<List<Vertex3D>, List<Edge>> = when (type) {
-    SlotType.WEAPON -> box(hx = 0.08f, hy = 0.05f, hz = 0.22f)
-    SlotType.ENGINE -> cylinder(radius = 0.08f, length = 0.16f, axis = Axis.Z, segments = detail)
-    SlotType.REACTOR -> box(hx = 0.09f, hy = 0.09f, hz = 0.09f)
-    SlotType.SHIELD -> ring(radius = 0.14f, cz = 0f, segments = detail)
-    SlotType.FUEL -> box(hx = 0.08f, hy = 0.08f, hz = 0.14f)
-    SlotType.CARGO -> box(hx = 0.1f, hy = 0.06f, hz = 0.1f)
-    SlotType.SCANNER -> ring(radius = 0.1f, cz = 0f, segments = detail)
-    SlotType.LOCATOR -> box(hx = 0.05f, hy = 0.05f, hz = 0.12f)
-    SlotType.SPECIAL -> sphere(radius = 0.08f, segments = detail)
-    SlotType.UTILITY -> box(hx = 0.07f, hy = 0.07f, hz = 0.07f)
-    SlotType.HULL -> box(hx = 0.1f, hy = 0.1f, hz = 0.1f)
-    SlotType.SHIELD_SPECIAL -> ring(radius = 0.12f, cz = 0f, segments = detail)
+private fun moduleModel(type: SlotType, detail: Int): ShipPart = when (type) {
+    SlotType.WEAPON -> boxPart(hx = 0.08f, hy = 0.05f, hz = 0.22f)
+    SlotType.ENGINE -> cylinderPart(radius = 0.08f, length = 0.16f, axis = Axis.Z, segments = detail)
+    SlotType.REACTOR -> boxPart(hx = 0.09f, hy = 0.09f, hz = 0.09f)
+    SlotType.SHIELD -> ringPart(radius = 0.14f, cz = 0f, segments = detail)
+    SlotType.FUEL -> boxPart(hx = 0.08f, hy = 0.08f, hz = 0.14f)
+    SlotType.CARGO -> boxPart(hx = 0.1f, hy = 0.06f, hz = 0.1f)
+    SlotType.SCANNER -> ringPart(radius = 0.1f, cz = 0f, segments = detail)
+    SlotType.LOCATOR -> boxPart(hx = 0.05f, hy = 0.05f, hz = 0.12f)
+    SlotType.SPECIAL -> spherePart(radius = 0.08f, segments = detail)
+    SlotType.UTILITY -> boxPart(hx = 0.07f, hy = 0.07f, hz = 0.07f)
+    SlotType.HULL -> boxPart(hx = 0.1f, hy = 0.1f, hz = 0.1f)
+    SlotType.SHIELD_SPECIAL -> ringPart(radius = 0.12f, cz = 0f, segments = detail)
 }
