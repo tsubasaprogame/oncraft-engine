@@ -318,7 +318,12 @@ data class SessionSlices(
                             }
                             // TD-79b: фабрика корабля NPC при вылете из ангара.
                             session.npcShipFactory = { inst, coords ->
-                                systemSpawner.rebuildShip(inst, coords, kotlin.random.Random(systemSeed))
+                                // Сид включает instanceId: иначе два корабля,
+                                // вылетающие из одного ангара в одной системе,
+                                // получали бы одинаковый ролл лута и модулей
+                                // — `systemSeed` сам по себе один на систему.
+                                val perShipSeed = systemSeed.xor(inst.instanceId.hashCode().toLong())
+                                systemSpawner.rebuildShip(inst, coords, kotlin.random.Random(perShipSeed))
                             }
                             sessionCache.put(systemId, session)
                             session as FlightSession
