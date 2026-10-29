@@ -754,6 +754,36 @@ accumulator с `rememberUpdatedState` (TD-15.5c). То есть **игра ра�
 
 ---
 
+### 4.23. `QuestQuery`/`QuestCommand` — готовый слой, не подключённый к Step (ДОЛГ)
+
+В `:activity-model` есть `QuestQuery` (116 строк) и в `:activity-engine` —
+`QuestPrimitives` (112 строк). Реализовано всё:
+
+| Механизм | Состояние |
+|---|---|
+| `CHECK_ITEM` / `CHECK_SHIP_STAT` / `CHECK_PLAYER_RESOURCE` | ✅ все три в `evaluate` |
+| `GrantQuestItem` / `TakeQuestItem` | ✅ идемпотентны по `(stepId, commandId)` |
+| Кэш по шагу (`cacheKey`) | ✅ `evaluateCached` |
+| Валидация в модели | ✅ `init` с `require` на обязательные поля |
+| **Тесты** | **32 вызова** в `QuestPrimitivesTest` |
+
+**Но `QuestPrimitives` не вызывается ни разу в рабочем коде** (греб по `*/src/main` —
+только объявления). `QuestQuery`/`QuestCommand` **не являются полями `Step`**
+(в `Step.kt` — 0 вхождений), в контенте — 0 использований.
+
+**Что есть вместо:** инвентарь квеста живёт в `questStats` через `ADD_QUEST_STAT`,
+а предметы — через `ActionType.GIVE_ITEM`/`TAKE_ITEM`. Это работает.
+
+**Опасность:** `evaluate()` имеет дефолты `playerItems/shipStat/playerResource = { 0 }`.
+Если кто-то подключит кэш без провайдеров, квест «есть ли 100 кредитов»
+будет **всегда отвечать 0** — и шаг не пройдётся никогда.
+
+**Решение (0.5 дня):** либо удалить слой (работает эквивалент),
+либо добавить `Step.queries: List<QuestQuery>` и прокинуть провайдеры из UI.
+Второе даёт квестовые проверки корабля/ресурсов без статов-костылей.
+
+---
+
 ### Что НЕ делать в этом срезе
 
 - **Сеть (Фаза 5)** — `playerShipRef` один на всех, `Screen` глобальный.
