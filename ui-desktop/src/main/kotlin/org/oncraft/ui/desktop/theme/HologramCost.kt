@@ -19,7 +19,7 @@ import org.oncraft.entity.model.SlotType
  *
  * Решение «включать ли заливку граней в сетке 24 слотов» зависит
  * от одной цифры. Пока её нет, включение — догадка.
- * См. `docs/HOLOGRAM-FACES-RESEARCH.md` §5.
+ * См. `docs/3D-ROADMAP.md` §5.
  */
 internal object HologramCost {
 
