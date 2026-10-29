@@ -30,8 +30,49 @@ class DialogueValidator {
             validateInternalNavigation(dialogue, source, issues)
             validateTriggers(dialogue, snapshot, source, issues)
             validateActions(dialogue, snapshot, source, issues)
+            validateConditions(dialogue, source, issues)
         }
         return ValidationReport(issues)
+    }
+
+    /**
+     * Условия диалога должны быть распознаны движком.
+     *
+     * ## Почему это ERROR
+     *
+     * `DialogueEngine.isConditionMet` для неизвестного выражения
+     * возвращает `true`. То есть опечатка (`falgs.x` вместо `flag.x`)
+     * делает условие **всегда открытым** вместо всегда закрытого.
+     * Автор не увидит разницы: реплика просто появится у всех.
+     *
+     * Список префиксов здесь должен совпадать с движком.
+     */
+    private fun validateConditions(
+        dialogue: Dialogue,
+        source: String,
+        issues: MutableList<ValidationIssue>,
+    ) {
+        val known = listOf("flag.", "dialogue.", "activity.active.", "activity.ready.")
+        dialogue.nodes.forEach { (nodeId, node) ->
+            node.choices.forEach { choice ->
+                choice.conditions.forEach { condition ->
+                    val raw = condition.expression.trim()
+                    if (raw.isEmpty()) return@forEach
+                    val expr = raw.removePrefix("!").trim()
+                    if (known.none { expr.startsWith(it) }) {
+                        issues += ValidationIssue(
+                            severity = Severity.ERROR,
+                            source = source,
+                            field = "nodes.$nodeId.choices.${choice.id}.conditions",
+                            value = condition.expression,
+                            message = "Dialogue '$source': unknown condition expression " +
+                                "'${condition.expression}'. Engine treats unknown as TRUE, " +
+                                "so a typo opens the choice for everyone.",
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun validateInternalNavigation(
