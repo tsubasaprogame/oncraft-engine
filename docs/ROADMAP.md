@@ -784,6 +784,51 @@ accumulator с `rememberUpdatedState` (TD-15.5c). То есть **игра ра�
 
 ---
 
+### 4.24. Префиксы `QuestInventory` никем не защищены (ЛАТЕНТНО)
+
+`QuestInventory` хранит три вещи в `questStats` под префиксами:
+`inventory.`, `applied.`, `check.`. Идея хорошая — без неё любой стат столкнулся бы
+с инвентарём.
+
+**Но защита только на честном слове.** Автор квеста может написать в JSON:
+```json
+{ "type": "SET_QUEST_STAT", "key": "inventory.red_card", "value": 99 }
+```
+— и перезапишет инвентарь. Или `check.s1.item:quest:x` — и отравит кэш проверки.
+
+**Проверено:** в текущем контенте префиксов **нет** (греб по `content/**/*.json` — 0).
+Мина не активна.
+
+**Решение (0.25 дня):** добавить в `MechanicsValidator` (или отдельный) правило:
+`SET_QUEST_STAT`/`ADD_QUEST_STAT` с ключом, начинающимся на один из трёх префиксов — ERROR.
+Это тот же приём, что уже работает для `SYSTEM_QUEST_STATS` (`current_day`).
+
+---
+
+### 4.24. Префиксы `QuestInventory` были не защищены (ИСПРАВЛЕНО)
+
+`QuestInventory` хранит три вещи в `questStats` под префиксами:
+`inventory.`, `applied.`, `check.`. Без защиты авторский стат
+`ADD_QUEST_STAT("inventory.red_card", 99)` перезаписал бы инвентарь,
+а `("inventory.red_card", -99)` стёр бы настоящие предметы.
+
+**Проверка была:** ни один путь записи в `questStats` не отсекал эти префиксы —
+`ADD_QUEST_STAT`, `STAT_ACTION`, `SET_RESOURCE`, `ADD_RESOURCE`,
+`entered` (`tickStats`), `applyWeeklyReset`. Шесть путей, ноль проверок.
+
+**Сейчас:** `isReservedQuestStatKey(key)` в `companion object` `ActivityEngine`
+отсекает все шесть. Ключи пропускаются молча — как `SYSTEM_QUEST_STATS`.
+
+**Страж:** `QuestInventoryProtectionTest` (5 тестов): инвентарь нельзя ни
+нафармить (`+99`), ни стереть (`-5`); `applied.*`/`check.*` не подделываются;
+обычный стат (`stability`) продолжает работать.
+
+**Сейчас в контенте префиксов нет** (греб — 0), так что мина не взорвалась.
+Но `weeklyReset` с ключом `inventory.*` стёр бы квестовый предмет каждую неделю —
+без единого сообщения.
+
+---
+
 ### Что НЕ делать в этом срезе
 
 - **Сеть (Фаза 5)** — `playerShipRef` один на всех, `Screen` глобальный.
