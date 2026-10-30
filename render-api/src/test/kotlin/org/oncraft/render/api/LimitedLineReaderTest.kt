@@ -45,5 +45,6 @@ class LimitedLineReaderTest {
         assertNull(empty.readLine())
     }
 
-    private fun reader(value: String) = LimitedLineReader(ByteArrayInputStream(value.toByteArray(Charsets.UTF_8)))
+    private fun reader(value: String, limit: Int = 65_536) =
+        LimitedLineReader(ByteArrayInputStream(value.toByteArray(Charsets.UTF_8)), limit)
 }

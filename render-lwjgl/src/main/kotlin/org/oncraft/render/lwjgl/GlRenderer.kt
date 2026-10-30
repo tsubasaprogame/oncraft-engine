@@ -135,7 +135,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         }
     }
 
-    fun shouldClose(): Boolean = glfwWindowShouldClose(window)
+    fun shouldClose(): Boolean = glfwWindowShouldClose(window) || frameBenchmark?.isComplete == true
 
     fun pollEvents() = glfwPollEvents()
 

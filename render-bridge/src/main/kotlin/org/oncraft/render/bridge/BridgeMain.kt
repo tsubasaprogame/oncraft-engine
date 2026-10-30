@@ -20,7 +20,14 @@ fun main() = runBlocking {
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
         onCommand = gate::submit,
     )
-    val runtime = BridgeRuntime(session, SnapshotMapper(), gate, server)
+    val benchmarkShipCount = BenchmarkScene.parseShipCount(System.getProperty("oncraft.render.shipCount"))
+    val runtime = BridgeRuntime(
+        session,
+        SnapshotMapper(),
+        gate,
+        server,
+        snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
+    )
     server.start()
     runtime.publishSnapshot()
 

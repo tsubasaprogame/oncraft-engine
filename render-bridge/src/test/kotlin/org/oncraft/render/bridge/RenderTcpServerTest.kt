@@ -59,7 +59,7 @@ class RenderTcpServerTest {
         try {
             connect(server.localPort).use { client ->
                 // Act
-                client.output.write("x".repeat(65_537) + "\n")
+                client.output.write("x".repeat(org.oncraft.render.api.DEFAULT_RENDER_LINE_LIMIT + 1) + "\n")
 
                 // Assert
                 assertEquals(null, client.reader.readLine())
