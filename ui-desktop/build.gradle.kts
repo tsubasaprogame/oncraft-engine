@@ -114,6 +114,11 @@ tasks.withType<Test>().configureEach {
     // корень проекта: путь `../content` — единственный верный отсюда.
     systemProperty("oncraft.assets.dir", "../content/assets")
     systemProperty("oncraft.build.dir", layout.buildDirectory.get().asFile.absolutePath)
+
+    // Compose-тесты тяжелее обычных: Skia держит нативные буферы, и на 512m
+    // из корневого build-файла они уходили в OOM. 1 ГБ — с запасом для
+    // 401 теста модуля, но всё ещё далеко от «съесть всю память».
+    maxHeapSize = "1g"
 }
 
 // Sandbox для подбора параметров деформации каркаса (исследование, не игра).
