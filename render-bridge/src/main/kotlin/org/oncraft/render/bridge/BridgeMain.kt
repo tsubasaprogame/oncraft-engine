@@ -1,8 +1,12 @@
 package org.oncraft.render.bridge
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.app.slices.session.GameLoop
+import org.oncraft.tick.model.TickConfig
 import java.util.concurrent.atomic.AtomicBoolean
 
 fun main() = runBlocking {
@@ -29,7 +33,6 @@ fun main() = runBlocking {
             root.session.aggregateTicker.tick(tick)
             root.session.tickReputationDecay(current.gameTime.totalHours.toLong())
         },
-        onTickBatchDone = { runtime.drainCommands() },
     )
     val cleaned = AtomicBoolean(false)
     val cleanup = {
@@ -42,8 +45,11 @@ fun main() = runBlocking {
     Runtime.getRuntime().addShutdownHook(Thread(cleanup, "render-bridge-shutdown"))
     println("OnCraft headless bridge: system=$systemId, loopback port=${server.localPort}")
     try {
-        runtime.drainCommands()
-        loop.loop()
+        while (currentCoroutineContext().isActive) {
+            runtime.drainCommands()
+            delay(TickConfig.LOGIC_INTERVAL_MS)
+            loop.runOnce()
+        }
     } finally {
         cleanup()
     }
