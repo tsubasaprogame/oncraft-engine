@@ -40,6 +40,12 @@ application {
     mainClass.set("org.oncraft.render.bridge.BridgeMainKt")
 }
 
+tasks.named<JavaExec>("run") {
+    listOf("oncraft.render.port", "oncraft.systemId").forEach { name ->
+        System.getProperty(name)?.let { systemProperty(name, it) }
+    }
+}
+
 dependencies {
     api(project(":render-api"))
     api(project(":slices-root"))

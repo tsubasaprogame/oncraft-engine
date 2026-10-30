@@ -44,6 +44,12 @@ application {
     mainClass.set("org.oncraft.render.lwjgl.LwjglMainKt")
 }
 
+tasks.named<JavaExec>("run") {
+    listOf("oncraft.render.port", "oncraft.render.benchmark").forEach { name ->
+        System.getProperty(name)?.let { systemProperty(name, it) }
+    }
+}
+
 dependencies {
     api(project(":render-api"))
     implementation(libs.lwjgl.core)
