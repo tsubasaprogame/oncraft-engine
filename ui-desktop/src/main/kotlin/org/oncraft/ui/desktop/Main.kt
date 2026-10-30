@@ -88,6 +88,7 @@ import org.oncraft.save.model.GameSaveService
 import org.oncraft.save.model.SaveFormat
 import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
+import org.oncraft.session.api.FlightSession
 import org.oncraft.app.save.sections.InstanceSaveSection
 import org.oncraft.world.model.PersistentInstance
 import com.fasterxml.jackson.module.kotlin.KotlinModule
@@ -261,6 +262,42 @@ fun main() = application {
     }
 }
 
+internal class UiGameLoop(
+    tickSource: () -> FlightSession?,
+    isPaused: () -> Boolean,
+    timeScale: () -> Double,
+    private val beforeTick: (FlightSession) -> Unit,
+    private val afterTick: (FlightSession) -> Unit,
+    private val stopBatch: () -> Boolean = { false },
+) {
+    private var ranTicks = 0
+
+    private val gameLoop = org.oncraft.app.slices.session.GameLoop(
+        tickSource = {
+            tickSource()?.let { session ->
+                object : FlightSession by session {
+                    override fun tick(n: Int): Result<org.oncraft.system.state.SystemState> {
+                        if (stopBatch()) return Result.Success(session.state)
+                        beforeTick(session)
+                        return session.tick(n).also { ranTicks++ }
+                    }
+                }
+            }
+        },
+        isPaused = isPaused,
+        timeScale = timeScale,
+        onTick = { session ->
+            if (!stopBatch()) afterTick(session)
+        },
+    )
+
+    fun runOnce(): Int {
+        ranTicks = 0
+        gameLoop.runOnce()
+        return ranTicks
+    }
+}
+
 @Composable
 private fun OnCraftApp(
     root: RootSlices,
@@ -380,19 +417,19 @@ private fun OnCraftApp(
         })
         onDispose { unsub() }
     }
-    val currentSessionForHud by produceState<org.oncraft.app.system.SystemSession?>(
+    val currentSessionForHud by produceState<FlightSession?>(
         initialValue = null,
         screen, appState.playerRefresh
     ) {
         value = try {
             val gs = (root.domain.galaxyEngine.current() as? Result.Success)?.value
             val sysId = gs?.currentSystemId
-            sysId?.let { root.session.sessionLoader(it) as? org.oncraft.app.system.SystemSession }
+            sysId?.let { root.session.sessionLoader(it) }
         } catch (e: Exception) { null }
     }
 
     val gameTimeStr = remember(appState.hudTimeTick, currentSessionForHud) {
-        currentSessionForHud?.time?.formattedCalendar()
+        currentSessionForHud?.gameTime?.formattedCalendar()
     }
     // TD-74 Шов 3: ѝоѝтоѝние локации (поѝадка/взлёт/facility) вынеѝено.
     val navState = remember { org.oncraft.ui.desktop.world.NavigationState() }
@@ -427,7 +464,6 @@ private fun OnCraftApp(
             // поэтому берём активную сессию из кеша — на этот момент она уже загружена.
             val sys = when (val s = screen) {
                 is Screen.System -> root.session.sessionLoader(s.systemId)
-                    as? org.oncraft.app.system.SystemSession
                 is Screen.Planet, is Screen.Facility ->
                     root.session.sessionCache.all().firstOrNull()
                 else -> null
@@ -465,11 +501,11 @@ private fun OnCraftApp(
     // TD-63 шаг 5: в бою музыка определѝетѝѝ combatState, не ѝтарым ѝнапшотом фазы.
     val inCombatNow = (screen as? Screen.System)
         ?.let { root.session.sessionLoader(it.systemId) }
-        ?.let { (it as? org.oncraft.app.system.SystemSession)?.combatState }
+        ?.combatState
         ?.isResolving == true ||
         (screen as? Screen.System)
             ?.let { root.session.sessionLoader(it.systemId) }
-            ?.let { (it as? org.oncraft.app.system.SystemSession)?.inCombat } == true
+            ?.let { it.inCombat } == true
     LaunchedEffect(screen, inCombatNow, navState.currentPlanetId) {
         val inCombat = inCombatNow
         val root = System.getProperty("oncraft.assets.dir") ?: "content/assets"
@@ -523,7 +559,7 @@ private fun OnCraftApp(
         cameraKeySignal.collect { mode ->
             if (mode.isEmpty()) return@collect
             val sysScreen = screen as? Screen.System ?: return@collect
-            val session = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
+            val session = root.session.sessionLoader(sysScreen.systemId)
                 ?: return@collect
             val player = session.playerShip()
             when (mode) {
@@ -561,7 +597,7 @@ private fun OnCraftApp(
         spaceAbortSignal.collect { v ->
             if (v == 0) return@collect
             val sysScreen = screen as? Screen.System ?: return@collect
-            val sys = root.session.sessionLoader(sysScreen.systemId) as? org.oncraft.app.system.SystemSession
+            val sys = root.session.sessionLoader(sysScreen.systemId)
                 ?: return@collect
             // TD-63/КР2: Space = прервать ход / запуѝтить ход. Единый цикл — и в бою, и вне боѝ.
             // RESOLVING — прервать и гаѝим Auto. PLANNING — запуѝтить ход (Auto не мешает).
@@ -572,7 +608,9 @@ private fun OnCraftApp(
                     appState.refreshPlayer()
                 }
                 org.oncraft.session.api.WorldPhase.PLANNING -> {
-                    sys.startTurn()
+                    org.oncraft.ui.desktop.combat.resumeAfterTurnStart(
+                        sys.startTurn() is Result.Success,
+                    ) { paused = false }
                     appState.refreshPlayer()
                 }
             }
@@ -597,200 +635,171 @@ private fun OnCraftApp(
     // TD-15.3: fixed logic tick rate (30 Hz) with accumulator for game speed.
     // See docs/TD-15-design.md.
     // TD-15.5c: key without timeScale/paused -> accumulator persists.
+    //
+    // Задача 0.3 (§5.12): сам цикл вынесен в `:slices-session` — `GameLoop`.
+    // Здесь остался только UI-слой: обновление `worldState`, звуки,
+    // авто-лендинг и пауза по прибытии. Причина выноса: пока тики считались
+    // в Compose-корутине, цикл нельзя было запустить без Compose.
     LaunchedEffect(screen, pausePolicy) {
         val sysScreen = screen as? Screen.System ?: return@LaunchedEffect
         if (pausePolicy == PausePolicy.NEVER) return@LaunchedEffect
 
-        var accumulator = TickAccumulator()
-        while (true) {
-            kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
-            // TD-63 шаг 5: единый цикл — пауза определѝетѝѝ ТОЛЬКО фазой мира.
-            // Бой больше не имеет отдельной фазы, так что ветвление убрано.
-            val sessionForPause = (screen as? Screen.System)?.let { root.session.sessionLoader(it.systemId) }
-            val worldNow = (sessionForPause as? org.oncraft.app.system.SystemSession)?.worldPhase
-            val pausedNow = if (worldNow == null) currentPaused
-                else worldNow == org.oncraft.session.api.WorldPhase.PLANNING
-            if (pausedNow) continue
+        var hadTarget = false
+        val landingCoordinator = org.oncraft.ui.desktop.world.LandingCoordinator(navState)
+        val gameLoop = UiGameLoop(
+            tickSource = {
+                root.session.sessionLoader(sysScreen.systemId)
+            },
+            isPaused = { currentPaused },
+            timeScale = { currentTimeScale.value },
+            beforeTick = { session ->
+                renderState.capturePrev(session)
+                hadTarget = session.playerShip()?.targetCoordinates != null
+            },
+            afterTick = { session ->
+                appState.hudTimeTick = session.gameTime.tick
+                val hasTarget = session.playerShip()?.targetCoordinates != null
+                if (hadTarget && !hasTarget && session.combatState == null) {
+                    // KR2-style: arrival pauses the game for next order.
+                    paused = true
+                }
+                // TD-20.7a: мир тикает и вне активной системы.
+                root.session.aggregateTicker.tick(session.gameTime.tick)
+                // Репутация затухает по игровым часам, не по wall clock.
+                root.session.tickReputationDecay(session.gameTime.totalHours.toLong())
+                val sysSnap = session
+                val wp = if (sysSnap.combatState == null) {
+                    // c.2.7 fix: небоевой режим — тоже показываем флажок по target корабля.
+                    sysSnap.playerShip()?.targetCoordinates
+                } else {
+                    val planWp = sysSnap.combatState?.plans?.get(sysSnap.playerShipId)?.firstWaypoint
+                    planWp ?: sysSnap.playerShip()?.targetCoordinates
+                }
+                if (wp != worldState.combatWaypoint) {
+                    worldState.combatWaypoint = wp
+                }
+                val tgt = sysSnap.combatState?.plans?.get(sysSnap.playerShipId)?.target
+                if (tgt != worldState.combatTarget) {
+                    worldState.combatTarget = tgt
+                }
+                val shots = sysSnap.combatState?.lastShots ?: emptyList()
+                if (shots != worldState.combatShots) {
+                    worldState.combatShots = shots
+                    val targetId = sysSnap.combatState?.plans?.get(sysSnap.playerShipId)?.target
+                    val newDmg = if (targetId != null) {
+                        shots.filter { it.targetId == targetId }.sumOf { it.damage }
+                    } else 0
+                    if (newDmg > 0) {
+                        worldState.combatLastDamage = newDmg
+                        val targetShip = targetId?.let { sysSnap.state.findShip(it) }
+                        val prevHp = worldState.combatTargetHp
+                        val hullLost = targetShip != null && prevHp != null &&
+                            targetShip.ship.hullHp < prevHp.first
+                        worldState.damagePopupIsShield = !hullLost
+                        worldState.damageEventCounter++
+                    } else {
+                        worldState.combatLastDamage = 0
+                    }
 
-            val step = accumulator.step(currentTimeScale.value)
-            accumulator = step.next
-
-            var landed = false
-            var i = 0
-            var didTick = false
-            while (i < step.ticksToRun) {
-                i++
-                val session = root.session.sessionLoader(sysScreen.systemId)
-                if (session != null) {
-                    renderState.capturePrev(session)
-                    val hadTarget = session.playerShip()?.targetCoordinates != null
-                    session.tick(1)
-                    appState.hudTimeTick = session.gameTime.tick
-                    val hasTarget = session.playerShip()?.targetCoordinates != null
-                    if (hadTarget && !hasTarget && (session as? org.oncraft.app.system.SystemSession)?.combatState == null) {
-                        // KR2-style: arrival pauses the game for next order.
-                        paused = true
-                    }
-                    didTick = true
-                    val sysSnap = session as? org.oncraft.app.system.SystemSession
-                    // TD-20.7a: мир тикает и вне активной системы.
-                    // Раз в 15 тиков обходим все системы, кроме текущей —
-                    // NPC в них живут, летят и воюют без игрока.
-                    root.session.aggregateTicker.tick(session.gameTime.tick)
-                    // Репутация затухает по игровым часам, не по wall clock:
-                    // +1 в час в сторону нуля, но не ниже планки −80.
-                    // Вызов идемпотентен — внутри хранится якорь последнего часа.
-                    root.session.tickReputationDecay(session.gameTime.totalHours.toLong())
-                    val wp = sysSnap?.let { sys ->
-                        if (sys.combatState == null) {
-                            // c.2.7 fix: небоевой режим — тоже показываем флажок по target кораблѝ.
-                            sys.playerShip()?.targetCoordinates
-                        } else {
-                            val planWp = sys.combatState?.plans?.get(sys.playerShipId)?.firstWaypoint
-                            planWp ?: sys.playerShip()?.targetCoordinates
-                        }
-                    }
-                    if (wp != worldState.combatWaypoint) {
-                        worldState.combatWaypoint = wp
-                    }
-                    val tgt = sysSnap?.combatState?.plans?.get(sysSnap.playerShipId)?.target
-                    if (tgt != worldState.combatTarget) {
-                        worldState.combatTarget = tgt
-                    }
-                    val shots = sysSnap?.combatState?.lastShots ?: emptyList()
-                    if (shots != worldState.combatShots) {
-                        worldState.combatShots = shots
-                        val targetId = sysSnap?.combatState?.plans?.get(sysSnap.playerShipId)?.target
-                        val newDmg = if (targetId != null) {
-                            shots.filter { it.targetId == targetId }.sumOf { it.damage }
-                        } else 0
-                        if (newDmg > 0) {
-                            worldState.combatLastDamage = newDmg
-                            // Тип урона: еѝли hull упал — краѝный, еѝли только shield — ѝиний.
-                            val targetShip = targetId?.let { sysSnap.state.findShip(it) }
-                            val prevHp = worldState.combatTargetHp
-                            val hullLost = targetShip != null && prevHp != null &&
-                                targetShip.ship.hullHp < prevHp.first
-                            worldState.damagePopupIsShield = !hullLost
-                            worldState.damageEventCounter++
-                        } else {
-                            worldState.combatLastDamage = 0
-                        }
-
-                        // c.3.4 / TD-109c fix: звук выстрела — по одному в свой момент.
-                        //
-                        // Раньше все выстрелы игрока озвучивались разом при появлении
-                        // `combatShots`, хотя лучи теперь идут очередью (баг «звук играет
-                        // сразу»). Теперь звук привязан к `volleyElapsedTicks`, который
-                        // публикует `SystemMapView` в `worldState.volleyElapsedTicks`.
-                        val elapsedTicks = worldState.volleyElapsedTicks
-                        if (elapsedTicks < Float.MAX_VALUE) {
-                            val playerVolley = shots.filter { it.shooterId == sysSnap?.playerShipId }
-                            playerVolley.forEach { shot ->
-                                val key = shot.volleyIndex
-                                if (key in worldState.playedVolleyIndices) return@forEach
-                                if (elapsedTicks >= shot.delayTicks) {
-                                    AudioEngine.play("audio/combat/laser.wav")
-                                    worldState.playedVolleyIndices =
-                                        worldState.playedVolleyIndices + key
-                                }
+                    // c.3.4 / TD-109c fix: звук выстрела — по одному в свой момент.
+                    val elapsedTicks = worldState.volleyElapsedTicks
+                    if (elapsedTicks < Float.MAX_VALUE) {
+                        val playerVolley = shots.filter { it.shooterId == sysSnap.playerShipId }
+                        playerVolley.forEach { shot ->
+                            val key = shot.volleyIndex
+                            if (key in worldState.playedVolleyIndices) return@forEach
+                            if (elapsedTicks >= shot.delayTicks) {
+                                AudioEngine.play("audio/combat/laser.wav")
+                                worldState.playedVolleyIndices =
+                                    worldState.playedVolleyIndices + key
                             }
                         }
-                        worldState.combatShotsPlayedCount = shots.count { it.shooterId == sysSnap?.playerShipId }
+                    }
+                    worldState.combatShotsPlayedCount = shots.count { it.shooterId == sysSnap.playerShipId }
 
-                        // c.3.4: звук попаданиѝ/взрыва по цели.
-                        if (targetId != null) {
-                            val targetShip = sysSnap.state.findShip(targetId)
-                            if (targetShip != null) {
-                                val currentHp = targetShip.ship.hullHp to targetShip.ship.shieldHp
-                                val prevHp = worldState.combatTargetHp
-                                if (prevHp != null && prevHp != currentHp) {
-                                    val hpLost = (prevHp.first - currentHp.first) + (prevHp.second - currentHp.second)
-                                    if (hpLost > 0) {
-                                        // c.3.5: shield_down — только на переход >0 → 0, не на каждый удар.
-                                        val justDied = prevHp.first > 0 && currentHp.first <= 0
-                                        val shieldJustBroke = prevHp.second > 0 && currentHp.second <= 0
-                                        when {
-                                            justDied -> AudioEngine.play("audio/combat/explosion.wav")
-                                            shieldJustBroke -> AudioEngine.play("audio/combat/shield_down.wav")
-                                            currentHp.first < prevHp.first -> AudioEngine.play("audio/combat/hit.wav")
-                                            else -> { /* щит поглотил — тихо */ }
-                                        }
+                    // c.3.4: звук попадания/взрыва по цели.
+                    if (targetId != null) {
+                        val targetShip = sysSnap.state.findShip(targetId)
+                        if (targetShip != null) {
+                            val currentHp = targetShip.ship.hullHp to targetShip.ship.shieldHp
+                            val prevHp = worldState.combatTargetHp
+                            if (prevHp != null && prevHp != currentHp) {
+                                val hpLost = (prevHp.first - currentHp.first) + (prevHp.second - currentHp.second)
+                                if (hpLost > 0) {
+                                    val justDied = prevHp.first > 0 && currentHp.first <= 0
+                                    val shieldJustBroke = prevHp.second > 0 && currentHp.second <= 0
+                                    when {
+                                        justDied -> AudioEngine.play("audio/combat/explosion.wav")
+                                        shieldJustBroke -> AudioEngine.play("audio/combat/shield_down.wav")
+                                        currentHp.first < prevHp.first -> AudioEngine.play("audio/combat/hit.wav")
+                                        else -> { /* щит поглотил — тихо */ }
                                     }
                                 }
-                                worldState.combatTargetHp = currentHp
-                            } else {
-                                worldState.combatTargetHp = null
                             }
+                            worldState.combatTargetHp = currentHp
                         } else {
                             worldState.combatTargetHp = null
                         }
-
-                        // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
-                        if (sysSnap?.combatState?.isResolving != true) {
-                            worldState.combatShotsPlayedCount = 0
-                            worldState.playedVolleyIndices = emptySet()
-                        }
+                    } else {
+                        worldState.combatTargetHp = null
                     }
-                    // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
-                    org.oncraft.ui.desktop.combat.CombatHandlers.abortCombatIfRequested(
-                        worldState = worldState,
-                        session = sysSnap,
-                        onCancelled = { navState.cancelLanding() },
-                    )
 
-                    // TD-63 §8: auto-continue. При включённом Auto ход запускается
-                    // сразу после завершения предыдущего, если игрок не просил паузу.
-                    org.oncraft.ui.desktop.combat.CombatHandlers
-                        .autoContinueTurn(worldState, sysSnap)
+                    // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
+                    if (sysSnap.combatState?.isResolving != true) {
+                        worldState.combatShotsPlayedCount = 0
+                        worldState.playedVolleyIndices = emptySet()
+                    }
                 }
+                // c.2.5: Space-abort — если игрок нажал Space в RESOLVING, прерываем после такта.
+                org.oncraft.ui.desktop.combat.CombatHandlers.abortCombatIfRequested(
+                    worldState = worldState,
+                    session = sysSnap,
+                    onCancelled = { navState.cancelLanding() },
+                )
 
-                // Auto-land when target reached.
-                val pending = navState.pendingLandId
-                if (pending != null && session != null && session.canLand(pending)) {
-                    // c.2.8: анимациѝ поѝадки — fade + shrink за 30 тиков.
-                    if (!navState.landingActive) {
-                        navState.landingActive = true
-                        navState.landingProgress = 0f
-                    }
-                    navState.landingProgress = (navState.landingProgress + 0.033f).coerceAtMost(1f)
+                // TD-63 §8: auto-continue.
+                org.oncraft.ui.desktop.combat.CombatHandlers
+                    .autoContinueTurn(worldState, sysSnap) { paused = false }
 
-                    if (navState.landingProgress >= 1f) {
-                        // Ннимациѝ закончилаѝь — реальнаѝ поѝадка.
-                        (session as? org.oncraft.app.system.SystemSession)?.let { sysS ->
-                            if (sysS.combatState != null) {
-                                sysS.endCombat()
-                                worldState.clearCombat()
-                            }
-                            sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
-                            appState.hudTimeTick = sysS.gameTime.tick
-                        }
-                        when (val r = root.domain.galaxyEngine.land(pending)) {
-                        is Result.Success -> {
-                            val sysSession = session as? org.oncraft.app.system.SystemSession
-                            sysSession?.clearAutopilot()
-                            sysSession?.teleportPlayerTo(pending)
-                            navState.arriveAt(pending, navState.pendingLandParentId)
-                            appState.refreshPlayer()
-                            // c.9.5: не ѝбраѝываем navState.landingActive — корабль оѝтанетѝѝ
-                            // невидимым (alpha=0) пока идёт затемнение. Сброѝит LaunchedEffect(screen).
-                            navigateTo(Screen.Planet(pending))
-                        }
-                        is Result.Failure -> {
-                            navState.cancelLanding()
-                            System.err.println("[AutoLand] failed: ${r.error.message}")
-                        }
-                        }
+                landingCoordinator.onTick(session)
+            },
+            stopBatch = { landingCoordinator.stopBatch },
+        )
+
+        while (true) {
+            kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
+            landingCoordinator.beginBatch()
+            val ran = gameLoop.runOnce() > 0
+            landingCoordinator.consumeCompletion()?.let { (session, pending) ->
+                if (session.combatState != null) {
+                    session.endCombat()
+                    worldState.clearCombat()
+                }
+                session.advanceTime(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble())
+                appState.hudTimeTick = session.gameTime.tick
+
+                when (val r = root.domain.galaxyEngine.land(pending)) {
+                    is Result.Success -> {
+                        session.clearAutopilot()
+                        session.teleportPlayerTo(pending)
+                        navState.arriveAt(pending, navState.pendingLandParentId)
+                        appState.refreshPlayer()
+                        navigateTo(Screen.Planet(pending))
                     }
-                    landed = true
-                    break
+                    is Result.Failure -> {
+                        navState.cancelLanding()
+                        System.err.println("[AutoLand] failed: ${r.error.message}")
+                    }
                 }
             }
-            if (didTick) {
-                renderState.markTick(System.nanoTime())
-            }
-
-            if (landed) continue
+            // markTick — только когда тики реально были.
+            //
+            // `markTick` сбрасывает alpha интерполяции в 0. На паузе
+            // (`PLANNING`, окно, автопилот ждёт приказа) `runOnce` возвращает 0,
+            // и если дёргать отметку всё равно — alpha обнуляется каждые 33 мс,
+            // и корабли «дёргаются» вместо заморозки. До выноса цикла отметка
+            // стояла под `if (didTick)`; это поведение восстановлено.
+            if (ran) renderState.markTick(System.nanoTime())
         }
     }
 
@@ -856,10 +865,14 @@ private fun OnCraftApp(
             }
     ) {
         // c.9.7: HUD не показываем в главном меню.
+        // `ship` больше не `!!`: `resolvePlayerShip` возвращает null, если
+        // игрок уже не в системе (перешёл на планету, а сессия выгружена).
+        // Раньше это был потенциальный NPE прямо в Compose.
         if (screen !is Screen.MainMenu) player?.let { p ->
+            resolvePlayerShip(screen, root)?.let { ship ->
             PlayerHud(
                 playerState = p,
-                ship = resolvePlayerShip(screen, root)!!,
+                ship = ship,
                 currentLanguage = currentLanguage,
                 onLanguageChange = { newLang ->
                     currentLanguage = newLang
@@ -874,7 +887,7 @@ private fun OnCraftApp(
                 messages = messages,
                 worldPhase = (screen as? Screen.System)
                     ?.let { root.session.sessionLoader(it.systemId) }
-                    ?.let { (it as? org.oncraft.app.system.SystemSession)?.worldPhase },
+                    ?.worldPhase,
                 onTurnClick = {
                     // Кнопка хода: RESOLVING — прервать, PLANNING — запустить.
                     org.oncraft.ui.desktop.combat.CombatHandlers.onTurnClick(
@@ -882,6 +895,7 @@ private fun OnCraftApp(
                         appState = appState,
                         worldState = worldState,
                         screen = screen,
+                        onResume = { paused = false },
                     )
                 },
                 autoContinue = worldState.autoContinue,
@@ -902,11 +916,11 @@ private fun OnCraftApp(
                 hasEnemies = run {
                     val sysScreen = screen as? Screen.System
                     val sys = sysScreen?.let { root.session.sessionLoader(it.systemId) }
-                        as? org.oncraft.app.system.SystemSession
                     sys != null && sys.state.ships.keys.any { it != sys.playerShipId }
                 },
                 gameTime = gameTimeStr
             )
+            }
         }   // c.9.7: закрывает if (screen !is Screen.MainMenu)
         // c.8.2: диалог наѝтроек — п��верх вѝего.
         if (appState.showSettings) {
@@ -1012,8 +1026,11 @@ private fun OnCraftApp(
                                                         val sysId = r.value.currentSystemId
                                                         // c.3.2: 1 чаѝ за взлёт (ѝимметрично поѝадке).
                                                         if (sysId.isNotBlank()) {
-                                                            (root.session.sessionLoader(sysId) as? org.oncraft.app.system.SystemSession)?.let { sysS ->
-                                                                sysS.time = sysS.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                                                            root.session.sessionLoader(sysId)?.let { sysS ->
+                                                                // Час начисляется через advanceTime — без прогона тика.
+                                                                sysS.advanceTime(
+                                                                    org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble(),
+                                                                )
                                                                 appState.hudTimeTick = sysS.gameTime.tick
                                                                 paused = true
                                                             }
@@ -1398,9 +1415,8 @@ private fun resolvePlayerShip(
     return when (screen) {
         is Screen.System -> {
             val sys = root.session.sessionLoader(screen.systemId)
-                as? org.oncraft.app.system.SystemSession
             val shipId = sys?.playerShipId
-            sys?.state?.ships?.get(shipId)?.ship
+            shipId?.let { sys?.state?.ships?.get(it)?.ship }
         }
         is Screen.Galaxy,
         is Screen.Planet,

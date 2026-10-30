@@ -12,6 +12,9 @@ dependencies {
     api(project(":combat-model"))
     // TD-63 шаг 5: бой слит в сессию — её интерфейс теперь знает о CombatState.
     api(project(":combat-model"))
+    // Задача 0.2 (§5.12): `instanceRegistry` нужен UI, чтобы показать груз NPC
+    // без каста к `SystemSession`.
+    api(project(":world-engine"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

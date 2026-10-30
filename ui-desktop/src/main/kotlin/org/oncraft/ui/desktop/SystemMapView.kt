@@ -369,9 +369,7 @@ fun SystemMapView(
                     onLandRequest = onLandRequest,
                     onScanRequest = onScanRequest,
                     canInteract = { playerShipId, targetShipId ->
-                        (session as? org.oncraft.app.system.SystemSession)
-                            ?.canInteract(playerShipId, targetShipId)
-                            ?: false
+                        session.canInteract(playerShipId, targetShipId)
                     },
                 )
             }
@@ -859,8 +857,7 @@ fun SystemMapView(
                 val playerShip = session.playerShip()
                 if (playerShip != null) {
                     // N = resolutionTicksTotal из CombatState (не хардкод).
-                    val ticksPerTurn = (session as? org.oncraft.app.system.SystemSession)
-                        ?.combatState?.resolutionTicksTotal ?: 90
+                    val ticksPerTurn = session.combatState?.resolutionTicksTotal ?: 90
 
                     // Симуляция автопилота: путь от корабля до флага.
                     // Вынесено в `AutopilotPreview` и кэшируется: раньше цикл на 1200
@@ -952,7 +949,7 @@ fun SystemMapView(
             // Кто участвует в текущем бою — тем полная детализация даже вдали.
             // Игрок должен видеть, кто по нему стреляет, а не точку.
             val combatEnemyIds: Set<String> = run {
-                val cs = (session as? org.oncraft.app.system.SystemSession)?.combatState
+                val cs = session.combatState
                 cs?.plans?.keys?.filter { it != playerShipId }?.toSet() ?: emptySet()
             }
 
@@ -1521,8 +1518,7 @@ fun SystemMapView(
             if (playerShip != null) {
                 // c.2.12: подписи ходов — этот ход зелёный, дальше красный.
                 val flightEngine = org.oncraft.flight.engine.FlightEngine()
-                val ticksPerTurnLabel = (session as? org.oncraft.app.system.SystemSession)
-                    ?.combatState?.resolutionTicksTotal ?: 90
+                val ticksPerTurnLabel = session.combatState?.resolutionTicksTotal ?: 90
                 var simShip = playerShip.copy(
                     targetCoordinates = combatWaypoint,
                     targetFloatX = combatWaypoint.x.toFloat(),
@@ -1843,7 +1839,7 @@ private fun resolveShipHit(
     // Радиус 22px: корабли мелкие, точно мышью было бы пыткой.
     // Свой корабль игнорируем.
     val hitRadius = 22f
-    val playerId = (session as? org.oncraft.app.system.SystemSession)?.playerShipId
+    val playerId = session.playerShipId
     var bestId: String? = null
     var bestDist = hitRadius * hitRadius
     session.state.ships.values.forEach { ship ->

@@ -30,8 +30,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.oncraft.app.system.SystemSession
 import org.oncraft.blueprint.model.ModuleBlueprint
+import org.oncraft.session.api.FlightSession
 
 /**
  * TD-22a-ui: оверлей сканирования чужого корабля.
@@ -44,7 +44,7 @@ import org.oncraft.blueprint.model.ModuleBlueprint
  */
 @Composable
 fun ScanOverlay(
-    session: SystemSession,
+    session: FlightSession,
     targetId: String,
     modules: Map<String, ModuleBlueprint>,
     cargo: Map<String, Int>,

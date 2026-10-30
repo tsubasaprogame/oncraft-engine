@@ -52,10 +52,10 @@ import kotlin.random.Random
  */
 class SystemSession(
     override val map: StarSystem,
-    val playerShipId: String,
+    override val playerShipId: String,
     initialState: SystemState,
     var time: GameTime = GameTime(),
-    val instanceRegistry: InstanceRegistry? = null,
+    override val instanceRegistry: InstanceRegistry? = null,
     private val eventBus: org.oncraft.event.model.EventBus? = null,
     private val reputationResolver: ReputationResolver? = null,
     private val lootRoller: LootRoller = LootRoller(),
@@ -85,16 +85,6 @@ class SystemSession(
      * а не начать её заново.
      */
     val commandLog: CommandLog = CommandLog(),
-    /**
-     * Приёмник событий перемещения NPC для UI.
-     *
-     * Слой домена не знает про Compose — он лишь сообщает «корабль ушёл
-     * туда-то». Без этого владелец видел только `stderr` и не понимал,
-     * куда деваются корабли.
-     *
-     * null — сессия без UI (тесты, реплей).
-     */
-    var transferNoticeSink: ((shipId: String, destination: String?, tick: Long) -> Unit)? = null,
 ) : FlightSession {
 
     /**
@@ -126,6 +116,20 @@ class SystemSession(
         private set
 
     override val gameTime: GameTime get() = time
+
+    /**
+     * Приёмник сообщений о перемещении NPC через границу/прыжок.
+     *
+     * Снаружи меняется только через [setTransferNoticeSink], чтобы контракт
+     * не раскрывал мутабельное поле и не позволял читать чужую подписку.
+     */
+    private var transferNoticeSink: ((shipId: String, destination: String?, tick: Long) -> Unit)? = null
+
+    override fun setTransferNoticeSink(
+        sink: ((shipId: String, destination: String?, tick: Long) -> Unit)?,
+    ) {
+        transferNoticeSink = sink
+    }
 
     override var state: SystemState = initialState
         private set
@@ -664,6 +668,21 @@ class SystemSession(
     }
 
     /**
+     * Продвинуть только игровое время, не выполняя логический тик.
+     *
+     * Нужно для посадки/взлёта/прыжка: раньше UI писал сюда напрямую
+     * (`session.time = …`). Замена на `tick(90)` не эквивалентна: `tick`
+     * прокручивает бой, AI и движение.
+     */
+    override fun advanceTime(seconds: Double) {
+        if (seconds <= 0.0) return
+        val perTick = time.secondsPerTick
+        if (perTick <= 0.0) return
+        val ticks = kotlin.math.ceil(seconds / perTick).toLong().coerceAtLeast(0L)
+        time = time.copy(tick = time.tick + ticks)
+    }
+
+    /**
      * TD-63 §2: начать ход. PLANNING -> RESOLVING, tickRemaining = TURN_TICKS.
      * TD-63 шаг 5: работает и в бою, и вне боя — единый цикл.
      */
@@ -816,7 +835,7 @@ class SystemSession(
      * (null снимает наведение с этого оружия и возвращает его к общему `target`).
      * Модель не знает, сколько оружий у корабля: работает для любого числа.
      */
-    fun combatSetWeaponTarget(slotIndex: Int, targetShipId: String?): OnCraftResult<CombatState> {
+    override fun combatSetWeaponTarget(slotIndex: Int, targetShipId: String?): OnCraftResult<CombatState> {
         val cs = combatState ?: return OnCraftResult.Failure(
             OnCraftError.EngineError("No active combat")
         )
@@ -864,7 +883,7 @@ class SystemSession(
      * TD-63 §8: auto-continue. Запускает следующий ход, если игрок
      * не просил паузу. Возвращает true, если ход запущен.
      */
-    fun tryAutoContinueTurn(): Boolean {
+    override fun tryAutoContinueTurn(): Boolean {
         if (worldPhase != WorldPhase.PLANNING) return false
         if (pauseAfterTurn) return false
         val phaseBefore = worldPhase
@@ -1326,7 +1345,7 @@ class SystemSession(
      * внутри зоны. Подлёт остаётся прямолинейным (та же сторона), но
      * финиш гарантированно внутри.
      */
-    fun nearestLandingPoint(targetId: String): Coordinates? {
+    override fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
         val tick = state.tick
 
@@ -1369,7 +1388,7 @@ class SystemSession(
      * TD-22b (Locator): можно ли взаимодействовать с целью (scan, dialogue).
      * Радиус — ShipInstance.interactionRadius игрока (0 без локатора).
      */
-    fun canInteract(playerShipId: String, targetShipId: String): Boolean {
+    override fun canInteract(playerShipId: String, targetShipId: String): Boolean {
         val player = state.findShip(playerShipId) ?: return false
         val target = state.findShip(targetShipId) ?: return false
         val dist = GridNavigator.distance(player.coordinates, target.coordinates)
@@ -1381,7 +1400,7 @@ class SystemSession(
      * Требует canInteract (локатор) + scannerPercent игрока > damageReduction цели.
      * Урон щита из stats["damageReduction"] — SHIELD_SPECIAL модуль.
      */
-    fun canScan(playerShipId: String, targetShipId: String): Boolean {
+    override fun canScan(playerShipId: String, targetShipId: String): Boolean {
         if (!canInteract(playerShipId, targetShipId)) return false
         val player = state.findShip(playerShipId) ?: return false
         val target = state.findShip(targetShipId) ?: return false
@@ -1398,7 +1417,7 @@ class SystemSession(
      *
      * @return текст причины или `null`, если сканировать можно
      */
-    fun scanBlockReason(playerShipId: String, targetShipId: String): String? {
+    override fun scanBlockReason(playerShipId: String, targetShipId: String): String? {
         val player = state.findShip(playerShipId) ?: return "корабля нет"
         val target = state.findShip(targetShipId) ?: return "цель не найдена"
         if (!canInteract(playerShipId, targetShipId)) return "не хватает дальности связи"
@@ -1515,7 +1534,7 @@ class SystemSession(
      * TD-22c: игрок кликнул «Подобрать» на луте.
      * Проверяет grabRadius, ставит pullingTowards. Pull loop подхватит.
      */
-    fun requestPickup(lootId: String, shipId: String): Boolean {
+    override fun requestPickup(lootId: String, shipId: String): Boolean {
         val ship = state.findShip(shipId) ?: return false
         val loot = state.lootDrops.find { it.id == lootId } ?: return false
         val dx = ship.positionFloat.first - loot.x
@@ -1570,7 +1589,7 @@ class SystemSession(
      * Переместить ship на позицию планеты/луны (после land).
      * Чтобы при takeoff ship стартовал от планеты, не от старой точки.
      */
-    fun teleportPlayerTo(targetId: String): OnCraftResult<SystemState> {
+    override fun teleportPlayerTo(targetId: String): OnCraftResult<SystemState> {
         val ship = playerShip()
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")
@@ -1618,8 +1637,13 @@ class SystemSession(
         /** TD-79b (фикс E2): пауза между попытками вылета (тиков). */
         const val TAKEOFF_RETRY_TICKS: Long = 30L
 
-        /** TD-79b-anim: длина визуальной фазы вылета (тиков) — для alpha-проявления. */
-        const val TAKEOFF_TICKS: Long = 15L
+        /**
+         * TD-79b-anim: длина визуальной фазы вылета (тиков) — для alpha-проявления.
+         *
+         * Источник правды — [org.oncraft.session.api.SessionConstants]:
+         * UI больше не тянет `:slices-session` ради одного числа.
+         */
+        const val TAKEOFF_TICKS: Long = org.oncraft.session.api.SessionConstants.TAKEOFF_TICKS
 
         /**
          * Создать начальную сессию для системы.
