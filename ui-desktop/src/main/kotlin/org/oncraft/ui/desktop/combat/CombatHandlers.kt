@@ -1,7 +1,7 @@
 package org.oncraft.ui.desktop.combat
 
 import org.oncraft.app.slices.root.RootSlices
-import org.oncraft.app.system.SystemSession
+import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.ui.desktop.nav.Screen
@@ -16,7 +16,7 @@ import org.oncraft.ui.desktop.world.SystemViewState
  * Этот трёхшаговый резолв повторялся в `onTurnClick`, центрировании камеры
  * и авто-продолжении хода. Здесь он один — [resolveSession].
  *
- * Фазовая машина `IDLE -> PLANNING -> RESOLVING` живёт в [SystemSession];
+ * Фазовая машина `IDLE -> PLANNING -> RESOLVING` живёт в `SystemSession`;
  * этот файл только связывает её с кнопками и камерой.
  */
 internal object CombatHandlers {
@@ -24,12 +24,13 @@ internal object CombatHandlers {
     /**
      * Сессия текущей системы или `null`, если игрок не в космосе.
      *
-     * Возвращает именно [SystemSession], потому что фазовая машина и боевые
-     * команды есть только у неё, а не у интерфейса `FlightSession`.
+     * Возвращает интерфейс [FlightSession]: всё, что нужно бою (фаза, планы,
+     * команды), объявлено в `:session-api`. Конкретный `SystemSession` здесь
+     * больше не нужен — задача 0.2 (§5.12).
      */
-    fun resolveSession(root: RootSlices, screen: Screen): SystemSession? {
+    fun resolveSession(root: RootSlices, screen: Screen): FlightSession? {
         val systemScreen = screen as? Screen.System ?: return null
-        return root.session.sessionLoader(systemScreen.systemId) as? SystemSession
+        return root.session.sessionLoader(systemScreen.systemId)
     }
 
     /**
@@ -108,6 +109,7 @@ internal object CombatHandlers {
         appState: AppShellState,
         worldState: SystemViewState,
         screen: Screen,
+        onResume: () -> Unit = {},
     ) {
         val session = resolveSession(root, screen)
         if (session != null) {
@@ -116,7 +118,10 @@ internal object CombatHandlers {
                     worldState.autoContinue = false
                     session.requestPauseAfterTurn()
                 }
-                WorldPhase.PLANNING -> session.startTurn()
+                WorldPhase.PLANNING -> resumeAfterTurnStart(
+                    session.startTurn() is org.oncraft.core.errors.Result.Success,
+                    onResume,
+                )
             }
         }
         appState.refreshPlayer()
@@ -152,9 +157,13 @@ internal object CombatHandlers {
      * Авто-продолжение хода: при включённом Auto следующий такт стартует сам,
      * если игрок не просил паузу.
      */
-    fun autoContinueTurn(worldState: SystemViewState, session: SystemSession?) {
+    fun autoContinueTurn(
+        worldState: SystemViewState,
+        session: FlightSession?,
+        onResume: () -> Unit = {},
+    ) {
         if (worldState.autoContinue && session != null) {
-            session.tryAutoContinueTurn()
+            resumeAfterTurnStart(session.tryAutoContinueTurn(), onResume)
         }
     }
 
@@ -164,7 +173,7 @@ internal object CombatHandlers {
      */
     fun abortCombatIfRequested(
         worldState: SystemViewState,
-        session: SystemSession?,
+        session: FlightSession?,
         onCancelled: () -> Unit,
     ) {
         if (!worldState.pendingAbort || session == null) return

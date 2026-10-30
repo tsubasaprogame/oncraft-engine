@@ -74,8 +74,7 @@ internal fun buildRmbMenuItems(
         val playerId = session.playerShip()?.shipId
         if (playerId != null && playerId != shipId) {
             val canInteractNow = canInteract(playerId, shipId)
-            val canScanNow = canInteractNow &&
-                (session as? org.oncraft.app.system.SystemSession)?.canScan(playerId, shipId) ?: false
+            val canScanNow = canInteractNow && session.canScan(playerId, shipId)
             // Причина больше не печатается в меню: она показывается одной
             // мигающей строкой сверху (ActionBlockBanner). Здесь — только флаг.
             items += RmbMenuItem(
@@ -116,7 +115,7 @@ internal fun buildRmbMenuItems(
                 enabled = canPickup,
                 disabledReason = if (canPickup) null else "слишком далеко (радиус: $grabRadius)",
                 action = {
-                    (session as? org.oncraft.app.system.SystemSession)?.requestPickup(loot.id, playerShip.shipId)
+                    session.requestPickup(loot.id, playerShip.shipId)
                 }
             )
             val itemNames = loot.items.joinToString(", ") { it.templateId }

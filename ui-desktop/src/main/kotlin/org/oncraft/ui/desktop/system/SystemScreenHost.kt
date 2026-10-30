@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.core.errors.Result
+import org.oncraft.session.api.FlightSession
 import org.oncraft.space.model.hit.CelestialHit
 import org.oncraft.ui.desktop.ScanOverlay
 import org.oncraft.ui.desktop.SystemMapView
@@ -79,21 +80,33 @@ internal fun SystemScreenHost(
         root.session.sessionLoader(systemId)
     }
 
+    // `sessionLoader` возвращает null, если система не загрузилась.
+    // Дальше по функции работаем с непустой ссылкой, иначе каждый вызов
+    // пришлось бы писать через `?.` — оператор возврата уже есть ниже.
+    val sysSession: FlightSession = session ?: run {
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxSize(),
+            Alignment.Center,
+        ) {
+            Text("Failed to load system: $systemId", color = Color.Red)
+        }
+        return
+    }
+
     // Лента прыжков/деспавнов в HUD: домен сообщает — UI показывает.
     // Сбрасываем на смене сессии, чтобы не тащить события прошлой системы.
     androidx.compose.runtime.DisposableEffect(session) {
-        (session as? org.oncraft.app.system.SystemSession)?.transferNoticeSink =
-            { shipId, destination, tick ->
-                worldState.addTransferNotice(
-                    TransferNotice(
-                        shipLabel = shipId.substringBefore('-').ifEmpty { shipId },
-                        destination = destination,
-                        tick = tick,
-                    )
+        sysSession.setTransferNoticeSink { shipId, destination, tick ->
+            worldState.addTransferNotice(
+                TransferNotice(
+                    shipLabel = shipId.substringBefore('-').ifEmpty { shipId },
+                    destination = destination,
+                    tick = tick,
                 )
-            }
+            )
+        }
         onDispose {
-            (session as? org.oncraft.app.system.SystemSession)?.transferNoticeSink = null
+            sysSession.setTransferNoticeSink(null)
         }
     }
 
@@ -103,8 +116,7 @@ internal fun SystemScreenHost(
     val phaseProbe = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(session) {
         while (true) {
-            val sysPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
-            if (sysPhase != null) worldState.syncWorldPhase(sysPhase)
+            worldState.syncWorldPhase(sysSession.worldPhase)
             androidx.compose.runtime.withFrameNanos { }
         }
     }
@@ -149,20 +161,15 @@ internal fun SystemScreenHost(
                 }
                 navState.leavePlanet()
                 // c.2.6: 1 час игрового времени за прыжок.
-                (root.session.sessionLoader(systemId) as? org.oncraft.app.system.SystemSession)?.let { target ->
-                    target.time = target.time.advance(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR)
+                // `time` больше не в FlightSession: час начисляется через advanceTime —
+                // без прогона логического тика (иначе прыжок прокручивал бы бой и NPC).
+                root.session.sessionLoader(systemId)?.let { target ->
+                    target.advanceTime(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble())
                     appState.hudTimeTick = target.gameTime.tick
                     onPaused(true)
                 }
             }
         }
-    }
-
-    if (session == null) {
-        Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Text("Failed to load system: $systemId", color = Color.Red)
-        }
-        return
     }
 
     // Отладочный оверлей по F3.
@@ -179,7 +186,7 @@ internal fun SystemScreenHost(
         },
     ) {
         SystemMapView(
-            session = session,
+            session = sysSession,
             assetRegistry = root.registry.asset,
             moduleRegistry = root.registry.module,
             hullRegistry = root.registry.hull,
@@ -206,8 +213,7 @@ internal fun SystemScreenHost(
                 // TD-65: ЛКМ = ТОЛЬКО флаг (waypoint). Цель ставится
                 // через ПКМ → «Атаковать». Посадка — ПКМ → «Сесть».
                 scope.launch {
-                    val sysNow = session as? org.oncraft.app.system.SystemSession
-                    if (sysNow == null) return@launch
+                    val sysNow = sysSession
 
                     // Одиночный клик — единообразно: waypoint + флаг.
                     // celestialHit нужен, чтобы вести к планете/луне
@@ -279,9 +285,9 @@ internal fun SystemScreenHost(
             // Landing — по дистанции до объекта (растворяется у поверхности),
             // Takeoff — быстрый fade-in по тикам.
             npcAlphaFor = { shipId ->
-                val sys = session as? org.oncraft.app.system.SystemSession
+                val sys = sysSession
                 // TD-79b-anim: в паузе (PLANNING) — без анимации, полностью видим.
-                if (sys == null || sys.worldPhase != org.oncraft.session.api.WorldPhase.RESOLVING) {
+                if (sys.worldPhase != org.oncraft.session.api.WorldPhase.RESOLVING) {
                     1f
                 } else {
                     val st = root.session.instanceRegistry.getState(shipId)
@@ -297,7 +303,7 @@ internal fun SystemScreenHost(
                             org.oncraft.combat.model.ShipPhaseAlpha.shipAlphaTakeoff(
                                 currentTick = sys.state.tick,
                                 phaseStartTick = st.phaseStartTick,
-                                takeoffTicks = org.oncraft.app.system.SystemSession.TAKEOFF_TICKS
+                                takeoffTicks = org.oncraft.session.api.SessionConstants.TAKEOFF_TICKS
                             )
                         else -> 1f
                     }
@@ -328,11 +334,9 @@ internal fun SystemScreenHost(
                 }
             },
             onScanShip = { shipId ->
-                val sysNow = session as? org.oncraft.app.system.SystemSession
-                val pShipId = sysNow?.playerShipId
-                val blockReason = if (sysNow != null && pShipId != null) {
-                    sysNow.scanBlockReason(pShipId, shipId)
-                } else "нет сессии"
+                val sysNow = sysSession
+                val pShipId = sysNow.playerShipId
+                val blockReason = sysNow.scanBlockReason(pShipId, shipId)
                 if (blockReason == null) {
                     qState.scanTargetId = shipId
                     worldState.activeTool = MapTool.NONE
@@ -408,9 +412,9 @@ internal fun SystemScreenHost(
                 // зависимость: combatState не является
                 // Compose-состоянием.
                 worldState.combatRevision
-                val sysNow = session as? org.oncraft.app.system.SystemSession
-                val rawShips = sysNow?.state
-                if (sysNow != null && rawShips != null) {
+                val sysNow = sysSession
+                val rawShips = sysNow.state
+                if (rawShips != null) {
                     val pShip = sysNow.playerShip()
                     if (pShip != null) {
                         val plan = sysNow.combatState?.plans
@@ -442,15 +446,14 @@ internal fun SystemScreenHost(
                     } else emptyList()
                 } else emptyList()
             },
-            worldPhase = (session as? org.oncraft.app.system.SystemSession)?.worldPhase
-                ?: org.oncraft.session.api.WorldPhase.PLANNING,
+            worldPhase = sysSession.worldPhase,
             // TD-65 §2: «Сесть» из RMB-меню.
             // Сначала ставим автопилот к цели — иначе canLand никогда не станет true
             // (он проверяет расстояние) и корабль просто стоит на месте.
             onLandRequest = { targetId ->
-                val parentId = session.map.planets
+                val parentId = sysSession.map.planets
                     .firstOrNull { p -> p.findMoon(targetId) != null }?.id
-                val sysNow = session as? org.oncraft.app.system.SystemSession
+                val sysNow = sysSession
                 // Посадка в ЛЮБУЮ точку зоны (2026-10-26): автопилот ведём
                 // в точку ВНУТРИ ленд-зоны, а не в центр планеты и не на границу.
                 //
@@ -458,20 +461,21 @@ internal fun SystemScreenHost(
                 // `combatSetWaypoint` — боевой путь, он сбрасывается при
                 // смене фазы боя и не двигает корабль в PLANNING, из-за чего
                 // автопилот «не работал» вовсе.
-                val landingPoint = sysNow?.nearestLandingPoint(targetId)
-                if (sysNow != null && landingPoint != null) {
+                val landingPoint = sysNow.nearestLandingPoint(targetId)
+                if (landingPoint != null) {
                     sysNow.setAutopilotTarget(
                         org.oncraft.entity.model.Coordinates(
                             landingPoint.x,
                             landingPoint.y,
                         )
                     )
-                    sysNow.startTurn()
+                    org.oncraft.ui.desktop.combat.resumeAfterTurnStart(
+                        sysNow.startTurn() is Result.Success,
+                    ) { onPaused(false) }
                 } else {
-                    session.setAutopilotTargetById(targetId)
+                    sysSession.setAutopilotTargetById(targetId)
                 }
                 navState.planLanding(targetId, parentId)
-                onPaused(false)
                 appState.refreshPlayer()
             },
             onScanRequest = { targetId -> qState.scanTargetId = targetId },
@@ -479,19 +483,17 @@ internal fun SystemScreenHost(
 
         // TD-22a-ui: ScanOverlay поверх SystemMapView
         qState.scanTargetId?.let { targetId ->
-            val sysNow = session as? org.oncraft.app.system.SystemSession
-            if (sysNow != null) {
-                val npcState = sysNow.instanceRegistry?.getState(targetId)
-                val cargo = npcState?.cargo ?: emptyMap()
-                val allModules = root.registry.module.all().associateBy { it.id }
-                ScanOverlay(
-                    session = sysNow,
-                    targetId = targetId,
-                    modules = allModules,
-                    cargo = cargo,
-                    onClose = { qState.scanTargetId = null },
-                )
-            }
+            // Груз NPC живёт в реестре инстансов, доступном через контракт сессии.
+            val npcState = sysSession.instanceRegistry?.getState(targetId)
+            val cargo = npcState?.cargo ?: emptyMap()
+            val allModules = root.registry.module.all().associateBy { it.id }
+            ScanOverlay(
+                session = sysSession,
+                targetId = targetId,
+                modules = allModules,
+                cargo = cargo,
+                onClose = { qState.scanTargetId = null },
+            )
         }
     }
 }

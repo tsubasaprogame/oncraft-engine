@@ -105,7 +105,7 @@ class TransferNoticeTest {
             systemSpawner = spawner,
             blueprintRegistry = blueprints(),
         )
-        s.transferNoticeSink = { id, dest, tick -> collected += Triple(id, dest, tick) }
+        s.setTransferNoticeSink { id, dest, tick -> collected += Triple(id, dest, tick) }
         return s
     }
 
