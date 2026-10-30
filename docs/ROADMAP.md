@@ -1,7 +1,7 @@
 # OnCraft — Roadmap
 
-Дата: 2026-10-25
-Версия: v16.0
+Дата: 2026-11-02
+Версия: v17.0
 
 > **Что читать первым:** [`RELEASE-SCOPE.md`](RELEASE-SCOPE.md) — что значит «игра готова»,
 > контентный минимум, что вне 1.0, milestone **Playable Slice**.
@@ -18,7 +18,9 @@
 **Работает:**
 
 - **Архитектура:** 7 slices (core → content → registry → domain → player → session → root),
-  immutable data classes, 58 Gradle-модулей
+  immutable data classes, **63 Gradle-модуля**, включая внешний рендер
+- **Граница ядро ↔ рендер:** `:render-api` / `:render-bridge` / `:render-lwjgl`,
+  `GameLoop` вне Compose, `RenderSnapshot` по loopback TCP (см. `docs/3D-ROADMAP.md` §5.12)
 - **Activity-квесты:** corelib (5 дней, 33 шага, 7 финалов) + 8 других activity
 - **Статы:** d20 (crits 19–20, fails 1–2), burnout (max 200)
 - **Социалка:** help, lie, steal, silent, witness + 3 бота
@@ -41,7 +43,7 @@
 - **Co-op:** только интерфейсы, сетевого кода нет
 - **Контент:** 6 систем — это демо-объём; нужно 10–12
 
-**Тесты:** 2058, 0 падений.
+**Тесты:** 2936, 0 падений (проверено 2026-11-02 суммой `TEST-*.xml`).
 
 ---
 

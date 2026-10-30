@@ -24,9 +24,12 @@ SessionSlices.load → RootSlices
 | **:slices-registry** | Index/registry layer, content validation | `RegistrySlices`, `buildContentSnapshot`, `runValidators` |
 | **:slices-domain** | Game engines (mission, dialogue, galaxy, etc.) | `DomainSlices`, `MultiplayerEngine` |
 | **:slices-player** | Player factories, settings | `PlayerSlices`, `SettingsStore`, `PlayerDialogueActionApplier` |
-| **:slices-session** | Runtime session, flight, combat, activities | `SessionSlices`, `SystemSession`, `ActivitySlices`, `ShipFactory` |
+| **:slices-session** | Runtime session, flight, combat, activities | `SessionSlices`, `SystemSession`, `ActivitySlices`, `ShipFactory`, `GameLoop` |
 | **:slices-root** | Root facade | `RootSlices.bootstrap()` |
-| **:session-api** | Interface for UI (FlightSession) | `FlightSession` |
+| **:session-api** | Interface for UI (FlightSession) | `FlightSession`, `SessionConstants` |
+| **:render-api** | Версионированные DTO внешнего рендера | `RenderSnapshot`, `RenderCommand`, `RenderJson` |
+| **:render-bridge** | Headless-ядро + TCP-мост | `BridgeMain`, `BridgeRuntime`, `RenderTcpServer`, `CommandGate`, `SnapshotMapper` |
+| **:render-lwjgl** | Внешний GL-клиент (отдельный процесс) | `LwjglMain`, `GlRenderer`, `RenderClient`, `SnapshotInterpolator`, `OrbitCamera`, `Mesh` |
 
 ### :slices-core
 
@@ -378,6 +381,20 @@ data class RootSlices(
 ### Layer Rules (LayerRulesTest)
 - `:slices-domain/session/registry/content` do NOT import UI.
 - `:combat-engine/model/flight-engine` do NOT use `Math.sin/cos/atan2`, `HashMap`, `System.nanoTime`, `parallelStream`.
+
+### Внешний рендер (2026-10-31, ADR-002)
+
+| Правило | Почему |
+|---|---|
+| `:render-lwjgl` **не** импортируется в `:ui-desktop` | Compose↔OpenGL interop запрещён |
+| `:ui-desktop` не кастует сессию к `SystemSession` | Контракт — `:session-api`; проверка: `grep SystemSession` в `ui-desktop/src/main` даёт только комментарии |
+| Тики идут из `GameLoop` (`:slices-session`), а не из `LaunchedEffect` | Без Compose мир должен запускаться (это делает `:render-bridge`) |
+| Команды из сети применяются на границе тика через `CommandGate` | Повтор `commandId` не применяет команду дважды |
+| GL-вызовы — только в потоке, владеющем контекстом | Сетевой reader проверяет и передаёт сообщения, но GL не трогает |
+| `RenderSnapshot` живёт в `:render-api`, не в `:session-api` | Внешний клиент не получает доменных типов |
+
+Покрытие `:render-api` / `:render-bridge` / `:render-lwjgl` — LINE ≥ 80 %, BRANCH ≥ 75 %
+(`jacocoTestCoverageVerification` в каждом `build.gradle.kts`).
 
 ### Domain → UI reactivity (2026-10-23, after two identical bugs)
 

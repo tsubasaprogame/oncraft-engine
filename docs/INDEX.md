@@ -13,7 +13,7 @@
 | [CLI.md](CLI.md) | CLI commands reference (LEGACY) |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
 | [RELEASE-SCOPE.md](RELEASE-SCOPE.md) | **ЧТО ЧИТАТЬ ПЕРВЫМ** — что значит «игра готова», контентный минимум, что вне 1.0, Playable Slice |
-| [ROADMAP.md](ROADMAP.md) | **План: что делать сейчас и дальше** (v16.0) — только актуальное |
+| [ROADMAP.md](ROADMAP.md) | **План: что делать сейчас и дальше** (v17.0) — только актуальное |
 | [HISTORY.md](HISTORY.md) | **История проекта** — что сделано по датам. Не план |
 | [LESSONS.md](LESSONS.md) | **Уроки и ловушки** — что уже ломалось и как не повторить |
 | [WORK-BREAKDOWN.md](WORK-BREAKDOWN.md) | **Фазы квестов 0–7** с деталями и зависимостями |
@@ -37,6 +37,11 @@
 | [TD-18-design.md](TD-18-design.md) | Content validation (referential integrity) |
 | [TD-audio-design.md](TD-audio-design.md) | Sound design |
 | [AI_CONTEXT.md](../AI_CONTEXT.md) | Архитектура, API, правила. **Статусы TD здесь НЕ ведутся** — см. TD-REGISTRY.md |
+| [3D-ROADMAP.md](3D-ROADMAP.md) | **Единственный источник правды по визуалу 3D** — `Wire3D`, голограммы, §5.12 (физика, разрушаемость, мост) |
+| [render-acceptance.md](render-acceptance.md) | **Приёмка отделения ядра от рендера** — автоматические проверки, TC-PERF-001/002, покрытие |
+| [adr/001-custom-physics.md](adr/001-custom-physics.md) | ADR: своя физика столкновений и порядок интеграции с `FlightEngine` |
+| [adr/002-render-bridge-and-llm.md](adr/002-render-bridge-and-llm.md) | ADR: `:render-api` / `:render-bridge` / `:render-lwjgl`, loopback TCP, канал LLM |
+| [superpowers/specs/2026-10-30-core-render-separation-design.md](superpowers/specs/2026-10-30-core-render-separation-design.md) | Спецификация отделения ядра от визуального клиента |
 
 ## Роли роадмапов (без конфликтов)
 

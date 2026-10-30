@@ -1,17 +1,33 @@
-# OnCraft — AI Context (2026-10-25, v16.0)
+# OnCraft — AI Context (2026-11-02, v17.0)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-10-25 (v16.0). С прошлой ревизии закрыты: TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (чат), TD-22-Ф3a (рынок: тиры, репутация, корпуса), TD-109c (очередь залпа), а также полная переделка визуала космоса (LOD, куллинг, эффекты, спрайт-анимации).
-**2089 тестов, 0 падений** (единственный источник — ./gradlew test).
-Сессия `SessionSlices` теперь реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`. Удален мёртвый дубль адаптера (69 строк).
+Обновлено: 2026-11-02 (v17.0). С прошлой ревизии закрыты: TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (чат), TD-22-Ф3a (рынок: тиры, репутация, корпуса), TD-109c (очередь залпа), полная переделка визуала космоса (LOD, куллинг, эффекты, спрайт-анимации), а также **отделение ядра от рендера** (§5.12 / ADR-002): `:render-api`, `:render-bridge`, `:render-lwjgl`, `GameLoop` в `:slices-session`, расширенный `FlightSession` без каст из UI.
+**2936 тестов, 0 падений** (проверено суммой `TEST-*.xml`: 383 файла, failures=0, errors=0, skipped=0).
+Сессия `SessionSlices` реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`.
 
 ## TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
 Путь: C:\Users\User\IdeaProjects\oncraft
-Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3
+Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3, LWJGL 3 (только `:render-lwjgl`)
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
-Состояние: 58 Gradle-модулей, **2089 тестов, 0 падений**. Демка играбельна: квест → награда → рынок → модуль → бой — проверено вживую.
+Состояние: **63 Gradle-модуля, 2936 тестов, 0 падений**. Демка играбельна: квест → награда → рынок → модуль → бой — проверено вживую.
+
+## 0. ГРАНИЦА ЯДРО ↔ РЕНДЕР (2026-10-31)
+
+Ядро не зависит от визуального клиента. Документы: `docs/adr/002-render-bridge-and-llm.md`, `docs/render-acceptance.md`, `docs/3D-ROADMAP.md` §5.12.
+
+| Модуль | Роль | Состояние |
+|---|---|---|
+| `:render-api` | Версионированные DTO: `RenderSnapshot`, `RenderShip`, `RenderBody`, `RenderCommand`, `CommandAck`, `RenderJson` | ✅ |
+| `:render-bridge` | Запускает живую систему через `GameLoop` **без Compose**, отдаёт снапшоты и принимает команды по loopback TCP | ✅ |
+| `:render-lwjgl` | Отдельный процесс-клиент: GLFW-окно, OpenGL 3.3 core, VAO/VBO/EBO, интерполяция снапшотов | ✅ |
+| `GameLoop` | `slices-session/.../GameLoop.kt` — тики без Compose; `runOnce()` тестируется без `delay` | ✅ |
+
+- **Compose↔OpenGL interop запрещён.** GL принадлежит render-потоку, сетевой reader GL не трогает.
+- TCP/JSON Lines — только loopback для двух процессов одной машины. Это **не** протокол сетевой игры.
+- `:ui-desktop` больше не кастует сессию: `grep SystemSession` в `ui-desktop/src/main` — только комментарии.
+
 Фаза 2 (квест corelib) полностью переписана: 5 дней, 31 шаг, 7 внутренних финалов, социальный движок, система выгорания/энергии. 
 Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ (TD-110). Осталась только Activity-система.
 

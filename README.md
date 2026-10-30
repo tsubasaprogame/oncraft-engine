@@ -1,7 +1,7 @@
 # OnCraft — космическая RPG в духе Space Rangers 2
 
 Модульный Kotlin/Gradle проект: галактическая песочница, квесты (Activity/JSON), полёт, симуляция мира.
-**70 модулей**, 300+ тестов, играбельный EXE. **Фаза 2 завершена** (v14.0).
+**63 модуля**, 2936 тестов (0 падений), играбельный EXE. **v17.0** — ядро отделено от рендера (§5.12).
 
 ## Возможности
 
@@ -70,6 +70,22 @@ chcp 65001
 > exit
 
 ## Структура проекта
+
+### Внешний рендер (v17.0)
+
+Ядро отделено от рендера: 3D-клиент живёт отдельным процессом.
+
+```powershell
+# Терминал 1 — ядро + мост (headless, без Compose)
+.\gradlew.bat :render-bridge:run --console=plain
+
+# Терминал 2 — окно LWJGL
+.\gradlew.bat :render-lwjgl:run --console=plain
+```
+
+Порт и система настраиваются: `-Doncraft.render.port=4748 -Doncraft.systemId=<systemId>`.
+Замер кадров — `-Doncraft.render.benchmark=true` (пишет `render-lwjgl/build/reports/render/frame.txt`).
+Приёмка и цифры — `docs/render-acceptance.md`, решение — `docs/adr/002-render-bridge-and-llm.md`.
 
 ### Ядро
 | Модуль | Назначение |

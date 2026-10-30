@@ -6,10 +6,10 @@ OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest syste
 
 **Language:** Kotlin 2.1.20  
 **Build System:** Gradle 8.13  
-**Architecture:** Slices (7 slices: core → content → registry → domain → player → session → root) + 58 submodules  
-**Total Code:** 509+ files, 22,647+ lines of Kotlin  
-**Tests:** 169 test files, 1461 tests, 0 failures  
+**Architecture:** Slices (7 slices: core → content → registry → domain → player → session → root) + 63 Gradle-модуля всего, включая внешний рендер `:render-api` / `:render-bridge` / `:render-lwjgl`
+**Tests:** **383** test-файла, **2936** тестов, 0 failures (сверено 2026-11-02 по `TEST-*.xml`)
 
+**v17.0 (2026-11-02):** 63 модуля, 2936 тестов. Ядро отделено от рендера (§5.12 / ADR-002): `GameLoop` в `:slices-session`, `FlightSession` расширен без каст из UI, `:render-api` + `:render-bridge` + `:render-lwjgl` работают; TC-PERF-002 на 30 кораблях пройден.
 **v14.3 (2026-10-21):** 58 модулей, 1461 тестов. INVENTORY шаги 0, 2; combat tests; WeaponFiredEvent fix; TD-219..234.  
 **v14.1 (2026-10-20):** 58 модулей, 1321 тестов. ChatMessage UI (TD-164..TD-218). Slices-архитектура завершена.  
 **v14.0 (2026-10-18):** Фаза 2 завершена. Legacy-квесты удалены (TD-110). Статы, социалка, 7 финалов, ночной лор, EXE собран.  
@@ -27,8 +27,9 @@ OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest syste
 | Registry | `:slices-registry` | 12 registries (template, faction, blueprint, dialogue, module, hull, AI, asset, activity, market, statConfig, socialConfig), content validation |
 | Domain | `:slices-domain` | DialogueEngine, GalaxyEngine, ItemResolver, BlueprintSpawner, MultiplayerEngine |
 | Player | `:slices-player` | SettingsStore, PlayerFactory, PlayerDialogueActionApplier (13 action types) |
-| Session | `:slices-session` | SessionSlices (12 fields), SystemSession, ActivitySlices, ShipFactory, MarketSlices, SocialSessionOrchestrator |
+| Session | `:slices-session` | SessionSlices (12 fields), SystemSession, ActivitySlices, ShipFactory, MarketSlices, SocialSessionOrchestrator, **GameLoop** |
 | Root | `:slices-root` | RootSlices.bootstrap(args) — единственная точка входа |
+| Render | `:render-api` / `:render-bridge` / `:render-lwjgl` | Версионированные DTO, headless-ядро + TCP-мост, внешний GL-клиент |
 
 ### Core Infrastructure (6 modules)
 
@@ -131,13 +132,24 @@ OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest syste
 
 | Module | Purpose | Tests |
 |--------|---------|-------|
-| `:session-api` | FlightSession interface (contract for UI), WorldPhase enum | 0 |
+| `:session-api` | `FlightSession` (контракт для UI и внешнего потребителя: `worldPhase`, `combatState`, `playerShipId`, `advanceTime`, `setTransferNoticeSink`), `SessionConstants`, `WorldPhase` | 0 |
+
+### Внешний рендер (3 modules, v17.0)
+
+| Module | Purpose | Tests |
+|--------|---------|-------|
+| `:render-api` | Версионированные DTO: `RenderSnapshot`, `RenderShip`, `RenderBody`, `RenderCommand`, `CommandAck`, `RenderJson`, `RENDER_SCHEMA_VERSION`. Доменных типов нет | тесты есть |
+| `:render-bridge` | Headless-ядро: `BridgeMain`, `BridgeRuntime`, `RenderTcpServer` (JSON Lines/TCP loopback), `CommandGate` (идемпотентность по `commandId`), `SnapshotMapper`, `BenchmarkScene` | тесты есть |
+| `:render-lwjgl` | Отдельный процесс: `LwjglMain`, `GlRenderer` (OpenGL 3.3 core, VAO/VBO/EBO), `RenderClient`, `SnapshotInterpolator`, `OrbitCamera`, `Mesh`, `FrameBenchmark` | тесты есть (GlRenderer/LwjglMain исключены из JaCoCo — GL-only) |
+
+Покрытие новых модулей: LINE ≥ 80%, BRANCH ≥ 75% (`jacocoTestCoverageVerification`).
+Приёмка и цифры — `docs/render-acceptance.md`.
 
 ### UI (1 module)
 
 | Module | Purpose | Tests |
 |--------|---------|-------|
-| `:ui-desktop` | Compose Desktop: MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк), MarketScreen, QuestActivityScreen (терминал КР2), SocialWizardPanel, StatusPanel, HUD | 0 |
+| `:ui-desktop` | Compose Desktop: MainMenu, Galaxy, System (SystemMapView 8 файлов), Planet, Facility, Dialogue, ShipScreen (689 строк), MarketScreen, QuestActivityScreen (терминал КР2), SocialWizardPanel, StatusPanel, HUD | 18 файлов `*UiTest.kt` |
 
 ---
 

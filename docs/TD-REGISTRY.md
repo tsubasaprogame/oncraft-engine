@@ -1,6 +1,6 @@
 # TD-REGISTRY — ЕДИНСТВЕННЫЙ источник статусов TD
 
-**Дата ревизии:** 2026-10-25
+**Дата ревизии:** 2026-11-02
 
 ## Правило (для человека и для агента)
 
@@ -13,14 +13,15 @@
 2. Не пиши «закрыто/не начато» в других документах.
 3. Сомневаешься в статусе — **проверь по коду**, а не по документу.
 
-## Опорные факты (проверены 2026-10-25 по коду)
+## Опорные факты (проверены 2026-11-02 по коду)
 
 | Что | Значение | Как проверено |
 |---|---|---|
-| Всего тестов | **2058** | сумма `tests` по всем `TEST-*.xml` |
-| `:combat-engine` | **6 файлов, 42 теста** | ResolveFire 9, RepairIntegration 4, TickTask 6, DamageOverTimeTask 7, VolleyTimeline 7, WeaponTargets 9 |
+| Всего тестов | **2936** | сумма `tests` по всем `TEST-*.xml` (383 файла), failures=0, errors=0, skipped=0 |
+| Gradle-модулей | **63** | `include(":…")` в `settings.gradle.kts` |
+| `:combat-engine` | **8 тест-файлов** | `combat-engine/src/test` |
 | corelib шагов | **33** | `content/activities/corelib.json` |
-| UI-тестов | **15 файлов** `*UiTest.kt` | `ui-desktop/src/test` |
+| UI-тестов | **18 файлов** `*UiTest.kt` | `ui-desktop/src/test` |
 | `TickScheduler` | есть | `:tick-model` |
 | `WorldPhase` | есть | `:session-api` |
 | `MarketAccess` | есть | `market-engine` |
@@ -301,7 +302,7 @@ NPC молчат: `NpcBrain` принимает решения, но игрок 
 | **TD-228** | Бортовой компьютер (LLM) | **ФИЧА НА БУДУЩЕЕ**: нет панели «Связь с ИИ», LLM-интеграция в Фазе 6 | — |
 | **TD-PHYS** | Своя физика столкновений (`:physics`) | **НЕ НАЧАТ**: столкновений нет, `AsteroidField` без логики. План — `docs/3D-ROADMAP.md` §5.12 Фаза 2, ADR — `docs/adr/001-custom-physics.md` | — |
 | **TD-MODULE-DMG** | Правило «урон → прочность модуля» + `ModuleDestroyedEvent` | **НЕ НАЧАТ**: `moduleDamage` = 0 совпадений; модуль ломается только от форсажа. Задачи 0.4–0.6 плана | — |
-| **TD-BRIDGE** | Мост «ядро → внешний рендер» + канал LLM | **ЧАСТИЧНО**: первый срез реализован — `RenderSnapshot` в `:render-api`, `:render-bridge`, TCP-команды и `:render-lwjgl`; TC-PERF-001 и ручная визуальная TC-INT-001 пройдены. Остаются полный TC-PERF-002 на 30 кораблях, `LlmBackend` и перенос остального UI. ADR — `docs/adr/002-render-bridge-and-llm.md` | `docs/render-acceptance.md` |
+| **TD-BRIDGE** | Мост «ядро → внешний рендер» + канал LLM | **ЧАСТИЧНО**: первый срез реализован — `RenderSnapshot` в `:render-api`, `:render-bridge`, TCP-команды и `:render-lwjgl`; TC-PERF-001, TC-PERF-002 на 30 кораблях и ручная визуальная TC-INT-001 пройдены. Остаются `LlmBackend` и перенос остального UI. ADR — `docs/adr/002-render-bridge-and-llm.md` | `docs/render-acceptance.md` |
 | **TD-232** | Переключатель СЦЕНА/АРХИВ | **ЗАКРЫТ**: переключатель перенесён из вкладки над терминалом в кнопку в колонке ДЕЙСТВИЯ ("Прочитать архив n0de"). | ✅ Код в коммите |
 | **TD-233** | Фикс экрана финала | **ЗАКРЫТ**: UI выкидывал на экран деталей после завершения квеста. Исправлено чтением restoredFinaleType из PlayerState.flags перед сменой экрана. | ✅ Код в коммите |
 | **TD-234** | VerticalScrollbar в терминале | **ЗАКРЫТ**: добавлен видимый скроллбар с тёмной темой (ScrollbarStyle), исправлено обрезание длинных текстов. | ✅ Код в коммите |

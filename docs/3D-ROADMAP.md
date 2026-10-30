@@ -853,16 +853,15 @@ flat shading. Backface culling и сортировка уже были — пр�
 #### Фаза 0. Контракт «ядро → внешний потребитель» + правило разрушения (3.5 недели)
 
 > **Порядок выполнения: 0.3 → 0.2 → 0.1 → 0.4 → 0.5 → 0.6.**
-> `GameLoop` идёт первым: пока `session.tick(1)` (`Main.kt:627`) и
-> `tickReputationDecay` (`Main.kt:643`) живут в Compose-корутине, сессию
-> из UI не убрать — цикл нечем заменить. Номера задач оставлены как
-> исторические, порядок задаётся этой строкой.
+> До выноса `GameLoop` логические тики и затухание репутации запускались
+> из Compose-корутины, поэтому сессию нельзя было использовать без UI.
+> Номера задач и порядок сохранены как исторические.
 
 | # | Задача | Файлы | Критерий приёмки |
 |---|---|---|---|
 | 0.1 | ✅ `RenderSnapshot` — immutable DTO с метаданными, кораблями, модулями, телами и фазой мира | `render-api/.../RenderSnapshot.kt` | Round-trip и проверка отсутствия доменных типов проходят |
-| 0.2 | Расширить `FlightSession` под всё, что UI реально читает (`worldPhase`, вьюха `combatState`, `gameTime`, `playerShipId`, `TAKEOFF_TICKS`); убрать `SystemSession` из `:ui-desktop` | `session-api/.../FlightSession.kt`, `system/SystemScreenHost.kt` (11), `Main.kt` (15), `SystemMapView.kt` (5), `systemmap/RmbMenuItems.kt` (2), `combat/CombatHandlers.kt`, `ScanOverlay.kt` | `grep SystemSession :ui-desktop/src/main` = **0** (кроме комментариев) |
-| 0.3 | **`GameLoop`** в `:slices-session`: headless-запуск реализован и используется мостом; разгрузка Compose UI ещё не завершена | `slices-session/.../GameLoop.kt`, `render-bridge/.../BridgeMain.kt`; осталось разгрузить `Main.kt` | Тест частоты тиков проходит; перенос остального UI — отдельный этап |
+| 0.2 | ✅ `FlightSession` покрывает всё, что UI реально читает (`worldPhase`, `combatState`, `gameTime`, `playerShipId`, `TAKEOFF_TICKS`); рабочих ссылок на `SystemSession` в `:ui-desktop` нет | `session-api/.../FlightSession.kt`, `system/SystemScreenHost.kt`, `Main.kt`, `SystemMapView.kt`, `systemmap/RmbMenuItems.kt`, `combat/CombatHandlers.kt`, `ScanOverlay.kt` | `grep SystemSession :ui-desktop/src/main` находит только комментарии |
+| 0.3 | ✅ **`GameLoop`** в `:slices-session` используется мостом и Compose через `UiGameLoop`; пауза, граница хода и посадка закреплены регрессиями | `slices-session/.../GameLoop.kt`, `render-bridge/.../BridgeMain.kt`, `ui-desktop/.../Main.kt` | Тесты цикла, посадки и живой мост проходят; перенос остального UI — отдельный этап |
 | 0.4 | **Правило «урон → прочность модуля»** — минимальное: попадание уменьшает `durability` модуля. Без баланса, без брони/резистов — детальный дизайн отдельной задачей | `ShipInstance.takeDamage`, `DamagePipeline`, `SystemSession`/`CombatEngine` | Тест: попадание снижает `durability` конкретного модуля; при 0 модуль сломан |
 | 0.5 | Публикация `ModuleDestroyedEvent` при `durability == 0` — в точке после `Inventory.wear` | `SessionSlices.kt:418-438` | Тест на **каждый** путь: износ форсажем и боевой урон |
 | 0.6 | `CommandKind.MODULE_DESTROYED` + ветка в `SessionCommandExecutor` | `replay-model/.../CommandKind.kt`, `system/SessionCommandExecutor.kt` | Реплей воспроизводит отрыв (`ReplayDeterminismTest` зелёный) |
