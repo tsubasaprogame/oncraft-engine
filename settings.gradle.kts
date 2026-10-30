@@ -76,3 +76,6 @@ include(":primitive-catalog-ksp")
 // Контракт (Minigame) и игры (BomberGame) не зависят ни от UI,
 // ни от :activity-model — проверяется LayerRulesTest.
 include(":minigame-model")
+
+// Внешний рендер: контракт без доменных и UI-зависимостей.
+include(":render-api")
