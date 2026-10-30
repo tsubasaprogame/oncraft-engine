@@ -644,6 +644,45 @@ private fun plate(
     return v to e
 }
 
+/**
+ * Грани срезанной плиты — 6-угольная призма.
+ *
+ * Топология та же, что у плиты: `bottom` (0..n-1), `top` (n..2n-1).
+ * Верх и низ — шестиугольники, боковина — `n` квадов.
+ *
+ * Почему это важно: до этой функции крылья кораблей (они из `plate`)
+ * оставались чистым каркасом — заливались только кубы и цилиндры.
+ * На референсе крыло — самая крупная плоская часть силуэта,
+ * и без заливки модель читалась «решёткой», а не корпусом.
+ *
+ * Нормали: верх/низ — по `±y`, боковые — радиально в плоскости XZ.
+ * `mirrorX` не влияет на нормали: обход вершин уже учитывает зеркало
+ * (порядок остаётся верным, меняется только сторона).
+ */
+internal fun plateFaces(verticesPerRing: Int = 6): List<Face> {
+    val n = verticesPerRing.coerceAtLeast(3)
+    val result = mutableListOf<Face>()
+
+    // Низ — против часовой, если смотреть снизу.
+    result += Face((n - 1 downTo 0).toList(), Vertex3D(0f, -1f, 0f))
+    // Верх — обход прямой (вид сверху).
+    result += Face((0 until n).toList(), Vertex3D(0f, 1f, 0f))
+
+    // Боковина: квад между i и i+1 на обоих кольцах.
+    // Нормаль радиальная — считается по двум точкам вдоль XZ;
+    // знак не критичен: culling пропустит невидимые грани по `normal.z`.
+    repeat(n) { i ->
+        val j = (i + 1) % n
+        val angle = 2.0 * Math.PI * (i + 0.5) / n
+        // Боковые стороны шестиугольника ориентированы по нормалям рёбер.
+        // Для призмы достаточно горизонтальной нормали наружу.
+        val nx = Math.cos(angle).toFloat()
+        val nz = Math.sin(angle).toFloat()
+        result += Face(listOf(i, j, n + j, n + i), Vertex3D(nx, 0f, nz))
+    }
+    return result
+}
+
 private fun sphereFaces(
     meridians: Int,
     parallels: Int,
@@ -733,8 +772,15 @@ internal fun wireModel(type: SlotType, tier: Int = 1, detail: Int = 12): WireMod
     //
     // На 48dp двенадцать сегментов дают кашу: линии сливаются.
     // Масштабируем число сегментов, зажав его в 6..16.
-    val k = (detail.toFloat() / 12f).coerceIn(0.5f, 1.35f)
-    fun det(base: Int): Int = (base * k).toInt().coerceIn(6, 16)
+    // 3D-ROADMAP 2.2: адаптивные сегменты.
+    //
+    // На 48dp двенадцать сегментов дают кашу: линии сливаются.
+    // На 96dp и больше — наоборот, видно угловатость. Поднимаем
+    // потолок до 24: на крупных показах (песочница, экран корабля)
+    // цилиндры и сферы становятся заметно глаже, и граней вдвое больше.
+    // Нижняя граница 6 осталась: на иконке модуля больше не нужно.
+    val k = (detail.toFloat() / 12f).coerceIn(0.5f, 2.0f)
+    fun det(base: Int): Int = (base * k).toInt().coerceIn(6, 24)
     val parts: List<Pair<List<Vertex3D>, List<Edge>>> = when (type) {
         // Пушка: корпус + N стволов + приклад
         SlotType.WEAPON -> buildList {
@@ -1166,7 +1212,10 @@ private fun ringFaces(segments: Int): List<Face> {
 internal fun detailForIconSize(sizeDp: Float): Int = when {
     sizeDp < 56f -> 8
     sizeDp < 80f -> 10
-    else -> 14
+    // С 96dp видны отдельные сегменты — даём больше геометрии.
+    // 20 вместо 14: при `k = 20/12 = 1.67` цилиндр получает 20 сегментов,
+    // сфера — больше граней на заливку, и «решётка» читается корпусом.
+    else -> 20
 }
 
 /**
@@ -1205,7 +1254,9 @@ private fun platePart(
     mirrorX: Boolean = false,
 ): ShipPart {
     val (v, e) = plate(hx, hy, hz, cornerCut, cx, cy, cz, mirrorX)
-    return ShipPart(v, e)
+    // Крылья и лопатки — самая крупная плоская часть силуэта,
+    // и без заливки они читаются решёткой, а не корпусом.
+    return ShipPart(v, e, plateFaces())
 }
 
 private fun cylinderPart(
