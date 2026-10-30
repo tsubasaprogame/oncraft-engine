@@ -203,6 +203,11 @@ fun SystemMapView(
     val prevShipsNow = renderState.prevShips
     val prevCelestialNow = renderState.prevCelestial
     val camFollowNow = cameraState.followPlayer
+
+    // Кэш превью пути автопилота. См. `AutopilotPreview`: без него каждый
+    // кадр строил до 1200 объектов физики.
+    var cachedPathKey by remember { mutableStateOf<String?>(null) }
+    var cachedPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
     val camZoomNow = cameraState.zoom
     val camFreeXNow = cameraState.freeCenterX
     val camFreeYNow = cameraState.freeCenterY
@@ -471,6 +476,34 @@ fun SystemMapView(
                     }
                     previous = now
                 }
+            }
+        }
+
+        // Превью пути автопилота считается ЗДЕСЬ, а не в `Canvas`.
+        //
+        // Раньше цикл на 1200 шагов физики шёл внутри тела `Canvas`, то есть
+        // на каждом кадре: до 1200 новых `ShipInSpace` + `Coordinates` +
+        // `Velocity` + `Pair`. При 60 FPS это ~300 000 объектов в секунду.
+        //
+        // Теперь результат кэшируется по `(позиция, цель, курс, карта)` —
+        // путь пересчитывается только когда корабль реально сдвинулся.
+        val autopilotPath: List<Pair<Float, Float>> = run {
+            val ship = session.playerShip()
+            val target = combatWaypoint ?: ship?.targetCoordinates
+            if (ship == null || target == null) {
+                emptyList()
+            } else {
+                val key = AutopilotPreview.cacheKey(
+                    start = ship.coordinates,
+                    target = target,
+                    courseDeg = ship.heading.toFloat(),
+                    mapId = systemMap.id,
+                )
+                if (cachedPathKey != key) {
+                    cachedPath = AutopilotPreview.simulate(ship, target, systemMap)
+                    cachedPathKey = key
+                }
+                cachedPath
             }
         }
 
@@ -830,30 +863,9 @@ fun SystemMapView(
                         ?.combatState?.resolutionTicksTotal ?: 90
 
                     // Симуляция автопилота: путь от корабля до флага.
-                    val flightEngine = org.oncraft.flight.engine.FlightEngine()
-                    var simShip = playerShip.copy(
-                        targetCoordinates = autopilotTarget,
-                        targetFloatX = autopilotTarget.x.toFloat(),
-                        targetFloatY = autopilotTarget.y.toFloat()
-                    )
-                    val simPoints = mutableListOf<Pair<Float, Float>>()
-                    simPoints += simShip.positionFloat
-                    // c.2.12: 1200 тиков = 40 ходов — потолок для очень длинных путей.
-                    for (simTick in 0 until 1200) {
-                        simShip = flightEngine.autopilotTick(simShip, systemMap)
-                        simShip = simShip.copy(
-                            coordinates = org.oncraft.entity.model.Coordinates(
-                                simShip.coordinates.x + simShip.velocity.vx.toInt(),
-                                simShip.coordinates.y + simShip.velocity.vy.toInt()
-                            ),
-                            fractionalAccum = org.oncraft.system.state.Velocity(
-                                simShip.fractionalAccum.vx + (simShip.velocity.vx - simShip.velocity.vx.toInt()),
-                                simShip.fractionalAccum.vy + (simShip.velocity.vy - simShip.velocity.vy.toInt())
-                            )
-                        )
-                        simPoints += simShip.positionFloat
-                        if (simShip.targetCoordinates == null) break
-                    }
+                    // Вынесено в `AutopilotPreview` и кэшируется: раньше цикл на 1200
+                    // шагов шёл прямо в `Canvas` — на КАЖДОМ кадре до 1200 `ShipInSpace`.
+                    val simPoints = autopilotPath
 
                     // Начало пути — визуальный центр корабля: спрайт смещён
                     // качкой, и без этого линия выходит из «пустоты» рядом.

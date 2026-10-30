@@ -281,7 +281,22 @@ object NpcBehavior {
             self = org.oncraft.combat.model.ai.NpcSelf(ship = ship, state = state, role = role),
             system = systemMap,
             systemState = systemState,
-            nearby = systemState.aliveShips().filter { it.shipId != shipId },
+            // Честность AI (аудит 2026-10-30): NPC не должен видеть корабли,
+            // которые вне радиуса его сенсоров. Раньше здесь был весь список,
+            // и бот «читал мысли»: видел пирата за краем экрана и за пределами
+            // своего сканера.
+            //
+            // Радиус берётся из `visibilityRadius` (его дает локатор/сканер).
+            // 0 — сенсоров нет: тогда видит только ближайшее окружение
+            // (DEFAULT_SENSE_RADIUS), иначе без локатора NPC были бы слепы
+            // и весь Utility AI выродился бы в Idle.
+            nearby = systemState.aliveShips().filter { other ->
+                other.shipId != shipId &&
+                    org.oncraft.space.model.GridNavigator.distance(
+                        ship.coordinates,
+                        other.coordinates,
+                    ) <= senseRadiusFor(ship)
+            },
             tick = tick,
             currentGoal = state.goal,
             // Раньше hp/maxHp были null — considerations не видели, насколько NPC ранен.
@@ -299,4 +314,24 @@ object NpcBehavior {
         )
         return org.oncraft.combat.model.ai.NpcBrain.decide(ctx)
     }
+
+    /**
+     * Радиус, в котором NPC обнаруживает другие корабли.
+     *
+     * `visibilityRadius` — стат локатора. Если его нет (0), берём
+     * `DEFAULT_SENSE_RADIUS`: без этого NPC без локатора не видел бы
+     * никого и Utility AI выродился бы в бесконечный `Idle`.
+     */
+    private fun senseRadiusFor(ship: org.oncraft.system.state.ShipInSpace): Int {
+        val fromSensor = ship.ship.stats["visibilityRadius"] ?: 0
+        return if (fromSensor > 0) fromSensor else DEFAULT_SENSE_RADIUS
+    }
+
+    /**
+     * Радиус обнаружения, когда локатора нет.
+     *
+     * 150 — примерно треть типичной карты (500×500): NPC видит то,
+     * что уже рядом и угрожает ему, но не сканирует всю систему.
+     */
+    const val DEFAULT_SENSE_RADIUS: Int = 150
 }
