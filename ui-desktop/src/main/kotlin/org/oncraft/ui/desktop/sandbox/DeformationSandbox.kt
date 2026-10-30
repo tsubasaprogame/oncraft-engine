@@ -220,24 +220,18 @@ fun DeformationSandboxScreen() {
                                 }
                                 close()
                             }
-                            // Flat shading: яркость и оттенок от нормали.
+                            // ETALON: как в `HologramIcon` (маркет).
                             //
-                            // Только alpha давал серую заливку: объём почти
-                            // не читался. Теперь верхние грани уходят
-                            // в бирюзу, нижние — в тёмный синий.
-                            //
-                            // Альфа снижена с 0.18..0.48 до 0.10..0.30:
-                            // вместе с шейдером (до 0.14) суммарная плотность
-                            // была 0.65 и давала сплошное синее пятно.
-                            val lit = normalZ.coerceIn(0f, 1f)
-                            val faceColor = androidx.compose.ui.graphics.lerp(
-                                Color(0xFF0A2740),
-                                Color(0xFF7FE9FF),
-                                lit,
-                            )
+                            // Раньше здесь был `lerp` от тёмно-синего до бирюзы
+                            // с alpha до 0.30 — грани выглядели плотной заливкой
+                            // и спорили с каркасом. В маркете заливка — только
+                            // тонировка того же неона с узким диапазоном
+                            // (0.10..0.28), поэтому голограмма читается светом,
+                            // а не пятном.
+                            val shade = 0.10f + normalZ.coerceIn(0f, 1f) * 0.18f
                             drawPath(
                                 path = path,
-                                color = faceColor.copy(alpha = 0.10f + lit * 0.20f),
+                                color = LINE.copy(alpha = shade),
                                 style = androidx.compose.ui.graphics.drawscope.Fill,
                             )
                         }

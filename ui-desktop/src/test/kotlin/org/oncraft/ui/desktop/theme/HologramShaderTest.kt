@@ -35,7 +35,9 @@ class HologramShaderTest {
 
         // Неизвестное имя uniform в Skia не бросает исключение при сборке,
         // поэтому падение здесь означало бы фатальную несовместимость API.
-        builder.uniform("u_size", 700f, 700f)
+        builder.uniform("u_size", 1280f, 720f)
+        builder.uniform("u_origin", 0f, 0f)
+        builder.uniform("u_area", 620f, 620f)
         builder.uniform("u_time", 0.5f)
         builder.uniform("u_scanDensity", 120f)
         builder.uniform("u_color", 0.25f, 0.85f, 1f)
@@ -48,7 +50,7 @@ class HologramShaderTest {
     fun `shader declares every uniform the renderer sets`() {
         // Страховка от опечатки: имена в SkSL и в коде должны совпадать.
         val sksl = HologramShader.SKSL
-        listOf("u_size", "u_time", "u_scanDensity", "u_color").forEach { name ->
+        listOf("u_size", "u_origin", "u_area", "u_time", "u_scanDensity", "u_color").forEach { name ->
             assertTrue(
                 sksl.contains("uniform") && sksl.contains(name),
                 "в SkSL нет uniform-а '$name' — рендер передаёт его вхолостую",
