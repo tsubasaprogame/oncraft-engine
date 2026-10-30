@@ -157,6 +157,8 @@ internal data class WireFrame(
 internal data class FaceDraw(
     val points: List<Offset>,
     val normal: Vertex3D,
+    /** Средняя глубина грани — по ней идёт painter's algorithm. */
+    val depth: Float = 0f,
 )
 
 /**
@@ -225,7 +227,7 @@ internal fun buildFrame(
         // при нулевом угле оставляло одну грань вместо трёх.
         .filter { (_, normal, _) -> normal.z >= -1e-4f }
         .sortedBy { (_, _, avgZ) -> avgZ }
-        .map { (pts, normal, _) -> FaceDraw(pts, normal) }
+        .map { (pts, normal, avgZ) -> FaceDraw(pts, normal, avgZ) }
 
     return WireFrame(
         edges = model.edges.map { e -> placed[e.start] to placed[e.end] },
