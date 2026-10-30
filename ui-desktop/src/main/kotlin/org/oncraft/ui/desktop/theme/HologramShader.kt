@@ -63,9 +63,12 @@ object HologramShader {
 
             // Затухание к краям: без него видно границу прямоугольника.
             float2 c = uv - 0.5;
-            float vignette = 1.0 - smoothstep(0.28, 0.5, length(c));
+            float vignette = 1.0 - smoothstep(0.30, 0.5, length(c));
 
-            float alpha = (0.10 + scan * 0.22) * pulse * vignette;
+            // Альфа сознательно слабая: этот слой ложится ПОД заливку граней,
+            // а та уже даёт до 0.48. Вместе они не должны превышать ~0.5,
+            // иначе модель превращается в сплошное пятно.
+            float alpha = (0.04 + scan * 0.10) * pulse * vignette;
             return half4(half3(u_color.r, u_color.g, u_color.b), half(alpha));
         }
     """

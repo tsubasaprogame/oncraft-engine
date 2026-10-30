@@ -191,13 +191,19 @@ fun DeformationSandboxScreen() {
                 //
                 // Каркас (Wire3D) даёт форму — он рисуется как раньше.
                 // Шейдер даёт «материю»: скан-линии, пульсацию, затухание.
-                // Порядок важен: шейдер первым, иначе он закроет линии
-                // полупрозрачной плёнкой и контур потемнеет.
+                //
+                // ПРОБЛЕМА, которую это лечит: раньше шейдер (alpha до 0.32)
+                // и заливка граней (alpha до 0.48) накладывались друг на друга
+                // и давали суммарно 0.65 — сплошное синее пятно вместо
+                // объёмной модели. Плюс область 700×700 вылезала за модель (620).
+                //
+                // Теперь: область ровно по модели, шейдер слабее, и вместе
+                // с гранями они не выходят за разумную плотность.
                 if (withShader) {
                     HologramShader.draw(
                         scope = this,
-                        topLeft = Offset(ox - 40f, oy - 40f),
-                        size = Size(700f, 700f),
+                        topLeft = Offset(ox, oy),
+                        size = Size(620f, 620f),
                         time = shaderTime,
                     )
                 }
@@ -219,6 +225,10 @@ fun DeformationSandboxScreen() {
                             // Только alpha давал серую заливку: объём почти
                             // не читался. Теперь верхние грани уходят
                             // в бирюзу, нижние — в тёмный синий.
+                            //
+                            // Альфа снижена с 0.18..0.48 до 0.10..0.30:
+                            // вместе с шейдером (до 0.14) суммарная плотность
+                            // была 0.65 и давала сплошное синее пятно.
                             val lit = normalZ.coerceIn(0f, 1f)
                             val faceColor = androidx.compose.ui.graphics.lerp(
                                 Color(0xFF0A2740),
@@ -227,7 +237,7 @@ fun DeformationSandboxScreen() {
                             )
                             drawPath(
                                 path = path,
-                                color = faceColor.copy(alpha = 0.18f + lit * 0.30f),
+                                color = faceColor.copy(alpha = 0.10f + lit * 0.20f),
                                 style = androidx.compose.ui.graphics.drawscope.Fill,
                             )
                         }
