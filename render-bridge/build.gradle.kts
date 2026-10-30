@@ -1,5 +1,10 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    id("application")
+}
+
+application {
+    mainClass.set("org.oncraft.render.bridge.BridgeMainKt")
 }
 
 dependencies {

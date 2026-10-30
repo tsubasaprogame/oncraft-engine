@@ -1,0 +1,50 @@
+package org.oncraft.render.bridge
+
+import kotlinx.coroutines.runBlocking
+import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.app.slices.session.GameLoop
+import java.util.concurrent.atomic.AtomicBoolean
+
+fun main() = runBlocking {
+    val root = RootSlices.bootstrap(emptyArray())
+    val galaxy = root.content.galaxySource.load().getOrThrow()
+    val systemId = System.getProperty("oncraft.systemId") ?: galaxy.startSystemId
+    val session = root.session.sessionLoader(systemId)
+        ?: error("System not found: $systemId")
+    val gate = CommandGate()
+    val server = RenderTcpServer(
+        port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
+        onCommand = gate::submit,
+    )
+    val runtime = BridgeRuntime(session, SnapshotMapper(), gate, server)
+    server.start()
+    runtime.publishSnapshot()
+
+    val loop = GameLoop(
+        tickSource = { root.session.sessionLoader(systemId) },
+        isPaused = { false },
+        timeScale = { 1.0 },
+        onTick = { runtime.publishSnapshot() },
+        onWorldTick = { current, tick ->
+            root.session.aggregateTicker.tick(tick)
+            root.session.tickReputationDecay(current.gameTime.totalHours.toLong())
+        },
+        onTickBatchDone = { runtime.drainCommands() },
+    )
+    val cleaned = AtomicBoolean(false)
+    val cleanup = {
+        if (cleaned.compareAndSet(false, true)) {
+            loop.stop()
+            server.close()
+            root.session.close()
+        }
+    }
+    Runtime.getRuntime().addShutdownHook(Thread(cleanup, "render-bridge-shutdown"))
+    println("OnCraft headless bridge: system=$systemId, loopback port=${server.localPort}")
+    try {
+        runtime.drainCommands()
+        loop.loop()
+    } finally {
+        cleanup()
+    }
+}
