@@ -79,7 +79,7 @@ class ShipModelsTest {
     fun `detail for icon size is monotonic`() {
         assertTrue(detailForIconSize(40f) < detailForIconSize(70f))
         assertTrue(detailForIconSize(70f) < detailForIconSize(96f))
-        assertEquals(14, detailForIconSize(96f))
+        assertEquals(20, detailForIconSize(96f))
     }
 
     @Test
@@ -118,6 +118,44 @@ class ShipModelsTest {
         val minZ = interceptorModel().vertices.minOf { it.z }
         val maxX = interceptorModel().vertices.maxOf { it.x }
         assertTrue(maxZ - minZ > maxX * 1.2f, "силуэт шире, чем длиннее — крылья в стороны")
+    }
+
+    @Test
+    fun `wings carry faces so the fill covers them`() {
+        // До `plateFaces()` крылья были чистым каркасом: грани были только
+        // у кубов и цилиндров. На референсе крыло — самая крупная плоская
+        // часть силуэта, и без заливки корабль читался решёткой.
+        //
+        // Косвенная проверка: каждая крылатая часть добавляет 6 боковых
+        // квадов + 2 шестиугольника = 8 граней. Истребитель имеет два крыла,
+        // поэтому разница с бомбером (тоже два) не показательна —
+        // проверяем абсолютный признак: у модели есть грани с нормалью по `y`,
+        // которые может дать только плита (верх и низ крыла).
+        ships.forEach { (name, model) ->
+            val topBottom = model.faces.count { f ->
+                kotlin.math.abs(f.normal.y) > 0.9f
+            }
+            assertTrue(
+                topBottom >= 4,
+                "$name: только $topBottom граней смотрят вверх/вниз — крылья не залиты",
+            )
+        }
+    }
+
+    @Test
+    fun `plate faces stay inside the model`() {
+        // Сдвиг индексов при склейке — самое хрупкое место: ошибка даёт
+        // заливку по чужим вершинам без исключения.
+        ships.forEach { (name, model) ->
+            model.faces.forEach { f ->
+                f.vertices.forEach { v ->
+                    assertTrue(
+                        v in model.vertices.indices,
+                        "$name: индекс грани $v вышел за ${model.vertices.size} вершин",
+                    )
+                }
+            }
+        }
     }
 
     @Test
