@@ -141,7 +141,7 @@
 | Тема UI: палитра, типографика, скан-линии, фиолетовые кнопки | `theme/` |
 | Магазин: сетка, тултипы, 3D-голограммы с тирами | `market/`, `theme/Wire3D.kt` |
 
-Замеры: см. [`RENDER-PERFORMANCE.md`](RENDER-PERFORMANCE.md).
+Замеры: см. [`PERFORMANCE.md`](PERFORMANCE.md).
 Sprite Baking отложен в [`TD-BACKLOG-SPRITE-BAKING.md`](TD-BACKLOG-SPRITE-BAKING.md).
 
 ### 4.2. Что НЕ входит (специально)
