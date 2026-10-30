@@ -144,6 +144,23 @@ class LayerRulesTest {
         )
     }
 
+    @Test
+    fun `render-api must stay independent from UI renderer and domain`() {
+        checkNoImports(
+            moduleDir = "render-api",
+            forbidden = listOf(
+                "org.oncraft.ui.",
+                "androidx.compose.",
+                "org.lwjgl.",
+                "org.oncraft.app.",
+                "org.oncraft.system.",
+                "org.oncraft.space.",
+                "org.oncraft.ship.",
+            ),
+            reason = "Transport DTO не зависят от UI, LWJGL и домена",
+        )
+    }
+
     // === helpers ===
 
     private fun checkNoImports(
