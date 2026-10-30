@@ -45,7 +45,12 @@ application {
 }
 
 tasks.named<JavaExec>("run") {
-    listOf("oncraft.render.port", "oncraft.render.benchmark").forEach { name ->
+    listOf(
+        "oncraft.render.port",
+        "oncraft.render.benchmark",
+        "oncraft.render.vsync",
+        "oncraft.render.maxP95Ms",
+    ).forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }
 }
