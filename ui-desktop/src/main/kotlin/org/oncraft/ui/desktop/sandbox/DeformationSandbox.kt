@@ -38,9 +38,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import org.oncraft.entity.model.SlotType
+import androidx.compose.ui.geometry.Size
 import org.oncraft.ui.desktop.SoundButton
 import org.oncraft.ui.desktop.theme.DeformPivot
 import org.oncraft.ui.desktop.theme.buildFrame
+import org.oncraft.ui.desktop.theme.HologramShader
 import org.oncraft.ui.desktop.theme.MountedModule
 import org.oncraft.ui.desktop.theme.bomberModel
 import org.oncraft.ui.desktop.theme.deform
@@ -94,6 +96,10 @@ fun DeformationSandboxScreen() {
     // ACTIVITY Фаза 6: заливка граней и тир. Стенд существует ровно
     // для того, чтобы видеть результат 3D-роадмапа без запуска игры.
     var withFaces by remember { mutableStateOf(true) }
+    // ПРОТОТИП SkSL: шейдерная подсветка под каркасом.
+    var withShader by remember { mutableStateOf(true) }
+    // Время анимации шейдера в СЕКУНДАХ, от тика — детерминизм.
+    val shaderTime = (System.nanoTime() % 1_000_000_000_000L) / 1_000_000_000f
     var tier by remember { mutableStateOf(2) }
     // Мышиное вращение: углы накапливаются перетаскиванием.
     var dragAngle by remember { mutableStateOf(0f) }
@@ -180,6 +186,21 @@ fun DeformationSandboxScreen() {
                 // Центрируем: buildFrame вписывает в квадрат size=620
                 val ox = (size.width - 620f) / 2f
                 val oy = (size.height - 620f) / 2f
+
+                // ПРОТОТИП SkSL: шейдерная подсветка ПОД каркасом.
+                //
+                // Каркас (Wire3D) даёт форму — он рисуется как раньше.
+                // Шейдер даёт «материю»: скан-линии, пульсацию, затухание.
+                // Порядок важен: шейдер первым, иначе он закроет линии
+                // полупрозрачной плёнкой и контур потемнеет.
+                if (withShader) {
+                    HologramShader.draw(
+                        scope = this,
+                        topLeft = Offset(ox - 40f, oy - 40f),
+                        size = Size(700f, 700f),
+                        time = shaderTime,
+                    )
+                }
 
                 // ACTIVITY Фаза 6: заливка граней ПЕРЕД линиями.
                 // То же порядок, что в HologramIcon: контур ложится сверху.
@@ -378,6 +399,17 @@ fun DeformationSandboxScreen() {
                 Text(
                     text = if (withFaces) "FACES: ON" else "FACES: OFF",
                     color = if (withFaces) LINE else Color.Gray,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            // ПРОТОТИП SkSL: переключатель шейдерной подсветки.
+            SoundButton(onClick = { withShader = !withShader }) {
+                Text(
+                    text = if (withShader) "SHADER: ON" else "SHADER: OFF",
+                    color = if (withShader) LINE else Color.Gray,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                 )
