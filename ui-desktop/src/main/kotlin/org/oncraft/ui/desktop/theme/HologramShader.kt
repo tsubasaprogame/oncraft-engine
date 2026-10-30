@@ -46,15 +46,24 @@ object HologramShader {
      */
     const val SKSL = """
         uniform float2 u_size;
+        uniform float2 u_origin;
+        uniform float2 u_area;
         uniform float  u_time;
         uniform float  u_scanDensity;
         uniform float3 u_color;
 
         half4 main(float2 fragCoord) {
-            // `fragCoord` уже относительно прямоугольника drawRect:
-            // Skia сдвигает систему координат в его левый верхний угол.
-            // Нормализуем в 0..1.
-            float2 uv = fragCoord / max(u_size, float2(1.0, 1.0));
+            // `fragCoord` — в пикселях КАНВАСА (Skia не сдвигает систему
+            // координат в drawRect). Поэтому сначала вычитаем `u_origin`,
+            // затем нормализуем по `u_area`.
+            float2 local = fragCoord - u_origin;
+            float2 uv = local / max(u_area, float2(1.0, 1.0));
+
+            // За пределами области — прозрачно. Без этой ветки шейдер рисует
+            // за границами, и вигнетка считается от угла экрана.
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                return half4(0.0, 0.0, 0.0, 0.0);
+            }
 
             // Скан-линии: частые горизонтальные полосы, медленно ползущие вверх.
             float scan = sin((uv.y * u_scanDensity) + (u_time * 1.6));
@@ -99,7 +108,15 @@ object HologramShader {
             val skia = canvas.nativeCanvas
             val effect = runtimeEffect
             val builder = org.jetbrains.skia.RuntimeShaderBuilder(effect)
-            builder.uniform("u_size", size.width, size.height)
+            // ВАЖНО: `fragCoord` в SkSL — координаты КАНВАСА в пикселях.
+            // Раньше передавался размер области (620×620), но Skia не сдвигает
+            // систему координат в drawRect — только задаёт границы заливки.
+            // При другом размере окна `uv` выходил за `1`, вигнетка гасила всё,
+            // и шейдер «пропадал» при ресайзе.
+            // Теперь передаётся размер всего канваса из `DrawScope.size`.
+            builder.uniform("u_size", scope.size.width, scope.size.height)
+            builder.uniform("u_origin", topLeft.x, topLeft.y)
+            builder.uniform("u_area", size.width, size.height)
             builder.uniform("u_time", time)
             builder.uniform("u_scanDensity", scanDensity)
             builder.uniform("u_color", color.first, color.second, color.third)

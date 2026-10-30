@@ -20,9 +20,25 @@ import kotlin.test.assertTrue
  */
 class HologramShaderCoordsTest {
 
-    /** Повторяет `uv = fragCoord / u_size` из SkSL. */
-    private fun uvOf(fragX: Float, fragY: Float, w: Float, h: Float): Pair<Float, Float> =
-        (fragX / maxOf(w, 1f)) to (fragY / maxOf(h, 1f))
+    /** Повторяет расчёт `uv` из SkSL: `(fragCoord - origin) / area`. */
+    private fun uvOf(
+        fragX: Float,
+        fragY: Float,
+        originX: Float = 0f,
+        originY: Float = 0f,
+        w: Float,
+        h: Float,
+    ): Pair<Float, Float> = ((fragX - originX) / maxOf(w, 1f)) to ((fragY - originY) / maxOf(h, 1f))
+
+    @Test
+    fun `uv stays correct when canvas is larger than the area`() {
+        // Это и был баг при ресайзе: канвас 1280x720, область 620x620
+        // со смещением. До фикса `u_size` был 620, а fragCoord — в пикселях
+        // канваса, и uv уходил далеко за 1.
+        val (u, v) = uvOf(fragX = 330f + 310f, fragY = 50f + 310f, originX = 330f, originY = 50f, w = 620f, h = 620f)
+        assertTrue(kotlin.math.abs(u - 0.5f) < 0.001f, "u в центре области должен быть 0.5, а не $u")
+        assertTrue(kotlin.math.abs(v - 0.5f) < 0.001f, "v в центре области должен быть 0.5, а не $v")
+    }
 
     @Test
     fun `uv at area center is exactly half`() {
