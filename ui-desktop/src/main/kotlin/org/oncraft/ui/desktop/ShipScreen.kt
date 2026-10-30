@@ -787,7 +787,9 @@ private fun ShipCanvas(
             // Проекция `buildFrame` центрирована в (0,0), а канвас — нет.
             drawContext.canvas.save()
             drawContext.canvas.translate(cx - bodyHalf, cy - bodyHalf)
-            bodyFrame.faces.forEach { (points, shade) ->
+            bodyFrame.faces.forEach { face ->
+                val points = face.points
+                val shade = face.normal.z
                 val path = Path().apply {
                     moveTo(points.first().x, points.first().y)
                     for (i in 1 until points.size) lineTo(points[i].x, points[i].y)

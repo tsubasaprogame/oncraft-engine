@@ -83,6 +83,10 @@ fun main() = application {
 private val BG = Color(0xFF070B12)
 private val PANEL = Color(0xFF0D111A)
 private val LINE = Color(0xFF3FD8FF)
+/** Непрозрачный корпус: смотрящие вверх грани. */
+private val SOLID_WHITE = Color(0xFFE8EDF2)
+/** Непрозрачные крылья, нос, корма. */
+private val SOLID_RED = Color(0xFFC4232B)
 private val TEXT_DIM = Color(0xFF7A8FA6)
 
 @Composable
@@ -211,7 +215,8 @@ fun DeformationSandboxScreen() {
                 // ACTIVITY Фаза 6: заливка граней ПЕРЕД линиями.
                 // То же порядок, что в HologramIcon: контур ложится сверху.
                 if (withFaces) {
-                    frameData.faces.forEach { (points, normalZ) ->
+                    frameData.faces.forEach { face ->
+                        val points = face.points
                         if (points.size >= 3) {
                             val path = Path().apply {
                                 moveTo(points[0].x + ox, points[0].y + oy)
@@ -220,18 +225,28 @@ fun DeformationSandboxScreen() {
                                 }
                                 close()
                             }
-                            // ETALON: как в `HologramIcon` (маркет).
+                            // SOLID: непрозрачное тело с плоским затенением.
                             //
-                            // Раньше здесь был `lerp` от тёмно-синего до бирюзы
-                            // с alpha до 0.30 — грани выглядели плотной заливкой
-                            // и спорили с каркасом. В маркете заливка — только
-                            // тонировка того же неона с узким диапазоном
-                            // (0.10..0.28), поэтому голограмма читается светом,
-                            // а не пятном.
-                            val shade = 0.10f + normalZ.coerceIn(0f, 1f) * 0.18f
+                            // Задние грани не видны не из-за альфы, а из-за
+                            // backface culling в buildFrame: сюда доходят
+                            // только обращённые к камере. Альфа = 1.
+                            //
+                            // Раскраска — правило по нормали, а не список:
+                            // смотрим вверх → белый корпус, смотрим вбок →
+                            // красное крыло. Так фракция читается силуэтом.
+                            val lit = (face.normal.y * 0.5f + face.normal.z * 0.7f)
+                                .coerceIn(-1f, 1f)
+                            val base = if (face.normal.y > 0.35f) SOLID_WHITE else SOLID_RED
+                            // flat shading: 0.55 — теневая грань, 1.0 — к свету.
+                            val k = (0.70f + lit * 0.30f).coerceIn(0.55f, 1.0f)
                             drawPath(
                                 path = path,
-                                color = LINE.copy(alpha = shade),
+                                color = Color(
+                                    red = base.red * k,
+                                    green = base.green * k,
+                                    blue = base.blue * k,
+                                    alpha = 1f,
+                                ),
                                 style = androidx.compose.ui.graphics.drawscope.Fill,
                             )
                         }

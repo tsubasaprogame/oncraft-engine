@@ -85,10 +85,9 @@ class HologramFacesTest {
         val model = wireModel(SlotType.REACTOR, tier = 1)
         val frame = buildFrame(model, angleRad = 0.7f, size = size)
 
-        // Второй элемент пары — нормаль.z: чем больше, тем прямее
-        // грань смотрит на камеру, тем она ближе.
-        val depths = frame.faces.map { it.second }
-        assertEquals(depths.sorted(), depths, "Ближние грани рисуются последними")
+        // Нормаль z: чем больше, тем прямее грань смотрит на камеру.
+        val depths = frame.faces.map { it.normal.z }
+        assertEquals(depths.sorted(), depths, "Грани отсортированы по обращённости к камере")
     }
 
     @Test

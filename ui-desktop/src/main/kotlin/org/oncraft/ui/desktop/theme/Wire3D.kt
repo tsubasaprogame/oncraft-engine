@@ -142,11 +142,22 @@ internal data class WireFrame(
      * Уже отсеяны по обращению и отсортированы от дальних к ближним,
      * поэтому рендер может рисовать их подряд без дополнительной логики.
      */
-    val faces: List<Pair<List<Offset>, Float>> = emptyList(),
+    val faces: List<FaceDraw> = emptyList(),
 ) {
     val centerX: Float get() = (minX + maxX) / 2f
     val centerY: Float get() = (minY + maxY) / 2f
 }
+
+/**
+ * Грань в координатах канваса: точки + нормаль.
+ *
+ * Нормаль в 3D (не только `z`) нужна для раскраски и плоского
+ * затенения: цвет зависит от направления света, а не от глубины.
+ */
+internal data class FaceDraw(
+    val points: List<Offset>,
+    val normal: Vertex3D,
+)
 
 /**
  * Проецирует модель и вписывает её в квадрат [size] с полями [inset].
@@ -214,7 +225,7 @@ internal fun buildFrame(
         // при нулевом угле оставляло одну грань вместо трёх.
         .filter { (_, normal, _) -> normal.z >= -1e-4f }
         .sortedBy { (_, _, avgZ) -> avgZ }
-        .map { (pts, normal, _) -> pts to normal.z }
+        .map { (pts, normal, _) -> FaceDraw(pts, normal) }
 
     return WireFrame(
         edges = model.edges.map { e -> placed[e.start] to placed[e.end] },

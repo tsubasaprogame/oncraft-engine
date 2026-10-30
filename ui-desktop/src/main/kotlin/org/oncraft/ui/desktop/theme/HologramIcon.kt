@@ -190,7 +190,8 @@ fun HologramIcon(
         // Порядок важен: контур должен лежать поверх заливки, иначе
         // грани перекроют рёбра и чертёж превратится в пятно.
         // Грани уже отсеяны по обращению и отсортированы в buildFrame.
-        frame.faces.forEach { (points, normalZ) ->
+        frame.faces.forEach { face ->
+            val points = face.points
             if (withFaces && points.size >= 3) {
                 val path = Path().apply {
                     moveTo(points[0].x, points[0].y)
@@ -200,7 +201,7 @@ fun HologramIcon(
                 // Flat shading: грань, смотрящая прямо на камеру, светлее.
                 // Диапазон узкий намеренно — при широком куб превращается
                 // в пятно из разных цветов.
-                val shade = (0.10f + normalZ.coerceIn(0f, 1f) * 0.18f)
+                val shade = (0.10f + face.normal.z.coerceIn(0f, 1f) * 0.18f)
                 drawPath(
                     path = path,
                     color = colors.neon.copy(alpha = shade),
