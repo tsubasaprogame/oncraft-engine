@@ -10,10 +10,16 @@ import kotlin.math.ceil
 class FrameBenchmark(
     private val reportPath: Path = Paths.get("build/reports/render/frame.txt"),
     private val durationNanos: Long = 60_000_000_000L,
+    private val p95LimitNanos: Long = Long.MAX_VALUE,
+    private val safetyGraceNanos: Long = 5_000_000_000L,
+    private val safetyWindowNanos: Long = 1_000_000_000L,
 ) {
     private val frameTimes = mutableListOf<Long>()
+    private val safetyFrameTimes = mutableListOf<Long>()
     private var firstFrameAt: Long? = null
     private var previousFrameAt = 0L
+    private var safetyWindowStartedAt: Long? = null
+    private var p95Breaches = 0
     private var written = false
     val isComplete: Boolean
         get() = written
@@ -26,24 +32,38 @@ class FrameBenchmark(
             previousFrameAt = nowNanos
             return
         }
-        frameTimes += nowNanos - previousFrameAt
+        val interval = nowNanos - previousFrameAt
+        frameTimes += interval
         previousFrameAt = nowNanos
         val elapsed = nowNanos - first
-        if (elapsed < durationNanos) return
-        writeReport(elapsed, ships, bodies)
+        if (elapsed >= durationNanos) {
+            writeReport(elapsed, ships, bodies, "DURATION")
+            return
+        }
+        if (p95LimitNanos == Long.MAX_VALUE || elapsed < safetyGraceNanos) return
+        checkSafetyWindow(nowNanos, interval, elapsed, ships, bodies)
     }
 
-    private fun writeReport(elapsedNanos: Long, ships: Int, bodies: Int) {
-        val sorted = frameTimes.sorted()
-        val p95 = sorted[ceil(sorted.size * 0.95).toInt() - 1]
+    private fun checkSafetyWindow(nowNanos: Long, interval: Long, elapsed: Long, ships: Int, bodies: Int) {
+        val windowStartedAt = safetyWindowStartedAt ?: nowNanos.also { safetyWindowStartedAt = it }
+        safetyFrameTimes += interval
+        if (nowNanos - windowStartedAt < safetyWindowNanos) return
+        p95Breaches = if (p95(safetyFrameTimes) > p95LimitNanos) p95Breaches + 1 else 0
+        safetyFrameTimes.clear()
+        safetyWindowStartedAt = nowNanos
+        if (p95Breaches >= 2) writeReport(elapsed, ships, bodies, "P95_LIMIT")
+    }
+
+    private fun writeReport(elapsedNanos: Long, ships: Int, bodies: Int, stopReason: String) {
         val averageFps = frameTimes.size * 1_000_000_000.0 / elapsedNanos
         Files.createDirectories(reportPath.parent)
         Files.writeString(
             reportPath,
             buildString {
                 appendLine("TC-PERF-002")
+                appendLine("stopReason=$stopReason")
                 appendLine("averageFps=${format(averageFps)}")
-                appendLine("p95FrameMs=${format(p95 / 1_000_000.0)}")
+                appendLine("p95FrameMs=${format(p95(frameTimes) / 1_000_000.0)}")
                 appendLine("frames=${frameTimes.size}")
                 appendLine("ships=$ships")
                 appendLine("bodies=$bodies")
@@ -53,6 +73,11 @@ class FrameBenchmark(
             },
         )
         written = true
+    }
+
+    private fun p95(values: List<Long>): Long {
+        val sorted = values.sorted()
+        return sorted[ceil(sorted.size * 0.95).toInt() - 1]
     }
 
     private fun format(value: Double): String = String.format(Locale.ROOT, "%.3f", value)

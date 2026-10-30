@@ -87,6 +87,23 @@ class BenchmarkSceneTest {
         encoded.forEach { line -> assertEquals(true, line.length <= DEFAULT_RENDER_LINE_LIMIT) }
     }
 
+    @Test
+    fun `synthetic ships omit module state that the renderer does not use`() {
+        // Arrange
+        val player = snapshot().ships.first().copy(
+            modules = listOf(org.oncraft.render.api.RenderModuleState(0, "laser_mk1", true, 100)),
+        )
+        val source = snapshot().copy(ships = listOf(player))
+
+        // Act
+        val result = BenchmarkScene.withShipCount(source, 30)
+
+        // Assert
+        assertEquals(1, result.ships.first().modules.size)
+        assertEquals(1, source.ships.first().modules.size)
+        assertEquals(true, result.ships.drop(1).all { it.modules.isEmpty() })
+    }
+
     private fun snapshot(): RenderSnapshot = RenderSnapshot(
         sequence = 1,
         tick = 0,

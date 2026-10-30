@@ -27,6 +27,7 @@ object BenchmarkScene {
                     x = (index % columns) * SPACING,
                     y = (index / columns) * SPACING,
                 ),
+                modules = emptyList(),
             )
         }
         return snapshot.copy(ships = snapshot.ships + additional)

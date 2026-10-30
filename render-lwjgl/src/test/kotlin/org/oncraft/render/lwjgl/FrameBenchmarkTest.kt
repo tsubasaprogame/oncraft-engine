@@ -60,4 +60,59 @@ class FrameBenchmarkTest {
         // Assert
         assertFalse(Files.exists(report))
     }
+
+    @Test
+    fun `sustained p95 breach stops benchmark before the full duration`() {
+        // Arrange
+        val report = temporaryDirectory.resolve("frame.txt")
+        val benchmark = FrameBenchmark(
+            report,
+            durationNanos = 60_000_000_000L,
+            p95LimitNanos = 10_000_000L,
+            safetyGraceNanos = 0L,
+            safetyWindowNanos = 500_000_000L,
+        )
+
+        // Act
+        benchmark.record(0L, ships = 1000, bodies = 11)
+        repeat(120) { frame ->
+            benchmark.record((frame + 1) * 20_000_000L, ships = 1000, bodies = 11)
+        }
+
+        // Assert
+        assertTrue(benchmark.isComplete)
+        val text = Files.readString(report)
+        assertTrue(text.contains("stopReason=P95_LIMIT"), text)
+        assertTrue(text.contains("averageFps=50.000"), text)
+    }
+
+    @Test
+    fun `single slow safety window does not stop benchmark`() {
+        // Arrange
+        val report = temporaryDirectory.resolve("frame.txt")
+        val benchmark = FrameBenchmark(
+            report,
+            durationNanos = 3_000_000_000L,
+            p95LimitNanos = 10_000_000L,
+            safetyGraceNanos = 0L,
+            safetyWindowNanos = 500_000_000L,
+        )
+
+        // Act
+        benchmark.record(0L, ships = 1000, bodies = 11)
+        var now = 0L
+        repeat(25) {
+            now += 20_000_000L
+            benchmark.record(now, ships = 1000, bodies = 11)
+        }
+        while (!benchmark.isComplete) {
+            now += 5_000_000L
+            benchmark.record(now, ships = 1000, bodies = 11)
+        }
+
+        // Assert
+        val text = Files.readString(report)
+        assertTrue(text.contains("stopReason=DURATION"), text)
+        assertTrue(now >= 3_000_000_000L)
+    }
 }

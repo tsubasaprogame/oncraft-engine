@@ -90,7 +90,9 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val colorLocation: Int
     private val lightDirectionLocation: Int
     private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
-        FrameBenchmark()
+        FrameBenchmark(
+            p95LimitNanos = RenderOptions.p95LimitNanos(System.getProperty("oncraft.render.maxP95Ms")),
+        )
     } else {
         null
     }
@@ -114,7 +116,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         }
         try {
             glfwMakeContextCurrent(window)
-            glfwSwapInterval(1)
+            val vsync = RenderOptions.vsyncEnabled(System.getProperty("oncraft.render.vsync"))
+            glfwSwapInterval(if (vsync) 1 else 0)
             GL.createCapabilities()
             glEnable(GL_DEPTH_TEST)
             program = createProgram()
