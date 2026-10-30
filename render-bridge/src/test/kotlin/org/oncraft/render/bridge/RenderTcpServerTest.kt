@@ -13,6 +13,7 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.Socket
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -101,6 +102,67 @@ class RenderTcpServerTest {
             }
         } finally {
             server.close()
+        }
+    }
+
+    @Test
+    fun `lifecycle guards and acknowledgements without a client are safe`() {
+        // Arrange
+        val server = RenderTcpServer(0) { null }
+
+        // Act / Assert
+        assertEquals(0, server.localPort)
+        server.sendAck(CommandAck(commandId = "nobody", accepted = true))
+        server.start()
+        try {
+            assertFailsWith<IllegalStateException> { server.start() }
+        } finally {
+            server.close()
+        }
+        server.close()
+    }
+
+    @Test
+    fun `new client replaces the active one and receives acknowledgements`() {
+        // Arrange
+        val server = RenderTcpServer(0) { null }
+        server.start()
+        try {
+            server.publish(snapshot(4))
+            connect(server.localPort).use { first ->
+                assertEquals(4, assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(first.reader.readLine())).sequence)
+
+                // Act
+                connect(server.localPort).use { replacement ->
+                    val restored = RenderJson.decodeServerMessage(replacement.reader.readLine())
+                    server.sendAck(CommandAck(commandId = "connected", accepted = true))
+                    val ack = RenderJson.decodeServerMessage(replacement.reader.readLine())
+
+                    // Assert
+                    assertEquals(4, assertIs<RenderSnapshot>(restored).sequence)
+                    assertEquals("connected", assertIs<CommandAck>(ack).commandId)
+                }
+                assertEquals(null, first.reader.readLine())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `closing the server also closes the active client`() {
+        // Arrange
+        val server = RenderTcpServer(0) { null }
+        server.start()
+        server.publish(snapshot(8))
+        connect(server.localPort).use { client ->
+            assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(client.reader.readLine()))
+
+            // Act
+            server.close()
+
+            // Assert
+            assertEquals(null, client.reader.readLine())
         }
     }
 

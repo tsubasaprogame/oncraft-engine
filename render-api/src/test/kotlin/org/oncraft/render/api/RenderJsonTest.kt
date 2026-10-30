@@ -2,6 +2,7 @@ package org.oncraft.render.api
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 
 class RenderJsonTest {
@@ -52,5 +53,22 @@ class RenderJsonTest {
         // Assert
         assertEquals(command, restoredCommand)
         assertEquals(ack, restoredAck)
+    }
+
+    @Test
+    fun `protocol errors decode and invalid message directions are rejected`() {
+        // Arrange
+        val error = RenderProtocolError(code = "INVALID_MESSAGE", message = "Rejected")
+        val command = RenderCommand(commandId = "cmd-2", kind = RenderCommandKind.START_TURN)
+        val wrongCommandType = RenderJson.encode(command)
+            .replace(RenderMessageType.COMMAND.name, RenderMessageType.SNAPSHOT.name)
+
+        // Act / Assert
+        assertEquals(error, RenderJson.decodeServerMessage(RenderJson.encode(error)))
+        assertFailsWith<IllegalArgumentException> { RenderJson.decodeCommand(wrongCommandType) }
+        assertFailsWith<IllegalArgumentException> { RenderJson.decodeServerMessage("{}") }
+        assertFailsWith<IllegalArgumentException> {
+            RenderJson.decodeServerMessage(RenderJson.encode(command))
+        }
     }
 }

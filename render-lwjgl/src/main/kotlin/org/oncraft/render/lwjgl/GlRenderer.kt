@@ -89,6 +89,11 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val projectionLocation: Int
     private val colorLocation: Int
     private val lightDirectionLocation: Int
+    private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
+        FrameBenchmark()
+    } else {
+        null
+    }
     private var closed = false
 
     init {
@@ -177,6 +182,11 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             }
         }
         glfwSwapBuffers(window)
+        frameBenchmark?.record(
+            System.nanoTime(),
+            ships = snapshot?.ships?.size ?: 0,
+            bodies = snapshot?.bodies?.size ?: 0,
+        )
     }
 
     override fun close() {
