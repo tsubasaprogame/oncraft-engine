@@ -458,18 +458,54 @@ private fun ribs(
     val v = mutableListOf<Vertex3D>()
     val e = mutableListOf<Edge>()
     if (count <= 0) return v to e
-    repeat(count) { i ->
-        val idx = (i * segments / count) % segments
+    // Индексы выбираются СИММЕТРИЧНО относительно оси X.
+    //
+    // Раньше здесь было `i * segments / count`, и при `count = 3, segments = 12`
+    // это давало индексы 0, 4, 8 → точки `x = +0.12, -0.06, -0.06`.
+    // Несимметрично: у левого двигателя рёбра смотрели вправо, у правого — влево,
+    // и корабль читался как собранный из разных деталей.
+    //
+    // Теперь углы берутся парами ± вокруг оси X, а при нечётном `count`
+    // добавляется точка на самой оси (+90°).
+    val ringFrom = ringOn(axis, fromAt, radius, cx, cy, cz, segments)
+    val ringTo = ringOn(axis, toAt, radius, cx, cy, cz, segments)
+    val indices = symmetricIndices(count, segments)
+    indices.forEach { idx ->
         // Кольца считаются один раз на все рёбра, а не внутри цикла:
         // `ringOn` в теле давал бы `count × 2` кольца на вызов.
-        val a = ringOn(axis, fromAt, radius, cx, cy, cz, segments)[idx]
-        val b = ringOn(axis, toAt, radius, cx, cy, cz, segments)[idx]
         val base = v.size
-        v += a
-        v += b
+        v += ringFrom[idx]
+        v += ringTo[idx]
         e += Edge(base, base + 1)
     }
     return v to e
+}
+
+/**
+ * Индексы сегментов кольца, симметричные относительно оси X.
+ *
+ * Для чётного `count` — пары `i` и `segments - i`.
+ * Для нечётного — то же плюс точка на оси (`segments / 4` — угол 90°).
+ *
+ * Симметрия важна для кораблей: без неё левый и правый двигатели
+ * выглядят по-разному, хотя строятся одной функцией.
+ */
+internal fun symmetricIndices(count: Int, segments: Int): List<Int> {
+    if (count <= 0 || segments <= 0) return emptyList()
+    val result = mutableListOf<Int>()
+    // Угол 90° — на оси X (точка `x = 0`). CSS-угол растёт от `+x` против часовой,
+
+    // поэтому `segments / 4` — это верхняя точка кольца.
+    val onAxis = (segments / 4) % segments
+    if (count % 2 == 1) result += onAxis
+    // Пары: равномерно по половине кольца от оси, симметрично (+i и -i).
+    val pairs = count / 2
+    for (i in 1..pairs) {
+        val offset = Math.round(i * (segments / 2).toFloat() / (pairs + 1)).toInt()
+        result += (onAxis + offset) % segments
+        result += (onAxis - offset + segments * 2) % segments
+    }
+    return result
 }
 
 /**
@@ -575,19 +611,26 @@ private fun plate(
     hx: Float, hy: Float, hz: Float,
     cornerCut: Float = 0.25f,
     cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    mirrorX: Boolean = false,
 ): Pair<List<Vertex3D>, List<Edge>> {
     // Срез задаётся долей меньшей стороны, чтобы на любой плите
     // геометрия оставалась валидной.
     val cut = cornerCut.coerceIn(0f, 0.45f) * minOf(hx, hz)
-    // Восемь вершин срезанного сверху/снизу прямоугольника:
-    // по четыре на каждой грани, углы «задвинуты» внутрь на cut.
+    // Форма среза АСИММЕТРИЧНА по X: углы задвинуты только со стороны `-x`,
+    // а со стороны `+x` — острые. Для симметричной пары (левое/правое крыло)
+    // одну половину надо зеркалить, иначе обе смотрят в одну сторону
+    // и корабль читается как «два левых крыла».
+    //
+    // Важно: зеркалится ТОЛЬКО форма (локальные смещения от `cx`), сам `cx`
+    // остаётся на месте. Иначе плита зеркалится от нуля и уезжает на чужую сторону.
+    val sx = if (mirrorX) -1f else 1f
     fun faceVertices(y: Float): List<Vertex3D> = listOf(
-        Vertex3D(cx - hx + cut, y, cz - hz),
-        Vertex3D(cx + hx, y, cz - hz + cut),
-        Vertex3D(cx + hx, y, cz + hz - cut),
-        Vertex3D(cx - hx + cut, y, cz + hz),
-        Vertex3D(cx - hx, y, cz + hz - cut),
-        Vertex3D(cx - hx, y, cz - hz + cut),
+        Vertex3D(cx + sx * (-hx + cut), y, cz - hz),
+        Vertex3D(cx + sx * hx, y, cz - hz + cut),
+        Vertex3D(cx + sx * hx, y, cz + hz - cut),
+        Vertex3D(cx + sx * (-hx + cut), y, cz + hz),
+        Vertex3D(cx + sx * -hx, y, cz + hz - cut),
+        Vertex3D(cx + sx * -hx, y, cz - hz + cut),
     )
 
     val bottom = faceVertices(cy - hy)
@@ -1159,8 +1202,9 @@ private fun platePart(
     hx: Float, hy: Float, hz: Float,
     cornerCut: Float = 0.25f,
     cx: Float = 0f, cy: Float = 0f, cz: Float = 0f,
+    mirrorX: Boolean = false,
 ): ShipPart {
-    val (v, e) = plate(hx, hy, hz, cornerCut, cx, cy, cz)
+    val (v, e) = plate(hx, hy, hz, cornerCut, cx, cy, cz, mirrorX)
     return ShipPart(v, e)
 }
 
@@ -1267,7 +1311,7 @@ internal fun interceptorModel(detail: Int = 12): WireModel {
         // как лопата сбоку корпуса. Теперь узкая по X, длинная по Z,
         // сдвинута назад — как крыло самолёта.
         add(platePart(hx = 0.17f, hy = 0.022f, hz = 0.42f, cornerCut = 0.35f, cx = -0.34f, cy = -0.02f, cz = -0.22f))
-        add(platePart(hx = 0.17f, hy = 0.022f, hz = 0.42f, cornerCut = 0.35f, cx = 0.34f, cy = -0.02f, cz = -0.22f))
+        add(platePart(hx = 0.17f, hy = 0.022f, hz = 0.42f, cornerCut = 0.35f, cx = 0.34f, cy = -0.02f, cz = -0.22f, mirrorX = true))
 
         // Двигатели в корне крыльев + раструбы сопел.
         add(cylinderPart(radius = 0.09f, length = 0.34f, axis = Axis.Z, cx = -0.3f, cz = -0.42f, segments = detail))
@@ -1303,7 +1347,7 @@ internal fun bomberModel(detail: Int = 12): WireModel {
         // Было hx = 0.46 при cx = ±0.66 — тяжёлая плита, висящая сбоку.
         // Для бомбардировщика нужна плоскость вдоль фюзеляжа.
         add(platePart(hx = 0.22f, hy = 0.04f, hz = 0.52f, cornerCut = 0.3f, cx = -0.42f, cy = -0.04f, cz = -0.16f))
-        add(platePart(hx = 0.22f, hy = 0.04f, hz = 0.52f, cornerCut = 0.3f, cx = 0.42f, cy = -0.04f, cz = -0.16f))
+        add(platePart(hx = 0.22f, hy = 0.04f, hz = 0.52f, cornerCut = 0.3f, cx = 0.42f, cy = -0.04f, cz = -0.16f, mirrorX = true))
 
         // Четыре двигателя с рёбрами жёсткости.
         listOf(-0.45f, -0.15f, 0.15f, 0.45f).forEach { x ->

@@ -128,4 +128,28 @@ class ShipModelsTest {
         val b = bomberModel()
         assertTrue(a.vertices.size != b.vertices.size, "модели совпали по числу вершин")
     }
+
+    @Test
+    fun `wings are mirrored not copied`() {
+        // Симптом «два левых крыла»: форма плиты асимметрична по X (срез только
+        // с одной стороны), и без `mirrorX = true` оба крыла смотрят одинаково.
+        //
+        // Проверяем попарно: для КАЖДОЙ вершины модели должна найтись зеркальная
+        // по X с теми же `y` и `z`. Без порогов по стороне — иначе вершины
+        // у самой оси (двигатели в `cx = ±0.15` при радиусе `0.11`) теряются
+        // из обеих выборок и тест начинает врать.
+        ships.forEach { (name, model) ->
+            model.vertices.forEach { v ->
+                val mirrorFound = model.vertices.any { p ->
+                    kotlin.math.abs(p.x + v.x) < 0.001f &&
+                        kotlin.math.abs(p.z - v.z) < 0.001f &&
+                        kotlin.math.abs(p.y - v.y) < 0.001f
+                }
+                assertTrue(
+                    mirrorFound,
+                    "$name: у вершины (${v.x}, ${v.y}, ${v.z}) нет зеркальной — крылья скопированы, а не отражены",
+                )
+            }
+        }
+    }
 }
