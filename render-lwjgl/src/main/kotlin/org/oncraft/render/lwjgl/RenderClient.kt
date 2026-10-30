@@ -19,6 +19,9 @@ class RenderClient(port: Int = 4747) : Closeable {
     private val socket = Socket(InetAddress.getLoopbackAddress(), port)
     private val writer = socket.getOutputStream().bufferedWriter(Charsets.UTF_8)
     private val latest = AtomicReference<RenderSnapshot?>()
+
+    @Volatile
+    private var newest: RenderSnapshot? = null
     private val acknowledgements = ConcurrentHashMap<String, CommandAck>()
     private val lastError = AtomicReference<RenderProtocolError?>()
 
@@ -43,13 +46,10 @@ class RenderClient(port: Int = 4747) : Closeable {
 
     private fun accept(snapshot: RenderSnapshot) {
         if (snapshot.schemaVersion != RENDER_SCHEMA_VERSION) return
-        latest.updateAndGet { old ->
-            if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) {
-                old
-            } else {
-                snapshot
-            }
-        }
+        val old = newest
+        if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
+        newest = snapshot
+        latest.set(snapshot)
     }
 
     fun consumeLatestSnapshot(): RenderSnapshot? = latest.getAndSet(null)

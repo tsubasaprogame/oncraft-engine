@@ -79,6 +79,7 @@ class CommandGateTest {
             RenderCommand(schemaVersion = RENDER_SCHEMA_VERSION + 1, commandId = "version", kind = RenderCommandKind.START_TURN),
             RenderCommand(commandId = "", kind = RenderCommandKind.START_TURN),
             RenderCommand(commandId = "coordinates", kind = RenderCommandKind.SET_AUTOPILOT, x = 10),
+            RenderCommand(commandId = "missing-x", kind = RenderCommandKind.SET_AUTOPILOT, y = 10),
         )
 
         // Act
@@ -91,13 +92,32 @@ class CommandGateTest {
 
         // Assert
         assertEquals(
-            listOf("INCOMPATIBLE_SCHEMA", "INVALID_COMMAND_ID", "INVALID_COORDINATES"),
+            listOf("INCOMPATIBLE_SCHEMA", "INVALID_COMMAND_ID", "INVALID_COORDINATES", "INVALID_COORDINATES"),
             validationAcks.map { it.code },
         )
         assertTrue(validationAcks.none(CommandAck::accepted))
         assertFalse(domainAck.accepted)
         assertEquals("DOMAIN_REJECTED", domainAck.code)
         assertEquals(original, session.state)
+    }
+
+    @Test
+    fun `domain rejection without a message gets a stable fallback`() {
+        // Arrange
+        val realSession = session()
+        val rejectingSession = object : FlightSession by realSession {
+            override fun startTurn(): org.oncraft.core.errors.Result<SystemState> =
+                org.oncraft.core.errors.Result.Failure(Throwable())
+        }
+        val gate = CommandGate()
+        gate.submit(RenderCommand(commandId = "no-message", kind = RenderCommandKind.START_TURN))
+
+        // Act
+        val ack = gate.drain(rejectingSession).single()
+
+        // Assert
+        assertFalse(ack.accepted)
+        assertEquals("Command rejected", ack.message)
     }
 
     @Test
