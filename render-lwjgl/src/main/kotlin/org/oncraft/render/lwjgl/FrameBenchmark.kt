@@ -15,6 +15,8 @@ class FrameBenchmark(
     private var firstFrameAt: Long? = null
     private var previousFrameAt = 0L
     private var written = false
+    val isComplete: Boolean
+        get() = written
 
     fun record(nowNanos: Long, ships: Int, bodies: Int) {
         if (written) return

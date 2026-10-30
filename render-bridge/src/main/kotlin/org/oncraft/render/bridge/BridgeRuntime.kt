@@ -1,5 +1,6 @@
 package org.oncraft.render.bridge
 
+import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.session.api.FlightSession
 
 class BridgeRuntime(
@@ -7,9 +8,10 @@ class BridgeRuntime(
     private val mapper: SnapshotMapper,
     private val gate: CommandGate,
     private val server: RenderTcpServer,
+    private val snapshotTransform: (RenderSnapshot) -> RenderSnapshot = { it },
 ) {
     fun publishSnapshot() {
-        server.publish(mapper.map(session))
+        server.publish(snapshotTransform(mapper.map(session)))
     }
 
     fun drainCommands() {

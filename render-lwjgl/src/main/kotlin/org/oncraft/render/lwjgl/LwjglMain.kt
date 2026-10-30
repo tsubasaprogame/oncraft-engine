@@ -19,8 +19,9 @@ import org.lwjgl.glfw.GLFW.glfwSetScrollCallback
 
 fun main() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
+    val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
     val client = RenderClient(port)
-    val renderer = GlRenderer(1280, 720)
+    val renderer = if (benchmark) GlRenderer(1920, 1080) else GlRenderer(1280, 720)
     val camera = OrbitCamera()
     val interpolator = SnapshotInterpolator()
     var target = Vector3f()

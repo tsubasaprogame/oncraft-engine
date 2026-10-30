@@ -32,6 +32,22 @@ class FrameBenchmarkTest {
     }
 
     @Test
+    fun `reports completion only after the measurement window`() {
+        // Arrange
+        val benchmark = FrameBenchmark(
+            temporaryDirectory.resolve("frame.txt"),
+            durationNanos = 500_000_000L,
+        )
+
+        // Act and Assert
+        assertFalse(benchmark.isComplete)
+        benchmark.record(0L, ships = 30, bodies = 4)
+        assertFalse(benchmark.isComplete)
+        benchmark.record(500_000_000L, ships = 30, bodies = 4)
+        assertTrue(benchmark.isComplete)
+    }
+
+    @Test
     fun `does not write a partial report before the measurement window`() {
         // Arrange
         val report = temporaryDirectory.resolve("frame.txt")

@@ -84,6 +84,38 @@ class BridgeRuntimeTest {
         }
     }
 
+    @Test
+    fun `runtime applies benchmark load before publishing`() {
+        // Arrange
+        val session = session()
+        val gate = CommandGate()
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(
+            session,
+            SnapshotMapper(),
+            gate,
+            server,
+            snapshotTransform = { BenchmarkScene.withShipCount(it, 30) },
+        )
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+
+                // Act
+                runtime.publishSnapshot()
+                val published = RenderJson.decodeServerMessage(reader.readLine())
+
+                // Assert
+                assertEquals(30, assertIs<RenderSnapshot>(published).ships.size)
+                assertEquals(1, session.state.ships.size)
+            }
+        } finally {
+            server.close()
+        }
+    }
+
     private fun session(): SystemSession {
         val ship = ShipInSpace(
             shipId = "player",
