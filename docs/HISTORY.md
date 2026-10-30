@@ -5,6 +5,126 @@
 
 Читать, когда нужно понять «почему так сделано», а не «что делать дальше».
 
+## Как устроен этот файл
+
+Здесь не по коммиту на строку (их 966), а **по этапам**: каждый раздел —
+связка «период → что появилось в архитектуре». Ранние этапы (сентябрь) даны
+крупнее, поздние (октябрь) — детальнее, потому что свежие решения ещё влияют
+на текущий код.
+
+| Период | Коммитов | Суть |
+|---|---:|---|
+| 2026-09-17…09-22 | 151 | Зарождение ядра: модели, сейвы, ивенты, `:space-model`, `:content-validator` |
+| 2026-09-23…09-30 | 146 | Combat MVP, UI-карта, slices-архитектура (TD-6c), Activity как единая система квестов |
+| 2026-10-01…10-09 | 146 | Лоадаут корабля, первая TD-волна рефакторинга `Main.kt`, turn-based цикл (TD-63) |
+| 2026-10-10…10-17 | 191 | Живой мир (TD-78/79/81), репутация (TD-80), персистентность (TD-83), Фаза 2 квестов |
+| 2026-10-18…10-25 | 195 | Статы/социалка/финалы, INVENTORY, энергия модулей, TickScheduler, TD-230 реплей |
+| 2026-10-26…10-31 | 137 | Визуал космоса (LOD, спрайты, 3D-каркасы), голограммы, SkSL |
+| 2026-11-02 | — | Отделение ядра от рендера (§5.12 / ADR-002) |
+
+**Всего:** 966 коммитов, 2026-09-17 — 2026-10-31 (проверено `git log`, 2026-11-02).
+
+---
+
+## 2026-11-02
+
+| Что | Детали |
+|---|---|
+| **Ядро отделено от рендера** | `:render-api` (версионированные DTO), `:render-bridge` (headless-ядро + TCP-мост), `:render-lwjgl` (внешний GL-клиент). ADR — `docs/adr/002-render-bridge-and-llm.md` |
+| **`GameLoop` в `:slices-session`** | Тики больше не считает Compose: `runOnce()` без `delay`, тест — независимость числа тиков от FPS |
+| **`FlightSession` без каст** | Интерфейс расширен (`playerShipId`, `instanceRegistry`, `setTransferNoticeSink`, `advanceTime`, `SessionConstants`); `grep SystemSession` в `ui-desktop/src/main` — только комментарии |
+| **`advanceTime` вместо `tick(90)`** | Начисление часа за посадку/взлёт шло через `tick`, что прокручивало 90 боевых тиков. Теперь меняется только `GameTime` |
+| **Приёмка моста** | TC-PERF-001 PASS (0,053 мс медиана), TC-INT-001 PASS (визуально), TC-PERF-002 PASS (60 секунд, 30 кораблей) — `docs/render-acceptance.md` |
+
+---
+
+## 2026-10-26 — 2026-10-31: визуал космоса и голограммы
+
+Последняя крупная волна до отделения рендера — всё про картинку, без изменения логики.
+
+| Что | Детали |
+|---|---|
+| **3D-каркасы `Wire3D`** | `Vertex3D`/`Edge`/`Face`/`WireModel`, `rotateY`, `project`, `buildFrame`, backface culling + painter's по `avgZ` |
+| **Голограммы модулей** | `HologramIcon`: заливка граней, три прохода свечения, flat shading от `normal` |
+| **Тир — геометрия** | `wireModel(type, tier)`: Mk1 — один ствол, Mk2 — два, Mk3 — три + рёбра |
+| **SkSL-шейдер** | `HologramShader` через `RuntimeEffect` + `nativeCanvas`; две причины «плоского квадрата» — premultiplied alpha и двойное смещение `u_origin` |
+| **Корабль из слотов** | `shipWithModules`, мост `ShipModelBridge.modulesOf(ship, durabilityOf)` — сломанный модуль не даёт геометрии |
+| **Обломки** | `theme/Debris.kt` — направление как хеш от `(tick, shipId, slotIndex)`, лимит `MAX_TRACKED_DEBRIS = 32` |
+| **Псевдо-3D в полёте** | `bankDegrees` / `pitchDegrees` по разнице курса, `SplitSquash` — сжатие половин спрайта |
+| **LOD и куллинг** | `ShipLod` (FULL/SPRITE/DOT) с гистерезисом, `LodConfig`, F3-оверлей `RenderStats` |
+| **Спрайт-анимация** | `SpriteSheet`, взрыв 64 кадра, `ExplosionRenderer`, `LaserRenderer` с `BlendMode.Plus` |
+| **Стенды** | `runDeformationSandbox`, `runModelEditor` — отдельные `JavaExec`-задачи |
+
+**Урок этапа:** пиксельные тесты анимированного контента флаки — мерцание меняет `alpha` каждый кадр. Математику проверяем чистыми числами (`Wire3DTest`), до канваса — только «не падает и что-то рисует».
+
+---
+
+## 2026-10-10 — 2026-10-17: живой мир, репутация, Фаза 2 квестов
+
+Самый плотный этап по замыслу: NPC перестали быть декорацией.
+
+| Что | Детали |
+|---|---|
+| **TD-78 NPC AI** | Живой мир вне боя: NPC с состоянием в `PersistentInstance`, переживают enter/leave |
+| **TD-81 Utility AI** | `NpcContext`, `Consideration`, `NpcBrain`, `RoleWeights`; Tier Trade/Flee/Pursue/Patrol/Idle |
+| **TD-79/79a/79b** | Ангары, цикл Land/Takeoff, движущиеся цели, `WaitAt` следит за орбитой |
+| **TD-80 репутация** | `factionOpinions`, witness-система (3e-1..3e-4), порог враждебности в одном месте |
+| **TD-82 полёт** | Autopilot v3: dynamic turn rate + `sideGrip(0.9)`, без орбит |
+| **TD-83 персистентность** | `InstanceRegistry` переживает save/load; `InstanceSaveSection` |
+| **TD-86 сближение пиратов** | Reservation целеи — три пирата больше не летят в один корабль |
+| **TD-22 quest-corelib** | CHOICE + `Choice.onComplete`, `sceneText`, `AuthorLineResolver`, 3 голоса (author/customer/compiler) |
+| **TD-22 модули** | Система Халлов (`HullBlueprint`), масса модулей, engine-feel (accel/turn), 33 модуля с массой |
+| **TD-22c лут** | `LootDrop`, grabRadius/pullSpeed, подбор через EventBus, обломки на карте |
+| **TD-22a/b** | Сканер (`scannerPercent`), локатор (`interactionRadius`), ScanOverlay + RMB-меню |
+| **UI: 3 колонки** | Терминал квеста в стиле КР2, ambient events, дебриф |
+
+**Фаза 2 квестов** (2026-10-17): 7 финалов протестированы, stat-engine, social-engine,
+`FinaleResolver` с строгим приоритетом.
+
+---
+
+## 2026-10-01 — 2026-10-09: лоадаут корабля и turn-based
+
+| Что | Детали |
+|---|---|
+| **TD-52 ShipScreen** | Ф1: read-only → Ф2: install/uninstall/swap/move/unlock, hex-сетка слотов |
+| **TD-52 DnD** | Drag-and-drop слот→слот и слот→инвентарь, ghost overlay, hit-test |
+| **TD-21.6** | Hub-диалог через overlay, turn-in flow, `PlayerStateChangedEvent` для live UI |
+| **TD-6c финал** | `RootSlicesFacade` удалён (30 ext → 0), ~50 call site мигрированы |
+| **TD-73/74** | Разбиение `Main.kt`: `SystemViewState`, `NavigationState`, `QuestDialogueState`, `AppShellState`, `MapInputController`, `SpriteDrawing` |
+| **TD-63 turn-based** | `WorldPhase`, `startTurn`, `CombatSession` влит в `SystemSession`, unified Turn/Space |
+| **TD-65 управление** | ЛКМ — только waypoint, радиальное RMB-меню, camera centering (C/H/X/Z/F) |
+| **TD-15** | `TickConfig` 30Гц/60FPS, `TickAccumulator`, разделение логики и рендера |
+
+---
+
+## 2026-09-23 — 2026-09-30: combat MVP и slices
+
+| Что | Детали |
+|---|---|
+| **TD-20.0a** | `:combat-model` (CombatState, CombatPhase, CombatPlan) + `:combat-engine` |
+| **TD-20.0c/d** | Камера с follow/zoom, float-рендер (плавность на 30x), `RenderState`/`CameraState` |
+| **TD-4** | `:space-model` единый: StarSystem/Planet/Moon, `:grid-model` удалён |
+| **TD-18** | `:content-validator`: referential integrity, 4 уровня проверки |
+| **TD-6c** | **Slices-архитектура**: `:slices-core/content/registry/domain/player/session/root`, `RootSlices.bootstrap` |
+| **TD-21** | `:activity-model` + `:activity-engine`: Activity/Step/Condition/Action/Choice, `ActivitySlices` (Channel+Mutex) |
+| **События** | 100+ типов `GameEvent`, `InMemoryEventBus` с ring-buffer 1000 |
+
+---
+
+## 2026-09-17 — 2026-09-22: зарождение ядра
+
+Первый коммит: **2026-09-17** — «OnCraft v0.1.0 (7 days) — playable tactical combat + GUI + audio + MainMenu».
+
+| Что | Детали |
+|---|---|
+| **Модули** | `:entity-model`, `:template-model`, `:item-model`, `:inventory-model`, `:character-model`, `:ship-model` |
+| **Слои** | `:core` (AssetRef, Result), `:event-model`/`:event-engine`, `:tick-model`, `:i18n` (10 языков) |
+| **Сейвы** | Миграции v1→v2→v3, атомарная запись, checkpoint после рисковых операций |
+| **Квесты (legacy)** | `:quest-model` + parser `.qm` — позже удалены в TD-110 |
+| **CLI** | Полный игровой цикл: полёт, посадка, facility, взлёт, квест |
+| **GUI** | Compose Desktop: GalaxyMap → SystemMap → Planet → Facility → Dialogue |
+
 ---
 
 ## 2026-10-25
