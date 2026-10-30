@@ -432,6 +432,12 @@ fun DeformationSandboxScreen() {
 
             Spacer(Modifier.height(16.dp))
             Text(
+                "Слои: shader=${if (withShader) 1 else 0} faces=${if (withFaces) 1 else 0}",
+                color = TEXT_DIM,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
                 "Время: ${"%.2f".format(time)}s",
                 color = TEXT_DIM,
                 fontSize = 11.sp,

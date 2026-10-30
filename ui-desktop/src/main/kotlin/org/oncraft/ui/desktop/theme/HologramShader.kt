@@ -51,7 +51,9 @@ object HologramShader {
         uniform float3 u_color;
 
         half4 main(float2 fragCoord) {
-            // Нормализованные координаты области 0..1.
+            // `fragCoord` уже относительно прямоугольника drawRect:
+            // Skia сдвигает систему координат в его левый верхний угол.
+            // Нормализуем в 0..1.
             float2 uv = fragCoord / max(u_size, float2(1.0, 1.0));
 
             // Скан-линии: частые горизонтальные полосы, медленно ползущие вверх.
@@ -65,11 +67,15 @@ object HologramShader {
             float2 c = uv - 0.5;
             float vignette = 1.0 - smoothstep(0.30, 0.5, length(c));
 
-            // Альфа сознательно слабая: этот слой ложится ПОД заливку граней,
-            // а та уже даёт до 0.48. Вместе они не должны превышать ~0.5,
-            // иначе модель превращается в сплошное пятно.
+            // Альфа сознательно слабая: этот слой ложится ПОД заливку граней.
+            //
+            // ВАЖНО: Skia ожидает PREMULTIPLIED alpha — цвет обязан быть
+            // уже умножен на альфу. Без этого получалась сплошная бирюзовая
+            // заливка: RGB шёл в полную яркость (1.0), а альфа игнорировалась
+            // при смешивании, и круглый прямоугольник закрывал модель.
             float alpha = (0.04 + scan * 0.10) * pulse * vignette;
-            return half4(half3(u_color.r, u_color.g, u_color.b), half(alpha));
+            float3 rgb = half3(u_color.r, u_color.g, u_color.b) * alpha;
+            return half4(rgb.r, rgb.g, rgb.b, half(alpha));
         }
     """
 
