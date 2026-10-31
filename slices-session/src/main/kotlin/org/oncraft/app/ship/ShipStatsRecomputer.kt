@@ -70,6 +70,7 @@ object ShipStatsRecomputer {
          * в трюм и переодеться без ручной перестановки невозможно.
          */
         greedyRemap: Boolean = false,
+        instanceTemplateId: (String) -> String? = { null },
     ): Pair<ShipInstance, List<ModuleOverflow>> {
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
         //
@@ -81,14 +82,24 @@ object ShipStatsRecomputer {
             // HULL-слот — это сам корпус в центре сетки. Он не модуль и не участвует
             // в расчёте статов, но должен остаться в списке слотов ради отрисовки
             // и чтобы игрок видел, куда возвращать корпус.
-            val statSlots = generateSlotsFromHull(hull, newSlots.filter { it.type != SlotType.HULL }, greedyRemap)
+            val statSlots = generateSlotsFromHull(
+                hull,
+                newSlots.filter { it.type != SlotType.HULL },
+                greedyRemap,
+                instanceTemplateId,
+            )
             val hullSlots = generateHullSlots(hull, newSlots)
             (statSlots + hullSlots).sortedBy { it.index }
         } else {
             newSlots
         }
         // §3.8: модули, которым не хватило места в новой сетке, возвращаются вызывающему.
-        val overflow = overflowModules(hull, newSlots.filter { it.type != SlotType.HULL }, greedyRemap)
+        val overflow = overflowModules(
+            hull,
+            newSlots.filter { it.type != SlotType.HULL },
+            greedyRemap,
+            instanceTemplateId,
+        )
 
         val baseSpeed = baseTemplate?.speed ?: ship.speed
         val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
@@ -220,6 +231,7 @@ object ShipStatsRecomputer {
         hull: HullBlueprint?,
         existingSlots: List<Slot>,
         greedyRemap: Boolean = false,
+        instanceTemplateId: (String) -> String?,
     ): List<ModuleOverflow> {
         if (hull == null) return emptyList()
         val allowed = hull.providesSlots.associate { it.index to it.type }
@@ -234,9 +246,7 @@ object ShipStatsRecomputer {
             return existingSlots
                 .filter { !it.isEmpty }
                 .filter { allowed[it.index] != it.type }
-                .mapNotNull { slot ->
-                    slot.moduleId?.let { ModuleOverflow(it, slot.moduleInstanceId) }
-                }
+                .mapNotNull { overflowOf(it, instanceTemplateId) }
         }
 
         val capacity = mutableMapOf<SlotType, Int>()
@@ -251,10 +261,20 @@ object ShipStatsRecomputer {
             .forEach { (type, slots) ->
                 val fits = capacity[type] ?: 0
                 slots.drop(fits).forEach { slot ->
-                    slot.moduleId?.let { overflow += ModuleOverflow(it, slot.moduleInstanceId) }
+                    overflowOf(slot, instanceTemplateId)?.let { overflow += it }
                 }
             }
         return overflow
+    }
+
+    private fun overflowOf(
+        slot: Slot,
+        instanceTemplateId: (String) -> String?,
+    ): ModuleOverflow? {
+        val templateId = slot.moduleId
+            ?: slot.moduleInstanceId?.let(instanceTemplateId)
+            ?: return null
+        return ModuleOverflow(templateId, slot.moduleInstanceId)
     }
 
     /**
@@ -300,6 +320,7 @@ object ShipStatsRecomputer {
         hull: HullBlueprint,
         existingSlots: List<Slot>,
         greedyRemap: Boolean = false,
+        instanceTemplateId: (String) -> String?,
     ): List<Slot> {
         val byIndex = existingSlots.associateBy { it.index }
         // TD-22 Ф3a: два режима переноса.
@@ -313,16 +334,16 @@ object ShipStatsRecomputer {
         //    в инвентарь и переодеться было невозможно.
         val sameGrid = !greedyRemap
         val taken = mutableSetOf<Int>()
-        val free = existingSlots.filter { it.moduleId != null }.toMutableList()
+        val free = existingSlots.filter { !it.isEmpty }.toMutableList()
         // HULL-слоты добавляются отдельно (`generateHullSlots`), иначе получим дубли.
         return hull.providesSlots.filter { it.type != SlotType.HULL }.map { def ->
             val existing = if (sameGrid) {
                 // Строго по индексу: снятие модуля не двигает соседей.
-                byIndex[def.index]?.takeIf { it.type == def.type && it.moduleId != null }
+                byIndex[def.index]?.takeIf { it.type == def.type && !it.isEmpty }
             } else {
                 // Новая сетка: сначала позиция, потом любой слот того же типа.
                 byIndex[def.index]?.takeIf {
-                    it.type == def.type && it.moduleId != null && def.index !in taken
+                    it.type == def.type && !it.isEmpty && def.index !in taken
                 } ?: free.firstOrNull { it.type == def.type && it.index !in taken }
             }
 
@@ -336,7 +357,11 @@ object ShipStatsRecomputer {
                 index = def.index,
                 x = def.x,
                 y = def.y,
-                moduleId = if (keep) existing.moduleId else null,
+                moduleId = if (keep) {
+                    existing.moduleId ?: existing.moduleInstanceId?.let(instanceTemplateId)
+                } else {
+                    null
+                },
                 moduleInstanceId = if (keep) existing.moduleInstanceId else null,
                 // Настройки энергии переживают пересборку сетки.
                 // Без этого любая правка лоадаута (а также установка/снятие

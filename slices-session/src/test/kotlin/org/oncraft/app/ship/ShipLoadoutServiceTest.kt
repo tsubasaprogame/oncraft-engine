@@ -173,6 +173,7 @@ class ShipLoadoutServiceTest {
             slotIndex = 0,
             newInstanceId = "inst-new",
             nowMs = 2000L,
+            modules = registry(),
             dock = DOCKED,
         )
 
@@ -188,6 +189,7 @@ class ShipLoadoutServiceTest {
         val result = ShipLoadoutService.swap(
             ship = ship(weaponSlot(0)), inventory = inv,
             slotIndex = 0, newInstanceId = "inst-new", nowMs = 2000L,
+            modules = registry(),
             dock = DOCKED,
         )
 
@@ -200,6 +202,7 @@ class ShipLoadoutServiceTest {
             ship = ship(weaponSlot(0).withModule("laser_mk1")),
             inventory = Inventory(),
             slotIndex = 0, newInstanceId = "missing", nowMs = 2000L,
+            modules = registry(),
             dock = DOCKED,
         )
 
