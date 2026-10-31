@@ -542,6 +542,171 @@ class BridgeRuntimeTest {
         server.close()
     }
 
+    @Test
+    fun `rejected dialogue choice publishes changed projection but rejected only batch stays quiet`() {
+        val fixture = interactionFixture()
+        val gate = interactionGate(fixture)
+        val server = RenderTcpServer(0, gate::submit)
+        val runtime = BridgeRuntime(
+            fixture.flight,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+            interactionProvider = fixture.provider(),
+        )
+        server.start()
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                runBlocking { runtime.initialize() }
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE))
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(
+                    RenderCommand(
+                        commandId = "advance",
+                        kind = RenderCommandKind.CHOOSE_DIALOGUE,
+                        sessionId = gate.activeDialogueSessionId(),
+                        choiceId = "advance",
+                    ),
+                )
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(
+                    RenderCommand(
+                        commandId = "fail",
+                        kind = RenderCommandKind.CHOOSE_DIALOGUE,
+                        sessionId = gate.activeDialogueSessionId(),
+                        choiceId = "fail",
+                    ),
+                )
+
+                drain(runtime)
+                val rejected = assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                val changed = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+
+                assertTrue(!rejected.accepted)
+                assertEquals("DOMAIN_REJECTED", rejected.code)
+                assertEquals("Final", changed.interaction?.dialogue?.body)
+                assertEquals(10, changed.interaction?.credits)
+
+                gate.submit(
+                    RenderCommand(
+                        commandId = "missing",
+                        kind = RenderCommandKind.CHOOSE_DIALOGUE,
+                        sessionId = gate.activeDialogueSessionId(),
+                        choiceId = "missing",
+                    ),
+                )
+                drain(runtime)
+                assertTrue(!assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine())).accepted)
+                socket.soTimeout = 200
+                assertNull(runCatching { reader.readLine() }.getOrNull())
+            }
+        } finally {
+            server.close()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `reconnect receives full current dialogue and activity projection`() {
+        val fixture = interactionFixture()
+        val gate = interactionGate(fixture)
+        val server = RenderTcpServer(0, gate::submit)
+        val runtime = BridgeRuntime(
+            fixture.flight,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+            interactionProvider = fixture.provider(),
+        )
+        server.start()
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { first ->
+                first.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(first.getInputStream(), Charsets.UTF_8))
+                runBlocking { runtime.initialize() }
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE))
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(
+                    RenderCommand(
+                        commandId = "accept",
+                        kind = RenderCommandKind.ACCEPT_ACTIVITY,
+                        targetId = INTERACTION_QUEST,
+                    ),
+                )
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+            }
+
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { reconnected ->
+                reconnected.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(reconnected.getInputStream(), Charsets.UTF_8))
+                val restored = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+
+                assertEquals("Start", restored.interaction?.dialogue?.body)
+                assertEquals(INTERACTION_DIALOGUE, restored.interaction?.dialogue?.dialogueId)
+                val quest = restored.interaction?.activities?.single { it.activityId == INTERACTION_QUEST }
+                assertEquals("choose", quest?.currentStepId)
+                assertEquals(org.oncraft.render.api.RenderActivityStatus.ACTIVE, quest?.status)
+                assertEquals(INTERACTION_HUB_FACILITY, restored.location.facilityId)
+            }
+        } finally {
+            server.close()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `accepted leave publishes invalidated dialogue projection`() {
+        val fixture = interactionFixture()
+        val gate = interactionGate(fixture)
+        val server = RenderTcpServer(0, gate::submit)
+        val runtime = BridgeRuntime(
+            fixture.flight,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+            interactionProvider = fixture.provider(),
+        )
+        server.start()
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                runBlocking { runtime.initialize() }
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE))
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                gate.submit(RenderCommand(commandId = "leave", kind = RenderCommandKind.LEAVE_FACILITY))
+
+                drain(runtime)
+                assertTrue(assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine())).accepted)
+                val left = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+
+                assertNull(left.interaction?.dialogue)
+                assertEquals(org.oncraft.render.api.RenderLocationKind.PLANET, left.location.kind)
+            }
+        } finally {
+            server.close()
+            fixture.close()
+        }
+    }
+
     private class FailingRefreshGalaxy(
         private val delegate: GalaxyEngineAPI,
     ) : GalaxyEngineAPI by delegate {
