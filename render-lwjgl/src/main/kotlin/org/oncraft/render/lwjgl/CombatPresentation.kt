@@ -1,10 +1,26 @@
 package org.oncraft.render.lwjgl
 
+import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderSnapshot
 import kotlin.math.hypot
 
+data class CombatRgba(
+    val red: Float,
+    val green: Float,
+    val blue: Float,
+    val alpha: Float,
+)
+
+enum class CombatPresentationColor(val rgba: CombatRgba) {
+    SELECTED(CombatRgba(1f, 0.82f, 0.2f, 1f)),
+    ARMED(CombatRgba(0.25f, 1f, 0.4f, 1f)),
+    IN_RANGE(CombatRgba(0.15f, 0.85f, 1f, 1f)),
+    OUT_OF_RANGE(CombatRgba(0.55f, 0.58f, 0.62f, 1f)),
+}
+
 data class CombatShipPresentation(
     val shipId: String,
+    val position: RenderPoint,
     val hpFraction: Float,
     val shieldReductionPercent: Int,
 )
@@ -19,24 +35,65 @@ data class CombatWeaponSlotPresentation(
     val inRange: Boolean,
 )
 
-class CombatPresentation(snapshot: RenderSnapshot, armedSlots: Set<Int> = emptySet()) {
+data class CombatSlotPipPresentation(
+    val ordinal: Int,
+    val slotIndex: Int,
+    val color: CombatRgba,
+    val targetColor: CombatRgba?,
+)
+
+data class CombatTargetDigitPresentation(
+    val slotIndex: Int,
+    val color: CombatRgba,
+)
+
+data class CombatTargetMarkerPresentation(
+    val shipId: String,
+    val position: RenderPoint,
+    val color: CombatRgba,
+    val digits: List<CombatTargetDigitPresentation>,
+)
+
+data class CombatRangeRingPresentation(
+    val slotIndex: Int,
+    val center: RenderPoint,
+    val radius: Float,
+    val color: CombatRgba,
+)
+
+data class CombatBeamPresentation(
+    val volleyIndex: Int,
+    val targetId: String,
+    val from: RenderPoint,
+    val to: RenderPoint,
+    val color: CombatRgba,
+)
+
+class CombatPresentation(
+    snapshot: RenderSnapshot,
+    armedSlots: Set<Int> = emptySet(),
+    activeShots: List<ActiveVolleyShot> = emptyList(),
+) {
     val inCombat: Boolean = snapshot.combat != null
-
-    val ships: List<CombatShipPresentation> = snapshot.ships.map { ship ->
-        val hpFraction = if (ship.maxHullHp <= 0) {
-            0f
-        } else {
-            (ship.hullHp.toFloat() / ship.maxHullHp).coerceIn(0f, 1f)
-        }
-        CombatShipPresentation(ship.id, hpFraction, ship.shieldReductionPercent)
-    }
-
+    val ships: List<CombatShipPresentation>
     val slots: List<CombatWeaponSlotPresentation>
+    val slotPips: List<CombatSlotPipPresentation>
+    val targetMarkers: List<CombatTargetMarkerPresentation>
+    val rangeRings: List<CombatRangeRingPresentation>
+    val beams: List<CombatBeamPresentation>
 
     init {
         val player = snapshot.ships.firstOrNull { it.player }
         val shipsById = snapshot.ships.associateBy { it.id }
         val targetsBySlot = snapshot.combat?.weaponTargets.orEmpty().associateBy { it.slotIndex }
+        ships = snapshot.ships.map { ship ->
+            val hpFraction = if (ship.maxHullHp <= 0) {
+                0f
+            } else {
+                (ship.hullHp.toFloat() / ship.maxHullHp).coerceIn(0f, 1f)
+            }
+            CombatShipPresentation(ship.id, ship.position, hpFraction, ship.shieldReductionPercent)
+        }
         slots = player?.weapons.orEmpty().sortedBy { it.slotIndex }.map { weapon ->
             val targetId = targetsBySlot[weapon.slotIndex]?.targetId ?: snapshot.combat?.sharedTargetId
             val target = targetId?.let(shipsById::get)
@@ -58,5 +115,63 @@ class CombatPresentation(snapshot: RenderSnapshot, armedSlots: Set<Int> = emptyS
                 inRange = distance != null && distance <= weapon.range,
             )
         }
+        slotPips = slots.mapIndexed { ordinal, slot ->
+            CombatSlotPipPresentation(
+                ordinal = ordinal,
+                slotIndex = slot.slotIndex,
+                color = if (slot.armed) {
+                    CombatPresentationColor.ARMED.rgba
+                } else {
+                    CombatPresentationColor.OUT_OF_RANGE.rgba
+                },
+                targetColor = when {
+                    slot.targetId == null -> null
+                    slot.inRange -> CombatPresentationColor.IN_RANGE.rgba
+                    else -> CombatPresentationColor.OUT_OF_RANGE.rgba
+                },
+            )
+        }
+        targetMarkers = snapshot.ships.mapNotNull { ship ->
+            val targetedSlots = slots.filter { it.targetId == ship.id }
+            if (targetedSlots.isEmpty()) return@mapNotNull null
+            CombatTargetMarkerPresentation(
+                shipId = ship.id,
+                position = ship.position,
+                color = CombatPresentationColor.SELECTED.rgba,
+                digits = targetedSlots.map { slot ->
+                    CombatTargetDigitPresentation(
+                        slotIndex = slot.slotIndex,
+                        color = if (slot.inRange) {
+                            CombatPresentationColor.IN_RANGE.rgba
+                        } else {
+                            CombatPresentationColor.OUT_OF_RANGE.rgba
+                        },
+                    )
+                },
+            )
+        }
+        rangeRings = slots.filter { it.armed }.map { slot ->
+            CombatRangeRingPresentation(
+                slotIndex = slot.slotIndex,
+                center = requireNotNull(player).position,
+                radius = slot.range.toFloat(),
+                color = CombatPresentationColor.ARMED.rgba,
+            )
+        }
+        beams = activeShots.filter { it.ageTicks < BEAM_DURATION_TICKS }.map { active ->
+            CombatBeamPresentation(
+                volleyIndex = active.shot.volleyIndex,
+                targetId = active.shot.targetId,
+                from = active.shot.from,
+                to = active.shot.to,
+                color = CombatPresentationColor.SELECTED.rgba.copy(
+                    alpha = (1f - active.ageTicks / BEAM_DURATION_TICKS).coerceIn(0f, 1f),
+                ),
+            )
+        }
+    }
+
+    private companion object {
+        const val BEAM_DURATION_TICKS = 8f
     }
 }

@@ -84,6 +84,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val program: Int
     private val cube: GpuMesh
     private val sphere: GpuMesh
+    private val overlay: CombatGlOverlay
     private val modelLocation: Int
     private val viewLocation: Int
     private val projectionLocation: Int
@@ -123,6 +124,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             program = createProgram()
             cube = GpuMesh(Mesh.cube())
             sphere = GpuMesh(Mesh.sphere())
+            overlay = CombatGlOverlay()
             modelLocation = uniformLocation("uModel")
             viewLocation = uniformLocation("uView")
             projectionLocation = uniformLocation("uProjection")
@@ -142,7 +144,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
 
     fun pollEvents() = glfwPollEvents()
 
-    fun draw(snapshot: RenderSnapshot?, camera: OrbitCamera) {
+    fun draw(snapshot: RenderSnapshot?, camera: OrbitCamera, combatModel: CombatPresentation?) {
         val width = IntArray(1)
         val height = IntArray(1)
         glfwGetFramebufferSize(window, width, height)
@@ -152,7 +154,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
 
         if (snapshot != null && width[0] > 0 && height[0] > 0) {
             val target = snapshot.ships.firstOrNull { it.player }
-                ?.let { Vector3f(it.position.x / WORLD_SCALE, 0f, -it.position.y / WORLD_SCALE) }
+                ?.let { Vector3f(it.position.x / SceneGeometry.WORLD_SCALE, 0f, -it.position.y / SceneGeometry.WORLD_SCALE) }
                 ?: Vector3f()
             glUseProgram(program)
             setMatrix(viewLocation, camera.view(target))
@@ -160,14 +162,18 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             glUniform3f(lightDirectionLocation, -0.45f, -1f, -0.3f)
 
             snapshot.bodies.forEach { body ->
-                val radius = (body.radius / WORLD_SCALE).coerceAtLeast(0.15f)
+                val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f)
                 val color = when (body.kind) {
                     RenderBodyKind.PLANET -> Vector3f(0.35f, 0.58f, 0.85f)
                     RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
                     RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
                 }
                 val model = Matrix4f()
-                    .translate(body.position.x / WORLD_SCALE, 0f, -body.position.y / WORLD_SCALE)
+                    .translate(
+                        body.position.x / SceneGeometry.WORLD_SCALE,
+                        0f,
+                        -body.position.y / SceneGeometry.WORLD_SCALE,
+                    )
                     .scale(radius)
                 drawMesh(sphere, model, color)
             }
@@ -178,11 +184,12 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                     Vector3f(1f, 0.48f, 0.12f)
                 }
                 val model = Matrix4f()
-                    .translate(ship.position.x / WORLD_SCALE, 0.65f, -ship.position.y / WORLD_SCALE)
+                    .translate(SceneGeometry.shipWorldPosition(ship.position))
                     .rotateY(Math.toRadians(ship.heading).toFloat())
                     .scale(1.2f, 0.5f, 2f)
                 drawMesh(cube, model, color)
             }
+            combatModel?.let { overlay.draw(it, camera, target, width[0], height[0]) }
         }
         glfwSwapBuffers(window)
         frameBenchmark?.record(
@@ -195,6 +202,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     override fun close() {
         if (closed) return
         closed = true
+        overlay.close()
         cube.close()
         sphere.close()
         glDeleteProgram(program)
@@ -292,7 +300,6 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     }
 
     private companion object {
-        const val WORLD_SCALE = 10f
         const val GL_ARRAY_BUFFER = 0x8892
     }
 }
