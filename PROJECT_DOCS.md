@@ -7,9 +7,10 @@ OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest syste
 **Language:** Kotlin 2.1.20  
 **Build System:** Gradle 8.13  
 **Architecture:** Slices (7 slices: core → content → registry → domain → player → session → root) + 63 Gradle-модуля всего, включая внешний рендер `:render-api` / `:render-bridge` / `:render-lwjgl`
-**Tests:** **383** test-файла, **2936** тестов, 0 failures (сверено 2026-11-02 по `TEST-*.xml`)
+**Tests:** **407** test-файлов, **3084** тестов, 0 failures (сверено 2026-11-02 по `TEST-*.xml`)
+**History:** 999 коммитов, 2026-09-17 — 2026-10-31
 
-**v17.0 (2026-11-02):** 63 модуля, 2936 тестов. Ядро отделено от рендера (§5.12 / ADR-002): `GameLoop` в `:slices-session`, `FlightSession` расширен без каст из UI, `:render-api` + `:render-bridge` + `:render-lwjgl` работают; TC-PERF-002 на 30 кораблях пройден.
+**v17.0 (2026-11-02):** 63 модуля, 3084 теста. Ядро отделено от рендера (§5.12 / ADR-002): `GameLoop` в `:slices-session`, `FlightSession` расширен без каст из UI, `:render-api` + `:render-bridge` + `:render-lwjgl` работают; TC-PERF-002 закрыт (30–1000 кораблей с VSync, без VSync — до 40 000).
 **v14.3 (2026-10-21):** 58 модулей, 1461 тестов. INVENTORY шаги 0, 2; combat tests; WeaponFiredEvent fix; TD-219..234.  
 **v14.1 (2026-10-20):** 58 модулей, 1321 тестов. ChatMessage UI (TD-164..TD-218). Slices-архитектура завершена.  
 **v14.0 (2026-10-18):** Фаза 2 завершена. Legacy-квесты удалены (TD-110). Статы, социалка, 7 финалов, ночной лор, EXE собран.  
@@ -425,7 +426,7 @@ src/main/kotlin/org/oncraft/<module>/
 | `:stat-engine` | ✅ | StatEngine, d20 rolls |
 | `:social-model` | ✅ | SocialAction, SocialResult, SocialConfig |
 | `:social-engine` | ✅ | SocialEngine, SocialApplier |
-| **Total** | **~300+** | All modules |
+| **Total** | **~3084** | All modules (сверено 2026-11-02 по `TEST-*.xml`) |
 
 ---
 

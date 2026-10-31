@@ -1,5 +1,24 @@
 # Core Render Separation Implementation Plan
 
+> **Статус на 2026-11-02: ВЫПОЛНЕН.** Все 9 задач закрыты, 13 файлов из
+> `File Structure` существуют в коде. Чекбоксы `- [ ]` ниже не проставлялись
+> по ходу работы — ** не считать их признаком невыполнения**; фактическое
+> состояние — таблица ниже и `docs/render-acceptance.md`.
+>
+> | Задача | Факт в коде |
+> |---|---|
+> | 1. `advanceTime` регрессия | `slices-session/.../AdvanceTimeRegressionTest.kt` |
+> | 2–3. `:render-api` + `SnapshotMapper` | `RenderContract.kt`, `RenderJson.kt`, `SnapshotMapper.kt` |
+> | 4–5. `CommandGate` + TCP | `CommandGate.kt`, `RenderTcpServer.kt` |
+> | 6. headless main | `BridgeRuntime.kt`, `BridgeMain.kt` |
+> | 7. клиент + интерполяция | `RenderClient.kt`, `SnapshotInterpolator.kt` |
+> | 8. OpenGL-сцена | `GlRenderer.kt`, `Mesh.kt`, `OrbitCamera.kt`, `LwjglMain.kt` |
+> | 9. производительность/E2E | `docs/render-acceptance.md`: TC-PERF-001 PASS, TC-INT-001 PASS, TC-PERF-002 закрыт (30/100/250/1000 кораблей), без VSync — до 40 000 кораблей |
+>
+> Открыто после плана: перенос остального Compose UI в headless-клиент,
+> LLM-канал, размер полного JSON-сообщения (лимит 8 388 608 байт достигается
+> раньше 40 000 кораблей при непустом `moduleState`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Запустить реальную систему OnCraft в отдельном Kotlin + LWJGL процессе, не связывая игровое ядро с Compose, OpenGL или сетевым транспортом.
