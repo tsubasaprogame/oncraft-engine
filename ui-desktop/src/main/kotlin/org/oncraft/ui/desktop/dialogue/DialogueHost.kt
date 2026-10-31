@@ -6,24 +6,24 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.core.errors.Result
-import org.oncraft.dialogue.model.DialogueAction
+import org.oncraft.dialogue.model.DialogueChoice
 import org.oncraft.player.model.PlayerState
 import org.oncraft.ui.desktop.DialogueScreen
 
 /**
- * TD-73: вынесено из Main.kt.
- *
- * TD-21.6-f: хост рендера диалога.
- * Используется из `is Screen.Dialogue ->` (fallback) и будет использован
- * из `is Screen.Facility ->` (inline overlay поверх FacilityScreen).
- * Поведение — извлечено из исходного блока is Screen.Dialogue без изменений.
+ * Тонкий Compose-адаптер над InteractionSession для экрана и inline overlay.
  */
 @Composable
 internal fun DialogueHost(
@@ -42,94 +42,117 @@ internal fun DialogueHost(
     onBack: () -> Unit,
 ) {
     val de = root.domain.dialogueEngine
-    val registry = root.registry.dialogue
-    val dialogue = registry.get(dialogueId)
+    val interactions = root.session.interactions
+    val dialogue = root.registry.dialogue.get(dialogueId)
+    var failure by remember(dialogueId) { mutableStateOf<String?>(null) }
 
     if (dialogue == null) {
-        Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Text("Dialogue not found: $dialogueId", color = Color.Red)
-        }
-    } else {
-        LaunchedEffect(dialogueId) {
-            // ACTIVITY Фаза 4b: идентификатор из единого источника,
-            // а не литерал: в коопе диалог должен открываться от своего имени.
-            val r = de.start(dialogueId, npcId, root.domain.multiplayerEngine.localPlayerId)
-            if (r is Result.Success) {
-                onSessionCreated(r.value.sessionId)
-            }
-        }
+        DialogueFailure("Dialogue not found: $dialogueId")
+        return
+    }
 
-        val sid = sessionId
-        if (sid == null) {
-            Box(Modifier.fillMaxSize(), Alignment.Center) {
-                CircularProgressIndicator()
+    LaunchedEffect(dialogueId) {
+        when (val result = interactions.startDialogue(dialogueId, npcId)) {
+            is Result.Success -> {
+                failure = null
+                onSessionCreated(result.value.sessionId)
             }
-        } else {
-            val session = de.getSession(sid)
-            if (session == null) {
-                Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    Text("Session lost", color = Color.Red)
-                }
-            } else {
-                val context = org.oncraft.dialogue.engine.DialogueContext(
-                    activeActivityIds = player?.activities?.active?.keys?.toSet() ?: emptySet(),
-                    readyToTurnInActivityIds = player?.activities?.active?.values
-                        ?.filter { it.readyToTurnIn }
-                        ?.map { it.activityId }
-                        ?.toSet() ?: emptySet(),
-                )
-                val choices = de.getActiveChoices(sid, context)
-                val node = session.dialogue.findNode(session.state.currentNodeId)
-                if (node != null) {
-                    key(tick) {
-                        DialogueScreen(
-                            dialogueTitle = session.dialogue.title,
-                            currentNode = node,
-                            availableChoices = choices,
-                            onChoiceClick = { choiceId ->
-                                scope.launch {
-                                    val r = de.selectChoice(sid, choiceId, context)
-                                    if (r is Result.Success) {
-                                        val exec = r.value
-                                        exec.executedActions.forEach { action ->
-                                            val applyResult = when (action) {
-                                                is DialogueAction.StartActivity -> {
-                                                    root.session.activitySlices.accept(action.activityId)
-                                                    Result.Success(Unit)
-                                                }
-                                                is DialogueAction.CompleteActivity -> {
-                                                    root.session.activitySlices.completeTurnIn(action.activityId)
-                                                    Result.Success(Unit)
-                                                }
-                                                else -> root.session.dialogueActionApplier.apply(action)
-                                            }
-                                            if (applyResult is Result.Failure) {
-                                                System.err.println("[Dialogue] apply failed: ${applyResult.error.message}")
-                                            }
-                                        }
+            is Result.Failure -> {
+                failure = result.error.message ?: "Dialogue start failed"
+                System.err.println("[Dialogue] start failed: ${result.error.message}")
+            }
+        }
+    }
+
+    failure?.let {
+        DialogueFailure(it)
+        return
+    }
+
+    val sid = sessionId
+    if (sid == null) {
+        DialogueLoading()
+        return
+    }
+
+    val session = de.getSession(sid)
+    if (session == null) {
+        DialogueFailure("Session lost")
+        return
+    }
+
+    val choicesResult by produceState<Result<List<DialogueChoice>>?>(
+        initialValue = null,
+        sid,
+        tick,
+        player,
+    ) {
+        value = interactions.dialogueChoices(sid)
+    }
+    when (val result = choicesResult) {
+        null -> DialogueLoading()
+        is Result.Failure -> DialogueFailure(result.error.message ?: "Dialogue choices failed")
+        is Result.Success -> {
+            val node = session.dialogue.findNode(session.state.currentNodeId)
+            if (node != null) {
+                key(tick) {
+                    DialogueScreen(
+                        dialogueTitle = session.dialogue.title,
+                        currentNode = node,
+                        availableChoices = result.value,
+                        onChoiceClick = { choiceId ->
+                            scope.launch {
+                                when (val selected = interactions.chooseDialogue(sid, choiceId)) {
+                                    is Result.Success -> {
+                                        failure = null
                                         onPlayerRefresh()
-                                        if (exec.nextNodeId == null) {
-                                            de.closeSession(sid)
+                                        if (selected.value.nextNodeId == null) {
                                             onSessionCleared()
                                             onBack()
                                         } else {
                                             onTickAdvance()
                                         }
-                                    } else {
-                                        System.err.println("[Dialogue] select failed")
+                                    }
+                                    is Result.Failure -> {
+                                        failure = selected.error.message ?: "Dialogue choice failed"
+                                        System.err.println("[Dialogue] select failed: ${selected.error.message}")
                                     }
                                 }
-                            },
-                            onClose = {
-                                de.closeSession(sid)
-                                onSessionCleared()
-                                onBack()
-                            },
-                            messages = messages,
-                        )
-                    }
+                            }
+                        },
+                        onClose = {
+                            scope.launch {
+                                when (val closed = interactions.closeDialogue(sid)) {
+                                    is Result.Success -> {
+                                        failure = null
+                                        onSessionCleared()
+                                        onBack()
+                                    }
+                                    is Result.Failure -> {
+                                        failure = closed.error.message ?: "Dialogue close failed"
+                                        System.err.println("[Dialogue] close failed: ${closed.error.message}")
+                                    }
+                                }
+                            }
+                        },
+                        messages = messages,
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DialogueLoading() {
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun DialogueFailure(message: String) {
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        Text(message, color = Color.Red)
     }
 }
