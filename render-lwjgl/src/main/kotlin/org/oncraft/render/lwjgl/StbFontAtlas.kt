@@ -18,7 +18,7 @@ import java.nio.ByteBuffer
 private const val ATLAS_SIZE = 1024
 private const val REPLACEMENT_CODE_POINT = 0xFFFD
 
-private data class BakedGlyph(
+internal data class BakedGlyph(
     val advance: Float,
     val xOffset: Float,
     val yOffset: Float,
@@ -125,23 +125,27 @@ class StbFontAtlas private constructor(
             require(bakedSize.isFinite() && bakedSize > 0f) { "Baked size must be finite and positive" }
             val bytes = StbFontAtlas::class.java.getResourceAsStream(resourcePath)?.use { it.readAllBytes() }
                 ?: throw IllegalArgumentException("Font resource not found: $resourcePath")
-            val fontData = memAlloc(bytes.size)
-            val pixelData = memAlloc(ATLAS_SIZE * ATLAS_SIZE)
-            val fontInfo = STBTTFontinfo.malloc()
+            var fontData: ByteBuffer? = null
+            var pixelData: ByteBuffer? = null
+            var fontInfo: STBTTFontinfo? = null
+            var ownershipTransferred = false
             try {
-                fontData.put(bytes).flip()
-                memSet(pixelData, 0)
-                check(stbtt_InitFont(fontInfo, fontData)) { "Invalid TrueType font: $resourcePath" }
-                val glyphs = packGlyphs(fontData, pixelData, fontInfo, bakedSize)
-                MemoryStack.stackPush().use { stack ->
+                val data = memAlloc(bytes.size).also { fontData = it }
+                val pixels = memAlloc(ATLAS_SIZE * ATLAS_SIZE).also { pixelData = it }
+                val info = STBTTFontinfo.malloc().also { fontInfo = it }
+                data.put(bytes).flip()
+                memSet(pixels, 0)
+                check(stbtt_InitFont(info, data)) { "Invalid TrueType font: $resourcePath" }
+                val glyphs = packGlyphs(data, pixels, bakedSize)
+                val atlas = MemoryStack.stackPush().use { stack ->
                     val ascent = stack.mallocInt(1)
                     val descent = stack.mallocInt(1)
                     val lineGap = stack.mallocInt(1)
-                    stbtt_GetFontVMetrics(fontInfo, ascent, descent, lineGap)
-                    return StbFontAtlas(
-                        fontData = fontData,
-                        pixelData = pixelData,
-                        fontInfo = fontInfo,
+                    stbtt_GetFontVMetrics(info, ascent, descent, lineGap)
+                    StbFontAtlas(
+                        fontData = data,
+                        pixelData = pixels,
+                        fontInfo = info,
                         glyphs = glyphs,
                         bakedSize = bakedSize,
                         ascent = ascent.get(0),
@@ -149,25 +153,30 @@ class StbFontAtlas private constructor(
                         lineGap = lineGap.get(0),
                     )
                 }
-            } catch (failure: Throwable) {
-                fontInfo.free()
-                memFree(fontData)
-                memFree(pixelData)
-                throw failure
+                ownershipTransferred = true
+                return atlas
+            } finally {
+                if (!ownershipTransferred) {
+                    fontInfo?.free()
+                    pixelData?.let(::memFree)
+                    fontData?.let(::memFree)
+                }
             }
         }
 
-        private fun packGlyphs(
+        internal fun packGlyphs(
             fontData: ByteBuffer,
             pixelData: ByteBuffer,
-            fontInfo: STBTTFontinfo,
             bakedSize: Float,
+            packEnd: (STBTTPackContext) -> Unit = ::stbtt_PackEnd,
         ): Map<Int, BakedGlyph> {
             val context = STBTTPackContext.malloc()
+            var packBegun = false
             try {
                 check(stbtt_PackBegin(context, pixelData, ATLAS_SIZE, ATLAS_SIZE, 0, 1)) {
                     "Unable to initialize font atlas"
                 }
+                packBegun = true
                 val result = linkedMapOf<Int, BakedGlyph>()
                 listOf(
                     32 to 95,
@@ -198,11 +207,14 @@ class StbFontAtlas private constructor(
                         packed.free()
                     }
                 }
-                stbtt_PackEnd(context)
                 check(REPLACEMENT_CODE_POINT in result)
                 return result
             } finally {
-                context.free()
+                try {
+                    if (packBegun) packEnd(context)
+                } finally {
+                    context.free()
+                }
             }
         }
     }
