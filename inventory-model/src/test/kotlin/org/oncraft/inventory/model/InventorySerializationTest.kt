@@ -51,4 +51,29 @@ class InventorySerializationTest {
         assertEquals(1, restored.size)
         assertEquals(5, restored.totalCount("potion"))
     }
+
+    @Test
+    fun `round-trip preserves installed instance ids`() {
+        val cargo = ItemFactory.create("potion", count = 2)
+        val installed = ItemFactory.create("sword", count = 1)
+        val original = Inventory.EMPTY.add(cargo).putInstalled(installed)
+
+        val restored = mapper.readValue(
+            mapper.writeValueAsString(original),
+            Inventory::class.java
+        )
+
+        assertEquals(original, restored)
+        assertEquals(setOf(installed.id), restored.installedInstanceIds)
+        assertTrue(restored.isInstalled(installed.id))
+        assertEquals(listOf(cargo), restored.all())
+    }
+
+    @Test
+    fun `legacy json without installed ids defaults to no reservations`() {
+        val restored = mapper.readValue("""{"slots":{}}""", Inventory::class.java)
+
+        assertEquals(Inventory.EMPTY, restored)
+        assertTrue(restored.installedInstanceIds.isEmpty())
+    }
 }

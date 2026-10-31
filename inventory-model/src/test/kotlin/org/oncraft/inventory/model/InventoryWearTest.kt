@@ -84,4 +84,35 @@ class InventoryWearTest {
         assertEquals(1, inv.all().size, "совместимые модули складываются в стак")
         assertEquals(2, inv.all().single().count)
     }
+
+    @Test
+    fun `wear reduces durability of an installed item`() {
+        val inv = Inventory.EMPTY.putInstalled(module("i1", durability = 10))
+
+        val worn = inv.wear("i1", 3)
+
+        assertEquals(7, worn.find("i1")!!.durability)
+        assertTrue(worn.isInstalled("i1"))
+        assertTrue(worn.all().isEmpty())
+    }
+
+    @Test
+    fun `initializeDurability fills only missing durability`() {
+        val uninitialized = ItemInstance.single("new", "laser_mk1")
+        val initialized = module("used", durability = 4)
+        val inv = Inventory.EMPTY.add(uninitialized).add(initialized)
+
+        val after = inv.initializeDurability("new", 10)
+            .initializeDurability("used", 10)
+
+        assertEquals(10, after.find("new")!!.durability)
+        assertEquals(4, after.find("used")!!.durability)
+    }
+
+    @Test
+    fun `initializeDurability leaves a missing instance untouched`() {
+        val inv = inventory(module("i1"))
+
+        assertEquals(inv, inv.initializeDurability("missing", 10))
+    }
 }
