@@ -1,6 +1,11 @@
 package org.oncraft.app.slices.session.location
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.oncraft.app.system.SystemSession
 import org.oncraft.core.errors.Result
@@ -320,12 +325,30 @@ class LocationTransitionServiceTest {
         assertEquals(1, f.events.all().filterIsInstance<PlanetTookOffEvent>().size)
     }
 
+    @Test
+    fun `location calls are serialized by the supplied transition mutex`() = runBlocking {
+        val mutex = Mutex()
+        val f = fixture(playerX = 510, transitionMutex = mutex)
+        f.service.completeLanding("earth").getOrThrow()
+        f.service.enterFacility("earth_spaceport").getOrThrow()
+
+        val pending = mutex.withLock {
+            val call = async(start = CoroutineStart.UNDISPATCHED) { f.service.leaveFacility() }
+            assertTrue(!call.isCompleted)
+            call
+        }
+
+        withTimeout(1_000) { pending.await().getOrThrow() }
+        assertNull(f.current().currentFacilityId)
+    }
+
     private suspend fun fixture(
         playerX: Int = 900,
         includePlayer: Boolean = true,
         currentSystemId: String = "sol",
         withEnemy: Boolean = false,
         hasSession: Boolean = true,
+        transitionMutex: Mutex = Mutex(),
     ): Fixture {
         val events = InMemoryEventStore()
         val eventBus = InMemoryEventBus(events)
@@ -363,7 +386,9 @@ class LocationTransitionServiceTest {
             time = GameTime(tick = 7),
             eventBus = eventBus,
         )
-        val service = LocationTransitionService(galaxy) { if (hasSession) session else null }
+        val service = LocationTransitionService(galaxy, transitionMutex = transitionMutex) {
+            if (hasSession) session else null
+        }
         return Fixture(galaxy, session, service, events)
     }
 

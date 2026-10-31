@@ -1,5 +1,7 @@
 package org.oncraft.app.slices.session.location
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
@@ -11,9 +13,25 @@ import org.oncraft.tick.model.GameTime
 
 class LocationTransitionService(
     private val galaxy: GalaxyEngineAPI,
+    private val transitionMutex: Mutex = Mutex(),
     private val sessionLoader: (String) -> FlightSession?,
 ) {
-    suspend fun plan(targetId: String): Result<LandingPlan> {
+    suspend fun plan(targetId: String): Result<LandingPlan> =
+        transitionMutex.withLock { planLocked(targetId) }
+
+    suspend fun completeLanding(targetId: String): Result<GalaxyState> =
+        transitionMutex.withLock { completeLandingLocked(targetId) }
+
+    suspend fun takeoff(): Result<GalaxyState> =
+        transitionMutex.withLock { takeoffLocked() }
+
+    suspend fun enterFacility(facilityId: String): Result<Facility> =
+        transitionMutex.withLock { galaxy.enterFacility(facilityId) }
+
+    suspend fun leaveFacility(): Result<GalaxyState> =
+        transitionMutex.withLock { galaxy.exitFacility() }
+
+    private suspend fun planLocked(targetId: String): Result<LandingPlan> {
         val state = when (val current = currentSpace()) {
             is Result.Failure -> return current
             is Result.Success -> current.value
@@ -46,7 +64,7 @@ class LocationTransitionService(
         )
     }
 
-    suspend fun completeLanding(targetId: String): Result<GalaxyState> {
+    private suspend fun completeLandingLocked(targetId: String): Result<GalaxyState> {
         val state = when (val current = currentSpace()) {
             is Result.Failure -> return current
             is Result.Success -> current.value
@@ -77,7 +95,7 @@ class LocationTransitionService(
         return Result.Success(landed)
     }
 
-    suspend fun takeoff(): Result<GalaxyState> {
+    private suspend fun takeoffLocked(): Result<GalaxyState> {
         val state = when (val current = galaxy.current()) {
             is Result.Failure -> return current
             is Result.Success -> current.value
@@ -91,11 +109,6 @@ class LocationTransitionService(
         session.advanceTime(GameTime.SECONDS_PER_HOUR.toDouble())
         return Result.Success(space)
     }
-
-    suspend fun enterFacility(facilityId: String): Result<Facility> =
-        galaxy.enterFacility(facilityId)
-
-    suspend fun leaveFacility(): Result<GalaxyState> = galaxy.exitFacility()
 
     private suspend fun currentSpace(): Result<GalaxyState> {
         val current = galaxy.current()
