@@ -5,7 +5,10 @@ import org.oncraft.render.api.RenderFacility
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderLocationKind
+import org.oncraft.render.api.RenderPoint
+import org.oncraft.render.api.RenderShip
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.RenderWeapon
 import org.oncraft.render.api.RenderWorldPhase
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -57,6 +60,48 @@ class LocationPresentationTest {
             presentation(kind = RenderLocationKind.FACILITY, facilityId = "beta").title,
         )
     }
+
+    @Test
+    fun `combat slot pips are presented only in space`() {
+        val space = combatPresentationForLocation(combatSnapshot(RenderLocationKind.SPACE))
+
+        assertEquals(listOf(2), space?.slotPips?.map { it.slotIndex })
+        assertNull(combatPresentationForLocation(combatSnapshot(RenderLocationKind.PLANET)))
+        assertNull(combatPresentationForLocation(combatSnapshot(RenderLocationKind.FACILITY)))
+    }
+
+    private fun combatSnapshot(kind: RenderLocationKind) = RenderSnapshot(
+        sequence = 1,
+        tick = 1,
+        systemId = "sol",
+        worldPhase = RenderWorldPhase.PLANNING,
+        ships = listOf(
+            RenderShip(
+                id = "player",
+                player = true,
+                position = RenderPoint(0f, 0f),
+                heading = 0.0,
+                speed = 0.0,
+                hullHp = 100,
+                maxHullHp = 100,
+                shieldHp = 0,
+                maxShieldHp = 0,
+                modelId = "scout",
+                weapons = listOf(
+                    RenderWeapon(
+                        slotIndex = 2,
+                        moduleId = "laser",
+                        damage = 10,
+                        range = 100,
+                        initiative = 1,
+                        damageType = "LASER",
+                    ),
+                ),
+            ),
+        ),
+        bodies = emptyList(),
+        location = RenderLocation(kind = kind),
+    )
 
     private fun presentation(
         tick: Long = 1,

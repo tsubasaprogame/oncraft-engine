@@ -7,6 +7,7 @@ import org.lwjgl.glfw.GLFWErrorCallback
 import org.lwjgl.opengl.GL
 import org.lwjgl.system.MemoryStack
 import org.oncraft.render.api.RenderBodyKind
+import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderSnapshot
 import java.io.Closeable
 import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR
@@ -84,7 +85,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val program: Int
     private val cube: GpuMesh
     private val sphere: GpuMesh
-    private val overlay: CombatGlOverlay
+    private val combatOverlay: CombatGlOverlay
+    private val locationOverlay: LocationGlOverlay
     private val modelLocation: Int
     private val viewLocation: Int
     private val projectionLocation: Int
@@ -124,7 +126,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             program = createProgram()
             cube = GpuMesh(Mesh.cube())
             sphere = GpuMesh(Mesh.sphere())
-            overlay = CombatGlOverlay()
+            combatOverlay = CombatGlOverlay()
+            locationOverlay = LocationGlOverlay()
             modelLocation = uniformLocation("uModel")
             viewLocation = uniformLocation("uView")
             projectionLocation = uniformLocation("uProjection")
@@ -149,7 +152,11 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         val height = IntArray(1)
         glfwGetFramebufferSize(window, width, height)
         glViewport(0, 0, width[0], height[0])
-        glClearColor(0.015f, 0.025f, 0.055f, 1f)
+        if (snapshot?.location?.kind == RenderLocationKind.FACILITY) {
+            glClearColor(0.003f, 0.004f, 0.008f, 1f)
+        } else {
+            glClearColor(0.015f, 0.025f, 0.055f, 1f)
+        }
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
 
         if (snapshot != null && width[0] > 0 && height[0] > 0) {
@@ -161,35 +168,59 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             setMatrix(projectionLocation, camera.projection(width[0].toFloat() / height[0]))
             glUniform3f(lightDirectionLocation, -0.45f, -1f, -0.3f)
 
-            snapshot.bodies.forEach { body ->
-                val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f)
-                val color = when (body.kind) {
-                    RenderBodyKind.PLANET -> Vector3f(0.35f, 0.58f, 0.85f)
-                    RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
-                    RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
+            when (snapshot.location.kind) {
+                RenderLocationKind.SPACE -> {
+                    snapshot.bodies.forEach { body ->
+                        val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f)
+                        val color = when (body.kind) {
+                            RenderBodyKind.PLANET -> Vector3f(0.35f, 0.58f, 0.85f)
+                            RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
+                            RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
+                        }
+                        val model = Matrix4f()
+                            .translate(
+                                body.position.x / SceneGeometry.WORLD_SCALE,
+                                0f,
+                                -body.position.y / SceneGeometry.WORLD_SCALE,
+                            )
+                            .scale(radius)
+                        drawMesh(sphere, model, color)
+                    }
+                    snapshot.ships.forEach { ship ->
+                        val color = if (ship.player) {
+                            Vector3f(0.15f, 0.85f, 1f)
+                        } else {
+                            Vector3f(1f, 0.48f, 0.12f)
+                        }
+                        val model = Matrix4f()
+                            .translate(SceneGeometry.shipWorldPosition(ship.position))
+                            .rotateY(Math.toRadians(ship.heading).toFloat())
+                            .scale(1.2f, 0.5f, 2f)
+                        drawMesh(cube, model, color)
+                    }
+                    combatModel?.let { combatOverlay.draw(it, camera, target, width[0], height[0]) }
                 }
-                val model = Matrix4f()
-                    .translate(
-                        body.position.x / SceneGeometry.WORLD_SCALE,
-                        0f,
-                        -body.position.y / SceneGeometry.WORLD_SCALE,
-                    )
-                    .scale(radius)
-                drawMesh(sphere, model, color)
-            }
-            snapshot.ships.forEach { ship ->
-                val color = if (ship.player) {
-                    Vector3f(0.15f, 0.85f, 1f)
-                } else {
-                    Vector3f(1f, 0.48f, 0.12f)
+                RenderLocationKind.PLANET -> {
+                    snapshot.bodies.firstOrNull { it.id == snapshot.location.planetId }?.let { body ->
+                        val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f) * 4f
+                        val color = when (body.kind) {
+                            RenderBodyKind.PLANET -> Vector3f(0.35f, 0.58f, 0.85f)
+                            RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
+                            RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
+                        }
+                        val model = Matrix4f()
+                            .translate(
+                                body.position.x / SceneGeometry.WORLD_SCALE,
+                                0f,
+                                -body.position.y / SceneGeometry.WORLD_SCALE,
+                            )
+                            .scale(radius)
+                        drawMesh(sphere, model, color)
+                    }
                 }
-                val model = Matrix4f()
-                    .translate(SceneGeometry.shipWorldPosition(ship.position))
-                    .rotateY(Math.toRadians(ship.heading).toFloat())
-                    .scale(1.2f, 0.5f, 2f)
-                drawMesh(cube, model, color)
+                RenderLocationKind.FACILITY -> Unit
             }
-            combatModel?.let { overlay.draw(it, camera, target, width[0], height[0]) }
+            locationOverlay.draw(LocationPresentation(snapshot), width[0], height[0])
         }
         glfwSwapBuffers(window)
         frameBenchmark?.record(
@@ -202,7 +233,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     override fun close() {
         if (closed) return
         closed = true
-        overlay.close()
+        locationOverlay.close()
+        combatOverlay.close()
         cube.close()
         sphere.close()
         glDeleteProgram(program)

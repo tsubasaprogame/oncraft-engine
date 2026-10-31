@@ -3,6 +3,8 @@ package org.oncraft.render.lwjgl
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
+import org.oncraft.render.api.RenderLocationKind
+import org.oncraft.render.api.RenderSnapshot
 import java.util.ArrayDeque
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -10,7 +12,9 @@ import org.lwjgl.glfw.GLFW.GLFW_KEY_1
 import org.lwjgl.glfw.GLFW.GLFW_KEY_9
 import org.lwjgl.glfw.GLFW.GLFW_KEY_A
 import org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE
+import org.lwjgl.glfw.GLFW.GLFW_KEY_L
 import org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE
+import org.lwjgl.glfw.GLFW.GLFW_KEY_T
 import org.lwjgl.glfw.GLFW.GLFW_KEY_X
 import org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT
 import org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT
@@ -24,6 +28,16 @@ import org.lwjgl.glfw.GLFW.glfwSetMouseButtonCallback
 import org.lwjgl.glfw.GLFW.glfwSetScrollCallback
 import org.lwjgl.glfw.GLFW.glfwSetWindowTitle
 
+internal fun combatPresentationForLocation(
+    snapshot: RenderSnapshot,
+    armedSlots: Set<Int> = emptySet(),
+    activeShots: List<ActiveVolleyShot> = emptyList(),
+): CombatPresentation? = if (snapshot.location.kind == RenderLocationKind.SPACE) {
+    CombatPresentation(snapshot, armedSlots, activeShots)
+} else {
+    null
+}
+
 fun main() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
@@ -32,6 +46,7 @@ fun main() {
     val camera = OrbitCamera()
     val interpolator = SnapshotInterpolator()
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
+    val locationInput = LocationInputController { UUID.randomUUID().toString() }
     val volleyTimeline = VolleyTimeline()
     val pendingCommands = ArrayDeque<RenderCommand>()
     val feedback = CommandFeedbackReducer()
@@ -48,7 +63,7 @@ fun main() {
 
     fun send(command: RenderCommand) = sendAll(listOf(command))
 
-    fun updateWindowTitle() {
+    fun updateWindowTitle(snapshot: RenderSnapshot?) {
         val terminalAcks = mutableListOf<Pair<RenderCommand, CommandAck>>()
         val acknowledgements = pendingCommands.iterator()
         while (acknowledgements.hasNext()) {
@@ -58,7 +73,10 @@ fun main() {
             terminalAcks += command to ack
         }
         val title = feedback.reduce(terminalAcks, client.protocolError())
-        if (title != null) glfwSetWindowTitle(renderer.window, title)
+        when {
+            title != null -> glfwSetWindowTitle(renderer.window, title)
+            snapshot != null -> glfwSetWindowTitle(renderer.window, LocationPresentation(snapshot).title)
+        }
     }
 
     glfwSetScrollCallback(renderer.window) { _, _, yOffset ->
@@ -72,23 +90,43 @@ fun main() {
     }
     glfwSetKeyCallback(renderer.window) { _, key, _, action, _ ->
         if (action != GLFW_PRESS) return@glfwSetKeyCallback
-        val combatKey = when (key) {
-            in GLFW_KEY_1..GLFW_KEY_9 -> CombatInputKey.entries.firstOrNull {
-                it.weaponOrdinal == key - GLFW_KEY_1
+        val snapshot = combatInput.snapshot ?: return@glfwSetKeyCallback
+        when (snapshot.location.kind) {
+            RenderLocationKind.SPACE -> {
+                if (key == GLFW_KEY_L) {
+                    locationInput.requestLanding(snapshot)?.let(::send)
+                    return@glfwSetKeyCallback
+                }
+                val combatKey = when (key) {
+                    in GLFW_KEY_1..GLFW_KEY_9 -> CombatInputKey.entries.firstOrNull {
+                        it.weaponOrdinal == key - GLFW_KEY_1
+                    }
+                    GLFW_KEY_A -> CombatInputKey.ARM_ALL
+                    GLFW_KEY_X -> CombatInputKey.CLEAR_TARGETS
+                    GLFW_KEY_ESCAPE -> CombatInputKey.CLEAR_LOCAL
+                    GLFW_KEY_SPACE -> CombatInputKey.START_TURN
+                    else -> null
+                }
+                if (combatKey != null) sendAll(combatInput.onKey(combatKey))
             }
-            GLFW_KEY_A -> CombatInputKey.ARM_ALL
-            GLFW_KEY_X -> CombatInputKey.CLEAR_TARGETS
-            GLFW_KEY_ESCAPE -> CombatInputKey.CLEAR_LOCAL
-            GLFW_KEY_SPACE -> CombatInputKey.START_TURN
-            else -> null
+            RenderLocationKind.PLANET -> when (key) {
+                in GLFW_KEY_1..GLFW_KEY_9 -> {
+                    locationInput.enterFacility(snapshot, key - GLFW_KEY_1 + 1)?.let(::send)
+                }
+                GLFW_KEY_T -> locationInput.takeoff(snapshot)?.let(::send)
+            }
+            RenderLocationKind.FACILITY -> when (key) {
+                GLFW_KEY_ESCAPE -> locationInput.leaveFacility(snapshot)?.let(::send)
+                GLFW_KEY_T -> locationInput.takeoff(snapshot)?.let(::send)
+            }
         }
-        if (combatKey != null) sendAll(combatInput.onKey(combatKey))
     }
     glfwSetMouseButtonCallback(renderer.window) { _, button, action, _ ->
         if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
             return@glfwSetMouseButtonCallback
         }
         val snapshot = combatInput.snapshot ?: return@glfwSetMouseButtonCallback
+        if (snapshot.location.kind != RenderLocationKind.SPACE) return@glfwSetMouseButtonCallback
         val x = DoubleArray(1)
         val y = DoubleArray(1)
         val width = IntArray(1)
@@ -130,11 +168,14 @@ fun main() {
             val snapshot = interpolator.sample(now)
             combatInput.dispatchInput(snapshot, renderer::pollEvents)
             val frameSnapshot = combatInput.snapshot
+            frameSnapshot?.let { current ->
+                locationInput.completeLanding(current)?.let(::send)
+            }
             val combatModel = frameSnapshot?.let {
-                CombatPresentation(it, combatInput.armedSlots, volleyTimeline.sample(now))
+                combatPresentationForLocation(it, combatInput.armedSlots, volleyTimeline.sample(now))
             }
             renderer.draw(frameSnapshot, camera, combatModel)
-            updateWindowTitle()
+            updateWindowTitle(frameSnapshot)
         }
     } finally {
         renderer.close()
