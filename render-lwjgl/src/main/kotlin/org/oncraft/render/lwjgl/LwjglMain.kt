@@ -1,11 +1,8 @@
 package org.oncraft.render.lwjgl
 
-import org.joml.Vector3f
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderProtocolError
-import org.oncraft.render.api.RenderSnapshot
-import org.oncraft.render.api.RenderWorldPhase
 import java.util.ArrayDeque
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -34,12 +31,10 @@ fun main() {
     val renderer = if (benchmark) GlRenderer(1920, 1080) else GlRenderer(1280, 720)
     val camera = OrbitCamera()
     val interpolator = SnapshotInterpolator()
-    val combatInput = CombatInputController { UUID.randomUUID().toString() }
+    val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val volleyTimeline = VolleyTimeline()
     val pendingCommands = ArrayDeque<RenderCommand>()
-    var currentSnapshot: RenderSnapshot? = null
     var lastProtocolError: RenderProtocolError? = null
-    var target = Vector3f()
     var lastMouseX = 0.0
 
     fun send(command: RenderCommand) {
@@ -84,44 +79,23 @@ fun main() {
     }
     glfwSetKeyCallback(renderer.window) { _, key, _, action, _ ->
         if (action != GLFW_PRESS) return@glfwSetKeyCallback
-        val snapshot = currentSnapshot
-        when (key) {
-            in GLFW_KEY_1..GLFW_KEY_9 -> {
-                val weapon = snapshot?.ships?.firstOrNull { it.player }
-                    ?.weapons
-                    .orEmpty()
-                    .sortedBy { it.slotIndex }
-                    .getOrNull(key - GLFW_KEY_1)
-                if (weapon != null) combatInput.toggleWeapon(weapon.slotIndex)
+        val combatKey = when (key) {
+            in GLFW_KEY_1..GLFW_KEY_9 -> CombatInputKey.entries.firstOrNull {
+                it.weaponOrdinal == key - GLFW_KEY_1
             }
-            GLFW_KEY_A -> {
-                if (snapshot == null) combatInput.clearLocal() else combatInput.armAll(snapshot)
-            }
-            GLFW_KEY_X -> {
-                if (snapshot == null) {
-                    combatInput.clearLocal()
-                } else {
-                    sendAll(combatInput.clearTargets(snapshot))
-                }
-            }
-            GLFW_KEY_ESCAPE -> combatInput.clearLocal()
-            GLFW_KEY_SPACE -> {
-                if (snapshot?.worldPhase == RenderWorldPhase.PLANNING) {
-                    send(
-                        RenderCommand(
-                            commandId = UUID.randomUUID().toString(),
-                            kind = RenderCommandKind.START_TURN,
-                        ),
-                    )
-                }
-            }
+            GLFW_KEY_A -> CombatInputKey.ARM_ALL
+            GLFW_KEY_X -> CombatInputKey.CLEAR_TARGETS
+            GLFW_KEY_ESCAPE -> CombatInputKey.CLEAR_LOCAL
+            GLFW_KEY_SPACE -> CombatInputKey.START_TURN
+            else -> null
         }
+        if (combatKey != null) sendAll(combatInput.onKey(combatKey))
     }
     glfwSetMouseButtonCallback(renderer.window) { _, button, action, _ ->
         if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
             return@glfwSetMouseButtonCallback
         }
-        val snapshot = currentSnapshot ?: return@glfwSetMouseButtonCallback
+        val snapshot = combatInput.snapshot ?: return@glfwSetMouseButtonCallback
         val x = DoubleArray(1)
         val y = DoubleArray(1)
         val width = IntArray(1)
@@ -136,12 +110,12 @@ fun main() {
                 y[0],
                 width[0],
                 height[0],
-                target,
+                combatInput.target,
             ) ?: return@glfwSetMouseButtonCallback
-            sendAll(combatInput.assign(targetId, snapshot))
+            sendAll(combatInput.assign(targetId))
             return@glfwSetMouseButtonCallback
         }
-        val ground = camera.screenToGround(x[0], y[0], width[0], height[0], target)
+        val ground = camera.screenToGround(x[0], y[0], width[0], height[0], combatInput.target)
             ?: return@glfwSetMouseButtonCallback
         send(
             RenderCommand(
@@ -155,25 +129,18 @@ fun main() {
 
     try {
         while (!renderer.shouldClose()) {
-            renderer.pollEvents()
             val now = System.nanoTime()
             client.consumeLatestSnapshot()?.let {
                 interpolator.offer(it, now)
                 volleyTimeline.offer(it, now)
             }
             val snapshot = interpolator.sample(now)
-            currentSnapshot = snapshot
-            snapshot?.ships?.firstOrNull { it.player }?.let {
-                target = Vector3f(
-                    it.position.x / SceneGeometry.WORLD_SCALE,
-                    0f,
-                    -it.position.y / SceneGeometry.WORLD_SCALE,
-                )
-            }
-            val combatModel = snapshot?.let {
+            combatInput.dispatchInput(snapshot, renderer::pollEvents)
+            val frameSnapshot = combatInput.snapshot
+            val combatModel = frameSnapshot?.let {
                 CombatPresentation(it, combatInput.armedSlots, volleyTimeline.sample(now))
             }
-            renderer.draw(snapshot, camera, combatModel)
+            renderer.draw(frameSnapshot, camera, combatModel)
             updateWindowTitle()
         }
     } finally {
