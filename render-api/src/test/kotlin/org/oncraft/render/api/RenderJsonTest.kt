@@ -268,6 +268,31 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `location commands survive json round trip`() {
+        val commands = listOf(
+            RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"),
+            RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"),
+            RenderCommand(commandId = "takeoff", kind = RenderCommandKind.TAKEOFF),
+            RenderCommand(commandId = "enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = "spaceport"),
+            RenderCommand(commandId = "leave", kind = RenderCommandKind.LEAVE_FACILITY),
+        )
+
+        val restored = commands.map { RenderJson.decodeCommand(RenderJson.encode(it)) }
+
+        assertEquals(commands, restored)
+        assertEquals(
+            listOf(
+                RenderCommandKind.REQUEST_LANDING,
+                RenderCommandKind.COMPLETE_LANDING,
+                RenderCommandKind.TAKEOFF,
+                RenderCommandKind.ENTER_FACILITY,
+                RenderCommandKind.LEAVE_FACILITY,
+            ),
+            restored.map { it.kind },
+        )
+    }
+
+    @Test
     fun `clear weapon target command does not require target id`() {
         // Arrange
         val json = """

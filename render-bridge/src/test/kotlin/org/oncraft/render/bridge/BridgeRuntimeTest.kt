@@ -297,7 +297,47 @@ class BridgeRuntimeTest {
     }
 
     @Test
-    fun `refresh failure sends protocol error without cached location and retries next drain`() {
+    fun `structurally rejected complete invalidates once and duplicate does not publish again`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(
+            fixture.session,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+        )
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                gate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                val rejected = RenderCommand(commandId = "blank", kind = RenderCommandKind.COMPLETE_LANDING, targetId = " ")
+
+                val rejection = gate.submit(rejected)
+
+                assertEquals("INVALID_TARGET_ID", rejection?.code)
+                assertNull(gate.pendingLanding())
+                drain(runtime)
+                val invalidated = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertNull(invalidated.location.pendingLanding)
+                assertEquals(rejection, gate.submit(rejected))
+                socket.soTimeout = 200
+                drain(runtime)
+                assertNull(runCatching { reader.readLine() }.getOrNull())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `refresh failure reconnect gets no cached location before successful retry`() {
         val fixture = locationFixture()
         runBlocking { fixture.engine.land("earth") }
         val provider = LocationSnapshotProvider(fixture.galaxy)
@@ -329,8 +369,13 @@ class BridgeRuntimeTest {
                 assertEquals("LOCATION_REFRESH_FAILED", error.code)
                 socket.soTimeout = 200
                 assertNull(runCatching { reader.readLine() }.getOrNull())
+            }
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { reconnected ->
+                reconnected.soTimeout = 200
+                val reader = BufferedReader(InputStreamReader(reconnected.getInputStream(), Charsets.UTF_8))
+                assertNull(runCatching { reader.readLine() }.getOrNull())
 
-                socket.soTimeout = 5_000
+                reconnected.soTimeout = 5_000
                 drain(runtime)
                 val retried = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
                 assertEquals("spaceport", retried.location.facilityId)
