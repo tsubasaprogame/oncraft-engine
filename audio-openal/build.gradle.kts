@@ -22,3 +22,12 @@ dependencies {
 java {
     toolchain { languageVersion.set(JavaLanguageVersion.of(17)) }
 }
+
+tasks.register<JavaExec>("openAlSmoke") {
+    group = "verification"
+    description = "Runs opt-in OpenAL native smoke checks"
+    dependsOn("classes")
+    classpath = sourceSets.main.get().runtimeClasspath
+    workingDir = rootDir
+    mainClass.set("org.oncraft.audio.openal.OpenAlSmokeKt")
+}
