@@ -5,7 +5,7 @@ const val RENDER_SCHEMA_VERSION: Int = 1
 enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR }
 enum class RenderWorldPhase { PLANNING, RESOLVING }
 enum class RenderBodyKind { PLANET, MOON, STATION }
-enum class RenderCommandKind { START_TURN, SET_AUTOPILOT }
+enum class RenderCommandKind { START_TURN, SET_AUTOPILOT, START_COMBAT, SET_WEAPON_TARGET, CLEAR_WEAPON_TARGET }
 
 data class RenderPoint(val x: Float, val y: Float)
 
@@ -14,6 +14,42 @@ data class RenderModuleState(
     val moduleId: String,
     val enabled: Boolean,
     val energyAllocation: Int,
+)
+
+data class RenderWeapon(
+    val slotIndex: Int,
+    val moduleId: String,
+    val damage: Int,
+    val range: Int,
+    val initiative: Int,
+    val damageType: String,
+)
+
+data class RenderWeaponTarget(
+    val slotIndex: Int,
+    val targetId: String,
+)
+
+data class RenderShot(
+    val shooterId: String,
+    val targetId: String,
+    val from: RenderPoint,
+    val to: RenderPoint,
+    val damage: Int,
+    val moduleId: String,
+    val slotIndex: Int,
+    val damageType: String,
+    val volleyIndex: Int,
+    val delayTicks: Int,
+)
+
+data class RenderCombat(
+    val turnNumber: Int,
+    val resolutionTicksTotal: Int,
+    val tickRemaining: Int,
+    val sharedTargetId: String?,
+    val weaponTargets: List<RenderWeaponTarget> = emptyList(),
+    val lastShots: List<RenderShot> = emptyList(),
 )
 
 data class RenderShip(
@@ -28,6 +64,8 @@ data class RenderShip(
     val maxShieldHp: Int,
     val modelId: String,
     val modules: List<RenderModuleState>,
+    val weapons: List<RenderWeapon> = emptyList(),
+    val shieldReductionPercent: Int = 0,
 )
 
 data class RenderBody(
@@ -48,6 +86,7 @@ data class RenderSnapshot(
     val worldPhase: RenderWorldPhase,
     val ships: List<RenderShip>,
     val bodies: List<RenderBody>,
+    val combat: RenderCombat? = null,
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 
@@ -57,6 +96,8 @@ data class RenderCommand(
     val kind: RenderCommandKind,
     val x: Int? = null,
     val y: Int? = null,
+    val slotIndex: Int? = null,
+    val targetId: String? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

@@ -71,4 +71,142 @@ class RenderJsonTest {
             RenderJson.decodeServerMessage(RenderJson.encode(command))
         }
     }
+
+    @Test
+    fun `combat snapshot survives json round trip with weapon target and shot order`() {
+        // Arrange
+        val snapshot = RenderSnapshot(
+            sequence = 8,
+            tick = 240,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.RESOLVING,
+            ships = listOf(
+                RenderShip(
+                    id = "player",
+                    player = true,
+                    position = RenderPoint(1f, 2f),
+                    heading = 45.0,
+                    speed = 2.0,
+                    hullHp = 90,
+                    maxHullHp = 100,
+                    shieldHp = 20,
+                    maxShieldHp = 30,
+                    modelId = "scout",
+                    modules = listOf(RenderModuleState(1, "laser_mk1", true, 100)),
+                    weapons = listOf(
+                        RenderWeapon(4, "missile_mk2", 30, 400, 20, "EXPLOSIVE"),
+                        RenderWeapon(1, "laser_mk1", 10, 250, 10, "ENERGY"),
+                    ),
+                    shieldReductionPercent = 25,
+                ),
+            ),
+            bodies = emptyList(),
+            combat = RenderCombat(
+                turnNumber = 3,
+                resolutionTicksTotal = 90,
+                tickRemaining = 45,
+                sharedTargetId = "npc-shared",
+                weaponTargets = listOf(
+                    RenderWeaponTarget(4, "npc-b"),
+                    RenderWeaponTarget(1, "npc-a"),
+                ),
+                lastShots = listOf(
+                    RenderShot(
+                        shooterId = "player",
+                        targetId = "npc-b",
+                        from = RenderPoint(1f, 2f),
+                        to = RenderPoint(8f, 9f),
+                        damage = 30,
+                        moduleId = "missile_mk2",
+                        slotIndex = 4,
+                        damageType = "EXPLOSIVE",
+                        volleyIndex = 1,
+                        delayTicks = 30,
+                    ),
+                    RenderShot(
+                        shooterId = "player",
+                        targetId = "npc-a",
+                        from = RenderPoint(2f, 3f),
+                        to = RenderPoint(5f, 6f),
+                        damage = 10,
+                        moduleId = "laser_mk1",
+                        slotIndex = 1,
+                        damageType = "ENERGY",
+                        volleyIndex = 0,
+                        delayTicks = 0,
+                    ),
+                ),
+            ),
+        )
+
+        // Act
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(snapshot))
+
+        // Assert
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(listOf(4, 1), restored.ships.single().weapons.map { it.slotIndex })
+        assertEquals(listOf(4, 1), restored.combat?.weaponTargets?.map { it.slotIndex })
+        assertEquals(listOf(1, 0), restored.combat?.lastShots?.map { it.volleyIndex })
+    }
+
+    @Test
+    fun `combat commands survive json round trip with slot and target fields`() {
+        // Arrange
+        val commands = listOf(
+            RenderCommand(commandId = "cmd-start", kind = RenderCommandKind.START_COMBAT),
+            RenderCommand(
+                commandId = "cmd-set",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 4,
+                targetId = "npc-b",
+            ),
+            RenderCommand(
+                commandId = "cmd-clear",
+                kind = RenderCommandKind.CLEAR_WEAPON_TARGET,
+                slotIndex = 1,
+            ),
+        )
+
+        // Act
+        val restored = commands.map { RenderJson.decodeCommand(RenderJson.encode(it)) }
+
+        // Assert
+        assertEquals(commands, restored)
+        assertEquals(listOf(null, 4, 1), restored.map { it.slotIndex })
+        assertEquals(listOf(null, "npc-b", null), restored.map { it.targetId })
+    }
+
+    @Test
+    fun `snapshot json without combat fields decodes with compatibility defaults`() {
+        // Arrange
+        val json = """
+            {"schemaVersion":1,"sequence":4,"tick":120,"systemId":"sol","worldPhase":"PLANNING","ships":[{"id":"player","player":true,"position":{"x":1.0,"y":2.0},"heading":45.0,"speed":2.0,"hullHp":90,"maxHullHp":100,"shieldHp":20,"maxShieldHp":30,"modelId":"scout","modules":[]}],"bodies":[],"type":"SNAPSHOT"}
+        """.trimIndent()
+
+        // Act
+        val restored = RenderJson.decodeServerMessage(json)
+
+        // Assert
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(emptyList(), restored.ships.single().weapons)
+        assertEquals(0, restored.ships.single().shieldReductionPercent)
+        assertEquals(null, restored.combat)
+    }
+
+    @Test
+    fun `clear weapon target command does not require target id`() {
+        // Arrange
+        val json = """
+            {"commandId":"cmd-clear","kind":"CLEAR_WEAPON_TARGET","slotIndex":3,"type":"COMMAND"}
+        """.trimIndent()
+
+        // Act
+        val restored = RenderJson.decodeCommand(json)
+
+        // Assert
+        assertEquals(RenderCommandKind.CLEAR_WEAPON_TARGET, restored.kind)
+        assertEquals(3, restored.slotIndex)
+        assertEquals(null, restored.targetId)
+    }
 }
