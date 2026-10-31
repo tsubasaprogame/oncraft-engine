@@ -43,7 +43,7 @@ import org.lwjgl.opengl.GL33C.glShaderSource
 import org.lwjgl.opengl.GL33C.glUniform2f
 import org.lwjgl.opengl.GL33C.glUseProgram
 import org.lwjgl.opengl.GL33C.glVertexAttribPointer
-import org.lwjgl.system.MemoryStack
+import org.lwjgl.system.MemoryUtil
 import java.io.Closeable
 import kotlin.math.cos
 import kotlin.math.sin
@@ -53,6 +53,7 @@ class CombatGlOverlay : Closeable {
     private val vao = glGenVertexArrays()
     private val vbo = glGenBuffers()
     private val viewportLocation = glGetUniformLocation(program, "uViewport")
+    private var uploadBuffer = MemoryUtil.memAllocFloat(6 * 256)
     private var closed = false
 
     init {
@@ -104,10 +105,12 @@ class CombatGlOverlay : Closeable {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         glBindVertexArray(vao)
         glBindBuffer(GL_ARRAY_BUFFER, vbo)
-        MemoryStack.stackPush().use { stack ->
-            val vertices = stack.mallocFloat(batch.size).put(batch.values, 0, batch.size).flip()
-            glBufferData(GL_ARRAY_BUFFER, vertices, GL_DYNAMIC_DRAW)
+        if (uploadBuffer.capacity() < batch.size) {
+            MemoryUtil.memFree(uploadBuffer)
+            uploadBuffer = MemoryUtil.memAllocFloat(batch.size)
         }
+        val vertices = uploadBuffer.clear().put(batch.values, 0, batch.size).flip()
+        glBufferData(GL_ARRAY_BUFFER, vertices, GL_DYNAMIC_DRAW)
         glDrawArrays(GL_TRIANGLES, 0, batch.size / 6)
         glBindVertexArray(0)
         glDisable(GL_BLEND)
@@ -118,6 +121,7 @@ class CombatGlOverlay : Closeable {
     override fun close() {
         if (closed) return
         closed = true
+        MemoryUtil.memFree(uploadBuffer)
         glDeleteBuffers(vbo)
         glDeleteVertexArrays(vao)
         glDeleteProgram(program)
