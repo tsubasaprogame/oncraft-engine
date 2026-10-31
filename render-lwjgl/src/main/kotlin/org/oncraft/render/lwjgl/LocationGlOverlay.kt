@@ -52,6 +52,7 @@ class LocationGlOverlay : Closeable {
     private val vao = glGenVertexArrays()
     private val vbo = glGenBuffers()
     private val viewportLocation = glGetUniformLocation(program, "uViewport")
+    private val batch = VertexBatch()
     private var uploadBuffer = MemoryUtil.memAllocFloat(6 * 256)
     private var closed = false
 
@@ -67,7 +68,7 @@ class LocationGlOverlay : Closeable {
 
     fun draw(model: LocationPresentation, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
-        val batch = VertexBatch()
+        batch.clear()
         model.landingProgress?.let { progress ->
             val barWidth = min(width - 32f, 360f).coerceAtLeast(0f)
             val left = (width - barWidth) / 2f
@@ -209,6 +210,10 @@ class LocationGlOverlay : Closeable {
             private set
         var size = 0
             private set
+
+        fun clear() {
+            size = 0
+        }
 
         fun vertex(x: Float, y: Float, color: CombatRgba) {
             ensureCapacity(size + 6)
