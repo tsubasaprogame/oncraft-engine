@@ -50,6 +50,10 @@ tasks.named<JavaExec>("run") {
     }
 }
 
+tasks.test {
+    systemProperty("oncraft.projectRoot", rootProject.projectDir.absolutePath)
+}
+
 dependencies {
     api(project(":render-api"))
     api(project(":slices-root"))
