@@ -38,6 +38,32 @@ import org.oncraft.ui.desktop.world.SystemViewState
 import org.oncraft.ui.desktop.world.TransferNotice
 import org.oncraft.ui.desktop.world.AppShellState
 
+internal suspend fun planLandingTransition(
+    transitions: org.oncraft.app.slices.session.location.LocationTransitionService,
+    targetId: String,
+    navState: NavigationState,
+    onSuccess: () -> Unit,
+    onFailure: (String) -> Unit,
+) {
+    when (val result = transitions.plan(targetId)) {
+        is Result.Success -> {
+            navState.planLanding(result.value.targetId, result.value.parentPlanetId)
+            onSuccess()
+        }
+        is Result.Failure -> onFailure(result.error.message ?: "Landing planning failed")
+    }
+}
+
+internal fun chargeSystemEntryTime(
+    fromSystemId: String,
+    systemId: String,
+    target: FlightSession,
+): Long? {
+    if (fromSystemId == systemId) return null
+    target.advanceTime(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble())
+    return target.gameTime.tick
+}
+
 /**
  * Экран системы: карта, бой, прицеливание оружием и сканер.
  *
@@ -59,6 +85,7 @@ import org.oncraft.ui.desktop.world.AppShellState
  *   в домене и не является Compose-состоянием, поэтому без явного чтения
  *   бейджи оружия остались бы на старом плане.
  */
+
 @Composable
 internal fun SystemScreenHost(
     root: RootSlices,
@@ -160,13 +187,12 @@ internal fun SystemScreenHost(
                     )
                 }
                 navState.leavePlanet()
-                // c.2.6: 1 час игрового времени за прыжок.
-                // `time` больше не в FlightSession: час начисляется через advanceTime —
-                // без прогона логического тика (иначе прыжок прокручивал бы бой и NPC).
+                // Только настоящий гиперпрыжок стоит час; возврат с планеты — нет.
                 root.session.sessionLoader(systemId)?.let { target ->
-                    target.advanceTime(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble())
-                    appState.hudTimeTick = target.gameTime.tick
-                    onPaused(true)
+                    chargeSystemEntryTime(fromSystemId, systemId, target)?.let { tick ->
+                        appState.hudTimeTick = tick
+                        onPaused(true)
+                    }
                 }
             }
         }
@@ -448,35 +474,22 @@ internal fun SystemScreenHost(
             },
             worldPhase = sysSession.worldPhase,
             // TD-65 §2: «Сесть» из RMB-меню.
-            // Сначала ставим автопилот к цели — иначе canLand никогда не станет true
-            // (он проверяет расстояние) и корабль просто стоит на месте.
             onLandRequest = { targetId ->
-                val parentId = sysSession.map.planets
-                    .firstOrNull { p -> p.findMoon(targetId) != null }?.id
-                val sysNow = sysSession
-                // Посадка в ЛЮБУЮ точку зоны (2026-10-26): автопилот ведём
-                // в точку ВНУТРИ ленд-зоны, а не в центр планеты и не на границу.
-                //
-                // Через `setAutopilotTarget` (а не `combatSetWaypoint`):
-                // `combatSetWaypoint` — боевой путь, он сбрасывается при
-                // смене фазы боя и не двигает корабль в PLANNING, из-за чего
-                // автопилот «не работал» вовсе.
-                val landingPoint = sysNow.nearestLandingPoint(targetId)
-                if (landingPoint != null) {
-                    sysNow.setAutopilotTarget(
-                        org.oncraft.entity.model.Coordinates(
-                            landingPoint.x,
-                            landingPoint.y,
-                        )
+                scope.launch {
+                    val wasPlanning = sysSession.worldPhase == org.oncraft.session.api.WorldPhase.PLANNING
+                    planLandingTransition(
+                        transitions = root.session.locationTransitions,
+                        targetId = targetId,
+                        navState = navState,
+                        onSuccess = {
+                            org.oncraft.ui.desktop.combat.resumeAfterTurnStart(wasPlanning) {
+                                onPaused(false)
+                            }
+                            appState.refreshPlayer()
+                        },
+                        onFailure = { message -> System.err.println("[Land] plan failed: $message") },
                     )
-                    org.oncraft.ui.desktop.combat.resumeAfterTurnStart(
-                        sysNow.startTurn() is Result.Success,
-                    ) { onPaused(false) }
-                } else {
-                    sysSession.setAutopilotTargetById(targetId)
                 }
-                navState.planLanding(targetId, parentId)
-                appState.refreshPlayer()
             },
             onScanRequest = { targetId -> qState.scanTargetId = targetId },
         )
