@@ -3,8 +3,10 @@ plugins {
 }
 dependencies {
     implementation(project(":core"))
-    // c.8.7: mp3spi для MP3-музыки. WAV загружается с обходом этого SPI (см. loadStream).
-    implementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(libs.junit.jupiter)
 }
 java {
     toolchain { languageVersion.set(JavaLanguageVersion.of(17)) }
