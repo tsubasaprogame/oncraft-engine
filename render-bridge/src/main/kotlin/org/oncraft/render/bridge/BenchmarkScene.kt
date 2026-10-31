@@ -28,6 +28,7 @@ object BenchmarkScene {
                     y = (index / columns) * SPACING,
                 ),
                 modules = emptyList(),
+                weapons = emptyList(),
             )
         }
         return snapshot.copy(ships = snapshot.ships + additional)

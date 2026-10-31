@@ -6,6 +6,7 @@ import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShip
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.RenderWeapon
 import org.oncraft.render.api.RenderWorldPhase
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -102,6 +103,23 @@ class BenchmarkSceneTest {
         assertEquals(1, result.ships.first().modules.size)
         assertEquals(1, source.ships.first().modules.size)
         assertEquals(true, result.ships.drop(1).all { it.modules.isEmpty() })
+    }
+
+    @Test
+    fun `synthetic ships do not inherit resolved player weapons`() {
+        // Arrange
+        val player = snapshot().ships.first().copy(
+            weapons = listOf(RenderWeapon(7, "missile_mk2", 30, 400, 20, "EXPLOSIVE")),
+        )
+        val source = snapshot().copy(ships = listOf(player))
+
+        // Act
+        val result = BenchmarkScene.withShipCount(source, 30)
+
+        // Assert
+        assertEquals(1, result.ships.first().weapons.size)
+        assertEquals(1, source.ships.first().weapons.size)
+        assertEquals(true, result.ships.drop(1).all { it.weapons.isEmpty() })
     }
 
     private fun snapshot(): RenderSnapshot = RenderSnapshot(

@@ -1,17 +1,25 @@
 package org.oncraft.render.bridge
 
+import org.oncraft.combat.model.NoOpWeaponResolver
+import org.oncraft.combat.model.WeaponResolver
 import org.oncraft.render.api.RenderBody
 import org.oncraft.render.api.RenderBodyKind
+import org.oncraft.render.api.RenderCombat
 import org.oncraft.render.api.RenderModuleState
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShip
+import org.oncraft.render.api.RenderShot
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.RenderWeapon
+import org.oncraft.render.api.RenderWeaponTarget
 import org.oncraft.render.api.RenderWorldPhase
 import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
 
 /** Converts domain state at one tick boundary; performs no I/O or simulation. */
-class SnapshotMapper {
+class SnapshotMapper(
+    private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
+) {
     private var nextSequence = 1L
 
     fun map(session: FlightSession): RenderSnapshot {
@@ -56,9 +64,10 @@ class SnapshotMapper {
         }
         val ships = session.state.ships.values.sortedBy { it.shipId }.map { ship ->
             val position = ship.positionFloat
+            val player = ship.shipId == session.playerShipId
             RenderShip(
                 id = ship.shipId,
-                player = ship.shipId == session.playerShipId,
+                player = player,
                 position = RenderPoint(position.first, position.second),
                 heading = ship.heading,
                 speed = ship.speed,
@@ -70,6 +79,47 @@ class SnapshotMapper {
                 modules = ship.ship.slots.mapNotNull { slot ->
                     val id = slot.moduleId ?: slot.moduleInstanceId ?: return@mapNotNull null
                     RenderModuleState(slot.index, id, slot.enabled, slot.energyAllocation)
+                },
+                weapons = if (player) {
+                    weaponResolver.weaponsFor(ship.ship).map { weapon ->
+                        RenderWeapon(
+                            slotIndex = weapon.slotIndex,
+                            moduleId = weapon.moduleId,
+                            damage = weapon.damage,
+                            range = weapon.range,
+                            initiative = weapon.initiative,
+                            damageType = weapon.damageType,
+                        )
+                    }
+                } else {
+                    emptyList()
+                },
+                shieldReductionPercent = ship.ship.stats["shieldReduction"] ?: 0,
+            )
+        }
+        val combat = session.combatState?.let { state ->
+            val plan = state.planFor(session.playerShipId)
+            RenderCombat(
+                turnNumber = state.turnNumber,
+                resolutionTicksTotal = state.resolutionTicksTotal,
+                tickRemaining = state.tickRemaining,
+                sharedTargetId = plan.target,
+                weaponTargets = plan.weaponTargets.map { (slotIndex, targetId) ->
+                    RenderWeaponTarget(slotIndex, targetId)
+                },
+                lastShots = state.lastShots.map { shot ->
+                    RenderShot(
+                        shooterId = shot.shooterId,
+                        targetId = shot.targetId,
+                        from = RenderPoint(shot.fromX, shot.fromY),
+                        to = RenderPoint(shot.toX, shot.toY),
+                        damage = shot.damage,
+                        moduleId = shot.moduleId,
+                        slotIndex = shot.slotIndex,
+                        damageType = shot.damageType,
+                        volleyIndex = shot.volleyIndex,
+                        delayTicks = shot.delayTicks,
+                    )
                 },
             )
         }
@@ -84,6 +134,7 @@ class SnapshotMapper {
             },
             ships = ships,
             bodies = bodies,
+            combat = combat,
         )
     }
 }
