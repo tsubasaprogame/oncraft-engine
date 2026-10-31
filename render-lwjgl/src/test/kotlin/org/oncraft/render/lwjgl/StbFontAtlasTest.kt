@@ -43,4 +43,29 @@ class StbFontAtlasTest {
         assertFailsWith<IllegalStateException> { atlas.glyph('А'.code) }
         assertFailsWith<IllegalStateException> { atlas.pixels }
     }
+
+    @Test
+    fun `failed range packing finalizes pack state exactly once`() {
+        val bytes = StbFontAtlasTest::class.java.getResourceAsStream("/fonts/NotoSans-Regular.ttf")!!
+            .use { it.readAllBytes() }
+        val fontData = org.lwjgl.system.MemoryUtil.memAlloc(bytes.size)
+        val pixelData = org.lwjgl.system.MemoryUtil.memAlloc(1024 * 1024)
+        try {
+            fontData.put(bytes).flip()
+            org.lwjgl.system.MemoryUtil.memSet(pixelData, 0)
+            var packEndCalls = 0
+
+            assertFailsWith<IllegalStateException> {
+                StbFontAtlas.packGlyphs(fontData, pixelData, 4096f) { context ->
+                    packEndCalls++
+                    org.lwjgl.stb.STBTruetype.stbtt_PackEnd(context)
+                }
+            }
+
+            assertEquals(1, packEndCalls)
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(pixelData)
+            org.lwjgl.system.MemoryUtil.memFree(fontData)
+        }
+    }
 }
