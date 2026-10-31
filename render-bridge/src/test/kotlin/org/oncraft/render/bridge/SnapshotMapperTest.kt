@@ -12,6 +12,10 @@ import org.oncraft.entity.model.Coordinates
 import org.oncraft.entity.model.Slot
 import org.oncraft.entity.model.SlotType
 import org.oncraft.render.api.RenderBodyKind
+import org.oncraft.render.api.RenderFacility
+import org.oncraft.render.api.RenderLanding
+import org.oncraft.render.api.RenderLocation
+import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShot
 import org.oncraft.render.api.RenderWeapon
@@ -183,6 +187,71 @@ class SnapshotMapperTest {
         )
         assertEquals(first.combat, second.combat)
         assertEquals(domainCombat, session.combatState)
+    }
+
+    @Test
+    fun `recomputes space landable targets and pending landing on every snapshot`() {
+        // Arrange
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(id = "player", templateId = "scout"),
+            coordinates = Coordinates(100, 100),
+        )
+        val session = SystemSession(
+            map = StarSystem(
+                id = "sol",
+                planets = listOf(
+                    Planet(
+                        id = "earth",
+                        coordinates = Coordinates(0, 0),
+                        moons = listOf(Moon(id = "moon")),
+                    ),
+                ),
+            ),
+            playerShipId = player.shipId,
+            initialState = SystemState("sol", mapOf(player.shipId to player)),
+        )
+        val mapper = SnapshotMapper()
+        val location = RenderLocation(
+            systemId = "sol",
+            landableTargetIds = listOf("stale"),
+            pendingLanding = RenderLanding("stale", 1),
+        )
+        val pending = RenderLanding("earth", 42)
+
+        // Act
+        val first = mapper.map(session, location, pending)
+        session.teleportPlayerTo("earth")
+        val second = mapper.map(session, location, pending)
+
+        // Assert
+        assertEquals(emptyList(), first.location.landableTargetIds)
+        assertEquals(listOf("earth", "moon"), second.location.landableTargetIds)
+        assertEquals(pending, first.location.pendingLanding)
+        assertEquals(pending, second.location.pendingLanding)
+    }
+
+    @Test
+    fun `non space location clears landable targets and preserves facilities`() {
+        // Arrange
+        val session = combatSession()
+        val location = RenderLocation(
+            kind = RenderLocationKind.FACILITY,
+            systemId = "sol",
+            planetId = "earth",
+            facilityId = "spaceport",
+            facilities = listOf(RenderFacility("spaceport", "Spaceport", "SPACEPORT")),
+            landableTargetIds = listOf("earth"),
+        )
+
+        // Act
+        val snapshot = SnapshotMapper().map(session, location)
+
+        // Assert
+        assertEquals(RenderLocationKind.FACILITY, snapshot.location.kind)
+        assertEquals(location.facilities, snapshot.location.facilities)
+        assertEquals(emptyList(), snapshot.location.landableTargetIds)
+        assertEquals(null, snapshot.location.pendingLanding)
     }
 
     private fun combatSession(): SystemSession {

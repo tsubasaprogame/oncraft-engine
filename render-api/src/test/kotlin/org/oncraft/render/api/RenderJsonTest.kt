@@ -224,6 +224,50 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `location snapshot survives json round trip with facilities and pending landing`() {
+        // Arrange
+        val snapshot = RenderSnapshot(
+            sequence = 9,
+            tick = 90,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            location = RenderLocation(
+                kind = RenderLocationKind.PLANET,
+                systemId = "sol",
+                planetId = "earth",
+                facilities = listOf(RenderFacility("spaceport", "Spaceport", "SPACEPORT")),
+                pendingLanding = RenderLanding("earth", 0),
+            ),
+        )
+
+        // Act
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(snapshot))
+
+        // Assert
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals(RenderLanding("earth", 0), restored.location.pendingLanding)
+    }
+
+    @Test
+    fun `snapshot json without location decodes with schema one defaults`() {
+        // Arrange
+        val json = """
+            {"schemaVersion":1,"sequence":4,"tick":120,"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],"type":"SNAPSHOT"}
+        """.trimIndent()
+
+        // Act
+        val restored = RenderJson.decodeServerMessage(json)
+
+        // Assert
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(RenderLocation(), restored.location)
+        assertEquals(RENDER_SCHEMA_VERSION, restored.schemaVersion)
+    }
+
+    @Test
     fun `clear weapon target command does not require target id`() {
         // Arrange
         val json = """
