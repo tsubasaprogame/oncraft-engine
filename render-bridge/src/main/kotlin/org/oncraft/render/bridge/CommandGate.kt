@@ -1,5 +1,6 @@
 package org.oncraft.render.bridge
 
+import org.oncraft.app.slices.session.location.LocationTransitionService
 import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.entity.model.SlotType
@@ -10,12 +11,18 @@ import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
 
+data class PendingLanding(val targetId: String, val requestTick: Long)
+
 /** Network threads submit; only the game thread drains at a tick boundary. */
-class CommandGate {
+class CommandGate(
+    private val locationTransitions: LocationTransitionService? = null,
+) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
     private val inFlight = mutableSetOf<String>()
     private val completed = LinkedHashMap<String, CommandAck>()
+    private val locationCommandIds = mutableSetOf<String>()
+    private var landing: PendingLanding? = null
 
     fun submit(command: RenderCommand): CommandAck? {
         synchronized(lock) {
@@ -32,12 +39,19 @@ class CommandGate {
                 completed[command.commandId] = validation
                 return validation
             }
+            if (command.kind in LOCATION_COMMANDS) locationCommandIds += command.commandId
             pending[command.commandId] = command
             return null
         }
     }
 
-    fun drain(session: FlightSession): List<CommandAck> {
+    fun pendingLanding(): PendingLanding? = landing
+
+    internal fun isLocationCommand(commandId: String): Boolean = synchronized(lock) {
+        commandId in locationCommandIds
+    }
+
+    suspend fun drain(session: FlightSession): List<CommandAck> {
         val batch = synchronized(lock) {
             val values = pending.values.toList()
             inFlight += values.map { it.commandId }
@@ -45,41 +59,36 @@ class CommandGate {
             values
         }
         return batch.map { command ->
-            val ack = if (
+            val ack = when {
                 command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
-                session.playerShip()?.ship?.slotAt(command.slotIndex!!)?.type != SlotType.WEAPON
-            ) {
-                rejection(command.commandId, "INVALID_SLOT_INDEX")
-            } else if (
+                    session.playerShip()?.ship?.slotAt(command.slotIndex!!)?.type != SlotType.WEAPON ->
+                    rejection(command.commandId, "INVALID_SLOT_INDEX")
+
                 command.kind == RenderCommandKind.START_COMBAT &&
-                session.worldPhase != WorldPhase.PLANNING
-            ) {
-                rejection(command.commandId, "INVALID_WORLD_PHASE")
-            } else {
-                val result: Result<*> = when (command.kind) {
-                    RenderCommandKind.START_TURN -> session.startTurn()
-                    RenderCommandKind.SET_AUTOPILOT -> {
-                        val coordinates = Coordinates(command.x!!, command.y!!)
-                        if (session.inCombat) {
-                            session.combatSetWaypoint(coordinates)
-                        } else {
-                            session.setAutopilotTarget(coordinates)
+                    session.worldPhase != WorldPhase.PLANNING ->
+                    rejection(command.commandId, "INVALID_WORLD_PHASE")
+
+                command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
+
+                else -> {
+                    val result: Result<*> = when (command.kind) {
+                        RenderCommandKind.START_TURN -> session.startTurn()
+                        RenderCommandKind.SET_AUTOPILOT -> {
+                            val coordinates = Coordinates(command.x!!, command.y!!)
+                            if (session.inCombat) {
+                                session.combatSetWaypoint(coordinates)
+                            } else {
+                                session.setAutopilotTarget(coordinates)
+                            }
                         }
+                        RenderCommandKind.START_COMBAT -> session.startCombat(command.targetId!!)
+                        RenderCommandKind.SET_WEAPON_TARGET ->
+                            session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
+                        RenderCommandKind.CLEAR_WEAPON_TARGET ->
+                            session.combatSetWeaponTarget(command.slotIndex!!, null)
+                        else -> error("Location command dispatched outside location handler")
                     }
-                    RenderCommandKind.START_COMBAT -> session.startCombat(command.targetId!!)
-                    RenderCommandKind.SET_WEAPON_TARGET ->
-                        session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
-                    RenderCommandKind.CLEAR_WEAPON_TARGET ->
-                        session.combatSetWeaponTarget(command.slotIndex!!, null)
-                }
-                when (result) {
-                    is Result.Success -> CommandAck(commandId = command.commandId, accepted = true)
-                    is Result.Failure -> CommandAck(
-                        commandId = command.commandId,
-                        accepted = false,
-                        code = "DOMAIN_REJECTED",
-                        message = result.error.message ?: "Command rejected",
-                    )
+                    resultAck(command.commandId, result)
                 }
             }
             synchronized(lock) {
@@ -90,15 +99,69 @@ class CommandGate {
         }
     }
 
+    private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {
+        val transitions = locationTransitions
+            ?: return rejection(command.commandId, "LOCATION_UNAVAILABLE")
+        return when (command.kind) {
+            RenderCommandKind.REQUEST_LANDING -> {
+                when {
+                    landing != null -> rejection(command.commandId, "LANDING_IN_PROGRESS")
+                    session.worldPhase != WorldPhase.PLANNING ->
+                        rejection(command.commandId, "INVALID_WORLD_PHASE")
+                    else -> {
+                        val targetId = command.targetId!!
+                        val result = transitions.plan(targetId)
+                        if (result is Result.Success) {
+                            landing = PendingLanding(targetId, session.gameTime.tick)
+                        }
+                        resultAck(command.commandId, result)
+                    }
+                }
+            }
+
+            RenderCommandKind.COMPLETE_LANDING -> {
+                val requested = landing
+                val ack = when {
+                    requested == null || requested.targetId != command.targetId ->
+                        rejection(command.commandId, "INVALID_LANDING_SEQUENCE")
+                    session.worldPhase != WorldPhase.PLANNING ->
+                        rejection(command.commandId, "INVALID_WORLD_PHASE")
+                    session.gameTime.tick - requested.requestTick < LANDING_TICKS ->
+                        rejection(command.commandId, "LANDING_NOT_READY")
+                    else -> resultAck(
+                        command.commandId,
+                        transitions.completeLanding(command.targetId!!),
+                    )
+                }
+                landing = null
+                ack
+            }
+
+            RenderCommandKind.TAKEOFF -> resultAck(command.commandId, transitions.takeoff())
+            RenderCommandKind.ENTER_FACILITY ->
+                resultAck(command.commandId, transitions.enterFacility(command.targetId!!))
+            RenderCommandKind.LEAVE_FACILITY -> resultAck(command.commandId, transitions.leaveFacility())
+            else -> error("Not a location command: ${command.kind}")
+        }
+    }
+
+    private fun resultAck(commandId: String, result: Result<*>): CommandAck = when (result) {
+        is Result.Success -> CommandAck(commandId = commandId, accepted = true)
+        is Result.Failure -> CommandAck(
+            commandId = commandId,
+            accepted = false,
+            code = "DOMAIN_REJECTED",
+            message = result.error.message ?: "Command rejected",
+        )
+    }
+
     private fun validate(command: RenderCommand): CommandAck? {
         val code = when {
             command.commandId.isBlank() -> "INVALID_COMMAND_ID"
             command.schemaVersion != RENDER_SCHEMA_VERSION -> "INCOMPATIBLE_SCHEMA"
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
-            (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
-                command.kind == RenderCommandKind.START_COMBAT) &&
-                command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
+            command.kind in TARGET_COMMANDS && command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
                 command.kind == RenderCommandKind.CLEAR_WEAPON_TARGET) &&
                 (command.slotIndex ?: -1) < 0 -> "INVALID_SLOT_INDEX"
@@ -113,4 +176,19 @@ class CommandGate {
         code = code,
         message = code,
     )
+
+    private companion object {
+        const val LANDING_TICKS = 90L
+        val LOCATION_COMMANDS = setOf(
+            RenderCommandKind.REQUEST_LANDING,
+            RenderCommandKind.COMPLETE_LANDING,
+            RenderCommandKind.TAKEOFF,
+            RenderCommandKind.ENTER_FACILITY,
+            RenderCommandKind.LEAVE_FACILITY,
+        )
+        val TARGET_COMMANDS = LOCATION_COMMANDS + setOf(
+            RenderCommandKind.SET_WEAPON_TARGET,
+            RenderCommandKind.START_COMBAT,
+        ) - setOf(RenderCommandKind.TAKEOFF, RenderCommandKind.LEAVE_FACILITY)
+    }
 }

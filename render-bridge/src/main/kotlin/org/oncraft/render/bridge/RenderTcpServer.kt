@@ -61,6 +61,12 @@ class RenderTcpServer(
         if (!client.outbound.offer(ack)) closeClient(client)
     }
 
+    fun sendError(error: RenderProtocolError) {
+        val client = activeClient.get() ?: return
+        client.pendingSnapshot.set(null)
+        if (!client.outbound.offer(error)) closeClient(client)
+    }
+
     private fun acceptLoop(server: ServerSocket) {
         while (running) {
             try {

@@ -1,7 +1,11 @@
 package org.oncraft.render.bridge
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.oncraft.app.slices.session.location.LocationTransitionService
 import org.oncraft.app.system.SystemSession
+import org.oncraft.galaxy.engine.GalaxyEngine
+import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
@@ -32,9 +36,9 @@ class CommandGateTest {
 
         // Act
         val pending = gate.submit(command)
-        val first = gate.drain(session)
+        val first = drain(gate,session)
         val duplicate = gate.submit(command)
-        val second = gate.drain(session)
+        val second = drain(gate,session)
 
         // Assert
         assertNull(pending)
@@ -61,7 +65,7 @@ class CommandGateTest {
         // Act
         assertNull(gate.submit(command))
         val beforeDrain = session.playerShip()?.targetCoordinates
-        val acknowledgements = gate.drain(session)
+        val acknowledgements = drain(gate,session)
 
         // Assert
         assertNull(beforeDrain)
@@ -85,9 +89,9 @@ class CommandGateTest {
         // Act
         val validationAcks = invalid.map { assertNotNull(gate.submit(it)) }
         session.startTurn()
-        val domainAck = gate.drain(session).let {
+        val domainAck = drain(gate,session).let {
             gate.submit(RenderCommand(commandId = "turn-again", kind = RenderCommandKind.START_TURN))
-            gate.drain(session).single()
+            drain(gate,session).single()
         }
 
         // Assert
@@ -113,7 +117,7 @@ class CommandGateTest {
         gate.submit(RenderCommand(commandId = "no-message", kind = RenderCommandKind.START_TURN))
 
         // Act
-        val ack = gate.drain(rejectingSession).single()
+        val ack = drain(gate,rejectingSession).single()
 
         // Assert
         assertFalse(ack.accepted)
@@ -139,7 +143,7 @@ class CommandGateTest {
         val executor = Executors.newSingleThreadExecutor()
         try {
             // Act
-            val drained = executor.submit<List<CommandAck>> { gate.drain(blockingSession) }
+            val drained = executor.submit<List<CommandAck>> { drain(gate,blockingSession) }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val duplicate = gate.submit(command)
             release.countDown()
@@ -179,7 +183,7 @@ class CommandGateTest {
             assertTrue(ready.await(5, TimeUnit.SECONDS))
             start.countDown()
             val acknowledgements = submissions.map { it.get(5, TimeUnit.SECONDS) }
-            val drained = gate.drain(session)
+            val drained = drain(gate,session)
 
             // Assert
             assertEquals(1, acknowledgements.count { it == null })
@@ -219,9 +223,9 @@ class CommandGateTest {
         val pendingDuplicate = gate.submit(start)
         assertNull(gate.submit(first))
         assertNull(gate.submit(second))
-        val acknowledgements = gate.drain(session)
+        val acknowledgements = drain(gate,session)
         val completedDuplicate = gate.submit(start)
-        val afterDuplicate = gate.drain(session)
+        val afterDuplicate = drain(gate,session)
 
         // Assert
         assertEquals("ALREADY_PENDING", pendingDuplicate?.code)
@@ -253,9 +257,9 @@ class CommandGateTest {
 
         // Act
         assertNull(gate.submit(start))
-        val startAck = gate.drain(session).single()
+        val startAck = drain(gate,session).single()
         assertNull(gate.submit(assignment))
-        val assignmentAck = gate.drain(session).single()
+        val assignmentAck = drain(gate,session).single()
 
         // Assert
         assertTrue(startAck.accepted)
@@ -283,7 +287,7 @@ class CommandGateTest {
         )
 
         // Act
-        val ack = gate.drain(session).single()
+        val ack = drain(gate,session).single()
 
         // Assert
         assertTrue(ack.accepted)
@@ -306,7 +310,7 @@ class CommandGateTest {
         )
 
         // Act
-        val ack = gate.drain(session).single()
+        val ack = drain(gate,session).single()
 
         // Assert
         assertTrue(ack.accepted)
@@ -401,9 +405,9 @@ class CommandGateTest {
         commands.forEach { assertNull(gate.submit(it)) }
 
         // Act
-        val acknowledgements = gate.drain(session)
+        val acknowledgements = drain(gate,session)
         val duplicate = gate.submit(commands.first())
-        val afterDuplicate = gate.drain(session)
+        val afterDuplicate = drain(gate,session)
 
         // Assert
         assertEquals(listOf("INVALID_SLOT_INDEX", "INVALID_SLOT_INDEX"), acknowledgements.map { it.code })
@@ -429,7 +433,7 @@ class CommandGateTest {
         )
 
         // Act
-        val ack = gate.drain(session).single()
+        val ack = drain(gate,session).single()
 
         // Assert
         assertFalse(ack.accepted)
@@ -452,7 +456,7 @@ class CommandGateTest {
         )
 
         // Act
-        val ack = gate.drain(session).single()
+        val ack = drain(gate,session).single()
 
         // Assert
         assertFalse(ack.accepted)
@@ -478,7 +482,7 @@ class CommandGateTest {
         )
 
         // Act
-        val ack = gate.drain(session).single()
+        val ack = drain(gate,session).single()
 
         // Assert
         assertFalse(ack.accepted)
@@ -503,7 +507,7 @@ class CommandGateTest {
         )
 
         // Act
-        val ack = gate.drain(session).single()
+        val ack = drain(gate,session).single()
 
         // Assert
         assertTrue(ack.accepted)
@@ -526,7 +530,7 @@ class CommandGateTest {
             )
         )
 
-        val acknowledgements = gate.drain(session)
+        val acknowledgements = drain(gate,session)
 
         assertTrue(acknowledgements.first().accepted)
         assertFalse(acknowledgements.last().accepted)
@@ -534,6 +538,232 @@ class CommandGateTest {
         assertEquals(WorldPhase.RESOLVING, session.worldPhase)
         assertFalse(session.inCombat)
         assertEquals(1, session.commandLog.size())
+    }
+
+    @Test
+    fun `location commands complete the full landing facility and takeoff cycle`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+
+        gate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        val request = drain(gate, fixture.session).single()
+
+        assertTrue(request.accepted)
+        assertEquals(PendingLanding("earth", 0), gate.pendingLanding())
+        fixture.session.delegate.tick(90)
+        gate.submit(RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
+        val complete = drain(gate, fixture.session).single()
+        gate.submit(RenderCommand(commandId = "enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = "spaceport"))
+        val enter = drain(gate, fixture.session).single()
+        val enteredFacility = runBlocking { fixture.engine.current().getOrThrow().currentFacilityId }
+        gate.submit(RenderCommand(commandId = "leave", kind = RenderCommandKind.LEAVE_FACILITY))
+        val leave = drain(gate, fixture.session).single()
+        gate.submit(RenderCommand(commandId = "takeoff", kind = RenderCommandKind.TAKEOFF))
+        val takeoff = drain(gate, fixture.session).single()
+
+        assertTrue(listOf(complete, enter, leave, takeoff).all { it.accepted })
+        assertNull(gate.pendingLanding())
+        assertEquals("spaceport", enteredFacility)
+        assertNull(runBlocking { fixture.engine.current().getOrThrow().currentPlanetId })
+    }
+
+    @Test
+    fun `location commands reject blank targets and unavailable service`() {
+        val fixture = locationFixture()
+        val blankCommands = listOf(
+            RenderCommand(commandId = "blank-request", kind = RenderCommandKind.REQUEST_LANDING, targetId = " "),
+            RenderCommand(commandId = "blank-complete", kind = RenderCommandKind.COMPLETE_LANDING),
+            RenderCommand(commandId = "blank-enter", kind = RenderCommandKind.ENTER_FACILITY),
+        )
+        val blankAcks = blankCommands.map { assertNotNull(CommandGate(fixture.transitions).submit(it)) }
+        val gate = CommandGate()
+        val commands = listOf(
+            RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"),
+            RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"),
+            RenderCommand(commandId = "takeoff", kind = RenderCommandKind.TAKEOFF),
+            RenderCommand(commandId = "enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = "spaceport"),
+            RenderCommand(commandId = "leave", kind = RenderCommandKind.LEAVE_FACILITY),
+        )
+        commands.forEach { assertNull(gate.submit(it)) }
+
+        val unavailable = drain(gate, fixture.session)
+
+        assertEquals(listOf("INVALID_TARGET_ID", "INVALID_TARGET_ID", "INVALID_TARGET_ID"), blankAcks.map { it.code })
+        assertEquals(List(commands.size) { "LOCATION_UNAVAILABLE" }, unavailable.map { it.code })
+        assertTrue(unavailable.none { it.accepted })
+    }
+
+    @Test
+    fun `request requires planning and a single pending landing and survives duplicates`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        fixture.session.phase = WorldPhase.RESOLVING
+        gate.submit(RenderCommand(commandId = "resolving", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        val resolving = drain(gate, fixture.session).single()
+        fixture.session.phase = WorldPhase.PLANNING
+        val request = RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth")
+        gate.submit(request)
+        val accepted = drain(gate, fixture.session).single()
+        val pending = gate.pendingLanding()
+        val duplicate = gate.submit(request)
+        gate.submit(RenderCommand(commandId = "second", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        val second = drain(gate, fixture.session).single()
+
+        assertEquals("INVALID_WORLD_PHASE", resolving.code)
+        assertTrue(accepted.accepted)
+        assertEquals(accepted, duplicate)
+        assertEquals("LANDING_IN_PROGRESS", second.code)
+        assertEquals(pending, gate.pendingLanding())
+    }
+
+    @Test
+    fun `request domain rejection does not create pending landing`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        gate.submit(RenderCommand(commandId = "unknown", kind = RenderCommandKind.REQUEST_LANDING, targetId = "missing"))
+
+        val ack = drain(gate, fixture.session).single()
+
+        assertEquals("DOMAIN_REJECTED", ack.code)
+        assertNull(gate.pendingLanding())
+    }
+
+    @Test
+    fun `complete rejects missing early resolving and mismatched sequences and clears pending`() {
+        val missingFixture = locationFixture()
+        val missingGate = CommandGate(missingFixture.transitions)
+        missingGate.submit(RenderCommand(commandId = "missing", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
+        val missing = drain(missingGate, missingFixture.session).single()
+
+        val earlyFixture = locationFixture()
+        val earlyGate = CommandGate(earlyFixture.transitions)
+        earlyGate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        drain(earlyGate, earlyFixture.session)
+        earlyFixture.session.delegate.tick(89)
+        earlyFixture.session.phase = WorldPhase.PLANNING
+        earlyGate.submit(RenderCommand(commandId = "early", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
+        val early = drain(earlyGate, earlyFixture.session).single()
+
+        val resolvingFixture = locationFixture()
+        val resolvingGate = CommandGate(resolvingFixture.transitions)
+        resolvingGate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        drain(resolvingGate, resolvingFixture.session)
+        resolvingGate.submit(RenderCommand(commandId = "resolving", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
+        val resolving = drain(resolvingGate, resolvingFixture.session).single()
+
+        val mismatchFixture = locationFixture()
+        val mismatchGate = CommandGate(mismatchFixture.transitions)
+        mismatchGate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        drain(mismatchGate, mismatchFixture.session)
+        mismatchFixture.session.delegate.tick(90)
+        mismatchGate.submit(RenderCommand(commandId = "mismatch", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "other"))
+        val mismatch = drain(mismatchGate, mismatchFixture.session).single()
+
+        assertEquals("INVALID_LANDING_SEQUENCE", missing.code)
+        assertEquals("LANDING_NOT_READY", early.code)
+        assertEquals("INVALID_WORLD_PHASE", resolving.code)
+        assertEquals("INVALID_LANDING_SEQUENCE", mismatch.code)
+        assertNull(earlyGate.pendingLanding())
+        assertNull(resolvingGate.pendingLanding())
+        assertNull(mismatchGate.pendingLanding())
+    }
+
+    @Test
+    fun `domain rejected complete clears pending and duplicate does not clear a new request`() {
+        val fixture = locationFixture(target = Coordinates(1_000, 1_000))
+        val gate = CommandGate(fixture.transitions)
+        gate.submit(RenderCommand(commandId = "first-request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        drain(gate, fixture.session)
+        fixture.session.delegate.tick(90)
+        val complete = RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth")
+        gate.submit(complete)
+        val rejected = drain(gate, fixture.session).single()
+        assertNull(gate.pendingLanding())
+        gate.submit(RenderCommand(commandId = "second-request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+        drain(gate, fixture.session)
+        val pending = gate.pendingLanding()
+
+        val duplicate = gate.submit(complete)
+
+        assertEquals("DOMAIN_REJECTED", rejected.code)
+        assertEquals(rejected, duplicate)
+        assertEquals(pending, gate.pendingLanding())
+    }
+
+    @Test
+    fun `non landing location domain failures use existing rejection path`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        val commands = listOf(
+            RenderCommand(commandId = "takeoff", kind = RenderCommandKind.TAKEOFF),
+            RenderCommand(commandId = "enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = "spaceport"),
+            RenderCommand(commandId = "leave", kind = RenderCommandKind.LEAVE_FACILITY),
+        )
+        commands.forEach { gate.submit(it) }
+
+        val acknowledgements = drain(gate, fixture.session)
+
+        assertTrue(acknowledgements.none { it.accepted })
+        assertEquals(List(commands.size) { "DOMAIN_REJECTED" }, acknowledgements.map { it.code })
+    }
+
+    private class PlanningSession(
+        val delegate: SystemSession,
+    ) : FlightSession by delegate {
+        var phase: WorldPhase? = null
+        override val worldPhase: WorldPhase
+            get() = phase ?: delegate.worldPhase
+    }
+
+    private class LocationFixture(
+        val session: PlanningSession,
+        val engine: GalaxyEngine,
+        val transitions: LocationTransitionService,
+    )
+
+    private fun locationFixture(target: Coordinates = Coordinates(10, 20)): LocationFixture {
+        val system = StarSystem(
+            id = "sol",
+            planets = listOf(
+                org.oncraft.space.model.Planet(
+                    id = "earth",
+                    coordinates = target,
+                    facilities = listOf(
+                        org.oncraft.space.model.Facility(
+                            "spaceport",
+                            "Spaceport",
+                            org.oncraft.space.model.FacilityType.SPACEPORT,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val ship = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(id = "player", templateId = "scout"),
+            coordinates = Coordinates(10, 20),
+        )
+        val session = PlanningSession(
+            SystemSession(
+                map = system,
+                playerShipId = ship.shipId,
+                initialState = SystemState("sol", mapOf(ship.shipId to ship)),
+            ),
+        )
+        val galaxy = Galaxy(
+            id = "test",
+            title = "Test",
+            startSystemId = "sol",
+            systems = mapOf("sol" to system),
+            routes = emptyList(),
+        )
+        val engine = GalaxyEngine()
+        runBlocking { engine.start(galaxy) }
+        return LocationFixture(session, engine, LocationTransitionService(engine) { session })
+    }
+
+    private fun drain(gate: CommandGate, session: FlightSession): List<CommandAck> = runBlocking {
+        gate.drain(session)
     }
 
     private fun session(): SystemSession {

@@ -1,7 +1,14 @@
 package org.oncraft.render.bridge
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.oncraft.app.slices.session.location.LocationTransitionService
 import org.oncraft.app.system.SystemSession
+import org.oncraft.core.errors.Result
+import org.oncraft.galaxy.engine.GalaxyEngine
+import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.galaxy.model.GalaxyState
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCommand
@@ -36,7 +43,7 @@ class BridgeRuntimeTest {
             direct.startTurn()
             direct.tick(1)
             gate.submit(RenderCommand(commandId = "turn", kind = RenderCommandKind.START_TURN))
-            runtime.drainCommands()
+            drain(runtime)
             bridged.tick(1)
             runtime.publishSnapshot()
 
@@ -66,7 +73,7 @@ class BridgeRuntimeTest {
                 runtime.publishSnapshot()
                 val first = RenderJson.decodeServerMessage(reader.readLine())
                 val pending = gate.submit(RenderCommand(commandId = "turn", kind = RenderCommandKind.START_TURN))
-                runtime.drainCommands()
+                drain(runtime)
                 val ack = RenderJson.decodeServerMessage(reader.readLine())
                 val automatic = RenderJson.decodeServerMessage(reader.readLine())
                 session.tick(1)
@@ -154,7 +161,7 @@ class BridgeRuntimeTest {
                 commands.forEach { assertNull(gate.submit(it)) }
 
                 // Act
-                runtime.drainCommands()
+                drain(runtime)
                 val messages = (1..4).map { RenderJson.decodeServerMessage(reader.readLine()) }
 
                 // Assert
@@ -202,7 +209,7 @@ class BridgeRuntimeTest {
                 )
 
                 // Act
-                runtime.drainCommands()
+                drain(runtime)
                 val message = RenderJson.decodeServerMessage(reader.readLine())
 
                 // Assert
@@ -216,6 +223,213 @@ class BridgeRuntimeTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun `accepted location command refreshes and publishes host pending`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(
+            fixture.session,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+        )
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                gate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+
+                drain(runtime)
+                val ack = RenderJson.decodeServerMessage(reader.readLine())
+                val snapshot = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+
+                assertTrue(assertIs<CommandAck>(ack).accepted)
+                assertEquals("earth", snapshot.location.pendingLanding?.targetId)
+                assertEquals(0, snapshot.location.pendingLanding?.requestTick)
+                assertEquals("sol", snapshot.location.systemId)
+                assertEquals(listOf("earth"), snapshot.location.landableTargetIds)
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `rejected complete clears pending and publishes invalidating snapshot`() {
+        val fixture = locationFixture(target = Coordinates(1_000, 1_000))
+        val gate = CommandGate(fixture.transitions)
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(
+            fixture.session,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+        )
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                gate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
+                drain(runtime)
+                assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                fixture.session.tick(90)
+                gate.submit(RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
+
+                drain(runtime)
+                val ack = assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                val snapshot = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+
+                assertEquals("DOMAIN_REJECTED", ack.code)
+                assertNull(snapshot.location.pendingLanding)
+                assertNull(gate.pendingLanding())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `refresh failure sends protocol error without cached location and retries next drain`() {
+        val fixture = locationFixture()
+        runBlocking { fixture.engine.land("earth") }
+        val provider = LocationSnapshotProvider(fixture.galaxy)
+        assertNull(runBlocking { provider.refresh(fixture.session) })
+        val gate = CommandGate(fixture.transitions)
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(
+            fixture.session,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = provider,
+        )
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                runtime.publishSnapshot()
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                fixture.galaxy.failNextRefresh = true
+                gate.submit(RenderCommand(commandId = "enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = "spaceport"))
+
+                drain(runtime)
+                assertTrue(assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine())).accepted)
+                val error = assertIs<org.oncraft.render.api.RenderProtocolError>(
+                    RenderJson.decodeServerMessage(reader.readLine()),
+                )
+                assertEquals("LOCATION_REFRESH_FAILED", error.code)
+                socket.soTimeout = 200
+                assertNull(runCatching { reader.readLine() }.getOrNull())
+
+                socket.soTimeout = 5_000
+                drain(runtime)
+                val retried = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertEquals("spaceport", retried.location.facilityId)
+                assertEquals(org.oncraft.render.api.RenderLocationKind.FACILITY, retried.location.kind)
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `accepted non location command does not refresh provider`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        val server = RenderTcpServer(0, gate::submit)
+        val runtime = BridgeRuntime(
+            fixture.session,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+        )
+        gate.submit(RenderCommand(commandId = "turn", kind = RenderCommandKind.START_TURN))
+
+        drain(runtime)
+
+        assertEquals(0, fixture.galaxy.currentCalls)
+        server.close()
+    }
+
+    private class FailingRefreshGalaxy(
+        private val delegate: GalaxyEngineAPI,
+    ) : GalaxyEngineAPI by delegate {
+        var failNextRefresh = false
+        var currentCalls = 0
+
+        override suspend fun current(): Result<GalaxyState> {
+            currentCalls++
+            return delegate.current()
+        }
+
+        override suspend fun currentCelestialBody(): Result<org.oncraft.space.model.CelestialBody?> {
+            if (failNextRefresh) {
+                failNextRefresh = false
+                return Result.Failure(IllegalStateException("refresh failed"))
+            }
+            return delegate.currentCelestialBody()
+        }
+    }
+
+    private class RuntimeLocationFixture(
+        val session: SystemSession,
+        val engine: GalaxyEngine,
+        val galaxy: FailingRefreshGalaxy,
+        val transitions: LocationTransitionService,
+    )
+
+    private fun locationFixture(target: Coordinates = Coordinates(10, 20)): RuntimeLocationFixture {
+        val system = StarSystem(
+            id = "sol",
+            planets = listOf(
+                org.oncraft.space.model.Planet(
+                    id = "earth",
+                    coordinates = target,
+                    facilities = listOf(
+                        org.oncraft.space.model.Facility(
+                            "spaceport",
+                            "Spaceport",
+                            org.oncraft.space.model.FacilityType.SPACEPORT,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val ship = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(id = "player", templateId = "scout"),
+            coordinates = Coordinates(10, 20),
+        )
+        val session = SystemSession(
+            map = system,
+            playerShipId = ship.shipId,
+            initialState = SystemState("sol", mapOf(ship.shipId to ship)),
+        )
+        val galaxy = Galaxy(
+            id = "test",
+            title = "Test",
+            startSystemId = "sol",
+            systems = mapOf("sol" to system),
+            routes = emptyList(),
+        )
+        val engine = GalaxyEngine()
+        runBlocking { engine.start(galaxy) }
+        val wrapped = FailingRefreshGalaxy(engine)
+        return RuntimeLocationFixture(session, engine, wrapped, LocationTransitionService(wrapped) { session })
+    }
+
+    private fun drain(runtime: BridgeRuntime) = runBlocking {
+        runtime.drainCommands()
     }
 
     private fun session(): SystemSession {
