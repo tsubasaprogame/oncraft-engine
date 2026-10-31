@@ -39,6 +39,7 @@ internal fun combatPresentationForLocation(
 }
 
 fun main() {
+    org.oncraft.audio.openal.OpenAlBootstrap.install()
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
     val client = RenderClient(port)
@@ -180,5 +181,6 @@ fun main() {
     } finally {
         renderer.close()
         client.close()
+        org.oncraft.audio.AudioEngine.close()
     }
 }

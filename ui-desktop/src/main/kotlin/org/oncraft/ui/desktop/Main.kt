@@ -1,4 +1,4 @@
-﻿package org.oncraft.ui.desktop
+package org.oncraft.ui.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -106,16 +106,21 @@ import org.oncraft.activity.model.FinaleType
  */
 private const val STARTER_SHIP_TEMPLATE = "starter_ship"
 
-fun main() = application {
-    val windowState = rememberWindowState(
-        size = DpSize(1400.dp, 900.dp),
-        position = WindowPosition(Alignment.Center)
-    )
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "OnCraft",
-        state = windowState
-    ) {
+fun main() {
+    org.oncraft.audio.openal.OpenAlBootstrap.install()
+    application {
+        val windowState = rememberWindowState(
+            size = DpSize(1400.dp, 900.dp),
+            position = WindowPosition(Alignment.Center)
+        )
+        Window(
+            onCloseRequest = {
+                AudioEngine.close()
+                exitApplication()
+            },
+            title = "OnCraft",
+            state = windowState
+        ) {
         LaunchedEffect(window) {
             installKeyboardDispatcher()
         }
@@ -260,6 +265,7 @@ fun main() = application {
             }
         }
     }
+}
 }
 
 internal class UiGameLoop(

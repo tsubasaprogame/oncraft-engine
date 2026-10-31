@@ -57,6 +57,7 @@ tasks.named<JavaExec>("run") {
 
 dependencies {
     api(project(":render-api"))
+    implementation(project(":audio-openal"))
     implementation(libs.lwjgl.core)
     implementation(libs.lwjgl.opengl)
     implementation(libs.lwjgl.glfw)
