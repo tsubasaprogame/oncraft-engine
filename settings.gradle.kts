@@ -38,6 +38,7 @@ include(":ui-desktop")
 include(":combat-model")
 include(":combat-engine")
 include(":audio-engine")
+include(":audio-openal")
 
 // TD-6c: session API
 include(":session-api")
