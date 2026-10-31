@@ -12,7 +12,8 @@ import org.oncraft.item.model.ItemInstance
  * Stores Map<instanceId, ItemInstance> for O(1) lookup.
  */
 data class Inventory @JsonCreator constructor(
-    @JsonProperty("slots") val slots: Map<String, ItemInstance> = emptyMap()
+    @JsonProperty("slots") val slots: Map<String, ItemInstance> = emptyMap(),
+    @JsonProperty("installedInstanceIds") val installedInstanceIds: Set<String> = emptySet()
 ) {
 
     @get:JsonIgnore
@@ -24,12 +25,16 @@ data class Inventory @JsonCreator constructor(
     @get:JsonIgnore
     val isNotEmpty: Boolean get() = slots.isNotEmpty()
 
-    fun all(): List<ItemInstance> = slots.values.toList()
+    fun isInstalled(instanceId: String): Boolean = instanceId in installedInstanceIds
+
+    fun available(): List<ItemInstance> = slots.values.filterNot { isInstalled(it.id) }
+
+    fun all(): List<ItemInstance> = available()
 
     fun find(instanceId: String): ItemInstance? = slots[instanceId]
 
     fun findByTemplate(templateId: String): List<ItemInstance> =
-        slots.values.filter { it.templateId == templateId }
+        available().filter { it.templateId == templateId }
 
     /**
      * Уменьшить прочность инстанса (износ модуля).
@@ -48,8 +53,14 @@ data class Inventory @JsonCreator constructor(
         return copy(slots = slots + (instanceId to updated))
     }
 
+    fun initializeDurability(instanceId: String, maxDurability: Int): Inventory {
+        val item = slots[instanceId] ?: return this
+        if (item.durability != null) return this
+        return copy(slots = slots + (instanceId to item.copy(durability = maxDurability)))
+    }
+
     fun totalCount(templateId: String): Int =
-        slots.values.filter { it.templateId == templateId }.sumOf { it.count }
+        available().filter { it.templateId == templateId }.sumOf { it.count }
 
     /**
      * Add an item. If a compatible stack exists — increase its count.
@@ -58,7 +69,7 @@ data class Inventory @JsonCreator constructor(
     fun add(item: ItemInstance): Inventory {
         require(item.count > 0) { "count must be > 0" }
 
-        val compatible = slots.values.find { it.canStackWith(item) }
+        val compatible = available().find { it.canStackWith(item) }
 
         return if (compatible != null) {
             val merged = compatible.copy(count = compatible.count + item.count)
@@ -68,11 +79,42 @@ data class Inventory @JsonCreator constructor(
         }
     }
 
+    fun putInstalled(item: ItemInstance): Inventory {
+        require(item.count > 0) { "count must be > 0" }
+        return copy(
+            slots = slots + (item.id to item),
+            installedInstanceIds = installedInstanceIds + item.id
+        )
+    }
+
+    fun detachOne(instanceId: String, newInstanceId: String): Pair<Inventory, ItemInstance>? {
+        val item = slots[instanceId] ?: return null
+        if (isInstalled(instanceId)) return null
+        if (item.count == 1) {
+            return copy(installedInstanceIds = installedInstanceIds + instanceId) to item
+        }
+        if (slots.containsKey(newInstanceId)) return null
+
+        val detached = item.copy(id = newInstanceId, count = 1)
+        val updated = copy(
+            slots = slots +
+                (instanceId to item.copy(count = item.count - 1)) +
+                (newInstanceId to detached),
+            installedInstanceIds = installedInstanceIds + newInstanceId
+        )
+        return updated to detached
+    }
+
+    fun release(instanceId: String): Inventory {
+        if (!isInstalled(instanceId)) return this
+        return copy(installedInstanceIds = installedInstanceIds - instanceId)
+    }
+
     /**
      * Remove an item by instanceId entirely.
      */
     fun remove(instanceId: String): Inventory {
-        if (!slots.containsKey(instanceId)) return this
+        if (!slots.containsKey(instanceId) || isInstalled(instanceId)) return this
         return copy(slots = slots - instanceId)
     }
 
@@ -93,7 +135,7 @@ data class Inventory @JsonCreator constructor(
         val newSlots = slots.toMutableMap()
 
         val matching = newSlots.values
-            .filter { it.templateId == templateId }
+            .filter { it.templateId == templateId && !isInstalled(it.id) }
             .sortedBy { it.id }
 
         for (stack in matching) {
@@ -115,6 +157,7 @@ data class Inventory @JsonCreator constructor(
      */
     fun reduceInstance(instanceId: String, count: Int): Inventory {
         require(count > 0) { "count must be > 0" }
+        if (isInstalled(instanceId)) return this
         val item = slots[instanceId] ?: return this
         if (item.count < count) {
             throw IllegalArgumentException(
@@ -128,7 +171,7 @@ data class Inventory @JsonCreator constructor(
         }
     }
 
-    fun clear(): Inventory = copy(slots = emptyMap())
+    fun clear(): Inventory = copy(slots = emptyMap(), installedInstanceIds = emptySet())
 
     companion object {
         val EMPTY = Inventory(emptyMap())

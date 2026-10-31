@@ -170,4 +170,127 @@ class InventoryTest {
         assertEquals(1, original.size)
         assertEquals(0, after.size)
     }
+
+    @Test
+    fun `detachOne reserves a single item without changing its identity`() {
+        val item = ItemInstance.single("module-1", "laser_mk1")
+        val original = Inventory.EMPTY.add(item)
+
+        val (reserved, detached) = original.detachOne(item.id, "unused")!!
+
+        assertEquals(item, detached)
+        assertEquals(item, reserved.find(item.id))
+        assertTrue(reserved.isInstalled(item.id))
+        assertTrue(reserved.all().isEmpty())
+        assertFalse(original.isInstalled(item.id))
+        assertEquals(listOf(item), original.all())
+    }
+
+    @Test
+    fun `detachOne splits a stack and reserves the new instance`() {
+        val stack = ItemInstance.stack("stack", "laser_mk1", 3)
+        val original = Inventory.EMPTY.add(stack)
+
+        val (reserved, detached) = original.detachOne(stack.id, "module-1")!!
+
+        assertEquals(ItemInstance.single("module-1", "laser_mk1"), detached)
+        assertEquals(2, reserved.find(stack.id)!!.count)
+        assertEquals(detached, reserved.find("module-1"))
+        assertTrue(reserved.isInstalled("module-1"))
+        assertFalse(reserved.isInstalled(stack.id))
+        assertEquals(listOf(stack.copy(count = 2)), reserved.all())
+        assertEquals(2, reserved.totalCount("laser_mk1"))
+        assertEquals(3, original.find(stack.id)!!.count)
+        assertNull(original.find("module-1"))
+    }
+
+    @Test
+    fun `detachOne does not detach a missing or installed instance`() {
+        val item = ItemInstance.single("module-1", "laser_mk1")
+        val reserved = Inventory.EMPTY.putInstalled(item)
+
+        assertNull(reserved.detachOne("missing", "new-id"))
+        assertNull(reserved.detachOne(item.id, "new-id"))
+    }
+
+    @Test
+    fun `release makes an installed item available without creating items`() {
+        val item = ItemInstance.single("module-1", "laser_mk1")
+        val reserved = Inventory.EMPTY.putInstalled(item)
+
+        val released = reserved.release(item.id)
+        val releasedMissing = Inventory(installedInstanceIds = setOf("missing")).release("missing")
+
+        assertFalse(released.isInstalled(item.id))
+        assertEquals(listOf(item), released.all())
+        assertEquals(item, released.find(item.id))
+        assertTrue(releasedMissing.all().isEmpty())
+        assertFalse(releasedMissing.isInstalled("missing"))
+    }
+
+    @Test
+    fun `available views exclude installed items but find still resolves them`() {
+        val cargo = ItemInstance.single("cargo", "laser_mk1")
+        val installed = ItemInstance.single("installed", "laser_mk1")
+        val inv = Inventory.EMPTY.add(cargo).putInstalled(installed)
+
+        assertEquals(listOf(cargo), inv.available())
+        assertEquals(listOf(cargo), inv.all())
+        assertEquals(listOf(cargo), inv.findByTemplate("laser_mk1"))
+        assertEquals(1, inv.totalCount("laser_mk1"))
+        assertEquals(installed, inv.find(installed.id))
+    }
+
+    @Test
+    fun `remove and reduceInstance leave installed items untouched`() {
+        val installed = ItemInstance.stack("installed", "laser_mk1", 2)
+        val inv = Inventory.EMPTY.putInstalled(installed)
+
+        assertEquals(inv, inv.remove(installed.id))
+        assertEquals(inv, inv.reduceInstance(installed.id, 1))
+        assertEquals(installed, inv.find(installed.id))
+    }
+
+    @Test
+    fun `removeByTemplate consumes only available items`() {
+        val cargo = ItemInstance.single("cargo", "laser_mk1")
+        val installed = ItemInstance.single("installed", "laser_mk1")
+        val inv = Inventory.EMPTY.add(cargo).putInstalled(installed)
+
+        val after = inv.removeByTemplate("laser_mk1", 1)
+
+        assertNull(after.find(cargo.id))
+        assertEquals(installed, after.find(installed.id))
+        assertThrows(IllegalArgumentException::class.java) {
+            after.removeByTemplate("laser_mk1", 1)
+        }
+    }
+
+    @Test
+    fun `add does not stack into an installed item`() {
+        val installed = ItemInstance.single("installed", "laser_mk1")
+        val cargo = ItemInstance.single("cargo", "laser_mk1")
+        val inv = Inventory.EMPTY.putInstalled(installed).add(cargo)
+
+        assertEquals(installed, inv.find(installed.id))
+        assertEquals(cargo, inv.find(cargo.id))
+        assertEquals(listOf(cargo), inv.all())
+    }
+
+    @Test
+    fun `putInstalled replaces the exact instance without stacking`() {
+        val cargo = ItemInstance.stack("cargo", "laser_mk1", 2)
+        val installed = ItemInstance.single("installed", "laser_mk1")
+        val replacement = installed.copy(durability = 7)
+        val inv = Inventory.EMPTY
+            .add(cargo)
+            .putInstalled(installed)
+            .putInstalled(replacement)
+
+        assertEquals(2, inv.size)
+        assertEquals(replacement, inv.find(installed.id))
+        assertEquals(cargo, inv.find(cargo.id))
+        assertEquals(listOf(cargo), inv.all())
+        assertTrue(inv.isInstalled(installed.id))
+    }
 }
