@@ -24,6 +24,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.activity.PlayerItemChecker
+import org.oncraft.app.slices.session.location.LocationTransitionService
 import org.oncraft.event.model.EventListener
 import org.oncraft.market.engine.MarketEngine
 import org.oncraft.player.engine.PlayerEngine
@@ -58,6 +59,7 @@ data class SessionSlices(
     val dialogueActionApplier: PlayerDialogueActionApplier,
     val sessionCache: SessionCacheStore,
     val sessionLoader: (String) -> FlightSession?,
+    val locationTransitions: LocationTransitionService,
     val aggregateTicker: AggregateTicker,
     /**
      * TD-20.7a: симуляция систем без игрока.
@@ -333,6 +335,7 @@ data class SessionSlices(
                     }
                 }
             }
+            val locationTransitions = LocationTransitionService(domain.galaxyEngine, sessionLoader)
 
             // TD-80/3e-1: ReputationEngineAdapter — создаётся после sessionCache.
             // systemStateProvider ищет сессию по systemId из sessionCache.
@@ -392,6 +395,7 @@ data class SessionSlices(
                 dialogueActionApplier = dialogueActionApplier,
                 sessionCache = sessionCache,
                 sessionLoader = sessionLoader,
+                locationTransitions = locationTransitions,
                 aggregateTicker = aggregateTicker,
                 lodManager = lodManager,
                 autoSaveCoordinator = autoSaveCoordinator,
