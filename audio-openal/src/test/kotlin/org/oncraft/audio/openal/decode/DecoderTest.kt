@@ -78,6 +78,22 @@ class DecoderTest {
         assertFailsWith<IOException> { WavDecoder(odd) }
     }
 
+    @Test
+    fun `generated spatial combat sounds are mono pcm wav`() {
+        listOf("laser", "hit", "explosion", "module_break", "engine").forEach { name ->
+            val file = projectFile("content/assets/audio/combat/$name.wav")
+            WavDecoder(file).use { decoder ->
+                assertEquals(1, decoder.format.channels, "$name must be mono")
+                assertEquals(16, decoder.format.bitsPerSample, "$name must be PCM16")
+            }
+            assertDecodes(DecoderFactory.open(file))
+        }
+
+        listOf("laser_previous_old", "hit_old", "explosion_old").forEach { name ->
+            assertTrue(projectFile("content/assets/audio/combat/$name.wav").exists())
+        }
+    }
+
     private fun assertDecodes(decoder: PcmDecoder) {
         decoder.use {
             assertTrue(it.format.sampleRate > 0)
