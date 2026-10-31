@@ -87,6 +87,26 @@ class LandingCoordinatorTest {
     }
 
     @Test
+    fun `later batch cannot recreate consumed landing completion`() {
+        val navigation = NavigationState().apply { planLanding("earth", null) }
+        val coordinator = LandingCoordinator(navigation)
+        val session = session()
+        val loop = loop(session, coordinator)
+
+        repeat(90) {
+            coordinator.beginBatch()
+            loop.runOnce()
+        }
+        assertEquals("earth", coordinator.consumeCompletion()?.second)
+
+        coordinator.beginBatch()
+        loop.runOnce()
+
+        assertNull(coordinator.consumeCompletion())
+        assertEquals(90, session.tickCalls)
+    }
+
+    @Test
     fun `accelerated batch cannot skip tick 90 or duplicate completion`() {
         val navigation = NavigationState().apply { planLanding("earth", null) }
         val coordinator = LandingCoordinator(navigation)
