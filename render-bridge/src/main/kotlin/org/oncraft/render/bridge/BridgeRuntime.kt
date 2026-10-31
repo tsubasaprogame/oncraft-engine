@@ -15,6 +15,22 @@ class BridgeRuntime(
 ) {
     private var refreshRetry = false
 
+    suspend fun initialize() {
+        val provider = locationProvider
+        if (provider == null) {
+            publishSnapshot()
+            return
+        }
+        val error = provider.refresh(session)
+        if (error != null) {
+            refreshRetry = true
+            server.sendError(error)
+            return
+        }
+        refreshRetry = false
+        publishSnapshot()
+    }
+
     fun publishSnapshot() {
         if (refreshRetry) return
         val pending = gate.pendingLanding()?.let { RenderLanding(it.targetId, it.requestTick) }
