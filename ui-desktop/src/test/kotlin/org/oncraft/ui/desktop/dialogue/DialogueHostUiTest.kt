@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.dialogue.model.Dialogue
 import org.oncraft.dialogue.model.DialogueAction
@@ -17,17 +18,20 @@ import org.oncraft.dialogue.model.DialogueChoice
 import org.oncraft.dialogue.model.DialogueNode
 import org.oncraft.i18n.MessagesRegistry
 import org.oncraft.ui.desktop.uitest.uiTest
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 @OptIn(ExperimentalTestApi::class)
 class DialogueHostUiTest {
+    @TempDir
+    lateinit var tempDir: Path
+
     @Test
-    fun `start failure outside facility is displayed without creating a session`() {
-        val root = dialogueRoot(facilityId = null)
-        val probe = DialogueProbe()
-        try {
+    fun `start failure outside facility is displayed without creating a session`() =
+        withDialogueRoot(facilityId = null) { root ->
+            val probe = DialogueProbe()
             uiTest {
                 setContent { DialogueHostFixture(root, probe) }
                 waitForIdle()
@@ -36,16 +40,12 @@ class DialogueHostUiTest {
             }
 
             assertNull(probe.sessionId)
-        } finally {
-            root.session.close()
         }
-    }
 
     @Test
-    fun `choices use current player state instead of the compose snapshot`() {
-        val root = dialogueRoot(facilityId = "earth_spaceport")
-        val probe = DialogueProbe()
-        try {
+    fun `choices use current player state instead of the compose snapshot`() =
+        withDialogueRoot(facilityId = "earth_spaceport") { root ->
+            val probe = DialogueProbe()
             runBlocking {
                 val player = root.session.playerEngine.current().getOrThrow()
                     as org.oncraft.player.model.PlayerState.Active
@@ -61,17 +61,13 @@ class DialogueHostUiTest {
                 onNodeWithText("Взять патруль Sol-Sirius").assertDoesNotExist()
                 onNodeWithText("До свидания").assertExists()
             }
-        } finally {
-            root.session.close()
         }
-    }
 
     @Test
-    fun `failed activity action is displayed and does not advance or refresh`() {
-        val root = dialogueRoot(facilityId = "earth_spaceport")
-        root.registry.dialogue.register(dialogueWithMissingActivity())
-        val probe = DialogueProbe()
-        try {
+    fun `failed activity action is displayed and does not advance or refresh`() =
+        withDialogueRoot(facilityId = "earth_spaceport") { root ->
+            root.registry.dialogue.register(dialogueWithMissingActivity())
+            val probe = DialogueProbe()
             uiTest {
                 setContent { DialogueHostFixture(root, probe) }
                 waitForIdle()
@@ -85,16 +81,12 @@ class DialogueHostUiTest {
             assertEquals(0, probe.tick)
             assertEquals(0, probe.refreshes)
             assertEquals(0, probe.backs)
-        } finally {
-            root.session.close()
         }
-    }
 
     @Test
-    fun `close failure is displayed without clearing or navigating`() {
-        val root = dialogueRoot(facilityId = "earth_spaceport")
-        val probe = DialogueProbe()
-        try {
+    fun `close failure is displayed without clearing or navigating`() =
+        withDialogueRoot(facilityId = "earth_spaceport") { root ->
+            val probe = DialogueProbe()
             uiTest {
                 setContent { DialogueHostFixture(root, probe) }
                 waitForIdle()
@@ -110,10 +102,7 @@ class DialogueHostUiTest {
             assertEquals(0, probe.clears)
             assertEquals(0, probe.backs)
             assertNotNull(probe.sessionId)
-        } finally {
-            root.session.close()
         }
-    }
 
     @Composable
     private fun DialogueHostFixture(root: RootSlices, probe: DialogueProbe) {
@@ -166,9 +155,28 @@ class DialogueHostUiTest {
         ),
     )
 
-    private fun dialogueRoot(facilityId: String?): RootSlices {
+    private fun withDialogueRoot(facilityId: String?, block: (RootSlices) -> Unit) {
+        val properties = dialogueProperties()
+        val previous = properties.keys.associateWith { key -> System.getProperty(key) }
+        try {
+            properties.forEach { (key, value) -> System.setProperty(key, value) }
+            val root = dialogueRoot(facilityId)
+            try {
+                block(root)
+            } finally {
+                root.session.close()
+            }
+        } finally {
+            previous.forEach { (key, value) ->
+                if (value == null) System.clearProperty(key) else System.setProperty(key, value)
+            }
+        }
+    }
+
+    private fun dialogueProperties(): Map<String, String> {
         val content = "../content"
-        mapOf(
+        return mapOf(
+            "oncraft.saves.dir" to tempDir.toString(),
             "oncraft.templates.dir" to "$content/templates",
             "oncraft.items.dir" to "$content/items",
             "oncraft.markets.dir" to "$content/markets",
@@ -185,7 +193,10 @@ class DialogueHostUiTest {
             "oncraft.aiProfiles.dir" to "$content/ai_profiles",
             "oncraft.stats.dir" to "$content/stats",
             "oncraft.social.dir" to "$content/social",
-        ).forEach { (key, value) -> System.setProperty(key, value) }
+        )
+    }
+
+    private fun dialogueRoot(facilityId: String?): RootSlices {
         val root = runBlocking { RootSlices.bootstrap(emptyArray()) }
         runBlocking {
             val galaxy = root.content.galaxySource.load().getOrThrow()
