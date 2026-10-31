@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test
 import kotlin.math.sqrt
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OrbitCameraTest {
@@ -52,6 +53,53 @@ class OrbitCameraTest {
         assertEquals(target.x, ground.x, 0.001f)
         assertEquals(target.y, ground.y, 0.001f)
         assertEquals(target.z, ground.z, 0.001f)
+    }
+
+    @Test
+    fun `world target stays at screen centre through camera and viewport changes`() {
+        val camera = OrbitCamera()
+        val target = Vector3f(10f, 0f, -20f)
+        camera.rotate(1.2f)
+        camera.zoom(-20f)
+
+        for ((width, height) in listOf(1280 to 720, 800 to 1000)) {
+            val screen = assertNotNull(camera.worldToScreen(target, width, height, target))
+            assertEquals(width / 2f, screen.x, 0.0001f)
+            assertEquals(height / 2f, screen.y, 0.0001f)
+        }
+    }
+
+    @Test
+    fun `world to screen and ground picking share window coordinates`() {
+        val camera = OrbitCamera()
+        val target = Vector3f(10f, 0f, -20f)
+        val world = Vector3f(12f, 0f, -17f)
+        camera.rotate(0.8f)
+        camera.zoom(15f)
+
+        val screen = assertNotNull(camera.worldToScreen(world, 1024, 768, target))
+        val ground = assertNotNull(
+            camera.screenToGround(screen.x.toDouble(), screen.y.toDouble(), 1024, 768, target),
+        )
+
+        assertEquals(world.x, ground.x, 0.001f)
+        assertEquals(world.y, ground.y, 0.001f)
+        assertEquals(world.z, ground.z, 0.001f)
+    }
+
+    @Test
+    fun `world to screen rejects a point behind the camera`() {
+        val camera = OrbitCamera()
+        val target = Vector3f()
+        val eye = camera.position(target)
+        val behind = Vector3f(eye).add(Vector3f(eye).sub(target).normalize().mul(5f))
+
+        assertNull(camera.worldToScreen(behind, 1280, 720, target))
+    }
+
+    @Test
+    fun `world to screen rejects an invalid viewport`() {
+        assertNull(OrbitCamera().worldToScreen(Vector3f(), 0, 720, Vector3f()))
     }
 
     @Test

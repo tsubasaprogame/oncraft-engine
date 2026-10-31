@@ -3,8 +3,10 @@ package org.oncraft.render.lwjgl
 import org.joml.Math
 import org.joml.Matrix4d
 import org.joml.Matrix4f
+import org.joml.Vector2f
 import org.joml.Vector3d
 import org.joml.Vector3f
+import org.joml.Vector4f
 import kotlin.math.abs
 
 class OrbitCamera {
@@ -33,6 +35,25 @@ class OrbitCamera {
 
     fun projection(aspect: Float): Matrix4f =
         Matrix4f().perspective(Math.toRadians(60f), aspect, 0.1f, 2000f)
+
+    fun worldToScreen(
+        world: Vector3f,
+        width: Int,
+        height: Int,
+        target: Vector3f,
+    ): Vector2f? {
+        if (width <= 0 || height <= 0) return null
+        val clip = projection(width.toFloat() / height)
+            .mul(view(target))
+            .transform(Vector4f(world, 1f))
+        if (clip.w <= 0f) return null
+        val ndcX = clip.x / clip.w
+        val ndcY = clip.y / clip.w
+        return Vector2f(
+            (ndcX + 1f) * width / 2f,
+            (1f - ndcY) * height / 2f,
+        )
+    }
 
     fun screenToGround(
         windowX: Double,
