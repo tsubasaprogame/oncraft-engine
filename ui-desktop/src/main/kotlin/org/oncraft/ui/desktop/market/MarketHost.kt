@@ -167,9 +167,15 @@ internal fun MarketHost(
             // «внутри заведения» (galaxyState.facilityId), и после возврата
             // на планету кнопки перестают отвечать.
             scope.launch {
-                root.domain.galaxyEngine.exitFacility()
-                navState.currentFacilityId = null
-                navigateTo(returnTo)
+                when (val result = root.session.locationTransitions.leaveFacility()) {
+                    is Result.Success -> {
+                        navState.currentFacilityId = null
+                        navigateTo(returnTo)
+                    }
+                    is Result.Failure -> {
+                        System.err.println("[Market] leave failed: ${result.error.message}")
+                    }
+                }
             }
         },
     )
