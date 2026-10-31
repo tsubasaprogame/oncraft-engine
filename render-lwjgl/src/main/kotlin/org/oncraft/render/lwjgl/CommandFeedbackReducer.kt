@@ -11,7 +11,6 @@ class CommandFeedbackReducer {
 
     fun beginCommandBatch(): String {
         rejectionTitle = null
-        protocolTitle = null
         return DEFAULT_TITLE
     }
 

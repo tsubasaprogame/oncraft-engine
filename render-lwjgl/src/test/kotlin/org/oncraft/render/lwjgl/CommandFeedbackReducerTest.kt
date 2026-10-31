@@ -76,6 +76,26 @@ class CommandFeedbackReducerTest {
         assertEquals(rejectedTitle, reducer.reduce(emptyList(), protocolError = null))
     }
 
+    @Test
+    fun `command batch retains protocol error until snapshot recovery`() {
+        val reducer = CommandFeedbackReducer()
+        val refreshError = RenderProtocolError(code = "LOCATION_REFRESH_FAILED", message = "Unavailable")
+        val refreshTitle = "OnCraft — ERROR LOCATION_REFRESH_FAILED: Unavailable"
+        assertEquals(refreshTitle, reducer.reduce(emptyList(), refreshError))
+
+        reducer.beginCommandBatch()
+
+        assertEquals(refreshTitle, reducer.reduce(listOf(accepted()), refreshError))
+        assertEquals(
+            "OnCraft — ERROR BAD_MESSAGE: Malformed",
+            reducer.reduce(
+                emptyList(),
+                RenderProtocolError(code = "BAD_MESSAGE", message = "Malformed"),
+            ),
+        )
+        assertEquals("OnCraft — ACK START_TURN", reducer.reduce(listOf(accepted()), protocolError = null))
+    }
+
     private fun accepted() = RenderCommand(
         commandId = "accepted",
         kind = RenderCommandKind.START_TURN,
