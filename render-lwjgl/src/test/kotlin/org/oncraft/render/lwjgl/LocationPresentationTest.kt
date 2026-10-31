@@ -62,6 +62,21 @@ class LocationPresentationTest {
     }
 
     @Test
+    fun `planet title numbers duplicate facilities by position`() {
+        val duplicate = RenderFacility("alpha", "Alpha", "BAR")
+        val model = presentation(
+            kind = RenderLocationKind.PLANET,
+            facilities = listOf(
+                duplicate,
+                RenderFacility("beta", "Beta", "DOCK"),
+                duplicate,
+            ),
+        )
+
+        assertEquals("PLANET planet — 1: Alpha | 2: Beta | 3: Alpha", model.title)
+    }
+
+    @Test
     fun `combat slot pips are presented only in space`() {
         val space = combatPresentationForLocation(combatSnapshot(RenderLocationKind.SPACE))
 
@@ -108,6 +123,11 @@ class LocationPresentationTest {
         requestTick: Long? = null,
         kind: RenderLocationKind = RenderLocationKind.SPACE,
         facilityId: String? = null,
+        facilities: List<RenderFacility> = listOf(
+            RenderFacility("alpha", "Alpha", "BAR"),
+            RenderFacility("beta", "Beta", "DOCK"),
+            RenderFacility("gamma", "Gamma", "MARKET"),
+        ),
     ) = LocationPresentation(
         RenderSnapshot(
             sequence = 1,
@@ -121,11 +141,7 @@ class LocationPresentationTest {
                 systemId = "sol",
                 planetId = if (kind == RenderLocationKind.SPACE) null else "planet",
                 facilityId = facilityId,
-                facilities = listOf(
-                    RenderFacility("alpha", "Alpha", "BAR"),
-                    RenderFacility("beta", "Beta", "DOCK"),
-                    RenderFacility("gamma", "Gamma", "MARKET"),
-                ),
+                facilities = facilities,
                 pendingLanding = requestTick?.let { RenderLanding("moon", it) },
             ),
         ),

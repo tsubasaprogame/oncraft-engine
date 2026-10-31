@@ -35,9 +35,9 @@ class LocationPresentation(snapshot: RenderSnapshot) {
             "SPACE — Landing $landingProgress/$LANDING_TICKS"
         }
         RenderLocationKind.PLANET -> {
-            val facilities = location.facilities.joinToString(" | ") { facility ->
-                "${location.facilities.indexOf(facility) + 1}: ${facility.name}"
-            }
+            val facilities = location.facilities.mapIndexed { index, facility ->
+                "${index + 1}: ${facility.name}"
+            }.joinToString(" | ")
             listOfNotNull(
                 "PLANET ${location.planetId.orEmpty()}",
                 facilities.ifEmpty { null },
