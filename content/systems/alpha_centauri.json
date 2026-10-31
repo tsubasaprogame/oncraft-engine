@@ -23,7 +23,7 @@
       "facilities": [
         { "id": "ac2_spaceport",  "name": "Alpha Cen Spaceport", "type": "SPACEPORT",  "description": "", "available": true },
         { "id": "ac2_market",     "name": "Colonial Market",     "type": "MARKET",     "description": "", "available": true },
-        { "id": "ac2_bar",        "name": "Proxima Bar",         "type": "BAR",        "description": "", "available": true },
+        { "id": "ac2_bar",        "name": "Proxima Bar",         "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",        "description": "", "available": true },
         { "id": "ac2_government", "name": "Colonial Council",    "type": "GOVERNMENT", "description": "", "available": true }
       ],
       "moons": [
@@ -60,7 +60,7 @@
       },
       "facilities": [
         { "id": "ac3_spaceport", "name": "Dust Landing", "type": "SPACEPORT", "description": "", "available": true },
-        { "id": "ac3_bar",       "name": "Red Sands",    "type": "BAR",       "description": "", "available": true }
+        { "id": "ac3_bar",       "name": "Red Sands",    "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true }
       ],
       "moons": []
     }
