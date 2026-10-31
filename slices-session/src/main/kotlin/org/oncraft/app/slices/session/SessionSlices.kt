@@ -184,9 +184,10 @@ data class SessionSlices(
             // Износ модулей при форсаже (решение 2026-10-21).
             // Сессия знает индекс слота, но не инстанс, поэтому применяет износ
             // этот слой: модуль изнашивается только пока стоит в слоте.
+            val moduleWearApplier = ModuleWearApplier(playerEngine, core.eventBus, commandLog)
             core.eventBus.subscribe("modules.worn") { event ->
                 if (event is org.oncraft.event.model.ModulesWorn) {
-                    runBlocking { applyWearToSlots(playerEngine, event) }
+                    runBlocking { moduleWearApplier.apply(event) }
                 }
             }
 
@@ -405,37 +406,6 @@ data class SessionSlices(
             )
         }
 
-        /**
-         * Применить износ к модулям в слотах корабля.
-         *
-         * Правило владельца проекта: изнашивается только модуль, **стоящий в слоте**.
-         * Модуль в инвентаре или в складе локации не изнашивается, даже если он
-         * с форсажем — он не под напряжением.
-         *
-         * Прочность живёт в `ItemInstance.durability`; при достижении нуля модуль
-         * становится сломанным (`LoadoutRules.isBroken`) и перестаёт работать.
-         */
-        private suspend fun applyWearToSlots(
-            playerEngine: PlayerEngine,
-            event: org.oncraft.event.model.ModulesWorn,
-        ) {
-            val ps = (playerEngine.current() as? org.oncraft.core.errors.Result.Success)
-                ?.value as? PlayerState.Active ?: return
-            val ship = ps.activeShip ?: return
-            if (ship.id != event.shipId) return
-
-            // Какие инстансы стоят в слотуемых ячейках.
-            val wornInstanceIds = ship.slots
-                .filter { it.index in event.slotIndexes }
-                .mapNotNull { it.moduleInstanceId }
-            if (wornInstanceIds.isEmpty()) return
-
-            val updated = wornInstanceIds.fold(ps.inventory) { inv, instanceId ->
-                inv.wear(instanceId, event.wearPerModule)
-            }
-
-            playerEngine.restore(ps.copy(inventory = updated, version = ps.version + 1))
-        }
     }
 
     /**

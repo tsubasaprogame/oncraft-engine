@@ -1,6 +1,7 @@
 package org.oncraft.app.system
 
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.event.model.ModuleDestroyedEvent
 import org.oncraft.flight.engine.ShipCommand
 import org.oncraft.replay.log.CommandExecutor
 import org.oncraft.replay.log.CommandPayload
@@ -103,6 +104,8 @@ internal class SessionCommandExecutor(
             CommandKind.QUEST_CHOICE,
             CommandKind.QUEST_STEP,
             CommandKind.QUEST_ROLL -> true
+            CommandKind.MODULE_DESTROYED ->
+                CommandPayload.decode(command.payload, ModuleDestroyedEvent::class.java) != null
         }
     } catch (e: Exception) {
         // Реплей обязан дойти до конца: потеря одной команды лучше,
