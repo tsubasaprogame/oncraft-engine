@@ -50,7 +50,7 @@ class BridgeRuntimeTest {
     }
 
     @Test
-    fun `runtime publishes successive snapshots and drained acknowledgements`() {
+    fun `runtime publishes acknowledgements before automatic and manual snapshots`() {
         // Arrange
         val session = session()
         val gate = CommandGate()
@@ -68,6 +68,7 @@ class BridgeRuntimeTest {
                 val pending = gate.submit(RenderCommand(commandId = "turn", kind = RenderCommandKind.START_TURN))
                 runtime.drainCommands()
                 val ack = RenderJson.decodeServerMessage(reader.readLine())
+                val automatic = RenderJson.decodeServerMessage(reader.readLine())
                 session.tick(1)
                 runtime.publishSnapshot()
                 val second = RenderJson.decodeServerMessage(reader.readLine())
@@ -76,7 +77,9 @@ class BridgeRuntimeTest {
                 assertEquals(1, assertIs<RenderSnapshot>(first).sequence)
                 assertNull(pending)
                 assertTrue(assertIs<CommandAck>(ack).accepted)
-                assertEquals(2, assertIs<RenderSnapshot>(second).sequence)
+                assertEquals(2, assertIs<RenderSnapshot>(automatic).sequence)
+                assertEquals(0, automatic.tick)
+                assertEquals(3, assertIs<RenderSnapshot>(second).sequence)
                 assertEquals(1, second.tick)
             }
         } finally {
@@ -116,6 +119,99 @@ class BridgeRuntimeTest {
         }
     }
 
+    @Test
+    fun `accepted planning batch sends acks then one snapshot without ticking`() {
+        // Arrange
+        val session = combatSession()
+        val gate = CommandGate()
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(session, SnapshotMapper(), gate, server)
+        val originalTime = session.gameTime
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                val commands = listOf(
+                    RenderCommand(commandId = "start", kind = RenderCommandKind.START_COMBAT),
+                    RenderCommand(
+                        commandId = "first",
+                        kind = RenderCommandKind.SET_WEAPON_TARGET,
+                        slotIndex = 2,
+                        targetId = "npc-a",
+                    ),
+                    RenderCommand(
+                        commandId = "second",
+                        kind = RenderCommandKind.SET_WEAPON_TARGET,
+                        slotIndex = 7,
+                        targetId = "npc-b",
+                    ),
+                )
+                commands.forEach { assertNull(gate.submit(it)) }
+
+                // Act
+                runtime.drainCommands()
+                val messages = (1..4).map { RenderJson.decodeServerMessage(reader.readLine()) }
+
+                // Assert
+                val acknowledgements = messages.take(3).map { assertIs<CommandAck>(it) }
+                assertEquals(listOf("start", "first", "second"), acknowledgements.map { it.commandId })
+                assertTrue(acknowledgements.all { it.accepted })
+                val snapshot = assertIs<RenderSnapshot>(messages.last())
+                assertEquals(1, snapshot.sequence)
+                assertEquals(originalTime.tick, snapshot.tick)
+                assertEquals(originalTime, session.gameTime)
+                assertEquals(
+                    mapOf(2 to "npc-a", 7 to "npc-b"),
+                    snapshot.combat?.weaponTargets.orEmpty().associate { it.slotIndex to it.targetId },
+                )
+                socket.soTimeout = 200
+                assertNull(runCatching { reader.readLine() }.getOrNull())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `rejected only batch sends ack without publishing a snapshot`() {
+        // Arrange
+        val session = combatSession()
+        val gate = CommandGate()
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(session, SnapshotMapper(), gate, server)
+        val originalTime = session.gameTime
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                gate.submit(
+                    RenderCommand(
+                        commandId = "rejected",
+                        kind = RenderCommandKind.SET_WEAPON_TARGET,
+                        slotIndex = 2,
+                        targetId = "npc-a",
+                    )
+                )
+
+                // Act
+                runtime.drainCommands()
+                val message = RenderJson.decodeServerMessage(reader.readLine())
+
+                // Assert
+                val ack = assertIs<CommandAck>(message)
+                assertTrue(!ack.accepted)
+                assertEquals("DOMAIN_REJECTED", ack.code)
+                assertEquals(originalTime, session.gameTime)
+                socket.soTimeout = 200
+                assertNull(runCatching { reader.readLine() }.getOrNull())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
     private fun session(): SystemSession {
         val ship = ShipInSpace(
             shipId = "player",
@@ -126,6 +222,42 @@ class BridgeRuntimeTest {
             map = StarSystem(id = "sol"),
             playerShipId = ship.shipId,
             initialState = SystemState("sol", mapOf(ship.shipId to ship)),
+        )
+    }
+
+    private fun combatSession(): SystemSession {
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(
+                id = "player",
+                templateId = "scout",
+                slots = listOf(
+                    org.oncraft.entity.model.Slot(
+                        org.oncraft.entity.model.SlotType.WEAPON,
+                        index = 2,
+                        moduleId = "laser_mk1",
+                    ),
+                    org.oncraft.entity.model.Slot(
+                        org.oncraft.entity.model.SlotType.WEAPON,
+                        index = 7,
+                        moduleId = "missile_mk1",
+                    ),
+                ),
+            ),
+            coordinates = Coordinates(10, 20),
+        )
+        val enemies = listOf("npc-a", "npc-b").map { id ->
+            ShipInSpace(
+                shipId = id,
+                ship = ShipInstance(id = id, templateId = "pirate"),
+                coordinates = Coordinates(100, 200),
+            )
+        }
+        val ships = (listOf(player) + enemies).associateBy { it.shipId }
+        return SystemSession(
+            map = StarSystem(id = "sol"),
+            playerShipId = player.shipId,
+            initialState = SystemState("sol", ships),
         )
     }
 }

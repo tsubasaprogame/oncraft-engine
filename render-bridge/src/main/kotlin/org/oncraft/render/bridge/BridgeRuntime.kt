@@ -15,6 +15,8 @@ class BridgeRuntime(
     }
 
     fun drainCommands() {
-        gate.drain(session).forEach(server::sendAck)
+        val acknowledgements = gate.drain(session)
+        acknowledgements.forEach(server::sendAck)
+        if (acknowledgements.any { it.accepted }) publishSnapshot()
     }
 }

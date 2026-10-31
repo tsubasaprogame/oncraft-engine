@@ -2,6 +2,7 @@ package org.oncraft.render.bridge
 
 import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.entity.model.SlotType
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
@@ -42,20 +43,40 @@ class CommandGate {
             pending.clear()
             values
         }
+        val combatTargetId = batch.firstOrNull { it.kind == RenderCommandKind.SET_WEAPON_TARGET }?.targetId
         return batch.map { command ->
-            val result = when (command.kind) {
-                RenderCommandKind.START_TURN -> session.startTurn()
-                RenderCommandKind.SET_AUTOPILOT ->
-                    session.setAutopilotTarget(Coordinates(command.x!!, command.y!!))
-            }
-            val ack = when (result) {
-                is Result.Success -> CommandAck(commandId = command.commandId, accepted = true)
-                is Result.Failure -> CommandAck(
-                    commandId = command.commandId,
-                    accepted = false,
-                    code = "DOMAIN_REJECTED",
-                    message = result.error.message ?: "Command rejected",
-                )
+            val ack = if (
+                command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
+                session.playerShip()?.ship?.slotAt(command.slotIndex!!)?.type != SlotType.WEAPON
+            ) {
+                rejection(command.commandId, "INVALID_SLOT_INDEX")
+            } else {
+                val result: Result<*> = when (command.kind) {
+                    RenderCommandKind.START_TURN -> session.startTurn()
+                    RenderCommandKind.SET_AUTOPILOT -> {
+                        val coordinates = Coordinates(command.x!!, command.y!!)
+                        if (session.inCombat) {
+                            session.combatSetWaypoint(coordinates)
+                        } else {
+                            session.setAutopilotTarget(coordinates)
+                        }
+                    }
+                    RenderCommandKind.START_COMBAT ->
+                        session.startCombat(command.targetId ?: combatTargetId.orEmpty())
+                    RenderCommandKind.SET_WEAPON_TARGET ->
+                        session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
+                    RenderCommandKind.CLEAR_WEAPON_TARGET ->
+                        session.combatSetWeaponTarget(command.slotIndex!!, null)
+                }
+                when (result) {
+                    is Result.Success -> CommandAck(commandId = command.commandId, accepted = true)
+                    is Result.Failure -> CommandAck(
+                        commandId = command.commandId,
+                        accepted = false,
+                        code = "DOMAIN_REJECTED",
+                        message = result.error.message ?: "Command rejected",
+                    )
+                }
             }
             synchronized(lock) {
                 completed[command.commandId] = ack
@@ -71,13 +92,20 @@ class CommandGate {
             command.schemaVersion != RENDER_SCHEMA_VERSION -> "INCOMPATIBLE_SCHEMA"
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
+            command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
+                command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
+            (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
+                command.kind == RenderCommandKind.CLEAR_WEAPON_TARGET) &&
+                (command.slotIndex ?: -1) < 0 -> "INVALID_SLOT_INDEX"
             else -> null
         } ?: return null
-        return CommandAck(
-            commandId = command.commandId,
-            accepted = false,
-            code = code,
-            message = code,
-        )
+        return rejection(command.commandId, code)
     }
+
+    private fun rejection(commandId: String, code: String) = CommandAck(
+        commandId = commandId,
+        accepted = false,
+        code = code,
+        message = code,
+    )
 }
