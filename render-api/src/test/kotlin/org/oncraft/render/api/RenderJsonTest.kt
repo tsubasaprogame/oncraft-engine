@@ -195,6 +195,35 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `empty ship collections are omitted and decode as empty`() {
+        // Arrange
+        val snapshot = RenderSnapshot(
+            sequence = 5,
+            tick = 120,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = listOf(
+                RenderShip(
+                    "npc", false, RenderPoint(8f, 9f), 90.0, 0.0,
+                    50, 50, 0, 0, "trader", emptyList(),
+                ),
+            ),
+            bodies = emptyList(),
+        )
+
+        // Act
+        val encoded = RenderJson.encode(snapshot)
+        val restored = RenderJson.decodeServerMessage(encoded)
+
+        // Assert
+        assertEquals(false, encoded.contains("\"modules\""))
+        assertEquals(false, encoded.contains("\"weapons\""))
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(emptyList(), restored.ships.single().modules)
+        assertEquals(emptyList(), restored.ships.single().weapons)
+    }
+
+    @Test
     fun `clear weapon target command does not require target id`() {
         // Arrange
         val json = """

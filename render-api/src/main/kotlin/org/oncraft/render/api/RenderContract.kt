@@ -1,5 +1,7 @@
 package org.oncraft.render.api
 
+import com.fasterxml.jackson.annotation.JsonInclude
+
 const val RENDER_SCHEMA_VERSION: Int = 1
 
 enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR }
@@ -63,8 +65,11 @@ data class RenderShip(
     val shieldHp: Int,
     val maxShieldHp: Int,
     val modelId: String,
-    val modules: List<RenderModuleState>,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val modules: List<RenderModuleState> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val weapons: List<RenderWeapon> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
     val shieldReductionPercent: Int = 0,
 )
 

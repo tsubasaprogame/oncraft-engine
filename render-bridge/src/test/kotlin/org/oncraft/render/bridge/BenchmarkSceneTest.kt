@@ -89,6 +89,22 @@ class BenchmarkSceneTest {
     }
 
     @Test
+    fun `largest benchmark scene fits the bounded transport line`() {
+        // Arrange
+        val source = snapshot()
+
+        // Act
+        val encoded = RenderJson.encode(BenchmarkScene.withShipCount(source, 42_000))
+
+        // Assert
+        assertEquals(
+            true,
+            encoded.length <= DEFAULT_RENDER_LINE_LIMIT,
+            "Encoded 42000-ship line has ${encoded.length} characters; limit is $DEFAULT_RENDER_LINE_LIMIT",
+        )
+    }
+
+    @Test
     fun `synthetic ships omit module state that the renderer does not use`() {
         // Arrange
         val player = snapshot().ships.first().copy(
