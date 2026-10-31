@@ -565,7 +565,7 @@ class OpenAlBackend private constructor() : AudioBackend {
         } finally {
             MemoryUtil.memFree(native)
         }
-        bufferCache.put(id, bufferId)
+        bufferCache.put(id, bufferId).forEach(AL10::alDeleteBuffers)
         return bufferCache.bufferId(id) ?: error("OpenAL buffer cache lost $id")
     }
 

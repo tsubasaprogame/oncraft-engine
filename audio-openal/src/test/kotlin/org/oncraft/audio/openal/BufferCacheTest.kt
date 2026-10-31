@@ -59,4 +59,33 @@ class BufferCacheTest {
         cache.release("sound")
         assertEquals(listOf(42), cache.clearUnused())
     }
+
+    @Test
+    fun `least recently used unreferenced buffer is evicted automatically`() {
+        val cache = BufferCache(maxEntries = 2)
+        cache.put("first", 10)
+        cache.put("second", 20)
+        assertEquals(10, cache.bufferId("first"))
+
+        val evicted = cache.put("third", 30)
+
+        assertEquals(listOf(20), evicted)
+        assertEquals(10, cache.bufferId("first"))
+        assertNull(cache.bufferId("second"))
+        assertEquals(30, cache.bufferId("third"))
+    }
+
+    @Test
+    fun `automatic eviction never removes active buffers`() {
+        val cache = BufferCache(maxEntries = 2)
+        cache.put("active", 10)
+        cache.retain("active")
+        cache.put("free", 20)
+
+        val evicted = cache.put("new", 30)
+
+        assertEquals(listOf(20), evicted)
+        assertEquals(10, cache.bufferId("active"))
+        assertEquals(30, cache.bufferId("new"))
+    }
 }
