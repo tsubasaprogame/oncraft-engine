@@ -239,6 +239,7 @@ data class SessionSlices(
                 templateRegistry = registry.template,
                 eventBus = core.eventBus,
             )
+            val moduleDurability = playerModuleDurability(playerEngine)
             // TD-154: резолвер instanceId → templateId. ShipInstance не хранит
             // inventory — слот знает только moduleInstanceId, а шаблон лежит
             // в Inventory игрока (ItemInstance.templateId).
@@ -250,11 +251,7 @@ data class SessionSlices(
                     active?.inventory?.find(instanceId)?.templateId
                 },
                 // Сломанный модуль (прочность 0) не стреляет, даже если включён.
-                instanceDurability = { instanceId ->
-                    val active = (runBlocking { playerEngine.current() } as? Result.Success)
-                        ?.value as? PlayerState.Active
-                    active?.inventory?.find(instanceId)?.durability
-                },
+                instanceDurability = moduleDurability,
             )
 
             val dialogueActionApplier = player.dialogueActionApplierFactory(
@@ -309,6 +306,7 @@ data class SessionSlices(
                                 // только при создании сессии, а система
                                 // может быть уже в кеше.
                                 systemSpawner = systemSpawner,
+                                moduleDurability = moduleDurability,
                             )
                             session.weaponResolver = moduleWeaponResolver
                             session.aiProfileResolver = { factionId ->
@@ -489,6 +487,12 @@ data class SessionSlices(
         // адаптер корректно отпишется от EventBus.
         reputationAdapter?.close()
     }
+}
+
+internal fun playerModuleDurability(playerEngine: PlayerEngine): (String) -> Int? = { instanceId ->
+    val active = (runBlocking { playerEngine.current() } as? Result.Success)
+        ?.value as? PlayerState.Active
+    active?.inventory?.find(instanceId)?.durability
 }
 
 /**

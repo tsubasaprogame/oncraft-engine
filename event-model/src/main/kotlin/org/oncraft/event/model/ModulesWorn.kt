@@ -4,11 +4,12 @@ import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonProperty
 
 /**
- * Износ модулей за боевой ход (решение 2026-10-21).
+ * Износ модулей за боевой ход или от боевого попадания.
  *
- * Публикуется `SystemSession`, когда форсаж (`allocation > 100`) изнашивает
- * модули. Слой сессии не владеет инвентарём игрока — он сообщает, какие слоты
- * пострадали, а `PlayerSlices` применяет износ к `ItemInstance.durability`.
+ * `SystemSession` публикует износ форсажа (`allocation > 100`), а `CombatEngine` —
+ * урон одному выбранному instance-backed модулю фактической цели. Слой сессии
+ * не владеет инвентарём игрока — он сообщает, какие слоты пострадали, а
+ * `SessionSlices` применяет износ к `ItemInstance.durability`.
  *
  * `ModulesWorn` вместо прямого изменения состояния выбран сознательно:
  * сессия знает позицию модуля, но не его инстанс в инвентаре.

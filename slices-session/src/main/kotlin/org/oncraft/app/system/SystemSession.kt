@@ -85,6 +85,7 @@ class SystemSession(
      * а не начать её заново.
      */
     val commandLog: CommandLog = CommandLog(),
+    private val moduleDurability: (String) -> Int? = { null },
 ) : FlightSession {
 
     /**
@@ -387,6 +388,7 @@ class SystemSession(
                             map = map,
                             // TD-109c: окно залпа = фаза RESOLVING целиком.
                             resolutionTicksTotal = cs.resolutionTicksTotal,
+                            moduleDurability = moduleDurability,
                         )
                         lastCombatShots = shots
                         fired
@@ -1450,9 +1452,8 @@ class SystemSession(
      * Изнашивает только форсаж (`allocation > 100`): недокорм —
      * осознанная экономия энергии, наказывать её поломкой нельзя.
      *
-     * Прочность живёт в `ItemInstance.durability`, но `Slot` пока не хранит ссылку на
-     * инстанс, поэтому здесь считается только суммарный износ слотов
-     * и событие публикуется, чтобы вызывающий слой применил его к инвентарю.
+     * Прочность живёт в `ItemInstance.durability`. Здесь публикуются затронутые
+     * слоты, чтобы слой игрока применил износ к их instance-backed предметам.
      */
     private fun applyModuleWear() {
         val player = state.findShip(playerShipId) ?: return

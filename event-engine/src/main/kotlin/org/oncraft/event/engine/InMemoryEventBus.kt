@@ -92,6 +92,7 @@ class InMemoryEventBus(
         is org.oncraft.event.model.ModuleDestroyedEvent -> "combat.module_destroyed"
         is org.oncraft.event.model.EnergyLowEvent -> "combat.energy_low"
         is org.oncraft.event.model.OverdriveActivatedEvent -> "combat.overdrive_activated"
+        is org.oncraft.event.model.ModulesWorn -> "modules.worn"
         // Social (TD-119)
         is org.oncraft.event.model.SocialActionAppliedEvent -> "social.action_applied"
         is org.oncraft.event.model.CaughtLyingEvent         -> "social.caught_lying"
