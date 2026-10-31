@@ -581,6 +581,54 @@ Entity (id, name, type)
 
 ---
 
+## Audio Layer (OpenAL, 2026-10-31)
+
+### :audio-engine
+
+**Пакет:** `org.oncraft.audio`
+
+**Назначение:** Публичный аудио-контракт без нативных зависимостей. Единая точка доступа для Compose, LWJGL и игровых систем.
+
+**Ключевые типы:**
+- `AudioEngine` — фасад, настройки громкости, установка и закрытие backend;
+- `AudioBackend` — контракт реализации; `NoopAudioBackend` — безопасная заглушка;
+- `AudioPosition` — позиция источника или слушателя;
+- `AudioStreamHandle` — непрозрачный handle независимого потока;
+- `PlaylistMode` — `SEQUENTIAL` или seeded `SHUFFLE`.
+
+**API:** `play`, `playAt`, `setListener`, `playMusic`, `playLoop`, `startStream`, pause/resume/stop потоков, `playPlaylist`, next/previous, live-громкость, `clearCache`, `close`.
+
+**Зависимости:** `:core`.
+
+**Тесты:** 3 JVM-теста фасада и сохранения настроек при смене backend.
+
+### :audio-openal
+
+**Пакет:** `org.oncraft.audio.openal`
+
+**Назначение:** Production-backend на LWJGL OpenAL. Подключается только в `:ui-desktop` и `:render-lwjgl` через `OpenAlBootstrap.install()`; домен от него не зависит.
+
+**Ключевые компоненты:**
+- `OpenAlBackend` — команды, daemon-поток `oncraft-openal`, device/context и жизненный цикл;
+- `SourcePool` — общий лимит 32 source и защита музыки, циклов и потоков от вытеснения;
+- `BufferCache`, `OpenAlStream`, `StreamScheduler` — кэш эффектов и порционное воспроизведение;
+- `PlaylistController` — последовательный/seeded shuffle-порядок, repeat, next/previous;
+- декодеры WAV, MP3, OGG и FLAC в PCM без JavaSound и `mp3spi`.
+
+**Потоки:** Все AL-вызовы выполняет только audio thread. Compose и render thread отправляют команды в очередь и не обращаются к OpenAL напрямую.
+
+**Деградация:** Ошибка устройства оставляет no-op backend; ошибка одного файла или потока не останавливает остальные источники. Закрытие идемпотентно.
+
+**Зависимости:** `:audio-engine`, LWJGL core/OpenAL/stb, JLayer, jFLAC.
+
+**Проверка:**
+```powershell
+.\gradlew.bat --no-daemon :audio-engine:test :audio-openal:test
+.\gradlew.bat --no-daemon :audio-openal:openAlSmoke
+```
+
+30 JVM-тестов `:audio-openal`; native smoke завершился с `OPENAL_SMOKE_OK`. Подробности: `superpowers/specs/2026-10-31-openal-audio-backend-design.md`.
+
 ---
 
 ## Slices Layer (TD-6c, v8.0+)
