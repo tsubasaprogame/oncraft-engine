@@ -32,6 +32,8 @@ class RenderTcpServer(
 
     private val latestSnapshot = AtomicReference<RenderSnapshot?>()
     private val activeClient = AtomicReference<ClientConnection?>()
+    private val clientLock = Any()
+    private val pendingAcks = ArrayBlockingQueue<CommandAck>(256)
 
     @Volatile
     private var running = false
@@ -57,8 +59,14 @@ class RenderTcpServer(
     }
 
     fun sendAck(ack: CommandAck) {
-        val client = activeClient.get() ?: return
-        if (!client.outbound.offer(ack)) closeClient(client)
+        synchronized(clientLock) {
+            val client = activeClient.get()
+            if (client == null) {
+                pendingAcks.offer(ack)
+            } else if (!client.outbound.offer(ack)) {
+                closeClient(client)
+            }
+        }
     }
 
     fun sendError(error: RenderProtocolError) {
@@ -74,8 +82,12 @@ class RenderTcpServer(
                 val socket = server.accept()
                 socket.tcpNoDelay = true
                 val client = ClientConnection(socket)
-                val previous = activeClient.getAndSet(client)
-                client.pendingSnapshot.set(latestSnapshot.get())
+                val previous = synchronized(clientLock) {
+                    val replaced = activeClient.getAndSet(client)
+                    client.pendingSnapshot.set(latestSnapshot.get())
+                    pendingAcks.drainTo(client.outbound)
+                    replaced
+                }
                 if (previous != null) closeClient(previous)
                 daemonThread("render-tcp-writer") { writerLoop(client) }
                 daemonThread("render-tcp-reader") { readerLoop(client) }

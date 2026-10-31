@@ -95,6 +95,68 @@ class BridgeRuntimeTest {
     }
 
     @Test
+    fun `drain before client acceptance delivers acknowledgement before snapshot`() {
+        val session = session()
+        val gate = CommandGate()
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(session, SnapshotMapper(), gate, server)
+        try {
+            gate.submit(RenderCommand(commandId = "early", kind = RenderCommandKind.START_TURN))
+
+            drain(runtime)
+
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                val ack = RenderJson.decodeServerMessage(reader.readLine())
+                assertIs<CommandAck>(ack)
+                val snapshot = RenderJson.decodeServerMessage(reader.readLine())
+
+                assertEquals("early", assertIs<CommandAck>(ack).commandId)
+                assertEquals(1, assertIs<RenderSnapshot>(snapshot).sequence)
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `acknowledgement drained while disconnected is delivered after reconnect`() {
+        val session = session()
+        val gate = CommandGate()
+        val server = RenderTcpServer(0, gate::submit)
+        server.start()
+        val runtime = BridgeRuntime(session, SnapshotMapper(), gate, server)
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { first ->
+                first.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(first.getInputStream(), Charsets.UTF_8))
+                runtime.publishSnapshot()
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                first.shutdownOutput()
+                assertNull(reader.readLine())
+            }
+            gate.submit(RenderCommand(commandId = "reconnected", kind = RenderCommandKind.START_TURN))
+
+            drain(runtime)
+
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { reconnected ->
+                reconnected.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(reconnected.getInputStream(), Charsets.UTF_8))
+                val ack = RenderJson.decodeServerMessage(reader.readLine())
+                assertIs<CommandAck>(ack)
+                val snapshot = RenderJson.decodeServerMessage(reader.readLine())
+
+                assertEquals("reconnected", assertIs<CommandAck>(ack).commandId)
+                assertEquals(2, assertIs<RenderSnapshot>(snapshot).sequence)
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun `runtime applies benchmark load before publishing`() {
         // Arrange
         val session = session()
