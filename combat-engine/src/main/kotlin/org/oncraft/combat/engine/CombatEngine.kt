@@ -97,6 +97,7 @@ class CombatEngine(
         weaponResolver: WeaponResolver,
         map: StarSystem,
         resolutionTicksTotal: Int = DEFAULT_RESOLUTION_TICKS,
+        moduleDurability: (String) -> Int? = { null },
     ): Pair<SystemState, List<Shot>> {
         val rawShots = mutableListOf<Shot>()
 
@@ -253,6 +254,30 @@ class CombatEngine(
                     systemId = systemState.systemId,
                 )
             )
+            if (pipeline.hullDamage > 0 && eventBus != null) {
+                val slotIndex = ModuleTargetSelector.select(
+                    target = target.ship,
+                    moduleDurability = moduleDurability,
+                    tick = systemState.tick,
+                    shooterId = s.shooterId,
+                    weaponSlotIndex = s.slotIndex,
+                    actualTargetId = target.shipId,
+                    volleyIndex = s.volleyIndex,
+                )
+                if (slotIndex != null) {
+                    eventBus.publish(
+                        org.oncraft.event.model.ModulesWorn(
+                            eventId = EventFactory.nextId(),
+                            timestampMs = EventFactory.at(systemState.tick),
+                            shipId = target.shipId,
+                            systemId = systemState.systemId,
+                            slotIndexes = listOf(slotIndex),
+                            wearPerModule = pipeline.hullDamage,
+                            tick = systemState.tick,
+                        )
+                    )
+                }
+            }
             // TD-21: публикация ShipKilledEvent при уничтожении.
             if (wasAlive && !damaged.ship.isAlive) {
                 eventBus?.publish(

@@ -245,4 +245,181 @@ class CombatEngineResolveFireTest {
         assertTrue(bus.published.isEmpty())
         assertEquals(100, after.findShip("target")!!.ship.hullHp)
     }
+
+    @Test
+    fun `hull hit wears exactly one durable module without changing slots or shots`() {
+        val bus = RecordingBus()
+        val slots = listOf(
+            org.oncraft.entity.model.Slot(
+                type = org.oncraft.entity.model.SlotType.HULL,
+                index = 0,
+                moduleId = "hull_mk1",
+                moduleInstanceId = "hull-instance",
+            ),
+            org.oncraft.entity.model.Slot(
+                type = org.oncraft.entity.model.SlotType.SHIELD,
+                index = 2,
+                moduleId = "shield_mk1",
+                moduleInstanceId = "shield-instance",
+            ),
+            org.oncraft.entity.model.Slot(
+                type = org.oncraft.entity.model.SlotType.WEAPON,
+                index = 4,
+                moduleId = "laser_mk1",
+                moduleInstanceId = "laser-instance",
+            ),
+        )
+        val target = ship("target", 10f).let { it.copy(ship = it.ship.copy(slots = slots)) }
+        val st = state(ship("shooter", 0f), target)
+        val w = resolver(ResolvedWeapon(slotIndex = 0, moduleId = "laser_mk1", damage = 8, range = 200))
+
+        val (after, shots) = CombatEngine(eventBus = bus).resolveFire(
+            st,
+            plan("shooter", "target"),
+            w,
+            map(),
+            moduleDurability = { 20 },
+        )
+
+        val worn = bus.published.filterIsInstance<org.oncraft.event.model.ModulesWorn>().single()
+        assertEquals("target", worn.shipId)
+        assertEquals(1, worn.slotIndexes.size)
+        assertTrue(worn.slotIndexes.single() in listOf(2, 4))
+        assertEquals(8, worn.wearPerModule)
+        assertEquals(st.tick, worn.tick)
+        assertEquals(92, after.findShip("target")!!.ship.hullHp)
+        assertEquals(slots, after.findShip("target")!!.ship.slots)
+        assertEquals(1, shots.size)
+        assertEquals(1, bus.published.filterIsInstance<WeaponFiredEvent>().size)
+        assertEquals(1, bus.published.filterIsInstance<ProjectileHitEvent>().size)
+    }
+
+    @Test
+    fun `miss does no module durability work`() {
+        val bus = RecordingBus()
+        val target = ship("target", 10f).let {
+            it.copy(ship = it.ship.copy(slots = listOf(
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.WEAPON,
+                    index = 1,
+                    moduleInstanceId = "module-instance",
+                ),
+            )))
+        }
+        val missTick = (0L..1000L).first {
+            !HitRoll.hits(1, it, "shooter", 0, "target")
+        }
+        val st = state(ship("shooter", 0f), target).copy(tick = missTick)
+        var lookups = 0
+
+        val (after, shots) = CombatEngine(eventBus = bus).resolveFire(
+            st,
+            plan("shooter", "target"),
+            resolver(ResolvedWeapon(slotIndex = 0, moduleId = "laser", damage = 8, range = 200, accuracy = 1)),
+            map(),
+            moduleDurability = { lookups++; 20 },
+        )
+
+        assertTrue(shots.isEmpty())
+        assertEquals(0, lookups)
+        assertEquals(100, after.findShip("target")!!.ship.hullHp)
+        assertTrue(bus.published.filterIsInstance<org.oncraft.event.model.ModulesWorn>().isEmpty())
+    }
+
+    @Test
+    fun `zero hull damage does no module durability work`() {
+        val bus = RecordingBus()
+        val target = ship("target", 10f).let {
+            it.copy(ship = it.ship.copy(slots = listOf(
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.WEAPON,
+                    index = 1,
+                    moduleInstanceId = "module-instance",
+                ),
+            )))
+        }
+        var lookups = 0
+
+        val (after, shots) = CombatEngine(eventBus = bus).resolveFire(
+            state(ship("shooter", 0f), target),
+            plan("shooter", "target"),
+            resolver(ResolvedWeapon(slotIndex = 0, moduleId = "laser", damage = 0, range = 200)),
+            map(),
+            moduleDurability = { lookups++; 20 },
+        )
+
+        assertEquals(1, shots.size)
+        assertEquals(0, lookups)
+        assertEquals(100, after.findShip("target")!!.ship.hullHp)
+        assertTrue(bus.published.filterIsInstance<org.oncraft.event.model.ModulesWorn>().isEmpty())
+    }
+
+    @Test
+    fun `legacy target keeps hull damage without module lookups or wear`() {
+        val bus = RecordingBus()
+        val target = ship("target", 10f).let {
+            it.copy(ship = it.ship.copy(slots = listOf(
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.WEAPON,
+                    index = 1,
+                    moduleId = "legacy-module",
+                ),
+            )))
+        }
+        var lookups = 0
+
+        val (after, shots) = CombatEngine(eventBus = bus).resolveFire(
+            state(ship("shooter", 0f), target),
+            plan("shooter", "target"),
+            resolver(ResolvedWeapon(slotIndex = 0, moduleId = "laser", damage = 8, range = 200)),
+            map(),
+            moduleDurability = { lookups++; 20 },
+        )
+
+        assertEquals(1, shots.size)
+        assertEquals(0, lookups)
+        assertEquals(92, after.findShip("target")!!.ship.hullHp)
+        assertTrue(bus.published.filterIsInstance<org.oncraft.event.model.ModulesWorn>().isEmpty())
+    }
+
+    @Test
+    fun `auto retarget wears a module on the actual target`() {
+        val bus = RecordingBus()
+        val deadTarget = ship("target", 10f, faction = "pirates", hullHp = 0)
+        val backup = ship("backup", 20f, faction = "pirates").let {
+            it.copy(ship = it.ship.copy(slots = listOf(
+                org.oncraft.entity.model.Slot(
+                    type = org.oncraft.entity.model.SlotType.SHIELD,
+                    index = 3,
+                    moduleInstanceId = "backup-shield",
+                ),
+            )))
+        }
+        val st = state(
+            ship("shooter", 0f, faction = "player"),
+            deadTarget,
+            backup,
+        )
+
+        val (after, shots) = CombatEngine(eventBus = bus).resolveFire(
+            st,
+            plan("shooter", "target"),
+            resolver(ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "laser",
+                damage = 8,
+                range = 200,
+                autoRetarget = true,
+            )),
+            map(),
+            moduleDurability = { if (it == "backup-shield") 20 else null },
+        )
+
+        val worn = bus.published.filterIsInstance<org.oncraft.event.model.ModulesWorn>().single()
+        assertEquals("backup", worn.shipId)
+        assertEquals(listOf(3), worn.slotIndexes)
+        assertEquals(8, worn.wearPerModule)
+        assertEquals(92, after.findShip("backup")!!.ship.hullHp)
+        assertEquals("target", shots.single().targetId)
+    }
 }
