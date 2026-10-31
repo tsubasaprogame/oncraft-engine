@@ -55,6 +55,7 @@ private fun runLwjglApplication() {
     val volleyTimeline = VolleyTimeline()
     val spatialAudioListener = SpatialAudioListener()
     val engineAudioScene = EngineAudioScene()
+    val combatAudioTimeline = CombatAudioTimeline()
     val pendingCommands = ArrayDeque<RenderCommand>()
     val feedback = CommandFeedbackReducer()
     var lastMouseX = 0.0
@@ -173,7 +174,9 @@ private fun runLwjglApplication() {
                 engineAudioScene.update(it)
                 interpolator.offer(it, now)
                 volleyTimeline.offer(it, now)
+                combatAudioTimeline.offer(it, now)
             }
+            combatAudioTimeline.sample(now)
             val snapshot = interpolator.sample(now)
             combatInput.dispatchInput(snapshot, renderer::pollEvents)
             val frameSnapshot = combatInput.snapshot
