@@ -23,6 +23,22 @@ class AudioEngineTest {
     }
 
     @Test
+    fun `keyed positional loops delegate without exposing native handles`() {
+        val fake = FakeAudioBackend()
+        AudioEngine.install(fake)
+        val first = AudioPosition(1f, 0f, -2f)
+        val second = AudioPosition(3f, 0f, -4f)
+
+        AudioEngine.playLoopAt("ship:sol:npc", "audio/combat/engine.wav", first)
+        AudioEngine.setLoopPosition("ship:sol:npc", second)
+        AudioEngine.stopLoopAt("ship:sol:npc")
+
+        assertEquals(listOf(Triple("ship:sol:npc", "audio/combat/engine.wav", first)), fake.startedKeyedLoops)
+        assertEquals(listOf("ship:sol:npc" to second), fake.movedKeyedLoops)
+        assertEquals(listOf("ship:sol:npc"), fake.stoppedKeyedLoops)
+    }
+
+    @Test
     fun `invalid handles and empty playlist are safe`() {
         val fake = FakeAudioBackend()
         AudioEngine.install(fake)
@@ -84,6 +100,9 @@ private class FakeAudioBackend : AudioBackend {
     var volumes = AudioVolumes()
     var playlistCalls = 0
     var closeCalls = 0
+    val startedKeyedLoops = mutableListOf<Triple<String, String, AudioPosition>>()
+    val movedKeyedLoops = mutableListOf<Pair<String, AudioPosition>>()
+    val stoppedKeyedLoops = mutableListOf<String>()
 
     override fun play(id: String) { played += id }
     override fun playAt(id: String, position: AudioPosition) { lastPosition = position }
@@ -94,6 +113,15 @@ private class FakeAudioBackend : AudioBackend {
     override fun playLoop(id: String) = Unit
     override fun stopLoop(id: String) = Unit
     override fun stopAllLoops() = Unit
+    override fun playLoopAt(key: String, soundId: String, position: AudioPosition) {
+        startedKeyedLoops += Triple(key, soundId, position)
+    }
+    override fun setLoopPosition(key: String, position: AudioPosition) {
+        movedKeyedLoops += key to position
+    }
+    override fun stopLoopAt(key: String) {
+        stoppedKeyedLoops += key
+    }
     override fun startStream(id: String, position: AudioPosition?): AudioStreamHandle = AudioStreamHandle.of(1)
     override fun pauseStream(handle: AudioStreamHandle) = Unit
     override fun resumeStream(handle: AudioStreamHandle) = Unit
