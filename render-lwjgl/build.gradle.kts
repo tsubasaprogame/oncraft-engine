@@ -4,7 +4,14 @@ plugins {
     id("jacoco")
 }
 
-val glOnlyClasses = listOf("**/GlRenderer*", "**/CombatGlOverlay*", "**/LocationGlOverlay*", "**/LwjglMain*")
+val glOnlyClasses = listOf(
+    "**/GlRenderer*",
+    "**/CombatGlOverlay*",
+    "**/LocationGlOverlay*",
+    "**/InteractionGlOverlay*",
+    "**/InteractionModalController*",
+    "**/LwjglMain*",
+)
 
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
@@ -50,6 +57,7 @@ tasks.named<JavaExec>("run") {
         "oncraft.render.benchmark",
         "oncraft.render.vsync",
         "oncraft.render.maxP95Ms",
+        "oncraft.render.theme",
     ).forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }

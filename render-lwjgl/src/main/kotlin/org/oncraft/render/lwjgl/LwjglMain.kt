@@ -19,7 +19,9 @@ import org.lwjgl.glfw.GLFW.GLFW_KEY_X
 import org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT
 import org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT
 import org.lwjgl.glfw.GLFW.GLFW_PRESS
+import org.lwjgl.glfw.GLFW.GLFW_REPEAT
 import org.lwjgl.glfw.GLFW.glfwGetCursorPos
+import org.lwjgl.glfw.GLFW.glfwGetFramebufferSize
 import org.lwjgl.glfw.GLFW.glfwGetMouseButton
 import org.lwjgl.glfw.GLFW.glfwGetWindowSize
 import org.lwjgl.glfw.GLFW.glfwSetCursorPosCallback
@@ -52,6 +54,14 @@ private fun runLwjglApplication() {
     val interpolator = SnapshotInterpolator()
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val locationInput = LocationInputController { UUID.randomUUID().toString() }
+    val interactionInput = InteractionModalController(
+        { UUID.randomUUID().toString() },
+        if (System.getProperty("oncraft.render.theme").equals("light", ignoreCase = true)) {
+            UiTheme.LIGHT
+        } else {
+            UiTheme.DARK
+        },
+    )
     val volleyTimeline = VolleyTimeline()
     val spatialAudioListener = SpatialAudioListener()
     val engineAudioScene = EngineAudioScene()
@@ -78,6 +88,7 @@ private fun runLwjglApplication() {
             val command = acknowledgements.next()
             val ack = client.ackFor(command.commandId) ?: continue
             acknowledgements.remove()
+            interactionInput.acknowledge(ack)
             terminalAcks += command to ack
         }
         val title = feedback.reduce(terminalAcks, client.protocolError())
@@ -87,18 +98,45 @@ private fun runLwjglApplication() {
         }
     }
 
-    glfwSetScrollCallback(renderer.window) { _, _, yOffset ->
+    glfwSetScrollCallback(renderer.window) { window, _, yOffset ->
+        val x = DoubleArray(1)
+        val y = DoubleArray(1)
+        val width = IntArray(1)
+        val height = IntArray(1)
+        val framebufferWidth = IntArray(1)
+        val framebufferHeight = IntArray(1)
+        glfwGetCursorPos(window, x, y)
+        glfwGetWindowSize(window, width, height)
+        glfwGetFramebufferSize(window, framebufferWidth, framebufferHeight)
+        if (interactionInput.scroll(
+                x[0].toFloat(),
+                y[0].toFloat(),
+                (-yOffset * 44).toFloat(),
+                width[0],
+                height[0],
+                framebufferWidth[0],
+                framebufferHeight[0],
+            )
+        ) {
+            return@glfwSetScrollCallback
+        }
         camera.zoom((-yOffset * 5).toFloat())
     }
     glfwSetCursorPosCallback(renderer.window) { window, x, _ ->
-        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) {
+        if (!interactionInput.isActive && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) {
             camera.rotate(((x - lastMouseX) * 0.01).toFloat())
         }
         lastMouseX = x
     }
     glfwSetKeyCallback(renderer.window) { _, key, _, action, _ ->
-        if (action != GLFW_PRESS) return@glfwSetKeyCallback
         val snapshot = combatInput.snapshot ?: return@glfwSetKeyCallback
+        if (action == GLFW_PRESS || action == GLFW_REPEAT) {
+            interactionInput.onKey(snapshot, key)?.let { commands ->
+                sendAll(commands)
+                return@glfwSetKeyCallback
+            }
+        }
+        if (action != GLFW_PRESS) return@glfwSetKeyCallback
         when (snapshot.location.kind) {
             RenderLocationKind.SPACE -> {
                 if (key == GLFW_KEY_L) {
@@ -130,17 +168,33 @@ private fun runLwjglApplication() {
         }
     }
     glfwSetMouseButtonCallback(renderer.window) { _, button, action, _ ->
-        if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
-            return@glfwSetMouseButtonCallback
-        }
         val snapshot = combatInput.snapshot ?: return@glfwSetMouseButtonCallback
-        if (snapshot.location.kind != RenderLocationKind.SPACE) return@glfwSetMouseButtonCallback
         val x = DoubleArray(1)
         val y = DoubleArray(1)
         val width = IntArray(1)
         val height = IntArray(1)
+        val framebufferWidth = IntArray(1)
+        val framebufferHeight = IntArray(1)
         glfwGetCursorPos(renderer.window, x, y)
         glfwGetWindowSize(renderer.window, width, height)
+        glfwGetFramebufferSize(renderer.window, framebufferWidth, framebufferHeight)
+        interactionInput.mouseButton(
+            button,
+            action,
+            x[0].toFloat(),
+            y[0].toFloat(),
+            width[0],
+            height[0],
+            framebufferWidth[0],
+            framebufferHeight[0],
+        )?.let { commands ->
+            sendAll(commands)
+            return@glfwSetMouseButtonCallback
+        }
+        if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
+            return@glfwSetMouseButtonCallback
+        }
+        if (snapshot.location.kind != RenderLocationKind.SPACE) return@glfwSetMouseButtonCallback
         if (combatInput.armedSlots.isNotEmpty()) {
             val targetId = ShipPicker.pick(
                 snapshot,
@@ -186,7 +240,15 @@ private fun runLwjglApplication() {
             val combatModel = frameSnapshot?.let {
                 combatPresentationForLocation(it, combatInput.armedSlots, volleyTimeline.sample(now))
             }
-            renderer.draw(frameSnapshot, camera, combatModel)
+            val interactionModel = frameSnapshot?.let(interactionInput::update)
+            val interactionLayout = renderer.draw(
+                frameSnapshot,
+                camera,
+                combatModel,
+                interactionModel,
+                interactionInput.palette,
+            )
+            if (interactionLayout != null) interactionInput.updateLayout(interactionLayout)
             updateWindowTitle(frameSnapshot)
         }
     } finally {
