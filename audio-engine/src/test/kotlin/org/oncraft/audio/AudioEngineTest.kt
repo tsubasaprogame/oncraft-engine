@@ -46,6 +46,34 @@ class AudioEngineTest {
         assertEquals(0, second.closeCalls)
     }
 
+    @Test
+    fun `application lifecycle closes backend after normal return`() {
+        val fake = FakeAudioBackend()
+
+        val result = AudioLifecycle.run(
+            install = { AudioEngine.install(fake) },
+            block = { 42 },
+        )
+
+        assertEquals(42, result)
+        assertEquals(1, fake.closeCalls)
+    }
+
+    @Test
+    fun `application lifecycle closes backend when application fails`() {
+        val fake = FakeAudioBackend()
+
+        val failure = kotlin.test.assertFailsWith<IllegalStateException> {
+            AudioLifecycle.run(
+                install = { AudioEngine.install(fake) },
+                block = { error("application failed") },
+            )
+        }
+
+        assertEquals("application failed", failure.message)
+        assertEquals(1, fake.closeCalls)
+    }
+
     @AfterTest
     fun cleanup() = AudioEngine.close()
 }

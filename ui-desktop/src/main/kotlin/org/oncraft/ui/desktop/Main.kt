@@ -73,6 +73,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import org.oncraft.tick.model.TickAccumulator
 import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
+import org.oncraft.audio.AudioLifecycle
 import org.oncraft.event.model.EventListener
 import org.oncraft.ui.desktop.dialogue.DialogueHost
 import org.oncraft.ui.desktop.input.cameraKeySignal
@@ -106,8 +107,12 @@ import org.oncraft.activity.model.FinaleType
  */
 private const val STARTER_SHIP_TEMPLATE = "starter_ship"
 
-fun main() {
-    org.oncraft.audio.openal.OpenAlBootstrap.install()
+fun main() = AudioLifecycle.run(
+    install = org.oncraft.audio.openal.OpenAlBootstrap::install,
+    block = ::runComposeApplication,
+)
+
+private fun runComposeApplication() {
     application {
         val windowState = rememberWindowState(
             size = DpSize(1400.dp, 900.dp),
