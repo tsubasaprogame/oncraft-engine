@@ -1,47 +1,122 @@
 # TD-audio — Звук
 
-> **Статус (ревизия 2026-10-18):** ЗАКРЫТ — `AudioEngine` есть, используется в `QuestActivityScreen` и `SoundButton`.
+> **Статус (ревизия 2026-10-31):** ЗАКРЫТ. JavaSound-реализация заменена модульным LWJGL OpenAL backend. Публичный фасад сохранён в `:audio-engine`, нативная реализация вынесена в `:audio-openal`.
+>
+> Актуальная спецификация: `superpowers/specs/2026-10-31-openal-audio-backend-design.md`. План: `superpowers/plans/2026-10-31-openal-audio-backend.md`.
 
 ## Философия
-Sound = feedback + atmosphere. Не «вау-саундтрек», а поддержка действий игрока.
 
-## Форматы
-| Тип | Формат | API | Память |
+Sound = feedback + atmosphere. Звук поддерживает действия игрока и пространство сцены, но не блокирует UI, render thread или игровую симуляцию. Ошибка аудиоустройства или отдельного файла не должна ронять игру.
+
+## Архитектура
+
+```text
+:ui-desktop ───────┐
+                   ├──> :audio-openal ──> :audio-engine ──> :core
+:render-lwjgl ─────┘             │
+                                 └──> LWJGL OpenAL/stb + JLayer + jFLAC
+```
+
+- `:audio-engine` — публичный API и контракт без нативных зависимостей.
+- `:audio-openal` — единственная production-реализация на OpenAL.
+- `:ui-desktop` и `:render-lwjgl` вызывают `OpenAlBootstrap.install()` только в своих точках входа.
+- Доменные модули используют `AudioEngine` и не импортируют OpenAL.
+- До установки реализации или при ошибке инициализации безопасно работает `NoopAudioBackend`. JavaSound fallback нет.
+
+## Потоки и ресурсы
+
+Один daemon-поток `oncraft-openal` владеет OpenAL device/context и выполняет все AL-вызовы. Compose, LWJGL и настройки отправляют неизменяемые команды в потокобезопасную очередь; прямые вызовы OpenAL из UI или render thread запрещены.
+
+- Общий пул: 32 source.
+- Один звуковой ID: не более шести коротких источников.
+- Музыка, циклы и независимые потоки не вытесняются короткими эффектами.
+- Каждый поток использует четыре OpenAL buffers; активные потоки обслуживаются round-robin.
+- `AudioEngine.close()` и повторная установка backend освобождают прежние ресурсы. Повторный `close()` безопасен.
+
+## Форматы и воспроизведение
+
+| Тип | Форматы | Поведение | Память |
 |---|---|---|---|
-| Эффект | WAV | Clip (cached) | малый буфер |
-| Музыка | MP3 | SourceDataLine (streaming) | стрим |
+| Короткий эффект | WAV, MP3, OGG, FLAC | Полное PCM-декодирование при первом использовании, затем cached buffer | Кэш неиспользуемых buffers можно очистить |
+| Цикл | WAV, MP3, OGG, FLAC | Cached buffer + looping source; повторный `playLoop(id)` не дублирует цикл | Один buffer на ID |
+| Музыка / независимый поток | WAV, MP3, OGG, FLAC | Потоковое PCM-декодирование порциями | Четыре buffers на поток |
 
-## Категории
-- `ui` — click.wav
-- `combat` — laser.wav, hit.wav, shield_down.wav, explosion.wav
-- `planets` — ambient (loop)
-- `music` — 1-2 трека, MP3
+WAV декодируется собственным PCM-декодером, MP3 — JLayer, OGG — stb_vorbis, FLAC — jFLAC. Исходные файлы не перекодируются и не изменяются. JavaSound и `mp3spi` не используются.
+
+## Категории и громкость
+
+Категория определяется по префиксу звукового ID:
+
+- `audio/ui/` — `uiVolume`;
+- `audio/combat/` — `combatVolume`;
+- `audio/music/` — `musicSpaceVolume`;
+- `audio/planets/` — `musicPlanetVolume`;
+- прочие ID — коэффициент `1`.
+
+Эффективная громкость: `masterVolume × categoryVolume × streamVolume`, ограниченная `0..1`. Для коротких эффектов и циклов `streamVolume = 1`. `applyVolumesLive()` обновляет активные источники; `setStreamVolume()` меняет только указанный поток.
 
 ## API (:audio-engine)
-    object AudioEngine {
-        fun play(id: String)
-        fun playMusic(id: String)
-        fun stopMusic()
-        fun playLoop(id: String): LoopHandle
-        fun stopLoop(handle: LoopHandle)
-        var masterVolume: Float   // 0..1, default 0.7
-    }
+
+```kotlin
+AudioEngine.play(id)
+AudioEngine.playAt(id, position)
+AudioEngine.setListener(position, forward, up)
+
+AudioEngine.playMusic(id)
+AudioEngine.stopMusic()
+AudioEngine.isMusicPlaying()
+
+AudioEngine.playLoop(id)
+AudioEngine.stopLoop(id)
+AudioEngine.stopAllLoops()
+
+val handle = AudioEngine.startStream(id, position?)
+AudioEngine.pauseStream(handle)
+AudioEngine.resumeStream(handle)
+AudioEngine.stopStream(handle)
+AudioEngine.setStreamVolume(handle, volume)
+
+AudioEngine.playPlaylist(ids, PlaylistMode.SEQUENTIAL, repeat, seed)
+AudioEngine.playPlaylist(ids, PlaylistMode.SHUFFLE, repeat, seed)
+AudioEngine.nextTrack()
+AudioEngine.previousTrack()
+AudioEngine.stopPlaylist()
+
+AudioEngine.applyVolumesLive()
+AudioEngine.clearCache()
+AudioEngine.close()
+```
+
+`AudioStreamHandle` не раскрывает OpenAL source. Handles закрытого backend безопасно игнорируются. Основной музыкальный канал независим от остальных потоков: смена или остановка плейлиста их не прерывает. Битый трек пропускается с диагностикой.
+
+## Позиционный звук
+
+`playAt()` и `startStream(id, position)` задают позицию источника; `setListener()` обновляет позицию и ориентацию слушателя. Обычные `play`, UI-звуки и музыка не имеют пространственного затухания. Реверберация, occlusion, HRTF-пресеты и автоматическая привязка всех игровых событий к координатам пока вне объёма.
 
 ## Ассеты
-    content/assets/audio/ui/*.wav
-    content/assets/audio/combat/*.wav
-    content/assets/audio/planets/*.wav
-    content/assets/audio/music/*.mp3
 
-Fallback: файла нет → silent (как со спрайтами).
+Используются существующие звуковые ID с префиксами `audio/ui/`, `audio/combat/`, `audio/planets/` и `audio/music/`. Отсутствующий или повреждённый файл даёт диагностику и безопасный silent fallback; игра продолжает работать.
 
 ## Точки интеграции
-1. UI click — глобальный listener на Button (SoundButton-обёртка).
-2. Combat shot — game loop, при росте combatShots.
-3. Planet ambient — LaunchedEffect в PlanetScreen.
-4. Music — LaunchedEffect при смене screen.
 
-## Порядок (3 коммита)
-1. Модуль :audio-engine + WAV-эффекты.
-2. MP3-backend + музыка.
-3. Ambient + UI-звуки везде.
+1. UI click — `SoundButton` и существующие вызовы `AudioEngine`.
+2. Combat shot — воспроизведение очереди залпа; урон и звук остаются разделены.
+3. Planet ambient — существующий цикл при входе на экран планеты.
+4. Music — основной музыкальный канал или плейлист при смене контекста.
+5. Compose и LWJGL — `OpenAlBootstrap.install()` при запуске и `AudioEngine.close()` при завершении.
+
+## Приёмка
+
+- 3 JVM-теста `:audio-engine` и 30 JVM-тестов `:audio-openal` прошли; аудиоустройство для них не требуется.
+- `:ui-desktop:compileKotlin` и `:render-lwjgl:compileKotlin` прошли.
+- Opt-in `:audio-openal:openAlSmoke` завершился с `OPENAL_SMOKE_OK`: реальный device/context, эффекты, одновременные потоки, плейлист и позиционный вызов.
+- JavaSound и `mp3spi` отсутствуют в аудиомодулях и обеих точках входа.
+- Полный многомодульный parallel build специально не запускался: проверка выполнялась точечно и последовательно, чтобы не мешать параллельной работе над проектом.
+
+## Вне объёма текущей версии
+
+- JavaSound fallback и отдельная утилита перекодирования файлов.
+- Форматы помимо WAV, MP3, OGG и FLAC.
+- Реверберация, occlusion, HRTF-пресеты и звуковые зоны.
+- Автоматическая пространственная разметка всех существующих эффектов.
+- Нативная упаковка помимо текущей Windows-конфигурации.
