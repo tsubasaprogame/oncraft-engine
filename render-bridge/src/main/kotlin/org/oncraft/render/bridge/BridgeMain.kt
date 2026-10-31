@@ -17,7 +17,11 @@ fun main() = runBlocking {
     val systemId = System.getProperty("oncraft.systemId") ?: galaxy.startSystemId
     val session = root.session.sessionLoader(systemId)
         ?: error("System not found: $systemId")
-    val gate = CommandGate(root.session.locationTransitions)
+    val gate = CommandGate(
+        locationTransitions = root.session.locationTransitions,
+        interactions = root.session.interactions,
+        galaxy = root.domain.galaxyEngine,
+    )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
         onCommand = gate::submit,
@@ -29,6 +33,14 @@ fun main() = runBlocking {
         gate,
         server,
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
+        interactionProvider = InteractionSnapshotProvider(
+            interactions = root.session.interactions,
+            activities = root.session.activitySlices,
+            players = root.session.playerEngine,
+            dialogues = root.domain.dialogueEngine,
+            galaxy = root.domain.galaxyEngine,
+            activityRegistry = root.registry.activity,
+        ),
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
     )
     startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
