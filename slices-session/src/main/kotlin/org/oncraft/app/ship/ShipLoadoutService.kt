@@ -121,6 +121,7 @@ object ShipLoadoutService {
         slotIndex: Int,
         newInstanceId: String,
         nowMs: Long,
+        modules: ModuleRegistry,
         dock: DockingContext = DockingContext.InFlight,
     ): ShipEditResult? {
         if (!LoadoutRules.canEditLoadout(dock, ship)) return null
@@ -132,9 +133,12 @@ object ShipLoadoutService {
             ?: return null
         val newItem = inventory.find(newInstanceId) ?: return null
 
-        val (detachedInv, detached) = inventory.detachOne(
+        val initialized = modules.get(newItem.templateId)?.let { blueprint ->
+            inventory.initializeDurability(newInstanceId, blueprint.maxDurability)
+        } ?: inventory
+        val (detachedInv, detached) = initialized.detachOne(
             newInstanceId,
-            "inst-${newItem.templateId}-$nowMs",
+            "inst-${newItem.templateId}-$nowMs-swap",
         ) ?: return null
         val newInv = if (oldInstanceId != null) {
             detachedInv.release(oldInstanceId)
@@ -241,9 +245,12 @@ object ShipLoadoutService {
         var inv = inventory
         ship.slots.filter { it.type != org.oncraft.entity.model.SlotType.HULL }
             .forEachIndexed { idx, slot ->
-                val moduleId = slot.moduleId ?: return@forEachIndexed
-                inv = if (slot.moduleInstanceId != null) {
-                    inv.release(slot.moduleInstanceId!!)
+                val instanceId = slot.moduleInstanceId
+                val moduleId = slot.moduleId
+                    ?: instanceId?.let { inv.find(it)?.templateId }
+                    ?: return@forEachIndexed
+                inv = if (instanceId != null) {
+                    inv.release(instanceId)
                 } else {
                     inv.add(ItemInstance.single("inst-$moduleId-$nowMs-$idx", moduleId))
                 }
@@ -329,6 +336,7 @@ object ShipLoadoutService {
             // TD-22 Ф3a: осознанная смена корпуса игроком — переносим модули
             // в свободные слоты того же типа, а не сваливаем всё в трюм.
             greedyRemap = true,
+            instanceTemplateId = { instanceId -> inventory.find(instanceId)?.templateId },
         )
         overflow.forEachIndexed { idx, module ->
             inv = if (module.instanceId != null) {
@@ -389,6 +397,7 @@ object ShipLoadoutService {
             modules = ModuleRegistry(),
             baseTemplate = null,
             hull = hull,
+            instanceTemplateId = { instanceId -> inventory.find(instanceId)?.templateId },
         )
 
         var inv = inventory

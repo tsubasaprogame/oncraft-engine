@@ -60,6 +60,7 @@ class LoadoutDuplicateModuleTest {
             slotIndex = 0,
             newInstanceId = "inst-a",
             nowMs = 100L,
+            modules = modules(),
             dock = DockingContext.InFlight,
         )
 
@@ -131,6 +132,7 @@ class LoadoutDuplicateModuleTest {
             slotIndex = 0,
             newInstanceId = "inst-b",
             nowMs = 200L,
+            modules = modules(),
             dock = DockingContext.InFlight,
         )
 

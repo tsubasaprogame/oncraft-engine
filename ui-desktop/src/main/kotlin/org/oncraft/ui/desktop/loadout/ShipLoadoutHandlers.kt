@@ -172,6 +172,7 @@ internal object ShipLoadoutHandlers {
             slotIndex = slotIndex,
             newInstanceId = newInstanceId,
             nowMs = System.currentTimeMillis(),
+            modules = root.registry.module,
             dock = dock,
         )
     }
