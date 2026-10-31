@@ -1,5 +1,6 @@
 package org.oncraft.app.slices.registry
 
+import java.nio.file.Paths
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.slices.content.ContentSlices
 import org.oncraft.app.slices.core.AppConfig
@@ -19,6 +20,7 @@ import org.oncraft.social.model.SocialConfig
 import org.oncraft.stat.model.StatConfig
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
+import org.oncraft.content.validator.AudioIdValidator
 import org.oncraft.content.validator.BlueprintValidator
 import org.oncraft.content.validator.GraphValidator
 import org.oncraft.content.validator.MechanicsValidator
@@ -181,7 +183,11 @@ data class RegistrySlices(
             try {
                 val snapshot = buildContentSnapshot(content, core, faction,
                     blueprint, dialogue)
-                runValidators(blueprint, snapshot, activity)
+                val assetsRoot = Paths.get(System.getProperty("oncraft.assets.dir") ?: "content/assets")
+                    .toAbsolutePath().normalize()
+                val contentRoot = System.getProperty("oncraft.content.dir")?.let(Paths::get)
+                    ?: assetsRoot.parent
+                runValidators(blueprint, snapshot, activity, contentRoot, assetsRoot)
             } catch (e: Exception) {
                 System.err.println("Warning: content validation failed: ${e.message}")
             }
@@ -290,8 +296,18 @@ data class RegistrySlices(
             blueprint: BlueprintRegistry,
             snapshot: ContentSnapshot,
             activity: ActivityRegistry,
+            contentRoot: java.nio.file.Path,
+            assetsRoot: java.nio.file.Path,
         ) {
             val allIssues = mutableListOf<org.oncraft.content.validator.ValidationIssue>()
+
+            // Аудио остаётся необязательным: без каталога ресурсов — WARNING,
+            // а конкретная отсутствующая ссылка в контенте — ERROR.
+            try {
+                allIssues += AudioIdValidator.validateContent(contentRoot, assetsRoot)
+            } catch (e: Exception) {
+                System.err.println("Warning: AudioIdValidator failed: ${e.message}")
+            }
 
             try {
                 val bpReport = BlueprintValidator().validate(blueprint.all(), snapshot)
