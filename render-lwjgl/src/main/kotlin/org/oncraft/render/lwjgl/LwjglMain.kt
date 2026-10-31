@@ -38,8 +38,12 @@ internal fun combatPresentationForLocation(
     null
 }
 
-fun main() {
-    org.oncraft.audio.openal.OpenAlBootstrap.install()
+fun main() = org.oncraft.audio.AudioLifecycle.run(
+    install = org.oncraft.audio.openal.OpenAlBootstrap::install,
+    block = ::runLwjglApplication,
+)
+
+private fun runLwjglApplication() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
     val client = RenderClient(port)
