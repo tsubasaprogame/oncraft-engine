@@ -41,6 +41,20 @@
 
 ---
 
+## 2026-10-31 — модульный OpenAL backend
+
+| Что | Детали |
+|---|---|
+| **Единый аудио-контракт** | `:audio-engine` сохраняет фасад `AudioEngine` и добавляет `AudioBackend`, позиционный звук, независимые `AudioStreamHandle` и плейлисты. До установки реализации работает `NoopAudioBackend` |
+| **OpenAL без привязки к UI** | `:audio-openal` подключается через `OpenAlBootstrap` только в `:ui-desktop` и `:render-lwjgl`. Один daemon-поток владеет device/context и AL-вызовами; общий пул — 32 источника |
+| **Форматы и потоковое воспроизведение** | WAV, MP3, OGG и FLAC декодируются в PCM без JavaSound и `mp3spi`. Эффекты кэшируются, музыка и независимые потоки читаются порциями с round-robin планировщиком |
+| **Музыка** | Основной канал поддерживает последовательные и seeded shuffle-плейлисты, repeat, next/previous; битый трек пропускается без остановки остальных источников |
+| **Проверка** | 3 теста `:audio-engine` + 30 тестов `:audio-openal`, компиляция Compose/LWJGL входов. Opt-in `:audio-openal:openAlSmoke` дважды завершился с `OPENAL_SMOKE_OK` |
+
+Спецификация и план: `docs/superpowers/specs/2026-10-31-openal-audio-backend-design.md`, `docs/superpowers/plans/2026-10-31-openal-audio-backend.md`.
+
+---
+
 ## Документация: канон мира и чистка счётчиков
 
 | Что | Детали |

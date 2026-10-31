@@ -108,7 +108,7 @@
 | **TD-110** | TD-110-unify-missions-into-activities.md | «open» | **ЗАКРЫТ** | `:mission-model`, `:mission-engine`, `parser-qm`, `parser-qmm`, `ui-cli` удалены; `DialogueValidator.kt:182` явно скипает `StartMission` |
 | **TD-113** | TD-113-action-registry.md | «open» | **НЕ НАЧАТ** | `class ActionRegistry` — 0, `interface GameAction` — 0. Есть только `QuestActionRegistry` (`activity`-система), это другая сущность |
 | **TD-115** | TD-115-session-render-cleanup.md | «open, 2-3 ч» | **ЧАСТИЧНО** | `prepareCombatTurn` — 2 вхождения (B0 не убран). Остальные пункты (B5, B6) — уточнять отдельно |
-| **TD-audio** | TD-audio-design.md | дизайн звука | **ЗАКРЫТ** | `AudioEngine` есть (1), используется в `QuestActivityScreen`, `SoundButton` |
+| **TD-audio** | TD-audio-design.md + `superpowers/specs/2026-10-31-openal-audio-backend-design.md` | дизайн звука | **ЗАКРЫТ** | `:audio-engine` — публичный фасад и no-op fallback; `:audio-openal` — OpenAL для Compose/LWJGL, отдельный audio thread, 32 source, WAV/MP3/OGG/FLAC, независимые потоки и плейлисты. JavaSound/`mp3spi` удалены. 33 JVM-теста + `openAlSmoke` (`OPENAL_SMOKE_OK`) |
 
 ## Закрыто (34 TD)
 

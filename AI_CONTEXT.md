@@ -1,14 +1,14 @@
 # OnCraft — AI Context (2026-11-02, v17.0)
 Скидывать первым сообщением в новой сессии.
 
-Обновлено: 2026-11-02 (v17.0). С прошлой ревизии закрыты: TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (чат), TD-22-Ф3a (рынок: тиры, репутация, корпуса), TD-109c (очередь залпа), полная переделка визуала космоса (LOD, куллинг, эффекты, спрайт-анимации), а также **отделение ядра от рендера** (§5.12 / ADR-002): `:render-api`, `:render-bridge`, `:render-lwjgl`, `GameLoop` в `:slices-session`, расширенный `FlightSession` без каст из UI.
+Обновлено: 2026-11-02 (v17.0). С прошлой ревизии закрыты: TD-230 (лог команд + автосейв + реплей), TD-140 (questStats), TD-213/214 (чат), TD-22-Ф3a (рынок: тиры, репутация, корпуса), TD-109c (очередь залпа), полная переделка визуала космоса (LOD, куллинг, эффекты, спрайт-анимации), **отделение ядра от рендера** (§5.12 / ADR-002): `:render-api`, `:render-bridge`, `:render-lwjgl`, `GameLoop` в `:slices-session`, расширенный `FlightSession` без каст из UI, а также **модульный OpenAL backend**: `:audio-engine` + `:audio-openal`.
 **3084 теста, 0 падений** (проверено суммой `TEST-*.xml`: 407 файлов, failures=0, errors=0, skipped=0).
 Сессия `SessionSlices` реализует `AutoCloseable`. `ReputationEngineAdapter` создается один раз при старте игры (bootstrap) и закрывается через `session.close()`.
 
 ## TL;DR
 Проект: OnCraft — космическая RPG в духе Space Rangers 2 + LLM + кооп.
 Путь: C:\Users\User\IdeaProjects\oncraft
-Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3, LWJGL 3 (только `:render-lwjgl`)
+Стек: Kotlin 2.1.20, JVM 17, Gradle 8.13, Jackson 2.18, Compose Desktop 1.7.3, LWJGL 3 (OpenGL в `:render-lwjgl`, OpenAL в `:audio-openal`)
 Терминал: PowerShell 5.1, UTF-8 через chcp 65001
 
 Состояние: **63 Gradle-модуля, 3084 теста, 0 падений**. Демка играбельна: квест → награда → рынок → модуль → бой — проверено вживую.
@@ -27,6 +27,15 @@
 - **Compose↔OpenGL interop запрещён.** GL принадлежит render-потоку, сетевой reader GL не трогает.
 - TCP/JSON Lines — только loopback для двух процессов одной машины. Это **не** протокол сетевой игры.
 - `:ui-desktop` больше не кастует сессию: `grep SystemSession` в `ui-desktop/src/main` — только комментарии.
+
+## 0a. МОДУЛЬНЫЙ ЗВУК OPENAL (2026-10-31)
+
+- `:audio-engine` — единый фасад `AudioEngine`, контракт `AudioBackend`, независимые `AudioStreamHandle`, позиционный звук и плейлисты. До установки backend безопасно работает `NoopAudioBackend`.
+- `:audio-openal` — production-реализация на LWJGL OpenAL; подключается только точками входа `:ui-desktop` и `:render-lwjgl` через `OpenAlBootstrap.install()`.
+- Один daemon-поток `oncraft-openal` владеет device/context и всеми AL-вызовами; UI и render thread отправляют команды в очередь. Общий пул — 32 источника.
+- WAV, MP3, OGG и FLAC декодируются в PCM без JavaSound и `mp3spi`. Короткие эффекты кэшируются; музыка и независимые потоки читаются порциями. Плейлисты поддерживают `SEQUENTIAL`, seeded `SHUFFLE`, repeat и next/previous.
+- Ошибка устройства или файла не роняет игру. Проверка: 3 теста `:audio-engine`, 30 тестов `:audio-openal`, компиляция обеих точек входа и opt-in `:audio-openal:openAlSmoke` (`OPENAL_SMOKE_OK`).
+- Спецификация: `docs/superpowers/specs/2026-10-31-openal-audio-backend-design.md`.
 
 Фаза 2 (квест corelib) полностью переписана: 5 дней, 31 шаг, 7 внутренних финалов, социальный движок, система выгорания/энергии. 
 Legacy-квесты (mission-model, parser-qm, ui-cli) ПОЛНОСТЬЮ УДАЛЕНЫ (TD-110). Осталась только Activity-система.

@@ -112,13 +112,16 @@ OnCraft is a modular Kotlin-based RPG game engine with Activity/JSON quest syste
 | `:content-validator` | BlueprintValidator, DialogueValidator, FactionValidator, ContentSnapshot, DuplicateIdValidator | 6 |
 | `:formula` | Formula parser/evaluator (arithmetic, functions, seeded random) | 4 |
 
-### Audio & Market (3 modules)
+### Audio & Market (4 modules)
 
 | Module | Purpose | Tests |
 |--------|---------|-------|
-| `:audio-engine` | AudioEngine (combat, planets, UI, music) | 0 |
+| `:audio-engine` | Публичный фасад `AudioEngine`, `AudioBackend`, позиционный звук, независимые stream-handles, плейлисты, `NoopAudioBackend` | 3 |
+| `:audio-openal` | LWJGL OpenAL backend: отдельный audio thread, пул на 32 source, WAV/MP3/OGG/FLAC → PCM, потоковое воспроизведение, плейлисты, fail-safe `OpenAlBootstrap`; opt-in `:audio-openal:openAlSmoke` | 30 |
 | `:market-model` | Market, MarketKind | 0 |
 | `:market-engine` | MarketEngine (buy/sell), MarketSlices | 0 |
+
+`:audio-openal` подключается только в `:ui-desktop` и `:render-lwjgl`; домен зависит лишь от публичного `:audio-engine`. JavaSound и `mp3spi` из звукового runtime удалены. Native smoke завершился с `OPENAL_SMOKE_OK`; спецификация — `docs/superpowers/specs/2026-10-31-openal-audio-backend-design.md`.
 
 ### World & Reputation (3 modules)
 

@@ -43,6 +43,8 @@
 | [adr/001-custom-physics.md](adr/001-custom-physics.md) | ADR: своя физика столкновений и порядок интеграции с `FlightEngine` |
 | [adr/002-render-bridge-and-llm.md](adr/002-render-bridge-and-llm.md) | ADR: `:render-api` / `:render-bridge` / `:render-lwjgl`, loopback TCP, канал LLM |
 | [superpowers/specs/2026-10-30-core-render-separation-design.md](superpowers/specs/2026-10-30-core-render-separation-design.md) | Спецификация отделения ядра от визуального клиента |
+| [superpowers/specs/2026-10-31-openal-audio-backend-design.md](superpowers/specs/2026-10-31-openal-audio-backend-design.md) | Модульный OpenAL backend: потоки, плейлисты, форматы, позиционный звук и приёмка |
+| [superpowers/plans/2026-10-31-openal-audio-backend.md](superpowers/plans/2026-10-31-openal-audio-backend.md) | План реализации и проверки `:audio-engine` / `:audio-openal` |
 
 ## Роли роадмапов (без конфликтов)
 
