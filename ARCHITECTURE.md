@@ -25,6 +25,25 @@ OnCraft — модульный Kotlin-проект для создания ко�
 
 Подробности: `docs/MODULES.md#Slices-Layer`, `AGENTS.md#Architecture`
 
+### Аудиоархитектура (OpenAL, 2026-10-31)
+
+```
+:ui-desktop ───────┐
+                   ├──> :audio-openal ──> :audio-engine ──> :core
+:render-lwjgl ─────┘             │
+                                 └──> LWJGL OpenAL/stb + JLayer + jFLAC
+```
+
+- `:audio-engine` — публичный фасад `AudioEngine`, интерфейс `AudioBackend`, `AudioPosition`, `AudioStreamHandle`, `PlaylistMode` и безопасный `NoopAudioBackend`. Нативных зависимостей нет.
+- `:audio-openal` — единственная production-реализация. Подключается только в точках входа Compose и LWJGL через `OpenAlBootstrap.install()`; доменные модули OpenAL не импортируют.
+- Один daemon-поток `oncraft-openal` владеет device/context и выполняет все AL-вызовы. UI и render thread передают неизменяемые команды через потокобезопасную очередь.
+- Общий пул — 32 source. Короткие эффекты кэшируются; музыка, циклы и независимые потоки используют порционное PCM-декодирование и не вытесняются короткими эффектами.
+- WAV, MP3, OGG и FLAC декодируются во время воспроизведения. JavaSound и `mp3spi` не используются; исходные аудиофайлы не изменяются.
+- Основной музыкальный канал поддерживает последовательные и seeded shuffle-плейлисты, repeat и next/previous. Независимые потоки управляются через handles и не останавливаются при смене плейлиста.
+- Ошибка устройства или ресурса не роняет игру. `close()` и повторная установка backend освобождают прежние нативные ресурсы.
+
+Проверка: `:audio-engine:test` (3), `:audio-openal:test` (30), компиляция `:ui-desktop` и `:render-lwjgl`, opt-in `:audio-openal:openAlSmoke` (`OPENAL_SMOKE_OK`). Спецификация: `docs/superpowers/specs/2026-10-31-openal-audio-backend-design.md`.
+
 ### Ключевые принципы
 
 1. **Строгая модульность** — каждый модуль зависит только от нижестоящих
