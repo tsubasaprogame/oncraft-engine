@@ -5,6 +5,9 @@ import org.oncraft.combat.model.WeaponResolver
 import org.oncraft.render.api.RenderBody
 import org.oncraft.render.api.RenderBodyKind
 import org.oncraft.render.api.RenderCombat
+import org.oncraft.render.api.RenderLanding
+import org.oncraft.render.api.RenderLocation
+import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderModuleState
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShip
@@ -22,7 +25,11 @@ class SnapshotMapper(
 ) {
     private var nextSequence = 1L
 
-    fun map(session: FlightSession): RenderSnapshot {
+    fun map(
+        session: FlightSession,
+        location: RenderLocation = RenderLocation(),
+        pendingLanding: RenderLanding? = null,
+    ): RenderSnapshot {
         val tick = session.gameTime.tick
         val bodies = buildList {
             session.map.planets.forEach { planet ->
@@ -135,6 +142,16 @@ class SnapshotMapper(
             ships = ships,
             bodies = bodies,
             combat = combat,
+            location = location.copy(
+                landableTargetIds = if (location.kind == RenderLocationKind.SPACE) {
+                    session.map.planets.flatMap { planet ->
+                        listOf(planet.id) + planet.moons.map { moon -> moon.id }
+                    }.filter(session::canLand)
+                } else {
+                    emptyList()
+                },
+                pendingLanding = pendingLanding,
+            ),
         )
     }
 }

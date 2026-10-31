@@ -7,6 +7,7 @@ const val RENDER_SCHEMA_VERSION: Int = 1
 enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR }
 enum class RenderWorldPhase { PLANNING, RESOLVING }
 enum class RenderBodyKind { PLANET, MOON, STATION }
+enum class RenderLocationKind { SPACE, PLANET, FACILITY }
 enum class RenderCommandKind { START_TURN, SET_AUTOPILOT, START_COMBAT, SET_WEAPON_TARGET, CLEAR_WEAPON_TARGET }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -81,6 +82,20 @@ data class RenderBody(
     val modelId: String,
 )
 
+data class RenderFacility(val id: String, val name: String, val kind: String)
+
+data class RenderLanding(val targetId: String, val requestTick: Long)
+
+data class RenderLocation(
+    val kind: RenderLocationKind = RenderLocationKind.SPACE,
+    val systemId: String = "",
+    val planetId: String? = null,
+    val facilityId: String? = null,
+    val facilities: List<RenderFacility> = emptyList(),
+    val landableTargetIds: List<String> = emptyList(),
+    val pendingLanding: RenderLanding? = null,
+)
+
 sealed interface RenderServerMessage
 
 data class RenderSnapshot(
@@ -92,6 +107,7 @@ data class RenderSnapshot(
     val ships: List<RenderShip>,
     val bodies: List<RenderBody>,
     val combat: RenderCombat? = null,
+    val location: RenderLocation = RenderLocation(),
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 
