@@ -34,6 +34,9 @@ class OpenAlBackend private constructor() : AudioBackend {
         data class PlayLoop(val id: String) : Command
         data class StopLoop(val id: String) : Command
         data object StopAllLoops : Command
+        data class PlayLoopAt(val key: String, val soundId: String, val position: AudioPosition) : Command
+        data class SetLoopPosition(val key: String, val position: AudioPosition) : Command
+        data class StopLoopAt(val key: String) : Command
         data class StartStream(
             val id: String,
             val position: AudioPosition?,
@@ -90,7 +93,7 @@ class OpenAlBackend private constructor() : AudioBackend {
     private val sourcePool = SourcePool()
     private val bufferCache = BufferCache()
     private val activeSources = LinkedHashMap<Long, ActiveSource>()
-    private val loops = LinkedHashMap<String, Long>()
+    private val loops = LoopRegistry()
     private val streams = LinkedHashMap<Long, StreamEntry>()
     private val streamScheduler = StreamScheduler<OpenAlStream>()
     private var nextHandleId = 1L
@@ -120,6 +123,14 @@ class OpenAlBackend private constructor() : AudioBackend {
     override fun stopLoop(id: String) = submit(Command.StopLoop(id))
 
     override fun stopAllLoops() = submit(Command.StopAllLoops)
+
+    override fun playLoopAt(key: String, soundId: String, position: AudioPosition) =
+        submit(Command.PlayLoopAt(key, soundId, position))
+
+    override fun setLoopPosition(key: String, position: AudioPosition) =
+        submit(Command.SetLoopPosition(key, position))
+
+    override fun stopLoopAt(key: String) = submit(Command.StopLoopAt(key))
 
     override fun startStream(id: String, position: AudioPosition?): AudioStreamHandle {
         if (closed.get()) return AudioStreamHandle.INVALID
@@ -263,6 +274,11 @@ class OpenAlBackend private constructor() : AudioBackend {
                     .filter { it.lease.kind == SourceKind.LOOP }
                     .map { it.lease }
                     .forEach(::removeSource)
+                is Command.PlayLoopAt -> startKeyedLoop(command.key, command.soundId, command.position)
+                is Command.SetLoopPosition -> setKeyedLoopPosition(command.key, command.position)
+                is Command.StopLoopAt -> loops.removeKeyed(command.key)?.let { entry ->
+                    activeSources[entry.leaseKey]?.let { removeSource(it.lease) }
+                }
                 is Command.StartStream -> startStreamOnAudioThread(command)
                 is Command.PauseStream -> pauseStreamOnAudioThread(command.handleId)
                 is Command.ResumeStream -> resumeStreamOnAudioThread(command.handleId)
@@ -490,13 +506,31 @@ class OpenAlBackend private constructor() : AudioBackend {
     }
 
     private fun startLoop(id: String) {
-        if (loops.containsKey(id)) return
-        startBufferedSource(id, SourceKind.LOOP, position = null, looping = true)
+        if (loops.global(id) != null) return
+        val lease = startBufferedSource(id, SourceKind.LOOP, position = null, looping = true) ?: return
+        loops.putGlobal(id, lease.key)
+    }
+
+    private fun startKeyedLoop(key: String, soundId: String, position: AudioPosition) {
+        val previous = loops.keyed(key)
+        if (previous?.soundId == soundId) return
+        previous?.let { entry ->
+            loops.removeKeyed(key)
+            activeSources[entry.leaseKey]?.let { removeSource(it.lease) }
+        }
+        val lease = startBufferedSource(soundId, SourceKind.LOOP, position, looping = true) ?: return
+        loops.putKeyed(key, soundId, lease.key)
     }
 
     private fun stopLoopOnAudioThread(id: String) {
-        val key = loops[id] ?: return
-        activeSources[key]?.let { removeSource(it.lease) }
+        val global = loops.global(id) ?: return
+        activeSources[global.leaseKey]?.let { removeSource(it.lease) }
+    }
+
+    private fun setKeyedLoopPosition(key: String, position: AudioPosition) {
+        val entry = loops.keyed(key) ?: return
+        val source = activeSources[entry.leaseKey] ?: return
+        AL10.alSource3f(source.lease.sourceId, AL10.AL_POSITION, position.x, position.y, position.z)
     }
 
     private fun startBufferedSource(
@@ -504,21 +538,21 @@ class OpenAlBackend private constructor() : AudioBackend {
         kind: SourceKind,
         position: AudioPosition?,
         looping: Boolean,
-    ) {
+    ): SourceLease? {
         val bufferId = bufferFor(id)
         val sourceId = AL10.alGenSources()
         check(sourceId != 0) { "OpenAL could not create a source for $id" }
 
-        when (val acquired = sourcePool.acquire(id, kind, sourceId)) {
+        return when (val acquired = sourcePool.acquire(id, kind, sourceId)) {
             AcquireResult.Rejected -> {
                 AL10.alDeleteSources(sourceId)
                 warnPoolRejected(id)
+                null
             }
             is AcquireResult.Acquired -> {
                 acquired.evicted?.let(::removeSource)
                 val active = ActiveSource(acquired.lease)
                 activeSources[acquired.lease.key] = active
-                if (kind == SourceKind.LOOP) loops[id] = acquired.lease.key
                 bufferCache.retain(id)
                 try {
                     AL10.alSourcei(sourceId, AL10.AL_BUFFER, bufferId)
@@ -534,6 +568,7 @@ class OpenAlBackend private constructor() : AudioBackend {
                     }
                     AL10.alSourcef(sourceId, AL10.AL_GAIN, gainFor(active))
                     AL10.alSourcePlay(sourceId)
+                    acquired.lease
                 } catch (failure: Throwable) {
                     removeSource(acquired.lease)
                     throw failure
@@ -595,7 +630,7 @@ class OpenAlBackend private constructor() : AudioBackend {
 
     private fun removeSource(lease: SourceLease) {
         activeSources.remove(lease.key)
-        if (lease.kind == SourceKind.LOOP) loops.remove(lease.soundId, lease.key)
+        loops.removeLease(lease.key)
         AL10.alSourceStop(lease.sourceId)
         AL10.alDeleteSources(lease.sourceId)
         bufferCache.release(lease.soundId)
