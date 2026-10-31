@@ -108,6 +108,20 @@ class CombatFrameInputAdapterTest {
         assertEquals(setOf(8), adapter.armedSlots)
     }
 
+    @Test
+    fun `resolving mouse assignment without combat is a no-op and stays armed`() {
+        val adapter = adapter()
+        adapter.dispatchInput(snapshot(combat = null)) {}
+        adapter.onKey(CombatInputKey.WEAPON_1)
+        val before = adapter.armedSlots
+        adapter.dispatchInput(snapshot(phase = RenderWorldPhase.RESOLVING, combat = null)) {}
+
+        val commands = adapter.assign("npc")
+
+        assertTrue(commands.isEmpty())
+        assertEquals(before, adapter.armedSlots)
+    }
+
     private fun adapter(): CombatFrameInputAdapter {
         var nextId = 0
         return CombatFrameInputAdapter { "cmd-${++nextId}" }
@@ -119,6 +133,13 @@ class CombatFrameInputAdapterTest {
         targets: List<RenderWeaponTarget> = emptyList(),
         x: Float = 0f,
         y: Float = 0f,
+        combat: RenderCombat? = RenderCombat(
+            turnNumber = 1,
+            resolutionTicksTotal = 90,
+            tickRemaining = 90,
+            sharedTargetId = null,
+            weaponTargets = targets,
+        ),
     ) = RenderSnapshot(
         sequence = 1,
         tick = 1,
@@ -129,13 +150,7 @@ class CombatFrameInputAdapterTest {
             ship("npc"),
         ),
         bodies = emptyList(),
-        combat = RenderCombat(
-            turnNumber = 1,
-            resolutionTicksTotal = 90,
-            tickRemaining = 90,
-            sharedTargetId = null,
-            weaponTargets = targets,
-        ),
+        combat = combat,
     )
 
     private fun ship(

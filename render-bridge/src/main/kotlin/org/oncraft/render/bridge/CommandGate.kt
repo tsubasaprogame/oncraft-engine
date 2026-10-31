@@ -8,6 +8,7 @@ import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.session.api.FlightSession
+import org.oncraft.session.api.WorldPhase
 
 /** Network threads submit; only the game thread drains at a tick boundary. */
 class CommandGate {
@@ -49,6 +50,11 @@ class CommandGate {
                 session.playerShip()?.ship?.slotAt(command.slotIndex!!)?.type != SlotType.WEAPON
             ) {
                 rejection(command.commandId, "INVALID_SLOT_INDEX")
+            } else if (
+                command.kind == RenderCommandKind.START_COMBAT &&
+                session.worldPhase != WorldPhase.PLANNING
+            ) {
+                rejection(command.commandId, "INVALID_WORLD_PHASE")
             } else {
                 val result: Result<*> = when (command.kind) {
                     RenderCommandKind.START_TURN -> session.startTurn()

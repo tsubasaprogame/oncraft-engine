@@ -513,6 +513,29 @@ class CommandGateTest {
         assertEquals(2, session.commandLog.size())
     }
 
+    @Test
+    fun `start combat queued behind start turn cannot interrupt the same drain`() {
+        val session = combatSession()
+        val gate = CommandGate()
+        gate.submit(RenderCommand(commandId = "turn", kind = RenderCommandKind.START_TURN))
+        gate.submit(
+            RenderCommand(
+                commandId = "late-combat",
+                kind = RenderCommandKind.START_COMBAT,
+                targetId = "npc-a",
+            )
+        )
+
+        val acknowledgements = gate.drain(session)
+
+        assertTrue(acknowledgements.first().accepted)
+        assertFalse(acknowledgements.last().accepted)
+        assertEquals("INVALID_WORLD_PHASE", acknowledgements.last().code)
+        assertEquals(WorldPhase.RESOLVING, session.worldPhase)
+        assertFalse(session.inCombat)
+        assertEquals(1, session.commandLog.size())
+    }
+
     private fun session(): SystemSession {
         val ship = ShipInSpace(
             shipId = "player",

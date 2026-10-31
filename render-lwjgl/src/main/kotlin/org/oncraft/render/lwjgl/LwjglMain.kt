@@ -1,8 +1,8 @@
 package org.oncraft.render.lwjgl
 
+import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
-import org.oncraft.render.api.RenderProtocolError
 import java.util.ArrayDeque
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -34,38 +34,31 @@ fun main() {
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val volleyTimeline = VolleyTimeline()
     val pendingCommands = ArrayDeque<RenderCommand>()
-    var lastProtocolError: RenderProtocolError? = null
+    val feedback = CommandFeedbackReducer()
     var lastMouseX = 0.0
 
-    fun send(command: RenderCommand) {
-        pendingCommands.addLast(command)
-        client.send(command)
+    fun sendAll(commands: List<RenderCommand>) {
+        if (commands.isEmpty()) return
+        glfwSetWindowTitle(renderer.window, feedback.beginCommandBatch())
+        commands.forEach { command ->
+            pendingCommands.addLast(command)
+            client.send(command)
+        }
     }
 
-    fun sendAll(commands: List<RenderCommand>) = commands.forEach(::send)
+    fun send(command: RenderCommand) = sendAll(listOf(command))
 
     fun updateWindowTitle() {
+        val terminalAcks = mutableListOf<Pair<RenderCommand, CommandAck>>()
         val acknowledgements = pendingCommands.iterator()
         while (acknowledgements.hasNext()) {
             val command = acknowledgements.next()
             val ack = client.ackFor(command.commandId) ?: continue
             acknowledgements.remove()
-            val detail = listOfNotNull(ack.code, ack.message)
-                .joinToString(separator = ": ")
-                .let { if (it.isEmpty()) "" else " — $it" }
-            val status = if (ack.accepted) "ACK" else "REJECTED"
-            glfwSetWindowTitle(renderer.window, "OnCraft — $status ${command.kind}$detail")
+            terminalAcks += command to ack
         }
-        val protocolError = client.protocolError()
-        if (protocolError !== lastProtocolError) {
-            lastProtocolError = protocolError
-            if (protocolError != null) {
-                glfwSetWindowTitle(
-                    renderer.window,
-                    "OnCraft — ERROR ${protocolError.code}: ${protocolError.message}",
-                )
-            }
-        }
+        val title = feedback.reduce(terminalAcks, client.protocolError())
+        if (title != null) glfwSetWindowTitle(renderer.window, title)
     }
 
     glfwSetScrollCallback(renderer.window) { _, _, yOffset ->

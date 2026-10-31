@@ -80,5 +80,8 @@ class CombatFrameInputAdapter(private val commandIds: () -> String) {
     }
 
     fun assign(targetId: String?): List<RenderCommand> =
-        snapshot?.let { controller.assign(targetId, it) }.orEmpty()
+        snapshot
+            ?.takeIf { it.worldPhase == RenderWorldPhase.PLANNING }
+            ?.let { controller.assign(targetId, it) }
+            .orEmpty()
 }
