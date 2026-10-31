@@ -69,6 +69,14 @@ object AudioEngine {
 
     fun stopAllLoops() = backend.stopAllLoops()
 
+    fun playLoopAt(key: String, soundId: String, position: AudioPosition) =
+        backend.playLoopAt(key, soundId, position)
+
+    fun setLoopPosition(key: String, position: AudioPosition) =
+        backend.setLoopPosition(key, position)
+
+    fun stopLoopAt(key: String) = backend.stopLoopAt(key)
+
     fun startStream(id: String, position: AudioPosition? = null): AudioStreamHandle =
         backend.startStream(id, position)
 

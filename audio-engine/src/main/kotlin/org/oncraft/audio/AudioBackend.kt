@@ -10,6 +10,9 @@ interface AudioBackend : AutoCloseable {
     fun playLoop(id: String)
     fun stopLoop(id: String)
     fun stopAllLoops()
+    fun playLoopAt(key: String, soundId: String, position: AudioPosition)
+    fun setLoopPosition(key: String, position: AudioPosition)
+    fun stopLoopAt(key: String)
     fun startStream(id: String, position: AudioPosition?): AudioStreamHandle
     fun pauseStream(handle: AudioStreamHandle)
     fun resumeStream(handle: AudioStreamHandle)
@@ -35,6 +38,9 @@ object NoopAudioBackend : AudioBackend {
     override fun playLoop(id: String) = Unit
     override fun stopLoop(id: String) = Unit
     override fun stopAllLoops() = Unit
+    override fun playLoopAt(key: String, soundId: String, position: AudioPosition) = Unit
+    override fun setLoopPosition(key: String, position: AudioPosition) = Unit
+    override fun stopLoopAt(key: String) = Unit
     override fun startStream(id: String, position: AudioPosition?): AudioStreamHandle = AudioStreamHandle.INVALID
     override fun pauseStream(handle: AudioStreamHandle) = Unit
     override fun resumeStream(handle: AudioStreamHandle) = Unit
