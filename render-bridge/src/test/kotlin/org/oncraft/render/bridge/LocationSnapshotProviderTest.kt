@@ -1,9 +1,11 @@
 package org.oncraft.render.bridge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.oncraft.app.system.SystemSession
 import org.oncraft.galaxy.engine.GalaxyEngine
+import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.galaxy.model.GalaxyState
 import org.oncraft.render.api.RenderFacility
@@ -82,6 +84,21 @@ class LocationSnapshotProviderTest {
         assertEquals("earth", provider.current().planetId)
         assertEquals("spaceport", provider.current().facilityId)
         assertEquals(listOf("spaceport", "bar"), provider.current().facilities.map { it.id })
+    }
+
+    @Test
+    fun `refresh propagates cancellation`() = runBlocking {
+        // Arrange
+        val engine = object : GalaxyEngineAPI by GalaxyEngine() {
+            override suspend fun current() = throw CancellationException("refresh cancelled")
+        }
+        val provider = LocationSnapshotProvider(engine)
+
+        // Act / Assert
+        kotlin.test.assertFailsWith<CancellationException> {
+            provider.refresh(session(galaxy()))
+        }
+        Unit
     }
 
     @Test

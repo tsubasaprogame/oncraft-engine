@@ -1,5 +1,6 @@
 package org.oncraft.render.bridge
 
+import kotlinx.coroutines.CancellationException
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.render.api.RenderFacility
 import org.oncraft.render.api.RenderLocation
@@ -36,6 +37,8 @@ class LocationSnapshotProvider(
             )
         }
         null
+    } catch (error: CancellationException) {
+        throw error
     } catch (error: Exception) {
         RenderProtocolError(
             code = "LOCATION_REFRESH_FAILED",
