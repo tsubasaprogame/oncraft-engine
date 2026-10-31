@@ -149,7 +149,7 @@ class LocationTransitionServiceTest {
     }
 
     @Test
-    fun `completeLanding lands and cleans ship state for exactly one hour`() = runBlocking {
+    fun `completeLanding lands and cleans ship state without changing game time`() = runBlocking {
         val f = fixture(playerX = 510)
         f.session.setAutopilotTarget(Coordinates(510, 500)).getOrThrow()
         val before = f.current()
@@ -161,7 +161,7 @@ class LocationTransitionServiceTest {
         assertEquals(before.fuel, landed.fuel)
         assertEquals(before.visitedSystemIds, landed.visitedSystemIds)
         assertEquals(landed, f.current())
-        assertEquals(97L, f.session.gameTime.tick)
+        assertEquals(7L, f.session.gameTime.tick)
         assertEquals(17L, f.session.state.tick)
         assertEquals(Coordinates(500, 500), f.session.playerShip()?.coordinates)
         assertEquals(Velocity.ZERO, f.session.playerShip()?.velocity)
@@ -170,7 +170,7 @@ class LocationTransitionServiceTest {
     }
 
     @Test
-    fun `completeLanding ends planning combat before landing`() = runBlocking {
+    fun `completeLanding ends planning combat before landing without charging time`() = runBlocking {
         val f = fixture(playerX = 510, withEnemy = true)
         f.session.setAutopilotTarget(Coordinates(510, 500)).getOrThrow()
         f.session.startCombat("enemy").getOrThrow()
@@ -180,7 +180,7 @@ class LocationTransitionServiceTest {
         assertIs<Result.Success<GalaxyState>>(result)
         assertNull(f.session.combatState)
         assertEquals("earth", f.current().currentPlanetId)
-        assertEquals(97L, f.session.gameTime.tick)
+        assertEquals(7L, f.session.gameTime.tick)
         assertEquals(17L, f.session.state.tick)
         assertEquals(1, f.events.all().filterIsInstance<PlanetLandedEvent>().size)
     }
@@ -226,7 +226,7 @@ class LocationTransitionServiceTest {
     }
 
     @Test
-    fun `repeated completeLanding is rejected without another hour or event`() = runBlocking {
+    fun `repeated completeLanding is rejected without changing time or emitting another event`() = runBlocking {
         val f = fixture(playerX = 510)
         f.service.completeLanding("earth").getOrThrow()
         val landed = f.current()
@@ -235,7 +235,7 @@ class LocationTransitionServiceTest {
 
         assertIs<Result.Failure>(result)
         assertEquals(landed, f.current())
-        assertEquals(97L, f.session.gameTime.tick)
+        assertEquals(7L, f.session.gameTime.tick)
         assertEquals(17L, f.session.state.tick)
         assertEquals(1, f.events.all().filterIsInstance<PlanetLandedEvent>().size)
     }
@@ -294,6 +294,9 @@ class LocationTransitionServiceTest {
         val f = fixture(playerX = 510)
 
         f.service.plan("earth").getOrThrow()
+        f.session.tick(90).getOrThrow()
+        assertEquals(WorldPhase.PLANNING, f.session.worldPhase)
+        assertEquals(97L, f.session.gameTime.tick)
         f.service.completeLanding("earth").getOrThrow()
         val entered = f.service.enterFacility("earth_spaceport").getOrThrow()
         assertEquals("earth_spaceport", entered.id)
@@ -310,7 +313,7 @@ class LocationTransitionServiceTest {
         assertEquals(setOf("sol"), space.visitedSystemIds)
         assertEquals(20, space.fuel)
         assertEquals(187L, f.session.gameTime.tick)
-        assertEquals(17L, f.session.state.tick)
+        assertEquals(107L, f.session.state.tick)
         assertEquals(1, f.events.all().filterIsInstance<PlanetLandedEvent>().size)
         assertEquals(1, f.events.all().filterIsInstance<FacilityEnteredEvent>().size)
         assertEquals(1, f.events.all().filterIsInstance<FacilityLeftEvent>().size)

@@ -81,6 +81,6 @@ class LandingFlowTest {
         assertEquals("earth", navigation.currentPlanetId)
         assertNull(navigation.pendingLandId)
         assertEquals("earth", assertIs<GalaxyState>(landed).currentPlanetId)
-        assertEquals(97L, fixture.session.gameTime.tick)
+        assertEquals(7L, fixture.session.gameTime.tick)
     }
 }

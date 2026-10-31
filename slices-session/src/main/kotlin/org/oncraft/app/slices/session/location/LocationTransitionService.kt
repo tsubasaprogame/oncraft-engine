@@ -74,7 +74,6 @@ class LocationTransitionService(
             is Result.Failure -> return teleported
             is Result.Success -> Unit
         }
-        session.advanceTime(GameTime.SECONDS_PER_HOUR.toDouble())
         return Result.Success(landed)
     }
 
