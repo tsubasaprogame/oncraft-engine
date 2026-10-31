@@ -7,10 +7,10 @@ import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.lwjgl.openal.AL10
 import org.lwjgl.system.MemoryUtil
 import org.oncraft.audio.AudioBackend
@@ -75,12 +75,13 @@ class OpenAlBackend private constructor() : AudioBackend {
         val playing: Boolean,
     )
 
-    private val commands = LinkedBlockingQueue<Command>()
+    private val commands = BoundedCommandQueue<Command>(COMMAND_QUEUE_CAPACITY)
     private val closed = AtomicBoolean(false)
     private val initialized = CountDownLatch(1)
     private val audioThread = Thread(::runAudioLoop, "oncraft-openal").apply { isDaemon = true }
     private val musicPlaying = AtomicBoolean(false)
     private val streamStates = ConcurrentHashMap<Long, StreamState>()
+    private val lastQueueWarningNanos = AtomicLong(0L)
 
     @Volatile
     private var initializationFailure: Throwable? = null
@@ -123,7 +124,9 @@ class OpenAlBackend private constructor() : AudioBackend {
     override fun startStream(id: String, position: AudioPosition?): AudioStreamHandle {
         if (closed.get()) return AudioStreamHandle.INVALID
         val result = CompletableFuture<AudioStreamHandle>()
-        commands.offer(Command.StartStream(id, position, result))
+        if (!offerCommand(Command.StartStream(id, position, result)) || closed.get()) {
+            return AudioStreamHandle.INVALID
+        }
         return try {
             result.get(START_STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
@@ -165,7 +168,10 @@ class OpenAlBackend private constructor() : AudioBackend {
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        commands.offer(Command.Close)
+        val evicted = commands.offerEssential(Command.Close)
+        if (evicted is Command.StartStream) {
+            evicted.result.complete(AudioStreamHandle.INVALID)
+        }
         if (Thread.currentThread() !== audioThread) {
             try {
                 audioThread.join(TimeUnit.SECONDS.toMillis(5))
@@ -176,7 +182,23 @@ class OpenAlBackend private constructor() : AudioBackend {
     }
 
     private fun submit(command: Command) {
-        if (!closed.get()) commands.offer(command)
+        offerCommand(command)
+    }
+
+    private fun offerCommand(command: Command): Boolean {
+        if (closed.get()) return false
+        if (commands.offer(command)) return true
+        warnQueueRejected(command)
+        return false
+    }
+
+    private fun warnQueueRejected(command: Command) {
+        val now = System.nanoTime()
+        val previous = lastQueueWarningNanos.get()
+        if (now - previous < TimeUnit.SECONDS.toNanos(1)) return
+        if (lastQueueWarningNanos.compareAndSet(previous, now)) {
+            System.err.println("OpenAL: command queue full, dropped ${command.javaClass.simpleName}")
+        }
     }
 
     private fun runAudioLoop() {
@@ -638,6 +660,7 @@ class OpenAlBackend private constructor() : AudioBackend {
 
     companion object {
         private const val CHUNK_BYTES = 16 * 1024
+        private const val COMMAND_QUEUE_CAPACITY = 1024
         private const val MAX_COMMANDS_PER_ROUND = 64
         private const val COMMAND_WAIT_MILLIS = 10L
         private const val START_STREAM_TIMEOUT_SECONDS = 2L
