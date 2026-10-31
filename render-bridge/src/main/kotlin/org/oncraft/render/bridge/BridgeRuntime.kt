@@ -30,10 +30,11 @@ class BridgeRuntime(
     }
 
     suspend fun drainCommands() {
+        val landingInvalidated = gate.consumeLandingInvalidation()
         val pendingBefore = gate.pendingLanding()
         val acknowledgements = gate.drain(session)
         acknowledgements.forEach(server::sendAck)
-        val pendingChanged = pendingBefore != gate.pendingLanding()
+        val pendingChanged = landingInvalidated || pendingBefore != gate.pendingLanding()
         val acceptedLocation = locationProvider != null && acknowledgements.any {
             it.accepted && gate.isLocationCommand(it.commandId)
         }

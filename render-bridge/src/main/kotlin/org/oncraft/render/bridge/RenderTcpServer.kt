@@ -62,6 +62,7 @@ class RenderTcpServer(
     }
 
     fun sendError(error: RenderProtocolError) {
+        latestSnapshot.set(null)
         val client = activeClient.get() ?: return
         client.pendingSnapshot.set(null)
         if (!client.outbound.offer(error)) closeClient(client)
