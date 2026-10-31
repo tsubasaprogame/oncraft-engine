@@ -449,6 +449,60 @@ class BridgeRuntimeTest {
     }
 
     @Test
+    fun `mixed location failure retries pending interaction refresh before snapshot`() {
+        val fixture = interactionFixture()
+        runBlocking { fixture.galaxy.exitFacility().getOrThrow() }
+        val galaxy = FailingRefreshGalaxy(fixture.galaxy)
+        val gate = interactionGate(fixture)
+        val server = RenderTcpServer(0, gate::submit)
+        val runtime = BridgeRuntime(
+            fixture.flight,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(galaxy),
+            interactionProvider = fixture.provider(),
+        )
+        server.start()
+        try {
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                runBlocking { runtime.initialize() }
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                galaxy.failNextRefresh = true
+                gate.submit(
+                    RenderCommand(
+                        commandId = "enter",
+                        kind = RenderCommandKind.ENTER_FACILITY,
+                        targetId = INTERACTION_HUB_FACILITY,
+                    ),
+                )
+                gate.submit(RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE))
+
+                drain(runtime)
+                val acknowledgements = (1..2).map {
+                    assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
+                }
+                val error = assertIs<org.oncraft.render.api.RenderProtocolError>(
+                    RenderJson.decodeServerMessage(reader.readLine()),
+                )
+
+                assertTrue(acknowledgements.all { it.accepted })
+                assertEquals("LOCATION_REFRESH_FAILED", error.code)
+
+                drain(runtime)
+                val retried = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertEquals(INTERACTION_HUB_FACILITY, retried.location.facilityId)
+                assertEquals("Start", retried.interaction?.dialogue?.body)
+            }
+        } finally {
+            server.close()
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `bootstrap starts unstarted galaxy and publishes refreshed space before commands`() {
         val fixture = locationFixture(startEngine = false)
         val gate = CommandGate(fixture.transitions)
