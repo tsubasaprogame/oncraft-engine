@@ -138,6 +138,7 @@ internal object ShipLoadoutHandlers {
             instanceId = instanceId,
             modules = root.registry.module,
             dock = dock,
+            nowMs = System.currentTimeMillis(),
         )
     }
 

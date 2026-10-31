@@ -201,6 +201,28 @@ class LoadoutRulesTest {
     }
 
     @Test
+    fun `installed items cannot be transferred in either direction`() {
+        val installed = Inventory.EMPTY.putInstalled(item("installed"))
+        assertNull(
+            LoadoutRules.transferToLocation(
+                shipInventory = installed,
+                locationInventory = Inventory.EMPTY,
+                instanceId = "installed",
+                nowMs = 1L,
+            ),
+        )
+        assertNull(
+            LoadoutRules.transferToShip(
+                ship = ship(),
+                shipInventory = Inventory.EMPTY,
+                locationInventory = installed,
+                instanceId = "installed",
+                nowMs = 1L,
+            ),
+        )
+    }
+
+    @Test
     fun `transfer of missing item is rejected`() {
         assertNull(
             LoadoutRules.transferToShip(

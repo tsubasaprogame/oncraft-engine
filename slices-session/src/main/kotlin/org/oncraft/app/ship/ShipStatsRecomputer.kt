@@ -24,6 +24,11 @@ import kotlin.math.pow
  *  - cargoCapacity = newMaxHull (правило "100 hull = 100 тонн", КР2-дух).
  *  - hullHp/shieldHp НЕ лечим — только coerceAtMost к новому max.
  */
+data class ModuleOverflow(
+    val templateId: String,
+    val instanceId: String?,
+)
+
 object ShipStatsRecomputer {
 
     fun recompute(
@@ -44,7 +49,7 @@ object ShipStatsRecomputer {
      * Вызывающий код должен положить их в инвентарь, иначе игрок теряет предметы
      * при смене корпуса.
      *
-     * @return пара (корабль, список потерявших место модуль-ids)
+     * @return пара (корабль, список потерявших место модулей с template/instance ссылками)
      */
     fun recomputeWithOverflow(
         ship: ShipInstance,
@@ -65,10 +70,8 @@ object ShipStatsRecomputer {
          * в трюм и переодеться без ручной перестановки невозможно.
          */
         greedyRemap: Boolean = false,
-    ): Pair<ShipInstance, List<String>> {
+    ): Pair<ShipInstance, List<ModuleOverflow>> {
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
-        // Сигнатура сохранена — все 21 вызов (ShipFactory, SystemSpawner, Main.kt, тесты)
-        // остаются валидными без правок.
         //
         // Историческая семантика сохранена полностью:
         //  - бонусы speed/accel/turn и maxFuel берутся только с модулей своего типа;
@@ -217,7 +220,7 @@ object ShipStatsRecomputer {
         hull: HullBlueprint?,
         existingSlots: List<Slot>,
         greedyRemap: Boolean = false,
-    ): List<String> {
+    ): List<ModuleOverflow> {
         if (hull == null) return emptyList()
         val allowed = hull.providesSlots.associate { it.index to it.type }
         // TD-22 Ф3a: два режима — как в `generateSlotsFromHull`.
@@ -231,7 +234,9 @@ object ShipStatsRecomputer {
             return existingSlots
                 .filter { !it.isEmpty }
                 .filter { allowed[it.index] != it.type }
-                .mapNotNull { it.moduleId ?: it.moduleInstanceId }
+                .mapNotNull { slot ->
+                    slot.moduleId?.let { ModuleOverflow(it, slot.moduleInstanceId) }
+                }
         }
 
         val capacity = mutableMapOf<SlotType, Int>()
@@ -239,14 +244,14 @@ object ShipStatsRecomputer {
             capacity[def.type] = (capacity[def.type] ?: 0) + 1
         }
 
-        val overflow = mutableListOf<String>()
+        val overflow = mutableListOf<ModuleOverflow>()
         existingSlots
             .filter { !it.isEmpty }
             .groupBy { it.type }
             .forEach { (type, slots) ->
                 val fits = capacity[type] ?: 0
                 slots.drop(fits).forEach { slot ->
-                    (slot.moduleId ?: slot.moduleInstanceId)?.let { overflow += it }
+                    slot.moduleId?.let { overflow += ModuleOverflow(it, slot.moduleInstanceId) }
                 }
             }
         return overflow
