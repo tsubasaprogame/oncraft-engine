@@ -196,7 +196,11 @@ class CommandGateTest {
         // Arrange
         val session = combatSession()
         val gate = CommandGate()
-        val start = RenderCommand(commandId = "start", kind = RenderCommandKind.START_COMBAT)
+        val start = RenderCommand(
+            commandId = "start",
+            kind = RenderCommandKind.START_COMBAT,
+            targetId = "npc-a",
+        )
         val first = RenderCommand(
             commandId = "first",
             kind = RenderCommandKind.SET_WEAPON_TARGET,
@@ -228,6 +232,38 @@ class CommandGateTest {
         val plan = assertNotNull(session.combatState).planFor(session.playerShipId)
         assertEquals(mapOf(2 to "npc-a", 7 to "npc-b"), plan.weaponTargets)
         assertEquals(3, session.commandLog.size())
+    }
+
+    @Test
+    fun `explicit combat start and weapon assignment succeed in separate drains`() {
+        // Arrange
+        val session = combatSession()
+        val gate = CommandGate()
+        val start = RenderCommand(
+            commandId = "split-start",
+            kind = RenderCommandKind.START_COMBAT,
+            targetId = "npc-a",
+        )
+        val assignment = RenderCommand(
+            commandId = "split-assignment",
+            kind = RenderCommandKind.SET_WEAPON_TARGET,
+            slotIndex = 2,
+            targetId = "npc-a",
+        )
+
+        // Act
+        assertNull(gate.submit(start))
+        val startAck = gate.drain(session).single()
+        assertNull(gate.submit(assignment))
+        val assignmentAck = gate.drain(session).single()
+
+        // Assert
+        assertTrue(startAck.accepted)
+        assertTrue(assignmentAck.accepted)
+        assertTrue(session.inCombat)
+        val plan = assertNotNull(session.combatState).planFor(session.playerShipId)
+        assertEquals(mapOf(2 to "npc-a"), plan.weaponTargets)
+        assertEquals(2, session.commandLog.size())
     }
 
     @Test
@@ -284,6 +320,12 @@ class CommandGateTest {
         val gate = CommandGate()
         val original = session.state
         val commands = listOf(
+            RenderCommand(commandId = "start-missing-target", kind = RenderCommandKind.START_COMBAT),
+            RenderCommand(
+                commandId = "start-blank-target",
+                kind = RenderCommandKind.START_COMBAT,
+                targetId = " ",
+            ),
             RenderCommand(
                 commandId = "blank-target",
                 kind = RenderCommandKind.SET_WEAPON_TARGET,
@@ -320,6 +362,8 @@ class CommandGateTest {
         // Assert
         assertEquals(
             listOf(
+                "INVALID_TARGET_ID",
+                "INVALID_TARGET_ID",
                 "INVALID_TARGET_ID",
                 "INVALID_TARGET_ID",
                 "INVALID_SLOT_INDEX",

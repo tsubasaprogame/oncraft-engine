@@ -133,7 +133,11 @@ class BridgeRuntimeTest {
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                 val commands = listOf(
-                    RenderCommand(commandId = "start", kind = RenderCommandKind.START_COMBAT),
+                    RenderCommand(
+                        commandId = "start",
+                        kind = RenderCommandKind.START_COMBAT,
+                        targetId = "npc-a",
+                    ),
                     RenderCommand(
                         commandId = "first",
                         kind = RenderCommandKind.SET_WEAPON_TARGET,
@@ -186,6 +190,8 @@ class BridgeRuntimeTest {
             Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
                 socket.soTimeout = 5_000
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                runtime.publishSnapshot()
+                assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
                 gate.submit(
                     RenderCommand(
                         commandId = "rejected",
