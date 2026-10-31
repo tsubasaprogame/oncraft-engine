@@ -87,6 +87,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val sphere: GpuMesh
     private val combatOverlay: CombatGlOverlay
     private val locationOverlay: LocationGlOverlay
+    private val interactionOverlay: InteractionGlOverlay
     private val modelLocation: Int
     private val viewLocation: Int
     private val projectionLocation: Int
@@ -128,6 +129,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             sphere = GpuMesh(Mesh.sphere())
             combatOverlay = CombatGlOverlay()
             locationOverlay = LocationGlOverlay()
+            interactionOverlay = InteractionGlOverlay()
             modelLocation = uniformLocation("uModel")
             viewLocation = uniformLocation("uView")
             projectionLocation = uniformLocation("uProjection")
@@ -147,7 +149,14 @@ class GlRenderer(width: Int, height: Int) : Closeable {
 
     fun pollEvents() = glfwPollEvents()
 
-    fun draw(snapshot: RenderSnapshot?, camera: OrbitCamera, combatModel: CombatPresentation?) {
+    fun draw(
+        snapshot: RenderSnapshot?,
+        camera: OrbitCamera,
+        combatModel: CombatPresentation?,
+        interactionModel: InteractionGlModel? = null,
+        palette: UiPalette = UiPalette.DARK,
+    ): InteractionLayout? {
+        var interactionLayout: InteractionLayout? = null
         val width = IntArray(1)
         val height = IntArray(1)
         glfwGetFramebufferSize(window, width, height)
@@ -221,6 +230,9 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                 RenderLocationKind.FACILITY -> Unit
             }
             locationOverlay.draw(LocationPresentation(snapshot), width[0], height[0])
+            if (interactionModel != null) {
+                interactionLayout = interactionOverlay.draw(interactionModel, palette, width[0], height[0])
+            }
         }
         glfwSwapBuffers(window)
         frameBenchmark?.record(
@@ -228,11 +240,13 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             ships = snapshot?.ships?.size ?: 0,
             bodies = snapshot?.bodies?.size ?: 0,
         )
+        return interactionLayout
     }
 
     override fun close() {
         if (closed) return
         closed = true
+        interactionOverlay.close()
         locationOverlay.close()
         combatOverlay.close()
         cube.close()
