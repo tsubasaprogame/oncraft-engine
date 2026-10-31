@@ -22,7 +22,7 @@
       },
       "facilities": [
         { "id": "bw_spaceport", "name": "Docking Ring",  "type": "SPACEPORT", "description": "", "available": true },
-        { "id": "bw_bar",       "name": "The Last Drop", "type": "BAR",       "description": "", "available": true },
+        { "id": "bw_bar",       "name": "The Last Drop", "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true },
         { "id": "bw_market",    "name": "Scrap Counter", "type": "MARKET",    "description": "", "available": true }
       ],
       "moons": []

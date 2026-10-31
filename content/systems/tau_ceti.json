@@ -23,7 +23,7 @@
       "facilities": [
         { "id": "tc1_spaceport", "name": "Tau Ceti Port",  "type": "SPACEPORT", "description": "", "available": true },
         { "id": "tc1_hospital",  "name": "Floating Clinic", "type": "HOSPITAL",  "description": "", "available": true },
-        { "id": "tc1_bar",       "name": "The Tidepool",    "type": "BAR",       "description": "", "available": true }
+        { "id": "tc1_bar",       "name": "The Tidepool",    "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true }
       ],
       "moons": []
     },
@@ -43,7 +43,7 @@
       "facilities": [
         { "id": "tc2_spaceport", "name": "Deep Rock Port",  "type": "SPACEPORT", "description": "", "available": true },
         { "id": "tc2_shipyard",  "name": "Heavy Drydocks",  "type": "SHIPYARD",  "description": "", "available": true },
-        { "id": "tc2_bar",       "name": "The Anvil",       "type": "BAR",       "description": "", "available": true }
+        { "id": "tc2_bar",       "name": "The Anvil",       "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true }
       ],
       "moons": [
         {

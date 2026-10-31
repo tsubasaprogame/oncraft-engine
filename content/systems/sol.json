@@ -24,7 +24,7 @@
         { "id": "earth_spaceport",  "name": "Earth Spaceport",   "type": "SPACEPORT",  "description": "", "available": true, "hubDialogueId": "earth_spaceport_hub", "hubNpcId": "dispatcher" },
         { "id": "earth_market",     "name": "Grand Bazaar",      "type": "MARKET",     "description": "", "available": true },
         { "id": "earth_government", "name": "Earth Council",     "type": "GOVERNMENT", "description": "", "available": true },
-        { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR",        "description": "", "available": true },
+        { "id": "earth_bar",        "name": "The Drunken Pilot", "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",        "description": "", "available": true },
         { "id": "earth_shipyard",   "name": "Orbital Shipyards", "type": "SHIPYARD",   "description": "", "available": true },
         { "id": "earth_bank",       "name": "First Solar Bank",  "type": "BANK",       "description": "", "available": true }
       ],
@@ -62,7 +62,7 @@
       },
       "facilities": [
         { "id": "mars_shipyard", "name": "Mars Shipyards", "type": "SHIPYARD", "description": "", "available": true },
-        { "id": "mars_bar",      "name": "Red Dust Bar",   "type": "BAR",      "description": "", "available": true }
+        { "id": "mars_bar",      "name": "Red Dust Bar",   "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",      "description": "", "available": true }
       ],
       "moons": [
         {
