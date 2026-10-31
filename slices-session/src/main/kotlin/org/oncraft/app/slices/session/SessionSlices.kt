@@ -140,7 +140,11 @@ data class SessionSlices(
             val playerEngine = player.playerFactory(localPlayerId, normalizedPlayer)
 
             // 4b: Activity actor + subscribe
-            val activityEngine = ActivityEngine(registry.activity, registry.statConfigs)
+            val activityEngine = ActivityEngine(
+                registry.activity,
+                registry.statConfigs,
+                domain.galaxyEngine::matchesLocation,
+            )
             val itemChecker = PlayerItemChecker(playerEngine)
             // ACTIVITY Фаза 5: ОДИН журнал на всю сессию.
             //

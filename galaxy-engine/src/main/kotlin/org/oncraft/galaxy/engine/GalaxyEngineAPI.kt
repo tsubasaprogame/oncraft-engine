@@ -11,6 +11,7 @@ import org.oncraft.space.model.CelestialBody
 interface GalaxyEngineAPI {
     suspend fun start(galaxy: Galaxy): Result<GalaxyState>
     suspend fun current(): Result<GalaxyState>
+    fun matchesLocation(locationId: String): Boolean = false
     suspend fun galaxy(): Result<Galaxy>
     suspend fun currentSystem(): Result<StarSystem>
     suspend fun currentCelestialBody(): Result<CelestialBody?>
