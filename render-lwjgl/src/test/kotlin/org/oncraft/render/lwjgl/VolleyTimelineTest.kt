@@ -42,6 +42,18 @@ class VolleyTimelineTest {
     }
 
     @Test
+    fun `new sequence with unchanged volley timing preserves active shot age`() {
+        val timeline = VolleyTimeline(tickNanos = 100)
+        val first = snapshot(sequence = 1, turn = 4, elapsed = 10, shots = listOf(shot(10)))
+        timeline.offer(first, nowNanos = 0)
+        assertEquals(0.5f, timeline.sample(50).single().ageTicks, 0.0001f)
+
+        timeline.offer(first.copy(sequence = 2, tick = 2), nowNanos = 100)
+
+        assertEquals(1f, timeline.sample(100).single().ageTicks, 0.0001f)
+    }
+
+    @Test
     fun `new turn starts a new volley even when the shot is identical`() {
         val timeline = VolleyTimeline(tickNanos = 100)
         timeline.offer(snapshot(sequence = 1, turn = 1, elapsed = 80, shots = listOf(shot(0))), nowNanos = 0)
