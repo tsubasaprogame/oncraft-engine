@@ -191,6 +191,284 @@ class CommandGateTest {
         }
     }
 
+    @Test
+    fun `combat batch starts once and assigns independent weapon targets`() {
+        // Arrange
+        val session = combatSession()
+        val gate = CommandGate()
+        val start = RenderCommand(commandId = "start", kind = RenderCommandKind.START_COMBAT)
+        val first = RenderCommand(
+            commandId = "first",
+            kind = RenderCommandKind.SET_WEAPON_TARGET,
+            slotIndex = 2,
+            targetId = "npc-a",
+        )
+        val second = RenderCommand(
+            commandId = "second",
+            kind = RenderCommandKind.SET_WEAPON_TARGET,
+            slotIndex = 7,
+            targetId = "npc-b",
+        )
+
+        // Act
+        assertNull(gate.submit(start))
+        val pendingDuplicate = gate.submit(start)
+        assertNull(gate.submit(first))
+        assertNull(gate.submit(second))
+        val acknowledgements = gate.drain(session)
+        val completedDuplicate = gate.submit(start)
+        val afterDuplicate = gate.drain(session)
+
+        // Assert
+        assertEquals("ALREADY_PENDING", pendingDuplicate?.code)
+        assertEquals(listOf("start", "first", "second"), acknowledgements.map { it.commandId })
+        assertTrue(acknowledgements.all { it.accepted })
+        assertEquals(acknowledgements.first(), completedDuplicate)
+        assertTrue(afterDuplicate.isEmpty())
+        val plan = assertNotNull(session.combatState).planFor(session.playerShipId)
+        assertEquals(mapOf(2 to "npc-a", 7 to "npc-b"), plan.weaponTargets)
+        assertEquals(3, session.commandLog.size())
+    }
+
+    @Test
+    fun `clearing one weapon target preserves the other`() {
+        // Arrange
+        val session = combatSession()
+        session.startCombat("npc-a")
+        session.combatSetWeaponTarget(2, "npc-a")
+        session.combatSetWeaponTarget(7, "npc-b")
+        val gate = CommandGate()
+        gate.submit(
+            RenderCommand(
+                commandId = "clear-first",
+                kind = RenderCommandKind.CLEAR_WEAPON_TARGET,
+                slotIndex = 2,
+            )
+        )
+
+        // Act
+        val ack = gate.drain(session).single()
+
+        // Assert
+        assertTrue(ack.accepted)
+        val targets = assertNotNull(session.combatState).planFor(session.playerShipId).weaponTargets
+        assertEquals(mapOf(7 to "npc-b"), targets)
+    }
+
+    @Test
+    fun `clearing a target does not require an existing weapon slot`() {
+        // Arrange
+        val session = combatSession()
+        session.startCombat("npc-a")
+        val gate = CommandGate()
+        gate.submit(
+            RenderCommand(
+                commandId = "clear-stale",
+                kind = RenderCommandKind.CLEAR_WEAPON_TARGET,
+                slotIndex = 4,
+            )
+        )
+
+        // Act
+        val ack = gate.drain(session).single()
+
+        // Assert
+        assertTrue(ack.accepted)
+        assertEquals(2, session.commandLog.size())
+    }
+
+    @Test
+    fun `structural validation rejects blank targets and invalid slot indexes`() {
+        // Arrange
+        val session = combatSession()
+        val gate = CommandGate()
+        val original = session.state
+        val commands = listOf(
+            RenderCommand(
+                commandId = "blank-target",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 2,
+                targetId = " ",
+            ),
+            RenderCommand(
+                commandId = "missing-target",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 2,
+            ),
+            RenderCommand(
+                commandId = "missing-slot",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                targetId = "npc-a",
+            ),
+            RenderCommand(
+                commandId = "negative-slot",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = -1,
+                targetId = "npc-a",
+            ),
+            RenderCommand(commandId = "clear-missing", kind = RenderCommandKind.CLEAR_WEAPON_TARGET),
+            RenderCommand(
+                commandId = "clear-negative",
+                kind = RenderCommandKind.CLEAR_WEAPON_TARGET,
+                slotIndex = -1,
+            ),
+        )
+
+        // Act
+        val acknowledgements = commands.map { assertNotNull(gate.submit(it)) }
+
+        // Assert
+        assertEquals(
+            listOf(
+                "INVALID_TARGET_ID",
+                "INVALID_TARGET_ID",
+                "INVALID_SLOT_INDEX",
+                "INVALID_SLOT_INDEX",
+                "INVALID_SLOT_INDEX",
+                "INVALID_SLOT_INDEX",
+            ),
+            acknowledgements.map { it.code },
+        )
+        assertTrue(acknowledgements.none { it.accepted })
+        assertEquals(original, session.state)
+        assertEquals(0, session.commandLog.size())
+    }
+
+    @Test
+    fun `set requires a real weapon slot at the drained tick boundary`() {
+        // Arrange
+        val session = combatSession()
+        session.startCombat("npc-a")
+        val gate = CommandGate()
+        val commands = listOf(
+            RenderCommand(
+                commandId = "unknown-slot",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 0,
+                targetId = "npc-a",
+            ),
+            RenderCommand(
+                commandId = "engine-slot",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 4,
+                targetId = "npc-a",
+            ),
+        )
+        commands.forEach { assertNull(gate.submit(it)) }
+
+        // Act
+        val acknowledgements = gate.drain(session)
+        val duplicate = gate.submit(commands.first())
+        val afterDuplicate = gate.drain(session)
+
+        // Assert
+        assertEquals(listOf("INVALID_SLOT_INDEX", "INVALID_SLOT_INDEX"), acknowledgements.map { it.code })
+        assertTrue(acknowledgements.none { it.accepted })
+        assertEquals(acknowledgements.first(), duplicate)
+        assertTrue(afterDuplicate.isEmpty())
+        assertEquals(1, session.commandLog.size())
+    }
+
+    @Test
+    fun `unknown target is rejected by the domain without logging a command`() {
+        // Arrange
+        val session = combatSession()
+        session.startCombat("npc-a")
+        val gate = CommandGate()
+        gate.submit(
+            RenderCommand(
+                commandId = "unknown-target",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 2,
+                targetId = "ghost",
+            )
+        )
+
+        // Act
+        val ack = gate.drain(session).single()
+
+        // Assert
+        assertFalse(ack.accepted)
+        assertEquals("DOMAIN_REJECTED", ack.code)
+        assertEquals(1, session.commandLog.size())
+    }
+
+    @Test
+    fun `weapon target without combat is domain rejected`() {
+        // Arrange
+        val session = combatSession()
+        val gate = CommandGate()
+        gate.submit(
+            RenderCommand(
+                commandId = "no-combat",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 2,
+                targetId = "npc-a",
+            )
+        )
+
+        // Act
+        val ack = gate.drain(session).single()
+
+        // Assert
+        assertFalse(ack.accepted)
+        assertEquals("DOMAIN_REJECTED", ack.code)
+        assertFalse(session.inCombat)
+        assertEquals(0, session.commandLog.size())
+    }
+
+    @Test
+    fun `weapon target during resolving is domain rejected`() {
+        // Arrange
+        val session = combatSession()
+        session.startCombat("npc-a")
+        session.startTurn()
+        val gate = CommandGate()
+        gate.submit(
+            RenderCommand(
+                commandId = "resolving",
+                kind = RenderCommandKind.SET_WEAPON_TARGET,
+                slotIndex = 2,
+                targetId = "npc-a",
+            )
+        )
+
+        // Act
+        val ack = gate.drain(session).single()
+
+        // Assert
+        assertFalse(ack.accepted)
+        assertEquals("DOMAIN_REJECTED", ack.code)
+        assertEquals(WorldPhase.RESOLVING, session.worldPhase)
+        assertEquals(2, session.commandLog.size())
+    }
+
+    @Test
+    fun `autopilot command becomes a combat waypoint during combat`() {
+        // Arrange
+        val session = combatSession()
+        session.startCombat("npc-a")
+        val gate = CommandGate()
+        gate.submit(
+            RenderCommand(
+                commandId = "combat-waypoint",
+                kind = RenderCommandKind.SET_AUTOPILOT,
+                x = 120,
+                y = 240,
+            )
+        )
+
+        // Act
+        val ack = gate.drain(session).single()
+
+        // Assert
+        assertTrue(ack.accepted)
+        val plan = assertNotNull(session.combatState).planFor(session.playerShipId)
+        assertEquals(Coordinates(120, 240), plan.firstWaypoint)
+        assertNull(session.playerShip()?.targetCoordinates)
+        assertEquals(2, session.commandLog.size())
+    }
+
     private fun session(): SystemSession {
         val ship = ShipInSpace(
             shipId = "player",
@@ -201,6 +479,47 @@ class CommandGateTest {
             map = StarSystem(id = "sol"),
             playerShipId = ship.shipId,
             initialState = SystemState("sol", mapOf(ship.shipId to ship)),
+        )
+    }
+
+    private fun combatSession(): SystemSession {
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(
+                id = "player",
+                templateId = "scout",
+                slots = listOf(
+                    org.oncraft.entity.model.Slot(
+                        org.oncraft.entity.model.SlotType.WEAPON,
+                        index = 2,
+                        moduleId = "laser_mk1",
+                    ),
+                    org.oncraft.entity.model.Slot(
+                        org.oncraft.entity.model.SlotType.ENGINE,
+                        index = 4,
+                        moduleId = "engine_mk1",
+                    ),
+                    org.oncraft.entity.model.Slot(
+                        org.oncraft.entity.model.SlotType.WEAPON,
+                        index = 7,
+                        moduleId = "missile_mk1",
+                    ),
+                ),
+            ),
+            coordinates = Coordinates(10, 20),
+        )
+        val enemies = listOf("npc-a", "npc-b").map { id ->
+            ShipInSpace(
+                shipId = id,
+                ship = ShipInstance(id = id, templateId = "pirate"),
+                coordinates = Coordinates(100, 200),
+            )
+        }
+        val ships = (listOf(player) + enemies).associateBy { it.shipId }
+        return SystemSession(
+            map = StarSystem(id = "sol"),
+            playerShipId = player.shipId,
+            initialState = SystemState("sol", ships),
         )
     }
 }
