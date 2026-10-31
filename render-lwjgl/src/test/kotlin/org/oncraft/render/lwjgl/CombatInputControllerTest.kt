@@ -55,7 +55,7 @@ class CombatInputControllerTest {
             commands.map { it.kind },
         )
         assertEquals(listOf(null, 2, 7), commands.map { it.slotIndex })
-        assertEquals(listOf(null, "pirate", "pirate"), commands.map { it.targetId })
+        assertEquals(listOf("pirate", "pirate", "pirate"), commands.map { it.targetId })
         assertEquals(listOf("cmd-1", "cmd-2", "cmd-3"), commands.map { it.commandId })
         assertTrue(controller.armedSlots.isEmpty())
     }

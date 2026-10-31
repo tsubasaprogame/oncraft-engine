@@ -33,6 +33,7 @@ class CombatInputController(private val commandIds: () -> String) {
             commands += RenderCommand(
                 commandId = commandIds(),
                 kind = RenderCommandKind.START_COMBAT,
+                targetId = targetId,
             )
         }
         selectedSlots.forEach { slotIndex ->

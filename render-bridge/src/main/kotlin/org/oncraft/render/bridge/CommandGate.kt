@@ -43,7 +43,6 @@ class CommandGate {
             pending.clear()
             values
         }
-        val combatTargetId = batch.firstOrNull { it.kind == RenderCommandKind.SET_WEAPON_TARGET }?.targetId
         return batch.map { command ->
             val ack = if (
                 command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
@@ -61,8 +60,7 @@ class CommandGate {
                             session.setAutopilotTarget(coordinates)
                         }
                     }
-                    RenderCommandKind.START_COMBAT ->
-                        session.startCombat(command.targetId ?: combatTargetId.orEmpty())
+                    RenderCommandKind.START_COMBAT -> session.startCombat(command.targetId!!)
                     RenderCommandKind.SET_WEAPON_TARGET ->
                         session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
                     RenderCommandKind.CLEAR_WEAPON_TARGET ->
@@ -92,7 +90,8 @@ class CommandGate {
             command.schemaVersion != RENDER_SCHEMA_VERSION -> "INCOMPATIBLE_SCHEMA"
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
-            command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
+            (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
+                command.kind == RenderCommandKind.START_COMBAT) &&
                 command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
                 command.kind == RenderCommandKind.CLEAR_WEAPON_TARGET) &&
