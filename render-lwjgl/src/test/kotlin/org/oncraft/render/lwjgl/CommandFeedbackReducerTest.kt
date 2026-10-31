@@ -64,6 +64,18 @@ class CommandFeedbackReducerTest {
         assertEquals("OnCraft — ERROR BAD_MESSAGE: Malformed", title)
     }
 
+    @Test
+    fun `location error keeps precedence until recovery without clearing rejection`() {
+        val reducer = CommandFeedbackReducer()
+        val protocolError = RenderProtocolError(code = "LOCATION_REFRESH_FAILED", message = "Unavailable")
+        val errorTitle = "OnCraft — ERROR LOCATION_REFRESH_FAILED: Unavailable"
+
+        val rejectedTitle = reducer.reduce(listOf(rejected()), protocolError = null)
+        assertEquals(errorTitle, reducer.reduce(emptyList(), protocolError))
+        assertEquals(errorTitle, reducer.reduce(listOf(accepted()), protocolError))
+        assertEquals(rejectedTitle, reducer.reduce(emptyList(), protocolError = null))
+    }
+
     private fun accepted() = RenderCommand(
         commandId = "accepted",
         kind = RenderCommandKind.START_TURN,
