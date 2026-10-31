@@ -16,15 +16,9 @@ internal class SpatialAudioListener(
         val player = snapshot.ships.firstOrNull { it.player } ?: return
         val heading = player.heading
         setListener(
-            AudioPosition(
-                player.position.x / SceneGeometry.WORLD_SCALE,
-                0f,
-                negate(player.position.y) / SceneGeometry.WORLD_SCALE,
-            ),
-            AudioPosition(cos(heading).toFloat(), 0f, negate(sin(heading).toFloat())),
+            SpatialAudioCoordinates.position(player.position),
+            AudioPosition(cos(heading).toFloat(), 0f, SpatialAudioCoordinates.negate(sin(heading).toFloat())),
             AudioPosition(0f, 1f, 0f),
         )
     }
-
-    private fun negate(value: Float): Float = if (value == 0f) 0f else -value
 }
