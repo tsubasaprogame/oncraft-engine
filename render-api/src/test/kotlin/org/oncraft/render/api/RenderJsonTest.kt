@@ -307,4 +307,112 @@ class RenderJsonTest {
         assertEquals(3, restored.slotIndex)
         assertEquals(null, restored.targetId)
     }
+
+    @Test
+    fun `interaction snapshot survives json round trip with Cyrillic rewards and hub ids`() {
+        val snapshot = RenderSnapshot(
+            sequence = 12,
+            tick = 360,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            location = RenderLocation(
+                kind = RenderLocationKind.FACILITY,
+                systemId = "sol",
+                planetId = "earth",
+                facilityId = "spaceport",
+                facilities = listOf(
+                    RenderFacility("spaceport", "Космопорт", "SPACEPORT", "hub-dialogue", "hub-npc"),
+                ),
+            ),
+            interaction = RenderInteraction(
+                credits = 725,
+                dialogue = RenderDialogue(
+                    sessionId = "session-1",
+                    dialogueId = "hub-dialogue",
+                    npcId = "hub-npc",
+                    title = "Разговор",
+                    speaker = "Капитан",
+                    body = "Привет, рейнджер!",
+                    choices = listOf(RenderChoice("accept", "Принять заказ", enabled = false)),
+                ),
+                activities = listOf(
+                    RenderActivitySummary(
+                        activityId = "delivery",
+                        title = "Доставка",
+                        body = "Доставь груз",
+                        objective = "Вернуться к заказчику",
+                        status = RenderActivityStatus.READY_TO_TURN_IN,
+                        readyToTurnIn = true,
+                        canTurnIn = true,
+                        currentStepId = "return",
+                        progress = 1,
+                        imageId = "delivery/return",
+                        choices = listOf(RenderChoice("finish", "Завершить")),
+                        reward = RenderReward(
+                            credits = 100,
+                            items = listOf(RenderItemReward("medkit", 2)),
+                            reputation = mapOf("rangers" to 5),
+                            unlocks = listOf("station"),
+                            nextActivityIds = listOf("next"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(snapshot))
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(snapshot, restored)
+        assertEquals("Капитан", restored.interaction?.dialogue?.speaker)
+        assertEquals(listOf("medkit"), restored.interaction?.activities?.single()?.reward?.items?.map { it.itemId })
+    }
+
+    @Test
+    fun `interaction commands survive json round trip with session choice and target ids`() {
+        val commands = listOf(
+            RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE),
+            RenderCommand(
+                commandId = "choose-dialogue",
+                kind = RenderCommandKind.CHOOSE_DIALOGUE,
+                sessionId = "session-1",
+                choiceId = "talk",
+            ),
+            RenderCommand(
+                commandId = "close",
+                kind = RenderCommandKind.CLOSE_DIALOGUE,
+                sessionId = "session-1",
+            ),
+            RenderCommand(commandId = "accept", kind = RenderCommandKind.ACCEPT_ACTIVITY, targetId = "quest"),
+            RenderCommand(
+                commandId = "choose-activity",
+                kind = RenderCommandKind.CHOOSE_ACTIVITY,
+                targetId = "quest",
+                choiceId = "done",
+            ),
+            RenderCommand(commandId = "turn-in", kind = RenderCommandKind.TURN_IN_ACTIVITY, targetId = "quest"),
+        )
+
+        val restored = commands.map { RenderJson.decodeCommand(RenderJson.encode(it)) }
+
+        assertEquals(commands, restored)
+        assertEquals("session-1", restored[1].sessionId)
+        assertEquals("done", restored[4].choiceId)
+    }
+
+    @Test
+    fun `old facility snapshot decodes with null interaction and hub ids`() {
+        val json = """
+            {"schemaVersion":1,"sequence":4,"tick":120,"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],"location":{"kind":"FACILITY","systemId":"sol","planetId":"earth","facilityId":"spaceport","facilities":[{"id":"spaceport","name":"Spaceport","kind":"SPACEPORT"}],"landableTargetIds":[]},"type":"SNAPSHOT"}
+        """.trimIndent()
+
+        val restored = RenderJson.decodeServerMessage(json)
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(null, restored.interaction)
+        assertEquals(null, restored.location.facilities.single().hubDialogueId)
+        assertEquals(null, restored.location.facilities.single().hubNpcId)
+    }
 }

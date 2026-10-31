@@ -17,6 +17,14 @@ import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 
+data class ActivityEligibility(
+    val status: Status,
+    val canAccept: Boolean,
+    val canTurnIn: Boolean,
+) {
+    enum class Status { AVAILABLE, ACTIVE, READY_TO_TURN_IN }
+}
+
 class InteractionSession(
     private val dialogues: DialogueEngineAPI,
     private val activities: ActivitySlices,
@@ -38,6 +46,48 @@ class InteractionSession(
 
     suspend fun closeDialogue(sessionId: String): Result<Unit> =
         transitionMutex.withLock { closeDialogueLocked(sessionId) }
+
+    suspend fun activityEligibility(activityId: String): ActivityEligibility = transitionMutex.withLock {
+        activities.awaitIdle()
+        val activity = activityRegistry.get(activityId)
+        val player = when (val current = players.current()) {
+            is Result.Failure -> null
+            is Result.Success -> current.value as? PlayerState.Active
+        }
+        if (activity == null || player == null) {
+            return@withLock ActivityEligibility(
+                ActivityEligibility.Status.AVAILABLE,
+                canAccept = false,
+                canTurnIn = false,
+            )
+        }
+        val state = player.group?.stateOf(localPlayerId) ?: player.activities
+        val currentFacilityId = when (val current = galaxy.current()) {
+            is Result.Failure -> null
+            is Result.Success -> current.value.currentFacilityId
+        }
+        val active = state.findActive(activityId)
+        if (active != null) {
+            val requiredFacilityId = activity.turnInFacilityId
+                ?: activity.giverFacilityId.takeIf { activity.returnToGiver }
+            return@withLock ActivityEligibility(
+                status = if (active.readyToTurnIn) {
+                    ActivityEligibility.Status.READY_TO_TURN_IN
+                } else {
+                    ActivityEligibility.Status.ACTIVE
+                },
+                canAccept = false,
+                canTurnIn = active.readyToTurnIn &&
+                    (requiredFacilityId == null || requiredFacilityId == currentFacilityId),
+            )
+        }
+        ActivityEligibility(
+            status = ActivityEligibility.Status.AVAILABLE,
+            canAccept = (activity.repeatable || !state.isCompleted(activityId)) &&
+                (activity.giverFacilityId == null || activity.giverFacilityId == currentFacilityId),
+            canTurnIn = false,
+        )
+    }
 
     suspend fun acceptActivity(activityId: String): Result<Unit> = transitionMutex.withLock {
         activities.awaitIdle()

@@ -19,6 +19,12 @@ enum class RenderCommandKind {
     TAKEOFF,
     ENTER_FACILITY,
     LEAVE_FACILITY,
+    START_HUB_DIALOGUE,
+    CHOOSE_DIALOGUE,
+    CLOSE_DIALOGUE,
+    ACCEPT_ACTIVITY,
+    CHOOSE_ACTIVITY,
+    TURN_IN_ACTIVITY,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -93,7 +99,13 @@ data class RenderBody(
     val modelId: String,
 )
 
-data class RenderFacility(val id: String, val name: String, val kind: String)
+data class RenderFacility(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val hubDialogueId: String? = null,
+    val hubNpcId: String? = null,
+)
 
 data class RenderLanding(val targetId: String, val requestTick: Long)
 
@@ -107,6 +119,54 @@ data class RenderLocation(
     val pendingLanding: RenderLanding? = null,
 )
 
+data class RenderInteraction(
+    val credits: Long,
+    val dialogue: RenderDialogue? = null,
+    val activities: List<RenderActivitySummary> = emptyList(),
+)
+
+data class RenderDialogue(
+    val sessionId: String,
+    val dialogueId: String,
+    val npcId: String,
+    val title: String,
+    val speaker: String,
+    val body: String,
+    val imageId: String? = null,
+    val choices: List<RenderChoice> = emptyList(),
+    val terminal: Boolean = false,
+)
+
+data class RenderChoice(val id: String, val text: String, val enabled: Boolean = true)
+
+enum class RenderActivityStatus { AVAILABLE, ACTIVE, READY_TO_TURN_IN }
+
+data class RenderActivitySummary(
+    val activityId: String,
+    val title: String,
+    val body: String = "",
+    val objective: String? = null,
+    val status: RenderActivityStatus,
+    val readyToTurnIn: Boolean = false,
+    val canAccept: Boolean = false,
+    val canTurnIn: Boolean = false,
+    val currentStepId: String? = null,
+    val progress: Int = 0,
+    val imageId: String? = null,
+    val choices: List<RenderChoice> = emptyList(),
+    val reward: RenderReward = RenderReward(),
+)
+
+data class RenderReward(
+    val credits: Long = 0,
+    val items: List<RenderItemReward> = emptyList(),
+    val reputation: Map<String, Int> = emptyMap(),
+    val unlocks: List<String> = emptyList(),
+    val nextActivityIds: List<String> = emptyList(),
+)
+
+data class RenderItemReward(val itemId: String, val count: Int)
+
 sealed interface RenderServerMessage
 
 data class RenderSnapshot(
@@ -119,6 +179,7 @@ data class RenderSnapshot(
     val bodies: List<RenderBody>,
     val combat: RenderCombat? = null,
     val location: RenderLocation = RenderLocation(),
+    val interaction: RenderInteraction? = null,
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 
@@ -130,6 +191,8 @@ data class RenderCommand(
     val y: Int? = null,
     val slotIndex: Int? = null,
     val targetId: String? = null,
+    val sessionId: String? = null,
+    val choiceId: String? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

@@ -385,6 +385,74 @@ class InteractionSessionTest {
         }
     }
 
+    @Test
+    fun `activity eligibility mirrors command side accept readiness turn in and completion`() = runBlocking {
+        val f = fixture()
+        try {
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.AVAILABLE, canAccept = true, canTurnIn = false),
+                f.interactions.activityEligibility(ACTIVITY_ID),
+            )
+
+            f.interactions.acceptActivity(ACTIVITY_ID).getOrThrow()
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.ACTIVE, canAccept = false, canTurnIn = false),
+                f.interactions.activityEligibility(ACTIVITY_ID),
+            )
+
+            f.activities.enqueue(dialogueCompleted())
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.READY_TO_TURN_IN, canAccept = false, canTurnIn = true),
+                f.interactions.activityEligibility(ACTIVITY_ID),
+            )
+
+            f.galaxy.exitFacility().getOrThrow()
+            f.galaxy.enterFacility(OTHER_FACILITY_ID).getOrThrow()
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.READY_TO_TURN_IN, canAccept = false, canTurnIn = false),
+                f.interactions.activityEligibility(ACTIVITY_ID),
+            )
+
+            f.galaxy.exitFacility().getOrThrow()
+            f.galaxy.enterFacility(HUB_FACILITY_ID).getOrThrow()
+            f.interactions.turnInActivity(ACTIVITY_ID).getOrThrow()
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.AVAILABLE, canAccept = false, canTurnIn = false),
+                f.interactions.activityEligibility(ACTIVITY_ID),
+            )
+        } finally {
+            f.close()
+        }
+    }
+
+    @Test
+    fun `activity eligibility includes completed repeatable and rejects remote offers`() = runBlocking<Unit> {
+        val remote = fixture(initialFacilityId = OTHER_FACILITY_ID)
+        try {
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.AVAILABLE, canAccept = false, canTurnIn = false),
+                remote.interactions.activityEligibility(ACTIVITY_ID),
+            )
+        } finally {
+            remote.close()
+        }
+
+        val repeatable = fixture(activities = listOf(questActivity().copy(repeatable = true)))
+        try {
+            repeatable.interactions.acceptActivity(ACTIVITY_ID).getOrThrow()
+            repeatable.activities.enqueue(dialogueCompleted())
+            repeatable.interactions.activityEligibility(ACTIVITY_ID)
+            repeatable.interactions.turnInActivity(ACTIVITY_ID).getOrThrow()
+
+            assertEquals(
+                ActivityEligibility(ActivityEligibility.Status.AVAILABLE, canAccept = true, canTurnIn = false),
+                repeatable.interactions.activityEligibility(ACTIVITY_ID),
+            )
+        } finally {
+            repeatable.close()
+        }
+    }
+
     private fun fixture(
         activities: List<Activity> = listOf(questActivity()),
         dialogues: List<Dialogue> = emptyList(),
