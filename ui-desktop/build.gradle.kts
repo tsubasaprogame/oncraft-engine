@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":combat-engine"))
     implementation(project(":combat-model"))
     implementation(project(":audio-engine"))
+    implementation(project(":audio-openal"))
     implementation(project(":session-api"))
     implementation(project(":slices-root"))
     implementation(project(":save-model"))
