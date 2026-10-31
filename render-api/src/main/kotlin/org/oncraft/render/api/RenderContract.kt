@@ -8,7 +8,18 @@ enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR }
 enum class RenderWorldPhase { PLANNING, RESOLVING }
 enum class RenderBodyKind { PLANET, MOON, STATION }
 enum class RenderLocationKind { SPACE, PLANET, FACILITY }
-enum class RenderCommandKind { START_TURN, SET_AUTOPILOT, START_COMBAT, SET_WEAPON_TARGET, CLEAR_WEAPON_TARGET }
+enum class RenderCommandKind {
+    START_TURN,
+    SET_AUTOPILOT,
+    START_COMBAT,
+    SET_WEAPON_TARGET,
+    CLEAR_WEAPON_TARGET,
+    REQUEST_LANDING,
+    COMPLETE_LANDING,
+    TAKEOFF,
+    ENTER_FACILITY,
+    LEAVE_FACILITY,
+}
 
 data class RenderPoint(val x: Float, val y: Float)
 

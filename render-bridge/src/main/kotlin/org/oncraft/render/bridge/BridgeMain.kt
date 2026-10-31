@@ -15,7 +15,7 @@ fun main() = runBlocking {
     val systemId = System.getProperty("oncraft.systemId") ?: galaxy.startSystemId
     val session = root.session.sessionLoader(systemId)
         ?: error("System not found: $systemId")
-    val gate = CommandGate()
+    val gate = CommandGate(root.session.locationTransitions)
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
         onCommand = gate::submit,
@@ -26,6 +26,7 @@ fun main() = runBlocking {
         SnapshotMapper(root.session.moduleWeaponResolver),
         gate,
         server,
+        locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
     )
     server.start()

@@ -45,7 +45,7 @@ import kotlin.test.fail
 
 class ExternalCombatE2ETest {
     @Test
-    fun `real TCP combat preserves commands damage and volley timing`() {
+    fun `real TCP combat preserves commands damage and volley timing`() = kotlinx.coroutines.runBlocking {
         val projectRoot = Paths.get(
             System.getProperty("oncraft.projectRoot") ?: "..",
         ).toAbsolutePath().normalize()
