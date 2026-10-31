@@ -278,6 +278,24 @@ class EventSerializationTest {
     }
 
     @Test
+    fun `module destroyed event round-trip`() {
+        val original = ModuleDestroyedEvent(
+            eventId = "destroyed-1",
+            timestampMs = 19000L,
+            shipId = "player",
+            moduleId = "laser_mk1",
+            slotIndex = 3,
+            tick = 42L,
+        )
+
+        val json = mapper.writeValueAsString(original)
+        val restored = mapper.readValue(json, GameEvent::class.java)
+
+        assertTrue(json.contains("\"eventType\":\"combat.module_destroyed\""))
+        assertEquals(original, restored)
+    }
+
+    @Test
     fun `sealed gameevent deserialization to correct subtype`() {
         val json1 = """{"eventId":"e1","timestampMs":1000,"eventType":"quest.started","questId":"q1","title":"Test"}"""
         val event1 = mapper.readValue(json1, GameEvent::class.java)
