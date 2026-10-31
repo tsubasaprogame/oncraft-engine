@@ -17,7 +17,8 @@
 
 | Что | Значение | Как проверено |
 |---|---|---|
-| Всего тестов | **2936** | сумма `tests` по всем `TEST-*.xml` (383 файла), failures=0, errors=0, skipped=0 |
+| Всего тестов | **3084** | сумма `tests` по всем `TEST-*.xml` (407 файлов), failures=0, errors=0, skipped=0 |
+| Коммитов | **999** | `git rev-list --count HEAD` с 2026-09-17 |
 | Gradle-модулей | **63** | `include(":…")` в `settings.gradle.kts` |
 | `:combat-engine` | **8 тест-файлов** | `combat-engine/src/test` |
 | corelib шагов | **33** | `content/activities/corelib.json` |
@@ -302,7 +303,7 @@ NPC молчат: `NpcBrain` принимает решения, но игрок 
 | **TD-228** | Бортовой компьютер (LLM) | **ФИЧА НА БУДУЩЕЕ**: нет панели «Связь с ИИ», LLM-интеграция в Фазе 6 | — |
 | **TD-PHYS** | Своя физика столкновений (`:physics`) | **НЕ НАЧАТ**: столкновений нет, `AsteroidField` без логики. План — `docs/3D-ROADMAP.md` §5.12 Фаза 2, ADR — `docs/adr/001-custom-physics.md` | — |
 | **TD-MODULE-DMG** | Правило «урон → прочность модуля» + `ModuleDestroyedEvent` | **НЕ НАЧАТ**: `moduleDamage` = 0 совпадений; модуль ломается только от форсажа. Задачи 0.4–0.6 плана | — |
-| **TD-BRIDGE** | Мост «ядро → внешний рендер» + канал LLM | **ЧАСТИЧНО**: первый срез реализован — `RenderSnapshot` в `:render-api`, `:render-bridge`, TCP-команды и `:render-lwjgl`; TC-PERF-001, TC-PERF-002 на 30 кораблях и ручная визуальная TC-INT-001 пройдены. Остаются `LlmBackend` и перенос остального UI. ADR — `docs/adr/002-render-bridge-and-llm.md` | `docs/render-acceptance.md` |
+| **TD-BRIDGE** | Мост «ядро → внешний рендер» + канал LLM | **ЧАСТИЧНО**: первый срез реализован и принят — `RenderSnapshot` в `:render-api`, `:render-bridge`, TCP-команды, `:render-lwjgl`; TC-PERF-001 PASS, TC-PERF-002 закрыт (30/100/250/1000 кораблей), TC-INT-001 PASS визуально. Остаются `LlmBackend` (канал B) и перенос остального Compose UI. ADR — `docs/adr/002-render-bridge-and-llm.md` | `docs/render-acceptance.md` |
 | **TD-232** | Переключатель СЦЕНА/АРХИВ | **ЗАКРЫТ**: переключатель перенесён из вкладки над терминалом в кнопку в колонке ДЕЙСТВИЯ ("Прочитать архив n0de"). | ✅ Код в коммите |
 | **TD-233** | Фикс экрана финала | **ЗАКРЫТ**: UI выкидывал на экран деталей после завершения квеста. Исправлено чтением restoredFinaleType из PlayerState.flags перед сменой экрана. | ✅ Код в коммите |
 | **TD-234** | VerticalScrollbar в терминале | **ЗАКРЫТ**: добавлен видимый скроллбар с тёмной темой (ScrollbarStyle), исправлено обрезание длинных текстов. | ✅ Код в коммите |

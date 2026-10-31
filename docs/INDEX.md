@@ -9,6 +9,7 @@
 | [MODULES.md](MODULES.md) | Detailed module descriptions (incl. slices) |
 | [AGENTS.md](../AGENTS.md) | Agent guide — slices architecture, Key APIs, Rules |
 | [QUESTS.md](QUESTS.md) | Activity system (JSON format, d20, social, burnout) |
+| [WORLD-BIBLE.md](WORLD-BIBLE.md) | **Канон мира** — шесть рас (регланы, кси, морн, тихие, люди, кованые), тон, имена, ограничения, угроза «Тень». Источник правды для сценаристов и LLM |
 | [GALAXY.md](GALAXY.md) | Creating galaxies |
 | [CLI.md](CLI.md) | CLI commands reference (LEGACY) |
 | [SAVE_FORMAT.md](SAVE_FORMAT.md) | Save format and migrations |
@@ -61,15 +62,16 @@
 2. **[AGENTS.md](../AGENTS.md)** — slices architecture, Key APIs, Rules
 3. **[MODULES.md](MODULES.md)** — dive into modules (incl. slices)
 4. **[QUESTS.md](QUESTS.md)** — create your first activity
-5. **[GALAXY.md](GALAXY.md)** — create a galaxy
-6. **[ROADMAP.md](ROADMAP.md)** — project roadmap (статус, порядок блоков)
-7. **[TD-REGISTRY.md](TD-REGISTRY.md)** — фактический статус всех TD (что закрыто, что нет)
-8. **[COMBAT-ROADMAP.md](COMBAT-ROADMAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
-9. **[INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md)** — слоты/модули → WC3-герой (идёт РАНЬШЕ боя)
-10. **[ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md)** — фазы активности/квестов 0–7
-11. **[LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md)** — живой мир (подчинён остальным)
-12. **[TD-20-design.md](TD-20-design.md)** — combat system design
-13. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
+5. **[WORLD-BIBLE.md](WORLD-BIBLE.md)** — канон мира: шесть рас, тон, имена, ограничения
+6. **[GALAXY.md](GALAXY.md)** — create a galaxy
+7. **[ROADMAP.md](ROADMAP.md)** — project roadmap (статус, порядок блоков)
+8. **[TD-REGISTRY.md](TD-REGISTRY.md)** — фактический статус всех TD (что закрыто, что нет)
+9. **[COMBAT-ROADMAP.md](COMBAT-ROADMAP.md)** — что реально есть в боевом коде (читать ПЕРЕД TD-20)
+10. **[INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md)** — слоты/модули → WC3-герой (идёт РАНЬШЕ боя)
+11. **[ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md)** — фазы активности/квестов 0–7
+12. **[LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md)** — живой мир (подчинён остальным)
+13. **[TD-20-design.md](TD-20-design.md)** — combat system design
+14. **[SAVE_FORMAT.md](SAVE_FORMAT.md)** — save format details
 
 ## For Contributors
 
