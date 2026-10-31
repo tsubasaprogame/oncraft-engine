@@ -13,6 +13,7 @@
 - Create only `.agents/skills/optimize-oncraft-renderer/{SKILL.md,references/{opengl-lwjgl.md,vulkan.md,measurement.md},scripts/{render_report.py,disk_usage.py}}` plus the temporary test directory `.skill-work-tests/`.
 - Do not modify `GlRenderer`, shaders, benchmark code, dependencies, game code, or packaging.
 - Preserve an OpenGL 3.3 baseline and fallback; 4.x features must be optional capability-gated additions, not a mass `GL33C` → `GL4xC` rewrite.
+- Do not design or implement DLSS, FSR, RTX, or DirectX in this slice; leave only vendor-neutral backend/capability extension points for future work.
 - Treat FPS, p95, CPU/GPU time, RAM, VRAM, code size, and SSD as separate metrics.
 - Utilities are read-only, emit UTF-8, bound their output, and return nonzero on invalid input.
 - Do not run GPU benchmarks or leave Gradle, bridge, client, or dev-server processes running.
@@ -77,6 +78,7 @@ description: Measured optimization of OnCraft's LWJGL renderer and distribution.
 ## Жёсткие границы
 
 - Не обещай максимальный FPS и не считай Vulkan автоматическим ускорителем.
+- Не проектируй DLSS, FSR, RTX и DirectX в этом срезе; оставляй только нейтральные backend/capability-границы.
 - Не меняй версию GL, mesh pipeline, shaders и resource management одним шагом.
 - Не используй `glFinish` как обычный profiler и не вызывай GL из сетевого потока.
 - Не удаляй кэши/ассеты/артефакты ради SSD. `disk_usage.py` только измеряет явные пути.
