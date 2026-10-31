@@ -298,6 +298,78 @@ internal class UiGameLoop(
     }
 }
 
+private suspend fun <T> runLocationTransition(
+    transition: suspend () -> Result<T>,
+    onSuccess: (T) -> Unit,
+    onFailure: (String) -> Unit,
+) {
+    when (val result = transition()) {
+        is Result.Success -> onSuccess(result.value)
+        is Result.Failure -> onFailure(result.error.message ?: "Location transition failed")
+    }
+}
+
+internal suspend fun completeLandingTransition(
+    transitions: org.oncraft.app.slices.session.location.LocationTransitionService,
+    targetId: String,
+    navState: org.oncraft.ui.desktop.world.NavigationState,
+    onSuccess: (org.oncraft.galaxy.model.GalaxyState) -> Unit,
+    onFailure: (String) -> Unit,
+) = runLocationTransition(
+    transition = { transitions.completeLanding(targetId) },
+    onSuccess = { state ->
+        navState.arriveAt(targetId, navState.pendingLandParentId)
+        onSuccess(state)
+    },
+    onFailure = { message ->
+        navState.cancelLanding()
+        onFailure(message)
+    },
+)
+
+internal suspend fun takeoffTransition(
+    transitions: org.oncraft.app.slices.session.location.LocationTransitionService,
+    navState: org.oncraft.ui.desktop.world.NavigationState,
+    onSuccess: (org.oncraft.galaxy.model.GalaxyState) -> Unit,
+    onFailure: (String) -> Unit,
+) = runLocationTransition(
+    transition = { transitions.takeoff() },
+    onSuccess = { state ->
+        navState.leavePlanet()
+        onSuccess(state)
+    },
+    onFailure = onFailure,
+)
+
+internal suspend fun enterFacilityTransition(
+    transitions: org.oncraft.app.slices.session.location.LocationTransitionService,
+    facilityId: String,
+    navState: org.oncraft.ui.desktop.world.NavigationState,
+    onSuccess: (org.oncraft.space.model.Facility) -> Unit,
+    onFailure: (String) -> Unit,
+) = runLocationTransition(
+    transition = { transitions.enterFacility(facilityId) },
+    onSuccess = { facility ->
+        navState.currentFacilityId = facilityId
+        onSuccess(facility)
+    },
+    onFailure = onFailure,
+)
+
+internal suspend fun leaveFacilityTransition(
+    transitions: org.oncraft.app.slices.session.location.LocationTransitionService,
+    navState: org.oncraft.ui.desktop.world.NavigationState,
+    onSuccess: (org.oncraft.galaxy.model.GalaxyState) -> Unit,
+    onFailure: (String) -> Unit,
+) = runLocationTransition(
+    transition = { transitions.leaveFacility() },
+    onSuccess = { state ->
+        navState.currentFacilityId = null
+        onSuccess(state)
+    },
+    onFailure = onFailure,
+)
+
 @Composable
 private fun OnCraftApp(
     root: RootSlices,
@@ -771,26 +843,18 @@ private fun OnCraftApp(
             landingCoordinator.beginBatch()
             val ran = gameLoop.runOnce() > 0
             landingCoordinator.consumeCompletion()?.let { (session, pending) ->
-                if (session.combatState != null) {
-                    session.endCombat()
-                    worldState.clearCombat()
-                }
-                session.advanceTime(org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble())
-                appState.hudTimeTick = session.gameTime.tick
-
-                when (val r = root.domain.galaxyEngine.land(pending)) {
-                    is Result.Success -> {
-                        session.clearAutopilot()
-                        session.teleportPlayerTo(pending)
-                        navState.arriveAt(pending, navState.pendingLandParentId)
+                completeLandingTransition(
+                    transitions = root.session.locationTransitions,
+                    targetId = pending,
+                    navState = navState,
+                    onSuccess = {
+                        worldState.clearCombat()
+                        appState.hudTimeTick = session.gameTime.tick
                         appState.refreshPlayer()
                         navigateTo(Screen.Planet(pending))
-                    }
-                    is Result.Failure -> {
-                        navState.cancelLanding()
-                        System.err.println("[AutoLand] failed: ${r.error.message}")
-                    }
-                }
+                    },
+                    onFailure = { message -> System.err.println("[AutoLand] failed: $message") },
+                )
             }
             // markTick — только когда тики реально были.
             //
@@ -1019,18 +1083,14 @@ private fun OnCraftApp(
                                         body = ps.planet,
                                         onTakeOff = {
                                             scope.launch {
-                                                when (val r = root.domain.galaxyEngine.takeOff()) {
-                                                    is Result.Success -> {
-                                                        navState.leavePlanet()
+                                                takeoffTransition(
+                                                    transitions = root.session.locationTransitions,
+                                                    navState = navState,
+                                                    onSuccess = { state ->
                                                         appState.refreshPlayer()
-                                                        val sysId = r.value.currentSystemId
-                                                        // c.3.2: 1 чаѝ за взлёт (ѝимметрично поѝадке).
+                                                        val sysId = state.currentSystemId
                                                         if (sysId.isNotBlank()) {
                                                             root.session.sessionLoader(sysId)?.let { sysS ->
-                                                                // Час начисляется через advanceTime — без прогона тика.
-                                                                sysS.advanceTime(
-                                                                    org.oncraft.tick.model.GameTime.SECONDS_PER_HOUR.toDouble(),
-                                                                )
                                                                 appState.hudTimeTick = sysS.gameTime.tick
                                                                 paused = true
                                                             }
@@ -1041,22 +1101,21 @@ private fun OnCraftApp(
                                                             System.err.println("[TakeOff] currentSystemId is blank, fallback to Galaxy")
                                                             navigateTo(Screen.Galaxy)
                                                         }
-                                                    }
-                                                    is Result.Failure -> {
-                                                        System.err.println("[TakeOff] failed: ${r.error.message}")
-                                                    }
-                                                }
+                                                    },
+                                                    onFailure = { message ->
+                                                        System.err.println("[TakeOff] failed: $message")
+                                                    },
+                                                )
                                             }
                                         },
                                         onFacilityClick = { facilityId ->
                                             scope.launch {
-                                                val r = root.domain.galaxyEngine.enterFacility(facilityId)
-                                                when (r) {
-                                                    is Result.Success -> {
-                                                        // Тип берём из результата: enterFacility
-                                                        // уже вернул заведение, лишний обход
-                                                        // планеты не нужен.
-                                                        if (r.value.type == org.oncraft.space.model.FacilityType.MARKET) {
+                                                enterFacilityTransition(
+                                                    transitions = root.session.locationTransitions,
+                                                    facilityId = facilityId,
+                                                    navState = navState,
+                                                    onSuccess = { facility ->
+                                                        if (facility.type == org.oncraft.space.model.FacilityType.MARKET) {
                                                             navigateTo(
                                                                 Screen.Market(
                                                                     facilityId,
@@ -1066,11 +1125,11 @@ private fun OnCraftApp(
                                                         } else {
                                                             navigateTo(Screen.Facility(facilityId))
                                                         }
-                                                    }
-                                                    is Result.Failure -> {
-                                                        System.err.println("[Facility] enter failed: ${r.error.message}")
-                                                    }
-                                                }
+                                                    },
+                                                    onFailure = { message ->
+                                                        System.err.println("[Facility] enter failed: $message")
+                                                    },
+                                                )
                                             }
                                         },
                                         messages = messages,
@@ -1180,10 +1239,17 @@ navState.currentFacilityId = s.facilityId
                                              },
                                             onBack = {
                                                 scope.launch {
-                                                    root.domain.galaxyEngine.exitFacility()
-navState.currentFacilityId = null
-                                                    if (planetId != null) navigateTo(Screen.Planet(planetId))
-                                                    else navigateTo(Screen.Galaxy)
+                                                    leaveFacilityTransition(
+                                                        transitions = root.session.locationTransitions,
+                                                        navState = navState,
+                                                        onSuccess = {
+                                                            if (planetId != null) navigateTo(Screen.Planet(planetId))
+                                                            else navigateTo(Screen.Galaxy)
+                                                        },
+                                                        onFailure = { message ->
+                                                            System.err.println("[Facility] leave failed: $message")
+                                                        },
+                                                    )
                                                 }
                                             },
                                             messages = messages
