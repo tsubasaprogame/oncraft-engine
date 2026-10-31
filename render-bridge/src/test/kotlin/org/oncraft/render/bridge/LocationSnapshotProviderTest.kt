@@ -57,7 +57,7 @@ class LocationSnapshotProviderTest {
                 systemId = "sol",
                 planetId = "earth",
                 facilities = listOf(
-                    RenderFacility("spaceport", "Spaceport", "SPACEPORT"),
+                    RenderFacility("spaceport", "Spaceport", "SPACEPORT", "hub-dialogue", "hub-npc"),
                     RenderFacility("bar", "Bar", "BAR"),
                 ),
             ),
@@ -134,7 +134,13 @@ class LocationSnapshotProviderTest {
                 Planet(
                     id = "earth",
                     facilities = listOf(
-                        Facility("spaceport", "Spaceport", FacilityType.SPACEPORT),
+                        Facility(
+                            "spaceport",
+                            "Spaceport",
+                            FacilityType.SPACEPORT,
+                            hubDialogueId = "hub-dialogue",
+                            hubNpcId = "hub-npc",
+                        ),
                         Facility("bar", "Bar", FacilityType.BAR),
                     ),
                 ),

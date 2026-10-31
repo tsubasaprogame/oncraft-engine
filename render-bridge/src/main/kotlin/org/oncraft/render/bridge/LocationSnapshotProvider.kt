@@ -32,7 +32,13 @@ class LocationSnapshotProvider(
                 planetId = body.id,
                 facilityId = state.currentFacilityId,
                 facilities = body.facilities.map { facility ->
-                    RenderFacility(facility.id, facility.name, facility.type.name)
+                    RenderFacility(
+                        id = facility.id,
+                        name = facility.name,
+                        kind = facility.type.name,
+                        hubDialogueId = facility.hubDialogueId,
+                        hubNpcId = facility.hubNpcId,
+                    )
                 },
             )
         }

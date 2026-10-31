@@ -5,6 +5,7 @@ import org.oncraft.combat.model.WeaponResolver
 import org.oncraft.render.api.RenderBody
 import org.oncraft.render.api.RenderBodyKind
 import org.oncraft.render.api.RenderCombat
+import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderLocationKind
@@ -29,6 +30,7 @@ class SnapshotMapper(
         session: FlightSession,
         location: RenderLocation = RenderLocation(),
         pendingLanding: RenderLanding? = null,
+        interaction: RenderInteraction? = null,
     ): RenderSnapshot {
         val tick = session.gameTime.tick
         val bodies = buildList {
@@ -152,6 +154,7 @@ class SnapshotMapper(
                 },
                 pendingLanding = pendingLanding,
             ),
+            interaction = interaction,
         )
     }
 }

@@ -15,6 +15,7 @@ import org.oncraft.render.api.RenderBodyKind
 import org.oncraft.render.api.RenderFacility
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
+import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShot
@@ -252,6 +253,16 @@ class SnapshotMapperTest {
         assertEquals(location.facilities, snapshot.location.facilities)
         assertEquals(emptyList(), snapshot.location.landableTargetIds)
         assertEquals(null, snapshot.location.pendingLanding)
+    }
+
+    @Test
+    fun `maps supplied interaction projection without deriving domain state`() {
+        val interaction = RenderInteraction(credits = 640)
+
+        val snapshot = SnapshotMapper().map(combatSession(), interaction = interaction)
+
+        assertEquals(interaction, snapshot.interaction)
+        assertEquals(null, SnapshotMapper().map(combatSession()).interaction)
     }
 
     private fun combatSession(): SystemSession {
