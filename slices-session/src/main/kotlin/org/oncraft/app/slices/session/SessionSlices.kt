@@ -478,11 +478,12 @@ data class SessionSlices(
     }
 
     override fun close() {
-        // Закрываем адаптер при уничтожении сессии.
+        // Закрываем адаптер и actor при уничтожении сессии.
         // SessionSlices создаётся один раз при старте игры (RootSlices.bootstrap),
         // но если архитектура изменится и сессия будет перезагружаться —
-        // адаптер корректно отпишется от EventBus.
+        // адаптер корректно отпишется от EventBus, а actor остановит корутину.
         reputationAdapter?.close()
+        activitySlices.close()
     }
 }
 

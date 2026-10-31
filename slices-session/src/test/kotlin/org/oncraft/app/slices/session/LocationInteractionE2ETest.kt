@@ -1,6 +1,7 @@
 package org.oncraft.app.slices.session
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.oncraft.activity.model.Activity
@@ -41,12 +42,14 @@ import org.oncraft.dialogue.model.DialogueChoice
 import org.oncraft.dialogue.model.DialogueNode
 import org.oncraft.event.model.ActivityCompletedEvent
 import org.oncraft.event.model.ActivityStartedEvent
+import org.oncraft.event.model.DialogueCompletedEvent
 import org.oncraft.event.model.PlanetLandedEvent
 import org.oncraft.player.model.PlayerState
 import org.oncraft.tick.model.TickConfig
 import java.nio.file.Path
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -99,6 +102,31 @@ class LocationInteractionE2ETest {
         }
     }
 
+    @Test
+    fun `session close stops activity event processing`() = runBlocking {
+        val f = fixture()
+        try {
+            f.session.interactions.acceptActivity(TALK_ACTIVITY_ID).getOrThrow()
+            f.session.close()
+
+            f.session.activitySlices.enqueue(
+                DialogueCompletedEvent(
+                    eventId = "after-session-close",
+                    timestampMs = 2,
+                    playerId = "local_player",
+                    npcId = NPC_ID,
+                    dialogueId = DIALOGUE_ID,
+                ),
+            )
+            withTimeout(1_000) { f.session.activitySlices.awaitIdle() }
+
+            assertFalse(f.player().activities.findActive(TALK_ACTIVITY_ID)?.readyToTurnIn == true)
+        } finally {
+            f.session.activitySlices.close()
+            f.session.close()
+        }
+    }
+
     private fun fixture(): Fixture {
         val projectRoot = Path.of(System.getProperty("oncraft.projectRoot") ?: ".")
         val contentRoot = projectRoot.resolve("content")
@@ -130,6 +158,7 @@ class LocationInteractionE2ETest {
         )
         val registry = RegistrySlices.load(config, core, content)
         registry.activity.register(quest())
+        registry.activity.register(talkQuest())
         registry.dialogue.register(hubDialogue())
         val domain = DomainSlices.load(config, core, registry = registry)
         val player = PlayerSlices.load(config, core, content.playerSource, registry)
@@ -169,6 +198,24 @@ class LocationInteractionE2ETest {
         ),
     )
 
+    private fun talkQuest() = Activity(
+        id = TALK_ACTIVITY_ID,
+        kind = ActivityKind.WORK,
+        title = "Talk after close",
+        source = ActivitySource.STATION,
+        returnToGiver = true,
+        steps = listOf(
+            Step(
+                id = "talk",
+                condition = Condition(
+                    type = ConditionType.TALK_TO,
+                    npcId = NPC_ID,
+                    dialogueId = DIALOGUE_ID,
+                ),
+            ),
+        ),
+    )
+
     private fun hubDialogue() = Dialogue(
         id = DIALOGUE_ID,
         title = "Hub",
@@ -203,5 +250,6 @@ class LocationInteractionE2ETest {
         const val DIALOGUE_ID = "earth_spaceport_hub"
         const val NPC_ID = "dispatcher"
         const val ACTIVITY_ID = "test_location_interaction"
+        const val TALK_ACTIVITY_ID = "test_talk_after_close"
     }
 }
