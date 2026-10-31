@@ -21,7 +21,7 @@ object ShipPicker {
         snapshot.ships.forEach { ship ->
             if (ship.player || ship.hullHp <= 0) return@forEach
             val screen = camera.worldToScreen(
-                Vector3f(ship.position.x / WORLD_SCALE, SHIP_HEIGHT, -ship.position.y / WORLD_SCALE),
+                SceneGeometry.shipWorldPosition(ship.position),
                 width,
                 height,
                 target,
@@ -36,7 +36,4 @@ object ShipPicker {
         }
         return bestId
     }
-
-    private const val WORLD_SCALE = 10f
-    private const val SHIP_HEIGHT = 0.65f
 }

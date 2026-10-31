@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test
 import org.oncraft.render.api.RenderCombat
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShip
+import org.oncraft.render.api.RenderShot
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderWeapon
 import org.oncraft.render.api.RenderWeaponTarget
@@ -108,6 +109,104 @@ class CombatPresentationTest {
         assertFalse(missing.slots.single().inRange)
         assertTrue(noPlayer.slots.isEmpty())
     }
+
+    @Test
+    fun `slot pips follow weapon order and expose armed and range colors`() {
+        val player = ship(
+            "player",
+            player = true,
+            weapons = listOf(weapon(7, range = 20), weapon(2, range = 100)),
+        )
+        val npc = ship("npc", x = 30f, y = 40f)
+
+        val model = CombatPresentation(
+            snapshot(listOf(player, npc), combat(sharedTargetId = "npc")),
+            armedSlots = setOf(7),
+        )
+
+        assertEquals(listOf(2, 7), model.slotPips.map { it.slotIndex })
+        assertEquals(listOf(0, 1), model.slotPips.map { it.ordinal })
+        assertEquals(CombatPresentationColor.OUT_OF_RANGE.rgba, model.slotPips[0].color)
+        assertEquals(CombatPresentationColor.ARMED.rgba, model.slotPips[1].color)
+        assertEquals(CombatPresentationColor.IN_RANGE.rgba, model.slotPips[0].targetColor)
+        assertEquals(CombatPresentationColor.OUT_OF_RANGE.rgba, model.slotPips[1].targetColor)
+    }
+
+    @Test
+    fun `target marker uses selected color and actual sparse slot digits`() {
+        val player = ship(
+            "player",
+            player = true,
+            weapons = listOf(weapon(8, range = 20), weapon(2, range = 100)),
+        )
+        val npc = ship("npc", x = 30f, y = 40f)
+
+        val model = CombatPresentation(
+            snapshot(listOf(player, npc), combat(sharedTargetId = "npc")),
+        )
+
+        val marker = model.targetMarkers.single()
+        assertEquals("npc", marker.shipId)
+        assertEquals(CombatPresentationColor.SELECTED.rgba, marker.color)
+        assertEquals(listOf(2, 8), marker.digits.map { it.slotIndex })
+        assertEquals(
+            listOf(CombatPresentationColor.IN_RANGE.rgba, CombatPresentationColor.OUT_OF_RANGE.rgba),
+            marker.digits.map { it.color },
+        )
+    }
+
+    @Test
+    fun `range rings are emitted only for armed weapons`() {
+        val player = ship(
+            "player",
+            player = true,
+            x = 10f,
+            y = 20f,
+            weapons = listOf(weapon(7, range = 20), weapon(2, range = 100)),
+        )
+
+        val model = CombatPresentation(
+            snapshot(listOf(player, ship("npc")), combat()),
+            armedSlots = setOf(7),
+        )
+
+        val ring = model.rangeRings.single()
+        assertEquals(7, ring.slotIndex)
+        assertEquals(RenderPoint(10f, 20f), ring.center)
+        assertEquals(20f, ring.radius)
+        assertEquals(CombatPresentationColor.ARMED.rgba, ring.color)
+    }
+
+    @Test
+    fun `beams contain active timeline shots only`() {
+        val active = ActiveVolleyShot(shot(volleyIndex = 1, targetId = "near"), ageTicks = 0f)
+        val expired = ActiveVolleyShot(shot(volleyIndex = 2, targetId = "old"), ageTicks = 99f)
+
+        val model = CombatPresentation(
+            snapshot(listOf(ship("player", player = true), ship("near")), combat()),
+            activeShots = listOf(active, expired),
+        )
+
+        val beam = model.beams.single()
+        assertEquals(1, beam.volleyIndex)
+        assertEquals("near", beam.targetId)
+        assertEquals(RenderPoint(0f, 0f), beam.from)
+        assertEquals(RenderPoint(10f, 0f), beam.to)
+        assertEquals(1f, beam.color.alpha)
+    }
+
+    private fun shot(volleyIndex: Int, targetId: String) = RenderShot(
+        shooterId = "player",
+        targetId = targetId,
+        from = RenderPoint(0f, 0f),
+        to = RenderPoint(10f, 0f),
+        damage = 10,
+        moduleId = "laser_mk1",
+        slotIndex = 2,
+        damageType = "LASER",
+        volleyIndex = volleyIndex,
+        delayTicks = 0,
+    )
 
     private fun snapshot(
         ships: List<RenderShip>,

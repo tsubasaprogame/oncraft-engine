@@ -4,7 +4,7 @@ plugins {
     id("jacoco")
 }
 
-val glOnlyClasses = listOf("**/GlRenderer*", "**/LwjglMain*")
+val glOnlyClasses = listOf("**/GlRenderer*", "**/CombatGlOverlay*", "**/LwjglMain*")
 
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
