@@ -53,6 +53,7 @@ private fun runLwjglApplication() {
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val locationInput = LocationInputController { UUID.randomUUID().toString() }
     val volleyTimeline = VolleyTimeline()
+    val spatialAudioListener = SpatialAudioListener()
     val pendingCommands = ArrayDeque<RenderCommand>()
     val feedback = CommandFeedbackReducer()
     var lastMouseX = 0.0
@@ -167,6 +168,7 @@ private fun runLwjglApplication() {
         while (!renderer.shouldClose()) {
             val now = System.nanoTime()
             client.consumeLatestSnapshot()?.let {
+                spatialAudioListener.update(it)
                 interpolator.offer(it, now)
                 volleyTimeline.offer(it, now)
             }
