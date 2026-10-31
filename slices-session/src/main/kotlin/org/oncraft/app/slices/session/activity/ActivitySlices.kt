@@ -1,5 +1,6 @@
 package org.oncraft.app.slices.session.activity
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,9 +34,9 @@ import org.oncraft.player.model.PlayerState
  *  - Нужна последовательная обработка в одном месте.
  *
  * Архитектура:
- *  - Channel<GameEvent>(UNLIMITED) — FIFO очередь.
+ *  - Channel<QueueMessage>(UNLIMITED) — FIFO очередь событий и barrier.
  *  - enqueue(event) — non-blocking trySend из EventBus listener.
- *  - Одна корутина в scope — consume, processEvent().
+ *  - Одна корутина в scope — consume, processEvent(), awaitIdle barrier.
  *  - Mutex — сериализация (защита от гонок с другими операциями).
  *
  * Lifecycle:
@@ -64,9 +65,15 @@ class ActivitySlices(
     private val commandLog: org.oncraft.replay.log.CommandLog? = null,
 ) {
 
-    private val channel = Channel<GameEvent>(Channel.UNLIMITED)
+    private sealed interface QueueMessage {
+        data class Event(val event: GameEvent) : QueueMessage
+        data class Barrier(val completion: CompletableDeferred<Unit>) : QueueMessage
+    }
+
+    private val channel = Channel<QueueMessage>(Channel.UNLIMITED)
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val pendingBarriers = java.util.concurrent.ConcurrentHashMap.newKeySet<CompletableDeferred<Unit>>()
 
     companion object {
         /**
@@ -138,14 +145,20 @@ class ActivitySlices(
 
     init {
         scope.launch {
-            for (event in channel) {
+            for (message in channel) {
                 mutex.withLock {
-                    try {
-                        processEvent(event)
-                    } catch (e: Exception) {
-                        System.err.println(
-                            "[Activity] process failed for ${event::class.simpleName}: ${e.message}"
-                        )
+                    when (message) {
+                        is QueueMessage.Event -> try {
+                            processEvent(message.event)
+                        } catch (e: Exception) {
+                            System.err.println(
+                                "[Activity] process failed for ${message.event::class.simpleName}: ${e.message}"
+                            )
+                        }
+                        is QueueMessage.Barrier -> {
+                            pendingBarriers.remove(message.completion)
+                            message.completion.complete(Unit)
+                        }
                     }
                 }
             }
@@ -196,7 +209,18 @@ class ActivitySlices(
      * Вызывается из EventBus listener.
      */
     fun enqueue(event: GameEvent) {
-        channel.trySend(event)
+        channel.trySend(QueueMessage.Event(event))
+    }
+
+    suspend fun awaitIdle() {
+        val completion = CompletableDeferred<Unit>()
+        pendingBarriers.add(completion)
+        val sent = channel.trySend(QueueMessage.Barrier(completion))
+        if (sent.isFailure) {
+            pendingBarriers.remove(completion)
+            completion.complete(Unit)
+        }
+        completion.await()
     }
 
     /**
@@ -205,6 +229,8 @@ class ActivitySlices(
     fun close() {
         channel.close()
         scope.cancel()
+        pendingBarriers.forEach { it.complete(Unit) }
+        pendingBarriers.clear()
     }
 
     /**

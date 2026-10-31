@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.oncraft.app.combat.ModuleWeaponResolver
 import org.oncraft.app.ship.createStarterShip
 import org.oncraft.app.ship.normalizePlayerModules
@@ -24,6 +25,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.activity.PlayerItemChecker
+import org.oncraft.app.slices.session.interaction.InteractionSession
 import org.oncraft.app.slices.session.location.LocationTransitionService
 import org.oncraft.event.model.EventListener
 import org.oncraft.market.engine.MarketEngine
@@ -60,6 +62,7 @@ data class SessionSlices(
     val sessionCache: SessionCacheStore,
     val sessionLoader: (String) -> FlightSession?,
     val locationTransitions: LocationTransitionService,
+    val interactions: InteractionSession,
     val aggregateTicker: AggregateTicker,
     /**
      * TD-20.7a: симуляция систем без игрока.
@@ -335,7 +338,22 @@ data class SessionSlices(
                     }
                 }
             }
-            val locationTransitions = LocationTransitionService(domain.galaxyEngine, sessionLoader)
+            val transitionMutex = Mutex()
+            val locationTransitions = LocationTransitionService(
+                galaxy = domain.galaxyEngine,
+                transitionMutex = transitionMutex,
+                sessionLoader = sessionLoader,
+            )
+            val interactions = InteractionSession(
+                dialogues = domain.dialogueEngine,
+                activities = activitySlices,
+                actionApplier = dialogueActionApplier,
+                players = playerEngine,
+                galaxy = domain.galaxyEngine,
+                activityRegistry = registry.activity,
+                localPlayerId = localPlayerId,
+                transitionMutex = transitionMutex,
+            )
 
             // TD-80/3e-1: ReputationEngineAdapter — создаётся после sessionCache.
             // systemStateProvider ищет сессию по systemId из sessionCache.
@@ -396,6 +414,7 @@ data class SessionSlices(
                 sessionCache = sessionCache,
                 sessionLoader = sessionLoader,
                 locationTransitions = locationTransitions,
+                interactions = interactions,
                 aggregateTicker = aggregateTicker,
                 lodManager = lodManager,
                 autoSaveCoordinator = autoSaveCoordinator,
