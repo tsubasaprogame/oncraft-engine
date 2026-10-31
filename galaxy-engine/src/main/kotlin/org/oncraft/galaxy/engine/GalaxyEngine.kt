@@ -58,6 +58,17 @@ class GalaxyEngine(
         }
     }
 
+    override fun matchesLocation(locationId: String): Boolean {
+        val state = currentState ?: return false
+        return when {
+            locationId.startsWith("facility:") ->
+                state.currentFacilityId == locationId.substringAfter(':')
+            locationId.startsWith("system:") ->
+                state.currentSystemId == locationId.substringAfter(':')
+            else -> false
+        }
+    }
+
     override suspend fun galaxy(): Result<Galaxy> {
         return try {
             Result.Success(requireGalaxy())

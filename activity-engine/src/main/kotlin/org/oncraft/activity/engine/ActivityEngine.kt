@@ -984,10 +984,13 @@ class ActivityEngine(
             }
         }
         // Planet landing
-        if (event is org.oncraft.event.model.LandingCompletedEvent) {
-            if (condition.planetId != null && condition.planetId == event.planetId) {
-                return true
-            }
+        val landedPlanetId = when (event) {
+            is org.oncraft.event.model.PlanetLandedEvent -> event.planetId
+            is org.oncraft.event.model.LandingCompletedEvent -> event.planetId
+            else -> null
+        }
+        if (condition.planetId != null && condition.planetId == landedPlanetId) {
+            return true
         }
         // System jump
         if (event is org.oncraft.event.model.SystemJumpedEvent) {
