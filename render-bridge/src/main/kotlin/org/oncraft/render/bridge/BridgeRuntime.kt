@@ -71,6 +71,9 @@ class BridgeRuntime(
             val error = locationProvider.refresh(session)
             if (error != null) {
                 locationRefreshRetry = true
+                if (interactionProvider != null && (acceptedLocation || interactionTouched)) {
+                    interactionRefreshRetry = true
+                }
                 server.sendError(error)
                 return
             }
