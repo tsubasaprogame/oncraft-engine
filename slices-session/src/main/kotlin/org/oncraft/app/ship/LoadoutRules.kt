@@ -297,6 +297,7 @@ object LoadoutRules {
     ): Pair<Inventory, Inventory>? {
         if (count <= 0) return null
         val item = locationInventory.find(instanceId) ?: return null
+        if (locationInventory.isInstalled(instanceId)) return null
         if (item.count < count) return null
         if (!hasRoomInShip(ship, shipInventory, count)) return null
 
@@ -321,6 +322,7 @@ object LoadoutRules {
     ): Pair<Inventory, Inventory>? {
         if (count <= 0) return null
         val item = shipInventory.find(instanceId) ?: return null
+        if (shipInventory.isInstalled(instanceId)) return null
         if (item.count < count) return null
 
         val reduced = shipInventory.reduceInstance(instanceId, count)

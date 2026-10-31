@@ -97,7 +97,9 @@ class LoadoutDuplicateModuleTest {
 
         assertNotNull(reinstalled, "the module taken out must be installable again")
         assertEquals("laser_mk1", reinstalled.ship.slots.first { it.index == 0 }.moduleId)
-        assertTrue(reinstalled.inventory.isEmpty, "inventory is empty after reinstalling")
+        assertEquals(instId, reinstalled.ship.slots.first { it.index == 0 }.moduleInstanceId)
+        assertEquals(0, reinstalled.inventory.totalCount("laser_mk1"), "no available cargo after reinstalling")
+        assertTrue(reinstalled.inventory.isInstalled(instId))
     }
 
     @Test

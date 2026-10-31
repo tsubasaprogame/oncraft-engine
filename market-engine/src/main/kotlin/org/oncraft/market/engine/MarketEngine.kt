@@ -85,6 +85,7 @@ object MarketEngine {
         if (qty <= 0) return SellResult.InvalidQty
 
         val item = state.inventory.find(instanceId) ?: return SellResult.NotFound
+        if (state.inventory.isInstalled(instanceId)) return SellResult.NotEnoughItems
         val templateId = item.templateId
 
         val located = MarketAccess.findOffer(market, templateId)

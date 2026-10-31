@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.combat.ModuleWeaponResolver
 import org.oncraft.app.ship.createStarterShip
+import org.oncraft.app.ship.normalizePlayerModules
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
 import org.oncraft.app.source.FileSystemMapSource
 import org.oncraft.app.slices.core.AppConfig
@@ -128,9 +129,10 @@ data class SessionSlices(
                     createNewPlayer(localPlayerId)
                 }
             }
+            val normalizedPlayer = normalizePlayerModules(initialPlayer as PlayerState.Active, registry.module)
 
             // 2. PlayerEngine через фабрику (НЕ хранит в PlayerSlices)
-            val playerEngine = player.playerFactory(localPlayerId, initialPlayer)
+            val playerEngine = player.playerFactory(localPlayerId, normalizedPlayer)
 
             // 4b: Activity actor + subscribe
             val activityEngine = ActivityEngine(registry.activity, registry.statConfigs)
@@ -216,11 +218,11 @@ data class SessionSlices(
             // TD-52-ship-dupes: activeShip резолвит ships → ship → ships.first.
             // Раньше проверялось только legacy `ship`, но withShip() его обнуляет,
             // и на каждом запуске создавался новый корабль (ships[] рос).
-            val playerShipRef = (initialPlayer as? PlayerState.Active)?.activeShip ?: run {
+            val playerShipRef = normalizedPlayer.activeShip ?: run {
                 val starter = createStarterShip(registry.template, registry.module, registry.hull)
-                val updated = initialPlayer.withShip(starter)
+                val updated = normalizePlayerModules(normalizedPlayer.withShip(starter), registry.module)
                 runBlocking { playerEngine.restore(updated) }
-                starter
+                updated.activeShip ?: starter
             }
             val playerShipId = playerShipRef.id
 

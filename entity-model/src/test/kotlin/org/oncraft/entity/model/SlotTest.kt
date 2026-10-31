@@ -73,6 +73,18 @@ class SlotTest {
     }
 
     @Test
+    fun `withModuleInstance keeps template cache unless replacement is provided`() {
+        val linked = Slot(type = SlotType.WEAPON, index = 0, moduleId = "laser_mk1")
+            .withModuleInstance("instance-1")
+        assertEquals("instance-1", linked.moduleInstanceId)
+        assertEquals("laser_mk1", linked.moduleId)
+
+        val replaced = linked.withModuleInstance("instance-2", "laser_mk2")
+        assertEquals("instance-2", replaced.moduleInstanceId)
+        assertEquals("laser_mk2", replaced.moduleId)
+    }
+
+    @Test
     fun `cleared removes moduleId but keeps metadata`() {
         val slot = Slot(
             type = SlotType.WEAPON, index = 0,

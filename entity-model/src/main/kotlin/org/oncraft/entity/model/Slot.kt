@@ -89,11 +89,11 @@ data class Slot @JsonCreator constructor(
         return copy(moduleId = moduleId, moduleInstanceId = null)
     }
 
-    /** TD-52 Ф2c: install by inventory reference. */
-    fun withModuleInstance(instanceId: String): Slot {
+    /** Install by inventory reference, retaining the template cache for stats and UI. */
+    fun withModuleInstance(instanceId: String, templateId: String? = null): Slot {
         require(instanceId.isNotBlank()) { "instanceId must not be blank" }
         require(!locked) { "Cannot install module into locked slot" }
-        return copy(moduleInstanceId = instanceId, moduleId = null)
+        return copy(moduleInstanceId = instanceId, moduleId = templateId ?: moduleId)
     }
 
     /** Полная очистка (uninstall). Item уже в inventory. */
