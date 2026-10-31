@@ -23,7 +23,7 @@ fun main() = runBlocking {
     val benchmarkShipCount = BenchmarkScene.parseShipCount(System.getProperty("oncraft.render.shipCount"))
     val runtime = BridgeRuntime(
         session,
-        SnapshotMapper(),
+        SnapshotMapper(root.session.moduleWeaponResolver),
         gate,
         server,
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
