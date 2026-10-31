@@ -6,6 +6,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.app.slices.session.GameLoop
+import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.tick.model.TickConfig
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -29,8 +31,9 @@ fun main() = runBlocking {
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
     )
+    startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
     server.start()
-    runtime.publishSnapshot()
+    runtime.initialize()
 
     val loop = GameLoop(
         tickSource = { root.session.sessionLoader(systemId) },
@@ -61,4 +64,8 @@ fun main() = runBlocking {
     } finally {
         cleanup()
     }
+}
+
+internal suspend fun startBridgeGalaxy(galaxy: Galaxy, galaxyEngine: GalaxyEngineAPI) {
+    galaxyEngine.start(galaxy).getOrThrow()
 }
