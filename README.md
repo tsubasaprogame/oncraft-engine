@@ -87,6 +87,20 @@ chcp 65001
 Замер кадров — `-Doncraft.render.benchmark=true` (пишет `render-lwjgl/build/reports/render/frame.txt`).
 Приёмка и цифры — `docs/render-acceptance.md`, решение — `docs/adr/002-render-bridge-and-llm.md`.
 
+### Модульный звук OpenAL
+
+`:audio-engine` предоставляет единый `AudioEngine` для Compose и LWJGL, а `:audio-openal` подключается только в их точках входа через `OpenAlBootstrap.install()`. Поддерживаются короткие эффекты, циклы, позиционный звук, несколько независимых потоков и музыкальные плейлисты с repeat/shuffle. WAV, MP3, OGG и FLAC декодируются во время воспроизведения без JavaSound; ошибка аудиоустройства оставляет безопасный no-op backend.
+
+```powershell
+# JVM-тесты аудио (аудиоустройство не требуется)
+.\gradlew.bat --no-daemon :audio-engine:test :audio-openal:test
+
+# Opt-in проверка реального OpenAL device/context
+.\gradlew.bat --no-daemon :audio-openal:openAlSmoke
+```
+
+Спецификация — `docs/superpowers/specs/2026-10-31-openal-audio-backend-design.md`.
+
 ### Ядро
 | Модуль | Назначение |
 |--------|------------|

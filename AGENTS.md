@@ -30,6 +30,8 @@ SessionSlices.load → RootSlices
 | **:render-api** | Версионированные DTO внешнего рендера | `RenderSnapshot`, `RenderCommand`, `RenderJson` |
 | **:render-bridge** | Headless-ядро + TCP-мост | `BridgeMain`, `BridgeRuntime`, `RenderTcpServer`, `CommandGate`, `SnapshotMapper` |
 | **:render-lwjgl** | Внешний GL-клиент (отдельный процесс) | `LwjglMain`, `GlRenderer`, `RenderClient`, `SnapshotInterpolator`, `OrbitCamera`, `Mesh` |
+| **:audio-engine** | Публичный аудио-контракт без нативных зависимостей | `AudioEngine`, `AudioBackend`, `AudioStreamHandle`, `PlaylistMode`, `NoopAudioBackend` |
+| **:audio-openal** | Подключаемый OpenAL backend для Compose и LWJGL | `OpenAlBootstrap`, `OpenAlBackend`, `SourcePool`, `PlaylistController`, PCM-декодеры |
 
 ### :slices-core
 
@@ -125,6 +127,16 @@ data class RootSlices(
 - `applyCommand(ShipCommand)`, `setAutopilotTarget(Coordinates)`
 - `setAutopilotTargetById(String)`, `canLand(String)`, `tick(Int)`
 - `setTimeScale(TimeScale)`, `replaceState(SystemState)`
+
+### :audio-engine + :audio-openal (2026-10-31)
+
+- `AudioEngine` — единственный публичный фасад; домен не импортирует OpenAL. `NoopAudioBackend` безопасно принимает вызовы до инициализации или при недоступном устройстве.
+- `OpenAlBootstrap.install()` вызывается только в точках входа `:ui-desktop` и `:render-lwjgl`. Повторная установка backend закрывает прежний; `AudioEngine.close()` освобождает ресурсы.
+- Один daemon-поток `oncraft-openal` владеет device/context и выполняет все AL-вызовы. UI/render thread отправляют команды в очередь и не трогают OpenAL напрямую.
+- Общий пул — 32 source. Музыка, циклы и независимые потоки не вытесняются короткими эффектами.
+- `AudioStreamHandle` управляет отдельным потоком: pause/resume/stop/volume. Основной музыкальный канал поддерживает плейлисты `SEQUENTIAL`/seeded `SHUFFLE`, repeat, next/previous.
+- WAV, MP3, OGG и FLAC декодируются в PCM во время воспроизведения. JavaSound и `mp3spi` не использовать; исходные аудиофайлы не перекодировать.
+- Проверка: `:audio-engine:test` (3), `:audio-openal:test` (30), компиляция `:ui-desktop` и `:render-lwjgl`; нативная opt-in проверка — `:audio-openal:openAlSmoke` (`OPENAL_SMOKE_OK`). Полный parallel build для аудио не запускать.
 
 ---
 
