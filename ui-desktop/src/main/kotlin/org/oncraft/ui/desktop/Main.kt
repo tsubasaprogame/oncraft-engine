@@ -575,7 +575,7 @@ private fun OnCraftApp(
         }
     }
 
-    // c.9.7: music switching — MP3 через mp3spi, WAV через фильтр.
+    // c.9.7: music switching — MP3, WAV, OGG и FLAC через OpenAL backend.
     // TD-63 шаг 5: в бою музыка определѝетѝѝ combatState, не ѝтарым ѝнапшотом фазы.
     val inCombatNow = (screen as? Screen.System)
         ?.let { root.session.sessionLoader(it.systemId) }
