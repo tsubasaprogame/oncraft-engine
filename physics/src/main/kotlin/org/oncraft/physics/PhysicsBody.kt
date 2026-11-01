@@ -37,6 +37,15 @@ class PhysicsBody(
     val transform: Transform
         get() = Transform(x, y, angle)
 
+    var linearVelocity: Vec2 = Vec2(0f, 0f)
+        private set
+    var angularVelocity: Float = 0f
+        private set
+
+    private var accumulatedForceX = 0f
+    private var accumulatedForceY = 0f
+    private var accumulatedTorque = 0f
+
     val mass: Float
     val inertia: Float
     val inverseMass: Float
@@ -85,6 +94,54 @@ class PhysicsBody(
         this.y = y
         this.angle = angle
         cachedAabb = PhysicsMath.worldAabb(shape, x, y, angle)
+    }
+
+    internal fun addForce(force: Vec2, worldPoint: Vec2?) {
+        if (type != BodyType.DYNAMIC) return
+        accumulatedForceX += force.x
+        accumulatedForceY += force.y
+        if (worldPoint != null) {
+            accumulatedTorque += (worldPoint.x - x) * force.y - (worldPoint.y - y) * force.x
+        }
+    }
+
+    internal fun addImpulse(impulse: Vec2, worldPoint: Vec2?) {
+        if (type != BodyType.DYNAMIC) return
+        linearVelocity = Vec2(
+            linearVelocity.x + impulse.x * inverseMass,
+            linearVelocity.y + impulse.y * inverseMass,
+        )
+        if (worldPoint != null) {
+            val torque = (worldPoint.x - x) * impulse.y - (worldPoint.y - y) * impulse.x
+            angularVelocity += torque * inverseInertia
+        }
+    }
+
+    internal fun integrate(dt: Float) {
+        if (type != BodyType.DYNAMIC) return
+        val linearScale = 1f / (1f + linearDamping * dt)
+        val angularScale = 1f / (1f + angularDamping * dt)
+        linearVelocity = Vec2(
+            (linearVelocity.x + accumulatedForceX * inverseMass * dt) * linearScale,
+            (linearVelocity.y + accumulatedForceY * inverseMass * dt) * linearScale,
+        )
+        angularVelocity = (angularVelocity + accumulatedTorque * inverseInertia * dt) * angularScale
+        setPose(
+            x + linearVelocity.x * dt,
+            y + linearVelocity.y * dt,
+            angle + angularVelocity * dt,
+        )
+    }
+
+    internal fun clearForces() {
+        accumulatedForceX = 0f
+        accumulatedForceY = 0f
+        accumulatedTorque = 0f
+    }
+
+    internal fun setKinematicVelocity(linear: Vec2, angular: Float) {
+        linearVelocity = linear
+        angularVelocity = angular
     }
 
     private fun requireFinitePose(x: Float, y: Float, angle: Float) {
