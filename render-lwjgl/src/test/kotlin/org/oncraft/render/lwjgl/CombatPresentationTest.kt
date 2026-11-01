@@ -241,6 +241,18 @@ class CombatPresentationTest {
         assertEquals(1f, beam.color.alpha)
     }
 
+    @Test
+    fun `destruction effects are exposed without reinterpreting snapshots`() {
+        val destruction = ActiveDestruction("npc", RenderPoint(30f, 40f), 0.25f)
+
+        val model = CombatPresentation(
+            snapshot(listOf(ship("npc", hullHp = 0))),
+            destructions = listOf(destruction),
+        )
+
+        assertEquals(listOf(destruction), model.destructions)
+    }
+
     private fun shot(volleyIndex: Int, targetId: String) = RenderShot(
         shooterId = "player",
         targetId = targetId,

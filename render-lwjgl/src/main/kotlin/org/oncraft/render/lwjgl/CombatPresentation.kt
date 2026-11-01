@@ -89,6 +89,7 @@ class CombatPresentation(
     snapshot: RenderSnapshot,
     armedSlots: Set<Int> = emptySet(),
     activeShots: List<ActiveVolleyShot> = emptyList(),
+    val destructions: List<ActiveDestruction> = emptyList(),
 ) {
     val inCombat: Boolean = snapshot.combat != null
     val ships: List<CombatShipPresentation>
