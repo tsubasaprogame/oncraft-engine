@@ -68,7 +68,7 @@ internal object CircleCollision {
         }
 
         val circleWitness = center + normal * radius
-        val convexWitness = if (centerInside) hull.support(-normal) else closestPoint
+        val convexWitness = closestPoint
         return CollisionContact(
             normal,
             listOf(ContactFeature(ConvexGeometry.midpoint(circleWitness, convexWitness), penetration)),
