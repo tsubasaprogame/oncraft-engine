@@ -1,6 +1,7 @@
 package org.oncraft.render.lwjgl
 
 import org.joml.Math
+import org.joml.Matrix3f
 import org.joml.Matrix4f
 import org.joml.Vector3f
 import org.lwjgl.glfw.GLFWErrorCallback
@@ -74,6 +75,7 @@ import org.lwjgl.opengl.GL33C.glGetUniformLocation
 import org.lwjgl.opengl.GL33C.glLinkProgram
 import org.lwjgl.opengl.GL33C.glShaderSource
 import org.lwjgl.opengl.GL33C.glUniform3f
+import org.lwjgl.opengl.GL33C.glUniformMatrix3fv
 import org.lwjgl.opengl.GL33C.glUniformMatrix4fv
 import org.lwjgl.opengl.GL33C.glUseProgram
 import org.lwjgl.opengl.GL33C.glVertexAttribPointer
@@ -90,6 +92,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val locationOverlay: LocationGlOverlay
     private val interactionOverlay: InteractionGlOverlay
     private val modelLocation: Int
+    private val normalMatrixLocation: Int
     private val viewLocation: Int
     private val projectionLocation: Int
     private val colorLocation: Int
@@ -133,6 +136,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             locationOverlay = LocationGlOverlay()
             interactionOverlay = InteractionGlOverlay()
             modelLocation = uniformLocation("uModel")
+            normalMatrixLocation = uniformLocation("uNormalMatrix")
             viewLocation = uniformLocation("uView")
             projectionLocation = uniformLocation("uProjection")
             colorLocation = uniformLocation("uColor")
@@ -192,14 +196,16 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
                             RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
                         }
-                        val model = Matrix4f()
-                            .translate(
+                        val transform = MeshTransform.of(
+                            translation = Vector3f(
                                 body.position.x / SceneGeometry.WORLD_SCALE,
                                 0f,
                                 -body.position.y / SceneGeometry.WORLD_SCALE,
-                            )
-                            .scale(radius)
-                        drawMesh(sphere, model, color)
+                            ),
+                            yawRadians = 0f,
+                            scale = Vector3f(radius),
+                        )
+                        drawMesh(sphere, transform, color)
                     }
                     snapshot.ships.forEach { ship ->
                         val color = if (ship.player) {
@@ -207,11 +213,12 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                         } else {
                             Vector3f(1f, 0.48f, 0.12f)
                         }
-                        val model = Matrix4f()
-                            .translate(SceneGeometry.shipWorldPosition(ship.position))
-                            .rotateY(Math.toRadians(ship.heading).toFloat())
-                            .scale(1.2f, 0.5f, 2f)
-                        drawMesh(cube, model, color)
+                        val transform = MeshTransform.of(
+                            translation = SceneGeometry.shipWorldPosition(ship.position),
+                            yawRadians = Math.toRadians(ship.heading).toFloat(),
+                            scale = Vector3f(1.2f, 0.5f, 2f),
+                        )
+                        drawMesh(cube, transform, color)
                     }
                     combatModel?.let { combatOverlay.draw(it, camera, target, width[0], height[0]) }
                 }
@@ -223,14 +230,16 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
                             RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
                         }
-                        val model = Matrix4f()
-                            .translate(
+                        val transform = MeshTransform.of(
+                            translation = Vector3f(
                                 body.position.x / SceneGeometry.WORLD_SCALE,
                                 0f,
                                 -body.position.y / SceneGeometry.WORLD_SCALE,
-                            )
-                            .scale(radius)
-                        drawMesh(sphere, model, color)
+                            ),
+                            yawRadians = 0f,
+                            scale = Vector3f(radius),
+                        )
+                        drawMesh(sphere, transform, color)
                     }
                 }
                 RenderLocationKind.FACILITY -> Unit
@@ -323,8 +332,15 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         }
     }
 
-    private fun drawMesh(mesh: GpuMesh, model: Matrix4f, color: Vector3f) {
-        setMatrix(modelLocation, model)
+    private fun setNormal(location: Int, matrix: Matrix3f) {
+        MemoryStack.stackPush().use { stack ->
+            glUniformMatrix3fv(location, false, matrix.get(stack.mallocFloat(9)))
+        }
+    }
+
+    private fun drawMesh(mesh: GpuMesh, transform: MeshTransform, color: Vector3f) {
+        setMatrix(modelLocation, transform.model)
+        setNormal(normalMatrixLocation, transform.normal)
         glUniform3f(colorLocation, color.x, color.y, color.z)
         mesh.draw()
     }
