@@ -49,8 +49,8 @@ class RenderClient(port: Int = 4747) : Closeable {
         val old = newest
         if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
         newest = snapshot
-        if (lastError.get()?.code == "LOCATION_REFRESH_FAILED") {
-            lastError.set(null)
+        when (lastError.get()?.code) {
+            "LOCATION_REFRESH_FAILED", "INTERACTION_REFRESH_FAILED" -> lastError.set(null)
         }
         latest.set(snapshot)
     }
