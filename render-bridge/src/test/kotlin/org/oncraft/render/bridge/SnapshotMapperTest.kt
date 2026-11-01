@@ -101,6 +101,49 @@ class SnapshotMapperTest {
     }
 
     @Test
+    fun `maps broken only from zero instance durability`() {
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(
+                id = "player",
+                templateId = "scout",
+                slots = listOf(
+                    Slot(
+                        SlotType.SHIELD,
+                        0,
+                        moduleId = "shield_mk1",
+                        moduleInstanceId = "broken-shield",
+                        enabled = false,
+                    ),
+                    Slot(
+                        SlotType.ENGINE,
+                        1,
+                        moduleId = "engine_mk1",
+                        moduleInstanceId = "healthy-engine",
+                    ),
+                    Slot(SlotType.WEAPON, 2, moduleId = "laser_mk1", enabled = false),
+                ),
+            ),
+            coordinates = Coordinates(0, 0),
+        )
+        val session = SystemSession(
+            map = StarSystem(id = "sol"),
+            playerShipId = player.shipId,
+            initialState = SystemState("sol", mapOf(player.shipId to player)),
+        )
+        val mapper = SnapshotMapper(
+            moduleDurability = { instanceId ->
+                if (instanceId == "broken-shield") 0 else 25
+            },
+        )
+
+        val modules = mapper.map(session).ships.single().modules
+
+        assertEquals(listOf(true, false, false), modules.map { it.broken })
+        assertEquals(listOf(false, true, false), modules.map { it.enabled })
+    }
+
+    @Test
     fun `maps resolved player weapons and complete combat timeline without advancing it`() {
         // Arrange
         val resolver = ModuleWeaponResolver(

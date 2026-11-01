@@ -34,6 +34,8 @@ data class RenderModuleState(
     val moduleId: String,
     val enabled: Boolean,
     val energyAllocation: Int,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val broken: Boolean = false,
 )
 
 data class RenderWeapon(

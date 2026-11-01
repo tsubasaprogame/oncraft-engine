@@ -29,7 +29,15 @@ fun main() = runBlocking {
     val benchmarkShipCount = BenchmarkScene.parseShipCount(System.getProperty("oncraft.render.shipCount"))
     val runtime = BridgeRuntime(
         session,
-        SnapshotMapper(root.session.moduleWeaponResolver),
+        SnapshotMapper(
+            weaponResolver = root.session.moduleWeaponResolver,
+            moduleDurability = { instanceId ->
+                val active = (runBlocking { root.session.playerEngine.current() } as?
+                    org.oncraft.core.errors.Result.Success)
+                    ?.value as? org.oncraft.player.model.PlayerState.Active
+                active?.inventory?.find(instanceId)?.durability
+            },
+        ),
         gate,
         server,
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
