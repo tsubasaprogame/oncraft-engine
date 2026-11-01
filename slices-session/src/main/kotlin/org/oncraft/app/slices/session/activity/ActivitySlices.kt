@@ -472,6 +472,9 @@ class ActivitySlices(
                 // без них любой Choice.condition с FlagSet/FlagNotSet
                 // всегда давал бы false и блокировал все условные выборы.
                 playerFlags = currentState.flags,
+                itemHeldProvider = { itemId, source ->
+                    source == "player" && itemChecker.hasItem(itemId, 1)
+                },
                 // ACTIVITY Фаза 5: гейтинг по посещениям тоже должен
                 // работать при прямом вызове, не только в UI.
                 visitedStepsProvider = { stepId ->

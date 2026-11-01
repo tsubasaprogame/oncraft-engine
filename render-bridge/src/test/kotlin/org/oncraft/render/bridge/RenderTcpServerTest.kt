@@ -166,6 +166,32 @@ class RenderTcpServerTest {
         }
     }
 
+    @Test
+    fun `disconnected acknowledgements retain newest bounded window`() {
+        val server = RenderTcpServer(0, { null }, disconnectedAckRetention = 2)
+        server.start()
+        try {
+            listOf("first", "second", "third").forEach {
+                server.sendAck(CommandAck(commandId = it, accepted = true))
+            }
+
+            connect(server.localPort).use { client ->
+                assertEquals(
+                    "second",
+                    assertIs<CommandAck>(RenderJson.decodeServerMessage(client.reader.readLine())).commandId,
+                )
+                assertEquals(
+                    "third",
+                    assertIs<CommandAck>(RenderJson.decodeServerMessage(client.reader.readLine())).commandId,
+                )
+                client.socket.soTimeout = 200
+                assertEquals(null, runCatching { client.reader.readLine() }.getOrNull())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
     private fun snapshot(sequence: Long): RenderSnapshot {
         val player = org.oncraft.render.api.RenderShip(
             "player", true, org.oncraft.render.api.RenderPoint(1f, 2f),

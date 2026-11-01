@@ -69,13 +69,18 @@ class InteractionSnapshotProviderTest {
         )
         val f = fixture(dialogues = listOf(dialogue))
         try {
-            val session = f.interactions.startDialogue(DIALOGUE_ID, NPC_ID).getOrThrow()
             val provider = f.provider()
+            provider.dispatch(
+                org.oncraft.render.api.RenderCommand(
+                    commandId = "start",
+                    kind = org.oncraft.render.api.RenderCommandKind.START_HUB_DIALOGUE,
+                ),
+            ).getOrThrow()
 
-            assertNull(provider.refresh(session.sessionId))
+            assertNull(provider.refresh())
 
             val projected = provider.current().dialogue
-            assertEquals(session.sessionId, projected?.sessionId)
+            val sessionId = kotlin.test.assertNotNull(projected?.sessionId)
             assertEquals(DIALOGUE_ID, projected?.dialogueId)
             assertEquals(NPC_ID, projected?.npcId)
             assertEquals("Портовый разговор", projected?.title)
@@ -88,6 +93,13 @@ class InteractionSnapshotProviderTest {
                 projected?.choices,
             )
 
+            provider.dispatch(
+                org.oncraft.render.api.RenderCommand(
+                    commandId = "close",
+                    kind = org.oncraft.render.api.RenderCommandKind.CLOSE_DIALOGUE,
+                    sessionId = sessionId,
+                ),
+            ).getOrThrow()
             assertNull(provider.refresh())
             assertNull(provider.current().dialogue)
         } finally {
@@ -230,14 +242,31 @@ class InteractionSnapshotProviderTest {
                     RenderChoice("always", "Всегда", enabled = true),
                     RenderChoice("allowed", "Разрешено", enabled = true),
                     RenderChoice("denied", "Запрещено", enabled = false),
-                    RenderChoice("item", "Предмет", enabled = false),
+                    RenderChoice("item", "Предмет", enabled = true),
                     RenderChoice("hidden", "Скрыто", enabled = true),
                 ),
                 provider.current().activities.single().choices,
             )
-            assertTrue(f.interactions.chooseActivity(ACTIVITY_ID, "denied") is org.oncraft.core.errors.Result.Failure)
-            assertTrue(f.interactions.chooseActivity(ACTIVITY_ID, "item") is org.oncraft.core.errors.Result.Failure)
-            assertTrue(f.interactions.chooseActivity(ACTIVITY_ID, "hidden") is org.oncraft.core.errors.Result.Success)
+            assertTrue(
+                provider.dispatch(
+                    org.oncraft.render.api.RenderCommand(
+                        commandId = "denied",
+                        kind = org.oncraft.render.api.RenderCommandKind.CHOOSE_ACTIVITY,
+                        targetId = ACTIVITY_ID,
+                        choiceId = "denied",
+                    ),
+                ) is org.oncraft.core.errors.Result.Failure,
+            )
+            assertTrue(
+                provider.dispatch(
+                    org.oncraft.render.api.RenderCommand(
+                        commandId = "item",
+                        kind = org.oncraft.render.api.RenderCommandKind.CHOOSE_ACTIVITY,
+                        targetId = ACTIVITY_ID,
+                        choiceId = "item",
+                    ),
+                ) is org.oncraft.core.errors.Result.Success,
+            )
         } finally {
             f.close()
         }
@@ -327,8 +356,16 @@ class InteractionSnapshotProviderTest {
         val playerEngine: PlayerEngine,
         val activityRegistry: ActivityRegistry,
     ) {
-        fun provider() = InteractionSnapshotProvider(
+        fun provider() = InteractionBoundary(
             interactions = interactions,
+            quests = org.oncraft.app.slices.session.quest.QuestSessionImpl(
+                activities = activities,
+                activityEngine = ActivityEngine(activityRegistry, emptyMap()),
+                registry = activityRegistry,
+                playerEngine = playerEngine,
+                playerId = PLAYER_ID,
+                itemChecker = ItemChecker { _, _ -> true },
+            ),
             activities = activities,
             players = playerEngine,
             dialogues = dialogues,

@@ -229,7 +229,8 @@ class ExternalInteractionE2ETest {
             assertEquals(2.0 * GameTime.SECONDS_PER_HOUR, elapsedSeconds)
             assertEquals(110L, fixture.player().credits)
             assertTrue(fixture.player().activities.isCompleted(QUEST))
-            assertNull(fixture.gate.activeDialogueSessionId())
+            fixture.interactionBoundary.refresh()
+            assertNull(fixture.interactionBoundary.current().dialogue?.sessionId)
             assertTrue(fixture.dialogues.activeSessions().isEmpty())
 
             val events = fixture.events.all()
@@ -257,6 +258,7 @@ class ExternalInteractionE2ETest {
         val dialogues: DialogueEngine
         private val activities: ActivitySlices
         private val playerEngine: PlayerEngine
+        lateinit var interactionBoundary: InteractionBoundary
         val gate: CommandGate
         val runtime: BridgeRuntime
         val server: RenderTcpServer
@@ -390,10 +392,25 @@ class ExternalInteractionE2ETest {
                 time = GameTime(tick = 7),
                 eventBus = eventBus,
             )
+            interactionBoundary = InteractionBoundary(
+                interactions = interactions,
+                quests = org.oncraft.app.slices.session.quest.QuestSessionImpl(
+                    activities = activities,
+                    activityEngine = ActivityEngine(activityRegistry, emptyMap()),
+                    registry = activityRegistry,
+                    playerEngine = playerEngine,
+                    playerId = PLAYER,
+                    itemChecker = ItemChecker { _, _ -> true },
+                ),
+                activities = activities,
+                players = playerEngine,
+                dialogues = dialogues,
+                galaxy = galaxy,
+                activityRegistry = activityRegistry,
+            )
             gate = CommandGate(
                 locationTransitions = LocationTransitionService(galaxy, transitionMutex) { session },
-                interactions = interactions,
-                galaxy = galaxy,
+                interactionBoundary = interactionBoundary,
             )
             server = RenderTcpServer(0) { command ->
                 val ack = gate.submit(command)
@@ -406,14 +423,7 @@ class ExternalInteractionE2ETest {
                 gate = gate,
                 server = server,
                 locationProvider = LocationSnapshotProvider(galaxy),
-                interactionProvider = InteractionSnapshotProvider(
-                    interactions = interactions,
-                    activities = activities,
-                    players = playerEngine,
-                    dialogues = dialogues,
-                    galaxy = galaxy,
-                    activityRegistry = activityRegistry,
-                ),
+                interactionProvider = interactionBoundary,
             )
             server.start()
             runBlocking { runtime.initialize() }

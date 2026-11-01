@@ -10,19 +10,26 @@ import org.oncraft.render.api.RenderSnapshot
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.Socket
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /** Socket reader only: this class never calls GLFW or OpenGL. */
-class RenderClient(port: Int = 4747) : Closeable {
+class RenderClient(
+    port: Int = 4747,
+    private val acknowledgementRetention: Int = 1024,
+) : Closeable {
+    init {
+        require(acknowledgementRetention > 0) { "acknowledgementRetention must be positive" }
+    }
+
     private val socket = Socket(InetAddress.getLoopbackAddress(), port)
     private val writer = socket.getOutputStream().bufferedWriter(Charsets.UTF_8)
     private val latest = AtomicReference<RenderSnapshot?>()
 
     @Volatile
     private var newest: RenderSnapshot? = null
-    private val acknowledgements = ConcurrentHashMap<String, CommandAck>()
+    private val acknowledgementLock = Any()
+    private val acknowledgements = LinkedHashMap<String, CommandAck>()
     private val lastError = AtomicReference<RenderProtocolError?>()
 
     @Volatile
@@ -35,7 +42,7 @@ class RenderClient(port: Int = 4747) : Closeable {
                 val line = lines.readLine() ?: break
                 when (val message = RenderJson.decodeServerMessage(line)) {
                     is RenderSnapshot -> accept(message)
-                    is CommandAck -> acknowledgements[message.commandId] = message
+                    is CommandAck -> recordAcknowledgement(message)
                     is RenderProtocolError -> lastError.set(message)
                 }
             }
@@ -55,9 +62,22 @@ class RenderClient(port: Int = 4747) : Closeable {
         latest.set(snapshot)
     }
 
+    private fun recordAcknowledgement(ack: CommandAck) {
+        synchronized(acknowledgementLock) {
+            acknowledgements[ack.commandId] = ack
+            while (acknowledgements.size > acknowledgementRetention) {
+                val eldest = acknowledgements.entries.iterator()
+                eldest.next()
+                eldest.remove()
+            }
+        }
+    }
+
     fun consumeLatestSnapshot(): RenderSnapshot? = latest.getAndSet(null)
 
-    fun ackFor(commandId: String): CommandAck? = acknowledgements[commandId]
+    fun ackFor(commandId: String): CommandAck? = synchronized(acknowledgementLock) {
+        acknowledgements[commandId]
+    }
 
     fun protocolError(): RenderProtocolError? = lastError.get()
 

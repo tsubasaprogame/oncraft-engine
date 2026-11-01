@@ -21,7 +21,13 @@ import java.util.concurrent.atomic.AtomicReference
 class RenderTcpServer(
     private val port: Int,
     private val onCommand: (RenderCommand) -> CommandAck?,
+    disconnectedAckRetention: Int,
 ) : AutoCloseable {
+    constructor(
+        port: Int,
+        onCommand: (RenderCommand) -> CommandAck?,
+    ) : this(port, onCommand, disconnectedAckRetention = 256)
+
     private class ClientConnection(val socket: Socket) {
         val pendingSnapshot = AtomicReference<RenderSnapshot?>()
         val outbound = ArrayBlockingQueue<RenderServerMessage>(256)
@@ -33,13 +39,18 @@ class RenderTcpServer(
     private val latestSnapshot = AtomicReference<RenderSnapshot?>()
     private val activeClient = AtomicReference<ClientConnection?>()
     private val clientLock = Any()
-    private val pendingAcks = ArrayBlockingQueue<CommandAck>(256)
+    private val pendingAcks: ArrayBlockingQueue<CommandAck>
 
     @Volatile
     private var running = false
 
     @Volatile
     private var serverSocket: ServerSocket? = null
+
+    init {
+        require(disconnectedAckRetention > 0) { "disconnectedAckRetention must be positive" }
+        pendingAcks = ArrayBlockingQueue(disconnectedAckRetention)
+    }
 
     val localPort: Int
         get() = serverSocket?.localPort ?: port
@@ -62,7 +73,10 @@ class RenderTcpServer(
         synchronized(clientLock) {
             val client = activeClient.get()
             if (client == null) {
-                pendingAcks.offer(ack)
+                if (!pendingAcks.offer(ack)) {
+                    pendingAcks.poll()
+                    pendingAcks.offer(ack)
+                }
             } else if (!client.outbound.offer(ack)) {
                 closeClient(client)
             }

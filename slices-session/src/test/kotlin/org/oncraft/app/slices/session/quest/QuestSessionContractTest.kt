@@ -252,6 +252,16 @@ class QuestSessionContractTest {
     }
 
     @Test
+    fun `snapshot exposes activity progress`() = runBlocking {
+        val fixture = coopFixture(ActivityState.EMPTY.withActive(activeActivity(progress = 7)))
+        try {
+            assertEquals(7, fixture.quests.snapshot(ACTIVITY_ID).progress)
+        } finally {
+            fixture.slices.close()
+        }
+    }
+
+    @Test
     fun `coop abandon updates the group board`() = runBlocking {
         val fixture = coopFixture(ActivityState.EMPTY.withActive(activeActivity()))
         try {
@@ -469,11 +479,13 @@ class QuestSessionContractTest {
     private fun activeActivity(
         tracked: Boolean = true,
         readyToTurnIn: Boolean = false,
+        progress: Int = 0,
     ): ActiveActivity = ActiveActivity(
         activityId = ACTIVITY_ID,
         currentStepId = "briefing",
         tracked = tracked,
         readyToTurnIn = readyToTurnIn,
+        progress = progress,
     )
 
     private suspend fun assertGroupMirror(fixture: Fixture) {

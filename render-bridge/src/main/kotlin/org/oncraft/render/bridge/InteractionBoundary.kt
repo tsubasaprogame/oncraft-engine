@@ -1,0 +1,243 @@
+package org.oncraft.render.bridge
+
+import kotlinx.coroutines.CancellationException
+import org.oncraft.activity.model.Activity
+import org.oncraft.activity.model.ActivityRegistry
+import org.oncraft.activity.model.Reward
+import org.oncraft.app.slices.session.activity.ActivitySlices
+import org.oncraft.app.slices.session.interaction.InteractionSession
+import org.oncraft.core.errors.OnCraftError
+import org.oncraft.core.errors.Result
+import org.oncraft.dialogue.engine.DialogueEngineAPI
+import org.oncraft.dialogue.engine.DialogueExecutionResult
+import org.oncraft.dialogue.engine.DialogueSession
+import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.player.engine.PlayerEngine
+import org.oncraft.player.model.PlayerState
+import org.oncraft.render.api.RenderActivityStatus
+import org.oncraft.render.api.RenderActivitySummary
+import org.oncraft.render.api.RenderChoice
+import org.oncraft.render.api.RenderCommand
+import org.oncraft.render.api.RenderCommandKind
+import org.oncraft.render.api.RenderDialogue
+import org.oncraft.render.api.RenderInteraction
+import org.oncraft.render.api.RenderItemReward
+import org.oncraft.render.api.RenderProtocolError
+import org.oncraft.render.api.RenderReward
+import org.oncraft.session.api.quest.QuestCommand
+import org.oncraft.session.api.quest.QuestSession
+import org.oncraft.session.api.quest.QuestSnapshot
+import org.oncraft.session.api.quest.QuestStatus
+
+/** Renderer-facing owner of interaction commands, dialogue identity and projection. */
+class InteractionBoundary(
+    private val interactions: InteractionSession,
+    private val quests: QuestSession,
+    private val activities: ActivitySlices,
+    private val players: PlayerEngine,
+    private val dialogues: DialogueEngineAPI,
+    private val galaxy: GalaxyEngineAPI,
+    private val activityRegistry: ActivityRegistry,
+) {
+    private var cached = RenderInteraction(credits = 0)
+    private var activeDialogueSessionId: String? = null
+
+    suspend fun dispatch(command: RenderCommand): Result<*> = when (command.kind) {
+        RenderCommandKind.START_HUB_DIALOGUE -> startHubDialogue()
+        RenderCommandKind.CHOOSE_DIALOGUE -> chooseDialogue(command.sessionId!!, command.choiceId!!)
+        RenderCommandKind.CLOSE_DIALOGUE -> closeDialogue(command.sessionId!!)
+        RenderCommandKind.ACCEPT_ACTIVITY,
+        RenderCommandKind.CHOOSE_ACTIVITY,
+        RenderCommandKind.TURN_IN_ACTIVITY,
+        -> dispatchActivity(command)
+        else -> error("Not an interaction command: ${command.kind}")
+    }
+
+    suspend fun refresh(): RenderProtocolError? = try {
+        activities.awaitIdle()
+        val player = players.current().getOrThrow() as? PlayerState.Active
+            ?: error("Player is not active")
+        val location = galaxy.current().getOrThrow()
+        val session = activeDialogueSessionId?.let(dialogues::getSession)
+        if (activeDialogueSessionId != null && session == null) {
+            activeDialogueSessionId = null
+        }
+        val dialogue = session?.let { active ->
+            val node = active.dialogue.findNode(active.state.currentNodeId)
+                ?: error("Dialogue node not found: ${active.state.currentNodeId}")
+            RenderDialogue(
+                sessionId = active.sessionId,
+                dialogueId = active.dialogueId,
+                npcId = active.npcId,
+                title = active.dialogue.title,
+                speaker = node.speaker,
+                body = node.text,
+                imageId = null,
+                choices = interactions.dialogueChoices(active.sessionId).getOrThrow().map { choice ->
+                    RenderChoice(choice.id, choice.text)
+                },
+                terminal = node.isTerminal,
+            )
+        }
+        val projectedActivities = activityRegistry.all().mapNotNull { activity ->
+            if (activity.hidden) return@mapNotNull null
+            val quest = quests.snapshot(activity.id)
+            if (!isMember(activity, quest, location.currentFacilityId)) {
+                return@mapNotNull null
+            }
+            projectActivity(activity, quest)
+        }
+        cached = RenderInteraction(
+            credits = player.credits,
+            dialogue = dialogue,
+            activities = projectedActivities,
+        )
+        null
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        RenderProtocolError(
+            code = "INTERACTION_REFRESH_FAILED",
+            message = error.message ?: "Failed to refresh interaction",
+        )
+    }
+
+    fun current(): RenderInteraction = cached
+
+    suspend fun invalidateDialogue() {
+        val sessionId = activeDialogueSessionId
+        activeDialogueSessionId = null
+        if (sessionId != null) interactions.closeDialogue(sessionId)
+    }
+
+    private suspend fun startHubDialogue(): Result<*> {
+        if (activeDialogueSessionId != null) return Result.Success(Unit)
+        val facilityId = when (val current = galaxy.current()) {
+            is Result.Failure -> return current
+            is Result.Success -> current.value.currentFacilityId
+                ?: return Result.Failure(OnCraftError.WrongLocation("Dialogue requires a facility"))
+        }
+        val body = when (val current = galaxy.currentCelestialBody()) {
+            is Result.Failure -> return current
+            is Result.Success -> current.value
+        }
+        val facility = body?.facilities?.firstOrNull { it.id == facilityId }
+            ?: return Result.Failure(OnCraftError.WrongLocation("Current facility not found: $facilityId"))
+        val dialogueId = facility.hubDialogueId
+        val npcId = facility.hubNpcId
+        if (dialogueId == null || npcId == null) {
+            return Result.Failure(OnCraftError.WrongLocation("Facility has no hub dialogue: $facilityId"))
+        }
+        val result = interactions.startDialogue(dialogueId, npcId)
+        if (result is Result.Success) {
+            activeDialogueSessionId = (result.value as DialogueSession).sessionId
+        }
+        return result
+    }
+
+    private suspend fun chooseDialogue(sessionId: String, choiceId: String): Result<DialogueExecutionResult> {
+        val result = interactions.chooseDialogue(sessionId, choiceId)
+        if (result is Result.Success && result.value.nextNodeId == null && activeDialogueSessionId == sessionId) {
+            activeDialogueSessionId = null
+        }
+        return result
+    }
+
+    private suspend fun closeDialogue(sessionId: String): Result<Unit> {
+        val result = interactions.closeDialogue(sessionId)
+        if (result is Result.Success && activeDialogueSessionId == sessionId) {
+            activeDialogueSessionId = null
+        }
+        return result
+    }
+
+    private suspend fun dispatchActivity(command: RenderCommand): Result<*> {
+        val activityId = command.targetId!!
+        when (command.kind) {
+            RenderCommandKind.ACCEPT_ACTIVITY -> {
+                if (!interactions.activityEligibility(activityId).canAccept) {
+                    return interactions.acceptActivity(activityId)
+                }
+            }
+            RenderCommandKind.TURN_IN_ACTIVITY -> {
+                if (!interactions.activityEligibility(activityId).canTurnIn) {
+                    return interactions.turnInActivity(activityId)
+                }
+            }
+            else -> Unit
+        }
+        val revision = quests.snapshot(activityId).revision
+        val questCommand = when (command.kind) {
+            RenderCommandKind.ACCEPT_ACTIVITY -> QuestCommand.Accept(command.commandId, activityId, revision)
+            RenderCommandKind.CHOOSE_ACTIVITY -> QuestCommand.Choose(
+                commandId = command.commandId,
+                activityId = activityId,
+                expectedRevision = revision,
+                choiceId = command.choiceId!!,
+            )
+            RenderCommandKind.TURN_IN_ACTIVITY -> QuestCommand.CompleteTurnIn(
+                command.commandId,
+                activityId,
+                revision,
+            )
+            else -> error("Not an activity command: ${command.kind}")
+        }
+        val outcome = quests.dispatch(questCommand)
+        if (outcome.accepted) return Result.Success(Unit)
+        val action = when (command.kind) {
+            RenderCommandKind.ACCEPT_ACTIVITY -> "accept activity $activityId"
+            RenderCommandKind.CHOOSE_ACTIVITY -> "choose ${command.choiceId} for activity $activityId"
+            RenderCommandKind.TURN_IN_ACTIVITY -> "turn in activity $activityId"
+            else -> error("Not an activity command: ${command.kind}")
+        }
+        return Result.Failure(OnCraftError.DialogueActionFailed("Cannot $action"))
+    }
+
+    private fun isMember(activity: Activity, quest: QuestSnapshot, currentFacilityId: String?): Boolean {
+        if (quest.status == QuestStatus.ACTIVE) return true
+        if (activity.giverFacilityId == null || activity.giverFacilityId != currentFacilityId) return false
+        return activity.repeatable || quest.status != QuestStatus.COMPLETED
+    }
+
+    private suspend fun projectActivity(
+        activity: Activity,
+        quest: QuestSnapshot,
+    ): RenderActivitySummary {
+        val step = quest.currentStepId?.let(activity::stepById)
+        val eligibility = interactions.activityEligibility(activity.id)
+        val choices = quest.choices.mapNotNull { choice ->
+            if (choice.hideIfLocked && !choice.available) {
+                null
+            } else {
+                RenderChoice(id = choice.id, text = choice.text, enabled = choice.available)
+            }
+        }
+        return RenderActivitySummary(
+            activityId = activity.id,
+            title = activity.title,
+            body = activity.description,
+            objective = step?.objective?.text,
+            status = when {
+                quest.status == QuestStatus.ACTIVE && quest.readyToTurnIn -> RenderActivityStatus.READY_TO_TURN_IN
+                quest.status == QuestStatus.ACTIVE -> RenderActivityStatus.ACTIVE
+                else -> RenderActivityStatus.AVAILABLE
+            },
+            readyToTurnIn = quest.readyToTurnIn,
+            canAccept = eligibility.canAccept,
+            canTurnIn = eligibility.canTurnIn,
+            currentStepId = quest.currentStepId,
+            progress = quest.progress,
+            imageId = step?.imageId,
+            choices = choices,
+            reward = activity.reward.toRenderReward(),
+        )
+    }
+
+    private fun Reward.toRenderReward(): RenderReward = RenderReward(
+        credits = credits,
+        items = items.map { RenderItemReward(it.itemId, it.count) },
+        reputation = reputation,
+        unlocks = unlocks,
+        nextActivityIds = nextActivities,
+    )
+}

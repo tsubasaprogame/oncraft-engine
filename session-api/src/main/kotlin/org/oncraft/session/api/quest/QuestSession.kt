@@ -108,4 +108,5 @@ data class QuestSnapshot(
     val choices: List<QuestChoice>,
     val tracked: Boolean = false,
     val readyToTurnIn: Boolean = false,
+    val progress: Int = 0,
 )

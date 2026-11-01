@@ -18,10 +18,18 @@ fun main() = runBlocking {
     val session = root.session.sessionLoader(systemId)
         ?: error("System not found: $systemId")
     startNearLandingTarget(session, System.getProperty("oncraft.render.startNear"))
+    val interactionBoundary = InteractionBoundary(
+        interactions = root.session.interactions,
+        quests = root.session.quests,
+        activities = root.session.activitySlices,
+        players = root.session.playerEngine,
+        dialogues = root.domain.dialogueEngine,
+        galaxy = root.domain.galaxyEngine,
+        activityRegistry = root.registry.activity,
+    )
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
-        interactions = root.session.interactions,
-        galaxy = root.domain.galaxyEngine,
+        interactionBoundary = interactionBoundary,
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
@@ -42,14 +50,7 @@ fun main() = runBlocking {
         gate,
         server,
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
-        interactionProvider = InteractionSnapshotProvider(
-            interactions = root.session.interactions,
-            activities = root.session.activitySlices,
-            players = root.session.playerEngine,
-            dialogues = root.domain.dialogueEngine,
-            galaxy = root.domain.galaxyEngine,
-            activityRegistry = root.registry.activity,
-        ),
+        interactionProvider = interactionBoundary,
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
     )
     startBridgeGalaxy(galaxy, root.domain.galaxyEngine)

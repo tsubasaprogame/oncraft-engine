@@ -133,6 +133,7 @@ class QuestSessionImpl(
             choices = choices,
             tracked = active?.tracked ?: false,
             readyToTurnIn = active?.readyToTurnIn ?: false,
+            progress = active?.progress ?: 0,
         )
     }
 

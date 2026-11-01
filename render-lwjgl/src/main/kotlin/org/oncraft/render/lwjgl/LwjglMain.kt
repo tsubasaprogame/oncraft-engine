@@ -1,11 +1,9 @@
 package org.oncraft.render.lwjgl
 
-import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderSnapshot
-import java.util.ArrayDeque
 import java.util.UUID
 import kotlin.math.roundToInt
 import org.lwjgl.glfw.GLFW.GLFW_KEY_1
@@ -67,7 +65,7 @@ private fun runLwjglApplication() {
     val engineAudioScene = EngineAudioScene()
     val moduleBreakAudioScene = ModuleBreakAudioScene()
     val combatAudioTimeline = CombatAudioTimeline()
-    val pendingCommands = ArrayDeque<RenderCommand>()
+    val pendingCommands = PendingCommandQueue()
     val feedback = CommandFeedbackReducer()
     var lastMouseX = 0.0
 
@@ -75,7 +73,7 @@ private fun runLwjglApplication() {
         if (commands.isEmpty()) return
         glfwSetWindowTitle(renderer.window, feedback.beginCommandBatch())
         commands.forEach { command ->
-            pendingCommands.addLast(command)
+            pendingCommands.add(command)
             client.send(command)
         }
     }
@@ -83,15 +81,8 @@ private fun runLwjglApplication() {
     fun send(command: RenderCommand) = sendAll(listOf(command))
 
     fun updateWindowTitle(snapshot: RenderSnapshot?) {
-        val terminalAcks = mutableListOf<Pair<RenderCommand, CommandAck>>()
-        val acknowledgements = pendingCommands.iterator()
-        while (acknowledgements.hasNext()) {
-            val command = acknowledgements.next()
-            val ack = client.ackFor(command.commandId) ?: continue
-            acknowledgements.remove()
-            interactionInput.acknowledge(ack)
-            terminalAcks += command to ack
-        }
+        val terminalAcks = pendingCommands.drainAcknowledged(client::ackFor)
+        terminalAcks.forEach { (_, ack) -> interactionInput.acknowledge(ack) }
         val title = feedback.reduce(terminalAcks, client.protocolError())
         when {
             title != null -> glfwSetWindowTitle(renderer.window, title)

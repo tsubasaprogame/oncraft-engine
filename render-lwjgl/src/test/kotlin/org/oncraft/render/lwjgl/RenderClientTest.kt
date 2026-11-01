@@ -115,6 +115,21 @@ class RenderClientTest {
         }
     }
 
+    @Test
+    fun `acknowledgements retain newest bounded window`() {
+        FakeServer().use { server ->
+            RenderClient(server.port, acknowledgementRetention = 2).use { client ->
+                listOf("first", "second", "third").forEach { id ->
+                    server.send(CommandAck(commandId = id, accepted = true))
+                }
+
+                assertEquals(true, awaitValue { client.ackFor("third") }?.accepted)
+                assertNull(client.ackFor("first"))
+                assertEquals(true, client.ackFor("second")?.accepted)
+            }
+        }
+    }
+
     private fun snapshot(sequence: Long, systemId: String = "sol") = RenderSnapshot(
         sequence = sequence,
         tick = sequence,
