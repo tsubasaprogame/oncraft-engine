@@ -44,11 +44,11 @@ class LocationTransitionService(
             .firstOrNull { planet -> planet.moons.any { moon -> moon.id == targetId } }
             ?.id
 
-        when (val autopilot = session.setAutopilotTarget(approach)) {
-            is Result.Failure -> return autopilot
+        when (val requested = session.requestLanding(targetId, approach)) {
+            is Result.Failure -> return requested
             is Result.Success -> Unit
         }
-        if (session.worldPhase == WorldPhase.PLANNING) {
+        if (session.pendingPlayerDocking == null && session.worldPhase == WorldPhase.PLANNING) {
             when (val turn = session.startTurn()) {
                 is Result.Failure -> return turn
                 is Result.Success -> Unit
@@ -71,27 +71,44 @@ class LocationTransitionService(
         }
         val session = sessionLoader(state.currentSystemId)
             ?: return failure("No flight session for system ${state.currentSystemId}")
+        val pending = session.pendingPlayerDocking
+        if (pending != null && pending.targetId != targetId) {
+            session.cancelLanding()
+            return failure("Pending landing target mismatch: ${pending.targetId}")
+        }
         if (!session.canLand(targetId)) {
+            session.cancelLanding()
             return failure("Cannot land on $targetId from the current position")
         }
         if (session.inCombat) {
             when (val combat = session.endCombat()) {
-                is Result.Failure -> return combat
+                is Result.Failure -> {
+                    session.cancelLanding()
+                    return combat
+                }
                 is Result.Success -> Unit
             }
         }
         when (val cleared = session.clearAutopilot()) {
-            is Result.Failure -> return cleared
+            is Result.Failure -> {
+                session.cancelLanding()
+                return cleared
+            }
             is Result.Success -> Unit
         }
         val landed = when (val result = galaxy.land(targetId)) {
-            is Result.Failure -> return result
+            is Result.Failure -> {
+                session.cancelLanding()
+                return result
+            }
             is Result.Success -> result.value
         }
         when (val teleported = session.teleportPlayerTo(targetId)) {
             is Result.Failure -> return teleported
             is Result.Success -> Unit
         }
+        session.consumePendingPlayerDocking()
+        session.advanceTime(GameTime.SECONDS_PER_HOUR.toDouble())
         return Result.Success(landed)
     }
 
