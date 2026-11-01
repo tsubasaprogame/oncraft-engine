@@ -86,6 +86,8 @@ class SystemSession(
      */
     val commandLog: CommandLog = CommandLog(),
     private val moduleDurability: (String) -> Int? = { null },
+    dynamicBodyDefinitions: List<org.oncraft.physics.BodyDef> = emptyList(),
+    physicsEventSink: (SystemPhysicsEvent) -> Unit = {},
 ) : FlightSession {
 
     /**
@@ -136,6 +138,20 @@ class SystemSession(
         private set
 
     private val flightEngine = FlightEngine()
+
+    val physics = SystemPhysicsAdapter(
+        map = map,
+        initialState = state,
+        dynamicBodyDefinitions = dynamicBodyDefinitions,
+        eventSink = physicsEventSink,
+    )
+
+    init {
+        val snapshot = physics.snapshot()
+        if (snapshot != state.physics) {
+            state = state.copy(physics = snapshot)
+        }
+    }
 
     /**
      * TD-63 шаг 5: бой больше НЕ отдельная сессия — он часть этого цикла.
@@ -356,6 +372,7 @@ class SystemSession(
         }
 
         repeat(n) {
+            val physicsStartState = state
             // TD-63: учёт хода. Один тик = один тик хода.
             //
             // `worldPhase` в RESOLVING — значит этот тик принадлежит ходу.
@@ -423,6 +440,8 @@ class SystemSession(
                     }
                     combatState = updated
                     replaceState(updated.systemState)
+                    state = physics.advance(afterFire, state)
+                    combatState = combatState?.copy(systemState = state)
 
                     // Износ модулей: ровно один раз за боевой ход, как регенерация (TD-161).
                     // Форсаж (allocation > 100%) изнашивает модуль, недокорм — нет.
@@ -595,6 +614,7 @@ class SystemSession(
 
             // Общий tick (движение по velocity)
             state = flightEngine.tick(state, map)
+            state = physics.advance(physicsStartState, state)
             time = time.advance()
         }
 
@@ -954,6 +974,7 @@ class SystemSession(
 
     override fun replaceState(newState: SystemState) {
         state = newState
+        physics.replaceState(newState)
     }
 
     /**
@@ -1619,12 +1640,11 @@ class SystemSession(
         /**
          * Куда целиться при посадке — доля радиуса ленд-зоны от центра.
          *
-         * 0.6 выбрано так, чтобы точка заведомо лежала **внутри** зоны
-         * с запасом на округление координат и тормозной путь автопилота.
-         * При 1.0 (на границе) корабль замирал в миллиметре от зоны,
-         * и `canLand` не срабатывал.
+         * 0.95 выбрано так, чтобы точка оставалась **внутри** зоны,
+         * но не попадала в физический радиус небесного тела. При 1.0
+         * корабль замирал в миллиметре от зоны, и `canLand` не срабатывал.
          */
-        const val LANDING_APPROACH_FRACTION: Double = 0.6
+        const val LANDING_APPROACH_FRACTION: Double = 0.95
 
         /** Сколько тиков NPC летит в транзите между системами (30 сек при 30 Гц). */
         const val NPC_TRANSIT_TICKS: Long = 900L

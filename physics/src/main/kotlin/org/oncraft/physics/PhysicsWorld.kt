@@ -45,6 +45,14 @@ class PhysicsWorld(
 
     fun body(entityId: String): PhysicsBody? = bodiesById[entityId]
 
+    fun setDynamicState(entityId: String, pose: Transform, linearVelocity: Vec2, angularVelocity: Float) {
+        val body = requireNotNull(bodiesById[entityId]) { "Unknown physics entity ID: $entityId" }
+        require(body.type == BodyType.DYNAMIC) { "Body $entityId is not dynamic" }
+        body.setPose(pose.x, pose.y, pose.angle)
+        body.setVelocities(linearVelocity, angularVelocity)
+        body.clearForces()
+    }
+
     fun setKinematicPose(entityId: String, pose: Transform) {
         val body = requireNotNull(bodiesById[entityId]) { "Unknown physics entity ID: $entityId" }
         require(body.type == BodyType.KINEMATIC) { "Body $entityId is not kinematic" }
