@@ -456,5 +456,12 @@ internal fun ActivityDetailHost(
                 }
             }
         },
+        onSubmitInput = { value ->
+            scope.launch {
+                root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                    QuestCommand.SubmitInput(id, activity, revision, value)
+                }
+            }
+        },
     )
 }

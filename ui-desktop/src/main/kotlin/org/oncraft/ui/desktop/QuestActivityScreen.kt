@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,9 +42,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +73,7 @@ import org.oncraft.activity.model.ChatAuthor
 import org.oncraft.activity.model.ChatMessage
 import org.oncraft.activity.model.FinaleResult
 import org.oncraft.activity.model.FinaleType
+import org.oncraft.activity.model.InputSpec
 import org.oncraft.activity.model.LogEntry
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Voice
@@ -106,6 +110,7 @@ fun QuestActivityScreen(
     // ACTIVITY Фаза 5: исход мини-игры. Строка — чтобы экран не зависел
     // от того, какая именно игра его вызвала.
     onCompleteMinigame: (outcome: String) -> Unit = {},
+    onSubmitInput: (String) -> Unit = {},
     finaleResult: FinaleResult?,
     playerFlags: Set<String> = emptySet(),
     /**
@@ -753,6 +758,10 @@ fun QuestActivityScreen(
                     }
                 }
 
+                currentStep?.input?.let { inputSpec ->
+                    QuestInputBar(spec = inputSpec, onSubmit = onSubmitInput)
+                }
+
                 // ACTIVITY Фаза 6: остальные выборы — разговоры, предметы,
                 // финалы — живут здесь, рядом с социальной панелью.
                 // Без этого блока после разделения они бы ИСЧЕЗЛИ с экрана:
@@ -805,6 +814,36 @@ fun QuestActivityScreen(
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun QuestInputBar(
+    spec: InputSpec,
+    onSubmit: (String) -> Unit,
+) {
+    var raw by remember(spec) { mutableStateOf("") }
+    val normalized = spec.normalize(raw)
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = raw,
+            onValueChange = { raw = it },
+            label = { Text(spec.prompt) },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (spec.numeric) KeyboardType.Number else KeyboardType.Text,
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("questInput"),
+        )
+        if (spec.numeric && normalized == null) {
+            Text("Введите число")
+        }
+        SoundButton(
+            onClick = { normalized?.let(onSubmit) },
+            enabled = normalized != null,
+            modifier = Modifier.testTag("questInputSubmit"),
+        ) {
+            Text("Ввод")
         }
     }
 }
