@@ -102,6 +102,20 @@ class CircleNarrowphaseTest {
     }
 
     @Test
+    fun `inside circle witness uses closest feature in direct and reversed calls`() {
+        val circle = body("a-circle", Circle(0.5f))
+        val box = body("b-box", Box(1f, 1f))
+
+        val direct = assertNotNull(ConvexNarrowphase.collide(circle, box))
+        val reversed = assertNotNull(ConvexNarrowphase.collide(box, circle))
+
+        assertEquals(direct, reversed)
+        assertVector(0f, 1f, direct.normal)
+        assertEquals(1.5f, direct.points.single().penetration)
+        assertEquals(Vec2(0f, -0.25f), direct.points.single().position)
+    }
+
+    @Test
     fun `circle center inside a rotated box is finite and deterministic`() {
         val first = body("a-circle", Circle(0.5f), x = 0.1f)
         val second = body("b-box", Box(2f, 1f), angle = 0.3f)
