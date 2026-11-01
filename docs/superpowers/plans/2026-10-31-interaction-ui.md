@@ -48,7 +48,7 @@
 
 - [ ] **Step 1: Write failing JSON/eligibility/provider tests**
 
-Round-trip Cyrillic/rewards/commands/defaults. Membership: active/current giver, completed nonrepeatable excluded, completed repeatable included. canAccept/canTurnIn совпадают с command-side. Conditional choices: hideIfLocked omitted, остальные enabled через ActivityEngine.isChoiceAvailable.
+Round-trip Cyrillic/rewards/commands/defaults. Membership: active/current giver, completed nonrepeatable excluded, completed repeatable included. canAccept/canTurnIn совпадают с command-side. Conditional choices: hideIfLocked omitted only while locked, unlocked choices included; остальные enabled через ActivityEngine.isChoiceAvailable.
 
 - [ ] **Step 2: Run tests to verify they fail**
 

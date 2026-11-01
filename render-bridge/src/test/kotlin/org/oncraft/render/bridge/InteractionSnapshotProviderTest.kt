@@ -194,7 +194,7 @@ class InteractionSnapshotProviderTest {
     }
 
     @Test
-    fun `refresh omits hidden choices and computes enabled with command equivalent providers`() = runBlocking {
+    fun `refresh hides only unavailable choices and computes enabled with command equivalent providers`() = runBlocking {
         val step = Step(
             id = "choice",
             condition = Condition(ConditionType.CHOICE),
@@ -204,6 +204,12 @@ class InteractionSnapshotProviderTest {
                 Choice(id = "denied", text = "Запрещено", condition = FinaleCondition.FlagSet("missing")),
                 Choice(id = "item", text = "Предмет", condition = FinaleCondition.ItemHeld("key")),
                 Choice(id = "hidden", text = "Скрыто", hideIfLocked = true),
+                Choice(
+                    id = "hiddenDenied",
+                    text = "Скрыто и запрещено",
+                    condition = FinaleCondition.FlagSet("missing"),
+                    hideIfLocked = true,
+                ),
             ),
         )
         val activity = activity(id = ACTIVITY_ID, source = ActivitySource.EVENT).copy(steps = listOf(step))
@@ -225,11 +231,13 @@ class InteractionSnapshotProviderTest {
                     RenderChoice("allowed", "Разрешено", enabled = true),
                     RenderChoice("denied", "Запрещено", enabled = false),
                     RenderChoice("item", "Предмет", enabled = false),
+                    RenderChoice("hidden", "Скрыто", enabled = true),
                 ),
                 provider.current().activities.single().choices,
             )
             assertTrue(f.interactions.chooseActivity(ACTIVITY_ID, "denied") is org.oncraft.core.errors.Result.Failure)
             assertTrue(f.interactions.chooseActivity(ACTIVITY_ID, "item") is org.oncraft.core.errors.Result.Failure)
+            assertTrue(f.interactions.chooseActivity(ACTIVITY_ID, "hidden") is org.oncraft.core.errors.Result.Success)
         } finally {
             f.close()
         }
