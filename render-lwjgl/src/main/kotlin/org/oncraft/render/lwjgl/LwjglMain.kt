@@ -46,10 +46,10 @@ fun main() = org.oncraft.audio.AudioLifecycle.run(
 private fun runLwjglApplication() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
-    val client = RenderClient(port)
+    val snapshotRuntime = ClientSnapshotRuntime()
+    val client = RenderClient(port, snapshotSink = snapshotRuntime::accept)
     val renderer = if (benchmark) GlRenderer(1920, 1080) else GlRenderer(1280, 720)
     val camera = OrbitCamera()
-    val interpolator = SnapshotInterpolator()
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val locationInput = LocationInputController { UUID.randomUUID().toString() }
     val interactionInput = InteractionModalController(
@@ -60,11 +60,6 @@ private fun runLwjglApplication() {
             UiTheme.DARK
         },
     )
-    val volleyTimeline = VolleyTimeline()
-    val spatialAudioListener = SpatialAudioListener()
-    val engineAudioScene = EngineAudioScene()
-    val moduleBreakAudioScene = ModuleBreakAudioScene()
-    val combatAudioTimeline = CombatAudioTimeline()
     val pendingCommands = PendingCommandQueue()
     val feedback = CommandFeedbackReducer()
     var lastMouseX = 0.0
@@ -215,23 +210,14 @@ private fun runLwjglApplication() {
     try {
         while (!renderer.shouldClose()) {
             val now = System.nanoTime()
-            client.consumeLatestSnapshot()?.let {
-                spatialAudioListener.update(it)
-                engineAudioScene.update(it)
-                moduleBreakAudioScene.update(it)
-                interpolator.offer(it, now)
-                volleyTimeline.offer(it, now)
-                combatAudioTimeline.offer(it, now)
-            }
-            combatAudioTimeline.sample(now)
-            val snapshot = interpolator.sample(now)
-            combatInput.dispatchInput(snapshot, renderer::pollEvents)
+            val frame = snapshotRuntime.advance(now)
+            combatInput.dispatchInput(frame.snapshot, renderer::pollEvents)
             val frameSnapshot = combatInput.snapshot
             frameSnapshot?.let { current ->
                 locationInput.completeLanding(current)?.let(::send)
             }
             val combatModel = frameSnapshot?.let {
-                combatPresentationForLocation(it, combatInput.armedSlots, volleyTimeline.sample(now))
+                combatPresentationForLocation(it, combatInput.armedSlots, frame.activeShots)
             }
             val interactionModel = frameSnapshot?.let(interactionInput::update)
             val interactionLayout = renderer.draw(

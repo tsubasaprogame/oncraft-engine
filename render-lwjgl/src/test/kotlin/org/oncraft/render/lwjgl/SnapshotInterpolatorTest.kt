@@ -28,21 +28,6 @@ class SnapshotInterpolatorTest {
     }
 
     @Test
-    fun `ignores stale sequence`() {
-        // Arrange
-        val interpolator = SnapshotInterpolator(tickNanos = 100)
-        interpolator.offer(snapshot(sequence = 2, x = 10f), nowNanos = 0)
-
-        // Act
-        interpolator.offer(snapshot(sequence = 1, x = 99f), nowNanos = 10)
-        val sampled = interpolator.sample(200)
-
-        // Assert
-        assertEquals(2, sampled?.sequence)
-        assertEquals(10f, sampled?.ships?.single()?.position?.x)
-    }
-
-    @Test
     fun `system switch atomically drops previous scene`() {
         // Arrange
         val interpolator = SnapshotInterpolator()

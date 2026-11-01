@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
 class RenderClient(
     port: Int = 4747,
     private val acknowledgementRetention: Int = 1024,
+    private val snapshotSink: (RenderSnapshot) -> Boolean,
 ) : Closeable {
     init {
         require(acknowledgementRetention > 0) { "acknowledgementRetention must be positive" }
@@ -24,10 +25,6 @@ class RenderClient(
 
     private val socket = Socket(InetAddress.getLoopbackAddress(), port)
     private val writer = socket.getOutputStream().bufferedWriter(Charsets.UTF_8)
-    private val latest = AtomicReference<RenderSnapshot?>()
-
-    @Volatile
-    private var newest: RenderSnapshot? = null
     private val acknowledgementLock = Any()
     private val acknowledgements = LinkedHashMap<String, CommandAck>()
     private val lastError = AtomicReference<RenderProtocolError?>()
@@ -53,13 +50,10 @@ class RenderClient(
 
     private fun accept(snapshot: RenderSnapshot) {
         if (snapshot.schemaVersion != RENDER_SCHEMA_VERSION) return
-        val old = newest
-        if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
-        newest = snapshot
+        if (!snapshotSink(snapshot)) return
         when (lastError.get()?.code) {
             "LOCATION_REFRESH_FAILED", "INTERACTION_REFRESH_FAILED" -> lastError.set(null)
         }
-        latest.set(snapshot)
     }
 
     private fun recordAcknowledgement(ack: CommandAck) {
@@ -72,8 +66,6 @@ class RenderClient(
             }
         }
     }
-
-    fun consumeLatestSnapshot(): RenderSnapshot? = latest.getAndSet(null)
 
     fun ackFor(commandId: String): CommandAck? = synchronized(acknowledgementLock) {
         acknowledgements[commandId]

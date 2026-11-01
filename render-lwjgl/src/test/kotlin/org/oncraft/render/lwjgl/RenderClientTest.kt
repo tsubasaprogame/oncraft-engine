@@ -20,76 +20,48 @@ import kotlin.test.assertNull
 
 class RenderClientTest {
     @Test
-    fun `stale snapshot stays rejected after the newest one was consumed`() {
+    fun `accepted snapshot reaches sink and clears recoverable error`() {
         FakeServer().use { server ->
-            RenderClient(server.port).use { client ->
-                server.send(snapshot(sequence = 2))
-                assertEquals(2, awaitValue { client.consumeLatestSnapshot() }.sequence)
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(RenderProtocolError(code = "LOCATION_REFRESH_FAILED", message = "Unavailable"))
+                awaitValue { client.protocolError() }
+
+                server.send(snapshot(sequence = 1))
+
+                val forwarded = awaitValue {
+                    accepted.peek()?.takeIf { client.protocolError() == null }
+                }
+                assertEquals(1, forwarded.sequence)
+                assertNull(client.protocolError())
+            }
+        }
+    }
+
+    @Test
+    fun `rejected snapshot does not clear recoverable error`() {
+        FakeServer().use { server ->
+            RenderClient(server.port, snapshotSink = { false }).use { client ->
+                server.send(RenderProtocolError(code = "INTERACTION_REFRESH_FAILED", message = "Unavailable"))
+                awaitValue { client.protocolError() }
 
                 server.send(snapshot(sequence = 1))
 
                 Thread.sleep(100)
-                assertNull(client.consumeLatestSnapshot())
+                assertEquals("INTERACTION_REFRESH_FAILED", client.protocolError()?.code)
             }
         }
     }
 
     @Test
-    fun `system switch accepts a new sequence epoch`() {
+    fun `schema mismatch is not forwarded to sink`() {
         FakeServer().use { server ->
-            RenderClient(server.port).use { client ->
-                server.send(snapshot(sequence = 5, systemId = "sol"))
-                assertEquals(5, awaitValue { client.consumeLatestSnapshot() }.sequence)
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use {
+                server.send(snapshot(sequence = 1).copy(schemaVersion = -1))
 
-                server.send(snapshot(sequence = 1, systemId = "alpha"))
-
-                val restored = awaitValue { client.consumeLatestSnapshot() }
-                assertEquals("alpha", restored.systemId)
-                assertEquals(1, restored.sequence)
-            }
-        }
-    }
-
-    @Test
-    fun `location refresh error yields to an authoritative snapshot title`() {
-        FakeServer().use { server ->
-            RenderClient(server.port).use { client ->
-                val feedback = CommandFeedbackReducer()
-                server.send(RenderProtocolError(code = "LOCATION_REFRESH_FAILED", message = "Unavailable"))
-                val protocolError = awaitValue { client.protocolError() }
-                assertEquals(
-                    "OnCraft — ERROR LOCATION_REFRESH_FAILED: Unavailable",
-                    feedback.reduce(emptyList(), protocolError),
-                )
-
-                server.send(snapshot(sequence = 1, systemId = "alpha"))
-
-                val recovered = awaitValue { client.consumeLatestSnapshot() }
-                assertNull(client.protocolError())
-                assertNull(feedback.reduce(emptyList(), client.protocolError()))
-                assertEquals("SPACE", LocationPresentation(recovered).title)
-            }
-        }
-    }
-
-    @Test
-    fun `interaction refresh error yields to an authoritative snapshot title`() {
-        FakeServer().use { server ->
-            RenderClient(server.port).use { client ->
-                val feedback = CommandFeedbackReducer()
-                server.send(RenderProtocolError(code = "INTERACTION_REFRESH_FAILED", message = "Unavailable"))
-                val protocolError = awaitValue { client.protocolError() }
-                assertEquals(
-                    "OnCraft — ERROR INTERACTION_REFRESH_FAILED: Unavailable",
-                    feedback.reduce(emptyList(), protocolError),
-                )
-
-                server.send(snapshot(sequence = 1, systemId = "alpha"))
-
-                val recovered = awaitValue { client.consumeLatestSnapshot() }
-                assertNull(client.protocolError())
-                assertNull(feedback.reduce(emptyList(), client.protocolError()))
-                assertEquals("SPACE", LocationPresentation(recovered).title)
+                Thread.sleep(100)
+                assertNull(accepted.peek())
             }
         }
     }
@@ -97,7 +69,7 @@ class RenderClientTest {
     @Test
     fun `commands acknowledgements and protocol errors cross the socket`() {
         FakeServer().use { server ->
-            RenderClient(server.port).use { client ->
+            RenderClient(server.port, snapshotSink = { true }).use { client ->
                 val command = RenderCommand(
                     commandId = "cmd-1",
                     kind = RenderCommandKind.SET_AUTOPILOT,
@@ -118,7 +90,11 @@ class RenderClientTest {
     @Test
     fun `acknowledgements retain newest bounded window`() {
         FakeServer().use { server ->
-            RenderClient(server.port, acknowledgementRetention = 2).use { client ->
+            RenderClient(
+                server.port,
+                acknowledgementRetention = 2,
+                snapshotSink = { true },
+            ).use { client ->
                 listOf("first", "second", "third").forEach { id ->
                     server.send(CommandAck(commandId = id, accepted = true))
                 }

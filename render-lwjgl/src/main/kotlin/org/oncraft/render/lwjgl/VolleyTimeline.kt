@@ -25,8 +25,6 @@ class VolleyTimeline(private val tickNanos: Long = 33_333_333L) {
     private var shotStates: Map<VolleyShotKey, VolleyShotState> = emptyMap()
 
     fun offer(snapshot: RenderSnapshot, nowNanos: Long) {
-        val old = current
-        if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
         current = snapshot
         val combat = snapshot.combat
         if (combat == null) {

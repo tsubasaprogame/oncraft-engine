@@ -70,11 +70,10 @@ class CombatAudioTimelineTest {
     }
 
     @Test
-    fun `initially dead target and stale sequence do not invent events`() {
+    fun `initially dead target does not invent events`() {
         val calls = mutableListOf<Pair<String, AudioPosition>>()
         val timeline = CombatAudioTimeline(100) { id, position -> calls += id to position }
         timeline.offer(snapshot(2, hullHp = 0), 0)
-        timeline.offer(snapshot(1, hullHp = 0, elapsed = 5, shots = listOf(shot())), 500)
         timeline.sample(1300)
         assertTrue(calls.isEmpty())
 

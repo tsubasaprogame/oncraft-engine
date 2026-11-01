@@ -12,7 +12,6 @@ class SnapshotInterpolator(private val tickNanos: Long = 33_333_333L) {
 
     fun offer(snapshot: RenderSnapshot, nowNanos: Long) {
         val old = current
-        if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
         previous = if (old?.systemId == snapshot.systemId) old else null
         current = snapshot
         receivedAt = nowNanos
