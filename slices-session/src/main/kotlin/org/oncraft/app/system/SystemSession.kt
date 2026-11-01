@@ -118,6 +118,38 @@ class SystemSession(
 
     override val gameTime: GameTime get() = time
 
+    override var landingIntent: org.oncraft.session.api.LandingIntent? = null
+        private set
+    override var pendingPlayerDocking: org.oncraft.session.api.PendingPlayerDocking? = null
+        private set
+
+    override fun requestLanding(targetId: String, approach: Coordinates): OnCraftResult<SystemState> {
+        cancelLanding()
+        if (canLand(targetId)) {
+            val cleared = clearAutopilot()
+            if (cleared is OnCraftResult.Failure) return cleared
+            landingIntent = org.oncraft.session.api.LandingIntent(map.id, targetId, gameTime.tick)
+            pendingPlayerDocking = org.oncraft.session.api.PendingPlayerDocking(map.id, targetId)
+            return OnCraftResult.Success(state)
+        }
+
+        landingIntent = org.oncraft.session.api.LandingIntent(map.id, targetId, gameTime.tick)
+        val result = setAutopilotTarget(approach)
+        if (result is OnCraftResult.Failure) cancelLanding()
+        return result
+    }
+
+    override fun cancelLanding() {
+        landingIntent = null
+        pendingPlayerDocking = null
+    }
+
+    override fun consumePendingPlayerDocking(): org.oncraft.session.api.PendingPlayerDocking? {
+        val result = pendingPlayerDocking
+        pendingPlayerDocking = null
+        return result
+    }
+
     /**
      * Приёмник сообщений о перемещении NPC через границу/прыжок.
      *
@@ -595,6 +627,10 @@ class SystemSession(
             state = flightEngine.tick(state, map)
             if (instanceRegistry != null && worldPhase == WorldPhase.RESOLVING) {
                 processHangarTransitions()
+            }
+            val intent = landingIntent
+            if (intent != null && pendingPlayerDocking == null && canLand(intent.targetId)) {
+                pendingPlayerDocking = org.oncraft.session.api.PendingPlayerDocking(map.id, intent.targetId)
             }
             time = time.advance()
         }
@@ -1256,6 +1292,7 @@ class SystemSession(
      * Очистить автопилот. TD-66: доступно через FlightSession.
      */
     override fun clearAutopilot(): OnCraftResult<SystemState> {
+        cancelLanding()
         val ship = playerShip()
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")

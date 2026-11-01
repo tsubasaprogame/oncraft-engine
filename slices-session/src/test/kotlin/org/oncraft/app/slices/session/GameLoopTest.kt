@@ -9,6 +9,7 @@ import org.oncraft.core.errors.Result
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.ShipCommand
 import org.oncraft.session.api.FlightSession
+import org.oncraft.session.api.PendingPlayerDocking
 import org.oncraft.session.api.WorldPhase
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
@@ -47,6 +48,11 @@ class GameLoopTest {
     ) : FlightSession {
         var tickCalls: Int = 0
             private set
+        var pendingOnTick: Long? = null
+        override var landingIntent: org.oncraft.session.api.LandingIntent? = null
+            private set
+        override var pendingPlayerDocking: PendingPlayerDocking? = null
+            private set
 
         override val map: StarSystem get() = StarSystem(id = "test", name = "Test")
         override val state: SystemState get() = SystemState(systemId = "test", tick = tickValue)
@@ -57,10 +63,26 @@ class GameLoopTest {
         override fun setAutopilotTarget(target: Coordinates): Result<SystemState> = Result.Success(state)
         override fun setAutopilotTargetById(targetId: String): Result<SystemState> = Result.Success(state)
         override fun canLand(targetId: String): Boolean = false
+        override fun requestLanding(targetId: String, approach: Coordinates): Result<SystemState> =
+            Result.Success(state)
+
+        override fun cancelLanding() {
+            landingIntent = null
+            pendingPlayerDocking = null
+        }
+
+        override fun consumePendingPlayerDocking(): PendingPlayerDocking? {
+            val result = pendingPlayerDocking
+            pendingPlayerDocking = null
+            return result
+        }
 
         override fun tick(n: Int): Result<SystemState> {
             tickCalls += n
             tickValue += n
+            if (tickValue == pendingOnTick) {
+                pendingPlayerDocking = PendingPlayerDocking("test", "earth")
+            }
             return Result.Success(state)
         }
 
@@ -255,6 +277,19 @@ class GameLoopTest {
         assertEquals(3, session.tickCalls, "scale 3.0 = 3 тика за один шаг")
         assertEquals(3, calls, "колбэк по одному разу на тик")
         assertEquals(listOf(1L, 2L, 3L), seenTicks, "колбэк видит растущий tick")
+    }
+
+    @Test
+    fun `pending docking stops accelerated batch after completed tick`() {
+        val session = FakeSession()
+        val loop = loopWith(session, scale = 5.0)
+        session.pendingOnTick = 2L
+
+        val ran = loop.runOnce()
+
+        assertEquals(2, ran)
+        assertEquals(2, session.tickCalls)
+        assertEquals(PendingPlayerDocking("test", "earth"), session.pendingPlayerDocking)
     }
 
     @Test
