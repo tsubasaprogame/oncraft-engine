@@ -16,8 +16,10 @@ import org.oncraft.activity.model.FinaleType
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.i18n.Messages
 import org.oncraft.player.model.PlayerState
+import org.oncraft.session.api.quest.QuestCommand
 import org.oncraft.ui.desktop.ActivityDetailScreen
 import org.oncraft.ui.desktop.QuestActivityScreen
+import org.oncraft.ui.desktop.quest.dispatchAtCurrentRevision
 import org.oncraft.ui.desktop.world.AppShellState
 import org.oncraft.ui.desktop.world.NavigationState
 
@@ -98,25 +100,41 @@ internal fun ActivityDetailHost(
                 player?.activities?.isCompleted(activityId) == true &&
                 activity.repeatable != true,
             onAccept = {
-                scope.launch { root.session.activitySlices.accept(activityId) }
+                scope.launch {
+                    root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                        QuestCommand.Accept(id, activity, revision)
+                    }
+                }
             },
             onAbandon = {
                 scope.launch {
-                    root.session.activitySlices.abandon(activityId)
+                    root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                        QuestCommand.Abandon(id, activity, revision)
+                    }
                     navigateTo(returnTo)
                 }
             },
             onToggleTracked = {
-                scope.launch { root.session.activitySlices.toggleTracked(activityId) }
+                scope.launch {
+                    root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                        QuestCommand.ToggleTracked(id, activity, revision)
+                    }
+                }
             },
             onCompleteTurnIn = {
                 scope.launch {
-                    root.session.activitySlices.completeTurnIn(activityId)
+                    root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                        QuestCommand.CompleteTurnIn(id, activity, revision)
+                    }
                     navigateTo(returnTo)
                 }
             },
             onChooseStep = { choiceId ->
-                scope.launch { root.session.activitySlices.chooseStep(activityId, choiceId) }
+                scope.launch {
+                    root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                        QuestCommand.Choose(id, activity, revision, choiceId)
+                    }
+                }
             },
             playerFlags = player?.flags ?: emptySet(),
             // ACTIVITY Фаза 6: значения для подстановки в текст.
@@ -339,7 +357,9 @@ internal fun ActivityDetailHost(
                 root.session.playerEngine.updateActive { state ->
                     state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
                 }
-                root.session.activitySlices.accept(activityId)
+                root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                    QuestCommand.Accept(id, activity, revision)
+                }
             }
         },
         onChooseChoice = { choiceId ->
@@ -366,7 +386,11 @@ internal fun ActivityDetailHost(
                 }
             }
 
-            scope.launch { root.session.activitySlices.chooseStep(activityId, choiceId) }
+            scope.launch {
+                root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                    QuestCommand.Choose(id, activity, revision, choiceId)
+                }
+            }
         },
         onBack = {
             finaleResult = null
@@ -381,7 +405,9 @@ internal fun ActivityDetailHost(
         },
         onAbandon = {
             scope.launch {
-                root.session.activitySlices.abandon(activityId)
+                root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                    QuestCommand.Abandon(id, activity, revision)
+                }
                 root.session.playerEngine.updateActive { state ->
                     state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
                 }
@@ -389,7 +415,11 @@ internal fun ActivityDetailHost(
             }
         },
         onToggleTracked = {
-            scope.launch { root.session.activitySlices.toggleTracked(activityId) }
+            scope.launch {
+                root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                    QuestCommand.ToggleTracked(id, activity, revision)
+                }
+            }
         },
         onConfirmSocial = { targetId, action ->
             scope.launch {
@@ -421,7 +451,9 @@ internal fun ActivityDetailHost(
         // правильный: это решает сама игра через `outcome()`.
         onCompleteMinigame = { outcome ->
             scope.launch {
-                root.session.activitySlices.completeMinigame(activityId, outcome)
+                root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                    QuestCommand.CompleteMinigame(id, activity, revision, outcome)
+                }
             }
         },
     )
