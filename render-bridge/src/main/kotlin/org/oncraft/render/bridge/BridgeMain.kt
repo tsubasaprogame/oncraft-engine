@@ -67,6 +67,7 @@ fun main() = runBlocking {
             activityRegistry = root.registry.activity,
         ),
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
+        locationTransitions = root.session.locationTransitions,
     )
     startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
     server.start()
@@ -97,6 +98,7 @@ fun main() = runBlocking {
             runtime.drainCommands()
             delay(TickConfig.LOGIC_INTERVAL_MS)
             loop.runOnce()
+            runtime.completePendingLanding()
         }
     } finally {
         cleanup()

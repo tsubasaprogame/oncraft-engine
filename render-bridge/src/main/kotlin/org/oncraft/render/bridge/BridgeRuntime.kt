@@ -1,5 +1,6 @@
 package org.oncraft.render.bridge
 
+import org.oncraft.app.slices.session.location.LocationTransitionService
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderSnapshot
@@ -13,6 +14,7 @@ class BridgeRuntime(
     private val locationProvider: LocationSnapshotProvider? = null,
     private val interactionProvider: InteractionSnapshotProvider? = null,
     private val snapshotTransform: (RenderSnapshot) -> RenderSnapshot = { it },
+    private val locationTransitions: LocationTransitionService? = null,
 ) {
     private var locationRefreshRetry = false
     private var interactionRefreshRetry = false
@@ -41,7 +43,7 @@ class BridgeRuntime(
 
     fun publishSnapshot() {
         if (locationRefreshRetry || interactionRefreshRetry) return
-        val pending = gate.pendingLanding()?.let { RenderLanding(it.targetId, it.requestTick) }
+        val pending = session.landingIntent?.let { RenderLanding(it.targetId, it.startedAtTick) }
         server.publish(
             snapshotTransform(
                 mapper.map(
@@ -54,14 +56,30 @@ class BridgeRuntime(
         )
     }
 
+    suspend fun completePendingLanding() {
+        val transitions = locationTransitions ?: return
+        val pending = session.pendingPlayerDocking ?: return
+        transitions.completeLanding(pending.targetId)
+        if (locationProvider != null) {
+            val error = locationProvider.refresh(session)
+            if (error != null) {
+                locationRefreshRetry = true
+                server.sendError(error)
+                return
+            }
+            locationRefreshRetry = false
+        }
+        publishSnapshot()
+    }
+
     suspend fun drainCommands() {
         val interactionBefore = interactionProvider?.current()
         val interactionRetried = interactionRefreshRetry
-        val landingInvalidated = gate.consumeLandingInvalidation()
-        val pendingBefore = gate.pendingLanding()
+        val landingBefore = session.landingIntent to session.pendingPlayerDocking
         val acknowledgements = gate.drain(session)
         acknowledgements.forEach(server::sendAck)
-        val pendingChanged = landingInvalidated || pendingBefore != gate.pendingLanding()
+        val landingAfter = session.landingIntent to session.pendingPlayerDocking
+        val pendingChanged = landingBefore != landingAfter
         val acceptedLocation = acknowledgements.any {
             it.accepted && gate.isLocationCommand(it.commandId)
         }
