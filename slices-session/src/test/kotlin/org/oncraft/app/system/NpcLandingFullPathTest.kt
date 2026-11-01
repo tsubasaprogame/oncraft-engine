@@ -105,4 +105,82 @@ class NpcLandingFullPathTest {
         val loc = runTrader(distance = 120, ticks = 30)
         assertTrue(loc is InstanceLocation.InHangar, "trader must land from 120 units, got $loc")
     }
+
+    @Test
+    fun `trader inside zone lands on the first domain tick`() {
+        val (session, registry) = sessionWithGoal(
+            start = Coordinates(540, 500),
+            goal = NpcGoal.TravelTo("station_alpha", initialDistance = 40.0),
+        )
+        session.startTurn().getOrThrow()
+
+        session.tick(1).getOrThrow()
+
+        val location = registry.byId("trader_001")!!.location
+        assertTrue(location is InstanceLocation.InHangar, "expected immediate hangar, got $location")
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.WaitInHangar)
+    }
+
+    @Test
+    fun `legacy landing inside zone ignores future until tick`() {
+        val (session, registry) = sessionWithGoal(
+            start = Coordinates(540, 500),
+            goal = NpcGoal.Landing("station_alpha", untilTick = 9999),
+        )
+        session.startTurn().getOrThrow()
+
+        session.tick(1).getOrThrow()
+
+        val location = registry.byId("trader_001")!!.location
+        assertTrue(location is InstanceLocation.InHangar, "expected immediate hangar, got $location")
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.WaitInHangar)
+    }
+
+    @Test
+    fun `legacy dock at outside zone resumes travel without disappearing`() {
+        val (session, registry) = sessionWithGoal(
+            start = Coordinates(700, 500),
+            goal = NpcGoal.DockAt(
+                "station_alpha",
+                reason = org.oncraft.world.model.DockReason.TRADE,
+            ),
+        )
+        session.startTurn().getOrThrow()
+
+        session.tick(1).getOrThrow()
+
+        assertTrue(registry.byId("trader_001")!!.location is InstanceLocation.InSystem)
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.TravelTo)
+        assertTrue(session.state.findShip("trader_001") != null)
+    }
+
+    private fun sessionWithGoal(
+        start: Coordinates,
+        goal: NpcGoal,
+    ): Pair<SystemSession, InstanceRegistry> {
+        val registry = InstanceRegistry()
+        registry.add(
+            PersistentInstance(
+                instanceId = "trader_001",
+                blueprintId = "trader_template",
+                factionId = "merchants",
+                location = InstanceLocation.InSystem("test_system", start),
+                state = InstanceState.ALIVE,
+            ),
+        )
+        registry.updateState(
+            "trader_001",
+            NpcState(role = NpcRole.TRADER, goal = goal),
+        )
+        val session = SystemSession(
+            map = system(),
+            playerShipId = "player",
+            initialState = SystemState(
+                systemId = "test_system",
+                ships = mapOf("trader_001" to ship("trader_001", start)),
+            ),
+            instanceRegistry = registry,
+        )
+        return session to registry
+    }
 }

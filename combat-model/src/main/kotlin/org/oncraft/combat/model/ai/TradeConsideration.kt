@@ -1,17 +1,16 @@
 package org.oncraft.combat.model.ai
 
-import org.oncraft.combat.model.NpcBehavior
 import org.oncraft.world.model.DockReason
 import org.oncraft.world.model.NpcGoal
 import kotlin.math.sqrt
 
 /**
- * TD-81 (этап 6.2): порт торговой логики из `NpcBehavior.decideTrader` (1:1, без улучшений).
+ * Торговые решения NPC.
  *
  * Воспроизводит переходы (когда flee не активен):
  *  - `Idle → TravelTo` (цель из hangarObjectIds, + initialDistance);
  *  - `TravelTo → DockAt` (при dist < LANDING_ZONE_RADIUS) / фиксация initialDistance;
- *  - `DockAt → Landing` (untilTick = tick + HANGAR_LANDING_TICKS);
+ *  - `DockAt` сохраняется до завершения посадки доменной сессией;
  *  - `WaitAt → TravelTo` (другая цель) / продление WaitAt, если других нет;
  *  - `Landing/WaitInHangar/Takeoff` — pass-through (управляет SystemSession);
  *  - прочее (в т.ч. FleeFrom, когда угрозы нет) → новая цель TravelTo.
@@ -97,10 +96,8 @@ object TradeConsideration : Consideration {
                 }
             }
 
-            is NpcGoal.DockAt ->
-                NpcGoal.Landing(goal.stationId, untilTick = ctx.tick + NpcBehavior.HANGAR_LANDING_TICKS)
-
-            is NpcGoal.Landing -> goal
+            is NpcGoal.DockAt -> goal
+            is NpcGoal.Landing -> goal // только совместимость старых сохранений
             is NpcGoal.WaitInHangar -> goal
             is NpcGoal.Takeoff -> goal
 
