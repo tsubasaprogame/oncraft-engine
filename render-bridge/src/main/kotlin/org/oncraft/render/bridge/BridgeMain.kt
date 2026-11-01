@@ -1,0 +1,92 @@
+package org.oncraft.render.bridge
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
+import org.oncraft.app.slices.root.RootSlices
+import org.oncraft.app.slices.session.GameLoop
+import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.galaxy.model.Galaxy
+import org.oncraft.tick.model.TickConfig
+import java.util.concurrent.atomic.AtomicBoolean
+
+fun main() = runBlocking {
+    val root = RootSlices.bootstrap(emptyArray())
+    val galaxy = root.content.galaxySource.load().getOrThrow()
+    val systemId = System.getProperty("oncraft.systemId") ?: galaxy.startSystemId
+    val session = root.session.sessionLoader(systemId)
+        ?: error("System not found: $systemId")
+    startNearLandingTarget(session, System.getProperty("oncraft.render.startNear"))
+    val gate = CommandGate(
+        locationTransitions = root.session.locationTransitions,
+        interactions = root.session.interactions,
+        galaxy = root.domain.galaxyEngine,
+    )
+    val server = RenderTcpServer(
+        port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
+        onCommand = gate::submit,
+    )
+    val benchmarkShipCount = BenchmarkScene.parseShipCount(System.getProperty("oncraft.render.shipCount"))
+    val runtime = BridgeRuntime(
+        session,
+        SnapshotMapper(
+            weaponResolver = root.session.moduleWeaponResolver,
+            moduleDurability = { instanceId ->
+                val active = (runBlocking { root.session.playerEngine.current() } as?
+                    org.oncraft.core.errors.Result.Success)
+                    ?.value as? org.oncraft.player.model.PlayerState.Active
+                active?.inventory?.find(instanceId)?.durability
+            },
+        ),
+        gate,
+        server,
+        locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
+        interactionProvider = InteractionSnapshotProvider(
+            interactions = root.session.interactions,
+            activities = root.session.activitySlices,
+            players = root.session.playerEngine,
+            dialogues = root.domain.dialogueEngine,
+            galaxy = root.domain.galaxyEngine,
+            activityRegistry = root.registry.activity,
+        ),
+        snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
+    )
+    startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
+    server.start()
+    runtime.initialize()
+
+    val loop = GameLoop(
+        tickSource = { root.session.sessionLoader(systemId) },
+        isPaused = { false },
+        timeScale = { 1.0 },
+        onTick = { runtime.publishSnapshot() },
+        onWorldTick = { current, tick ->
+            root.session.aggregateTicker.tick(tick)
+            root.session.tickReputationDecay(current.gameTime.totalHours.toLong())
+        },
+    )
+    val cleaned = AtomicBoolean(false)
+    val cleanup = {
+        if (cleaned.compareAndSet(false, true)) {
+            loop.stop()
+            server.close()
+            root.session.close()
+        }
+    }
+    Runtime.getRuntime().addShutdownHook(Thread(cleanup, "render-bridge-shutdown"))
+    println("OnCraft headless bridge: system=$systemId, loopback port=${server.localPort}")
+    try {
+        while (currentCoroutineContext().isActive) {
+            runtime.drainCommands()
+            delay(TickConfig.LOGIC_INTERVAL_MS)
+            loop.runOnce()
+        }
+    } finally {
+        cleanup()
+    }
+}
+
+internal suspend fun startBridgeGalaxy(galaxy: Galaxy, galaxyEngine: GalaxyEngineAPI) {
+    galaxyEngine.start(galaxy).getOrThrow()
+}

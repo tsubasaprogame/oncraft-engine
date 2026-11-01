@@ -1,0 +1,86 @@
+{
+  "statSchema": {
+    "defaultThreshold": 50,
+    "defaultPersonalFailBelow": 25,
+    "skewedMin": 25,
+    "skewedMax": 49,
+    "teamThresholds": {
+      "1": 240,
+      "2": 440,
+      "3": 690,
+      "4": 400
+    },
+    "active": [
+      "stability",
+      "speed",
+      "compat"
+    ],
+    "parameters": [
+      {
+        "id": "stability",
+        "name": "Стабильность",
+        "icon": "1",
+        "displayOrder": 1,
+        "start": 15,
+        "visibleFromDay": 1
+      },
+      {
+        "id": "speed",
+        "name": "Скорость",
+        "icon": "2",
+        "displayOrder": 2,
+        "start": 15,
+        "visibleFromDay": 3
+      },
+      {
+        "id": "compat",
+        "name": "Совместимость",
+        "icon": "3",
+        "displayOrder": 3,
+        "start": 15,
+        "visibleFromDay": 3
+      }
+    ]
+  },
+  "resourceSchema": {
+    "resources": [
+      {
+        "id": "energy",
+        "name": "Energy",
+        "icon": "E",
+        "kind": "RESOURCE",
+        "displayOrder": 1,
+        "start": 100,
+        "max": 100,
+        "min": 0
+      },
+      {
+        "id": "burnout",
+        "name": "Burnout",
+        "icon": "F",
+        "kind": "RESOURCE",
+        "displayOrder": 2,
+        "start": 0,
+        "max": 200,
+        "min": 0
+      },
+      {
+        "id": "bid",
+        "name": "Bid",
+        "icon": "B",
+        "kind": "MODIFIER",
+        "displayOrder": 3,
+        "start": 20
+      }
+    ]
+  },
+  "statRollSpec": {
+    "dieSize": 20,
+    "minBonus": 8,
+    "maxBonus": 18,
+    "critMin": 19,
+    "critBonus": 25,
+    "failMax": 2,
+    "failPenalty": -5
+  }
+}

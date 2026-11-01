@@ -1,0 +1,40 @@
+{
+  "id": "choice_smoke_test",
+  "kind": "WORK",
+  "title": "Choice Smoke Test",
+  "description": "Тест CHOICE-механики: выбери путь — получишь разную награду.",
+  "authorLines": {
+    "d1": "первое сообщение. если ты это читаешь — я не успел.",
+    "d1.lies": "я вижу тебя. впервые.",
+    "d1.truth": "я вижу тебя. впервые."
+  },
+  "steps": [
+    {
+      "id": "start",
+      "day": 1,
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "a", "text": "Левый путь (+100 cr)", "nextStepId": "left" },
+        { "id": "b", "text": "Правый путь (+50 cr)", "nextStepId": "right" }
+      ]
+    },
+    {
+      "id": "left",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
+      "onComplete": [{ "type": "GIVE_CREDITS", "amount": 100 }]
+    },
+    {
+      "id": "right",
+      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
+      "onComplete": [{ "type": "GIVE_CREDITS", "amount": 50 }]
+    }
+  ],
+  "reward": { "credits": 0 },
+  "source": "STATION",
+  "giverFacilityId": "earth_bar",
+  "giverNpcId": "barkeeper",
+  "repeatable": true,
+  "version": 1,
+  "hidden": true,
+  "tags": ["test", "choice"]
+}

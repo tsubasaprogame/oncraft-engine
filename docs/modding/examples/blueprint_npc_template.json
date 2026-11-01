@@ -1,0 +1,67 @@
+{
+  "id": "TEMPLATE_NPC",
+  "kind": "NPC",
+  "name": "Template NPC",
+  "description": "A template NPC character",
+  "faction": "neutral",
+  "level": 1,
+  "coordinates": {
+    "x": 0,
+    "y": 0
+  },
+  "pilot": {
+    "name": "Template Pilot",
+    "voiceProfile": "male_human_1",
+    "reputation": 0
+  },
+  "stats": {
+    "hp": 100,
+    "attack": 10,
+    "defense": 5,
+    "speed": 5
+  },
+  "statsTemplate": {
+    "hp": 100,
+    "attack": 10,
+    "defense": 5,
+    "speed": 5
+  },
+  "inventory": [
+    {
+      "templateId": "item_template_id",
+      "count": 1
+    }
+  ],
+  "voiceProfile": "male_human_1",
+  "dialogue": {
+    "voiceProfile": "male_human_1",
+    "greeting": "Hello, traveler!"
+  },
+  "notes": {
+    "id": "Unique NPC ID",
+    "kind": "Always 'NPC'",
+    "name": "Display name",
+    "description": "NPC description",
+    "faction": "Faction ID (neutral, pirates, alliance, etc.)",
+    "level": "NPC level (1-100)",
+    "coordinates": "Initial position (x, y)",
+    "pilot": {
+      "name": "Pilot name",
+      "voiceProfile": "Voice profile ID (male_human_1, female_human_1, etc.)",
+      "reputation": "Initial reputation"
+    },
+    "stats": {
+      "hp": "Hit points",
+      "attack": "Attack power",
+      "defense": "Defense value",
+      "speed": "Speed stat"
+    },
+    "statsTemplate": "Same as stats (used for templates)",
+    "inventory": "Items carried by NPC",
+    "voiceProfile": "Voice profile for dialogue",
+    "dialogue": {
+      "voiceProfile": "Voice profile",
+      "greeting": "First line of dialogue"
+    }
+  }
+}

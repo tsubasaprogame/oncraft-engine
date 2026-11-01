@@ -1,0 +1,13 @@
+{
+  "id": "fuel_tank_mk3",
+  "name": "Fuel Tank Mk III",
+  "description": "High-capacity fuel storage. +40 max fuel.",
+  "type": "FUEL",
+  "mass": 15,
+  "tier": 3,
+  "hp": 20,
+  "energyCost": 0,
+  "basePrice": 350,
+  "stats": { "maxFuel": 40 },
+  "image": null
+}

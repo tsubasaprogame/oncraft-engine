@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "food",
+  "name": "Food",
+  "description": "Standard rations.",
+  "category": "commodity",
+  "weight": 1.0,
+  "value": 20,
+  "stats": {}
+}

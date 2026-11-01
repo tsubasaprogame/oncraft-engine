@@ -1,0 +1,9 @@
+{
+  "id": "independents",
+  "name": "Independents",
+  "description": "Free systems. No central allegiance.",
+  "startingReputation": 0,
+  "hostileTo": [],
+  "alliedTo": [],
+  "aiProfile": "trader_cautious"
+}

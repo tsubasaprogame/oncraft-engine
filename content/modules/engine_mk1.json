@@ -1,0 +1,13 @@
+{
+  "id": "engine_mk1",
+  "name": "Engine Mk I",
+  "description": "Basic ion engine. +1 speed, +1 accel, +1 turn.",
+  "type": "ENGINE",
+  "mass": 5,
+  "tier": 1,
+  "hp": 15,
+  "energyCost": 1,
+  "basePrice": 100,
+  "stats": { "speed": 1, "accel": 1, "turn": 1 },
+  "image": null
+}

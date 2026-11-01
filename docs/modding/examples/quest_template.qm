@@ -1,0 +1,98 @@
+# Quest Template
+# Format: .qm (Quest Markup)
+# Parser: :parser-qm module
+# Usage: start <filename>.qm
+
+# ============================================================================
+# QUEST DEFINITION
+# ============================================================================
+
+quest_id: TEMPLATE_QUEST
+title: Template Quest
+description: A template quest for creating new quests
+
+# ============================================================================
+# PARAMETERS
+# ============================================================================
+# Available parameter types: STRING, NUMBER, BOOLEAN
+# Parameters are accessible in conditions and commands
+
+parameter id: "player_level" type: NUMBER initial: 1
+parameter id: "main_target" type: STRING initial: "default"
+parameter id: "is_allied" type: BOOLEAN initial: false
+
+# ============================================================================
+# LOCATIONS
+# ============================================================================
+# Each location has a state ID and associated data
+
+location id: "start"
+    name: "Starting Point"
+    description: "Where the quest begins"
+    
+    # Parameters available at this location
+    param player_level = 1
+    param main_target = "default"
+
+location id: "middle"
+    name: "Middle Location"
+    description: "Quest progression point"
+    
+    param player_level = 5
+    param main_target = "intermediate"
+
+location id: "end"
+    name: "Quest Complete"
+    description: "Quest finished successfully"
+    
+    param player_level = 10
+    param main_target = "completed"
+
+# ============================================================================
+# TRANSITIONS
+# ============================================================================
+# Transitions connect locations and define quest flow
+# Format: transition <id> from <source> to <target> [condition]
+
+transition "continue" from "start" to "middle"
+    # Condition is optional - if present, transition only available when true
+    # Conditions use formula syntax: hp > 50, credits >= 1000, etc.
+    # Available parameters: player_level, main_target, is_allied
+    
+    # Display text shown to player
+    text: "Proceed to the next location?"
+    
+    # Commands executed when transition is chosen
+    command set_param player_level = 5
+    command set_param main_target = "intermediate"
+
+transition "abandon" from "start" to "end"
+    # Abandon quest path
+    text: "Abandon quest?"
+    command set_param main_target = "abandoned"
+
+transition "complete" from "middle" to "end"
+    # Complete quest path
+    text: "Complete the quest?"
+    command set_param player_level = 10
+    command set_param main_target = "completed"
+
+# ============================================================================
+# CONDITIONS (Optional - for advanced quests)
+# ============================================================================
+# Conditions can be added to transitions to gate progress
+# Examples:
+#   - hp > 50 (player health > 50)
+#   - credits >= 1000 (player has at least 1000 credits)
+#   - is_allied == true (player is allied)
+#   - player_level >= 5 (player level at least 5)
+
+# ============================================================================
+# NOTES
+# ============================================================================
+# - Each location must have a unique ID
+# - Transitions must reference valid location IDs
+# - Parameters are shared across all locations
+# - Commands execute immediately when transition is chosen
+# - Use "set_param" to update parameter values
+# - Quest ends when player reaches a location with no outgoing transitions

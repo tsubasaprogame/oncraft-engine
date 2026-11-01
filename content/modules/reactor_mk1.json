@@ -1,0 +1,12 @@
+{
+  "id": "reactor_mk1",
+  "name": "Reactor Mk I",
+  "description": "Compact power core. Supplies energy so weapons and shields can fire.",
+  "type": "REACTOR",
+  "mass": 8,
+  "tier": 1,
+  "hp": 20,
+  "energyCost": 0,
+  "basePrice": 150,
+  "stats": { "energyCapacity": 15 }
+}

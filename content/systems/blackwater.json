@@ -1,0 +1,77 @@
+{
+  "id": "blackwater",
+  "name": "Blackwater",
+  "description": "A forgotten outpost at the edge of the mapped sectors. Dark nebulae obscure navigation. Pirate hideouts and desperate survivors share the void. The last system on the chart - and the first place people disappear.",
+  "starClass": "M",
+  "galaxyCoordinates": { "x": 12.0, "y": 0.5 },
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    {
+      "id": "bw_station",
+      "name": "Blackwater Station",
+      "type": "ICE",
+      "description": "A decaying orbital platform held together by weld-seals and desperation. The only habitable structure for light-years. The bar is open. It is always open.",
+      "population": 2000,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 35,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 140.0, "periodTicks": 2200,
+        "phase0": 0.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "bw_spaceport", "name": "Docking Ring",  "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "bw_bar",       "name": "The Last Drop", "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true },
+        { "id": "bw_market",    "name": "Scrap Counter", "type": "MARKET",    "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
+      "id": "bw_ice",
+      "name": "Blackwater Ice",
+      "type": "ICE",
+      "description": "Frozen dwarf planet. Subsurface oceans detected. No official presence, no unofficial either - too far, too cold, too quiet.",
+      "population": 0,
+      "coordinates": { "x": 200, "y": 800 },
+      "radius": 45,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 280.0, "periodTicks": 7000,
+        "phase0": 2.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "bi_spaceport", "name": "Frozen Landing", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
+      "id": "bw_ruin",
+      "name": "Blackwater Ruin",
+      "type": "ROCKY",
+      "description": "Abandoned mining colony. Evacuated fifty years ago, cause never stated. Lights still flicker in the deep shafts. Nobody goes down there.",
+      "population": 0,
+      "coordinates": { "x": 700, "y": 300 },
+      "radius": 40,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 400.0, "periodTicks": 14000,
+        "phase0": 4.5, "clockwise": false
+      },
+      "facilities": [
+        { "id": "bwr_dock", "name": "Silent Dock", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": []
+    }
+  ],
+  "jumpPoints": [
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "bw_platform", "coordinates": { "x": 700, "y": 300 }, "radius": 20 }
+  ],
+  "asteroidFields": [
+    { "id": "af_debris", "center": { "x": 300, "y": 200 }, "radius": 180, "dangerLevel": 3 },
+    { "id": "af_ice",    "center": { "x": 800, "y": 800 }, "radius": 120, "dangerLevel": 1 }
+  ]
+}

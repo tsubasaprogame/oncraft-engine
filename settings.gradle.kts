@@ -1,0 +1,84 @@
+rootProject.name = "oncraft"
+
+include(":core")
+include(":entity-model")
+include(":template-model")
+include(":item-model")
+include(":event-model")
+include(":event-engine")
+include(":inventory-model")
+include(":character-model")
+include(":ship-model")
+include(":blueprint-model")
+include(":space-model")
+include(":system-state")
+include(":tick-model")
+include(":replay-model")
+include(":flight-engine")
+include(":blueprint-engine")
+include(":i18n")
+include(":formula")
+include(":galaxy-model")
+include(":galaxy-engine")
+include(":player-model")
+include(":player-engine")
+include(":multiplayer-model")
+include(":multiplayer-engine")
+include(":save-model")
+include(":app")
+include(":dialogue-model")
+include(":dialogue-engine")
+include(":world-model")
+include(":world-engine")
+include(":reputation-model")
+include(":reputation-engine")
+include(":faction-model")
+include(":content-validator")
+include(":ui-desktop")
+include(":combat-model")
+include(":combat-engine")
+include(":audio-engine")
+include(":audio-openal")
+
+// TD-6c: session API
+include(":session-api")
+
+// TD-6c: slices
+include(":slices-core")
+include(":slices-content")
+include(":slices-registry")
+include(":slices-domain")
+include(":slices-player")
+include(":slices-session")
+include(":slices-root")
+
+// TD-21: Activities
+include(":activity-model")
+include(":stat-model")
+include(":stat-engine")
+include(":social-model")
+include(":social-engine")
+include(":social-model")
+include(":social-engine")
+include(":market-model")
+include(":market-engine")
+include(":activity-engine")
+
+// ACTIVITY Фаза 1: KSP-каталог примитивов.
+// Три модуля:
+//   :primitive-annotation    — чистая аннотация @PrimitiveDoc (без тестов, без KSP)
+//   :primitive-catalog       — PrimitiveEntry + тесты каталога
+//   :primitive-catalog-ksp   — KSP-процессор
+include(":primitive-annotation")
+include(":primitive-catalog")
+include(":primitive-catalog-ksp")
+
+// ACTIVITY Фаза 5: мини-игры как отдельный слой.
+// Контракт (Minigame) и игры (BomberGame) не зависят ни от UI,
+// ни от :activity-model — проверяется LayerRulesTest.
+include(":minigame-model")
+
+// Внешний рендер: контракт без доменных и UI-зависимостей.
+include(":render-api")
+include(":render-bridge")
+include(":render-lwjgl")

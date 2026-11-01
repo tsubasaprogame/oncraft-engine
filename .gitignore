@@ -1,0 +1,62 @@
+.gradle/
+build/
+.kotlin/
+!gradle/wrapper/gradle-wrapper.jar
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+.vscode/
+.DS_Store
+Thumbs.db
+*.class
+*.jar
+*.war
+*.ear
+*.kotlin_builtins
+*.log
+
+# Runtime saves
+saves/
+
+# IDE gigaCode
+.idea/gigaCode/
+
+# TD-52 ext: временные скрипты отладки
+*.ps1
+!gradlew*.ps1
+
+# IDE
+.gigaide/
+
+# Служебные папки инструментов (не часть проекта)
+.veai/
+.gigacode_vsc/
+
+# Скриншоты отладки
+screenshot*.png
+ship_screen.png
+capture*.png
+
+# Стилевые референсы автора (личные документы, не игровой контент)
+content/assets/example/
+*.docx
+
+# Исходники графики: в репозитории нужны только готовые PNG
+*.psd
+*.aseprite
+*.ase
+*.xcf
+*.blend
+
+# Черновики автора рядом с ассетами (проверка — готовые листы в sprait/)
+content/assets/sprait/**/Half Sized/
+
+.gigacode_vsc/
+.gigaide/
+
+ui-desktop-err.txt
+ui-desktop-log.txt
+
+*.zip

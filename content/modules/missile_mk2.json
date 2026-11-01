@@ -1,0 +1,24 @@
+{
+  "id": "missile_mk2",
+  "name": "Missile Mk II",
+  "description": "Heavier warhead. 30 damage.",
+  "type": "WEAPON",
+  "mass": 10,
+  "tier": 2,
+  "hp": 5,
+  "energyCost": 2,
+  "basePrice": 200,
+  "stats": {},
+  "image": null,
+  "weaponSpec": {
+    "damage": 30,
+    "range": 80,
+    "fireRate": 1,
+    "projectileSpeed": 8,
+    "initiative": 3,
+    "critSystemBias": 0.0,
+    "autoRetarget": false,
+    "damageType": "EXPLOSIVE",
+    "overdriveEffect": null
+  }
+}

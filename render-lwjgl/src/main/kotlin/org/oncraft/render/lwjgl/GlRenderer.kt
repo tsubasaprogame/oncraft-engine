@@ -1,0 +1,362 @@
+package org.oncraft.render.lwjgl
+
+import org.joml.Math
+import org.joml.Matrix4f
+import org.joml.Vector3f
+import org.lwjgl.glfw.GLFWErrorCallback
+import org.lwjgl.opengl.GL
+import org.lwjgl.system.MemoryStack
+import org.oncraft.render.api.RenderBodyKind
+import org.oncraft.render.api.RenderLocationKind
+import org.oncraft.render.api.RenderSnapshot
+import java.io.Closeable
+import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR
+import org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR
+import org.lwjgl.glfw.GLFW.GLFW_FALSE
+import org.lwjgl.glfw.GLFW.GLFW_OPENGL_CORE_PROFILE
+import org.lwjgl.glfw.GLFW.GLFW_OPENGL_FORWARD_COMPAT
+import org.lwjgl.glfw.GLFW.GLFW_OPENGL_PROFILE
+import org.lwjgl.glfw.GLFW.GLFW_RESIZABLE
+import org.lwjgl.glfw.GLFW.GLFW_TRUE
+import org.lwjgl.glfw.GLFW.GLFW_VISIBLE
+import org.lwjgl.glfw.GLFW.glfwCreateWindow
+import org.lwjgl.glfw.GLFW.glfwDefaultWindowHints
+import org.lwjgl.glfw.GLFW.glfwDestroyWindow
+import org.lwjgl.glfw.Callbacks.glfwFreeCallbacks
+import org.lwjgl.glfw.GLFW.glfwGetFramebufferSize
+import org.lwjgl.glfw.GLFW.glfwGetWindowSize
+import org.lwjgl.glfw.GLFW.glfwInit
+import org.lwjgl.glfw.GLFW.glfwMakeContextCurrent
+import org.lwjgl.glfw.GLFW.glfwPollEvents
+import org.lwjgl.glfw.GLFW.glfwSetWindowShouldClose
+import org.lwjgl.glfw.GLFW.glfwShowWindow
+import org.lwjgl.glfw.GLFW.glfwSwapBuffers
+import org.lwjgl.glfw.GLFW.glfwSwapInterval
+import org.lwjgl.glfw.GLFW.glfwTerminate
+import org.lwjgl.glfw.GLFW.glfwWindowHint
+import org.lwjgl.glfw.GLFW.glfwWindowShouldClose
+import org.lwjgl.opengl.GL33C.GL_COLOR_BUFFER_BIT
+import org.lwjgl.opengl.GL33C.GL_COMPILE_STATUS
+import org.lwjgl.opengl.GL33C.GL_DEPTH_BUFFER_BIT
+import org.lwjgl.opengl.GL33C.GL_DEPTH_TEST
+import org.lwjgl.opengl.GL33C.GL_ELEMENT_ARRAY_BUFFER
+import org.lwjgl.opengl.GL33C.GL_FALSE
+import org.lwjgl.opengl.GL33C.GL_FLOAT
+import org.lwjgl.opengl.GL33C.GL_FRAGMENT_SHADER
+import org.lwjgl.opengl.GL33C.GL_LINK_STATUS
+import org.lwjgl.opengl.GL33C.GL_STATIC_DRAW
+import org.lwjgl.opengl.GL33C.GL_TRIANGLES
+import org.lwjgl.opengl.GL33C.GL_UNSIGNED_INT
+import org.lwjgl.opengl.GL33C.GL_VERTEX_SHADER
+import org.lwjgl.opengl.GL33C.glAttachShader
+import org.lwjgl.opengl.GL33C.glBindBuffer
+import org.lwjgl.opengl.GL33C.glBindVertexArray
+import org.lwjgl.opengl.GL33C.glBufferData
+import org.lwjgl.opengl.GL33C.glClear
+import org.lwjgl.opengl.GL33C.glClearColor
+import org.lwjgl.opengl.GL33C.glCompileShader
+import org.lwjgl.opengl.GL33C.glCreateProgram
+import org.lwjgl.opengl.GL33C.glCreateShader
+import org.lwjgl.opengl.GL33C.glDeleteBuffers
+import org.lwjgl.opengl.GL33C.glDeleteProgram
+import org.lwjgl.opengl.GL33C.glDeleteShader
+import org.lwjgl.opengl.GL33C.glDeleteVertexArrays
+import org.lwjgl.opengl.GL33C.glDrawElements
+import org.lwjgl.opengl.GL33C.glEnable
+import org.lwjgl.opengl.GL33C.glEnableVertexAttribArray
+import org.lwjgl.opengl.GL33C.glGenBuffers
+import org.lwjgl.opengl.GL33C.glGenVertexArrays
+import org.lwjgl.opengl.GL33C.glGetProgramInfoLog
+import org.lwjgl.opengl.GL33C.glGetProgrami
+import org.lwjgl.opengl.GL33C.glGetShaderInfoLog
+import org.lwjgl.opengl.GL33C.glGetShaderi
+import org.lwjgl.opengl.GL33C.glGetUniformLocation
+import org.lwjgl.opengl.GL33C.glLinkProgram
+import org.lwjgl.opengl.GL33C.glShaderSource
+import org.lwjgl.opengl.GL33C.glUniform3f
+import org.lwjgl.opengl.GL33C.glUniformMatrix4fv
+import org.lwjgl.opengl.GL33C.glUseProgram
+import org.lwjgl.opengl.GL33C.glVertexAttribPointer
+import org.lwjgl.opengl.GL33C.glViewport
+
+/** OpenGL owner. Construct and call every method from the GLFW render thread only. */
+class GlRenderer(width: Int, height: Int) : Closeable {
+    val window: Long
+
+    private val program: Int
+    private val cube: GpuMesh
+    private val sphere: GpuMesh
+    private val combatOverlay: CombatGlOverlay
+    private val locationOverlay: LocationGlOverlay
+    private val interactionOverlay: InteractionGlOverlay
+    private val modelLocation: Int
+    private val viewLocation: Int
+    private val projectionLocation: Int
+    private val colorLocation: Int
+    private val lightDirectionLocation: Int
+    private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
+        FrameBenchmark(
+            p95LimitNanos = RenderOptions.p95LimitNanos(System.getProperty("oncraft.render.maxP95Ms")),
+        )
+    } else {
+        null
+    }
+    private var closed = false
+
+    init {
+        val errorCallback = GLFWErrorCallback.createPrint(System.err).set()
+        check(glfwInit()) { "Unable to initialize GLFW" }
+        glfwDefaultWindowHints()
+        glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE)
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE)
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3)
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE)
+        window = glfwCreateWindow(width, height, "OnCraft — external renderer", 0L, 0L)
+        if (window == 0L) {
+            glfwTerminate()
+            errorCallback.free()
+            error("Unable to create GLFW window")
+        }
+        try {
+            glfwMakeContextCurrent(window)
+            val vsync = RenderOptions.vsyncEnabled(System.getProperty("oncraft.render.vsync"))
+            glfwSwapInterval(if (vsync) 1 else 0)
+            GL.createCapabilities()
+            glEnable(GL_DEPTH_TEST)
+            program = createProgram()
+            cube = GpuMesh(Mesh.cube())
+            sphere = GpuMesh(Mesh.sphere())
+            combatOverlay = CombatGlOverlay()
+            locationOverlay = LocationGlOverlay()
+            interactionOverlay = InteractionGlOverlay()
+            modelLocation = uniformLocation("uModel")
+            viewLocation = uniformLocation("uView")
+            projectionLocation = uniformLocation("uProjection")
+            colorLocation = uniformLocation("uColor")
+            lightDirectionLocation = uniformLocation("uLightDirection")
+            glfwShowWindow(window)
+        } catch (failure: Throwable) {
+            glfwFreeCallbacks(window)
+            glfwDestroyWindow(window)
+            glfwTerminate()
+            errorCallback.free()
+            throw failure
+        }
+    }
+
+    fun shouldClose(): Boolean = glfwWindowShouldClose(window) || frameBenchmark?.isComplete == true
+
+    fun pollEvents() = glfwPollEvents()
+
+    fun draw(
+        snapshot: RenderSnapshot?,
+        camera: OrbitCamera,
+        combatModel: CombatPresentation?,
+        interactionModel: InteractionGlModel? = null,
+        palette: UiPalette = UiPalette.DARK,
+    ): InteractionLayout? {
+        var interactionLayout: InteractionLayout? = null
+        val width = IntArray(1)
+        val height = IntArray(1)
+        val windowWidth = IntArray(1)
+        val windowHeight = IntArray(1)
+        glfwGetFramebufferSize(window, width, height)
+        glfwGetWindowSize(window, windowWidth, windowHeight)
+        glViewport(0, 0, width[0], height[0])
+        if (snapshot?.location?.kind == RenderLocationKind.FACILITY) {
+            glClearColor(0.003f, 0.004f, 0.008f, 1f)
+        } else {
+            glClearColor(0.015f, 0.025f, 0.055f, 1f)
+        }
+        glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+
+        if (snapshot != null && width[0] > 0 && height[0] > 0) {
+            val target = snapshot.ships.firstOrNull { it.player }
+                ?.let { Vector3f(it.position.x / SceneGeometry.WORLD_SCALE, 0f, -it.position.y / SceneGeometry.WORLD_SCALE) }
+                ?: Vector3f()
+            glUseProgram(program)
+            setMatrix(viewLocation, camera.view(target))
+            setMatrix(projectionLocation, camera.projection(width[0].toFloat() / height[0]))
+            glUniform3f(lightDirectionLocation, -0.45f, -1f, -0.3f)
+
+            when (snapshot.location.kind) {
+                RenderLocationKind.SPACE -> {
+                    snapshot.bodies.forEach { body ->
+                        val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f)
+                        val color = when (body.kind) {
+                            RenderBodyKind.PLANET -> Vector3f(0.35f, 0.58f, 0.85f)
+                            RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
+                            RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
+                        }
+                        val model = Matrix4f()
+                            .translate(
+                                body.position.x / SceneGeometry.WORLD_SCALE,
+                                0f,
+                                -body.position.y / SceneGeometry.WORLD_SCALE,
+                            )
+                            .scale(radius)
+                        drawMesh(sphere, model, color)
+                    }
+                    snapshot.ships.forEach { ship ->
+                        val color = if (ship.player) {
+                            Vector3f(0.15f, 0.85f, 1f)
+                        } else {
+                            Vector3f(1f, 0.48f, 0.12f)
+                        }
+                        val model = Matrix4f()
+                            .translate(SceneGeometry.shipWorldPosition(ship.position))
+                            .rotateY(Math.toRadians(ship.heading).toFloat())
+                            .scale(1.2f, 0.5f, 2f)
+                        drawMesh(cube, model, color)
+                    }
+                    combatModel?.let { combatOverlay.draw(it, camera, target, width[0], height[0]) }
+                }
+                RenderLocationKind.PLANET -> {
+                    snapshot.bodies.firstOrNull { it.id == snapshot.location.planetId }?.let { body ->
+                        val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f) * 4f
+                        val color = when (body.kind) {
+                            RenderBodyKind.PLANET -> Vector3f(0.35f, 0.58f, 0.85f)
+                            RenderBodyKind.MOON -> Vector3f(0.55f, 0.55f, 0.62f)
+                            RenderBodyKind.STATION -> Vector3f(0.65f, 0.68f, 0.72f)
+                        }
+                        val model = Matrix4f()
+                            .translate(
+                                body.position.x / SceneGeometry.WORLD_SCALE,
+                                0f,
+                                -body.position.y / SceneGeometry.WORLD_SCALE,
+                            )
+                            .scale(radius)
+                        drawMesh(sphere, model, color)
+                    }
+                }
+                RenderLocationKind.FACILITY -> Unit
+            }
+            locationOverlay.draw(LocationPresentation(snapshot), width[0], height[0])
+            if (interactionModel != null) {
+                interactionLayout = interactionOverlay.draw(
+                    interactionModel,
+                    palette,
+                    width[0],
+                    height[0],
+                    windowWidth[0],
+                    windowHeight[0],
+                )
+            }
+        }
+        glfwSwapBuffers(window)
+        frameBenchmark?.record(
+            System.nanoTime(),
+            ships = snapshot?.ships?.size ?: 0,
+            bodies = snapshot?.bodies?.size ?: 0,
+        )
+        return interactionLayout
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        interactionOverlay.close()
+        locationOverlay.close()
+        combatOverlay.close()
+        cube.close()
+        sphere.close()
+        glDeleteProgram(program)
+        glfwFreeCallbacks(window)
+        glfwDestroyWindow(window)
+        glfwTerminate()
+        org.lwjgl.glfw.GLFW.glfwSetErrorCallback(null)?.free()
+    }
+
+    private fun createProgram(): Int {
+        val vertex = compileShader(GL_VERTEX_SHADER, resourceText("render/basic.vert"))
+        val fragment = compileShader(GL_FRAGMENT_SHADER, resourceText("render/basic.frag"))
+        val linked = glCreateProgram()
+        glAttachShader(linked, vertex)
+        glAttachShader(linked, fragment)
+        glLinkProgram(linked)
+        val linkLog = glGetProgramInfoLog(linked)
+        glDeleteShader(vertex)
+        glDeleteShader(fragment)
+        check(glGetProgrami(linked, GL_LINK_STATUS) != GL_FALSE) {
+            glDeleteProgram(linked)
+            "Unable to link render shaders: $linkLog"
+        }
+        return linked
+    }
+
+    private fun compileShader(type: Int, source: String): Int {
+        val shader = glCreateShader(type)
+        glShaderSource(shader, source)
+        glCompileShader(shader)
+        val log = glGetShaderInfoLog(shader)
+        check(glGetShaderi(shader, GL_COMPILE_STATUS) != GL_FALSE) {
+            glDeleteShader(shader)
+            "Unable to compile render shader: $log"
+        }
+        return shader
+    }
+
+    private fun resourceText(path: String): String =
+        requireNotNull(GlRenderer::class.java.classLoader.getResourceAsStream(path)) {
+            "Missing render resource: $path"
+        }.bufferedReader().use { it.readText() }
+
+    private fun uniformLocation(name: String): Int {
+        val location = glGetUniformLocation(program, name)
+        check(location >= 0) { "Missing shader uniform: $name" }
+        return location
+    }
+
+    private fun setMatrix(location: Int, matrix: Matrix4f) {
+        MemoryStack.stackPush().use { stack ->
+            glUniformMatrix4fv(location, false, matrix.get(stack.mallocFloat(16)))
+        }
+    }
+
+    private fun drawMesh(mesh: GpuMesh, model: Matrix4f, color: Vector3f) {
+        setMatrix(modelLocation, model)
+        glUniform3f(colorLocation, color.x, color.y, color.z)
+        mesh.draw()
+    }
+
+    private class GpuMesh(mesh: Mesh) : Closeable {
+        private val vao = glGenVertexArrays()
+        private val vbo = glGenBuffers()
+        private val ebo = glGenBuffers()
+        private val indexCount = mesh.indices.size
+
+        init {
+            glBindVertexArray(vao)
+            MemoryStack.stackPush().use { stack ->
+                val vertices = stack.mallocFloat(mesh.vertices.size).put(mesh.vertices).flip()
+                glBindBuffer(GL_ARRAY_BUFFER, vbo)
+                glBufferData(GL_ARRAY_BUFFER, vertices, GL_STATIC_DRAW)
+                val indices = stack.mallocInt(mesh.indices.size).put(mesh.indices).flip()
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo)
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices, GL_STATIC_DRAW)
+            }
+            glVertexAttribPointer(0, 3, GL_FLOAT, false, 6 * Float.SIZE_BYTES, 0L)
+            glEnableVertexAttribArray(0)
+            glVertexAttribPointer(1, 3, GL_FLOAT, false, 6 * Float.SIZE_BYTES, 3L * Float.SIZE_BYTES)
+            glEnableVertexAttribArray(1)
+            glBindVertexArray(0)
+        }
+
+        fun draw() {
+            glBindVertexArray(vao)
+            glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0L)
+        }
+
+        override fun close() {
+            glDeleteBuffers(vbo)
+            glDeleteBuffers(ebo)
+            glDeleteVertexArrays(vao)
+        }
+    }
+
+    private companion object {
+        const val GL_ARRAY_BUFFER = 0x8892
+    }
+}

@@ -1,0 +1,60 @@
+{
+  "id": "earth_spaceport_hub",
+  "title": "Earth Spaceport — Terminal",
+  "source": "NPC",
+  "startNodeId": "n1",
+  "nodes": {
+    "n1": {
+      "id": "n1",
+      "speaker": "Dispatcher",
+      "text": "Чем могу помочь, пилот?",
+      "choices": [
+        {
+          "id": "take_patrol",
+          "text": "Взять патруль Sol-Sirius",
+          "conditions": [
+            { "expression": "!activity.active.patrol_sol" }
+          ],
+          "actions": [
+            { "kind": "start_activity", "activityId": "patrol_sol" }
+          ],
+          "nextNodeId": "n_taken"
+        },
+        {
+          "id": "turnin_patrol",
+          "text": "Сдать отчёт о патруле",
+          "conditions": [
+            { "expression": "activity.ready.patrol_sol" }
+          ],
+          "actions": [
+            { "kind": "complete_activity", "activityId": "patrol_sol" }
+          ],
+          "nextNodeId": "n_done"
+        },
+        {
+          "id": "bye",
+          "text": "До свидания",
+          "nextNodeId": null
+        }
+      ],
+      "onEnterActions": [],
+      "terminal": false
+    },
+    "n_taken": {
+      "id": "n_taken",
+      "speaker": "Dispatcher",
+      "text": "Патруль принят. Проверьте Sirius и Sol, доложите по возвращении.",
+      "choices": [],
+      "onEnterActions": [],
+      "terminal": true
+    },
+    "n_done": {
+      "id": "n_done",
+      "speaker": "Dispatcher",
+      "text": "Спасибо за службу, пилот. Награда переведена.",
+      "choices": [],
+      "onEnterActions": [],
+      "terminal": true
+    }
+  }
+}

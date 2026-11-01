@@ -1,0 +1,13 @@
+{
+  "id": "engine_mk2",
+  "name": "Engine Mk II",
+  "description": "Improved ion engine. +2 speed, +2 accel, +2 turn.",
+  "type": "ENGINE",
+  "mass": 10,
+  "tier": 2,
+  "hp": 25,
+  "energyCost": 2,
+  "basePrice": 200,
+  "stats": { "speed": 2, "accel": 2, "turn": 2 },
+  "image": null
+}

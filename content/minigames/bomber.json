@@ -1,0 +1,31 @@
+{
+  "grid": [
+    [["poison"], ["seismic"], ["thermal"], ["poison"]],
+    [["thermal"], ["poison"], ["seismic"], ["thermal"]],
+    [["seismic"], ["thermal"], ["poison"], ["seismic"]]
+  ],
+  "ammo": {
+    "poison": 8,
+    "seismic": 3,
+    "thermal": 4
+  },
+  "windDriftBand": [
+    { "min": 1,  "max": 5,  "driftMin": 0, "driftMax": 0 },
+    { "min": 6,  "max": 7,  "driftMin": 0, "driftMax": 1 },
+    { "min": 8,  "max": 12, "driftMin": 1, "driftMax": 1 },
+    { "min": 13, "max": 14, "driftMin": 1, "driftMax": 2 },
+    { "min": 15, "max": 19, "driftMin": 2, "driftMax": 2 },
+    { "min": 20, "max": 999, "driftMin": 2, "driftMax": 3 }
+  ],
+  "windChangeMinTicks": 3,
+  "shotTicks": 3,
+  "moveTicks": 1,
+  "moveFuel": 1,
+  "hazardCells": [
+    { "x": 0, "y": 2, "damageType": "seismic" }
+  ],
+  "noDoubleHit": true,
+  "startX": 0,
+  "startY": 0,
+  "seedSalt": 2026
+}

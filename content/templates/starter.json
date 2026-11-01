@@ -1,0 +1,58 @@
+{
+  "templates": [
+    {
+      "kind": "item",
+      "id": "iron_sword",
+      "name": "Iron Sword",
+      "description": "A basic iron sword.",
+      "category": "weapon",
+      "weight": 3.0,
+      "value": 100,
+      "stats": { "damage": 8, "durability": 50 }
+    },
+    {
+      "kind": "item",
+      "id": "health_potion",
+      "name": "Health Potion",
+      "description": "Restores 50 HP.",
+      "category": "consumable",
+      "weight": 0.5,
+      "value": 25,
+      "stats": { "heal": 50 }
+    },
+    {
+      "kind": "ship",
+      "id": "starter_ship",
+      "name": "Scout Mk I",
+      "description": "Basic scout vessel. Stats come from the hull, not from this template.",
+      "hullHp": 200,
+      "shieldHp": 100,
+      "maxFuel": 20,
+      "cargoCapacity": 200,
+      "speed": 0
+    },
+    {
+      "kind": "character",
+      "id": "ranger",
+      "name": "Ranger",
+      "description": "Skilled scout and survivalist.",
+      "hp": 100,
+      "attackPower": 12,
+      "attackRange": 2,
+      "speed": 5,
+      "stats": { "strength": 10, "agility": 15, "intelligence": 8 }
+    },
+    {
+      "kind": "npc",
+      "id": "pirate_captain",
+      "name": "Pirate Captain",
+      "description": "Gruff captain of a raider ship.",
+      "factionId": "pirates",
+      "hp": 80,
+      "attackPower": 15,
+      "attackRange": 1,
+      "speed": 4,
+      "stats": { "strength": 14, "agility": 10 }
+    }
+  ]
+}

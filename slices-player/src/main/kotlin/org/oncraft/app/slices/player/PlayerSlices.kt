@@ -1,0 +1,46 @@
+package org.oncraft.app.slices.player
+
+import org.oncraft.app.dialogue.PlayerDialogueActionApplier
+import org.oncraft.app.settings.SettingsStore
+import org.oncraft.app.slices.core.AppConfig
+import org.oncraft.app.slices.core.CoreSlices
+import org.oncraft.app.slices.registry.RegistrySlices
+import org.oncraft.player.engine.PlayerEngine
+import org.oncraft.player.model.PlayerState
+
+/**
+ * TD-6c: PlayerSlices — фабрики сторов.
+ *
+ * Правило: PlayerSlices — НЕ владелец состояния. Только фабрики.
+ * Инстансы PlayerEngine живут в SessionSlices (или PlayerSession).
+ * 
+ * Удалено: MissionEngine (переход на Activity system).
+ */
+data class PlayerSlices(
+    val settingsStore: SettingsStore,
+    val playerFactory: (playerId: String, initial: PlayerState) -> PlayerEngine,
+    val dialogueActionApplierFactory: (PlayerEngine) -> PlayerDialogueActionApplier,
+) {
+    companion object {
+        fun load(
+            config: AppConfig,
+            core: CoreSlices,
+            playerSource: org.oncraft.player.model.PlayerSource,
+            registry: RegistrySlices,
+        ): PlayerSlices {
+            val settingsStore = SettingsStore(config.saveDir.toFile())
+
+            val playerFactory: (String, PlayerState) -> PlayerEngine =
+                { playerId, initial -> PlayerEngine(playerId, initial, eventBus = core.eventBus, playerSource = playerSource) }
+
+            val dialogueActionApplierFactory: (PlayerEngine) -> PlayerDialogueActionApplier =
+                { playerEngine -> PlayerDialogueActionApplier(playerEngine) }
+
+            return PlayerSlices(
+                settingsStore = settingsStore,
+                playerFactory = playerFactory,
+                dialogueActionApplierFactory = dialogueActionApplierFactory,
+            )
+        }
+    }
+}

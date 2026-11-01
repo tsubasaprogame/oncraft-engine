@@ -1,0 +1,14 @@
+{
+  "id": "corsair_calculated",
+  "name": "Corsair Tactics",
+  "description": "Corsair AI: balances aggression with discipline. Targets high-value ships, holds formation.",
+  "aggression": 0.6,
+  "targetStrategy": "HIGHEST_DPS",
+  "lowHpBehavior": "RETREAT",
+  "evasionWeight": 0.5,
+  "focusFireWeight": 0.7,
+  "distanceWeight": 0.6,
+  "retreatHpThreshold": 0.25,
+  "priorityModules": ["SHIELD", "WEAPON"],
+  "protectModules": ["ENGINE", "REACTOR"]
+}

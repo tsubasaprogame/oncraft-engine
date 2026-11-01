@@ -1,0 +1,14 @@
+{
+  "id": "federation_elite",
+  "name": "Federation Vanguard",
+  "description": "Federation elite AI: disciplined but adaptable. Protects allies, targets enemy command ships.",
+  "aggression": 0.7,
+  "targetStrategy": "HIGHEST_DPS",
+  "lowHpBehavior": "HOLD_POSITION",
+  "evasionWeight": 0.4,
+  "focusFireWeight": 0.8,
+  "distanceWeight": 0.5,
+  "retreatHpThreshold": 0.15,
+  "priorityModules": ["WEAPON", "SHIELD"],
+  "protectModules": ["ENGINE", "REACTOR", "SHIELD"]
+}

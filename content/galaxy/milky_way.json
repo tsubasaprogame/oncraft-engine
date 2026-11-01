@@ -1,0 +1,66 @@
+{
+  "id": "milky_way",
+  "title": "Milky Way",
+  "startSystemId": "sol",
+  "startFuel": 20,
+  "systems": {
+    "sol": {
+      "id": "sol",
+      "name": "Solar System",
+      "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
+      "starClass": "G",
+      "planets": []
+    },
+    "alpha_centauri": {
+      "id": "alpha_centauri",
+      "name": "Alpha Centauri",
+      "galaxyCoordinates": { "x": 4.0, "y": 0.0 },
+      "starClass": "G",
+      "planets": []
+    },
+    "sirius": {
+      "id": "sirius",
+      "name": "Sirius",
+      "galaxyCoordinates": { "x": 5.0, "y": 2.0 },
+      "starClass": "A",
+      "planets": []
+    },
+    "tau_ceti": {
+      "id": "tau_ceti",
+      "name": "Tau Ceti",
+      "galaxyCoordinates": { "x": 2.0, "y": 5.0 },
+      "starClass": "K",
+      "planets": []
+    },
+    "ironhold": {
+      "id": "ironhold",
+      "name": "Ironhold",
+      "galaxyCoordinates": { "x": 8.0, "y": 1.0 },
+      "starClass": "K",
+      "planets": []
+    },
+    "blackwater": {
+      "id": "blackwater",
+      "name": "Blackwater",
+      "galaxyCoordinates": { "x": 12.0, "y": 0.5 },
+      "starClass": "M",
+      "planets": []
+    }
+  },
+  "routes": [
+    { "id": "sol_ac",       "fromSystemId": "sol",            "toSystemId": "alpha_centauri", "distance": 4.0, "fuelCost": 2 },
+    { "id": "ac_sol",       "fromSystemId": "alpha_centauri", "toSystemId": "sol",            "distance": 4.0, "fuelCost": 2 },
+    { "id": "sol_sirius",   "fromSystemId": "sol",            "toSystemId": "sirius",         "distance": 8.6, "fuelCost": 5 },
+    { "id": "sirius_sol",   "fromSystemId": "sirius",         "toSystemId": "sol",            "distance": 8.6, "fuelCost": 5 },
+    { "id": "ac_tc",        "fromSystemId": "alpha_centauri", "toSystemId": "tau_ceti",       "distance": 6.0, "fuelCost": 3 },
+    { "id": "tc_ac",        "fromSystemId": "tau_ceti",       "toSystemId": "alpha_centauri", "distance": 6.0, "fuelCost": 3 },
+    { "id": "sol_ironhold", "fromSystemId": "sol",            "toSystemId": "ironhold",       "distance": 12.0, "fuelCost": 6 },
+    { "id": "ironhold_sol", "fromSystemId": "ironhold",       "toSystemId": "sol",            "distance": 12.0, "fuelCost": 6 },
+    { "id": "ac_ironhold",  "fromSystemId": "alpha_centauri", "toSystemId": "ironhold",       "distance": 8.0, "fuelCost": 4 },
+    { "id": "ironhold_ac",  "fromSystemId": "ironhold",       "toSystemId": "alpha_centauri", "distance": 8.0, "fuelCost": 4 },
+    { "id": "sirius_ironhold", "fromSystemId": "sirius",      "toSystemId": "ironhold",       "distance": 6.0, "fuelCost": 3 },
+    { "id": "ironhold_sirius", "fromSystemId": "ironhold",    "toSystemId": "sirius",         "distance": 6.0, "fuelCost": 3 },
+    { "id": "ironhold_bw",  "fromSystemId": "ironhold",       "toSystemId": "blackwater",     "distance": 5.0, "fuelCost": 2 },
+    { "id": "bw_ironhold",  "fromSystemId": "blackwater",     "toSystemId": "ironhold",       "distance": 5.0, "fuelCost": 2 }
+  ]
+}

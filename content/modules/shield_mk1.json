@@ -1,0 +1,12 @@
+{
+  "id": "shield_mk1",
+  "name": "Shield Mk1",
+  "description": "Basic shield module.",
+  "type": "SHIELD",
+  "mass": 5,
+  "tier": 1,
+  "hp": 15,
+  "energyCost": 1,
+  "basePrice": 100,
+  "stats": { "shieldReduction": 10 }
+}

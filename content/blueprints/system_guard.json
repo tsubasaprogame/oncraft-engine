@@ -1,0 +1,34 @@
+{
+  "id": "system_guard",
+  "kind": "SHIP",
+  "displayName": "System Guard",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Ironwall",
+    "hullId": "hull_mk3",
+    "modules": [
+      "laser_mk3", "laser_mk2", "missile_mk2",
+      "shield_mk3", "shield_mk2",
+      "engine_mk2",
+      "scanner_mk2",
+      "locator_mk1",
+      "reactor_mk3"
+    ]
+  },
+  "pilot": {
+    "templateId": "ranger",
+    "skills": { "gunnery": 8, "piloting": 6, "tactics": 7, "navigation": 5 }
+  },
+  "inventory": [
+    { "templateId": "iron_sword", "count": 1, "equipped": true },
+    { "templateId": "health_potion", "count": 2 }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 60, "max": 150, "chance": 1.0 }
+  ],
+  "faction": "patrol",
+  "reputation": { "patrol": 60, "pirates": -30 },
+  "behavior": "defensive",
+  "dialogue": "patrol_hail",
+  "voiceProfile": "patrol_formal"
+}

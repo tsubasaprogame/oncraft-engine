@@ -1,0 +1,40 @@
+{
+  "id": "smoke_test_1",
+  "kind": "WORK",
+  "title": "Smoke Test: Kill 3 Pirates",
+  "description": "Убей 3 пирата. Проверка Activity pipeline.",
+  "steps": [
+    {
+      "id": "kill_pirates",
+      "condition": {
+        "type": "KILL",
+        "factionId": "pirates",
+        "count": 3
+      },
+      "onComplete": [
+        {
+          "type": "GIVE_CREDITS",
+          "amount": 250
+        }
+      ],
+      "nextStepId": "report"
+    },
+    {
+      "id": "report",
+      "condition": {
+        "type": "TALK_TO",
+        "npcId": "barkeeper"
+      }
+    }
+  ],
+  "reward": {
+    "credits": 500,
+    "reputation": { "traders": 5 }
+  },
+  "source": "STATION",
+  "giverFacilityId": "earth_bar",
+  "repeatable": true,
+  "version": 1,
+  "hidden": true,
+  "tags": ["smoke", "test"]
+}

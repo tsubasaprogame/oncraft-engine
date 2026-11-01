@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "ore",
+  "name": "Ore",
+  "description": "Raw metal ore.",
+  "category": "commodity",
+  "weight": 2.0,
+  "value": 40,
+  "stats": {}
+}

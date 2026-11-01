@@ -1,0 +1,110 @@
+{
+  "id": "gelios",
+  "title": "Гелиос-7",
+  "version": "1.0",
+  "startLocationId": "dock",
+  "parameters": [
+    { "id": "hp", "type": "NUMBER", "initialValue": 100, "critical": true, "minValue": 0, "maxValue": 100 },
+    { "id": "has_key", "type": "BOOLEAN", "initialValue": false }
+  ],
+  "locations": {
+    "dock": {
+      "id": "dock",
+      "title": "Стыковочный шлюз",
+      "text": "Твой корабль пристыковался к мёртвой станции «Гелиос-7». Аварийное освещение мигает красным. Тишина давит на уши. Из глубины коридора тянет холодом и запахом горелой проводки.",
+      "transitions": [
+        { "id": "d_enter", "targetLocationId": "corridor", "text": "Войти в коридор", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "corridor": {
+      "id": "corridor",
+      "title": "Центральный коридор",
+      "text": "Длинный коридор расходится на три стороны. Слева — тяжёлая дверь с табличкой «РЕАКТОР». Прямо — медотсек, за стеклом мигает зелёный крест. Справа — лестница на мостик капитана.",
+      "transitions": [
+        { "id": "c_reactor", "targetLocationId": "reactor", "text": "Пойти к реактору", "conditions": [], "actions": [] },
+        { "id": "c_med", "targetLocationId": "medbay", "text": "Зайти в медотсек", "conditions": [], "actions": [] },
+        { "id": "c_bridge", "targetLocationId": "bridge_door", "text": "Подняться к мостику", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "medbay": {
+      "id": "medbay",
+      "title": "Медотсек",
+      "text": "Медицинская капсула ещё работает. На экране мигает: «ЭКСТРЕННОЕ ВОССТАНОВЛЕНИЕ ДОСТУПНО». Рядом на столе — вскрытая аптечка с парой уцелевших ампул.",
+      "transitions": [
+        { "id": "m_use", "targetLocationId": "corridor", "text": "Лечь в капсулу и восстановиться", "conditions": [ { "expression": "hp < 100" } ], "actions": ["inc_hp"] },
+        { "id": "m_back", "targetLocationId": "corridor", "text": "Вернуться в коридор", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "reactor": {
+      "id": "reactor",
+      "title": "Реакторный отсек",
+      "text": "Жар ударяет в лицо. Реактор работает на аварийном режиме — воздух раскалён до предела. На стене висит пропуск-карта с надписью «МОСТИК». Схватить её можно, но придётся пройти через самое пекло. На пульте рядом — мигает большая красная кнопка «АВАРИЙНОЕ ОТКЛЮЧЕНИЕ».",
+      "transitions": [
+        { "id": "r_grab", "targetLocationId": "reactor_off", "text": "Броситься через жар к пульту", "conditions": [], "actions": ["dec_hp"] },
+        { "id": "r_back", "targetLocationId": "corridor", "text": "Отступить, не рискуя", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "reactor_off": {
+      "id": "reactor_off",
+      "title": "Реактор заглушён",
+      "text": "Ты вдавил кнопку. Реактор вздрогнул и затих. Стало темно и тихо. В свете аварийной лампы ты снимаешь со стены пропуск-карту — теперь она твоя. Металл под пальцами ещё тёплый.",
+      "transitions": [
+        { "id": "ro_take", "targetLocationId": "corridor", "text": "Забрать карту и вернуться в коридор", "conditions": [], "actions": ["take_key"] },
+        { "id": "ro_back", "targetLocationId": "corridor", "text": "Уйти без карты", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "bridge_door": {
+      "id": "bridge_door",
+      "title": "Дверь на мостик",
+      "text": "Массивная дверь с гербом станции. Рядом — считыватель карт. Без пропуска не открыть. За дверью — тишина.",
+      "transitions": [
+        { "id": "bd_open", "targetLocationId": "bridge", "text": "Приложить пропуск-карту", "conditions": [ { "expression": "has_key == true" } ], "actions": [] },
+        { "id": "bd_back", "targetLocationId": "corridor", "text": "Вернуться в коридор", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "bridge": {
+      "id": "bridge",
+      "title": "Капитанский мостик",
+      "text": "Огромный обзорный экран показывает медленно вращающуюся туманность. В кресле капитана — пусто. На консоли мигает сообщение: «АВТОПИЛОТ ГОТОВ. КУРС ДОМОЙ — ПОДТВЕРДИТЕ». Ты садишься в кресло. Оно ещё помнит тепло.",
+      "transitions": [
+        { "id": "b_home", "targetLocationId": "home", "text": "Нажать подтверждение", "conditions": [], "actions": [] },
+        { "id": "b_back", "targetLocationId": "corridor", "text": "Вернуться в коридор", "conditions": [], "actions": [] }
+      ],
+      "onEnterActions": [],
+      "terminal": false,
+      "fail": false
+    },
+    "home": {
+      "id": "home",
+      "title": "Курс домой",
+      "text": "Корабль мягко отходит от мёртвой станции. На экране — знакомая туманность. Ты выжил. Тайна «Гелиос-7» осталась позади — но пропуск-карта капитана теперь у тебя. Возможно, она ещё пригодится.",
+      "transitions": [],
+      "onEnterActions": [],
+      "terminal": true,
+      "fail": false
+    }
+  },
+  "actions": {
+    "dec_hp": "Потерять 10 HP в жару реактора",
+    "inc_hp": "Восстановить 10 HP в медкапсуле",
+    "take_key": "Получить пропуск-карту капитана"
+  }
+}

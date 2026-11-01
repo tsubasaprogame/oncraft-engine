@@ -1,0 +1,14 @@
+{
+  "id": "trader_cautious",
+  "name": "Merchant Survival",
+  "description": "Trader AI: avoids combat, prioritizes evasion and distance. Will flee at first sign of danger.",
+  "aggression": 0.1,
+  "targetStrategy": "RANDOM",
+  "lowHpBehavior": "SURRENDER",
+  "evasionWeight": 0.9,
+  "focusFireWeight": 0.2,
+  "distanceWeight": 0.9,
+  "retreatHpThreshold": 0.4,
+  "priorityModules": ["ENGINE"],
+  "protectModules": ["SHIELD"]
+}

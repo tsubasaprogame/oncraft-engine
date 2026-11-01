@@ -1,0 +1,79 @@
+{
+  "id": "alpha_centauri",
+  "name": "Alpha Centauri",
+  "description": "Closest star system to Sol. Two habitable-ish worlds, one barely, one barely not.",
+  "starClass": "G",
+  "galaxyCoordinates": { "x": 4.0, "y": 0.0 },
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    {
+      "id": "alpha_cen_ii",
+      "name": "Alpha Cen II",
+      "type": "HABITABLE",
+      "description": "Earth-like colony world. Green on green, nothing like home. Population boom generation.",
+      "population": 1200000000,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 55,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 180.0, "periodTicks": 5000,
+        "phase0": 0.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "ac2_spaceport",  "name": "Alpha Cen Spaceport", "type": "SPACEPORT",  "description": "", "available": true },
+        { "id": "ac2_market",     "name": "Colonial Market",     "type": "MARKET",     "description": "", "available": true },
+        { "id": "ac2_bar",        "name": "Proxima Bar",         "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",        "description": "", "available": true },
+        { "id": "ac2_government", "name": "Colonial Council",    "type": "GOVERNMENT", "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "ac2_moon",
+          "name": "Alpha Cen II-a",
+          "type": "MOON",
+          "description": "Small rocky satellite. Tidal, barren, uninhabited.",
+          "population": 0,
+          "radius": 8,
+          "orbit": {
+            "centerX": 0.0, "centerY": 0.0,
+            "radius": 70.0, "periodTicks": 300,
+            "phase0": 0.0, "clockwise": false
+          },
+          "facilities": [
+            { "id": "ac2m_spaceport", "name": "Alpha Cen II-a Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alpha_cen_iii",
+      "name": "Alpha Cen III",
+      "type": "DESERT",
+      "description": "Thin atmosphere, cold nights, red dust. Terraforming began, stopped, never resumed.",
+      "population": 8000,
+      "coordinates": { "x": 200, "y": 800 },
+      "radius": 50,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 320.0, "periodTicks": 12000,
+        "phase0": 2.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "ac3_spaceport", "name": "Dust Landing", "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "ac3_bar",       "name": "Red Sands",    "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true }
+      ],
+      "moons": []
+    }
+  ],
+  "jumpPoints": [
+    { "id": "jp_sol",      "targetSystemId": "sol",       "radius": 20 },
+    { "id": "jp_tc",       "targetSystemId": "tau_ceti",  "radius": 20 },
+    { "id": "jp_ironhold", "targetSystemId": "ironhold",  "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "alpha_hub", "coordinates": { "x": 200, "y": 300 }, "radius": 30 }
+  ],
+  "asteroidFields": [
+    { "id": "af_main", "center": { "x": 700, "y": 300 }, "radius": 200, "dangerLevel": 2 }
+  ]
+}

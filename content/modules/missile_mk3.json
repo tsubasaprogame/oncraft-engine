@@ -1,0 +1,24 @@
+{
+  "id": "missile_mk3",
+  "name": "Missile Mk III",
+  "description": "Heavy warhead. 45 damage.",
+  "type": "WEAPON",
+  "mass": 15,
+  "tier": 3,
+  "hp": 7,
+  "energyCost": 3,
+  "basePrice": 350,
+  "stats": {},
+  "image": null,
+  "weaponSpec": {
+    "damage": 45,
+    "range": 100,
+    "fireRate": 1,
+    "projectileSpeed": 10,
+    "initiative": 4,
+    "critSystemBias": 0.0,
+    "autoRetarget": false,
+    "damageType": "EXPLOSIVE",
+    "overdriveEffect": null
+  }
+}

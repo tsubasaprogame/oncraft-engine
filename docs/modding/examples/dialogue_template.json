@@ -1,0 +1,212 @@
+{
+  "id": "TEMPLATE_DIALOGUE",
+  "title": "Template Dialogue",
+  "description": "A template dialogue for creating new dialogues",
+  "startNodeId": "node_start",
+  "source": "NPC",
+  "scope": "LOCAL",
+  "mode": "PAUSE",
+  "priority": 0,
+  "triggers": [],
+  "nodes": [
+    {
+      "id": "node_start",
+      "speaker": "NPC Name",
+      "text": "Welcome, traveler. How can I help you?",
+      "terminal": false,
+      "choices": [
+        {
+          "id": "choice_1",
+          "text": "Tell me about the region",
+          "nextNodeId": "node_info",
+          "conditions": [],
+          "actions": []
+        },
+        {
+          "id": "choice_2",
+          "text": "I need your help with a mission",
+          "nextNodeId": "node_mission",
+          "conditions": [],
+          "actions": []
+        },
+        {
+          "id": "choice_3",
+          "text": "Goodbye",
+          "nextNodeId": null,
+          "conditions": [],
+          "actions": []
+        }
+      ]
+    },
+    {
+      "id": "node_info",
+      "speaker": "NPC Name",
+      "text": "This region is dangerous. Watch out for pirates!",
+      "terminal": false,
+      "choices": [
+        {
+          "id": "choice_back",
+          "text": "Back",
+          "nextNodeId": "node_start",
+          "conditions": [],
+          "actions": []
+        }
+      ]
+    },
+    {
+      "id": "node_mission",
+      "speaker": "NPC Name",
+      "text": "I have a task for you. Are you interested?",
+      "terminal": false,
+      "choices": [
+        {
+          "id": "choice_accept",
+          "text": "Accept mission",
+          "nextNodeId": "node_accept",
+          "conditions": [],
+          "actions": [
+            {
+              "kind": "START_MISSION",
+              "missionId": "TEMPLATE_MISSION"
+            }
+          ]
+        },
+        {
+          "id": "choice_decline",
+          "text": "Decline",
+          "nextNodeId": "node_decline",
+          "conditions": [],
+          "actions": []
+        }
+      ]
+    },
+    {
+      "id": "node_accept",
+      "speaker": "NPC Name",
+      "text": "Good luck! Here's your reward.",
+      "terminal": false,
+      "choices": [
+        {
+          "id": "choice_done",
+          "text": "Done",
+          "nextNodeId": null,
+          "conditions": [],
+          "actions": [
+            {
+              "kind": "GIVE_CREDITS",
+              "amount": 100
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node_decline",
+      "speaker": "NPC Name",
+      "text": "Perhaps another time then.",
+      "terminal": true,
+      "choices": []
+    }
+  ],
+  "notes": {
+    "id": "Unique dialogue ID",
+    "title": "Display title",
+    "startNodeId": "ID of the first node",
+    "source": "NPC|PLAYER|SYSTEM|FACTION|OVERLAY|PAUSE|ONCE|REPEATABLE",
+    "scope": "LOCAL|GLOBAL|SYSTEM|PLANET|FACILITY",
+    "mode": "PAUSE|CONTINUOUS|ONCE|REPEATABLE",
+    "priority": "Integer (higher = shown first)",
+    "nodes": "Array of dialogue nodes",
+    "nodes[].id": "Unique node ID",
+    "nodes[].speaker": "Speaker name",
+    "nodes[].text": "Dialogue text",
+    "nodes[].terminal": "true = end of dialogue",
+    "nodes[].choices": "Array of choices",
+    "choices[].id": "Unique choice ID",
+    "choices[].text": "Choice display text",
+    "choices[].nextNodeId": "ID of next node (null = end)",
+    "choices[].conditions": "Array of condition objects",
+    "choices[].actions": "Array of action objects",
+    "conditions": [
+      {
+        "type": "FLAG",
+        "flagId": "flag_name",
+        "required": true
+      },
+      {
+        "type": "CREDITS",
+        "min": 1000
+      },
+      {
+        "type": "ITEM",
+        "itemId": "item_template_id",
+        "count": 1
+      },
+      {
+        "type": "DIALOGUE_COMPLETED",
+        "dialogueId": "completed_dialogue_id"
+      }
+    ],
+    "actions": [
+      {
+        "kind": "GIVE_CREDITS",
+        "amount": 100
+      },
+      {
+        "kind": "TAKE_CREDITS",
+        "amount": 50
+      },
+      {
+        "kind": "GIVE_ITEM",
+        "templateId": "item_template_id",
+        "count": 1
+      },
+      {
+        "kind": "TAKE_ITEM",
+        "templateId": "item_template_id",
+        "count": 1
+      },
+      {
+        "kind": "ADD_REPUTATION",
+        "factionId": "faction_id",
+        "delta": 10
+      },
+      {
+        "kind": "SET_FLAG",
+        "flagId": "flag_name",
+        "value": true
+      },
+      {
+        "kind": "START_MISSION",
+        "missionId": "mission_template_id"
+      },
+      {
+        "kind": "COMPLETE_MISSION",
+        "missionId": "mission_template_id"
+      },
+      {
+        "kind": "FAIL_MISSION",
+        "missionId": "mission_template_id",
+        "reason": "reason_text"
+      },
+      {
+        "kind": "TRIGGER_EVENT",
+        "eventId": "event_id",
+        "data": {}
+      },
+      {
+        "kind": "UNLOCK_SYSTEM",
+        "systemId": "system_id"
+      },
+      {
+        "kind": "MODIFY_SHIP_STAT",
+        "stat": "hull",
+        "delta": 10
+      },
+      {
+        "kind": "ADD_SKILL",
+        "skillId": "skill_id"
+      }
+    ]
+  }
+}

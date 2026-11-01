@@ -1,0 +1,13 @@
+{
+  "id": "scanner_mk2",
+  "name": "Scanner Mk II",
+  "description": "Improved sensor array. 11% scan strength.",
+  "type": "SCANNER",
+  "mass": 10,
+  "tier": 2,
+  "hp": 15,
+  "energyCost": 2,
+  "basePrice": 300,
+  "stats": { "scannerPercent": 11 },
+  "image": null
+}

@@ -1,0 +1,22 @@
+{
+  "id": "missile_mk1",
+  "name": "Missile Mk I",
+  "description": "Slow but heavy-hitting missile.",
+  "type": "WEAPON",
+  "mass": 5,
+  "tier": 1,
+  "hp": 3,
+  "energyCost": 1,
+  "basePrice": 100,
+  "stats": {},
+  "weaponSpec": {
+    "damage": 20,
+    "range": 60,
+    "fireRate": 1,
+    "projectileSpeed": 8,
+    "initiative": 2,
+    "critSystemBias": 0.1,
+    "autoRetarget": true,
+    "damageType": "EXPLOSIVE"
+  }
+}

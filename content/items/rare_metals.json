@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "rare_metals",
+  "name": "Rare Metals",
+  "description": "Precious elements.",
+  "category": "commodity",
+  "weight": 1.5,
+  "value": 200,
+  "stats": {}
+}

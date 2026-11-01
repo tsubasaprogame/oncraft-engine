@@ -1,0 +1,34 @@
+{
+  "id": "planet_mars_survey",
+  "kind": "WORK",
+  "title": "Mars Surface Survey",
+  "description": "Проведи разведку поверхности Марса и доложи координаты.",
+  "steps": [
+    {
+      "id": "s1_visit_olympus",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "mars_shipyard"
+      },
+      "nextStepId": "s2_report"
+    },
+    {
+      "id": "s2_report",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "earth_market"
+      }
+    }
+  ],
+  "reward": {
+    "credits": 400,
+    "reputation": {
+      "traders": 3
+    }
+  },
+  "source": "PLANET",
+  "planetId": "mars",
+  "repeatable": true,
+  "version": 1,
+  "tags": ["survey", "mars"]
+}

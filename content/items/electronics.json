@@ -1,0 +1,10 @@
+{
+  "kind": "item",
+  "id": "electronics",
+  "name": "Electronics",
+  "description": "Circuit boards and chips.",
+  "category": "commodity",
+  "weight": 0.3,
+  "value": 120,
+  "stats": {}
+}

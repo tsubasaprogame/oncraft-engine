@@ -1,0 +1,37 @@
+{
+  "id": "corsair_heavy",
+  "kind": "SHIP",
+  "displayName": "Corsair Heavy",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Revenant",
+    "hullId": "hull_mk3",
+    "modules": [
+      "laser_mk2", "missile_mk2", "laser_mk2",
+      "shield_mk2", "shield_mk3",
+      "engine_mk2",
+      "scanner_mk2",
+      "locator_mk1",
+      "reactor_mk3"
+    ]
+  },
+  "pilot": {
+    "templateId": "pirate_captain",
+    "skills": { "gunnery": 10, "piloting": 6, "tactics": 8, "navigation": 6 }
+  },
+  "inventory": [
+    { "templateId": "laser_mk1", "count": 1, "equipped": true },
+    { "templateId": "laser_mk1", "count": 1, "equipped": true },
+    { "templateId": "laser_mk1", "count": 1, "equipped": true },
+    { "templateId": "missile_mk1", "count": 1, "equipped": true }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 150, "max": 400, "chance": 1.0 },
+    { "templateId": "health_potion", "chance": 0.6 }
+  ],
+  "faction": "corsairs",
+  "reputation": { "corsairs": 80, "traders": -60, "pirates": -20 },
+  "behavior": "aggressive",
+  "dialogue": "pirate_taunt_1",
+  "voiceProfile": "pirate_gruff"
+}

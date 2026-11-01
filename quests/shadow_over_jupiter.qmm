@@ -1,0 +1,440 @@
+{
+  "format": "qmm",
+  "formatVersion": 1,
+  "meta": {
+    "author": "oncraft",
+    "createdAt": "2026-09-27T00:00:00Z",
+    "tags": ["story", "branching", "jupiter", "moral"],
+    "localization": {
+      "en": {
+        "quest_title": "Shadow over Jupiter",
+        "intro_title": "The Doctor's Plea",
+        "intro_text": "The medical bay of Jupiter Station smells of antiseptic and worry. Dr. Iris Kovac, a tired woman in her fifties, looks up from a datapad. 'You're the pilot they told me about? Good. I have a problem that credits alone can't solve.'",
+        "intro_t_accept": "Tell me what's wrong.",
+        "intro_t_ask": "Who are you exactly?",
+        "intro_t_refuse": "Not my kind of job.",
+
+        "intro_more_title": "Iris Explains",
+        "intro_more_text": "'Three hundred capsules of broad-spectrum antibiotics. Shipped from Mars nine days ago. The freighter arrived empty — the cargo hold was sealed, the seals intact, and the crates were gone. Someone knew the schedule.'",
+        "intro_more_t_accept2": "I'll take the job.",
+        "intro_more_t_refuse2": "Sounds like station business.",
+
+        "accept_title": "A Deal",
+        "accept_text": "'Find my capsules, captain. I don't care how. The colony on Rainbow needs them — if they don't arrive in two weeks, people will die. Payment: eight hundred, and my gratitude. The latter is worth more than it sounds.'",
+        "accept_t_to_mars": "Head to Mars. The freighter loaded there.",
+
+        "mars_arrive_title": "Red Dust Bar",
+        "mars_arrive_text": "The Red Dust Bar on Mars is loud, dusty, and crowded with dock workers. A sign above the bar reads: 'NO CREDIT. NO EXCEPTIONS.' In the corner, a wiry man in patched armor nurses a drink. He watches you enter.",
+        "mars_arrive_t_approach": "Approach the man in patched armor.",
+        "mars_arrive_t_bartender": "Ask the bartender first.",
+
+        "bartender_title": "The Bartender's Shrug",
+        "bartender_text": "'Crass? Yeah, he's been here all week. Got a room upstairs. Doesn't talk much. Whatever you want from him — better bring your wallet, or your gun.' He nods toward the corner.",
+        "bartender_t_approach2": "Approach Crass.",
+
+        "crass_meet_title": "Crass",
+        "crass_meet_text": "The man doesn't look up. 'You're staring. Either buy me a drink, say what you want, or walk away.' His hand rests on the table, close to a holstered pistol.",
+        "crass_meet_t_threat": "Where are the Jupiter antibiotics?",
+        "crass_meet_t_pay": "I'll pay for information.",
+        "crass_meet_t_talk": "I just want to talk. No trouble.",
+
+        "crass_threat_title": "He Moves Fast",
+        "crass_threat_text": "Crass stands, chair scraping. 'Wrong question, wrong bar, wrong man.' His hand goes for the pistol — but you're faster.",
+        "crass_threat_t_fight": "Draw.",
+
+        "crass_fight_title": "Two Shots",
+        "crass_fight_text": "A shot grazes your shoulder. You fire twice; his pistol clatters to the floor. He's on his knees, breathing hard, glaring up at you. The bar has gone silent.",
+        "crass_fight_t_ask": "Now — where are the capsules?",
+        "crass_fight_t_leave": "Walk out.",
+
+        "crass_fight_ask_title": "He Spits Blood",
+        "crass_fight_ask_text": "'Jupiter medical supplies, huh. Fine — I took them. But not for the reason you think. My sister's on Rainbow. She's been sick for months. The colony didn't send medicine because they were already out of it. So I took what was mine.'",
+        "crass_fight_ask_t_leave": "Leave with the information.",
+
+        "crass_pay_title": "Credits Talk",
+        "crass_pay_text": "You slide three hundred credits across the table. Crass doesn't touch them. 'You could've started with that.' He leans in. 'The Jupiter antibiotics. I took them. Not for me — for my sister on Rainbow. The colony had nothing. So I took what was mine to take.'",
+        "crass_pay_t_ask_sister": "Where's your sister now?",
+        "crass_pay_t_leave": "Take the information and go.",
+
+        "crass_talk_title": "A Quiet Confession",
+        "crass_talk_text": "Crass studies you for a long moment. Then he pushes the glass aside. 'You don't look like a bounty hunter. So I'll give you the truth. I took the Jupiter antibiotics. My sister is on Rainbow. She's dying. The colony has no medicine because the last shipment vanished in the Sirius corridor. I'm not a thief — I'm a brother.'",
+        "crass_talk_t_ask": "Where is she now?",
+        "crass_talk_t_leave": "Take the information and go.",
+
+        "sister_title": "Her Name is Lena",
+        "sister_text": "'Lena. Twenty-six. She's got an infection the local medics can't treat. If I don't get the capsules to her in the next ten days, she won't see the next month.' He looks at you. 'You could turn me in. Or — you could let me finish what I started.'",
+        "sister_t_promise": "I'll keep this quiet.",
+        "sister_t_warn": "I can't promise anything.",
+
+        "promise_title": "A Nod",
+        "promise_text": "Crass nods slowly. 'Then we're done here. When I get to Rainbow, I'll tell Lena someone from Jupiter asked about her. She'll want to know your name. I won't give it.' He stands and leaves before you can answer.",
+        "promise_t_back": "Return to Jupiter Station.",
+
+        "warn_title": "A Cold Silence",
+        "warn_text": "'Figured.' Crass finishes his drink and stands. 'Good luck, captain.' He walks out. You don't stop him.",
+        "warn_t_back": "Return to Jupiter Station.",
+
+        "return_title": "Back at Jupiter Medical",
+        "return_text": "Dr. Kovac is waiting in her office. 'Well? What did you find?' Her hands are steady but her voice isn't.",
+        "return_t_give": "Here are the capsules. (Lie)",
+        "return_t_truth": "The man who took them had a reason. (Tell the truth)",
+        "return_t_sell": "I couldn't recover them.",
+
+        "give_title": "A Silent Theft",
+        "give_text": "You don't have the capsules — but you say you do. Kovac signs off the payment. Eight hundred credits. When you leave her office, you don't look back. Somewhere on Rainbow, a girl named Lena is getting better. Somewhere else, a doctor is still waiting for a shipment that will never arrive.",
+        "give_t_end": "Leave Jupiter Station.",
+
+        "truth_title": "The Doctor Listens",
+        "truth_text": "You tell her everything — Crass, his sister, the reason. Kovac is silent for a long moment. Then she opens a drawer, pulls out a small case of ampules, and pushes it across the desk. 'Take these to him. Tell him the next shipment is on us. And captain — the council is going to want to speak with you. I'll say you did well.'",
+        "truth_t_end": "Leave with the medicine.",
+
+        "sell_title": "Empty Hands",
+        "sell_text": "Kovac nods slowly. 'Then it's out of my hands.' She pays you a small retainer and turns back to her datapad. You don't tell her about the black-market dealer on Mars who offered you two thousand credits for the coordinates. You don't tell her about the capsule you kept for yourself, hidden in your ship's hold. You just leave.",
+        "sell_t_end": "Leave Jupiter Station.",
+
+        "refuse_end_title": "Not Your Problem",
+        "refuse_end_text": "You turn and leave the medical bay. The station hums around you. Somewhere in the colony on Rainbow, a clock is ticking. You don't hear it.",
+        "refuse_end_t_end": "Leave."
+      },
+
+      "ru": {
+        "quest_title": "Тень над Юпитером",
+        "intro_title": "Просьба врача",
+        "intro_text": "В медсеке Юпитер-Станции пахнет антисептикой и тревогой. Доктор Ирис Ковач, уставшая женщина под пятьдесят, поднимает глаза от датапада. «Ты и есть тот пилот, о котором мне говорили? Хорошо. У меня проблема, которую за одни кредиты не решить.»",
+        "intro_t_accept": "Расскажи, в чём дело.",
+        "intro_t_ask": "А вы, собственно, кто?",
+        "intro_t_refuse": "Не моя работа.",
+
+        "intro_more_title": "Ирис объясняет",
+        "intro_more_text": "«Триста капсул антибиотиков широкого спектра. Отправлены с Марса девять дней назад. Грузовик прибыл пустым — трюм был запечатан, пломбы целы, а контейнеры исчезли. Кто-то знал расписание.»",
+        "intro_more_t_accept2": "Я беру это дело.",
+        "intro_more_t_refuse2": "Похоже на станционные разборки.",
+
+        "accept_title": "Договор",
+        "accept_text": "«Найди мои капсулы, капитан. Мне всё равно как. Колония на Рейнбоу в них нуждается — если не прибудут за две недели, люди начнут умирать. Оплата: восемьсот, и моя благодарность. Последняя стоит дороже, чем звучит.»",
+        "accept_t_to_mars": "На Марс. Груз грузили там.",
+
+        "mars_arrive_title": "Бар «Красная пыль»",
+        "mars_arrive_text": "Бар «Красная пыль» на Марсе — громкий, пыльный, битком набитый докерами. Над стойкой висит табличка: «НЕТ КРЕДИТОВ. БЕЗ ИСКЛЮЧЕНИЙ.» В углу худой мужчина в залатанной броне цедит напиток. Он замечает, как ты вошёл.",
+        "mars_arrive_t_approach": "Подойти к мужчине.",
+        "mars_arrive_t_bartender": "Сначала спросить бармена.",
+
+        "bartender_title": "Бармен пожимает плечами",
+        "bartender_text": "«Красс? Ага, он здесь всю неделю. Комната наверху. Мало говорит. Что бы тебе ни нужно — лучше бери кошелёк, или пистолет.» Он кивает в угол.",
+        "bartender_t_approach2": "Подойти к Крассу.",
+
+        "crass_meet_title": "Красс",
+        "crass_meet_text": "Мужчина не поднимает глаз. «Ты пялишься. Либо поставь мне выпить, либо говори, что надо, либо уходи.» Его рука лежит на столе, рядом с кобурой.",
+        "crass_meet_t_threat": "Где антибиотики с Юпитера?",
+        "crass_meet_t_pay": "Я заплачу за информацию.",
+        "crass_meet_t_talk": "Я просто хочу поговорить. Без проблем.",
+
+        "crass_threat_title": "Он движется быстро",
+        "crass_threat_text": "Красс встаёт, стул скрипит. «Неправильный вопрос, неправильный бар, неправильный человек.» Его рука тянется к пистолету — но ты быстрее.",
+        "crass_threat_t_fight": "Достать оружие.",
+
+        "crass_fight_title": "Два выстрела",
+        "crass_fight_text": "Выстрел скользит по плечу. Ты стреляешь дважды; его пистолет падает на пол. Он на коленях, тяжело дышит, смотрит на тебя. Бар затих.",
+        "crass_fight_t_ask": "Где капсулы?",
+        "crass_fight_t_leave": "Уйти.",
+
+        "crass_fight_ask_title": "Он сплёвывает кровь",
+        "crass_fight_ask_text": "«Юпитерские медикаменты, да. Я их взял. Но не по той причине, как ты думаешь. Моя сестра на Рейнбоу. Болеет месяцами. Колония не отправила лекарства, потому что у них их уже не было. Я взял то, что было моим.»",
+        "crass_fight_ask_t_leave": "Уйти с информацией.",
+
+        "crass_pay_title": "Кредиты говорят",
+        "crass_pay_text": "Ты продвигаешь триста кредитов. Красс их не трогает. «Можно было начать с этого.» Он наклоняется. «Юпитерские антибиотики. Я взял их. Не для себя — для сестры на Рейнбоу. У колонии не было ничего. Я взял то, что мог взять.»",
+        "crass_pay_t_ask_sister": "Где твоя сестра?",
+        "crass_pay_t_leave": "Забрать информацию и уйти.",
+
+        "crass_talk_title": "Тихое признание",
+        "crass_talk_text": "Красс изучает тебя долгим взглядом. Затем отодвигает стакан. «Ты не похож на охотников за головами. Так что скажу правду. Я взял юпитерские антибиотики. Моя сестра на Рейнбоу. Она умирает. У колонии нет лекарств, потому что последняя партия исчезла в коридоре Сириуса. Я не вор — я брат.»",
+        "crass_talk_t_ask": "Где она сейчас?",
+        "crass_talk_t_leave": "Забрать информацию и уйти.",
+
+        "sister_title": "Её зовут Лена",
+        "sister_text": "«Лена. Двадцать шесть. У неё инфекция, которую местные медики не могут лечить. Если я не доставлю капсулы за десять дней, она не увидит следующий месяц.» Он смотрит на тебя. «Ты можешь сдать меня. Или — можешь позволить закончить то, что я начал.»",
+        "sister_t_promise": "Я не скажу никому.",
+        "sister_t_warn": "Ничего не обещаю.",
+
+        "promise_title": "Кивок",
+        "promise_text": "Красс медленно кивает. «Тогда мы закончили. Когда я доберусь до Рейнбоу, скажу Лене, что кто-то с Юпитера спрашивал о ней. Она захочет узнать твоё имя. Я не скажу.» Он встаёт и выходит, прежде чем ты успеешь ответить.",
+        "promise_t_back": "Вернуться на Юпитер-Станцию.",
+
+        "warn_title": "Холодное молчание",
+        "warn_text": "«Понял.» Красс допивает и встаёт. «Удачи, капитан.» Он выходит. Ты не останавливаешь его.",
+        "warn_t_back": "Вернуться на Юпитер-Станцию.",
+
+        "return_title": "Снова в медсеке Юпитера",
+        "return_text": "Доктор Ковач ждёт в кабинете. «Ну? Что нашёл?» Её руки спокойны, а голос — нет.",
+        "return_t_give": "Вот капсулы. (Солгать)",
+        "return_t_truth": "Человек, взявший их, имел причину. (Сказать правду)",
+        "return_t_sell": "Я не смог их вернуть.",
+
+        "give_title": "Тихая кража",
+        "give_text": "Капсул у тебя нет — но ты говоришь, что есть. Ковач подписывает оплату. Восемьсот кредитов. Когда ты выходишь, ты не оглядываешься. Где-то на Рейнбоу девочке по имени Лена станет лучше. А где-то ещё один доктор всё ещё ждёт груз, который никогда не придёт.",
+        "give_t_end": "Покинуть Юпитер-Станцию.",
+
+        "truth_title": "Врач выслушивает",
+        "truth_text": "Ты рассказываешь всё — Красса, его сестру, причину. Ковач молчит долго. Потом открывает ящик, достаёт небольшой кейс с ампулами и толкает его через стол. «Отвези их ему. Скажи, следующая партия за наш счёт. И, капитан, — совет захочет поговорить с тобой. Я скажу, что ты справился.»",
+        "truth_t_end": "Уйти с лекарствами.",
+
+        "sell_title": "Пустые руки",
+        "sell_text": "Ковач медленно кивает. «Значит, вне моих рук.» Она платит маленький аванс и возвращается к датападу. Ты не рассказываешь ей о дилере на чёрном рынке Марса, который предложил две тысячи за координаты. Не рассказываешь о капсуле, которую оставил себе, спрятав в трюме. Ты просто уходишь.",
+        "sell_t_end": "Покинуть Юпитер-Станцию.",
+
+        "refuse_end_title": "Не твоя проблема",
+        "refuse_end_text": "Ты разворачиваешься и уходишь из медсека. Станция гудит вокруг тебя. Где-то в колонии на Рейнбоу тикают часы. Ты их не слышишь.",
+        "refuse_end_t_end": "Уйти."
+      }
+    }
+  },
+  "quest": {
+    "id": "shadow_over_jupiter",
+    "title": "$quest_title",
+    "version": "1.0",
+    "factionId": "federation",
+    "triggers": [
+      { "kind": "facility", "facilityId": "jupiter_hospital" }
+    ],
+    "startLocationId": "intro",
+    "parameters": [
+      { "id": "hp", "type": "NUMBER", "initialValue": 100, "critical": true, "minValue": 0, "maxValue": 100 },
+      { "id": "has_capsules", "type": "BOOLEAN", "initialValue": false },
+      { "id": "trust_crass", "type": "BOOLEAN", "initialValue": false },
+      { "id": "told_truth", "type": "BOOLEAN", "initialValue": false }
+    ],
+    "locations": {
+      "intro": {
+        "id": "intro",
+        "title": "$intro_title",
+        "text": "$intro_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "intro_more", "text": "$intro_t_accept", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "intro_more", "text": "$intro_t_ask", "conditions": [], "actions": [] },
+          { "id": "t3", "targetLocationId": "refuse_end", "text": "$intro_t_refuse", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "intro_more": {
+        "id": "intro_more",
+        "title": "$intro_more_title",
+        "text": "$intro_more_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "accept", "text": "$intro_more_t_accept2", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "refuse_end", "text": "$intro_more_t_refuse2", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "accept": {
+        "id": "accept",
+        "title": "$accept_title",
+        "text": "$accept_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "mars_arrive", "text": "$accept_t_to_mars", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "mars_arrive": {
+        "id": "mars_arrive",
+        "title": "$mars_arrive_title",
+        "text": "$mars_arrive_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "crass_meet", "text": "$mars_arrive_t_approach", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "bartender", "text": "$mars_arrive_t_bartender", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "bartender": {
+        "id": "bartender",
+        "title": "$bartender_title",
+        "text": "$bartender_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "crass_meet", "text": "$bartender_t_approach2", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "crass_meet": {
+        "id": "crass_meet",
+        "title": "$crass_meet_title",
+        "text": "$crass_meet_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "crass_threat", "text": "$crass_meet_t_threat", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "crass_pay", "text": "$crass_meet_t_pay", "conditions": [], "actions": [] },
+          { "id": "t3", "targetLocationId": "crass_talk", "text": "$crass_meet_t_talk", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "crass_threat": {
+        "id": "crass_threat",
+        "title": "$crass_threat_title",
+        "text": "$crass_threat_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "crass_fight", "text": "$crass_threat_t_fight", "conditions": [], "actions": ["dec_hp_15"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "crass_fight": {
+        "id": "crass_fight",
+        "title": "$crass_fight_title",
+        "text": "$crass_fight_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "crass_fight_ask", "text": "$crass_fight_t_ask", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "return", "text": "$crass_fight_t_leave", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "crass_fight_ask": {
+        "id": "crass_fight_ask",
+        "title": "$crass_fight_ask_title",
+        "text": "$crass_fight_ask_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "return", "text": "$crass_fight_ask_t_leave", "conditions": [], "actions": ["set_has_capsules"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "crass_pay": {
+        "id": "crass_pay",
+        "title": "$crass_pay_title",
+        "text": "$crass_pay_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "sister", "text": "$crass_pay_t_ask_sister", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "return", "text": "$crass_pay_t_leave", "conditions": [], "actions": ["set_has_capsules"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "crass_talk": {
+        "id": "crass_talk",
+        "title": "$crass_talk_title",
+        "text": "$crass_talk_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "sister", "text": "$crass_talk_t_ask", "conditions": [], "actions": ["set_trust"] },
+          { "id": "t2", "targetLocationId": "return", "text": "$crass_talk_t_leave", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "sister": {
+        "id": "sister",
+        "title": "$sister_title",
+        "text": "$sister_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "promise", "text": "$sister_t_promise", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "warn", "text": "$sister_t_warn", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "promise": {
+        "id": "promise",
+        "title": "$promise_title",
+        "text": "$promise_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "return", "text": "$promise_t_back", "conditions": [], "actions": ["set_trust"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "warn": {
+        "id": "warn",
+        "title": "$warn_title",
+        "text": "$warn_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "return", "text": "$warn_t_back", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "return": {
+        "id": "return",
+        "title": "$return_title",
+        "text": "$return_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "give", "text": "$return_t_give", "conditions": [], "actions": [] },
+          { "id": "t2", "targetLocationId": "truth", "text": "$return_t_truth", "conditions": [ { "expression": "trust_crass == true" } ], "actions": [] },
+          { "id": "t3", "targetLocationId": "sell", "text": "$return_t_sell", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "give": {
+        "id": "give",
+        "title": "$give_title",
+        "text": "$give_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$give_t_end", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "truth": {
+        "id": "truth",
+        "title": "$truth_title",
+        "text": "$truth_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$truth_t_end", "conditions": [], "actions": ["set_told_truth"] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "sell": {
+        "id": "sell",
+        "title": "$sell_title",
+        "text": "$sell_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$sell_t_end", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "refuse_end": {
+        "id": "refuse_end",
+        "title": "$refuse_end_title",
+        "text": "$refuse_end_text",
+        "transitions": [
+          { "id": "t1", "targetLocationId": "victory_end", "text": "$refuse_end_t_end", "conditions": [], "actions": [] }
+        ],
+        "onEnterActions": [],
+        "terminal": false,
+        "fail": false
+      },
+      "victory_end": {
+        "id": "victory_end",
+        "title": "$quest_title",
+        "text": "$quest_title",
+        "transitions": [],
+        "onEnterActions": [],
+        "terminal": true,
+        "fail": false
+      }
+    }
+  }
+}

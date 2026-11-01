@@ -1,0 +1,237 @@
+{
+  "id": "detective_case",
+  "kind": "WORK",
+  "title": "Дело о пятне, которое не кровь",
+  "description": "Минимальный детектив: только предметы и условия «есть/нет». Ни выгорания, ни соцдействий, ни броска. Проверка того, что движок не навязывает механики.",
+  "stageRules": { "freshDays": 2, "staleDays": 2 },
+  "mechanics": { "enabled": ["DICE"] },
+  "steps": [
+    {
+      "id": "crime_scene",
+      "day": 1,
+      "locationId": "facility:earth_station",
+      "sceneText": "Тело. Кровь. И пятно, которое не кровь. На счету {credits} кредитов, день {day}.",
+      "objective": { "type": "VISIT", "target": "facility:earth_station", "text": "Осмотреть место преступления" },
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        {
+          "id": "inspect_body",
+          "text": "Осмотреть тело",
+          "nextStepId": "found_note",
+          "onComplete": [
+            { "type": "SET_FLAG", "key": "examined_body" }
+          ]
+        },
+        {
+          "id": "show_note",
+          "text": "Показать записку свидетелю",
+          "nextStepId": "witness_reacts",
+          "condition": { "type": "FlagSet", "flag": "examined_body" }
+        },
+        {
+          "id": "accuse_butler",
+          "text": "Обвинить дворецкого",
+          "nextStepId": "accuse_butler_step",
+          "condition": {
+            "type": "And",
+            "all": [
+              { "type": "FlagSet", "flag": "examined_body" },
+              { "type": "FlagSet", "flag": "found_fingerprint" }
+            ]
+          },
+          "hideIfLocked": true
+        },
+        {
+          "id": "interview_witnesses",
+          "text": "Опять опросить свидетелей (нужно 3 раза)",
+          "nextStepId": "witness_loop",
+          "condition": {
+            "type": "Not",
+            "not": {
+              "type": "And",
+              "all": [
+                { "type": "StepVisited", "stepId": "witness_loop" }
+              ]
+            }
+          }
+        },
+        {
+          "id": "leave",
+          "text": "Уйти, не разобравшись",
+          "nextStepId": null
+        },
+        {
+          "id": "visit_professor",
+          "text": "Идти к профессору",
+          "nextStepId": "professor_door",
+          "condition": { "type": "FlagSet", "flag": "examined_body" }
+        }
+      ]
+    },
+    {
+      "id": "professor_door",
+      "day": 1,
+      "sceneText": "Дверь кабинета приоткрыта. Внутри тихо — слишком тихо.",
+      "condition": { "type": "WAIT", "ticks": 1 },
+      "onComplete": [
+        { "type": "SET_FLAG", "key": "professor_dead" }
+      ],
+      "nextStepId": "professor_dead_step",
+      "nextCondition": { "type": "FlagSet", "flag": "professor_dead" },
+      "nextOnFalse": "professor_alive_step"
+    },
+    {
+      "id": "professor_dead_step",
+      "day": 1,
+      "sceneText": "Профессор мёртв. На столе — стакан и недописанная записка.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "dead_lock", "text": "Открыть настенный замок", "nextStepId": "wall_lock" },
+        { "id": "dead_back", "text": "Вернуться на место", "nextStepId": "crime_scene" }
+      ]
+    },
+    {
+      "id": "wall_lock",
+      "day": 1,
+      "sceneText": "На стене — механический замок с четырьмя барабанами. На полях записки: 2-3-1-2.",
+      "condition": { "type": "CHOICE" },
+      "input": {
+        "stat": "wall_sequence",
+        "prompt": "Четыре барабана",
+        "sequenceLength": 4
+      },
+      "choices": [
+        {
+          "id": "lock_open",
+          "text": "Провернуть барабаны",
+          "nextStepId": "crime_scene",
+          "condition": { "type": "StringEquals", "key": "wall_sequence", "value": "2-3-1-2" }
+        },
+        {
+          "id": "lock_leave",
+          "text": "Отойти от замка",
+          "nextStepId": "crime_scene"
+        }
+      ]
+    },
+    {
+      "id": "professor_alive_step",
+      "day": 1,
+      "sceneText": "Профессор жив и очень не рад вас видеть.",
+      "condition": { "type": "CHOICE" },
+      "choices": [
+        { "id": "alive_back", "text": "Вернуться на место", "nextStepId": "crime_scene" }
+      ]
+    },
+    {
+      "id": "safe_code",
+      "day": 1,
+      "sceneText": "Сейф в кабинете. На крышке нацарапано: «сколько лет вдове». Вдова родилась в 1963-м, сейчас 2023-й.",
+      "condition": { "type": "CHOICE" },
+      "input": {
+        "stat": "safe_code",
+        "prompt": "Код сейфа",
+        "numeric": true,
+        "maxLength": 4
+      },
+      "choices": [
+        {
+          "id": "safe_open",
+          "text": "Открыть сейф",
+          "nextStepId": "crime_scene",
+          "condition": { "type": "StatBetween", "stat": "safe_code", "from": 60, "to": 60 }
+        },
+        {
+          "id": "safe_leave",
+          "text": "Уйти, не открыв",
+          "nextStepId": "crime_scene"
+        }
+      ]
+    },
+    {
+      "id": "found_note",
+      "day": 1,
+      "sceneText": "В кармане — записка с адресом. Почерк женский, чернила дешёвые.",
+      "condition": { "type": "CHOICE" },
+      "onComplete": [
+        { "type": "SET_FLAG", "key": "found_note_flag" }
+      ],
+      "choices": [
+        {
+          "id": "to_witness",
+          "text": "Идти к свидетелю",
+          "nextStepId": "crime_scene"
+        }
+      ]
+    },
+    {
+      "id": "witness_reacts",
+      "day": 1,
+      "sceneText": "Свидетель бледнеет: «Откуда у вас это?»",
+      "condition": { "type": "CHOICE" },
+      "onComplete": [
+        { "type": "SET_FLAG", "key": "found_fingerprint" }
+      ],
+      "choices": [
+        {
+          "id": "back",
+          "text": "Вернуться на место",
+          "nextStepId": "crime_scene"
+        }
+      ]
+    },
+    {
+      "id": "witness_loop",
+      "day": 1,
+      "sceneText": "Третий свидетель говорит то же, что и первый. Совпадения закончились.",
+      "condition": {
+        "type": "STEP_VISITED",
+        "visitedStepId": "witness_loop",
+        "visitedMin": 1,
+        "visitedMax": 2
+      },
+      "onComplete": [
+        { "type": "ADD_QUEST_STAT", "key": "interviews", "amount": 1 }
+      ],
+      "nextStepId": "crime_scene"
+    },
+    {
+      "id": "accuse_butler_step",
+      "day": 1,
+      "locationId": "facility:earth_station",
+      "sync": true,
+      "sceneText": "Дворецкий молчит. Слишком долго. Прежде чем обвинить, надо проверить, что под обломками действительно было.",
+      "objective": { "type": "TALK_TO", "target": "butler", "text": "Собраться и предъявить обвинение" },
+      "condition": { "type": "CHOICE" },
+      "minigame": {
+        "gameId": "bomber",
+        "configId": "bomber",
+        "onWin": [
+          { "type": "SET_FLAG", "key": "bomber_cleared" },
+          { "type": "ADD_QUEST_STAT", "key": "evidence_score", "amount": 1 }
+        ],
+        "onLose": [
+          { "type": "SET_FLAG", "key": "bomber_failed" }
+        ]
+      },
+      "choices": [
+        {
+          "id": "finish",
+          "text": "Дело закрыто",
+          "nextStepId": null
+        }
+      ]
+    }
+  ],
+  "statConfigId": null,
+  "socialConfigId": null,
+  "inventorySources": [],
+  "reward": { "credits": 250 },
+  "source": "STATION",
+  "giverFacilityId": "earth_bar",
+  "giverNpcId": "barkeeper",
+  "repeatable": false,
+  "version": 1,
+  "hidden": true,
+  "tags": ["test", "detective", "choice-condition"]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "locator_mk3",
+  "name": "Locator Mk III",
+  "description": "Long-range scanner. Interaction range. +150 radius.",
+  "type": "LOCATOR",
+  "mass": 15,
+  "tier": 3,
+  "hp": 20,
+  "energyCost": 3,
+  "basePrice": 500,
+  "stats": { "visibilityRadius": 150 },
+  "image": null
+}

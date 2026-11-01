@@ -1,0 +1,215 @@
+package org.oncraft.render.api
+
+import com.fasterxml.jackson.annotation.JsonInclude
+
+const val RENDER_SCHEMA_VERSION: Int = 1
+
+enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR }
+enum class RenderWorldPhase { PLANNING, RESOLVING }
+enum class RenderBodyKind { PLANET, MOON, STATION }
+enum class RenderLocationKind { SPACE, PLANET, FACILITY }
+enum class RenderCommandKind {
+    START_TURN,
+    SET_AUTOPILOT,
+    START_COMBAT,
+    SET_WEAPON_TARGET,
+    CLEAR_WEAPON_TARGET,
+    REQUEST_LANDING,
+    COMPLETE_LANDING,
+    TAKEOFF,
+    ENTER_FACILITY,
+    LEAVE_FACILITY,
+    START_HUB_DIALOGUE,
+    CHOOSE_DIALOGUE,
+    CLOSE_DIALOGUE,
+    ACCEPT_ACTIVITY,
+    CHOOSE_ACTIVITY,
+    TURN_IN_ACTIVITY,
+}
+
+data class RenderPoint(val x: Float, val y: Float)
+
+data class RenderModuleState(
+    val slotIndex: Int,
+    val moduleId: String,
+    val enabled: Boolean,
+    val energyAllocation: Int,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val broken: Boolean = false,
+)
+
+data class RenderWeapon(
+    val slotIndex: Int,
+    val moduleId: String,
+    val damage: Int,
+    val range: Int,
+    val initiative: Int,
+    val damageType: String,
+)
+
+data class RenderWeaponTarget(
+    val slotIndex: Int,
+    val targetId: String,
+)
+
+data class RenderShot(
+    val shooterId: String,
+    val targetId: String,
+    val from: RenderPoint,
+    val to: RenderPoint,
+    val damage: Int,
+    val moduleId: String,
+    val slotIndex: Int,
+    val damageType: String,
+    val volleyIndex: Int,
+    val delayTicks: Int,
+)
+
+data class RenderCombat(
+    val turnNumber: Int,
+    val resolutionTicksTotal: Int,
+    val tickRemaining: Int,
+    val sharedTargetId: String?,
+    val weaponTargets: List<RenderWeaponTarget> = emptyList(),
+    val lastShots: List<RenderShot> = emptyList(),
+)
+
+data class RenderShip(
+    val id: String,
+    val player: Boolean,
+    val position: RenderPoint,
+    val heading: Double,
+    val speed: Double,
+    val hullHp: Int,
+    val maxHullHp: Int,
+    val shieldHp: Int,
+    val maxShieldHp: Int,
+    val modelId: String,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val modules: List<RenderModuleState> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val weapons: List<RenderWeapon> = emptyList(),
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val shieldReductionPercent: Int = 0,
+)
+
+data class RenderBody(
+    val id: String,
+    val kind: RenderBodyKind,
+    val position: RenderPoint,
+    val radius: Float,
+    val modelId: String,
+)
+
+data class RenderFacility(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val hubDialogueId: String? = null,
+    val hubNpcId: String? = null,
+)
+
+data class RenderLanding(val targetId: String, val requestTick: Long)
+
+data class RenderLocation(
+    val kind: RenderLocationKind = RenderLocationKind.SPACE,
+    val systemId: String = "",
+    val planetId: String? = null,
+    val facilityId: String? = null,
+    val facilities: List<RenderFacility> = emptyList(),
+    val landableTargetIds: List<String> = emptyList(),
+    val pendingLanding: RenderLanding? = null,
+)
+
+data class RenderInteraction(
+    val credits: Long,
+    val dialogue: RenderDialogue? = null,
+    val activities: List<RenderActivitySummary> = emptyList(),
+)
+
+data class RenderDialogue(
+    val sessionId: String,
+    val dialogueId: String,
+    val npcId: String,
+    val title: String,
+    val speaker: String,
+    val body: String,
+    val imageId: String? = null,
+    val choices: List<RenderChoice> = emptyList(),
+    val terminal: Boolean = false,
+)
+
+data class RenderChoice(val id: String, val text: String, val enabled: Boolean = true)
+
+enum class RenderActivityStatus { AVAILABLE, ACTIVE, READY_TO_TURN_IN }
+
+data class RenderActivitySummary(
+    val activityId: String,
+    val title: String,
+    val body: String = "",
+    val objective: String? = null,
+    val status: RenderActivityStatus,
+    val readyToTurnIn: Boolean = false,
+    val canAccept: Boolean = false,
+    val canTurnIn: Boolean = false,
+    val currentStepId: String? = null,
+    val progress: Int = 0,
+    val imageId: String? = null,
+    val choices: List<RenderChoice> = emptyList(),
+    val reward: RenderReward = RenderReward(),
+)
+
+data class RenderReward(
+    val credits: Long = 0,
+    val items: List<RenderItemReward> = emptyList(),
+    val reputation: Map<String, Int> = emptyMap(),
+    val unlocks: List<String> = emptyList(),
+    val nextActivityIds: List<String> = emptyList(),
+)
+
+data class RenderItemReward(val itemId: String, val count: Int)
+
+sealed interface RenderServerMessage
+
+data class RenderSnapshot(
+    val schemaVersion: Int = RENDER_SCHEMA_VERSION,
+    val sequence: Long,
+    val tick: Long,
+    val systemId: String,
+    val worldPhase: RenderWorldPhase,
+    val ships: List<RenderShip>,
+    val bodies: List<RenderBody>,
+    val combat: RenderCombat? = null,
+    val location: RenderLocation = RenderLocation(),
+    val interaction: RenderInteraction? = null,
+    val type: RenderMessageType = RenderMessageType.SNAPSHOT,
+) : RenderServerMessage
+
+data class RenderCommand(
+    val schemaVersion: Int = RENDER_SCHEMA_VERSION,
+    val commandId: String,
+    val kind: RenderCommandKind,
+    val x: Int? = null,
+    val y: Int? = null,
+    val slotIndex: Int? = null,
+    val targetId: String? = null,
+    val sessionId: String? = null,
+    val choiceId: String? = null,
+    val type: RenderMessageType = RenderMessageType.COMMAND,
+)
+
+data class CommandAck(
+    val schemaVersion: Int = RENDER_SCHEMA_VERSION,
+    val commandId: String,
+    val accepted: Boolean,
+    val code: String? = null,
+    val message: String? = null,
+    val type: RenderMessageType = RenderMessageType.COMMAND_ACK,
+) : RenderServerMessage
+
+data class RenderProtocolError(
+    val schemaVersion: Int = RENDER_SCHEMA_VERSION,
+    val code: String,
+    val message: String,
+    val type: RenderMessageType = RenderMessageType.PROTOCOL_ERROR,
+) : RenderServerMessage

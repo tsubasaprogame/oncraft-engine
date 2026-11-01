@@ -1,0 +1,43 @@
+{
+  "id": "bounty_pirate",
+  "kind": "WORK",
+  "title": "Bounty: Pirate Hunt",
+  "description": "Патруль, поиск пиратов, доклад.",
+  "steps": [
+    {
+      "id": "s1_visit_system",
+      "condition": {
+        "type": "VISIT",
+        "systemId": "ironhold"
+      },
+      "nextStepId": "s2_visit_facility"
+    },
+    {
+      "id": "s2_visit_facility",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "ih_market"
+      },
+      "nextStepId": "s3_report"
+    },
+    {
+      "id": "s3_report",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "earth_bar"
+      }
+    }
+  ],
+  "reward": {
+    "credits": 1500,
+    "reputation": {
+      "traders": 15
+    }
+  },
+  "source": "STATION",
+  "giverFacilityId": "earth_government",
+  "repeatable": false,
+  "version": 1,
+  "hidden": true,
+  "tags": ["bounty", "patrol"]
+}

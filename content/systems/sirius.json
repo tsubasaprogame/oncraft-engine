@@ -1,0 +1,78 @@
+{
+  "id": "sirius",
+  "name": "Sirius",
+  "description": "Bright A-class star with industrial colonies. The sky here is never dark, and the air never clean.",
+  "starClass": "A",
+  "galaxyCoordinates": { "x": 5.0, "y": 2.0 },
+  "width": 1000,
+  "height": 1000,
+  "planets": [
+    {
+      "id": "sirius_i",
+      "name": "Sirius I",
+      "type": "LAVA",
+      "description": "Molten rock, no atmosphere, no landing. Automated mining rigs crawl across the surface - robots only.",
+      "population": 0,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 45,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 120.0, "periodTicks": 1500,
+        "phase0": 0.0, "clockwise": false
+      },
+      "facilities": [],
+      "moons": []
+    },
+    {
+      "id": "sirius_ii",
+      "name": "Sirius II",
+      "type": "DESERT",
+      "description": "Half-terraformed desert world. Dust storms, sealed domes, refinery smoke. The workers here say Sirius burns twice - once in the sky, once in their lungs.",
+      "population": 50000,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 55,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 250.0, "periodTicks": 4500,
+        "phase0": 1.2, "clockwise": false
+      },
+      "facilities": [
+        { "id": "s2_spaceport", "name": "Refinery Port",  "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "s2_market",    "name": "Dust Exchange",  "type": "MARKET",    "description": "", "available": true },
+        { "id": "s2_bar",       "name": "The Smokestack", "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",       "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
+      "id": "sirius_iii",
+      "name": "Sirius III",
+      "type": "ROCKY",
+      "description": "Industrial mining colony. Deep shafts, heavy machinery, permanent night shifts. The company owns everything here, including the view.",
+      "population": 300000,
+      "coordinates": { "x": 500, "y": 500 },
+      "radius": 60,
+      "orbit": {
+        "centerX": 500.0, "centerY": 500.0,
+        "radius": 380.0, "periodTicks": 12000,
+        "phase0": 3.0, "clockwise": false
+      },
+      "facilities": [
+        { "id": "s3_government", "name": "Sirius Authority", "type": "GOVERNMENT", "description": "", "available": true },
+        { "id": "s3_shipyard",   "name": "Sirius Drydocks",  "type": "SHIPYARD",   "description": "", "available": true },
+        { "id": "s3_bar",        "name": "Deep Shift",       "type": "BAR", "hubDialogueId": "barkeeper_greeting", "hubNpcId": "barkeeper",        "description": "", "available": true }
+      ],
+      "moons": []
+    }
+  ],
+  "jumpPoints": [
+    { "id": "jp_sol", "targetSystemId": "sol", "radius": 20 },
+    { "id": "jp_ironhold", "targetSystemId": "ironhold", "radius": 20 }
+  ],
+  "stations": [
+    { "stationId": "sirius_mining", "coordinates": { "x": 300, "y": 700 }, "radius": 30 },
+    { "stationId": "sirius_refuel", "coordinates": { "x": 800, "y": 300 }, "radius": 25 }
+  ],
+  "asteroidFields": [
+    { "id": "af_mining", "center": { "x": 700, "y": 300 }, "radius": 200, "dangerLevel": 2 }
+  ]
+}

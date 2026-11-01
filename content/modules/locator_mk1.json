@@ -1,0 +1,13 @@
+{
+  "id": "locator_mk1",
+  "name": "Locator Mk I",
+  "description": "Short-range scanner. Interaction range. +50 radius.",
+  "type": "LOCATOR",
+  "mass": 5,
+  "tier": 1,
+  "hp": 10,
+  "energyCost": 1,
+  "basePrice": 150,
+  "stats": { "visibilityRadius": 50 },
+  "image": null
+}

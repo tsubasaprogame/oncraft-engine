@@ -1,0 +1,94 @@
+{
+  "id": "TEMPLATE_SHIP",
+  "kind": "SHIP",
+  "name": "Template Ship",
+  "description": "A template ship blueprint",
+  "faction": "neutral",
+  "level": 1,
+  "ship": {
+    "id": "template_ship_id",
+    "templateId": "template_ship_template",
+    "name": "Template Ship",
+    "hullHp": 200,
+    "maxHullHp": 200,
+    "shieldHp": 100,
+    "maxShieldHp": 100,
+    "fuel": 50.0,
+    "maxFuel": 50.0,
+    "cargoCapacity": 20,
+    "speed": 8,
+    "attack": 15,
+    "defense": 10
+  },
+  "pilot": {
+    "name": "Ship Pilot",
+    "voiceProfile": "male_human_1",
+    "reputation": 0
+  },
+  "inventory": [
+    {
+      "templateId": "weapon_template_id",
+      "count": 2
+    },
+    {
+      "templateId": "fuel_cell",
+      "count": 10
+    }
+  ],
+  "lootTable": [
+    {
+      "type": "CREDITS",
+      "min": 100,
+      "max": 500,
+      "chance": 1.0
+    },
+    {
+      "type": "ITEM",
+      "templateId": "loot_item_1",
+      "count": "1 to 3",
+      "chance": 0.5
+    },
+    {
+      "type": "ITEM",
+      "templateId": "loot_item_2",
+      "count": "1 to 1",
+      "chance": 0.2
+    }
+  ],
+  "notes": {
+    "id": "Unique ship blueprint ID",
+    "kind": "Always 'SHIP'",
+    "name": "Ship display name",
+    "description": "Ship description",
+    "faction": "Faction ID",
+    "level": "Ship level",
+    "ship": {
+      "id": "Ship instance ID",
+      "templateId": "Template reference",
+      "name": "Ship name",
+      "hullHp": "Maximum hull hit points",
+      "maxHullHp": "Same as hullHp",
+      "shieldHp": "Maximum shield hit points",
+      "maxShieldHp": "Same as shieldHp",
+      "fuel": "Current fuel",
+      "maxFuel": "Maximum fuel",
+      "cargoCapacity": "Cargo space in units",
+      "speed": "Movement speed",
+      "attack": "Attack power",
+      "defense": "Defense value"
+    },
+    "pilot": {
+      "name": "Pilot name",
+      "voiceProfile": "Voice profile ID",
+      "reputation": "Pilot reputation"
+    },
+    "inventory": "Items on board",
+    "lootTable": "Loot dropped on destruction",
+    "lootTable[].type": "CREDITS|ITEM",
+    "lootTable[].min": "Minimum credits (for CREDITS type)",
+    "lootTable[].max": "Maximum credits (for CREDITS type)",
+    "lootTable[].templateId": "Item template ID (for ITEM type)",
+    "lootTable[].count": "Item count or range (e.g., '1 to 3')",
+    "lootTable[].chance": "Drop chance (0.0 to 1.0)"
+  }
+}

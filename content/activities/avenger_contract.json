@@ -1,0 +1,28 @@
+{
+  "id": "avenger_contract",
+  "kind": "WORK",
+  "title": "Avenger Contract",
+  "description": "После первой схватки с пиратами тебя заметили. Добей 5 пиратов.",
+  "steps": [
+    {
+      "id": "s1_kill_five",
+      "condition": {
+        "type": "KILL",
+        "factionId": "pirates",
+        "count": 5
+      }
+    }
+  ],
+  "reward": {
+    "credits": 800,
+    "reputation": {
+      "federation": 8
+    }
+  },
+  "source": "EVENT",
+  "eventKind": "ship_killed",
+  "eventFactionId": "pirates",
+  "repeatable": false,
+  "version": 1,
+  "tags": ["bounty", "event"]
+}

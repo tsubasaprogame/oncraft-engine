@@ -1,0 +1,13 @@
+{
+  "id": "shield_special_mk1",
+  "name": "Ablative Coating Mk I",
+  "description": "Reduces incoming damage by 5%.",
+  "type": "SHIELD_SPECIAL",
+  "mass": 5,
+  "tier": 1,
+  "hp": 15,
+  "energyCost": 1,
+  "basePrice": 100,
+  "stats": { "damageReduction": 5 },
+  "image": null
+}

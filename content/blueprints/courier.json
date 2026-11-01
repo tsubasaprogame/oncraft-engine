@@ -1,0 +1,33 @@
+{
+  "id": "courier",
+  "kind": "SHIP",
+  "displayName": "Blackwater Courier",
+  "ship": {
+    "templateId": "starter_ship",
+    "customName": "Swift Dart",
+    "hullId": "hull_courier_mk1",
+    "modules": [
+      "laser_mk1", "laser_mk1",
+      "shield_mk1",
+      "engine_mk2",
+      "reactor_mk2",
+      "locator_mk1"
+    ]
+  },
+  "pilot": {
+    "templateId": "ranger",
+    "skills": { "piloting": 9, "navigation": 7, "agility": 6 }
+  },
+  "inventory": [
+    { "templateId": "health_potion", "count": 2 }
+  ],
+  "loot": [
+    { "templateId": "credits", "min": 100, "max": 300, "chance": 1.0 },
+    { "templateId": "health_potion", "chance": 0.3 }
+  ],
+  "faction": "traders",
+  "reputation": { "traders": 30 },
+  "behavior": "trader",
+  "dialogue": "barkeeper_greeting",
+  "voiceProfile": "civilian_friendly"
+}

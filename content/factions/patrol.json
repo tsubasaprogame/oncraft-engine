@@ -1,0 +1,9 @@
+{
+  "id": "patrol",
+  "name": "System Patrol",
+  "description": "Local system patrol. Understaffed, underpaid, but trying. Not Federation, but not against them either.",
+  "startingReputation": 0,
+  "hostileTo": ["pirates", "corsairs"],
+  "alliedTo": [],
+  "aiProfile": "patrol_disciplined"
+}
