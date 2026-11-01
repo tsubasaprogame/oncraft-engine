@@ -1,6 +1,12 @@
 package org.oncraft.physics
 
 internal object PhysicsMath {
+    fun sqrt(value: Double): Double = StrictMath.sqrt(value)
+
+    fun cosine(angle: Float): Double = StrictMath.cos(angle.toDouble())
+
+    fun sine(angle: Float): Double = StrictMath.sin(angle.toDouble())
+
     fun isConvex(vertices: List<Vec2>): Boolean {
         var winding = 0
         for (index in vertices.indices) {
