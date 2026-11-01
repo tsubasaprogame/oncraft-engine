@@ -51,6 +51,7 @@ application {
 }
 
 tasks.named<JavaExec>("run") {
+    workingDir = rootDir
     listOf(
         "oncraft.render.port",
         "oncraft.render.benchmark",
