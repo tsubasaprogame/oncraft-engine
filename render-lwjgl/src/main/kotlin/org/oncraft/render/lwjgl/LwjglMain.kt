@@ -65,6 +65,7 @@ private fun runLwjglApplication() {
     val volleyTimeline = VolleyTimeline()
     val spatialAudioListener = SpatialAudioListener()
     val engineAudioScene = EngineAudioScene()
+    val moduleBreakAudioScene = ModuleBreakAudioScene()
     val combatAudioTimeline = CombatAudioTimeline()
     val pendingCommands = ArrayDeque<RenderCommand>()
     val feedback = CommandFeedbackReducer()
@@ -226,6 +227,7 @@ private fun runLwjglApplication() {
             client.consumeLatestSnapshot()?.let {
                 spatialAudioListener.update(it)
                 engineAudioScene.update(it)
+                moduleBreakAudioScene.update(it)
                 interpolator.offer(it, now)
                 volleyTimeline.offer(it, now)
                 combatAudioTimeline.offer(it, now)
