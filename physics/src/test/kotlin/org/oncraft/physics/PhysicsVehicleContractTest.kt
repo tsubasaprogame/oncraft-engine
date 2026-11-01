@@ -43,6 +43,6 @@ class PhysicsVehicleContractTest {
         assertTrue(vehicle.y.isFinite() && vehicle.angle.isFinite())
         assertTrue(vehicle.linearVelocity.x.isFinite() && vehicle.linearVelocity.y.isFinite())
         assertTrue(vehicle.angularVelocity.isFinite())
-        assertTrue(world.drainEvents().all { it.firstEntityId == "ground" || it.secondEntityId == "ground" })
+        assertTrue(world.drainEvents().filterIsInstance<Impact>().all { it.firstEntityId == "ground" || it.secondEntityId == "ground" })
     }
 }

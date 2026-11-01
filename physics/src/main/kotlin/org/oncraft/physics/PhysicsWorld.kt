@@ -8,7 +8,9 @@ class PhysicsWorld(
     private val solver = ContactSolver()
     private val continuousSolver = ContinuousCollisionSolver(solver)
     private val kinematicStarts = sortedMapOf<String, Transform>()
-    private val impacts = mutableListOf<Impact>()
+    private val events = mutableListOf<PhysicsEvent>()
+    private val pendingDestructions = sortedSetOf<String>()
+    private val pendingFragments = sortedMapOf<String, PhysicsBody>()
 
     val bodies: List<PhysicsBody>
         get() = bodiesById.values.toList()
@@ -28,6 +30,17 @@ class PhysicsWorld(
     fun removeBody(entityId: String): PhysicsBody? {
         kinematicStarts.remove(entityId)
         return bodiesById.remove(entityId)
+    }
+
+    fun destroyBody(entityId: String) {
+        pendingDestructions += entityId
+    }
+
+    fun spawnFragment(definition: BodyDef, linearVelocity: Vec2, angularVelocity: Float) {
+        require(definition.type == BodyType.DYNAMIC) { "Fragment ${definition.entityId} must be dynamic" }
+        val fragment = PhysicsBody(definition)
+        fragment.setVelocities(linearVelocity, angularVelocity)
+        pendingFragments.putIfAbsent(definition.entityId, fragment)
     }
 
     fun body(entityId: String): PhysicsBody? = bodiesById[entityId]
@@ -60,6 +73,7 @@ class PhysicsWorld(
 
     fun step() {
         stepIndex++
+        applyLifecycleCommands()
         val starts = bodiesById.mapValuesTo(sortedMapOf()) { kinematicStarts[it.key] ?: it.value.transform }
         for (body in bodiesById.values) {
             body.integrate(config.fixedDt)
@@ -82,17 +96,32 @@ class PhysicsWorld(
             solver.correctPositions(contacts)
         }
         for (contact in solved) {
-            impacts += contact.impact(stepIndex)
+            events += contact.impact(stepIndex)
         }
         for (body in bodiesById.values) {
             body.clearForces()
         }
     }
 
-    fun drainEvents(): List<Impact> {
-        val result = impacts.toList()
-        impacts.clear()
+    fun drainEvents(): List<PhysicsEvent> {
+        val result = events.toList()
+        events.clear()
         return result
+    }
+
+    private fun applyLifecycleCommands() {
+        for (entityId in pendingDestructions) {
+            if (removeBody(entityId) != null) {
+                events += BodyDestroyed(stepIndex, entityId)
+            }
+        }
+        pendingDestructions.clear()
+        for ((entityId, fragment) in pendingFragments) {
+            if (bodiesById.containsKey(entityId)) continue
+            bodiesById[entityId] = fragment
+            events += FragmentSpawned(stepIndex, entityId)
+        }
+        pendingFragments.clear()
     }
 
     private fun findContacts(): List<BodyContact> {

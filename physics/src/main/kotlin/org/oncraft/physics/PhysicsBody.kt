@@ -139,6 +139,12 @@ class PhysicsBody(
         accumulatedTorque = 0f
     }
 
+    internal fun setVelocities(linear: Vec2, angular: Float) {
+        require(angular.isFinite()) { "Angular velocity must be finite" }
+        linearVelocity = linear
+        angularVelocity = angular
+    }
+
     internal fun setKinematicVelocity(linear: Vec2, angular: Float) {
         linearVelocity = linear
         angularVelocity = angular
