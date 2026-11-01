@@ -64,7 +64,7 @@ class PhysicsWorldDynamicsTest {
         assertEquals(-6f, dynamic.linearVelocity.x, 0.001f)
         assertEquals(0f, dynamic.linearVelocity.y, EPSILON)
         assertEquals(Transform(0.5f, 0f), static.transform)
-        val impact = world.drainEvents().single()
+        val impact = world.drainEvents().filterIsInstance<Impact>().single()
         assertTrue(impact.normalImpulse > 0f)
         assertEquals("a-dynamic", impact.firstEntityId)
         assertEquals("b-static", impact.secondEntityId)
@@ -87,7 +87,7 @@ class PhysicsWorldDynamicsTest {
         assertTrue(sliding.linearVelocity.x > 0f)
         assertTrue(sliding.linearVelocity.x < 4f)
         assertEquals(0f, sliding.linearVelocity.y, 0.001f)
-        assertTrue(world.drainEvents().single().tangentImpulse != 0f)
+        assertTrue(world.drainEvents().filterIsInstance<Impact>().single().tangentImpulse != 0f)
     }
 
     @Test
@@ -151,11 +151,11 @@ class PhysicsWorldDynamicsTest {
 
         repeat(2) { iteration ->
             world.step()
-            val events = world.drainEvents()
+            val events = world.drainEvents().filterIsInstance<Impact>()
             assertEquals(listOf("a" to "b", "c" to "d"), events.map { it.firstEntityId to it.secondEntityId })
             assertEquals(iteration + 1L, events.first().stepIndex)
             assertTrue(events.all { it.normalImpulse.isFinite() && it.tangentImpulse.isFinite() })
-            assertTrue(world.drainEvents().isEmpty())
+            assertTrue(world.drainEvents().filterIsInstance<Impact>().isEmpty())
         }
     }
 
@@ -185,7 +185,7 @@ class PhysicsWorldDynamicsTest {
         val events = mutableListOf<Impact>()
         repeat(20) {
             world.step()
-            events += world.drainEvents()
+            events += world.drainEvents().filterIsInstance<Impact>()
         }
         return SimulationResult(
             world.bodies.map {

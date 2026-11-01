@@ -44,7 +44,7 @@ class PhysicsCcdTest {
         assertEquals(5f, kinematic.x)
         assertEquals(5.3f, dynamic.x, 0.001f)
         assertEquals(600f, dynamic.linearVelocity.x, 0.001f)
-        assertTrue(world.drainEvents().any { it.firstEntityId == "dynamic" && it.secondEntityId == "wall" })
+        assertTrue(world.drainEvents().filterIsInstance<Impact>().any { it.firstEntityId == "dynamic" && it.secondEntityId == "wall" })
     }
 
     @Test
@@ -121,7 +121,7 @@ class PhysicsCcdTest {
         world.step()
 
         assertEquals(-0.3f, mover.x, 0.001f)
-        assertTrue(world.drainEvents().size < obstacleCount)
+        assertTrue(world.drainEvents().filterIsInstance<Impact>().size < obstacleCount)
     }
 
     @Test
@@ -143,7 +143,7 @@ class PhysicsCcdTest {
 
         assertEquals(Transform(10f, 0f), replacement.transform)
         assertEquals(Transform(), dynamic.transform)
-        assertTrue(world.drainEvents().isEmpty())
+        assertTrue(world.drainEvents().filterIsInstance<Impact>().isEmpty())
     }
 
     @Test
@@ -176,7 +176,7 @@ class PhysicsCcdTest {
 
         assertEquals(-0.3f, mover.x, 0.002f)
         assertEquals(0f, mover.linearVelocity.x, 0.001f)
-        assertEquals(1, world.drainEvents().size)
+        assertEquals(1, world.drainEvents().filterIsInstance<Impact>().size)
     }
 
     private fun equalToiSimulation(obstacleIds: List<String>): Pair<Transform, List<Impact>> {
@@ -201,6 +201,6 @@ class PhysicsCcdTest {
         )
         world.applyImpulse(mover.entityId, Vec2(mover.mass * 1200f, 0f))
         world.step()
-        return mover.transform to world.drainEvents()
+        return mover.transform to world.drainEvents().filterIsInstance<Impact>()
     }
 }
