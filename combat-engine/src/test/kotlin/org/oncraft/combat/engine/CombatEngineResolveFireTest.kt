@@ -492,4 +492,44 @@ class CombatEngineResolveFireTest {
         assertEquals(listOf("a"), confirmed.map { it.shooterId })
         assertEquals(7f, confirmed.single().knockback)
     }
+
+    @Test
+    fun `auto retarget hit event and confirmed callback share actual target and direction`() {
+        val bus = RecordingBus()
+        val confirmed = mutableListOf<org.oncraft.combat.model.Shot>()
+        val st = state(
+            ship("shooter", 0f, faction = "player"),
+            ship("target", 10f, faction = "pirates", hullHp = 0),
+            ship("backup", 20f, faction = "pirates"),
+        )
+        val weapon = resolver(
+            ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "mass_driver",
+                damage = 8,
+                range = 200,
+                autoRetarget = true,
+                knockback = 7f,
+            ),
+        )
+
+        val (after, _) = CombatEngine(eventBus = bus, confirmedHitSink = confirmed::add).resolveFire(
+            st,
+            plan("shooter", "target"),
+            weapon,
+            map(),
+        )
+
+        val hit = bus.published.filterIsInstance<ProjectileHitEvent>().single()
+        val confirmedShot = confirmed.single()
+        assertEquals("backup", hit.targetId)
+        assertEquals(20f, hit.toX)
+        assertEquals(0f, hit.toY)
+        assertEquals(confirmedShot.targetId, hit.targetId)
+        assertEquals(confirmedShot.fromX, hit.fromX)
+        assertEquals(confirmedShot.fromY, hit.fromY)
+        assertEquals(confirmedShot.toX, hit.toX)
+        assertEquals(confirmedShot.toY, hit.toY)
+        assertEquals(92, after.findShip("backup")!!.ship.hullHp)
+    }
 }
