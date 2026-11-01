@@ -243,31 +243,30 @@ class CombatEngine(
                     "resist${s.damageType.lowercase().replaceFirstChar { it.uppercase() }}"
                 ] ?: 0,
             )
+            val confirmedShot = s.copy(
+                targetId = target.shipId,
+                toX = target.positionFloat.first,
+                toY = target.positionFloat.second,
+            )
             // TD-80/3e-1: публикация ProjectileHitEvent (попадание).
             eventBus?.publish(
                 ProjectileHitEvent(
                     eventId = EventFactory.nextId(),
                     timestampMs = EventFactory.at(systemState.tick),
-                    shooterId = s.shooterId,
-                    targetId = s.targetId,
-                    damage = s.damage,
+                    shooterId = confirmedShot.shooterId,
+                    targetId = confirmedShot.targetId,
+                    damage = confirmedShot.damage,
                     shieldAbsorbed = pipeline.shieldAbsorbed,
                     hullDamage = pipeline.hullDamage,
                     systemId = systemState.systemId,
-                    knockback = s.knockback,
-                    fromX = s.fromX,
-                    fromY = s.fromY,
-                    toX = s.toX,
-                    toY = s.toY,
+                    knockback = confirmedShot.knockback,
+                    fromX = confirmedShot.fromX,
+                    fromY = confirmedShot.fromY,
+                    toX = confirmedShot.toX,
+                    toY = confirmedShot.toY,
                 )
             )
-            confirmedHitSink(
-                s.copy(
-                    targetId = target.shipId,
-                    toX = target.positionFloat.first,
-                    toY = target.positionFloat.second,
-                ),
-            )
+            confirmedHitSink(confirmedShot)
             if (pipeline.hullDamage > 0 && eventBus != null) {
                 val slotIndex = ModuleTargetSelector.select(
                     target = target.ship,
