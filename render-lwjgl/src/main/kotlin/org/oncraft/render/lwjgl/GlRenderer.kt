@@ -93,8 +93,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val interactionOverlay: InteractionGlOverlay
     private val modelLocation: Int
     private val normalMatrixLocation: Int
-    private val viewLocation: Int
-    private val projectionLocation: Int
+    private val mvpLocation: Int
     private val colorLocation: Int
     private val lightDirectionLocation: Int
     private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
@@ -137,8 +136,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             interactionOverlay = InteractionGlOverlay()
             modelLocation = uniformLocation("uModel")
             normalMatrixLocation = uniformLocation("uNormalMatrix")
-            viewLocation = uniformLocation("uView")
-            projectionLocation = uniformLocation("uProjection")
+            mvpLocation = uniformLocation("uMvp")
             colorLocation = uniformLocation("uColor")
             lightDirectionLocation = uniformLocation("uLightDirection")
             glfwShowWindow(window)
@@ -182,9 +180,9 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             val target = snapshot.ships.firstOrNull { it.player }
                 ?.let { Vector3f(it.position.x / SceneGeometry.WORLD_SCALE, 0f, -it.position.y / SceneGeometry.WORLD_SCALE) }
                 ?: Vector3f()
+            val viewProjection = Matrix4f(camera.projection(width[0].toFloat() / height[0]))
+                .mul(camera.view(target))
             glUseProgram(program)
-            setMatrix(viewLocation, camera.view(target))
-            setMatrix(projectionLocation, camera.projection(width[0].toFloat() / height[0]))
             glUniform3f(lightDirectionLocation, -0.45f, -1f, -0.3f)
 
             when (snapshot.location.kind) {
@@ -205,7 +203,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             yawRadians = 0f,
                             scale = Vector3f(radius),
                         )
-                        drawMesh(sphere, transform, color)
+                        drawMesh(sphere, transform, viewProjection, color)
                     }
                     snapshot.ships.forEach { ship ->
                         val color = if (ship.player) {
@@ -218,7 +216,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             yawRadians = Math.toRadians(ship.heading).toFloat(),
                             scale = Vector3f(1.2f, 0.5f, 2f),
                         )
-                        drawMesh(cube, transform, color)
+                        drawMesh(cube, transform, viewProjection, color)
                     }
                     combatModel?.let { combatOverlay.draw(it, camera, target, width[0], height[0]) }
                 }
@@ -239,7 +237,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             yawRadians = 0f,
                             scale = Vector3f(radius),
                         )
-                        drawMesh(sphere, transform, color)
+                        drawMesh(sphere, transform, viewProjection, color)
                     }
                 }
                 RenderLocationKind.FACILITY -> Unit
@@ -338,8 +336,9 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         }
     }
 
-    private fun drawMesh(mesh: GpuMesh, transform: MeshTransform, color: Vector3f) {
+    private fun drawMesh(mesh: GpuMesh, transform: MeshTransform, viewProjection: Matrix4f, color: Vector3f) {
         setMatrix(modelLocation, transform.model)
+        setMatrix(mvpLocation, transform.mvp(viewProjection))
         setNormal(normalMatrixLocation, transform.normal)
         glUniform3f(colorLocation, color.x, color.y, color.z)
         mesh.draw()
