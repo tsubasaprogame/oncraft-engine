@@ -111,7 +111,8 @@ class InteractionModalController(
     commandIds: () -> String,
     initialTheme: UiTheme,
 ) {
-    private val input = InteractionInputController(commandIds)
+    private val commandGate = InteractionCommandGate()
+    private val input = InteractionInputController(commandIds, commandGate)
     private val commandIds = commandIds
     private var theme = initialTheme
     private var activitiesOpen = false
@@ -121,7 +122,6 @@ class InteractionModalController(
     private var currentSessionId: String? = null
     private var currentTargetId: String? = null
     private var layout: InteractionLayout? = null
-    private var pendingCommandId: String? = null
 
     val palette: UiPalette
         get() = UiPalette.forTheme(theme)
@@ -168,10 +168,7 @@ class InteractionModalController(
         this.layout = layout
     }
 
-    fun acknowledge(ack: CommandAck) {
-        input.acknowledge(ack)
-        if (pendingCommandId == ack.commandId) pendingCommandId = null
-    }
+    fun acknowledge(ack: CommandAck) = commandGate.acknowledge(ack)
 
     fun onKey(snapshot: RenderSnapshot, key: Int): List<RenderCommand>? {
         if (key == GLFW_KEY_F2) {
@@ -306,7 +303,7 @@ class InteractionModalController(
         sessionId: String? = null,
         targetId: String? = null,
     ): List<RenderCommand> {
-        if (pendingCommandId != null) return emptyList()
+        if (commandGate.hasPending) return emptyList()
         if (kind == RenderCommandKind.CLOSE_DIALOGUE && sessionId.isNullOrBlank()) return emptyList()
         if (kind in setOf(
                 RenderCommandKind.ACCEPT_ACTIVITY,
@@ -316,7 +313,7 @@ class InteractionModalController(
             return emptyList()
         }
         val commandId = commandIds()
-        pendingCommandId = commandId
+        commandGate.begin(commandId)
         return listOf(
             RenderCommand(
                 commandId = commandId,
@@ -410,27 +407,75 @@ class InteractionModalController(
     }
 }
 
-class InteractionGlOverlay : Closeable {
-    private val program = createProgram("render/overlay.vert", "render/overlay.frag")
-    private val textProgram = createProgram("render/text.vert", "render/text.frag")
-    private val vao = glGenVertexArrays()
-    private val vbo = glGenBuffers()
-    private val textVao = glGenVertexArrays()
-    private val textVbo = glGenBuffers()
-    private val texture = glGenTextures()
-    private val font = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
-    private val viewportLocation = glGetUniformLocation(program, "uViewport")
-    private val textViewportLocation = glGetUniformLocation(textProgram, "uViewport")
-    private val atlasLocation = glGetUniformLocation(textProgram, "uAtlas")
+internal interface InteractionGlResourceBackend {
+    fun createProgram(vertexPath: String, fragmentPath: String): Int
+    fun genVertexArray(): Int
+    fun genBuffer(): Int
+    fun genTexture(): Int
+    fun loadFont(): StbFontAtlas
+    fun allocateFloat(capacity: Int): FloatBuffer
+    fun deleteProgram(program: Int)
+    fun deleteVertexArray(vao: Int)
+    fun deleteBuffer(buffer: Int)
+    fun deleteTexture(texture: Int)
+    fun freeFloat(buffer: FloatBuffer)
+}
+
+internal object DefaultInteractionGlResourceBackend : InteractionGlResourceBackend {
+    override fun createProgram(vertexPath: String, fragmentPath: String): Int =
+        InteractionGlOverlay.createProgram(vertexPath, fragmentPath)
+
+    override fun genVertexArray(): Int = glGenVertexArrays()
+    override fun genBuffer(): Int = glGenBuffers()
+    override fun genTexture(): Int = glGenTextures()
+    override fun loadFont(): StbFontAtlas = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
+    override fun allocateFloat(capacity: Int): FloatBuffer = MemoryUtil.memAllocFloat(capacity)
+    override fun deleteProgram(program: Int) = glDeleteProgram(program)
+    override fun deleteVertexArray(vao: Int) = glDeleteVertexArrays(vao)
+    override fun deleteBuffer(buffer: Int) = glDeleteBuffers(buffer)
+    override fun deleteTexture(texture: Int) = glDeleteTextures(texture)
+    override fun freeFloat(buffer: FloatBuffer) = MemoryUtil.memFree(buffer)
+}
+
+class InteractionGlOverlay internal constructor(
+    private val resources: InteractionGlResourceBackend,
+) : Closeable {
+    constructor() : this(DefaultInteractionGlResourceBackend)
+
+    private var program = 0
+    private var textProgram = 0
+    private var vao = 0
+    private var vbo = 0
+    private var textVao = 0
+    private var textVbo = 0
+    private var texture = 0
+    private var font: StbFontAtlas? = null
+    private var viewportLocation = -1
+    private var textViewportLocation = -1
+    private var atlasLocation = -1
     private val panelBatch = VertexBatch(6)
     private val textBatch = VertexBatch(8)
     private val textLayout = TextLayout()
-    private var panelUploadBuffer = MemoryUtil.memAllocFloat(6 * 256)
-    private var textUploadBuffer = MemoryUtil.memAllocFloat(8 * 256)
+    private var panelUploadBuffer: FloatBuffer? = null
+    private var textUploadBuffer: FloatBuffer? = null
     private var closed = false
 
     init {
         try {
+            program = resources.createProgram("render/overlay.vert", "render/overlay.frag")
+            textProgram = resources.createProgram("render/text.vert", "render/text.frag")
+            vao = resources.genVertexArray()
+            vbo = resources.genBuffer()
+            textVao = resources.genVertexArray()
+            textVbo = resources.genBuffer()
+            texture = resources.genTexture()
+            val atlas = resources.loadFont().also { font = it }
+            viewportLocation = glGetUniformLocation(program, "uViewport")
+            textViewportLocation = glGetUniformLocation(textProgram, "uViewport")
+            atlasLocation = glGetUniformLocation(textProgram, "uAtlas")
+            panelUploadBuffer = resources.allocateFloat(6 * 256)
+            textUploadBuffer = resources.allocateFloat(8 * 256)
+
             glBindVertexArray(vao)
             glBindBuffer(GL_ARRAY_BUFFER, vbo)
             vertexAttribute(0, 2, 6, 0)
@@ -449,12 +494,12 @@ class InteractionGlOverlay : Closeable {
                 GL_TEXTURE_2D,
                 0,
                 GL_R8,
-                font.width,
-                font.height,
+                atlas.width,
+                atlas.height,
                 0,
                 GL_RED,
                 GL_UNSIGNED_BYTE,
-                font.pixels,
+                atlas.pixels,
             )
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
@@ -515,16 +560,26 @@ class InteractionGlOverlay : Closeable {
     override fun close() {
         if (closed) return
         closed = true
-        MemoryUtil.memFree(panelUploadBuffer)
-        MemoryUtil.memFree(textUploadBuffer)
-        font.close()
-        glDeleteTextures(texture)
-        glDeleteBuffers(vbo)
-        glDeleteBuffers(textVbo)
-        glDeleteVertexArrays(vao)
-        glDeleteVertexArrays(textVao)
-        glDeleteProgram(program)
-        glDeleteProgram(textProgram)
+        panelUploadBuffer?.let(resources::freeFloat)
+        textUploadBuffer?.let(resources::freeFloat)
+        panelUploadBuffer = null
+        textUploadBuffer = null
+        font?.close()
+        font = null
+        if (texture != 0) resources.deleteTexture(texture)
+        if (vbo != 0) resources.deleteBuffer(vbo)
+        if (textVbo != 0) resources.deleteBuffer(textVbo)
+        if (vao != 0) resources.deleteVertexArray(vao)
+        if (textVao != 0) resources.deleteVertexArray(textVao)
+        if (program != 0) resources.deleteProgram(program)
+        if (textProgram != 0) resources.deleteProgram(textProgram)
+        texture = 0
+        vbo = 0
+        textVbo = 0
+        vao = 0
+        textVao = 0
+        program = 0
+        textProgram = 0
     }
 
     private fun drawPanels(
@@ -696,7 +751,7 @@ class InteractionGlOverlay : Closeable {
         glUniform2f(viewportLocation, width.toFloat(), height.toFloat())
         glBindVertexArray(vao)
         glBindBuffer(GL_ARRAY_BUFFER, vbo)
-        panelUploadBuffer = upload(panelBatch, panelUploadBuffer)
+        panelUploadBuffer = upload(panelBatch, requireNotNull(panelUploadBuffer))
         glDrawArrays(GL_TRIANGLES, 0, panelBatch.size / 6)
     }
 
@@ -739,15 +794,15 @@ class InteractionGlOverlay : Closeable {
         glBindTexture(GL_TEXTURE_2D, texture)
         glBindVertexArray(textVao)
         glBindBuffer(GL_ARRAY_BUFFER, textVbo)
-        textUploadBuffer = upload(textBatch, textUploadBuffer)
+        textUploadBuffer = upload(textBatch, requireNotNull(textUploadBuffer))
         glDrawArrays(GL_TRIANGLES, 0, textBatch.size / 8)
     }
 
     private fun upload(batch: VertexBatch, current: FloatBuffer): FloatBuffer {
         var target = current
         if (target.capacity() < batch.size) {
-            MemoryUtil.memFree(target)
-            target = MemoryUtil.memAllocFloat(batch.size)
+            resources.freeFloat(target)
+            target = resources.allocateFloat(batch.size)
         }
         val vertices = target.clear().put(batch.values, 0, batch.size).flip()
         glBufferData(GL_ARRAY_BUFFER, vertices, GL_DYNAMIC_DRAW)
@@ -792,7 +847,7 @@ class InteractionGlOverlay : Closeable {
     }
 
     private fun layout(text: String, width: Float, size: Float): LaidOutText {
-        val laidOut = textLayout.layout(text, width.coerceAtLeast(0f), font, size)
+        val laidOut = textLayout.layout(text, width.coerceAtLeast(0f), requireNotNull(font), size)
         val lineHeight = size * 1.45f
         val glyphs = laidOut.lines.flatMapIndexed { lineIndex, line ->
             (line.startGlyphIndex until line.endGlyphIndex).map { glyphIndex ->
@@ -837,7 +892,7 @@ class InteractionGlOverlay : Closeable {
         }
     }
 
-    private companion object {
+    internal companion object {
         const val CONTENT_PADDING = 16f
         const val BODY_SIZE = 18f
         const val SECONDARY_SIZE = 16f

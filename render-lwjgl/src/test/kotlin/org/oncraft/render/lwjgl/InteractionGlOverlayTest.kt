@@ -259,6 +259,304 @@ class InteractionGlOverlayTest {
         )?.single()?.commandId)
     }
 
+    @Test
+    fun `choice then Escape shares one in flight gate until matching ACK`() {
+        var nextId = 0
+        val controller = InteractionModalController({ "command-${++nextId}" }, UiTheme.DARK)
+        val current = snapshot(dialogue = dialogue())
+        controller.update(current)
+
+        assertEquals(RenderCommandKind.CHOOSE_DIALOGUE, controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER)?.single()?.kind)
+        assertEquals(emptyList(), controller.onKey(current, GLFW_KEY_ESCAPE))
+        controller.acknowledge(CommandAck(commandId = "other", accepted = true))
+        assertEquals(emptyList(), controller.onKey(current, GLFW_KEY_ESCAPE))
+
+        controller.acknowledge(CommandAck(commandId = "command-1", accepted = true))
+
+        val close = controller.onKey(current, GLFW_KEY_ESCAPE)?.single()
+        assertEquals("command-2", close?.commandId)
+        assertEquals(RenderCommandKind.CLOSE_DIALOGUE, close?.kind)
+    }
+
+    @Test
+    fun `Escape then choice shares one in flight gate until matching ACK`() {
+        var nextId = 0
+        val controller = InteractionModalController({ "command-${++nextId}" }, UiTheme.DARK)
+        val current = snapshot(dialogue = dialogue())
+        controller.update(current)
+
+        assertEquals(RenderCommandKind.CLOSE_DIALOGUE, controller.onKey(current, GLFW_KEY_ESCAPE)?.single()?.kind)
+        assertEquals(emptyList(), controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER))
+        controller.acknowledge(CommandAck(commandId = "other", accepted = true))
+        assertEquals(emptyList(), controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER))
+
+        controller.acknowledge(CommandAck(commandId = "command-1", accepted = false))
+
+        val choice = controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER)?.single()
+        assertEquals("command-2", choice?.commandId)
+        assertEquals(RenderCommandKind.CHOOSE_DIALOGUE, choice?.kind)
+    }
+
+    @Test
+    fun `constructor failure releases every resource created before each failure stage`() {
+        FailureStage.entries.forEach { stage ->
+            val backend = TrackingBackend(stage)
+            withFailedConstruction(backend) {
+                assertEquals(if (stage == FailureStage.SHADER) 1 else 2, backend.programs.size)
+                backend.programs.forEach { assertFalse(glIsProgram(it)) }
+                backend.vertexArrays.forEach { assertFalse(glIsVertexArray(it)) }
+                backend.buffers.forEach { assertFalse(glIsBuffer(it)) }
+                backend.textures.forEach { assertFalse(glIsTexture(it)) }
+                backend.fonts.forEach { font -> assertThrows<IllegalStateException> { font.glyph('А'.code) } }
+                assertEquals(backend.nativeBuffers.toSet(), backend.freedNativeBuffers.toSet())
+                if (stage != FailureStage.SHADER) {
+                    assertEquals(2, backend.vertexArrays.size)
+                    assertEquals(2, backend.buffers.size)
+                    assertEquals(1, backend.textures.size)
+                }
+                if (stage == FailureStage.ALLOCATION) assertEquals(1, backend.nativeBuffers.size)
+                assertEquals(GL_NO_ERROR, glGetError())
+            }
+        }
+    }
+
+    @Test
+    fun `modal keyboard paging focus and numeric activation preserve real choices`() {
+        var nextId = 0
+        val controller = InteractionModalController({ "keyboard-${++nextId}" }, UiTheme.DARK)
+        val current = snapshot(
+            dialogue = dialogue().copy(
+                choices = listOf(
+                    RenderChoice("first", "Первый"),
+                    RenderChoice("disabled", "Недоступно", enabled = false),
+                    RenderChoice("third", "Третий"),
+                ),
+            ),
+        )
+        controller.update(current)
+        val layout = InteractionLayout.measure(WIDTH, HEIGHT, 2_000f, 3)
+        controller.updateLayout(layout)
+
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_END)
+        assertEquals(layout.maxBodyScroll, controller.update(current)?.bodyScroll)
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_HOME)
+        assertEquals(0f, controller.update(current)?.bodyScroll)
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_DOWN)
+        assertEquals(layout.body.height, controller.update(current)?.bodyScroll)
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_UP)
+        assertEquals(0f, controller.update(current)?.bodyScroll)
+
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_DOWN)
+        assertEquals(2, controller.update(current)?.focusedChoiceIndex)
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_UP)
+        assertEquals(0, controller.update(current)?.focusedChoiceIndex)
+        assertEquals(emptyList(), controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_2))
+
+        val third = controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_3)?.single()
+        assertEquals("third", third?.choiceId)
+        assertEquals("keyboard-1", third?.commandId)
+        controller.onKey(current, GLFW_KEY_F2)
+        assertEquals(UiPalette.LIGHT, controller.palette)
+        controller.onKey(current, GLFW_KEY_F2)
+        assertEquals(UiPalette.DARK, controller.palette)
+    }
+
+    @Test
+    fun `activity selection exposes other cards rewards and turn in action`() {
+        var nextId = 0
+        val controller = InteractionModalController({ "activity-${++nextId}" }, UiTheme.DARK)
+        val first = activity()
+        val second = activity().copy(
+            activityId = "report",
+            title = "Отчёт",
+            body = "Вернуться к заказчику",
+            objective = null,
+            status = RenderActivityStatus.READY_TO_TURN_IN,
+            readyToTurnIn = true,
+            canAccept = false,
+            canTurnIn = true,
+            currentStepId = "return",
+            progress = 1,
+            reward = RenderReward(
+                items = listOf(org.oncraft.render.api.RenderItemReward("data", 2)),
+                reputation = mapOf("patrol" to 3),
+                unlocks = listOf("dock"),
+            ),
+        )
+        val current = snapshot(activity = first).copy(
+            interaction = RenderInteraction(credits = 250, activities = listOf(first, second)),
+        )
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT)
+        controller.onKey(current, GLFW_KEY_TAB)
+        assertEquals("Доставка", controller.update(current)?.subtitle)
+
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT)
+        val selected = controller.update(current)
+
+        assertEquals("Отчёт", selected?.subtitle)
+        assertTrue(selected?.body.orEmpty().contains("Доставка"))
+        assertFalse(selected?.summaryLines.orEmpty().any { it.startsWith("Цель:") })
+        assertTrue(selected?.summaryLines.orEmpty().any { "data ×2" in it })
+        assertTrue(selected?.summaryLines.orEmpty().any { "patrol" in it })
+        assertTrue(selected?.summaryLines.orEmpty().any { "dock" in it })
+        val turnIn = controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER)?.single()
+        assertEquals(RenderCommandKind.TURN_IN_ACTIVITY, turnIn?.kind)
+        assertEquals("report", turnIn?.targetId)
+
+        controller.acknowledge(CommandAck(commandId = "activity-1", accepted = true))
+        controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT)
+        assertEquals("Доставка", controller.update(current)?.subtitle)
+    }
+
+    @Test
+    fun `mouse and scroll are consumed only by an active laid out modal`() {
+        val controller = InteractionModalController({ "unused" }, UiTheme.DARK)
+        val current = snapshot(dialogue = dialogue())
+
+        assertFalse(controller.scroll(0f, 0f, 10f, WIDTH, HEIGHT, WIDTH, HEIGHT))
+        assertNull(controller.mouseButton(GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0f, 0f, WIDTH, HEIGHT, WIDTH, HEIGHT))
+        controller.update(current)
+        assertFalse(controller.scroll(0f, 0f, 10f, WIDTH, HEIGHT, WIDTH, HEIGHT))
+        assertEquals(emptyList(), controller.mouseButton(
+            GLFW_MOUSE_BUTTON_LEFT,
+            GLFW_PRESS,
+            0f,
+            0f,
+            WIDTH,
+            HEIGHT,
+            WIDTH,
+            HEIGHT,
+        ))
+
+        controller.updateLayout(InteractionLayout.measure(WIDTH, HEIGHT, 1_000f, 1))
+        assertEquals(emptyList(), controller.mouseButton(
+            org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT,
+            GLFW_PRESS,
+            0f,
+            0f,
+            WIDTH,
+            HEIGHT,
+            WIDTH,
+            HEIGHT,
+        ))
+        assertEquals(emptyList(), controller.mouseButton(
+            GLFW_MOUSE_BUTTON_LEFT,
+            org.lwjgl.glfw.GLFW.GLFW_RELEASE,
+            0f,
+            0f,
+            WIDTH,
+            HEIGHT,
+            WIDTH,
+            HEIGHT,
+        ))
+        assertEquals(emptyList(), controller.mouseButton(
+            GLFW_MOUSE_BUTTON_LEFT,
+            GLFW_PRESS,
+            0f,
+            0f,
+            WIDTH,
+            HEIGHT,
+            WIDTH,
+            HEIGHT,
+        ))
+        assertTrue(controller.isActive)
+        assertNull(controller.update(current.copy(interaction = null)))
+        assertFalse(controller.isActive)
+    }
+
+    @Test
+    fun `Tab returns to terminal dialogue and projects facility and ready status`() {
+        val controller = InteractionModalController({ "projection" }, UiTheme.DARK)
+        val ready = activity().copy(
+            status = RenderActivityStatus.READY_TO_TURN_IN,
+            readyToTurnIn = true,
+            canAccept = false,
+        )
+        val current = snapshot(dialogue = dialogue().copy(terminal = true), activity = ready).copy(
+            location = RenderLocation(
+                kind = RenderLocationKind.FACILITY,
+                facilityId = "facility",
+                facilities = listOf(org.oncraft.render.api.RenderFacility("facility", "Порт", "DOCK")),
+            ),
+        )
+        controller.onKey(current, GLFW_KEY_TAB)
+        assertEquals("Задания", controller.update(current)?.title)
+
+        controller.onKey(current, GLFW_KEY_TAB)
+        val projected = controller.update(current)
+
+        assertEquals("Завершено", projected?.status)
+        assertTrue(projected?.summaryLines.orEmpty().contains("Порт"))
+        assertTrue(projected?.summaryLines.orEmpty().any { "Готово к сдаче" in it })
+        assertEquals(emptyList(), controller.onKey(current, GLFW_KEY_J))
+        assertNull(controller.onKey(snapshot(), GLFW_KEY_ESCAPE))
+        assertEquals(emptyList(), controller.onKey(snapshot(), GLFW_KEY_TAB))
+        assertNull(controller.update(snapshot()))
+    }
+
+    private enum class FailureStage { SHADER, FONT, ALLOCATION }
+
+    private class TrackingBackend(private val failure: FailureStage) : InteractionGlResourceBackend {
+        private val delegate = DefaultInteractionGlResourceBackend
+        val programs = mutableListOf<Int>()
+        val vertexArrays = mutableListOf<Int>()
+        val buffers = mutableListOf<Int>()
+        val textures = mutableListOf<Int>()
+        val fonts = mutableListOf<StbFontAtlas>()
+        val nativeBuffers = mutableListOf<FloatBuffer>()
+        val freedNativeBuffers = mutableListOf<FloatBuffer>()
+
+        override fun createProgram(vertexPath: String, fragmentPath: String): Int {
+            if (failure == FailureStage.SHADER && programs.size == 1) error("Injected shader failure")
+            return delegate.createProgram(vertexPath, fragmentPath).also(programs::add)
+        }
+
+        override fun genVertexArray(): Int = delegate.genVertexArray().also(vertexArrays::add)
+        override fun genBuffer(): Int = delegate.genBuffer().also(buffers::add)
+        override fun genTexture(): Int = delegate.genTexture().also(textures::add)
+
+        override fun loadFont(): StbFontAtlas {
+            if (failure == FailureStage.FONT) error("Injected font failure")
+            return delegate.loadFont().also(fonts::add)
+        }
+
+        override fun allocateFloat(capacity: Int): FloatBuffer {
+            if (failure == FailureStage.ALLOCATION && nativeBuffers.size == 1) error("Injected allocation failure")
+            return delegate.allocateFloat(capacity).also(nativeBuffers::add)
+        }
+
+        override fun deleteProgram(program: Int) = delegate.deleteProgram(program)
+        override fun deleteVertexArray(vao: Int) = delegate.deleteVertexArray(vao)
+        override fun deleteBuffer(buffer: Int) = delegate.deleteBuffer(buffer)
+        override fun deleteTexture(texture: Int) = delegate.deleteTexture(texture)
+
+        override fun freeFloat(buffer: FloatBuffer) {
+            freedNativeBuffers += buffer
+            delegate.freeFloat(buffer)
+        }
+    }
+
+    private fun withFailedConstruction(backend: TrackingBackend, assertions: () -> Unit) {
+        assumeTrue(glfwInit())
+        glfwDefaultWindowHints()
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3)
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
+        val window = glfwCreateWindow(WIDTH, HEIGHT, "interaction-construction-failure-test", 0L, 0L)
+        if (window == 0L) glfwTerminate()
+        assumeTrue(window != 0L)
+        try {
+            glfwMakeContextCurrent(window)
+            GL.createCapabilities()
+            assertThrows<IllegalStateException> { InteractionGlOverlay(backend) }
+            assertions()
+        } finally {
+            glfwDestroyWindow(window)
+            glfwTerminate()
+        }
+    }
+
     private fun snapshot(
         dialogue: RenderDialogue? = null,
         activity: RenderActivitySummary? = null,

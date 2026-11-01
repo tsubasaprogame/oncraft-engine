@@ -57,12 +57,12 @@ class InteractionLayoutTest {
             1280, 720, bodyContentHeight = 500f, choiceCount = 12, choicesScroll = 100f,
         )
         val drawn = layout.choiceRects[3]
-        val cursorX = drawn.x + drawn.width / 2f
-        val cursorY = drawn.y + drawn.height / 2f
+        val cursorX = drawn.centerX
+        val cursorY = drawn.centerY
 
         assertEquals(3, layout.choiceAt(cursorX, cursorY, 1280, 720, 1280, 720))
-        assertEquals(3, layout.choiceAt(cursorX, cursorY, 1280, 720, 2560, 1080))
-        assertNull(layout.choiceAt(2f, 2f, 1280, 720, 2560, 1080))
+        assertEquals(3, layout.choiceAt(cursorX / 2f, cursorY / 2f, 1280, 720, 2560, 1440))
+        assertNull(layout.choiceAt(2f, 2f, 1280, 720, 2560, 1440))
     }
 
     @Test

@@ -122,10 +122,28 @@ class InteractionInputControllerTest {
         val layout = InteractionLayout.measure(1280, 720, 1000f, 12)
         controller.sync(choices, "node", null, layout.maxBodyScroll, layout.maxChoicesScroll)
 
-        assertTrue(controller.scrollAt(layout, layout.body.centerX, layout.body.centerY, 60f, 1280, 720, 2560, 1440))
+        assertTrue(controller.scrollAt(
+            layout,
+            layout.body.centerX / 2f,
+            layout.body.centerY / 2f,
+            60f,
+            1280,
+            720,
+            2560,
+            1440,
+        ))
         assertEquals(60f, controller.bodyScroll)
         assertEquals(0f, controller.choicesScroll)
-        assertTrue(controller.scrollAt(layout, layout.choicesViewport.centerX, layout.choicesViewport.centerY, 30f, 1280, 720, 2560, 1440))
+        assertTrue(controller.scrollAt(
+            layout,
+            layout.choicesViewport.centerX / 2f,
+            layout.choicesViewport.centerY / 2f,
+            30f,
+            1280,
+            720,
+            2560,
+            1440,
+        ))
         assertEquals(60f, controller.bodyScroll)
         assertEquals(30f, controller.choicesScroll)
     }

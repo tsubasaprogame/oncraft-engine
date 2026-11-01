@@ -43,9 +43,8 @@ data class InteractionLayout(
         val scaleY = framebufferHeight.toFloat() / windowHeight
         val x = cursorWindowX * scaleX
         val y = cursorWindowY * scaleY
-        fun scaled(rect: UiRect) = UiRect(rect.x * scaleX, rect.y * scaleY, rect.width * scaleX, rect.height * scaleY)
-        if (!scaled(choicesViewport).contains(x, y)) return null
-        return choiceRects.indexOfFirst { scaled(it).contains(x, y) }.takeIf { it >= 0 }
+        if (!choicesViewport.contains(x, y)) return null
+        return choiceRects.indexOfFirst { it.contains(x, y) }.takeIf { it >= 0 }
     }
 
     companion object {

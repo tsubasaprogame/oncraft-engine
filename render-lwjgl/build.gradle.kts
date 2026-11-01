@@ -9,7 +9,6 @@ val glOnlyClasses = listOf(
     "**/CombatGlOverlay*",
     "**/LocationGlOverlay*",
     "**/InteractionGlOverlay*",
-    "**/InteractionModalController*",
     "**/LwjglMain*",
 )
 
