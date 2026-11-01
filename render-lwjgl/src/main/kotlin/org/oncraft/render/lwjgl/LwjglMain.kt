@@ -34,8 +34,9 @@ internal fun combatPresentationForLocation(
     snapshot: RenderSnapshot,
     armedSlots: Set<Int> = emptySet(),
     activeShots: List<ActiveVolleyShot> = emptyList(),
+    destructions: List<ActiveDestruction> = emptyList(),
 ): CombatPresentation? = if (snapshot.location.kind == RenderLocationKind.SPACE) {
-    CombatPresentation(snapshot, armedSlots, activeShots)
+    CombatPresentation(snapshot, armedSlots, activeShots, destructions)
 } else {
     null
 }
@@ -67,6 +68,7 @@ private fun runLwjglApplication() {
     val engineAudioScene = EngineAudioScene()
     val moduleBreakAudioScene = ModuleBreakAudioScene()
     val combatAudioTimeline = CombatAudioTimeline()
+    val destructionTimeline = CombatDestructionTimeline()
     val pendingCommands = ArrayDeque<RenderCommand>()
     val feedback = CommandFeedbackReducer()
     var lastMouseX = 0.0
@@ -231,6 +233,7 @@ private fun runLwjglApplication() {
                 interpolator.offer(it, now)
                 volleyTimeline.offer(it, now)
                 combatAudioTimeline.offer(it, now)
+                destructionTimeline.offer(it, now)
             }
             combatAudioTimeline.sample(now)
             val snapshot = interpolator.sample(now)
@@ -240,7 +243,12 @@ private fun runLwjglApplication() {
                 locationInput.completeLanding(current)?.let(::send)
             }
             val combatModel = frameSnapshot?.let {
-                combatPresentationForLocation(it, combatInput.armedSlots, volleyTimeline.sample(now))
+                combatPresentationForLocation(
+                    it,
+                    combatInput.armedSlots,
+                    volleyTimeline.sample(now),
+                    destructionTimeline.sample(now),
+                )
             }
             val interactionModel = frameSnapshot?.let(interactionInput::update)
             val interactionLayout = renderer.draw(

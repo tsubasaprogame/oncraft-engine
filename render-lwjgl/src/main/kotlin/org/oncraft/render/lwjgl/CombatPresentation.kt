@@ -38,7 +38,6 @@ data class CombatShipPresentation(
     val shipId: String,
     val position: RenderPoint,
     val hpFraction: Float,
-    val shieldReductionPercent: Int,
 )
 
 data class CombatWeaponSlotPresentation(
@@ -110,7 +109,7 @@ class CombatPresentation(
             } else {
                 (ship.hullHp.toFloat() / ship.maxHullHp).coerceIn(0f, 1f)
             }
-            CombatShipPresentation(ship.id, ship.position, hpFraction, ship.shieldReductionPercent)
+            CombatShipPresentation(ship.id, ship.position, hpFraction)
         }
         slots = player?.weapons.orEmpty().sortedBy { it.slotIndex }.map { weapon ->
             val targetId = targetsBySlot[weapon.slotIndex]?.targetId ?: snapshot.combat?.sharedTargetId
