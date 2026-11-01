@@ -17,6 +17,7 @@ fun main() = runBlocking {
     val systemId = System.getProperty("oncraft.systemId") ?: galaxy.startSystemId
     val session = root.session.sessionLoader(systemId)
         ?: error("System not found: $systemId")
+    startNearLandingTarget(session, System.getProperty("oncraft.render.startNear"))
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
         interactions = root.session.interactions,
