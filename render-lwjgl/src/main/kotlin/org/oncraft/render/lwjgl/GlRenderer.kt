@@ -1,6 +1,5 @@
 package org.oncraft.render.lwjgl
 
-import org.joml.Math
 import org.joml.Matrix3f
 import org.joml.Matrix4f
 import org.joml.Vector3f
@@ -86,7 +85,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     val window: Long
 
     private val program: Int
-    private val cube: GpuMesh
+    private val shipProgram: Int
+    private val instancedCube: InstancedMesh
     private val sphere: GpuMesh
     private val combatOverlay: CombatGlOverlay
     private val locationOverlay: LocationGlOverlay
@@ -96,6 +96,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val mvpLocation: Int
     private val colorLocation: Int
     private val lightDirectionLocation: Int
+    private val shipViewProjectionLocation: Int
+    private val shipLightDirectionLocation: Int
     private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
         FrameBenchmark(
             p95LimitNanos = RenderOptions.p95LimitNanos(System.getProperty("oncraft.render.maxP95Ms")),
@@ -128,17 +130,20 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             glfwSwapInterval(if (vsync) 1 else 0)
             GL.createCapabilities()
             glEnable(GL_DEPTH_TEST)
-            program = createProgram()
-            cube = GpuMesh(Mesh.cube())
+            program = createProgram("render/basic.vert")
+            shipProgram = createProgram("render/instanced.vert")
+            instancedCube = InstancedMesh(Mesh.cube())
             sphere = GpuMesh(Mesh.sphere())
             combatOverlay = CombatGlOverlay()
             locationOverlay = LocationGlOverlay()
             interactionOverlay = InteractionGlOverlay()
-            modelLocation = uniformLocation("uModel")
-            normalMatrixLocation = uniformLocation("uNormalMatrix")
-            mvpLocation = uniformLocation("uMvp")
-            colorLocation = uniformLocation("uColor")
-            lightDirectionLocation = uniformLocation("uLightDirection")
+            modelLocation = uniformLocation(program, "uModel")
+            normalMatrixLocation = uniformLocation(program, "uNormalMatrix")
+            mvpLocation = uniformLocation(program, "uMvp")
+            colorLocation = uniformLocation(program, "uColor")
+            lightDirectionLocation = uniformLocation(program, "uLightDirection")
+            shipViewProjectionLocation = uniformLocation(shipProgram, "uViewProjection")
+            shipLightDirectionLocation = uniformLocation(shipProgram, "uLightDirection")
             glfwShowWindow(window)
         } catch (failure: Throwable) {
             glfwFreeCallbacks(window)
@@ -205,19 +210,10 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                         )
                         drawMesh(sphere, transform, viewProjection, color)
                     }
-                    snapshot.ships.forEach { ship ->
-                        val color = if (ship.player) {
-                            Vector3f(0.15f, 0.85f, 1f)
-                        } else {
-                            Vector3f(1f, 0.48f, 0.12f)
-                        }
-                        val transform = MeshTransform.of(
-                            translation = SceneGeometry.shipWorldPosition(ship.position),
-                            yawRadians = Math.toRadians(ship.heading).toFloat(),
-                            scale = Vector3f(1.2f, 0.5f, 2f),
-                        )
-                        drawMesh(cube, transform, viewProjection, color)
-                    }
+                    glUseProgram(shipProgram)
+                    setMatrix(shipViewProjectionLocation, viewProjection)
+                    glUniform3f(shipLightDirectionLocation, -0.45f, -1f, -0.3f)
+                    instancedCube.draw(ShipInstanceBatch.build(snapshot.ships))
                     combatModel?.let { combatOverlay.draw(it, camera, target, width[0], height[0]) }
                 }
                 RenderLocationKind.PLANET -> {
@@ -275,8 +271,9 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         locationOverlay.close()
         combatOverlay.close()
         gpuFrameTimer?.close()
-        cube.close()
+        instancedCube.close()
         sphere.close()
+        glDeleteProgram(shipProgram)
         glDeleteProgram(program)
         glfwFreeCallbacks(window)
         glfwDestroyWindow(window)
@@ -284,8 +281,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         org.lwjgl.glfw.GLFW.glfwSetErrorCallback(null)?.free()
     }
 
-    private fun createProgram(): Int {
-        val vertex = compileShader(GL_VERTEX_SHADER, resourceText("render/basic.vert"))
+    private fun createProgram(vertexShaderPath: String): Int {
+        val vertex = compileShader(GL_VERTEX_SHADER, resourceText(vertexShaderPath))
         val fragment = compileShader(GL_FRAGMENT_SHADER, resourceText("render/basic.frag"))
         val linked = glCreateProgram()
         glAttachShader(linked, vertex)
@@ -318,8 +315,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             "Missing render resource: $path"
         }.bufferedReader().use { it.readText() }
 
-    private fun uniformLocation(name: String): Int {
-        val location = glGetUniformLocation(program, name)
+    private fun uniformLocation(programId: Int, name: String): Int {
+        val location = glGetUniformLocation(programId, name)
         check(location >= 0) { "Missing shader uniform: $name" }
         return location
     }

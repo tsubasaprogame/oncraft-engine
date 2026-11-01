@@ -6,6 +6,7 @@ plugins {
 
 val glOnlyClasses = listOf(
     "**/GlRenderer*",
+    "**/InstancedMesh*",
     "**/CombatGlOverlay*",
     "**/LocationGlOverlay*",
     "**/InteractionGlOverlay*",
