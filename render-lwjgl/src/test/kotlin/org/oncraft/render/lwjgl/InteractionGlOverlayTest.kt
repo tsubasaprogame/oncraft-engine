@@ -298,6 +298,38 @@ class InteractionGlOverlayTest {
     }
 
     @Test
+    fun `scale two keeps forty four logical choice pixels and eighty eight physical pixels`() = withGlOverlay(
+        WIDTH * 2,
+        HEIGHT * 2,
+    ) { overlay ->
+        val layout = overlay.draw(
+            model().copy(focusedChoiceIndex = -1),
+            UiPalette.DARK,
+            WIDTH * 2,
+            HEIGHT * 2,
+            WIDTH,
+            HEIGHT,
+        )
+        val choice = layout.choiceRects.first()
+        val physicalX = (choice.centerX * 2f).toInt()
+        val physicalY = (choice.y * 2f).toInt()
+
+        assertEquals(44f, choice.height)
+        assertColor(UiPalette.DARK.choice, readPixel(physicalX, physicalY + 84, WIDTH * 2, HEIGHT * 2))
+        assertColor(UiPalette.DARK.panel, readPixel(physicalX, physicalY + 90, WIDTH * 2, HEIGHT * 2))
+    }
+
+    @Test
+    fun `scale two doubles visible Cyrillic glyph dimensions`() {
+        val single = cyrillicPixelBounds(1)
+        val double = cyrillicPixelBounds(2)
+
+        assertTrue(single.width > 0 && single.height > 0)
+        assertTrue(double.width in single.width * 2 - 2..single.width * 2 + 2)
+        assertTrue(double.height in single.height * 2 - 2..single.height * 2 + 2)
+    }
+
+    @Test
     fun `constructor failure releases every resource created before each failure stage`() {
         FailureStage.entries.forEach { stage ->
             val backend = TrackingBackend(stage)
@@ -406,6 +438,48 @@ class InteractionGlOverlayTest {
         controller.acknowledge(CommandAck(commandId = "activity-1", accepted = true))
         controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT)
         assertEquals("Доставка", controller.update(current)?.subtitle)
+    }
+
+    @Test
+    fun `mouse next activity region selects second card before its gated action`() {
+        var nextId = 0
+        val controller = InteractionModalController({ "mouse-activity-${++nextId}" }, UiTheme.DARK)
+        val first = activity()
+        val second = activity().copy(activityId = "report", title = "Отчёт")
+        val current = snapshot(activity = first).copy(
+            interaction = RenderInteraction(credits = 250, activities = listOf(first, second)),
+        )
+        controller.onKey(current, GLFW_KEY_TAB)
+        val presented = controller.update(current)!!
+        val layout = InteractionLayout.measure(
+            WIDTH,
+            HEIGHT,
+            500f,
+            presented.choices.size,
+            activityNavigation = true,
+        )
+        controller.updateLayout(layout)
+
+        val navigationClick = controller.mouseButton(
+            GLFW_MOUSE_BUTTON_LEFT,
+            GLFW_PRESS,
+            layout.nextActivityRect.centerX,
+            layout.nextActivityRect.centerY,
+            WIDTH,
+            HEIGHT,
+            WIDTH * 2,
+            HEIGHT * 2,
+        )
+
+        assertEquals(emptyList(), navigationClick)
+        assertEquals("Отчёт", controller.update(current)?.subtitle)
+        val accept = controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER)?.single()
+        assertEquals(RenderCommandKind.ACCEPT_ACTIVITY, accept?.kind)
+        assertEquals("report", accept?.targetId)
+        assertEquals("mouse-activity-1", accept?.commandId)
+        assertEquals(emptyList(), controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER))
+        controller.acknowledge(CommandAck(commandId = "mouse-activity-1", accepted = true))
+        assertEquals("mouse-activity-2", controller.onKey(current, org.lwjgl.glfw.GLFW.GLFW_KEY_ENTER)?.single()?.commandId)
     }
 
     @Test
@@ -595,20 +669,24 @@ class InteractionGlOverlayTest {
         reward = RenderReward(credits = 100),
     )
 
-    private fun withGlOverlay(block: (InteractionGlOverlay) -> Unit) {
+    private fun withGlOverlay(
+        framebufferWidth: Int = WIDTH,
+        framebufferHeight: Int = HEIGHT,
+        block: (InteractionGlOverlay) -> Unit,
+    ) {
         assumeTrue(glfwInit())
         glfwDefaultWindowHints()
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3)
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
-        val window = glfwCreateWindow(WIDTH, HEIGHT, "interaction-overlay-test", 0L, 0L)
+        val window = glfwCreateWindow(framebufferWidth, framebufferHeight, "interaction-overlay-test", 0L, 0L)
         if (window == 0L) glfwTerminate()
         assumeTrue(window != 0L)
         try {
             glfwMakeContextCurrent(window)
             GL.createCapabilities()
-            glViewport(0, 0, WIDTH, HEIGHT)
+            glViewport(0, 0, framebufferWidth, framebufferHeight)
             InteractionGlOverlay().use(block)
         } finally {
             glfwDestroyWindow(window)
@@ -629,10 +707,80 @@ class InteractionGlOverlayTest {
         val pixels = MemoryUtil.memAlloc(width * height * 4)
         return try {
             glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels)
-            ByteArray(width * height * 4).also { pixels.get(it) }
+            val bottomUp = ByteArray(width * height * 4).also { pixels.get(it) }
+            ByteArray(bottomUp.size).also { topDown ->
+                val stride = width * 4
+                for (y in 0 until height) {
+                    System.arraycopy(bottomUp, (height - y - 1) * stride, topDown, y * stride, stride)
+                }
+            }
         } finally {
             MemoryUtil.memFree(pixels)
         }
+    }
+
+    private data class PixelBounds(val width: Int, val height: Int)
+
+    private fun cyrillicPixelBounds(scale: Int): PixelBounds {
+        var result = PixelBounds(0, 0)
+        withGlOverlay(WIDTH * scale, HEIGHT * scale) { overlay ->
+            val blank = model(body = "А", choices = emptyList()).copy(
+                title = "",
+                subtitle = "",
+                status = "",
+                summaryTitle = "",
+                summaryLines = emptyList(),
+            )
+            val layout = overlay.draw(blank, UiPalette.DARK, WIDTH * scale, HEIGHT * scale, WIDTH, HEIGHT)
+            val pixels = readPixels(WIDTH * scale, HEIGHT * scale)
+            val left = ((layout.body.x + 4f) * scale).toInt()
+            val right = ((layout.body.x + 180f) * scale).toInt().coerceAtMost(WIDTH * scale - 1)
+            val top = ((layout.body.y + 4f) * scale).toInt()
+            val bottom = ((layout.body.y + 190f) * scale).toInt()
+                .coerceAtMost(((layout.body.bottom - 4f) * scale).toInt())
+            var minX = WIDTH * scale
+            var minY = HEIGHT * scale
+            var maxX = -1
+            var maxY = -1
+            for (y in top..bottom) {
+                for (x in left..right) {
+                    if (pixelChannels(pixels, WIDTH * scale, x, y) == colorChannels(UiPalette.DARK.panelRaised)) {
+                        continue
+                    }
+                    minX = minOf(minX, x)
+                    minY = minOf(minY, y)
+                    maxX = maxOf(maxX, x)
+                    maxY = maxOf(maxY, y)
+                }
+            }
+            if (maxX >= 0) result = PixelBounds(maxX - minX + 1, maxY - minY + 1)
+        }
+        return result
+    }
+
+    private fun readPixel(x: Int, topLeftY: Int, framebufferWidth: Int, framebufferHeight: Int): List<Int> {
+        val pixel = MemoryUtil.memAlloc(4)
+        return try {
+            glReadPixels(x, framebufferHeight - topLeftY - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel)
+            (0 until 3).map { pixel.get(it).toInt() and 0xFF }
+        } finally {
+            MemoryUtil.memFree(pixel)
+        }
+    }
+
+    private fun pixelChannels(pixels: ByteArray, width: Int, x: Int, topLeftY: Int): List<Int> {
+        val offset = (topLeftY * width + x) * 4
+        return (0 until 3).map { pixels[offset + it].toInt() and 0xFF }
+    }
+
+    private fun colorChannels(color: UiColor): List<Int> = listOf(
+        ((color.argb ushr 16) and 0xFF).toInt(),
+        ((color.argb ushr 8) and 0xFF).toInt(),
+        (color.argb and 0xFF).toInt(),
+    )
+
+    private fun assertColor(expected: UiColor, actual: List<Int>) {
+        assertEquals(colorChannels(expected), actual)
     }
 
     private fun ByteArray.countNonBackgroundPixels(): Int = indices.step(4).count { offset ->

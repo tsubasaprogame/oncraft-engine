@@ -105,6 +105,7 @@ data class InteractionGlModel(
     val hoveredChoiceIndex: Int = -1,
     val bodyScroll: Float = 0f,
     val choicesScroll: Float = 0f,
+    val activityNavigation: Boolean = false,
 )
 
 class InteractionModalController(
@@ -121,6 +122,7 @@ class InteractionModalController(
     private var currentModel: InteractionGlModel? = null
     private var currentSessionId: String? = null
     private var currentTargetId: String? = null
+    private var currentSnapshot: RenderSnapshot? = null
     private var layout: InteractionLayout? = null
 
     val palette: UiPalette
@@ -130,6 +132,7 @@ class InteractionModalController(
         get() = currentModel != null
 
     fun update(snapshot: RenderSnapshot): InteractionGlModel? {
+        currentSnapshot = snapshot
         val interaction = snapshot.interaction
         val dialogue = interaction?.dialogue
         if (switchToDialogue && dialogue != null) {
@@ -262,6 +265,18 @@ class InteractionModalController(
         val model = currentModel ?: return null
         val currentLayout = layout ?: return emptyList()
         if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) return emptyList()
+        if (model.activityNavigation) {
+            when {
+                currentLayout.previousActivityRect.contains(cursorWindowX, cursorWindowY) -> {
+                    currentSnapshot?.let { selectActivity(it, -1) }
+                    return emptyList()
+                }
+                currentLayout.nextActivityRect.contains(cursorWindowX, cursorWindowY) -> {
+                    currentSnapshot?.let { selectActivity(it, 1) }
+                    return emptyList()
+                }
+            }
+        }
         val index = currentLayout.choiceAt(
             cursorWindowX,
             cursorWindowY,
@@ -375,6 +390,7 @@ class InteractionModalController(
                 rewardText(activity),
             ),
             choices = choices,
+            activityNavigation = interaction.activities.size > 1,
         )
     }
 
@@ -453,6 +469,10 @@ class InteractionGlOverlay internal constructor(
     private var viewportLocation = -1
     private var textViewportLocation = -1
     private var atlasLocation = -1
+    private var contentScaleLocation = -1
+    private var textContentScaleLocation = -1
+    private var contentScaleX = 1f
+    private var contentScaleY = 1f
     private val panelBatch = VertexBatch(6)
     private val textBatch = VertexBatch(8)
     private val textLayout = TextLayout()
@@ -462,7 +482,7 @@ class InteractionGlOverlay internal constructor(
 
     init {
         try {
-            program = resources.createProgram("render/overlay.vert", "render/overlay.frag")
+            program = resources.createProgram("render/interaction.vert", "render/overlay.frag")
             textProgram = resources.createProgram("render/text.vert", "render/text.frag")
             vao = resources.genVertexArray()
             vbo = resources.genBuffer()
@@ -473,6 +493,8 @@ class InteractionGlOverlay internal constructor(
             viewportLocation = glGetUniformLocation(program, "uViewport")
             textViewportLocation = glGetUniformLocation(textProgram, "uViewport")
             atlasLocation = glGetUniformLocation(textProgram, "uAtlas")
+            contentScaleLocation = glGetUniformLocation(program, "uContentScale")
+            textContentScaleLocation = glGetUniformLocation(textProgram, "uContentScale")
             panelUploadBuffer = resources.allocateFloat(6 * 256)
             textUploadBuffer = resources.allocateFloat(8 * 256)
 
@@ -517,14 +539,18 @@ class InteractionGlOverlay internal constructor(
         palette: UiPalette,
         framebufferWidth: Int,
         framebufferHeight: Int,
+        logicalWidth: Int = framebufferWidth,
+        logicalHeight: Int = framebufferHeight,
     ): InteractionLayout {
         check(!closed) { "Interaction overlay is closed" }
-        if (framebufferWidth <= 0 || framebufferHeight <= 0) {
-            return InteractionLayout.measure(framebufferWidth, framebufferHeight, 0f, model.choices.size)
+        if (framebufferWidth <= 0 || framebufferHeight <= 0 || logicalWidth <= 0 || logicalHeight <= 0) {
+            return InteractionLayout.measure(logicalWidth, logicalHeight, 0f, model.choices.size)
         }
+        contentScaleX = framebufferWidth.toFloat() / logicalWidth
+        contentScaleY = framebufferHeight.toFloat() / logicalHeight
         val bodyWidth = InteractionLayout.measure(
-            framebufferWidth,
-            framebufferHeight,
+            logicalWidth,
+            logicalHeight,
             0f,
             model.choices.size,
         ).body.width
@@ -533,12 +559,13 @@ class InteractionGlOverlay internal constructor(
         val subtitleText = layout(model.subtitle, textWidth, SECONDARY_SIZE)
         val bodyContentHeight = CONTENT_PADDING + subtitleText.height + 8f + bodyText.height + CONTENT_PADDING
         val layout = InteractionLayout.measure(
-            framebufferWidth,
-            framebufferHeight,
+            logicalWidth,
+            logicalHeight,
             bodyContentHeight,
             model.choices.size,
             model.bodyScroll,
             model.choicesScroll,
+            model.activityNavigation,
         )
 
         glDisable(GL_DEPTH_TEST)
@@ -615,6 +642,12 @@ class InteractionGlOverlay internal constructor(
                 palette.panel,
             )
         }
+        if (model.activityNavigation) {
+            listOf(layout.previousActivityRect, layout.nextActivityRect).forEach { button ->
+                rect(button.x, button.y, button.width, button.height, palette.choice)
+                outline(button.x, button.y, button.width, button.height, palette.accent)
+            }
+        }
         drawBodyScrollbar(layout, palette)
         flushPanels(width, height)
 
@@ -651,13 +684,27 @@ class InteractionGlOverlay internal constructor(
         width: Int,
         height: Int,
     ) {
-        drawText(layout(model.title, width - 48f, 24f), 24f, 18f, palette.text, null, width, height)
-        if (width >= 900) {
+        val logicalWidth = (width / contentScaleX).roundToInt()
+        drawText(layout(model.title, logicalWidth - 48f, 24f), 24f, 18f, palette.text, null, width, height)
+        if (model.activityNavigation) {
+            listOf("<" to layout.previousActivityRect, ">" to layout.nextActivityRect).forEach { (label, button) ->
+                val arrow = layout(label, button.width, 24f)
+                drawText(
+                    arrow,
+                    button.centerX - arrow.width / 2f,
+                    button.y + 8f,
+                    palette.accent,
+                    null,
+                    width,
+                    height,
+                )
+            }
+        } else if (logicalWidth >= 900) {
             val hint = layout(HEADER_HINT, 620f, 14f)
-            drawText(hint, width - hint.width - 24f, 26f, palette.textSecondary, null, width, height)
+            drawText(hint, logicalWidth - hint.width - 24f, 26f, palette.textSecondary, null, width, height)
         } else {
-            val status = layout(model.status, width - 48f, 14f)
-            drawText(status, width - status.width - 24f, 26f, palette.accent, null, width, height)
+            val status = layout(model.status, logicalWidth - 48f, 14f)
+            drawText(status, logicalWidth - status.width - 24f, 26f, palette.accent, null, width, height)
         }
 
         val bodyOrigin = layout.body.x + CONTENT_PADDING
@@ -749,6 +796,7 @@ class InteractionGlOverlay internal constructor(
         if (panelBatch.size == 0) return
         glUseProgram(program)
         glUniform2f(viewportLocation, width.toFloat(), height.toFloat())
+        glUniform2f(contentScaleLocation, contentScaleX, contentScaleY)
         glBindVertexArray(vao)
         glBindBuffer(GL_ARRAY_BUFFER, vbo)
         panelUploadBuffer = upload(panelBatch, requireNotNull(panelUploadBuffer))
@@ -789,6 +837,7 @@ class InteractionGlOverlay internal constructor(
     private fun flushText(width: Int, height: Int) {
         glUseProgram(textProgram)
         glUniform2f(textViewportLocation, width.toFloat(), height.toFloat())
+        glUniform2f(textContentScaleLocation, contentScaleX, contentScaleY)
         glUniform1i(atlasLocation, 0)
         glActiveTexture(GL_TEXTURE0)
         glBindTexture(GL_TEXTURE_2D, texture)
@@ -810,10 +859,15 @@ class InteractionGlOverlay internal constructor(
     }
 
     private fun withScissor(rect: UiRect, framebufferHeight: Int, block: () -> Unit) {
-        val x = rect.x.roundToInt()
-        val y = (framebufferHeight - rect.bottom).roundToInt()
+        val x = (rect.x * contentScaleX).roundToInt()
+        val y = (framebufferHeight - rect.bottom * contentScaleY).roundToInt()
         glEnable(GL_SCISSOR_TEST)
-        glScissor(x, y, rect.width.roundToInt().coerceAtLeast(0), rect.height.roundToInt().coerceAtLeast(0))
+        glScissor(
+            x,
+            y,
+            (rect.width * contentScaleX).roundToInt().coerceAtLeast(0),
+            (rect.height * contentScaleY).roundToInt().coerceAtLeast(0),
+        )
         try {
             block()
         } finally {
@@ -846,19 +900,8 @@ class InteractionGlOverlay internal constructor(
         textBatch.vertex(x, y, u, v, color.red, color.green, color.blue, color.alpha)
     }
 
-    private fun layout(text: String, width: Float, size: Float): LaidOutText {
-        val laidOut = textLayout.layout(text, width.coerceAtLeast(0f), requireNotNull(font), size)
-        val lineHeight = size * 1.45f
-        val glyphs = laidOut.lines.flatMapIndexed { lineIndex, line ->
-            (line.startGlyphIndex until line.endGlyphIndex).map { glyphIndex ->
-                laidOut.glyphs[glyphIndex].copy(y = lineIndex * lineHeight + size * 1.2f)
-            }
-        }
-        return laidOut.copy(
-            glyphs = glyphs,
-            height = maxOf(lineHeight, laidOut.lines.size * lineHeight),
-        )
-    }
+    private fun layout(text: String, width: Float, size: Float): LaidOutText =
+        textLayout.layout(text, width.coerceAtLeast(0f), requireNotNull(font), size)
 
     private fun UiRect.intersect(other: UiRect): UiRect {
         val left = maxOf(x, other.x)

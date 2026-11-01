@@ -9,6 +9,7 @@ import org.lwjgl.stb.STBTruetype.stbtt_InitFont
 import org.lwjgl.stb.STBTruetype.stbtt_PackBegin
 import org.lwjgl.stb.STBTruetype.stbtt_PackEnd
 import org.lwjgl.stb.STBTruetype.stbtt_PackFontRange
+import org.lwjgl.stb.STBTruetype.stbtt_ScaleForPixelHeight
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil.memAlloc
 import org.lwjgl.system.MemoryUtil.memFree
@@ -70,7 +71,7 @@ class StbFontAtlas private constructor(
         checkOpen()
         val resolvedCodePoint = if (codePoint in glyphs) codePoint else REPLACEMENT_CODE_POINT
         val baked = glyphs.getValue(resolvedCodePoint)
-        val factor = metricFactor(sizePx, scale)
+        val factor = bakedMetricFactor(sizePx, scale)
         return FontGlyph(
             codePoint = resolvedCodePoint,
             advance = baked.advance * factor,
@@ -89,17 +90,17 @@ class StbFontAtlas private constructor(
         checkOpen()
         val left = if (leftCodePoint in glyphs) leftCodePoint else REPLACEMENT_CODE_POINT
         val right = if (rightCodePoint in glyphs) rightCodePoint else REPLACEMENT_CODE_POINT
-        return stbtt_GetCodepointKernAdvance(fontInfo, left, right) * metricFactor(sizePx, scale)
+        return stbtt_GetCodepointKernAdvance(fontInfo, left, right) * fontUnitFactor(sizePx, scale)
     }
 
     fun ascent(sizePx: Float, scale: Float): Float {
         checkOpen()
-        return ascent * metricFactor(sizePx, scale)
+        return ascent * fontUnitFactor(sizePx, scale)
     }
 
     fun lineHeight(sizePx: Float, scale: Float): Float {
         checkOpen()
-        return (ascent - descent + lineGap) * metricFactor(sizePx, scale) * LINE_HEIGHT_FACTOR
+        return (ascent - descent + lineGap) * fontUnitFactor(sizePx, scale) * LINE_HEIGHT_FACTOR
     }
 
     override fun close() {
@@ -110,10 +111,16 @@ class StbFontAtlas private constructor(
         memFree(pixelData)
     }
 
-    private fun metricFactor(sizePx: Float, scale: Float): Float {
+    private fun bakedMetricFactor(sizePx: Float, scale: Float): Float {
         require(sizePx.isFinite() && sizePx > 0f) { "Font size must be finite and positive" }
         require(scale.isFinite() && scale > 0f) { "Font scale must be finite and positive" }
         return sizePx * scale / bakedSize
+    }
+
+    private fun fontUnitFactor(sizePx: Float, scale: Float): Float {
+        require(sizePx.isFinite() && sizePx > 0f) { "Font size must be finite and positive" }
+        require(scale.isFinite() && scale > 0f) { "Font scale must be finite and positive" }
+        return stbtt_ScaleForPixelHeight(fontInfo, sizePx) * scale
     }
 
     private fun checkOpen() = check(open) { "Font atlas is closed" }

@@ -29,6 +29,8 @@ data class InteractionLayout(
     val choicesScroll: Float,
     val maxBodyScroll: Float,
     val maxChoicesScroll: Float,
+    val previousActivityRect: UiRect = UiRect.Empty,
+    val nextActivityRect: UiRect = UiRect.Empty,
 ) {
     fun choiceAt(
         cursorWindowX: Float,
@@ -39,12 +41,8 @@ data class InteractionLayout(
         framebufferHeight: Int,
     ): Int? {
         if (windowWidth <= 0 || windowHeight <= 0 || framebufferWidth <= 0 || framebufferHeight <= 0) return null
-        val scaleX = framebufferWidth.toFloat() / windowWidth
-        val scaleY = framebufferHeight.toFloat() / windowHeight
-        val x = cursorWindowX * scaleX
-        val y = cursorWindowY * scaleY
-        if (!choicesViewport.contains(x, y)) return null
-        return choiceRects.indexOfFirst { it.contains(x, y) }.takeIf { it >= 0 }
+        if (!choicesViewport.contains(cursorWindowX, cursorWindowY)) return null
+        return choiceRects.indexOfFirst { it.contains(cursorWindowX, cursorWindowY) }.takeIf { it >= 0 }
     }
 
     companion object {
@@ -62,6 +60,7 @@ data class InteractionLayout(
             choiceCount: Int,
             bodyScroll: Float = 0f,
             choicesScroll: Float = 0f,
+            activityNavigation: Boolean = false,
         ): InteractionLayout {
             require(choiceCount >= 0) { "Choice count cannot be negative" }
             val width = windowWidth.coerceAtLeast(0).toFloat()
@@ -105,6 +104,16 @@ data class InteractionLayout(
                 choicesScroll = clampedChoicesScroll,
                 maxBodyScroll = maxBodyScroll,
                 maxChoicesScroll = maxChoicesScroll,
+                previousActivityRect = if (activityNavigation) {
+                    UiRect((width - 120f).coerceAtLeast(0f), 18f, 44f, 44f)
+                } else {
+                    UiRect.Empty
+                },
+                nextActivityRect = if (activityNavigation) {
+                    UiRect((width - 68f).coerceAtLeast(0f), 18f, 44f, 44f)
+                } else {
+                    UiRect.Empty
+                },
             )
         }
     }

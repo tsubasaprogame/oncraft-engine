@@ -24,6 +24,7 @@ import org.lwjgl.glfw.GLFW.glfwDefaultWindowHints
 import org.lwjgl.glfw.GLFW.glfwDestroyWindow
 import org.lwjgl.glfw.Callbacks.glfwFreeCallbacks
 import org.lwjgl.glfw.GLFW.glfwGetFramebufferSize
+import org.lwjgl.glfw.GLFW.glfwGetWindowSize
 import org.lwjgl.glfw.GLFW.glfwInit
 import org.lwjgl.glfw.GLFW.glfwMakeContextCurrent
 import org.lwjgl.glfw.GLFW.glfwPollEvents
@@ -159,7 +160,10 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         var interactionLayout: InteractionLayout? = null
         val width = IntArray(1)
         val height = IntArray(1)
+        val windowWidth = IntArray(1)
+        val windowHeight = IntArray(1)
         glfwGetFramebufferSize(window, width, height)
+        glfwGetWindowSize(window, windowWidth, windowHeight)
         glViewport(0, 0, width[0], height[0])
         if (snapshot?.location?.kind == RenderLocationKind.FACILITY) {
             glClearColor(0.003f, 0.004f, 0.008f, 1f)
@@ -231,7 +235,14 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             }
             locationOverlay.draw(LocationPresentation(snapshot), width[0], height[0])
             if (interactionModel != null) {
-                interactionLayout = interactionOverlay.draw(interactionModel, palette, width[0], height[0])
+                interactionLayout = interactionOverlay.draw(
+                    interactionModel,
+                    palette,
+                    width[0],
+                    height[0],
+                    windowWidth[0],
+                    windowHeight[0],
+                )
             }
         }
         glfwSwapBuffers(window)
