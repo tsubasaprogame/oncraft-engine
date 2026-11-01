@@ -69,8 +69,12 @@ data class Shot @JsonCreator constructor(
      * то есть старое поведение сохраняется.
      */
     @JsonProperty("range") val rangeForRetarget: Int = 0,
+    @JsonProperty("knockback") val knockback: Float = 0f,
 ) {
     init {
         require(damage >= 0) { "Shot.damage must be >= 0, got $damage" }
+        require(knockback.isFinite() && knockback >= 0f) {
+            "Shot.knockback must be finite and non-negative"
+        }
     }
 }

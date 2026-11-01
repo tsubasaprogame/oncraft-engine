@@ -222,4 +222,26 @@ class ModuleWeaponResolverTest {
         assertEquals(14, bySlot.getValue(4).damage, "laser_mk2 stats must come from its own blueprint")
         assertEquals(7, bySlot.getValue(4).initiative)
     }
+
+    @Test
+    fun `module knockback stat is explicit and defaults to zero`() {
+        val registry = registry().apply {
+            register(
+                laser(moduleId = "knockback", damage = 1, range = 200, initiative = 0).copy(
+                    stats = mapOf("knockback" to 9),
+                ),
+            )
+        }
+        val ship = ship(
+            listOf(
+                weaponSlot(0).withModule("laser_mk1"),
+                weaponSlot(1).withModule("knockback"),
+            ),
+        )
+
+        val weapons = ModuleWeaponResolver(registry).weaponsFor(ship).associateBy { it.slotIndex }
+
+        assertEquals(0f, weapons.getValue(0).knockback)
+        assertEquals(9f, weapons.getValue(1).knockback)
+    }
 }

@@ -1,5 +1,6 @@
 package org.oncraft.app.system
 
+import org.oncraft.combat.model.Shot
 import org.oncraft.physics.BodyDef
 import org.oncraft.physics.BodyType
 import org.oncraft.physics.Box
@@ -33,8 +34,14 @@ class SystemPhysicsAdapter(
     dynamicBodyDefinitions: List<BodyDef> = emptyList(),
     private val shipShape: (ShipInSpace) -> PhysicsShape = { Circle(DEFAULT_SHIP_RADIUS) },
     private val eventSink: (SystemPhysicsEvent) -> Unit = {},
+    fragmentRecipes: List<PhysicsFragmentRecipe> = emptyList(),
 ) {
+    private data class PendingWeaponHit(val shot: Shot, val impulse: Vec2)
+
+    private val initialDynamicDefinitions = sortedMapOf<String, BodyDef>()
     private val dynamicDefinitions = sortedMapOf<String, BodyDef>()
+    private val pendingWeaponHits = mutableListOf<PendingWeaponHit>()
+    private val pendingDestructions = sortedMapOf<String, PhysicsFragmentRecipe>()
     private var world = PhysicsWorld()
     private var replacementPending = false
     private var initialized = false
@@ -43,14 +50,22 @@ class SystemPhysicsAdapter(
         private set
 
     init {
-        for (definition in dynamicBodyDefinitions) {
+        val asteroidDefinitions = map.asteroidFields.sortedBy { it.id }
+            .flatMap { AsteroidPhysicsRecipe.bodiesFor(it) }
+        for (definition in dynamicBodyDefinitions + asteroidDefinitions) {
             require(definition.type == BodyType.DYNAMIC) { "Body ${definition.entityId} must be dynamic" }
-            require(dynamicDefinitions.put(definition.entityId, definition) == null) {
+            require(initialDynamicDefinitions.put(definition.entityId, definition) == null) {
                 "Duplicate dynamic physics entity ID: ${definition.entityId}"
+            }
+            dynamicDefinitions[definition.entityId] = definition
+        }
+        for (fragment in fragmentRecipes.flatMap { it.fragments }) {
+            require(dynamicDefinitions.put(fragment.definition.entityId, fragment.definition) == null) {
+                "Duplicate dynamic physics entity ID: ${fragment.definition.entityId}"
             }
         }
         initialized = initialState.physics.initialized ||
-            dynamicDefinitions.isNotEmpty() || initialState.physics.dynamicBodies.isNotEmpty()
+            initialDynamicDefinitions.isNotEmpty() || initialState.physics.dynamicBodies.isNotEmpty()
         reset(
             initialState,
             includeUnsnapshottedDynamics = !initialState.physics.initialized &&
@@ -59,6 +74,56 @@ class SystemPhysicsAdapter(
     }
 
     fun body(entityId: String): PhysicsBody? = world.body(entityId)
+
+    fun applyWeaponHit(shot: Shot) {
+        if (!shot.hit || shot.knockback == 0f) return
+        if (world.body(shot.targetId)?.type != BodyType.DYNAMIC) return
+        val dx = (shot.toX - shot.fromX).toDouble()
+        val dy = (shot.toY - shot.fromY).toDouble()
+        val length = kotlin.math.sqrt(dx * dx + dy * dy).toFloat()
+        if (length == 0f) return
+        val impulse = Vec2(
+            shot.knockback * (shot.toX - shot.fromX) / length,
+            shot.knockback * (shot.toY - shot.fromY) / length,
+        )
+        pendingWeaponHits += PendingWeaponHit(shot, impulse)
+    }
+
+    fun destroyWithFragments(recipe: PhysicsFragmentRecipe) {
+        requireNotNull(world.body(recipe.sourceEntityId)) { "Unknown physics entity ID: ${recipe.sourceEntityId}" }
+        for (fragment in recipe.fragments) {
+            val existing = dynamicDefinitions.putIfAbsent(fragment.definition.entityId, fragment.definition)
+            require(existing == null || existing == fragment.definition) {
+                "Conflicting dynamic physics entity ID: ${fragment.definition.entityId}"
+            }
+        }
+        pendingDestructions[recipe.sourceEntityId] = recipe
+    }
+
+    private fun applyPendingCommands() {
+        val hits = pendingWeaponHits.sortedWith(
+            compareBy(
+                { it.shot.targetId },
+                { it.shot.shooterId },
+                { it.shot.slotIndex },
+                { it.shot.volleyIndex },
+            ),
+        )
+        pendingWeaponHits.clear()
+        for (hit in hits) {
+            if (world.body(hit.shot.targetId)?.type == BodyType.DYNAMIC) {
+                world.applyImpulse(hit.shot.targetId, hit.impulse)
+            }
+        }
+        val destructions = pendingDestructions.values.toList()
+        pendingDestructions.clear()
+        for (recipe in destructions) {
+            world.destroyBody(recipe.sourceEntityId)
+            for (fragment in recipe.fragments.sortedBy { it.definition.entityId }) {
+                world.spawnFragment(fragment.definition, fragment.linearVelocity, fragment.angularVelocity)
+            }
+        }
+    }
 
     fun collisionRadius(ship: ShipInSpace): Float = shapeRadius(shipShape(ship))
 
@@ -96,6 +161,7 @@ class SystemPhysicsAdapter(
             replacementPending = false
         }
         synchronizeKinematics(before)
+        applyPendingCommands()
 
         repeat(SUBSTEPS_PER_TICK) { index ->
             val substep = index + 1
@@ -154,7 +220,7 @@ class SystemPhysicsAdapter(
         }
         val snapshotsById = snapshots.associateByTo(sortedMapOf()) { it.entityId }
         val ids = if (includeUnsnapshottedDynamics) {
-            (dynamicDefinitions.keys + snapshotsById.keys).toSortedSet()
+            (initialDynamicDefinitions.keys + snapshotsById.keys).toSortedSet()
         } else {
             snapshotsById.keys
         }
