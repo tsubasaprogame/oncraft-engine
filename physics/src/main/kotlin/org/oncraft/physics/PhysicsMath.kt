@@ -20,6 +20,9 @@ internal object PhysicsMath {
         return true
     }
 
+    fun cellCoordinate(value: Float, cellSize: Float): Int =
+        StrictMath.floor(value.toDouble() / cellSize.toDouble()).toInt()
+
     fun worldAabb(shape: PhysicsShape, x: Float, y: Float, angle: Float): Aabb =
         when (shape) {
             is Circle -> Aabb(
