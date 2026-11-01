@@ -45,7 +45,13 @@ tasks.named<JavaExec>("run") {
     systemProperty("oncraft.templates.dir", rootDir.resolve("content/templates").absolutePath)
     systemProperty("oncraft.systems.dir", rootDir.resolve("content/systems").absolutePath)
     systemProperty("oncraft.saves.dir", rootDir.resolve("saves").absolutePath)
-    listOf("oncraft.render.port", "oncraft.systemId", "oncraft.render.shipCount", "oncraft.render.startNear").forEach { name ->
+    listOf(
+        "oncraft.render.port",
+        "oncraft.systemId",
+        "oncraft.render.shipCount",
+        "oncraft.render.startNear",
+        "oncraft.render.combatStand",
+    ).forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }
 }

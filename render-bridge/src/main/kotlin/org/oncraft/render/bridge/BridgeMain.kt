@@ -9,7 +9,9 @@ import org.oncraft.app.slices.session.GameLoop
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.tick.model.TickConfig
+import org.oncraft.world.model.InstanceLocation
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 
 fun main() = runBlocking {
     val root = RootSlices.bootstrap(emptyArray())
@@ -18,6 +20,20 @@ fun main() = runBlocking {
     val session = root.session.sessionLoader(systemId)
         ?: error("System not found: $systemId")
     startNearLandingTarget(session, System.getProperty("oncraft.render.startNear"))
+    prepareCombatStand(session, System.getProperty("oncraft.render.combatStand").toBoolean()) {
+        val instance = root.session.instanceRegistry.all()
+            .filter { inst ->
+                inst.isAlive &&
+                    (inst.location as? InstanceLocation.InHangar)?.hangar?.systemId == systemId
+            }
+            .minByOrNull { it.instanceId }
+            ?: return@prepareCombatStand null
+        val player = session.playerShip() ?: return@prepareCombatStand null
+        val seed = root.config.gameSeed
+            .xor(systemId.hashCode().toLong())
+            .xor(instance.instanceId.hashCode().toLong())
+        root.session.systemSpawner.rebuildShip(instance, player.coordinates, Random(seed))
+    }
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
         interactions = root.session.interactions,
