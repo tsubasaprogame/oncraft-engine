@@ -12,6 +12,7 @@ import org.oncraft.physics.Impact
 import org.oncraft.physics.PhysicsMaterial
 import org.oncraft.physics.Transform
 import org.oncraft.physics.Vec2
+import org.oncraft.replay.model.CommandKind
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.space.model.AsteroidField
 import org.oncraft.space.model.GalaxyCoordinates
@@ -248,6 +249,77 @@ class SystemAsteroidPhysicsTest {
             replayed.physics.snapshot().dynamicBodies.map { it.entityId },
         )
         assertTrue(live.physics.snapshot().dynamicBodies.size > initial.physics.dynamicBodies.size)
+    }
+
+    @Test
+    fun `moved asteroid destruction rebases deterministic fragments and save replay`() {
+        val field = AsteroidField(id = "field", center = Coordinates(40, 40), radius = 20)
+        val source = AsteroidPhysicsRecipe.bodiesFor(field).first()
+        val initial = SystemState(systemId = "sys")
+        val live = SystemSession(map(field), "player", initial)
+        live.physics.applyWeaponHit(
+            Shot(
+                shooterId = "shooter",
+                targetId = source.entityId,
+                damage = 0,
+                fromX = source.transform.x + 10f,
+                fromY = source.transform.y,
+                toX = source.transform.x,
+                toY = source.transform.y,
+                knockback = 600f,
+            ),
+        )
+        live.tick(1)
+        val savedState = live.state
+        val movedTransform = assertNotNull(live.physics.body(source.entityId)).transform
+        assertTrue(movedTransform.x < source.transform.x - 1f)
+        val expected = AsteroidPhysicsRecipe.fragmentsFor(source.copy(transform = movedTransform))
+
+        assertTrue(live.destroyAsteroid(source.entityId))
+        live.tick(1)
+        val replayed = SystemSession(map(field), "player", savedState)
+        val result = replayed.replayCommands(live.commandLog.snapshot(), targetTick = live.state.tick)
+
+        assertEquals(0, result.skipped)
+        assertEquals(live.state, replayed.state)
+        for (fragment in expected.fragments) {
+            val body = assertNotNull(live.physics.body(fragment.definition.entityId))
+            assertEquals(fragment.definition.shape, body.shape)
+            assertEquals(fragment.definition.material, body.material)
+            assertEquals(fragment.definition.filter, body.filter)
+            assertEquals(fragment.linearVelocity, body.linearVelocity)
+            assertEquals(fragment.angularVelocity, body.angularVelocity)
+            assertEquals(fragment.definition.transform.x + fragment.linearVelocity.x / 30f, body.x, 0.0001f)
+            assertEquals(fragment.definition.transform.y + fragment.linearVelocity.y / 30f, body.y, 0.0001f)
+            assertEquals(fragment.definition.transform.angle + fragment.angularVelocity / 30f, body.angle, 0.0001f)
+        }
+    }
+
+    @Test
+    fun `same tick destruction is idempotent across replace state`() {
+        val field = AsteroidField(id = "field", center = Coordinates(40, 40), radius = 20)
+        val sourceId = AsteroidPhysicsRecipe.bodiesFor(field).first().entityId
+        val events = mutableListOf<SystemPhysicsEvent>()
+        val session = SystemSession(
+            map = map(field),
+            playerShipId = "player",
+            initialState = SystemState(systemId = "sys"),
+            physicsEventSink = events::add,
+        )
+
+        assertTrue(session.destroyAsteroid(sourceId))
+        session.replaceState(session.state)
+        assertTrue(!session.destroyAsteroid(sourceId))
+        assertEquals(1, session.commandLog.snapshot().count { it.kind == CommandKind.ASTEROID_DESTROY })
+        session.tick(1)
+
+        val physicalEvents = events.map { it.event }
+        assertEquals(1, physicalEvents.filterIsInstance<BodyDestroyed>().count { it.entityId == sourceId })
+        assertEquals(
+            listOf("$sourceId:fragment:0", "$sourceId:fragment:1", "$sourceId:fragment:2"),
+            physicalEvents.filterIsInstance<FragmentSpawned>().map { it.entityId },
+        )
+        assertEquals(1, session.commandLog.snapshot().count { it.kind == CommandKind.ASTEROID_DESTROY })
     }
 
     private fun map(vararg fields: AsteroidField) = StarSystem(

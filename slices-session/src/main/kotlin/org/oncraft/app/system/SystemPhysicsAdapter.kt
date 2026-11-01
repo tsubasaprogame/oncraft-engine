@@ -89,15 +89,19 @@ class SystemPhysicsAdapter(
         pendingWeaponHits += PendingWeaponHit(shot, impulse)
     }
 
-    fun destroyWithFragments(recipe: PhysicsFragmentRecipe) {
+    fun destroyWithFragments(recipe: PhysicsFragmentRecipe): Boolean {
         requireNotNull(world.body(recipe.sourceEntityId)) { "Unknown physics entity ID: ${recipe.sourceEntityId}" }
+        if (pendingDestructions.containsKey(recipe.sourceEntityId)) return false
         for (fragment in recipe.fragments) {
-            val existing = dynamicDefinitions.putIfAbsent(fragment.definition.entityId, fragment.definition)
-            require(existing == null || existing == fragment.definition) {
-                "Conflicting dynamic physics entity ID: ${fragment.definition.entityId}"
+            val definition = fragment.definition
+            val existing = dynamicDefinitions[definition.entityId]
+            require(existing == null || existing.copy(transform = definition.transform) == definition) {
+                "Conflicting dynamic physics entity ID: ${definition.entityId}"
             }
+            dynamicDefinitions[definition.entityId] = definition
         }
         pendingDestructions[recipe.sourceEntityId] = recipe
+        return true
     }
 
     private fun applyPendingCommands() {

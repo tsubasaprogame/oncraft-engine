@@ -139,8 +139,10 @@ class SystemSession(
 
     private val flightEngine = FlightEngine()
 
-    private val asteroidFragmentRecipes = map.asteroidFields.sortedBy { it.id }
+    private val asteroidBodyDefinitions = map.asteroidFields.sortedBy { it.id }
         .flatMap { AsteroidPhysicsRecipe.bodiesFor(it) }
+        .associateBy { it.entityId }
+    private val asteroidFragmentRecipes = asteroidBodyDefinitions.values
         .map { AsteroidPhysicsRecipe.fragmentsFor(it) }
         .associateBy { it.sourceEntityId }
 
@@ -982,13 +984,15 @@ class SystemSession(
     }
 
     fun destroyAsteroid(entityId: String): Boolean {
-        val recipe = asteroidFragmentRecipes[entityId] ?: return false
-        if (physics.body(entityId)?.type != org.oncraft.physics.BodyType.DYNAMIC) return false
+        val source = asteroidBodyDefinitions[entityId] ?: return false
+        val body = physics.body(entityId)
+        if (body?.type != org.oncraft.physics.BodyType.DYNAMIC) return false
+        val recipe = AsteroidPhysicsRecipe.fragmentsFor(source.copy(transform = body.transform))
+        if (!physics.destroyWithFragments(recipe)) return false
         logCommand(
             CommandKind.ASTEROID_DESTROY,
             CommandPayload.encode(mapOf("targetId" to entityId)),
         )
-        physics.destroyWithFragments(recipe)
         return true
     }
 
