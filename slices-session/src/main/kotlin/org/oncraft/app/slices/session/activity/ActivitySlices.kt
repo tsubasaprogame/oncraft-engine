@@ -340,22 +340,18 @@ class ActivitySlices(
      */
     suspend fun abandon(activityId: String): Boolean {
         return mutex.withLock {
-            val currentState = readPlayerState() ?: return@withLock false
-            if (!stateOfGroup(currentState).isActive(activityId)) return@withLock false
-            val newActivitiesState = engine.abandon(activityId, stateOfGroup(currentState))
-            playerEngine.updateActive { latest ->
-                latest.copy(
-                    activities = newActivitiesState,
-                    version = latest.version + 1,
+            val changed = updateActivities { current ->
+                if (current.isActive(activityId)) engine.abandon(activityId, current) else current
+            }
+            if (changed) {
+                eventBus.publish(
+                    ActivityEventFactory.abandoned(
+                        playerId = playerId,
+                        activityId = activityId,
+                    )
                 )
             }
-            eventBus.publish(
-                ActivityEventFactory.abandoned(
-                    playerId = playerId,
-                    activityId = activityId,
-                )
-            )
-            true
+            changed
         }
     }
 
@@ -397,15 +393,15 @@ class ActivitySlices(
         var changed = false
         playerEngine.updateActive { state ->
             changed = true
-            state.copy(
+            val current = stateOfGroup(state)
+            val restarted = current.copy(
+                active = current.active + (activityId to fresh),
+                completed = current.completed - activityId,
+            )
+            withActivityState(state, restarted).copy(
                 // TD-136: снимаем финальный флаг, иначе при следующем входе
                 // LaunchedEffect(restoredFinaleType) поднимет старый финал.
                 flags = state.flags.filterNot { it.startsWith("finale_") }.toSet(),
-                activities = state.activities.copy(
-                    active = state.activities.active + (activityId to fresh),
-                    completed = state.activities.completed - activityId,
-                ),
-                version = state.version + 1,
             )
         }
 
@@ -421,21 +417,8 @@ class ActivitySlices(
      * TD-21.1: переключить track у активной Activity.
      * true если activity была active и track изменился.
      */
-    suspend fun toggleTracked(activityId: String): Boolean {
-        return mutex.withLock {
-            val currentState = readPlayerState() ?: return@withLock false
-            if (!stateOfGroup(currentState).isActive(activityId)) return@withLock false
-            val newActivitiesState = stateOfGroup(currentState).toggleTracked(activityId)
-            if (newActivitiesState == stateOfGroup(currentState)) return@withLock false
-            playerEngine.updateActive { latest ->
-                latest.copy(
-                    activities = newActivitiesState,
-                    version = latest.version + 1,
-                )
-            }
-            true
-        }
-    }
+    suspend fun toggleTracked(activityId: String): Boolean =
+        mutex.withLock { updateActivities { current -> current.toggleTracked(activityId) } }
 
     /**
      * TD-21.6: сдать Activity выдающему.
@@ -462,21 +445,20 @@ class ActivitySlices(
             applyRewards(result.pendingRewards)
             applyActions(result.pendingActions)
 
-            // TD-21.6-f-reward-fix: applyRewards мутирует PlayerState через
-            // playerEngine.addCredits/addReputation. Читаем state ЗАНОВО,
-            // чтобы credits/reputation не были затёрты старым снимком.
-            // Используем updateActive вместо restore — не теряем concurrent flags от SocialOrchestrator.
-            val freshState = readPlayerState() ?: return@withLock false
-            playerEngine.updateActive { latest ->
-                latest.copy(
-                    activities = result.newState,
-                    version = latest.version + 1,
+            // Rewards/actions изменяют PlayerEngine. Финальная запись заново
+            // вычисляет turn-in от последней групповой доски внутри атомарного updateActive.
+            var publishedEvents = emptyList<GameEvent>()
+            val changed = updateActivities { current ->
+                val finalResult = engine.turnIn(
+                    activityId = activityId,
+                    currentState = current,
+                    playerId = playerId,
                 )
+                if (finalResult.advanced) publishedEvents = finalResult.publishedEvents
+                finalResult.newState
             }
-
-            result.publishedEvents.forEach { eventBus.publish(it) }
-
-            true
+            if (changed) publishedEvents.forEach { eventBus.publish(it) }
+            changed
         }
     }
 
@@ -657,25 +639,37 @@ class ActivitySlices(
     private fun stateOfGroup(player: PlayerState.Active): org.oncraft.activity.model.ActivityState =
         player.group?.stateOf(playerId) ?: player.activities
 
-    private suspend fun writeActivities(newState: ActivityState) {
+    /** Revalidates a lifecycle transition against the latest board in the atomic write. */
+    private suspend fun updateActivities(transform: (ActivityState) -> ActivityState): Boolean {
+        var changed = false
         playerEngine.updateActive { current ->
-            val attempts = recordNewlyCompleted(current.attempts, current.activities, newState)
-            val group = current.group
-            if (group == null) {
-                current.copy(
-                    activities = newState,
-                    attempts = attempts,
-                    version = current.version + 1,
-                )
+            val before = stateOfGroup(current)
+            val newState = transform(before)
+            if (newState == before) {
+                current
             } else {
-                current.copy(
-                    activities = newState,
-                    group = group.withStateOf(playerId, newState),
-                    attempts = attempts,
-                    version = current.version + 1,
-                )
+                changed = true
+                withActivityState(current, newState)
             }
         }
+        return changed
+    }
+
+    private fun withActivityState(
+        current: PlayerState.Active,
+        newState: ActivityState,
+    ): PlayerState.Active {
+        val before = stateOfGroup(current)
+        return current.copy(
+            activities = newState,
+            group = current.group?.withStateOf(playerId, newState),
+            attempts = recordNewlyCompleted(current.attempts, before, newState),
+            version = current.version + 1,
+        )
+    }
+
+    private suspend fun writeActivities(newState: ActivityState) {
+        playerEngine.updateActive { current -> withActivityState(current, newState) }
     }
 
     /**

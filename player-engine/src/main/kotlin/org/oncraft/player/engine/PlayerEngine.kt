@@ -242,43 +242,45 @@ class PlayerEngine(
         return currentState.reputation[factionId] ?: 0
     }
 
-    override suspend fun restore(state: PlayerState): Result<PlayerState> {
-        return restoreMutex.withLock {
-            if (state.playerId != this.playerId) {
-                return@withLock Result.Failure(OnCraftError.EngineError(
-                    "playerId mismatch: ${state.playerId} != $playerId"
-                ))
-            }
-            currentState = state
-            try {
-                playerSource?.save(state)
-            } catch (e: Exception) {
-                System.err.println("[PlayerEngine] save failed: ${e.message}")
-            }
-            eventBus?.publish(
-                PlayerStateChangedEvent(
-                    eventId = EventFactory.nextId(),
-                    timestampMs = EventFactory.now(),
-                    playerId = playerId,
-                )
-            )
-            Result.Success(state)
+    override suspend fun restore(state: PlayerState): Result<PlayerState> =
+        restoreMutex.withLock { commitLocked(state) }
+
+    /** Caller must hold [restoreMutex]; keeps restore and update commits identical. */
+    private suspend fun commitLocked(state: PlayerState): Result<PlayerState> {
+        if (state.playerId != this.playerId) {
+            return Result.Failure(OnCraftError.EngineError(
+                "playerId mismatch: ${state.playerId} != $playerId"
+            ))
         }
+        currentState = state
+        try {
+            playerSource?.save(state)
+        } catch (e: Exception) {
+            System.err.println("[PlayerEngine] save failed: ${e.message}")
+        }
+        eventBus?.publish(
+            PlayerStateChangedEvent(
+                eventId = EventFactory.nextId(),
+                timestampMs = EventFactory.now(),
+                playerId = playerId,
+            )
+        )
+        return Result.Success(state)
     }
 
     /**
      * TD-22-quest-corelib: атомарное обновление PlayerState.Active.
      * Используется для flags и подобных мутаций.
      */
-    suspend fun updateActive(transform: (PlayerState.Active) -> PlayerState.Active): Result<Unit> {
-        val current = when (val c = current()) {
-            is Result.Success -> c.value
-            is Result.Failure -> return Result.Failure(c.error)
+    suspend fun updateActive(transform: (PlayerState.Active) -> PlayerState.Active): Result<Unit> =
+        restoreMutex.withLock {
+            val active = currentState as? PlayerState.Active
+                ?: return@withLock Result.Success(Unit)
+            when (val result = commitLocked(transform(active))) {
+                is Result.Success -> Result.Success(Unit)
+                is Result.Failure -> Result.Failure(result.error)
+            }
         }
-        val active = current as? PlayerState.Active ?: return Result.Success(Unit)
-        restore(transform(active))
-        return Result.Success(Unit)
-    }
 
     companion object {
         /**

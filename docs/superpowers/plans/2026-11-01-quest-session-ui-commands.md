@@ -25,8 +25,9 @@
 
 - Modify `session-api/src/main/kotlin/org/oncraft/session/api/quest/QuestSession.kt` — команды `Abandon`, `Restart`, `ToggleTracked`, `CompleteTurnIn`; snapshot-флаги `tracked` и `readyToTurnIn`.
 - Modify `slices-session/src/main/kotlin/org/oncraft/app/slices/session/quest/QuestSessionImpl.kt` — адаптация новых команд и projection новых флагов.
-- Modify `slices-session/src/main/kotlin/org/oncraft/app/slices/session/activity/ActivitySlices.kt` — инкремент `PlayerState.version` для всех успешных lifecycle-записей.
-- Modify `slices-session/src/test/kotlin/org/oncraft/app/slices/session/quest/QuestSessionContractTest.kt` — контракт lifecycle и ревизий.
+- Modify `slices-session/src/main/kotlin/org/oncraft/app/slices/session/activity/ActivitySlices.kt` — инкремент `PlayerState.version` для всех успешных lifecycle-записей; атомарные group-aware lifecycle-записи после review.
+- Modify `player-engine/src/main/kotlin/org/oncraft/player/engine/PlayerEngine.kt` — общий commit для `restore`/`updateActive`, read–transform–commit под `restoreMutex`.
+- Modify `slices-session/src/test/kotlin/org/oncraft/app/slices/session/quest/QuestSessionContractTest.kt` — контракт lifecycle и ревизий, детерминированное interleaving-покрытие и co-op lifecycle.
 - Create `ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/quest/QuestUiCommands.kt` — чтение текущей ревизии и создание команд с `EventFactory.nextId()`.
 - Create `ui-desktop/src/test/kotlin/org/oncraft/ui/desktop/quest/QuestUiCommandsTest.kt` — тест helper без Compose.
 - Modify `ui-desktop/src/main/kotlin/org/oncraft/ui/desktop/activity/ActivityDetailHost.kt` — все квестовые callbacks через `QuestSession`.
@@ -225,7 +226,7 @@ Run:
 ./gradlew :slices-session:test --tests '*QuestSessionContractTest' --tests '*ActivitySlicesTest' --tests '*MechanicsShowcaseSlicesTest' --rerun-tasks --console=plain
 ```
 
-Expected: `BUILD SUCCESSFUL`; 2 contract-теста, 2 `ActivitySlicesTest` и 1 showcase — `PASSED`.
+Expected: `BUILD SUCCESSFUL`; 7 contract-тестов, 2 `ActivitySlicesTest` и 1 showcase — `PASSED`.
 
 - [ ] **Step 7: Commit**
 
@@ -481,7 +482,7 @@ Run:
 ./gradlew :ui-desktop:test --tests '*CorelibWalkthroughUiTest' --tests '*ViewSwitcherUiTest' --tests '*QuestUiCommandsTest' :slices-session:test --tests '*QuestSessionContractTest' --rerun-tasks --console=plain
 ```
 
-Expected: `BUILD SUCCESSFUL`; 3 corelib, 4 ViewSwitcher, 2 helper и 2 contract-теста `PASSED`.
+Expected: `BUILD SUCCESSFUL`; 3 corelib, 4 ViewSwitcher, 2 helper и 7 contract-тестов `PASSED`.
 
 - [ ] **Step 5: Verify the production boundary**
 
@@ -766,7 +767,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew :app:test --tests '*CorelibSaveRoundTripTest' :slices-session:test --tests '*ActivitySlicesTest' --tests '*QuestSessionContractTest' --tests '*MechanicsShowcaseSlicesTest' :ui-desktop:test --tests '*CorelibWalkthroughUiTest' --tests '*ViewSwitcherUiTest' --tests '*QuestUiCommandsTest' --tests '*QuestInputBarUiTest' :activity-engine:test --tests '*MechanicsShowcaseTest' :save-model:test --rerun-tasks --console=plain
 ```
 
-Expected: `BUILD SUCCESSFUL`; 56/56 `PASSED`, 0 failures, 0 errors, 0 skipped. Baseline минимального PR — 47; добавлены 1 lifecycle contract, 2 helper и 2 input UI-теста, а в общую приёмку дополнительно включены 4 существующих `ViewSwitcherUiTest`. Проверить итог по `build/test-results/test/TEST-*.xml`, а не только по console summary.
+Expected: `BUILD SUCCESSFUL`; 61/61 `PASSED`, 0 failures, 0 errors, 0 skipped. Verified XML-итог: `app` — 1, `slices-session` — 10 (включая 7 contract), `ui-desktop` — 11, `activity-engine` — 5, `save-model` — 34. После первоначального плана добавлены 1 детерминированный interleaving contract и 4 co-op lifecycle contract; итог обновлён по `build/test-results/test/TEST-*.xml`, а не только по console summary.
 
 - [ ] **Step 6: Commit and finish the branch**
 
@@ -776,6 +777,13 @@ git commit -m "test: drive corelib UI walkthrough through quest session"
 ```
 
 После коммита загрузить `superpowers:verification-before-completion`, затем `superpowers:finishing-a-development-branch`. Не merge/push без выбора пользователя.
+
+## Authorized post-review hardening
+
+- `PlayerEngine.updateActive` выполняет read–transform–commit под `restoreMutex`; `restore` и `updateActive` используют общий commit без повторного захвата non-reentrant mutex.
+- `abandon`, `toggleTracked` и финальный `completeTurnIn` вычисляют переход от последней group-aware доски внутри `updateActive`; `restart` обновляет личное зеркало и `group.withStateOf`. Turn-in публикует события только финального успешного результата, rewards/actions остаются вне атомарного transform.
+- Nested-map regression заменён детерминированным activity/chat interleaving через существующий `PlayerSource.save` и coroutine latches, без production test hook. Добавлены отдельные co-op contract для Abandon, Restart, ToggleTracked и успешного CompleteTurnIn с assertions по `QuestSnapshot` и личному зеркалу.
+- До исправления новые 5 contract-проверок дали RED по stale revision и неизменённой group-доске; после исправления 7/7 contract и 22/22 `player-engine` тестов GREEN. Полная приёмка: 61/61, 0 failures/errors/skipped.
 
 ## Следующие независимые планы, не входящие в этот PR
 
