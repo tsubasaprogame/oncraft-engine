@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.activity.engine.ActivityEventFactory
 import org.oncraft.activity.engine.ItemChecker
+import org.oncraft.activity.engine.ProgressResult
 import org.oncraft.activity.model.Action
 import org.oncraft.activity.model.ActionType
 import org.oncraft.activity.model.Activity
@@ -367,7 +368,7 @@ class ActivitySlices(
      * событие публикуется СНАРУЖИ — иначе подписчик на started(), зашедший в
      * ActivitySlices, упрётся в тот же mutex.
      */
-    suspend fun restart(activityId: String, activity: Activity): Boolean {
+    suspend fun restart(activityId: String, activity: Activity): Boolean = mutex.withLock {
         // TD-140: инициализировать questStats из statConfig.
         val statConfigId = activity.statConfigId
         val statConfig = statConfigId?.let { statConfigs[it] }
@@ -430,35 +431,25 @@ class ActivitySlices(
      */
     suspend fun completeTurnIn(activityId: String): Boolean {
         return mutex.withLock {
-            val currentState = readPlayerState() ?: return@withLock false
-            val active = stateOfGroup(currentState).findActive(activityId)
-                ?: return@withLock false
-            if (!active.readyToTurnIn) return@withLock false
-
-            val result = engine.turnIn(
-                activityId = activityId,
-                currentState = stateOfGroup(currentState),
-                playerId = playerId,
-            )
-            if (!result.advanced) return@withLock false
-
-            applyRewards(result.pendingRewards)
-            applyActions(result.pendingActions)
-
-            // Rewards/actions изменяют PlayerEngine. Финальная запись заново
-            // вычисляет turn-in от последней групповой доски внутри атомарного updateActive.
-            var publishedEvents = emptyList<GameEvent>()
+            // Сначала фиксируем переход от последней групповой доски. Награды,
+            // действия и события применяются только к подтверждённому результату.
+            var finalResult: ProgressResult? = null
             val changed = updateActivities { current ->
-                val finalResult = engine.turnIn(
+                val result = engine.turnIn(
                     activityId = activityId,
                     currentState = current,
                     playerId = playerId,
                 )
-                if (finalResult.advanced) publishedEvents = finalResult.publishedEvents
-                finalResult.newState
+                if (result.advanced) finalResult = result
+                result.newState
             }
-            if (changed) publishedEvents.forEach { eventBus.publish(it) }
-            changed
+            val committedResult = finalResult
+            if (!changed || committedResult == null) return@withLock false
+
+            applyRewards(committedResult.pendingRewards)
+            applyActions(committedResult.pendingActions)
+            committedResult.publishedEvents.forEach { eventBus.publish(it) }
+            true
         }
     }
 

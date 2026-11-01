@@ -226,7 +226,7 @@ Run:
 ./gradlew :slices-session:test --tests '*QuestSessionContractTest' --tests '*ActivitySlicesTest' --tests '*MechanicsShowcaseSlicesTest' --rerun-tasks --console=plain
 ```
 
-Expected: `BUILD SUCCESSFUL`; 7 contract-тестов, 2 `ActivitySlicesTest` и 1 showcase — `PASSED`.
+Expected: `BUILD SUCCESSFUL`; 8 contract-тестов, 2 `ActivitySlicesTest` и 1 showcase — `PASSED`.
 
 - [ ] **Step 7: Commit**
 
@@ -482,7 +482,7 @@ Run:
 ./gradlew :ui-desktop:test --tests '*CorelibWalkthroughUiTest' --tests '*ViewSwitcherUiTest' --tests '*QuestUiCommandsTest' :slices-session:test --tests '*QuestSessionContractTest' --rerun-tasks --console=plain
 ```
 
-Expected: `BUILD SUCCESSFUL`; 3 corelib, 4 ViewSwitcher, 2 helper и 7 contract-тестов `PASSED`.
+Expected: `BUILD SUCCESSFUL`; 3 corelib, 4 ViewSwitcher, 2 helper и 8 contract-тестов `PASSED`.
 
 - [ ] **Step 5: Verify the production boundary**
 
@@ -767,7 +767,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew :app:test --tests '*CorelibSaveRoundTripTest' :slices-session:test --tests '*ActivitySlicesTest' --tests '*QuestSessionContractTest' --tests '*MechanicsShowcaseSlicesTest' :ui-desktop:test --tests '*CorelibWalkthroughUiTest' --tests '*ViewSwitcherUiTest' --tests '*QuestUiCommandsTest' --tests '*QuestInputBarUiTest' :activity-engine:test --tests '*MechanicsShowcaseTest' :save-model:test --rerun-tasks --console=plain
 ```
 
-Expected: `BUILD SUCCESSFUL`; 61/61 `PASSED`, 0 failures, 0 errors, 0 skipped. Verified XML-итог: `app` — 1, `slices-session` — 10 (включая 7 contract), `ui-desktop` — 11, `activity-engine` — 5, `save-model` — 34. После первоначального плана добавлены 1 детерминированный interleaving contract и 4 co-op lifecycle contract; итог обновлён по `build/test-results/test/TEST-*.xml`, а не только по console summary.
+Expected: `BUILD SUCCESSFUL`; 62/62 `PASSED`, 0 failures, 0 errors, 0 skipped. Verified XML-итог: `app` — 1, `slices-session` — 11 (включая 8 contract), `ui-desktop` — 11, `activity-engine` — 5, `save-model` — 34. После первоначального плана добавлены 1 детерминированный interleaving contract, 4 co-op lifecycle contract и 1 restart/turn-in race contract; итог обновлён по `build/test-results/test/TEST-*.xml`, а не только по console summary.
 
 - [ ] **Step 6: Commit and finish the branch**
 
@@ -781,9 +781,9 @@ git commit -m "test: drive corelib UI walkthrough through quest session"
 ## Authorized post-review hardening
 
 - `PlayerEngine.updateActive` выполняет read–transform–commit под `restoreMutex`; `restore` и `updateActive` используют общий commit без повторного захвата non-reentrant mutex.
-- `abandon`, `toggleTracked` и финальный `completeTurnIn` вычисляют переход от последней group-aware доски внутри `updateActive`; `restart` обновляет личное зеркало и `group.withStateOf`. Turn-in публикует события только финального успешного результата, rewards/actions остаются вне атомарного transform.
-- Nested-map regression заменён детерминированным activity/chat interleaving через существующий `PlayerSource.save` и coroutine latches, без production test hook. Добавлены отдельные co-op contract для Abandon, Restart, ToggleTracked и успешного CompleteTurnIn с assertions по `QuestSnapshot` и личному зеркалу.
-- До исправления новые 5 contract-проверок дали RED по stale revision и неизменённой group-доске; после исправления 7/7 contract и 22/22 `player-engine` тестов GREEN. Полная приёмка: 61/61, 0 failures/errors/skipped.
+- `abandon`, `toggleTracked` и `completeTurnIn` вычисляют переход от последней group-aware доски внутри `updateActive`; `restart` сериализован через `ActivitySlices.mutex` и обновляет личное зеркало и `group.withStateOf`. Turn-in сначала фиксирует переход, затем применяет rewards/actions и публикует события только подтверждённого финального результата, по одному разу.
+- Nested-map regression заменён детерминированным activity/chat interleaving через существующий `PlayerSource.save` и coroutine latches, без production test hook. Добавлены отдельные co-op contract для Abandon, Restart, ToggleTracked и успешного CompleteTurnIn с assertions по `QuestSnapshot` и личному зеркалу. Отдельный restart/turn-in race contract проверяет, что неудачная финальная валидация не оставляет credits, items, reputation, action flags или completion events.
+- До исправления новые 5 contract-проверок дали RED по stale revision и неизменённой group-доске; restart/turn-in regression дал RED: expected credits 0, actual 300. После всех исправлений 8/8 contract и 22/22 `player-engine` тестов GREEN. Полная приёмка: 62/62, 0 failures/errors/skipped.
 
 ## Следующие независимые планы, не входящие в этот PR
 

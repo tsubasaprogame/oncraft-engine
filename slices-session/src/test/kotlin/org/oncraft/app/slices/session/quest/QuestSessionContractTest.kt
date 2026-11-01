@@ -17,10 +17,14 @@ import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.activity.model.ActivityState
 import org.oncraft.activity.model.Chat
 import org.oncraft.activity.model.GroupActivity
+import org.oncraft.activity.model.ItemReward
+import org.oncraft.activity.model.Reward
 import org.oncraft.app.source.FileActivitySource
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.core.errors.Result
 import org.oncraft.event.engine.InMemoryEventBus
+import org.oncraft.event.model.ActivityCompletedEvent
+import org.oncraft.event.model.GameEvent
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerSource
@@ -331,6 +335,74 @@ class QuestSessionContractTest {
         }
     }
 
+    @Test
+    fun `restart invalidates turn in before rewards are granted`() = runBlocking {
+        val saveStarted = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        var blockSaves = false
+        val source = object : PlayerSource {
+            override val id: String = PLAYER_ID
+            override suspend fun load(): Result<PlayerState> = error("load is not used")
+            override suspend fun save(state: PlayerState): Result<Unit> {
+                if (blockSaves) {
+                    saveStarted.complete(Unit)
+                    releaseSave.await()
+                }
+                return Result.Success(Unit)
+            }
+        }
+        val activity = loadActivity().copy(
+            reward = Reward(
+                credits = 300,
+                items = listOf(ItemReward("iron", 2)),
+                reputation = mapOf("faction" to 5),
+            ),
+        )
+        val fixture = fixture(
+            activity = activity,
+            initialState = PlayerState.Active(
+                playerId = PLAYER_ID,
+                credits = 0L,
+                inventory = Inventory.EMPTY,
+                activities = ActivityState.EMPTY.withActive(activeActivity(readyToTurnIn = true)),
+            ),
+            playerSource = source,
+        )
+        try {
+            blockSaves = true
+            val blocker = launch(start = CoroutineStart.UNDISPATCHED) {
+                fixture.playerEngine.restore(fixture.playerEngine.current().getOrThrow())
+            }
+            saveStarted.await()
+            val restarted = async(start = CoroutineStart.UNDISPATCHED) {
+                fixture.slices.restart(ACTIVITY_ID, activity)
+            }
+            val turnedIn = async(start = CoroutineStart.UNDISPATCHED) {
+                fixture.slices.completeTurnIn(ACTIVITY_ID)
+            }
+            releaseSave.complete(Unit)
+            withTimeout(5_000) {
+                blocker.join()
+                assertTrue(restarted.await())
+                assertFalse(turnedIn.await())
+            }
+
+            val after = fixture.quests.snapshot(ACTIVITY_ID)
+            val player = fixture.playerEngine.current().getOrThrow() as PlayerState.Active
+            assertEquals(QuestStatus.ACTIVE, after.status)
+            assertEquals("briefing", after.currentStepId)
+            assertFalse(after.readyToTurnIn)
+            assertEquals(0L, player.credits)
+            assertEquals(0, fixture.playerEngine.itemCount("iron"))
+            assertNull(player.reputation["faction"])
+            assertFalse(player.hasFlag("turn_in_action_sentinel"))
+            assertTrue(fixture.events.filterIsInstance<ActivityCompletedEvent>().isEmpty())
+        } finally {
+            releaseSave.complete(Unit)
+            fixture.slices.close()
+        }
+    }
+
     private suspend fun dispatch(quests: QuestSession, command: QuestCommand): QuestOutcome {
         val outcome = quests.dispatch(command)
         assertTrue(outcome.accepted, "команда отклонена: $outcome")
@@ -348,6 +420,8 @@ class QuestSessionContractTest {
     ): Fixture {
         val registry = ActivityRegistry().also { it.register(activity) }
         val eventBus = InMemoryEventBus()
+        val events = mutableListOf<GameEvent>()
+        eventBus.subscribe { event -> events.add(event) }
         val playerEngine = PlayerEngine(
             PLAYER_ID,
             initialState,
@@ -373,7 +447,7 @@ class QuestSessionContractTest {
             playerId = PLAYER_ID,
             itemChecker = itemChecker,
         )
-        return Fixture(slices, quests, playerEngine)
+        return Fixture(slices, quests, playerEngine, events)
     }
 
     private fun coopFixture(board: ActivityState): Fixture {
@@ -429,6 +503,7 @@ class QuestSessionContractTest {
         val slices: ActivitySlices,
         val quests: QuestSession,
         val playerEngine: PlayerEngine,
+        val events: List<GameEvent>,
     )
 
     private companion object {
