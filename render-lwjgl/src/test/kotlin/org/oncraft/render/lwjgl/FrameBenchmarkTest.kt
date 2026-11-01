@@ -115,4 +115,22 @@ class FrameBenchmarkTest {
         assertTrue(text.contains("stopReason=DURATION"), text)
         assertTrue(now >= 3_000_000_000L)
     }
+
+    @Test
+    fun `writes gpu percentiles only from completed asynchronous samples`() {
+        val report = temporaryDirectory.resolve("frame-gpu.txt")
+        val benchmark = FrameBenchmark(report, durationNanos = 500_000_000L)
+        repeat(61) { frame ->
+            benchmark.record(
+                frame * 10_000_000L,
+                ships = 30,
+                bodies = 4,
+                gpuTimesNanos = if (frame == 50) listOf(2_000_000L, 4_000_000L) else emptyList(),
+            )
+        }
+        val text = Files.readString(report)
+        assertTrue(text.contains("gpuSamples=2"), text)
+        assertTrue(text.contains("averageGpuMs=3.000"), text)
+        assertTrue(text.contains("p95GpuMs=4.000"), text)
+    }
 }
