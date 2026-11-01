@@ -58,10 +58,14 @@ class PhysicsBody(
         requireFinitePose(x, y, angle)
         if (type == BodyType.DYNAMIC) {
             val properties = PhysicsMath.massProperties(shape, material.density)
+            val calculatedInverseMass = 1f / properties.mass
+            val calculatedInverseInertia = 1f / properties.inertia
+            require(calculatedInverseMass.isFinite()) { "Dynamic body inverse mass must be finite" }
+            require(calculatedInverseInertia.isFinite()) { "Dynamic body inverse inertia must be finite" }
             mass = properties.mass
             inertia = properties.inertia
-            inverseMass = 1f / mass
-            inverseInertia = 1f / inertia
+            inverseMass = calculatedInverseMass
+            inverseInertia = calculatedInverseInertia
         } else {
             mass = 0f
             inertia = 0f
