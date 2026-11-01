@@ -34,6 +34,43 @@ class StbFontAtlasTest {
     }
 
     @Test
+    fun `font unit metrics use raw STB pixel height scale with sane line bounds`() {
+        val bytes = StbFontAtlasTest::class.java.getResourceAsStream("/fonts/NotoSans-Regular.ttf")!!
+            .use { it.readAllBytes() }
+        val fontData = org.lwjgl.system.MemoryUtil.memAlloc(bytes.size)
+        val fontInfo = org.lwjgl.stb.STBTTFontinfo.malloc()
+        try {
+            fontData.put(bytes).flip()
+            assertTrue(org.lwjgl.stb.STBTruetype.stbtt_InitFont(fontInfo, fontData))
+            org.lwjgl.system.MemoryStack.stackPush().use { stack ->
+                val ascent = stack.mallocInt(1)
+                val descent = stack.mallocInt(1)
+                val lineGap = stack.mallocInt(1)
+                org.lwjgl.stb.STBTruetype.stbtt_GetFontVMetrics(fontInfo, ascent, descent, lineGap)
+                val rawScale = org.lwjgl.stb.STBTruetype.stbtt_ScaleForPixelHeight(fontInfo, 18f) * 2f
+                val expectedAscent = ascent.get(0) * rawScale
+                val expectedLineHeight = (ascent.get(0) - descent.get(0) + lineGap.get(0)) * rawScale * 1.45f
+                val expectedKerning = org.lwjgl.stb.STBTruetype.stbtt_GetCodepointKernAdvance(
+                    fontInfo,
+                    'A'.code,
+                    'V'.code,
+                ) * rawScale
+
+                StbFontAtlas.load("/fonts/NotoSans-Regular.ttf").use { atlas ->
+                    assertEquals(expectedAscent, atlas.ascent(18f, 2f), 0.0001f)
+                    assertEquals(expectedLineHeight, atlas.lineHeight(18f, 2f), 0.0001f)
+                    assertEquals(expectedKerning, atlas.kerning('A'.code, 'V'.code, 18f, 2f), 0.0001f)
+                    assertTrue(atlas.ascent(18f, 1f) in 8f..30f)
+                    assertTrue(atlas.lineHeight(18f, 1f) in 18f..40f)
+                }
+            }
+        } finally {
+            fontInfo.free()
+            org.lwjgl.system.MemoryUtil.memFree(fontData)
+        }
+    }
+
+    @Test
     fun `native resources are released once and closed atlas rejects access`() {
         val atlas = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
 

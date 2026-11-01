@@ -131,16 +131,12 @@ class InteractionInputController internal constructor(
         framebufferHeight: Int,
     ): Boolean {
         if (windowWidth <= 0 || windowHeight <= 0 || framebufferWidth <= 0 || framebufferHeight <= 0) return false
-        val scaleX = framebufferWidth.toFloat() / windowWidth
-        val scaleY = framebufferHeight.toFloat() / windowHeight
-        val x = cursorWindowX * scaleX
-        val y = cursorWindowY * scaleY
         return when {
-            layout.choicesViewport.contains(x, y) -> {
+            layout.choicesViewport.contains(cursorWindowX, cursorWindowY) -> {
                 scrollChoices(delta, layout.maxChoicesScroll)
                 true
             }
-            layout.body.contains(x, y) -> {
+            layout.body.contains(cursorWindowX, cursorWindowY) -> {
                 scrollBody(delta, layout.maxBodyScroll)
                 true
             }
