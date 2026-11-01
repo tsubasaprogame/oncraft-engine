@@ -109,6 +109,19 @@ class ActivityEngine(
          */
         val SYSTEM_QUEST_STATS: Set<String> = setOf(DAY_KEY, NIGHT_SIMULATED_KEY)
 
+        /** Действия, которые движок применяет к ActivityState, а не к PlayerState. */
+        private val QUEST_ACTION_TYPES: Set<ActionType> = setOf(
+            ActionType.ADD_QUEST_STAT,
+            ActionType.SET_QUEST_MODE,
+            ActionType.ROLL_QUEST_MODE,
+            ActionType.STAT_ACTION,
+            ActionType.SET_RESOURCE,
+            ActionType.ADD_RESOURCE,
+            ActionType.NO_SLEEP,
+            ActionType.ADVANCE_DAY,
+            ActionType.ROLL_RANDOM,
+        )
+
         /**
          * Префиксы, которые принадлежат `QuestInventory`, а не автору квеста.
          *
@@ -237,11 +250,7 @@ class ActivityEngine(
         // quest- и player-действия, чтобы флаги/статы применились
         // к правильному слою.
         val (questActs, playerActs) = actions.partition {
-            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
-            it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
-            it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-            it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY ||
-            it.type == ActionType.ROLL_RANDOM
+            it.type in QUEST_ACTION_TYPES
         }
         var state = applyQuestActions(currentState, activityId, questActs, playerId, currentTick)
 
@@ -386,11 +395,7 @@ class ActivityEngine(
         // (напр. ROLL_QUEST_MODE на d1_morning) и на Choice.onComplete. Собираем оба.
         // Раньше step.onComplete в chooseStep игнорировался — флаг оставался в {}.
         val (questActs, playerActs) = (step.onComplete + choice.onComplete).partition {
-            it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
-            it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
-            it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-            it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY ||
-            it.type == ActionType.ROLL_RANDOM
+            it.type in QUEST_ACTION_TYPES
         }
         // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
         actions += step.onComplete.filter { it.type == ActionType.SET_FLAG }
@@ -405,7 +410,7 @@ class ActivityEngine(
             "${activityId}|${step.id}|$choiceId".hashCode(),
         )
         if (reactionRng.nextInt(100) < 15) {
-            val botReactions = generateBotReactionToAction(choiceId, step.day)
+            val botReactions = generateBotReactionToAction(choiceId, step.day, reactionRng)
             if (botReactions.isNotEmpty()) {
                 val freshActive = state.active[activityId] ?: active
                 state = state.withActive(freshActive.copy(
@@ -450,28 +455,8 @@ class ActivityEngine(
                 }
             }
 
-            // ACTIVITY Фаза 2: день теперь определяют данные, а не имя шага.
-            //
-            // 1. Если шаг объявил `ADVANCE_DAY` — день уже лежит в
-            //    questStats["current_day"] (applyQuestActions выше), и
-            //    симулируем ночь ровно один раз на этот день.
-            // 2. Если нет — работает старый путь по `_morning`:
-            //    8 активностей в контенте не имеют ADVANCE_DAY.
-            val freshStep = activity.stepById(nextStepId)
-            val declaredDay = (state.active[activityId] ?: freshActive)
-                .questStats[DAY_KEY] ?: 0
-            val legacyDay = freshStep?.day ?: 0
-            val isMorningTransition = nextStepId.contains("_morning")
-
-            val targetDay = if (declaredDay > 0) {
-                declaredDay
-            } else if (isMorningTransition && legacyDay > 1) {
-                legacyDay
-            } else {
-                0
-            }
-
             val currentActive = state.active[activityId] ?: freshActive
+            val targetDay = targetDayForTransition(activity, currentActive, nextStepId)
             val (updatedBotStats, updatedQuestStats, updatedChatLog) =
                 simulateNightOnce(currentActive, targetDay)
 
@@ -552,11 +537,7 @@ class ActivityEngine(
                 // Шаг завершён. Собрать onComplete.
                 // TD-22-quest-corelib: разделяем quest-actions и player-actions.
                 val (questActs, playerActs) = step.onComplete.partition {
-                    it.type == ActionType.ADD_QUEST_STAT || it.type == ActionType.SET_QUEST_MODE ||
-                    it.type == ActionType.ROLL_QUEST_MODE || it.type == ActionType.STAT_ACTION ||
-                    it.type == ActionType.SET_RESOURCE || it.type == ActionType.ADD_RESOURCE ||
-                    it.type == ActionType.NO_SLEEP || it.type == ActionType.ADVANCE_DAY ||
-                    it.type == ActionType.ROLL_RANDOM
+                    it.type in QUEST_ACTION_TYPES
                 }
                 // TD-219: SET_FLAG — player-action (обработка в UI-слое через PlayerState.flags)
                 val stepFlags = step.onComplete
@@ -593,16 +574,7 @@ class ActivityEngine(
                     // а боты бы оставались в прошлом дне — расхождение
                     // между "какой день у игрока" и "какой у ботов".
                     val afterActions = state.active[activityId] ?: active
-                    val declaredDay = afterActions.questStats[DAY_KEY] ?: 0
-                    val legacyStep = activity.stepById(nextStepId)
-                    val isMorning = nextStepId.contains("_morning")
-                    val targetDay = if (declaredDay > 0) {
-                        declaredDay
-                    } else if (isMorning && (legacyStep?.day ?: 0) > 1) {
-                        legacyStep!!.day
-                    } else {
-                        0
-                    }
+                    val targetDay = targetDayForTransition(activity, afterActions, nextStepId)
                     val (botStats, questStats, chatLog) =
                         simulateNightOnce(afterActions, targetDay)
                     state = state.withActive(
@@ -1029,6 +1001,18 @@ class ActivityEngine(
 
     // === TD-22-quest-corelib: quest-stats в ActivityState ===
 
+    /** Явный ADVANCE_DAY имеет приоритет; `_morning` остаётся legacy-fallback. */
+    private fun targetDayForTransition(
+        activity: Activity,
+        active: ActiveActivity,
+        nextStepId: String,
+    ): Int {
+        val declaredDay = active.questStats[DAY_KEY] ?: 0
+        if (declaredDay > 0) return declaredDay
+        if (!nextStepId.contains("_morning")) return 0
+        return (activity.stepById(nextStepId)?.day ?: 0).takeIf { it > 1 } ?: 0
+    }
+
     /**
      * ACTIVITY Фаза 2: симулировать ночь один раз на день.
      *
@@ -1049,9 +1033,10 @@ class ActivityEngine(
         if (day <= 0 || day <= alreadyDone) {
             return Triple(active.botStats, active.questStats, active.chatLog)
         }
-        val botStats = simulateBotNight(active.botStats, day)
-        val (questStats, msgs) = simulateBotActions(active.questStats, day, active.chatLog)
-        val banter = chatBotBanter(day)
+        val rng = kotlin.random.Random("${active.activityId}|night|$day".hashCode())
+        val botStats = simulateBotNight(active.botStats, day, rng)
+        val (questStats, msgs) = simulateBotActions(active.questStats, day, active.chatLog, rng)
+        val banter = chatBotBanter(day, rng)
         val chatLog = (active.chatLog + msgs + banter).takeLast(CHAT_LOG_LIMIT)
         return Triple(
             botStats,
@@ -1384,10 +1369,10 @@ class ActivityEngine(
 
     private fun simulateBotNight(
         botStats: Map<String, Map<String, Int>>,
-        day: Int
+        day: Int,
+        rng: kotlin.random.Random,
     ): Map<String, Map<String, Int>> {
         val parameters = listOf("stability", "speed", "compat")
-        val rng = kotlin.random.Random.Default
 
         return botStats.mapValues { (botId, stats) ->
             val bot = stats.toMutableMap()
@@ -1421,11 +1406,11 @@ class ActivityEngine(
     private fun simulateBotActions(
         currentQuestStats: Map<String, Int>,
         day: Int,
-        currentLog: List<ChatMessage>
+        currentLog: List<ChatMessage>,
+        rng: kotlin.random.Random,
     ): Pair<Map<String, Int>, List<ChatMessage>> {
         val newStats = currentQuestStats.toMutableMap()
         val messages = mutableListOf<ChatMessage>()
-        val rng = kotlin.random.Random.Default
 
         // TD-202: болтовня больше не 10% на бота — она переехала в отдельный
         // пул «ни о чём» (chatBotBanter), который вызывается при смене дня.
@@ -1488,8 +1473,7 @@ class ActivityEngine(
      * «действие со статами» и «треп в чате».
      * Возвращает 0–2 сообщения: иногда тишина, иногда двое перекинутся.
      */
-    private fun chatBotBanter(day: Int): List<ChatMessage> {
-        val rng = kotlin.random.Random.Default
+    private fun chatBotBanter(day: Int, rng: kotlin.random.Random): List<ChatMessage> {
         val botIds = listOf("bot_1", "bot_2", "bot_3")
 
         // 60% — полная тишина (чтобы не забивать лог).
@@ -1551,8 +1535,11 @@ class ActivityEngine(
      * Возвращает готовые [ChatMessage] — никаких строк "[bot_X] \"...\"".
      * Фильтр повторов работает по последнему сообщению в логе.
      */
-    private fun generateBotReactionToAction(choiceId: String, day: Int): List<ChatMessage> {
-        val rng = kotlin.random.Random.Default
+    private fun generateBotReactionToAction(
+        choiceId: String,
+        day: Int,
+        rng: kotlin.random.Random,
+    ): List<ChatMessage> {
         fun msg(botId: String, text: String) = Chat.bot(
             day = day,
             botId = botId,
