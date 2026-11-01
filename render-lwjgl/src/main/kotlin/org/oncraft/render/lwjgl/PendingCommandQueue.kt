@@ -13,9 +13,11 @@ internal class PendingCommandQueue(
         require(retention > 0) { "retention must be positive" }
     }
 
-    fun add(command: RenderCommand) {
+    fun add(command: RenderCommand): RenderCommand? {
         commands.addLast(command)
-        while (commands.size > retention) commands.removeFirst()
+        var evicted: RenderCommand? = null
+        while (commands.size > retention) evicted = commands.removeFirst()
+        return evicted
     }
 
     fun drainAcknowledged(ackFor: (String) -> CommandAck?): List<Pair<RenderCommand, CommandAck>> {

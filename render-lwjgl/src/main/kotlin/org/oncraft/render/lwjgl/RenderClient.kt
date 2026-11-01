@@ -44,15 +44,25 @@ class RenderClient(
                 }
             }
         } catch (_: Exception) {
-            if (running) close()
+            // The disconnect state below is the renderer-facing diagnostic.
+        } finally {
+            if (running) disconnect()
         }
     }
 
     private fun accept(snapshot: RenderSnapshot) {
-        if (snapshot.schemaVersion != RENDER_SCHEMA_VERSION) return
+        if (snapshot.schemaVersion != RENDER_SCHEMA_VERSION) {
+            lastError.set(
+                RenderProtocolError(
+                    code = "INCOMPATIBLE_SCHEMA",
+                    message = "Expected $RENDER_SCHEMA_VERSION but received ${snapshot.schemaVersion}",
+                ),
+            )
+            return
+        }
         if (!snapshotSink(snapshot)) return
         when (lastError.get()?.code) {
-            "LOCATION_REFRESH_FAILED", "INTERACTION_REFRESH_FAILED" -> lastError.set(null)
+            "LOCATION_REFRESH_FAILED", "INTERACTION_REFRESH_FAILED", "INCOMPATIBLE_SCHEMA" -> lastError.set(null)
         }
     }
 
@@ -75,9 +85,19 @@ class RenderClient(
 
     @Synchronized
     fun send(command: RenderCommand) {
-        writer.write(RenderJson.encode(command))
-        writer.newLine()
-        writer.flush()
+        if (!running) return
+        try {
+            writer.write(RenderJson.encode(command))
+            writer.newLine()
+            writer.flush()
+        } catch (_: Exception) {
+            if (running) disconnect()
+        }
+    }
+
+    private fun disconnect() {
+        lastError.set(RenderProtocolError(code = "DISCONNECTED", message = "Connection to render bridge closed"))
+        close()
     }
 
     override fun close() {

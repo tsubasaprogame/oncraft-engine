@@ -71,7 +71,7 @@ class ClientCommandRuntimeTest {
     }
 
     @Test
-    fun `bounded pending retention evicts only eldest command`() {
+    fun `bounded pending retention reports eviction and ignores its late ack`() {
         val transport = FakeTransport()
         val interactionAcks = mutableListOf<CommandAck>()
         val runtime = ClientCommandRuntime(transport, interactionAcks::add, pendingRetention = 2)
@@ -81,13 +81,13 @@ class ClientCommandRuntimeTest {
             "third" to CommandAck(commandId = "third", accepted = true),
         )
 
-        assertEquals("OnCraft — ACK START_TURN", runtime.advance(null))
+        val overflowTitle = "OnCraft — REJECTED START_TURN — COMMAND_QUEUE_OVERFLOW: Pending command evicted"
+        assertEquals(overflowTitle, runtime.advance(null))
         assertEquals(listOf("third"), interactionAcks.map { it.commandId })
 
         transport.acknowledgements["second"] = CommandAck(commandId = "second", accepted = true)
-        assertEquals("OnCraft — ACK START_TURN", runtime.advance(null))
+        assertEquals(overflowTitle, runtime.advance(null))
         assertEquals(listOf("third", "second"), interactionAcks.map { it.commandId })
-        assertNull(runtime.advance(null))
     }
 
     @Test

@@ -40,11 +40,11 @@ fun main() = runBlocking {
         session,
         SnapshotMapper(
             weaponResolver = root.session.moduleWeaponResolver,
-            moduleDurability = { instanceId ->
+            moduleDurabilitySnapshot = {
                 val active = (runBlocking { root.session.playerEngine.current() } as?
                     org.oncraft.core.errors.Result.Success)
                     ?.value as? org.oncraft.player.model.PlayerState.Active
-                active?.inventory?.find(instanceId)?.durability
+                { instanceId -> active?.inventory?.find(instanceId)?.durability }
             },
         ),
         gate,

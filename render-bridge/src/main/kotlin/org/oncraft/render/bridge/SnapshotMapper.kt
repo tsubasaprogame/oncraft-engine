@@ -23,7 +23,7 @@ import org.oncraft.session.api.WorldPhase
 /** Converts domain state at one tick boundary; performs no I/O or simulation. */
 class SnapshotMapper(
     private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
-    private val moduleDurability: (String) -> Int? = { null },
+    private val moduleDurabilitySnapshot: () -> (String) -> Int? = { { null } },
 ) {
     private var nextSequence = 1L
 
@@ -33,6 +33,7 @@ class SnapshotMapper(
         pendingLanding: RenderLanding? = null,
         interaction: RenderInteraction? = null,
     ): RenderSnapshot {
+        val moduleDurability = moduleDurabilitySnapshot()
         val tick = session.gameTime.tick
         val bodies = buildList {
             session.map.planets.forEach { planet ->

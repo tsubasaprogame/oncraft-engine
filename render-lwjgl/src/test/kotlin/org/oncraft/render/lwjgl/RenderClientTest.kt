@@ -12,6 +12,7 @@ import org.oncraft.render.api.RenderWorldPhase
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -41,27 +42,40 @@ class RenderClientTest {
     @Test
     fun `rejected snapshot does not clear recoverable error`() {
         FakeServer().use { server ->
-            RenderClient(server.port, snapshotSink = { false }).use { client ->
+            val processed = CountDownLatch(1)
+            RenderClient(server.port, snapshotSink = { processed.countDown(); false }).use { client ->
                 server.send(RenderProtocolError(code = "INTERACTION_REFRESH_FAILED", message = "Unavailable"))
                 awaitValue { client.protocolError() }
 
                 server.send(snapshot(sequence = 1))
 
-                Thread.sleep(100)
+                kotlin.test.assertTrue(processed.await(5, TimeUnit.SECONDS))
                 assertEquals("INTERACTION_REFRESH_FAILED", client.protocolError()?.code)
             }
         }
     }
 
     @Test
-    fun `schema mismatch is not forwarded to sink`() {
+    fun `schema mismatch is reported and not forwarded to sink`() {
         FakeServer().use { server ->
             val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
-            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use {
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
                 server.send(snapshot(sequence = 1).copy(schemaVersion = -1))
 
-                Thread.sleep(100)
+                assertEquals("INCOMPATIBLE_SCHEMA", awaitValue { client.protocolError() }?.code)
                 assertNull(accepted.peek())
+            }
+        }
+    }
+
+    @Test
+    fun `disconnect is visible and later sends are safe`() {
+        FakeServer().use { server ->
+            RenderClient(server.port, snapshotSink = { true }).use { client ->
+                server.disconnect()
+
+                assertEquals("DISCONNECTED", awaitValue { client.protocolError() }?.code)
+                client.send(RenderCommand(commandId = "after-close", kind = RenderCommandKind.START_TURN))
             }
         }
     }
@@ -141,22 +155,24 @@ class RenderClientTest {
     private class FakeServer : Closeable {
         private val socket = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         private val accepted = CountDownLatch(1)
+        private val stop = CountDownLatch(1)
         @Volatile
         private var writer: java.io.BufferedWriter? = null
         @Volatile
         private var reader: java.io.BufferedReader? = null
+        @Volatile
+        private var clientSocket: Socket? = null
 
         val port: Int
             get() = socket.localPort
 
         private val worker = thread(isDaemon = true, name = "render-client-test-server") {
             socket.accept().use { client ->
+                clientSocket = client
                 writer = client.getOutputStream().bufferedWriter(Charsets.UTF_8)
                 reader = client.getInputStream().bufferedReader(Charsets.UTF_8)
                 accepted.countDown()
-                while (!socket.isClosed && !client.isClosed) {
-                    Thread.sleep(50)
-                }
+                stop.await()
             }
         }
 
@@ -175,14 +191,20 @@ class RenderClientTest {
             return requireNotNull(reader).readLine() ?: error("Client closed the connection")
         }
 
+        fun disconnect() {
+            awaitConnected()
+            clientSocket?.close()
+        }
+
         private fun awaitConnected() {
             check(accepted.await(5, TimeUnit.SECONDS)) { "Client did not connect" }
         }
 
         override fun close() {
-            socket.close()
-            writer?.close()
-            reader?.close()
+            stop.countDown()
+            runCatching { socket.close() }
+            runCatching { writer?.close() }
+            runCatching { reader?.close() }
             worker.join(1_000)
         }
     }

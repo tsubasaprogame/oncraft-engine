@@ -19,6 +19,7 @@ class CommandGate(
     private val locationTransitions: LocationTransitionService? = null,
     private val interactionBoundary: InteractionBoundary? = null,
     private val completedRetention: Int = 1024,
+    private val pendingRetention: Int = 1024,
 ) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
@@ -30,6 +31,7 @@ class CommandGate(
 
     init {
         require(completedRetention > 0) { "completedRetention must be positive" }
+        require(pendingRetention > 0) { "pendingRetention must be positive" }
     }
 
     fun submit(command: RenderCommand): CommandAck? {
@@ -50,6 +52,12 @@ class CommandGate(
                 locationState.releaseCompletion(command.commandId)
                 completeLocked(validation)
                 return validation
+            }
+            if (pending.size >= pendingRetention) {
+                locationState.releaseCompletion(command.commandId)
+                val ack = rejection(command.commandId, "COMMAND_QUEUE_FULL")
+                completeLocked(ack)
+                return ack
             }
             if (command.kind in LOCATION_COMMANDS) locationCommandIds += command.commandId
             if (command.kind in INTERACTION_COMMANDS) interactionCommandIds += command.commandId

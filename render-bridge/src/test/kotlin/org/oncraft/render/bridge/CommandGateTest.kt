@@ -1016,6 +1016,21 @@ class CommandGateTest {
         assertNull(gate.submit(commands.first()))
     }
 
+    @Test
+    fun `pending queue rejects overflow without executing the rejected command`() {
+        val gate = CommandGate()
+        val session = session()
+        val commands = (1..1_025).map { index ->
+            RenderCommand(commandId = "command-$index", kind = RenderCommandKind.SET_AUTOPILOT, x = index, y = 2)
+        }
+        val submissions = commands.map(gate::submit)
+
+        assertEquals("COMMAND_QUEUE_FULL", submissions.last()?.code)
+        assertEquals(submissions.last(), gate.submit(commands.last()))
+        assertEquals(1_024, drain(gate, session).size)
+        assertEquals(1_024, session.playerShip()?.targetCoordinates?.x)
+    }
+
     private class PlanningSession(
         val delegate: SystemSession,
     ) : FlightSession by delegate {

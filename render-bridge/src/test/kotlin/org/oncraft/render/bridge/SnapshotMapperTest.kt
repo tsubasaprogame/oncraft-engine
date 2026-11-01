@@ -131,14 +131,18 @@ class SnapshotMapperTest {
             playerShipId = player.shipId,
             initialState = SystemState("sol", mapOf(player.shipId to player)),
         )
+        var snapshotReads = 0
         val mapper = SnapshotMapper(
-            moduleDurability = { instanceId ->
-                if (instanceId == "broken-shield") 0 else 25
+            moduleDurabilitySnapshot = {
+                snapshotReads += 1
+                { instanceId -> if (instanceId == "broken-shield") 0 else 25 }
             },
         )
 
         val modules = mapper.map(session).ships.single().modules
+        mapper.map(session)
 
+        assertEquals(2, snapshotReads)
         assertEquals(listOf(true, false, false), modules.map { it.broken })
         assertEquals(listOf(false, true, false), modules.map { it.enabled })
     }

@@ -30,12 +30,20 @@ internal class ClientCommandRuntime(
 ) {
     private val pendingCommands = PendingCommandQueue(pendingRetention)
     private val feedback = CommandFeedbackReducer()
+    private val localFailures = mutableListOf<Pair<RenderCommand, CommandAck>>()
 
     fun submit(commands: List<RenderCommand>): String? {
         if (commands.isEmpty()) return null
         val title = feedback.beginCommandBatch()
         commands.forEach { command ->
-            pendingCommands.add(command)
+            pendingCommands.add(command)?.let { evicted ->
+                localFailures += evicted to CommandAck(
+                    commandId = evicted.commandId,
+                    accepted = false,
+                    code = "COMMAND_QUEUE_OVERFLOW",
+                    message = "Pending command evicted",
+                )
+            }
             transport.send(command)
         }
         return title
@@ -44,7 +52,9 @@ internal class ClientCommandRuntime(
     fun advance(snapshot: RenderSnapshot?): String? {
         val terminalAcks = pendingCommands.drainAcknowledged(transport::ackFor)
         terminalAcks.forEach { (_, ack) -> acknowledgeInteraction(ack) }
-        return feedback.reduce(terminalAcks, transport.protocolError())
+        val evictions = localFailures.toList()
+        localFailures.clear()
+        return feedback.reduce(terminalAcks + evictions, transport.protocolError())
             ?: snapshot?.let { LocationPresentation(it).title }
     }
 }
