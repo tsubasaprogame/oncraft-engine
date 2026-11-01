@@ -73,6 +73,28 @@ class RenderClientTest {
     }
 
     @Test
+    fun `interaction refresh error yields to an authoritative snapshot title`() {
+        FakeServer().use { server ->
+            RenderClient(server.port).use { client ->
+                val feedback = CommandFeedbackReducer()
+                server.send(RenderProtocolError(code = "INTERACTION_REFRESH_FAILED", message = "Unavailable"))
+                val protocolError = awaitValue { client.protocolError() }
+                assertEquals(
+                    "OnCraft — ERROR INTERACTION_REFRESH_FAILED: Unavailable",
+                    feedback.reduce(emptyList(), protocolError),
+                )
+
+                server.send(snapshot(sequence = 1, systemId = "alpha"))
+
+                val recovered = awaitValue { client.consumeLatestSnapshot() }
+                assertNull(client.protocolError())
+                assertNull(feedback.reduce(emptyList(), client.protocolError()))
+                assertEquals("SPACE", LocationPresentation(recovered).title)
+            }
+        }
+    }
+
+    @Test
     fun `commands acknowledgements and protocol errors cross the socket`() {
         FakeServer().use { server ->
             RenderClient(server.port).use { client ->
