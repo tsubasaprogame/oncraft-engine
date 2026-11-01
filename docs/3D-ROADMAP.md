@@ -883,9 +883,9 @@ flat shading. Backface culling и сортировка уже были — пр�
 
 | # | Задача | Модуль | Критерий |
 |---|---|---|---|
-| 2.1 | Новый модуль `:physics` — без Compose, без `Math.*`, проходит `LayerRulesTest` | `:physics` | `grep "Math\."` в модуле = 0 |
-| 2.2 | Broadphase: uniform hash grid с детерминированным порядком обхода | `:physics` | 200 тел — замер, 0 аллокаций в тике |
-| 2.3 | Шейпы: круг (корабли), AABB/круг (станции), круг (планеты), полигон (астероиды) | `:physics` | — |
+| 2.1 ✅ | Новый модуль `:physics` — без Compose, без `Math.*`, проходит `LayerRulesTest` | `:physics` | `:physics:check` и `:core:check` зелёные; запрет `Math.*` закреплён `LayerRulesTest` |
+| 2.2 ✅ | Broadphase: uniform hash grid с детерминированным порядком обхода | `:physics` | 200 смешанных тел, 553 кандидата: 128 прогретых rebuild, 0 байт/rebuild на вызывающем потоке; median 1167.900 мкс, p95 1699.100 мкс (без timing gate); кандидаты совпали с brute force |
+| 2.3 ✅ | Шейпы: круг (корабли), AABB/круг (станции), круг (планеты), полигон (астероиды) | `:physics` | `Circle`, вращаемые `Box` и выпуклые `Polygon` с кэшированными мировыми AABB покрыты тестами |
 | 2.4 | Solver: impulse-based, 2–4 итерации, `gravity = 0` | `:physics` | Стабильное разделение без провала |
 | 2.5 | **Физика 60 Гц подшагово** внутри логического 30 Гц | `TickConfig`, `GameLoop` | Логика остаётся 30 Гц, `ReplayDeterminismTest` зелёный |
 | 2.6 | Корабли `kinematic` (управляет `FlightEngine`), мир `static` | `:physics` | Корабль упирается в планету |
