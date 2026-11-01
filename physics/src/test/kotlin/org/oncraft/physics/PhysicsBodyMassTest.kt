@@ -84,6 +84,22 @@ class PhysicsBodyMassTest {
         }
     }
 
+    @Test
+    fun `dynamic inverse mass properties must be finite`() {
+        val world = PhysicsWorld()
+
+        assertFailsWith<IllegalArgumentException> {
+            world.addBody(
+                BodyDef(
+                    entityId = "inverse-overflow",
+                    shape = Circle(1f),
+                    type = BodyType.DYNAMIC,
+                    material = PhysicsMaterial(density = 1e-42f),
+                ),
+            )
+        }
+    }
+
     private fun dynamicBody(shape: PhysicsShape, density: Float): PhysicsBody =
         PhysicsWorld().addBody(
             BodyDef(
