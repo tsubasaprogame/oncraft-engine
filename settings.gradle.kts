@@ -1,6 +1,7 @@
 rootProject.name = "oncraft"
 
 include(":core")
+include(":physics")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
