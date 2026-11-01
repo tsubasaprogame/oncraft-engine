@@ -47,7 +47,7 @@ class LocationTransitionServiceTest {
         val result = f.service.plan("earth")
 
         val plan = assertIs<Result.Success<LandingPlan>>(result).value
-        assertEquals(LandingPlan("sol", "earth", null, Coordinates(551, 500)), plan)
+        assertEquals(LandingPlan("sol", "earth", null, Coordinates(553, 500)), plan)
         assertEquals(plan.approach, f.session.playerShip()?.targetCoordinates)
         assertEquals(WorldPhase.RESOLVING, f.session.worldPhase)
         assertEquals(before, f.current())

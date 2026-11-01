@@ -2,13 +2,16 @@ package org.oncraft.app.system
 
 import org.oncraft.physics.BodyDef
 import org.oncraft.physics.BodyType
+import org.oncraft.physics.Box
 import org.oncraft.physics.Circle
 import org.oncraft.physics.PhysicsBody
 import org.oncraft.physics.PhysicsEvent
 import org.oncraft.physics.PhysicsShape
 import org.oncraft.physics.PhysicsWorld
+import org.oncraft.physics.Polygon
 import org.oncraft.physics.Transform
 import org.oncraft.physics.Vec2
+import org.oncraft.space.model.Moon
 import org.oncraft.space.model.Planet
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.DynamicPhysicsBodySnapshot
@@ -34,6 +37,7 @@ class SystemPhysicsAdapter(
     private val dynamicDefinitions = sortedMapOf<String, BodyDef>()
     private var world = PhysicsWorld()
     private var replacementPending = false
+    private var initialized = false
 
     var executedSubsteps: Long = 0L
         private set
@@ -45,10 +49,22 @@ class SystemPhysicsAdapter(
                 "Duplicate dynamic physics entity ID: ${definition.entityId}"
             }
         }
-        reset(initialState, includeUnsnapshottedDynamics = true)
+        initialized = initialState.physics.initialized ||
+            dynamicDefinitions.isNotEmpty() || initialState.physics.dynamicBodies.isNotEmpty()
+        reset(
+            initialState,
+            includeUnsnapshottedDynamics = !initialState.physics.initialized &&
+                initialState.physics.dynamicBodies.isEmpty(),
+        )
     }
 
     fun body(entityId: String): PhysicsBody? = world.body(entityId)
+
+    fun collisionRadius(ship: ShipInSpace): Float = shapeRadius(shipShape(ship))
+
+    fun planetColliderRadius(planet: Planet): Float = planet.radius * PLANET_PHYSICS_RADIUS_SCALE
+
+    fun moonColliderRadius(moon: Moon): Float = moon.radius * MOON_PHYSICS_RADIUS_SCALE
 
     fun snapshot(): SystemPhysicsSnapshot = SystemPhysicsSnapshot(
         dynamicBodies = world.bodies
@@ -65,6 +81,8 @@ class SystemPhysicsAdapter(
                 )
             }
             .sortedBy { it.entityId },
+        initialized = initialized,
+        stepIndex = world.stepIndex,
     )
 
     fun replaceState(newState: SystemState) {
@@ -124,6 +142,8 @@ class SystemPhysicsAdapter(
 
     private fun reset(state: SystemState, includeUnsnapshottedDynamics: Boolean) {
         world = PhysicsWorld()
+        world.restoreStepIndex(state.physics.stepIndex)
+        executedSubsteps = state.physics.stepIndex
         addCelestials(state.tick)
         for (ship in state.ships.values.sortedBy { it.shipId }) {
             addShip(ship)
@@ -182,7 +202,7 @@ class SystemPhysicsAdapter(
                     world.addBody(
                         BodyDef(
                             entityId = moon.id,
-                            shape = Circle(moon.radius * MOON_PHYSICS_RADIUS_SCALE),
+                            shape = Circle(moonColliderRadius(moon)),
                             type = BodyType.KINEMATIC,
                             transform = Transform(position.first, position.second),
                         ),
@@ -202,7 +222,7 @@ class SystemPhysicsAdapter(
             world.addBody(
                 BodyDef(
                     entityId = planet.id,
-                    shape = Circle(planet.radius * PLANET_PHYSICS_RADIUS_SCALE),
+                    shape = Circle(planetColliderRadius(planet)),
                     type = BodyType.KINEMATIC,
                     transform = pose,
                 ),
@@ -229,6 +249,7 @@ class SystemPhysicsAdapter(
             val start = before.ships[ship.shipId]?.physicsPose() ?: ship.physicsPose()
             if (world.body(ship.shipId) == null) addShip(ship.copyAtPose(start))
             val end = ship.physicsPose()
+            if (start == end) continue
             val target = if (substep == SUBSTEPS_PER_TICK) {
                 end
             } else {
@@ -269,6 +290,16 @@ class SystemPhysicsAdapter(
             coordinates = Coordinates(x, y),
             fractionalAccum = Velocity((pose.x - x).toDouble(), (pose.y - y).toDouble()),
         )
+    }
+
+    private fun shapeRadius(shape: PhysicsShape): Float = when (shape) {
+        is Circle -> shape.radius
+        is Box -> kotlin.math.sqrt(
+            (shape.halfWidth * shape.halfWidth + shape.halfHeight * shape.halfHeight).toDouble(),
+        ).toFloat()
+        is Polygon -> shape.vertices.maxOf { vertex ->
+            kotlin.math.sqrt((vertex.x * vertex.x + vertex.y * vertex.y).toDouble()).toFloat()
+        }
     }
 
     private companion object {

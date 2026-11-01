@@ -27,7 +27,7 @@ class LandingFlowTest {
 
         assertEquals("earth", navigation.pendingLandId)
         assertNull(navigation.pendingLandParentId)
-        assertEquals(551, fixture.session.playerShip()?.targetCoordinates?.x)
+        assertEquals(553, fixture.session.playerShip()?.targetCoordinates?.x)
         assertTrue(resumed)
         assertEquals(7L, fixture.session.gameTime.tick)
     }

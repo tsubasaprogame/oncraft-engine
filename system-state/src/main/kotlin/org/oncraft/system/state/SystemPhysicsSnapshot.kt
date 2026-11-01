@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonProperty
 
 data class SystemPhysicsSnapshot(
     @JsonProperty("dynamicBodies") val dynamicBodies: List<DynamicPhysicsBodySnapshot> = emptyList(),
+    @JsonProperty("initialized") val initialized: Boolean = false,
+    @JsonProperty("stepIndex") val stepIndex: Long = 0L,
 )
 
 data class DynamicPhysicsBodySnapshot(

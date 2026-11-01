@@ -18,6 +18,11 @@ class PhysicsWorld(
     var stepIndex: Long = 0L
         private set
 
+    fun restoreStepIndex(value: Long) {
+        require(value >= 0L) { "Physics step index must be non-negative" }
+        stepIndex = value
+    }
+
     fun addBody(definition: BodyDef): PhysicsBody {
         require(!bodiesById.containsKey(definition.entityId)) {
             "Duplicate physics entity ID: ${definition.entityId}"
