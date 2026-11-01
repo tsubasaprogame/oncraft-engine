@@ -65,7 +65,10 @@ class SystemPhysicsAdapterTest {
         assertEquals((moonStart.second + moonEnd.second) / 2f, midpointMoon.y)
         assertEquals(Transform(planet.positionAtFloat(1).first, planet.positionAtFloat(1).second), adapter.body("planet")?.transform)
         assertEquals(Transform(moonEnd.first, moonEnd.second), adapter.body("moon")?.transform)
-        assertEquals(initial.advanceTick(), result)
+        assertEquals(
+            initial.advanceTick().copy(physics = SystemPhysicsSnapshot(stepIndex = 2)),
+            result,
+        )
     }
 
     @Test
@@ -206,8 +209,11 @@ class SystemSessionPhysicsIntegrationTest {
 
         session.tick(1)
 
-        assertEquals(expected, session.state)
-        assertEquals(2L,session.physics.executedSubsteps)
+        assertEquals(
+            expected.copy(physics = SystemPhysicsSnapshot(stepIndex = 2)),
+            session.state,
+        )
+        assertEquals(2L, session.physics.executedSubsteps)
     }
 
     @Test

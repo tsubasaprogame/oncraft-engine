@@ -973,8 +973,8 @@ class SystemSession(
     }
 
     override fun replaceState(newState: SystemState) {
-        state = newState
         physics.replaceState(newState)
+        state = newState.copy(physics = physics.snapshot())
     }
 
     /**
@@ -1327,15 +1327,22 @@ class SystemSession(
         val ship = playerShip() ?: return false
         val tick = state.tick
 
+        val shipPosition = ship.positionFloat
+        fun distanceTo(position: Pair<Float, Float>): Double {
+            val dx = (shipPosition.first - position.first).toDouble()
+            val dy = (shipPosition.second - position.second).toDouble()
+            return kotlin.math.sqrt(dx * dx + dy * dy)
+        }
+
         map.findPlanet(targetId)?.let { planet ->
-            val pos = planet.positionAt(tick)
-            return GridNavigator.distance(ship.coordinates, pos) <= landingRadiusOf(planet)
+            return distanceTo(planet.positionAtFloat(tick)) <=
+                landingRadiusOf(planet) + LANDING_ARRIVAL_TOLERANCE
         }
 
         map.planets.forEach { planet ->
             planet.findMoon(targetId)?.let { moon ->
-                val moonPos = planet.positionOfMoon(moon, tick)
-                return GridNavigator.distance(ship.coordinates, moonPos) <= landingRadiusOf(moon)
+                return distanceTo(planet.positionOfMoonFloat(moon, tick)) <=
+                    landingRadiusOf(moon) + LANDING_ARRIVAL_TOLERANCE
             }
         }
 
@@ -1364,15 +1371,15 @@ class SystemSession(
      * в `Coordinates.toInt()`. Корабль замирал на волоске от посадки и
      * посадка не срабатывала — это и был баг «автопилот не садится».
      *
-     * Теперь цель — [LANDING_APPROACH_FRACTION] от радиуса, то есть заведомо
-     * внутри зоны. Подлёт остаётся прямолинейным (та же сторона), но
-     * финиш гарантированно внутри.
+     * Теперь цель рассчитывается от физического радиуса тела и корабля
+     * с абсолютным зазором, затем ограничивается внутренней частью зоны.
+     * Подлёт остаётся прямолинейным (та же сторона).
      */
     override fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
         val tick = state.tick
 
-        fun pointTowards(centerX: Float, centerY: Float, radius: Double): Coordinates {
+        fun pointTowards(centerX: Float, centerY: Float, radius: Double, colliderRadius: Float): Coordinates {
             val dx = ship.positionFloat.first - centerX
             val dy = ship.positionFloat.second - centerY
             val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
@@ -1383,8 +1390,10 @@ class SystemSession(
                     ship.positionFloat.second.toInt(),
                 )
             }
-            // Иначе — точка ВНУТРИ зоны со стороны корабля, не на границе.
-            val target = radius * LANDING_APPROACH_FRACTION
+            val maxInside = (radius - LANDING_ZONE_MARGIN).coerceAtLeast(0.0)
+            val target = (colliderRadius + physics.collisionRadius(ship) + LANDING_CLEARANCE)
+                .toDouble()
+                .coerceIn(0.0, maxInside)
             val k = (target / dist).toFloat()
             return Coordinates(
                 (centerX + dx * k).toInt(),
@@ -1394,13 +1403,13 @@ class SystemSession(
 
         map.findPlanet(targetId)?.let { planet ->
             val pos = planet.positionAtFloat(tick)
-            return pointTowards(pos.first, pos.second, landingRadiusOf(planet))
+            return pointTowards(pos.first, pos.second, landingRadiusOf(planet), physics.planetColliderRadius(planet))
         }
 
         map.planets.forEach { planet ->
             planet.findMoon(targetId)?.let { moon ->
                 val moonPos = planet.positionOfMoonFloat(moon, tick)
-                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon))
+                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon), physics.moonColliderRadius(moon))
             }
         }
 
@@ -1637,14 +1646,14 @@ class SystemSession(
         /** TD-22c: расстояние подбора лута. */
         const val PICKUP_DISTANCE: Float = 5f
 
-        /**
-         * Куда целиться при посадке — доля радиуса ленд-зоны от центра.
-         *
-         * 0.95 выбрано так, чтобы точка оставалась **внутри** зоны,
-         * но не попадала в физический радиус небесного тела. При 1.0
-         * корабль замирал в миллиметре от зоны, и `canLand` не срабатывал.
-         */
-        const val LANDING_APPROACH_FRACTION: Double = 0.95
+        /** Абсолютный зазор между физическими поверхностями при посадке. */
+        const val LANDING_CLEARANCE: Float = 0.5f
+
+        /** Запас от границы ленд-зоны против округления координат. */
+        const val LANDING_ZONE_MARGIN: Double = 0.5
+
+        /** Допуск на остановку автопилота и целочисленные координаты подхода. */
+        const val LANDING_ARRIVAL_TOLERANCE: Double = 1.0
 
         /** Сколько тиков NPC летит в транзите между системами (30 сек при 30 Гц). */
         const val NPC_TRANSIT_TICKS: Long = 900L
