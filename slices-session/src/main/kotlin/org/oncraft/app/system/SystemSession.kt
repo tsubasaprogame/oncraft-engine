@@ -1280,110 +1280,24 @@ class SystemSession(
         return OnCraftResult.Success(state)
     }
 
-    /**
-     * Радиус ленд-зоны планеты.
-     *
-     * Привязан к РЕНДЕРУ (`SystemMapView` рисует планету радиусом
-     * `radius * 0.52`). Менять здесь — значит изменить и визуальный размер,
-     * иначе игрок будет садиться в пустоту или наоборот не сможет сесть,
-     * визуально находясь на поверхности.
-     */
-    private fun landingRadiusOf(planet: org.oncraft.space.model.Planet): Double =
-        (planet.radius * 0.52f + 2f).coerceAtLeast(8f).toDouble()
-
-    /** Радиус ленд-зоны луны (тот же закон, что в рендере — `radius * 1.2`). */
-    private fun landingRadiusOf(moon: org.oncraft.space.model.Moon): Double =
-        (moon.radius * 1.2f + 2f).coerceAtLeast(5f).toDouble()
-
-    /**
-     * Посадить на планету или луну, если рядом.
-     *
-     * Владелец 2026-10-25: садиться можно в **любую точку** ленд-зоны,
-     * а не только в центр. Поэтому проверяется расстояние до цепочки
-     * «точка клика → центр»: если игрок в зоне, посадка разрешена.
-     */
     override fun canLand(targetId: String): Boolean {
         val ship = playerShip() ?: return false
-        val tick = state.tick
-
-        map.findPlanet(targetId)?.let { planet ->
-            val pos = planet.positionAt(tick)
-            return GridNavigator.distance(ship.coordinates, pos) <= landingRadiusOf(planet)
-        }
-
-        map.planets.forEach { planet ->
-            planet.findMoon(targetId)?.let { moon ->
-                val moonPos = planet.positionOfMoon(moon, tick)
-                return GridNavigator.distance(ship.coordinates, moonPos) <= landingRadiusOf(moon)
-            }
-        }
-
-        return false
+        return org.oncraft.app.slices.session.location.DockingGeometry.contains(
+            map,
+            state.tick,
+            targetId,
+            ship.positionFloat,
+        )
     }
 
-    /**
-     * Ближайшая к кораблю валидная точка посадки на планете/луне.
-     *
-     * Владелец хотел «нажимаешь waypoint и он знает, где ленд-зона ближе
-     * и красиво в неё приземляется». Здесь выбирается точка на границе
-     * ленд-зоны со стороны корабля: она ближайшая и даёт прямолинейный
-     * подлёт без разворотов.
-     *
-     * Возвращает `null`, если цель не планета/луна или корабля нет.
-     * Координаты — в тех же единицах, что и `positionAt`.
-     *
-     * Если корабль уже ВНУТРИ зоны — возвращается его текущая позиция:
-     * садиться на месте, а не уезжать к краю.
-     *
-     * ## Почему точка внутри, а не на границе (2026-10-26)
-     *
-     * Раньше возвращалась точка ровно на `radius`. Автопилот тормозит по
-     * `safeSpeed = sqrt(2·maxDecel·dist)` и **останавливается на границе**,
-     * а `canLand` проверяет `<= radius` с погрешностью округления координат
-     * в `Coordinates.toInt()`. Корабль замирал на волоске от посадки и
-     * посадка не срабатывала — это и был баг «автопилот не садится».
-     *
-     * Теперь цель — [LANDING_APPROACH_FRACTION] от радиуса, то есть заведомо
-     * внутри зоны. Подлёт остаётся прямолинейным (та же сторона), но
-     * финиш гарантированно внутри.
-     */
     override fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
-        val tick = state.tick
-
-        fun pointTowards(centerX: Float, centerY: Float, radius: Double): Coordinates {
-            val dx = ship.positionFloat.first - centerX
-            val dy = ship.positionFloat.second - centerY
-            val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-            // Уже в зоне — садимся там, где стоим.
-            if (dist <= radius) {
-                return Coordinates(
-                    ship.positionFloat.first.toInt(),
-                    ship.positionFloat.second.toInt(),
-                )
-            }
-            // Иначе — точка ВНУТРИ зоны со стороны корабля, не на границе.
-            val target = radius * LANDING_APPROACH_FRACTION
-            val k = (target / dist).toFloat()
-            return Coordinates(
-                (centerX + dx * k).toInt(),
-                (centerY + dy * k).toInt(),
-            )
-        }
-
-        map.findPlanet(targetId)?.let { planet ->
-            val pos = planet.positionAtFloat(tick)
-            return pointTowards(pos.first, pos.second, landingRadiusOf(planet))
-        }
-
-        map.planets.forEach { planet ->
-            planet.findMoon(targetId)?.let { moon ->
-                val moonPos = planet.positionOfMoonFloat(moon, tick)
-                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon))
-            }
-        }
-
-        return null
+        return org.oncraft.app.slices.session.location.DockingGeometry.nearestApproach(
+            map,
+            state.tick,
+            targetId,
+            ship.positionFloat,
+        )
     }
 
     /**
