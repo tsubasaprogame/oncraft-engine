@@ -101,6 +101,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     } else {
         null
     }
+    private val gpuFrameTimer = frameBenchmark?.let { GpuFrameTimer(LwjglGpuTimerQueries()) }
     private var closed = false
 
     init {
@@ -172,6 +173,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         }
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
 
+        gpuFrameTimer?.beginFrame()
         if (snapshot != null && width[0] > 0 && height[0] > 0) {
             val target = snapshot.ships.firstOrNull { it.player }
                 ?.let { Vector3f(it.position.x / SceneGeometry.WORLD_SCALE, 0f, -it.position.y / SceneGeometry.WORLD_SCALE) }
@@ -245,11 +247,16 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                 )
             }
         }
+        val gpuTimesNanos = gpuFrameTimer?.let { timer ->
+            timer.endFrame()
+            timer.poll()
+        }.orEmpty()
         glfwSwapBuffers(window)
         frameBenchmark?.record(
             System.nanoTime(),
             ships = snapshot?.ships?.size ?: 0,
             bodies = snapshot?.bodies?.size ?: 0,
+            gpuTimesNanos = gpuTimesNanos,
         )
         return interactionLayout
     }
@@ -260,6 +267,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         interactionOverlay.close()
         locationOverlay.close()
         combatOverlay.close()
+        gpuFrameTimer?.close()
         cube.close()
         sphere.close()
         glDeleteProgram(program)

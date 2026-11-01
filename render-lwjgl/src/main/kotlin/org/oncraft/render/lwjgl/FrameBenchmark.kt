@@ -15,6 +15,7 @@ class FrameBenchmark(
     private val safetyWindowNanos: Long = 1_000_000_000L,
 ) {
     private val frameTimes = mutableListOf<Long>()
+    private val gpuTimes = mutableListOf<Long>()
     private val safetyFrameTimes = mutableListOf<Long>()
     private var firstFrameAt: Long? = null
     private var previousFrameAt = 0L
@@ -24,8 +25,14 @@ class FrameBenchmark(
     val isComplete: Boolean
         get() = written
 
-    fun record(nowNanos: Long, ships: Int, bodies: Int) {
+    fun record(
+        nowNanos: Long,
+        ships: Int,
+        bodies: Int,
+        gpuTimesNanos: List<Long> = emptyList(),
+    ) {
         if (written) return
+        gpuTimes += gpuTimesNanos
         val first = firstFrameAt
         if (first == null) {
             firstFrameAt = nowNanos
@@ -64,6 +71,9 @@ class FrameBenchmark(
                 appendLine("stopReason=$stopReason")
                 appendLine("averageFps=${format(averageFps)}")
                 appendLine("p95FrameMs=${format(p95(frameTimes) / 1_000_000.0)}")
+                appendLine("gpuSamples=${gpuTimes.size}")
+                appendLine("averageGpuMs=${if (gpuTimes.isEmpty()) "n/a" else format(gpuTimes.average() / 1_000_000.0)}")
+                appendLine("p95GpuMs=${if (gpuTimes.isEmpty()) "n/a" else format(p95(gpuTimes) / 1_000_000.0)}")
                 appendLine("frames=${frameTimes.size}")
                 appendLine("ships=$ships")
                 appendLine("bodies=$bodies")
