@@ -10,68 +10,120 @@ import org.oncraft.activity.engine.ItemChecker
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.app.source.FileActivitySource
+import org.oncraft.app.slices.session.quest.QuestSessionImpl
 import org.oncraft.core.errors.Result
 import org.oncraft.event.engine.InMemoryEventBus
-import org.oncraft.event.model.TimeHourPassedEvent
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
+import org.oncraft.session.api.quest.QuestCommand
+import org.oncraft.session.api.quest.QuestOutcome
+import org.oncraft.session.api.quest.QuestSession
+import org.oncraft.session.api.quest.QuestSnapshot
+import org.oncraft.session.api.quest.QuestStatus
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class MechanicsShowcaseSlicesTest {
 
     @Test
-    fun `mechanics showcase completes through ActivitySlices`() = runBlocking {
+    fun `mechanics showcase completes through QuestSession`() = runBlocking {
         val activity = loadActivity()
         val fixture = fixture(activity)
 
         try {
-            assertTrue(fixture.slices.accept(ACTIVITY_ID))
-            assertEquals("briefing", active(fixture).currentStepId)
-            assertEquals(5, active(fixture).questStats["paperwork"])
+            var revision = snapshot(fixture).revision
+            revision = dispatch(
+                fixture,
+                QuestCommand.Accept("accept", ACTIVITY_ID, revision),
+            ).revision
+            assertEquals("briefing", snapshot(fixture).currentStepId)
+            assertEquals(5, snapshot(fixture).questStats["paperwork"])
 
-            assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "ask_more"))
-            assertEquals("briefing", active(fixture).currentStepId)
-            assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "take_job"))
-            assertEquals("safe_code", active(fixture).currentStepId)
+            revision = dispatch(
+                fixture,
+                QuestCommand.Choose("ask-more", ACTIVITY_ID, revision, "ask_more"),
+            ).revision
+            assertEquals("briefing", snapshot(fixture).currentStepId)
+            revision = dispatch(
+                fixture,
+                QuestCommand.Choose("take-job", ACTIVITY_ID, revision, "take_job"),
+            ).revision
+            assertEquals("safe_code", snapshot(fixture).currentStepId)
 
-            assertTrue(fixture.slices.submitInput(ACTIVITY_ID, "111"))
-            assertEquals(111, active(fixture).questStats["safe_code"])
-            assertTrue(fixture.slices.submitInput(ACTIVITY_ID, "742"))
-            assertEquals(742, active(fixture).questStats["safe_code"])
-            assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "open_safe"))
+            revision = dispatch(
+                fixture,
+                QuestCommand.SubmitInput("safe-code-wrong", ACTIVITY_ID, revision, "111"),
+            ).revision
+            assertEquals(111, snapshot(fixture).questStats["safe_code"])
+            revision = dispatch(
+                fixture,
+                QuestCommand.SubmitInput("safe-code-right", ACTIVITY_ID, revision, "742"),
+            ).revision
+            assertEquals(742, snapshot(fixture).questStats["safe_code"])
+            revision = dispatch(
+                fixture,
+                QuestCommand.Choose("open-safe", ACTIVITY_ID, revision, "open_safe"),
+            ).revision
 
-            assertTrue(fixture.slices.submitInput(ACTIVITY_ID, "2 3 1 2"))
-            assertEquals("2-3-1-2", active(fixture).stringStat("tumblers"))
-            assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "open_lock"))
-            assertEquals("patrol_sync", active(fixture).currentStepId)
+            revision = dispatch(
+                fixture,
+                QuestCommand.SubmitInput("tumblers", ACTIVITY_ID, revision, "2 3 1 2"),
+            ).revision
+            assertEquals("2-3-1-2", snapshot(fixture).stringStats["tumblers"])
+            revision = dispatch(
+                fixture,
+                QuestCommand.Choose("open-lock", ACTIVITY_ID, revision, "open_lock"),
+            ).revision
+            assertEquals("patrol_sync", snapshot(fixture).currentStepId)
 
-            fixture.slices.enqueue(TimeHourPassedEvent("sync", 0L, 1L, 1L))
-            withTimeout(1_000) { fixture.slices.awaitIdle() }
-            if (active(fixture).currentStepId == "warehouse_cold") {
-                assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "to_warehouse"))
+            revision = withTimeout(1_000) {
+                dispatch(
+                    fixture,
+                    QuestCommand.AdvanceHour("advance-hour", ACTIVITY_ID, revision, 1L),
+                ).revision
             }
-            assertEquals("warehouse", active(fixture).currentStepId)
-            assertNotNull(active(fixture).questStats["patrol_mood"])
+            if (snapshot(fixture).currentStepId == "warehouse_cold") {
+                revision = dispatch(
+                    fixture,
+                    QuestCommand.Choose("to-warehouse", ACTIVITY_ID, revision, "to_warehouse"),
+                ).revision
+            }
+            assertEquals("warehouse", snapshot(fixture).currentStepId)
+            assertNotNull(snapshot(fixture).questStats["patrol_mood"])
 
-            assertTrue(fixture.slices.completeMinigame(ACTIVITY_ID, "win"))
-            assertEquals("report", active(fixture).currentStepId)
-            assertEquals(2, active(fixture).questStats["evidence_score"])
+            revision = dispatch(
+                fixture,
+                QuestCommand.CompleteMinigame("minigame-win", ACTIVITY_ID, revision, "win"),
+            ).revision
+            assertEquals("report", snapshot(fixture).currentStepId)
+            assertEquals(2, snapshot(fixture).questStats["evidence_score"])
 
-            assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "hand_in"))
-            assertEquals("verdict", active(fixture).currentStepId)
-            assertTrue(fixture.slices.chooseStep(ACTIVITY_ID, "finish"))
+            revision = dispatch(
+                fixture,
+                QuestCommand.Choose("hand-in", ACTIVITY_ID, revision, "hand_in"),
+            ).revision
+            assertEquals("verdict", snapshot(fixture).currentStepId)
+            dispatch(
+                fixture,
+                QuestCommand.Choose("finish", ACTIVITY_ID, revision, "finish"),
+            )
 
-            val state = player(fixture)
-            assertTrue(state.activities.isCompleted(ACTIVITY_ID))
-            assertFalse(state.activities.isActive(ACTIVITY_ID))
+            assertEquals(QuestStatus.COMPLETED, snapshot(fixture).status)
         } finally {
             fixture.slices.close()
         }
     }
+
+    private suspend fun dispatch(fixture: Fixture, command: QuestCommand): QuestOutcome {
+        val outcome = fixture.quests.dispatch(command)
+        assertTrue(outcome.accepted, "команда отклонена: $outcome")
+        return outcome
+    }
+
+    private suspend fun snapshot(fixture: Fixture): QuestSnapshot =
+        fixture.quests.snapshot(ACTIVITY_ID)
 
     private fun fixture(activity: Activity): Fixture {
         val registry = ActivityRegistry().also { it.register(activity) }
@@ -85,23 +137,27 @@ class MechanicsShowcaseSlicesTest {
             ),
             eventBus,
         )
+        val itemChecker = ItemChecker { _, _ -> true }
+        val engine = ActivityEngine(registry, emptyMap())
         val slices = ActivitySlices(
-            engine = ActivityEngine(registry, emptyMap()),
+            engine = engine,
             registry = registry,
             playerEngine = playerEngine,
             eventBus = eventBus,
             playerId = PLAYER_ID,
-            itemChecker = ItemChecker { _, _ -> true },
+            itemChecker = itemChecker,
             statConfigs = emptyMap(),
         )
-        return Fixture(slices, playerEngine)
+        val quests = QuestSessionImpl(
+            activities = slices,
+            activityEngine = engine,
+            registry = registry,
+            playerEngine = playerEngine,
+            playerId = PLAYER_ID,
+            itemChecker = itemChecker,
+        )
+        return Fixture(slices, quests)
     }
-
-    private suspend fun player(fixture: Fixture): PlayerState.Active =
-        (fixture.playerEngine.current() as Result.Success).value as PlayerState.Active
-
-    private suspend fun active(fixture: Fixture) =
-        player(fixture).activities.active.getValue(ACTIVITY_ID)
 
     private fun projectRoot(): Path {
         var dir = Path.of("").toAbsolutePath()
@@ -122,7 +178,7 @@ class MechanicsShowcaseSlicesTest {
 
     private data class Fixture(
         val slices: ActivitySlices,
-        val playerEngine: PlayerEngine,
+        val quests: QuestSession,
     )
 
     private companion object {
