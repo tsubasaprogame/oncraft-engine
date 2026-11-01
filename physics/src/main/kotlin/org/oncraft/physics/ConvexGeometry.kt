@@ -46,8 +46,11 @@ internal class ConvexHull(val vertices: List<DVec2>) {
 }
 
 internal object ConvexGeometry {
-    fun hull(body: PhysicsBody): ConvexHull {
-        val localVertices = when (val shape = body.shape) {
+    fun hull(body: PhysicsBody): ConvexHull =
+        hull(body.shape, body.x.toDouble(), body.y.toDouble(), body.angle)
+
+    fun hull(shape: PhysicsShape, x: Double, y: Double, angle: Float): ConvexHull {
+        val localVertices = when (shape) {
             is Box -> listOf(
                 DVec2(-shape.halfWidth.toDouble(), -shape.halfHeight.toDouble()),
                 DVec2(shape.halfWidth.toDouble(), -shape.halfHeight.toDouble()),
@@ -57,12 +60,12 @@ internal object ConvexGeometry {
             is Polygon -> shape.vertices.map { DVec2(it.x.toDouble(), it.y.toDouble()) }
             is Circle -> throw IllegalArgumentException("Circles do not have convex polygon features")
         }
-        val cosine = PhysicsMath.cosine(body.angle)
-        val sine = PhysicsMath.sine(body.angle)
+        val cosine = PhysicsMath.cosine(angle)
+        val sine = PhysicsMath.sine(angle)
         val worldVertices = localVertices.map { vertex ->
             DVec2(
-                body.x.toDouble() + vertex.x * cosine - vertex.y * sine,
-                body.y.toDouble() + vertex.x * sine + vertex.y * cosine,
+                x + vertex.x * cosine - vertex.y * sine,
+                y + vertex.x * sine + vertex.y * cosine,
             )
         }
         return ConvexHull(if (signedArea(worldVertices) < 0.0) worldVertices.reversed() else worldVertices)
