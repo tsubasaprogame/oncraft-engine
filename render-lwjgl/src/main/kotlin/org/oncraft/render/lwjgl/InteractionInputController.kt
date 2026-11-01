@@ -5,7 +5,30 @@ import org.oncraft.render.api.RenderChoice
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 
-class InteractionInputController(private val commandIds: () -> String) {
+class InteractionCommandGate {
+    var pendingCommandId: String? = null
+        private set
+
+    val hasPending: Boolean
+        get() = pendingCommandId != null
+
+    fun begin(commandId: String): Boolean {
+        if (hasPending) return false
+        pendingCommandId = commandId
+        return true
+    }
+
+    fun acknowledge(ack: CommandAck) {
+        if (pendingCommandId == ack.commandId) pendingCommandId = null
+    }
+}
+
+class InteractionInputController internal constructor(
+    private val commandIds: () -> String,
+    private val commandGate: InteractionCommandGate,
+) {
+    constructor(commandIds: () -> String) : this(commandIds, InteractionCommandGate())
+
     var focusedChoiceIndex: Int = -1
         private set
     var bodyScroll: Float = 0f
@@ -15,7 +38,6 @@ class InteractionInputController(private val commandIds: () -> String) {
     private var observedNode: String? = null
     private var observedStep: String? = null
     private var contextInitialized = false
-    private var pendingCommandId: String? = null
 
     fun sync(
         choices: List<RenderChoice>,
@@ -70,9 +92,7 @@ class InteractionInputController(private val commandIds: () -> String) {
         targetId: String? = null,
     ): RenderCommand? = activate(choices, index, sessionId, targetId)
 
-    fun acknowledge(ack: CommandAck) {
-        if (pendingCommandId == ack.commandId) pendingCommandId = null
-    }
+    fun acknowledge(ack: CommandAck) = commandGate.acknowledge(ack)
 
     fun scrollBody(delta: Float, maxScroll: Float) {
         bodyScroll = (bodyScroll + delta).coerceIn(0f, maxScroll.coerceAtLeast(0f))
@@ -115,13 +135,12 @@ class InteractionInputController(private val commandIds: () -> String) {
         val scaleY = framebufferHeight.toFloat() / windowHeight
         val x = cursorWindowX * scaleX
         val y = cursorWindowY * scaleY
-        fun scaled(rect: UiRect) = UiRect(rect.x * scaleX, rect.y * scaleY, rect.width * scaleX, rect.height * scaleY)
         return when {
-            scaled(layout.choicesViewport).contains(x, y) -> {
+            layout.choicesViewport.contains(x, y) -> {
                 scrollChoices(delta, layout.maxChoicesScroll)
                 true
             }
-            scaled(layout.body).contains(x, y) -> {
+            layout.body.contains(x, y) -> {
                 scrollBody(delta, layout.maxBodyScroll)
                 true
             }
@@ -135,7 +154,7 @@ class InteractionInputController(private val commandIds: () -> String) {
         sessionId: String?,
         targetId: String?,
     ): RenderCommand? {
-        if (pendingCommandId != null) return null
+        if (commandGate.hasPending) return null
         val choice = choices.getOrNull(index) ?: return null
         if (!choice.enabled) return null
         val kind = when {
@@ -145,7 +164,7 @@ class InteractionInputController(private val commandIds: () -> String) {
         }
         focusedChoiceIndex = index
         val commandId = commandIds()
-        pendingCommandId = commandId
+        commandGate.begin(commandId)
         return RenderCommand(
             commandId = commandId,
             kind = kind,
