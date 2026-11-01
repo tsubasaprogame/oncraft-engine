@@ -31,12 +31,16 @@ class LocationInputControllerTest {
     }
 
     @Test
-    fun `host pending forbids a second landing request`() {
-        val controller = LocationInputController { error("No command id should be requested") }
+    fun `landing key manually completes pending inside zone`() {
+        val controller = LocationInputController { "cmd-1" }
 
-        val command = controller.requestLanding(snapshot(pending = RenderLanding("moon", 1)))
+        val command = controller.requestLanding(
+            snapshot(tick = 100, pending = RenderLanding("moon", 10), landable = listOf("moon")),
+        )
 
-        assertNull(command)
+        assertEquals(RenderCommandKind.COMPLETE_LANDING, command?.kind)
+        assertEquals("moon", command?.targetId)
+        assertEquals("cmd-1", command?.commandId)
     }
 
     @Test
@@ -49,18 +53,10 @@ class LocationInputControllerTest {
     }
 
     @Test
-    fun `complete is withheld before ninety ticks and without host pending`() {
+    fun `manual completion is withheld while resolving`() {
         val controller = LocationInputController { error("No command id should be requested") }
 
-        assertNull(controller.completeLanding(snapshot(tick = 99, pending = RenderLanding("moon", 10))))
-        assertNull(controller.completeLanding(snapshot(tick = 100, pending = null)))
-    }
-
-    @Test
-    fun `complete is withheld while resolving even after ninety ticks`() {
-        val controller = LocationInputController { error("No command id should be requested") }
-
-        val command = controller.completeLanding(
+        val command = controller.requestLanding(
             snapshot(tick = 100, phase = RenderWorldPhase.RESOLVING, pending = RenderLanding("moon", 10)),
         )
 
@@ -68,10 +64,10 @@ class LocationInputControllerTest {
     }
 
     @Test
-    fun `complete requires the host can land projection`() {
+    fun `manual completion requires the host can land projection`() {
         val controller = LocationInputController { error("No command id should be requested") }
 
-        val command = controller.completeLanding(
+        val command = controller.requestLanding(
             snapshot(tick = 100, pending = RenderLanding("moon", 10), landable = emptyList()),
         )
 
@@ -79,43 +75,34 @@ class LocationInputControllerTest {
     }
 
     @Test
-    fun `exactly one complete is emitted at ninety ticks in planning`() {
+    fun `each landing key press is manual and does not inspect request ticks`() {
         var nextId = 0
         val controller = LocationInputController { "cmd-${++nextId}" }
-        val ready = snapshot(tick = 100, pending = RenderLanding("moon", 10))
+        val ready = snapshot(tick = 11, pending = RenderLanding("moon", 10))
 
-        val first = controller.completeLanding(ready)
-        val duplicate = controller.completeLanding(ready)
-        val laterDuplicate = controller.completeLanding(ready.copy(tick = 101, sequence = 2))
+        val first = controller.requestLanding(ready)
+        val second = controller.requestLanding(ready.copy(tick = 12, sequence = 2))
 
-        assertEquals(
-            RenderCommand(commandId = "cmd-1", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "moon"),
-            first,
-        )
-        assertNull(duplicate)
-        assertNull(laterDuplicate)
-        assertEquals(1, nextId)
+        assertEquals(RenderCommandKind.COMPLETE_LANDING, first?.kind)
+        assertEquals(RenderCommandKind.COMPLETE_LANDING, second?.kind)
+        assertEquals(listOf("cmd-1", "cmd-2"), listOf(first?.commandId, second?.commandId))
     }
 
     @Test
-    fun `cleared host pending permits recovery after a rejected completion`() {
-        var nextId = 0
-        val controller = LocationInputController { "cmd-${++nextId}" }
-        val pending = RenderLanding("moon", 10)
+    fun `cleared host pending permits a new landing request`() {
+        val controller = LocationInputController { "cmd-1" }
 
-        controller.completeLanding(snapshot(tick = 100, pending = pending))
-        assertNull(controller.completeLanding(snapshot(tick = 101, pending = null)))
-        val retry = controller.completeLanding(snapshot(tick = 102, sequence = 2, pending = pending))
+        val command = controller.requestLanding(snapshot(tick = 101, pending = null))
 
-        assertEquals("cmd-2", retry?.commandId)
-        assertEquals(RenderCommandKind.COMPLETE_LANDING, retry?.kind)
+        assertEquals(RenderCommandKind.REQUEST_LANDING, command?.kind)
+        assertEquals("moon", command?.targetId)
     }
 
     @Test
-    fun `a fresh controller recovers completion from a reconnect snapshot`() {
+    fun `a fresh controller offers manual completion from a reconnect snapshot`() {
         val controller = LocationInputController { "reconnected" }
 
-        val command = controller.completeLanding(snapshot(tick = 150, pending = RenderLanding("moon", 10)))
+        val command = controller.requestLanding(snapshot(tick = 150, pending = RenderLanding("moon", 10)))
 
         assertEquals(RenderCommandKind.COMPLETE_LANDING, command?.kind)
         assertEquals("moon", command?.targetId)
@@ -153,7 +140,7 @@ class LocationInputControllerTest {
         assertNull(controller.takeoff(snapshot()))
         assertNull(controller.leaveFacility(planet))
         assertNull(controller.enterFacility(facility, 1))
-        assertNull(controller.completeLanding(planet.copy(tick = 100, location = planet.location.copy(
+        assertNull(controller.requestLanding(planet.copy(tick = 100, location = planet.location.copy(
             pendingLanding = RenderLanding("moon", 10),
             landableTargetIds = listOf("moon"),
         ))))
