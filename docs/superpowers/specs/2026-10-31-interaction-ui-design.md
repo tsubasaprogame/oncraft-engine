@@ -148,7 +148,7 @@ Activity detail — локальный выбор карточки, не отд�
 
 Состав `activities`: неhidden активные Activity независимо от источника плюс неhidden предложения текущего `giverFacilityId`. Завершённые non-repeatable исключаются; completed repeatable снова показываются как AVAILABLE. `InteractionSession.activityEligibility(activityId)` возвращает `ActivityEligibility(status, canAccept, canTurnIn)` по тем же правилам, что command-side, поэтому provider не дублирует их.
 
-Conditional Activity choices: `Choice.hideIfLocked` исключает choice из projection. Остальные choices включаются в исходном порядке, а `enabled` вычисляется через существующий `ActivityEngine.isChoiceAvailable` с теми же flag/item providers, что command execution. Disabled choices не активируются, но сохраняют место в списке и клавиатурной нумерации.
+Conditional Activity choices: `Choice.hideIfLocked` исключает из projection только недоступный choice; после разблокировки он появляется. Остальные choices включаются в исходном порядке, а `enabled` вычисляется через существующий `ActivityEngine.isChoiceAvailable` с теми же flag/item providers, что command execution. Disabled choices не активируются, но сохраняют место в списке и клавиатурной нумерации.
 
 ## 8. Проверки
 

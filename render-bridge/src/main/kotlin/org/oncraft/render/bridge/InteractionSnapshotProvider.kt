@@ -101,18 +101,19 @@ class InteractionSnapshotProvider(
         val choices = if (active == null || step == null) {
             emptyList()
         } else {
-            step.choices.filterNot { it.hideIfLocked }.map { choice ->
-                RenderChoice(
-                    id = choice.id,
-                    text = choice.text,
-                    enabled = activityEngine.isChoiceAvailable(
-                        activity = activity,
-                        active = active,
-                        choice = choice,
-                        playerFlags = player.flags,
-                        visitedStepsProvider = { stepId -> active.visitCount(stepId) > 0 },
-                    ),
+            step.choices.mapNotNull { choice ->
+                val enabled = activityEngine.isChoiceAvailable(
+                    activity = activity,
+                    active = active,
+                    choice = choice,
+                    playerFlags = player.flags,
+                    visitedStepsProvider = { stepId -> active.visitCount(stepId) > 0 },
                 )
+                if (choice.hideIfLocked && !enabled) {
+                    null
+                } else {
+                    RenderChoice(id = choice.id, text = choice.text, enabled = enabled)
+                }
             }
         }
         return RenderActivitySummary(
