@@ -1,63 +1,111 @@
-# Physics foundation: shapes and deterministic broadphase
+# Universal 2D physics: collisions, impulses, and destruction
 
 - **Date:** 2026-11-01
-- **Status:** approved scope, implementation in isolated worktree
+- **Status:** approved expanded scope, implementation in isolated worktree
 - **Authority:** `docs/adr/001-custom-physics.md`, `docs/3D-ROADMAP.md` phase 2
 
 ## Intent
 
-Create the first independent `:physics` slice: 2D shapes, bodies with cached world bounds, and a deterministic uniform-hash-grid broadphase. It must be usable from a future game-loop integration without depending on UI, domain models, native libraries, or wall-clock state.
+Build an independent, deterministic 2D physics engine and integrate it without replacing OnCraft's arcade ship controls. The same body/shape/material contracts must serve spacecraft, celestial bodies, planetary vehicles, asteroids, fragments, and other top-down mechanics. Game-specific rules stay in adapters, not in genre-specific physics classes.
 
-## Goals
+## Architecture
 
-- Register a Kotlin/JVM `:physics` module with no production dependencies.
-- Support circles, axis-aligned boxes, and polygons in system-plane coordinates.
-- Cache each body's world AABB when its position changes, not during broadphase queries.
-- Return candidate pairs whose world AABBs overlap; this is not narrowphase collision detection.
-- Canonicalize and sort pairs lexicographically by `(firstEntityId, secondEntityId)` regardless of input order.
-- Reject duplicate entity IDs, invalid geometry, non-finite values, and invalid cell sizes.
-- Reuse grid/pair storage so a warmed 200-body rebuild allocates zero bytes on the calling thread.
-- Extend architectural rules with a physics-specific ban on UI, `Math.`, `kotlin.math.`, hash-based unordered collections, wall clock, and parallel streams.
+- `:physics` has no production dependencies and contains geometry, bodies, broadphase/narrowphase, dynamics, CCD, and generic lifecycle events.
+- `SystemPhysicsAdapter` in `:slices-session` maps domain entities and translates ordered physics events.
+- `FlightEngine` remains the sole owner of player/NPC ship arcade velocity, heading, autopilot, and acceleration.
+- Planets and moons follow existing ephemerides; physics does not simulate their orbits.
+- Combat/domain code owns HP, damage, weapon knockback values, destruction decisions, and fragment recipes.
+- `GameLoop` keeps logical 30 Hz ticks. Two fixed physics substeps run inside a logical tick; no variable-dt API.
+
+No `ShipBody`, `VehicleBody`, `AsteroidBody`, `BulletBody`, or `PlanetBody` classes and no mechanic-specific solver branches.
+
+## Body model
+
+- `BodyType`: `STATIC`, `KINEMATIC`, `DYNAMIC`.
+- Static bodies are immovable. Kinematic bodies follow external poses and ignore impulses. Dynamic bodies receive forces, impulses, damping, friction, and collision response.
+- Ships and ephemeris-driven celestial bodies are kinematic. Planetary vehicles, free asteroids, and fragments can be dynamic without separate vehicle/asteroid APIs.
+- `Transform(x, y, angle)` supports rotated boxes and convex polygons.
+- `PhysicsMaterial(density, friction, restitution)` determines mass properties and pair response. Damping belongs to the body.
+- `CollisionFilter(categoryBits, maskBits)` requires mutual inclusion.
+- `MotionMode`: `DISCRETE`, `CONTINUOUS`.
+
+Target world contract:
+
+- `PhysicsWorld.addBody/removeBody/body`.
+- `setKinematicPose` for authoritative external poses; `moveKinematic` for a desired pose that CCD may constrain.
+- `applyForce/applyImpulse`, including optional world point for angular response.
+- `step()` advances exactly one configured fixed step.
+- `drainEvents()` returns ordered impact/lifecycle events.
+- `destroyBody/spawnFragment` apply only at step boundaries.
+
+## Geometry and broadphase
+
+- `Vec2`, `Circle`, `Box`, `Polygon`; polygon input is convex, copied, finite, and has at least three vertices.
+- `PhysicsBody` caches world AABB on pose changes, including rotated geometry.
+- `UniformHashGridBroadphase.rebuild` inserts bodies into every overlapped cell and returns actual-AABB candidate pairs, not contacts.
+- Pairs are deduplicated and sorted lexicographically by entity ID, independent of insertion order.
+- Warmed 200-body broadphase rebuild allocates zero bytes on the calling thread.
+
+## Narrowphase and dynamics
+
+- Circle–circle analytically; circle–box/polygon by closest features; convex pairs by SAT with reference/incident clipping where needed.
+- Canonical pair order determines contact normal and stable feature ordering.
+- Single-threaded sequential impulses with fixed velocity/position iteration counts, friction, restitution, damping, and penetration correction.
+- Dynamic mass/inertia derive from shape and density. Static/kinematic inverse mass and inertia are zero.
+- A ground vehicle is a dynamic body controlled by force/torque with material friction and body damping; no special vehicle solver.
+- Kinematic bodies can push dynamic bodies but receive no solver impulse.
+
+## CCD
+
+- Swept AABB broadphase and deterministic conservative advancement for translating convex shapes.
+- Fixed iteration/impact caps and lexicographic tie-breaking.
+- Fast dynamic bodies and moving kinematic bodies cannot tunnel through thin obstacles.
+- `moveKinematic` constrains only the physical path; it does not alter `FlightEngine` velocity or acceleration.
+- Full rotational CCD, adaptive substep counts, islands, sleeping, and multithreading are outside this slice.
+
+## Impacts, knockback, and destruction
+
+`PhysicsEvent` includes ordered `Impact`, `BodyDestroyed`, and `FragmentSpawned` events with step index and stable IDs.
+
+- Impact reports physical data; physics has no HP and does not decide destruction.
+- Weapon knockback comes from an explicit optional weapon/module value, never inferred from damage.
+- The combat adapter derives direction from the confirmed shot/hit and applies impulse to a dynamic target at the step boundary. A kinematic player ship receives no hidden knockback.
+- Existing weapons default to zero knockback, preserving behavior.
+- Destruction consumes an external deterministic fragment recipe. No runtime Voronoi fracture or internal RNG.
+- Fragment IDs, poses, shapes, materials, filters, and velocities are supplied by the adapter and replayed deterministically.
+
+## Integration order
+
+Within one logical tick:
+
+1. Run existing AI/combat/autopilot/`FlightEngine` unchanged and capture desired ship poses.
+2. Evaluate celestial ephemerides and interpolate kinematic poses across two physics substeps.
+3. Apply sorted external forces/impulses.
+4. Run two fixed `PhysicsWorld.step()` calls at 60 Hz.
+5. Write dynamic transforms back; leave no-contact kinematic ship state byte-identical to the baseline.
+6. Translate ordered events and apply destruction/spawn commands at the allowed boundary.
+7. Advance existing game time.
+
+Combat and non-combat paths use the same hook. Replace-state, system transitions, ship removal, save, and replay must not leave stale bodies. Physics snapshot/restore stores sorted dynamic poses and velocities.
+
+## Asteroids
+
+`AsteroidField` remains content input; the adapter creates stable individual bodies from explicit specs or a deterministic default recipe keyed by field ID. Reload produces identical IDs/shapes. Dynamic asteroids can receive weapon impulse and collide; destruction removes the source body and spawns deterministic fragments on the next allowed boundary.
+
+## Determinism and math policy
+
+- Canonical entity/pair/event ordering is mandatory. No hash-order dependence, wall clock, parallel streams, or internal random source.
+- Float remains the initial representation; fixed-point is allowed only after the prescribed cross-machine experiment.
+- Nontrivial math is centralized in `PhysicsMath` using `StrictMath`; all other production files are checked for forbidden `Math.`/`kotlin.math.` usage.
+- Full cross-machine acceptance compares ordered state/events over 100k ticks on two JVMs/machines and records the verdict in ADR-001.
 
 ## Non-goals
 
-- Narrowphase, manifolds, impulses, solver, gravity, body types, collision masks.
-- `FlightEngine`/`GameLoop` integration, 60 Hz substeps, velocity ownership.
-- Asteroid content integration, CCD, fixed-point arithmetic, cross-machine acceptance.
-- General object pooling outside this broadphase.
-- Debug draw, OpenGL/Vulkan changes, HUD, Compose, Activity, dialogue, or other UI.
-
-## Interfaces
-
-### Geometry
-
-- `Vec2(x: Float, y: Float)` — position/local vertex value.
-- `PhysicsShape` — sealed geometry contract.
-- `Circle(radius: Float)`, `Box(halfWidth: Float, halfHeight: Float)`, `Polygon(vertices: FloatArray)` with interleaved local XY values.
-- `PhysicsBody(entityId: String, shape: PhysicsShape, x: Float, y: Float)` with cached `minX/minY/maxX/maxY` and `setPosition(x, y)`.
-- Polygon input is copied, has at least three vertices, and contains only finite values. Shape dimensions are positive and finite.
-
-### Broadphase
-
-`UniformHashGridBroadphase(cellSize: Float)`:
-
-- `rebuild(bodies: List<PhysicsBody>)` clears previous state and rebuilds all cell and pair data.
-- `pairCount: Int` exposes the result size.
-- `firstEntityId(index: Int): String` and `secondEntityId(index: Int): String` read the sorted result without creating a result list or pair objects.
-
-A body is inserted into every grid cell touched by its AABB. Candidate generation filters by actual AABB overlap, removes self-pairs and duplicates, then sorts the result canonically. Cell indexing uses floor semantics for negative coordinates. Implementations must not use `HashMap`, `HashSet`, `hashMapOf`, or per-rebuild result collections.
-
-## Determinism and allocation boundary
-
-The first slice proves repeatability across input permutations on one JVM, not the full cross-machine criterion. Fixed-point remains prohibited until the separate experiment prescribed by ADR-001.
-
-Zero allocation applies only to repeated `rebuild` calls on the same warmed broadphase and equivalent 200-body working set, measured with `ThreadMXBean.getThreadAllocatedBytes` on the calling thread. Body/shape creation, initial capacity growth, benchmark setup, and future solver/manifold storage are outside this assertion.
+- 3D physics, concave decomposition, compound fixtures, runtime fracture, orbital gravity simulation.
+- Vehicle-specific, ship-specific, or asteroid-specific physics classes.
+- UI/HUD/Activity/Compose/OpenGL/Vulkan changes.
+- Replacing arcade ship controls or inferring physical impulse from weapon damage.
 
 ## Verification
 
-- Shape/body bounds, movement, negative coordinates, invalid input.
-- Brute-force AABB equivalence, multi-cell deduplication, touching cells/bounds, large bodies, rebuild clearing, self-pair exclusion.
-- Identical pair sequences for shuffled insertion orders.
-- Strict source architecture rules.
-- 200-body correctness, allocation assertion after warm-up, and non-threshold timing report with median/p95.
-- `:physics:check`, `:core:check`, and the repository-wide `test` before completion.
+Each stage uses failing-first tests: geometry/bounds, brute-force broadphase equivalence, permutation determinism, allocation measurement, mass/filtering, all shape-pair manifolds, impulses/friction/damping, CCD/tunneling, lifecycle ordering, ephemeris integration, asteroid/knockback behavior, save/replay, and no-contact baseline equality. Final gates are `:physics:check`, `:slices-session:check`, `:core:check`, repository-wide `test`, and recorded performance/determinism evidence.
