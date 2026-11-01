@@ -1357,7 +1357,8 @@ class SystemSession(
      * ленд-зоны со стороны корабля: она ближайшая и даёт прямолинейный
      * подлёт без разворотов.
      *
-     * Возвращает `null`, если цель не планета/луна или корабля нет.
+     * Возвращает `null`, если цель не планета/луна, корабля нет или
+     * целочисленная точка не может соблюсти зазор и границу зоны.
      * Координаты — в тех же единицах, что и `positionAt`.
      *
      * Если корабль уже ВНУТРИ зоны — возвращается его текущая позиция:
@@ -1379,7 +1380,7 @@ class SystemSession(
         val ship = playerShip() ?: return null
         val tick = state.tick
 
-        fun pointTowards(centerX: Float, centerY: Float, radius: Double, colliderRadius: Float): Coordinates {
+        fun pointTowards(centerX: Float, centerY: Float, radius: Double, colliderRadius: Float): Coordinates? {
             val dx = ship.positionFloat.first - centerX
             val dy = ship.positionFloat.second - centerY
             val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
@@ -1391,14 +1392,37 @@ class SystemSession(
                 )
             }
             val maxInside = (radius - LANDING_ZONE_MARGIN).coerceAtLeast(0.0)
-            val target = (colliderRadius + physics.collisionRadius(ship) + LANDING_CLEARANCE)
+            val minClearance = (colliderRadius + physics.collisionRadius(ship) + LANDING_CLEARANCE)
                 .toDouble()
-                .coerceIn(0.0, maxInside)
+            val target = minClearance.coerceIn(0.0, maxInside)
             val k = (target / dist).toFloat()
-            return Coordinates(
-                (centerX + dx * k).toInt(),
-                (centerY + dy * k).toInt(),
-            )
+            val idealX = centerX + dx * k
+            val idealY = centerY + dy * k
+            val floorX = kotlin.math.floor(idealX.toDouble()).toInt()
+            val floorY = kotlin.math.floor(idealY.toDouble()).toInt()
+            return listOf(
+                floorX to floorY,
+                floorX to floorY + 1,
+                floorX + 1 to floorY,
+                floorX + 1 to floorY + 1,
+            ).filter { (x, y) ->
+                val candidateDx = (x - centerX).toDouble()
+                val candidateDy = (y - centerY).toDouble()
+                val candidateDistance = kotlin.math.sqrt(
+                    candidateDx * candidateDx + candidateDy * candidateDy,
+                )
+                candidateDistance >= minClearance && candidateDistance <= radius
+            }.minWithOrNull(
+                compareBy<Pair<Int, Int>>(
+                    { (x, y) ->
+                        val errorX = (x - idealX).toDouble()
+                        val errorY = (y - idealY).toDouble()
+                        errorX * errorX + errorY * errorY
+                    },
+                    { it.first },
+                    { it.second },
+                ),
+            )?.let { (x, y) -> Coordinates(x, y) }
         }
 
         map.findPlanet(targetId)?.let { planet ->
