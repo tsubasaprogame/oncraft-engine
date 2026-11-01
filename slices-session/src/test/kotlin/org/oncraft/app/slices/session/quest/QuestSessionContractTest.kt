@@ -115,6 +115,57 @@ class QuestSessionContractTest {
         }
     }
 
+    @Test
+    fun `lifecycle commands preserve revision and snapshot guarantees`() = runBlocking {
+        val fixture = fixture(loadActivity())
+        try {
+            val initial = fixture.quests.snapshot(ACTIVITY_ID)
+            dispatch(
+                fixture.quests,
+                QuestCommand.Accept("lifecycle-accept", ACTIVITY_ID, initial.revision),
+            )
+            val accepted = fixture.quests.snapshot(ACTIVITY_ID)
+            assertTrue(accepted.tracked)
+            assertFalse(accepted.readyToTurnIn)
+
+            val tracked = dispatch(
+                fixture.quests,
+                QuestCommand.ToggleTracked("lifecycle-track", ACTIVITY_ID, accepted.revision),
+            )
+            assertTrue(tracked.revision > accepted.revision)
+            assertFalse(fixture.quests.snapshot(ACTIVITY_ID).tracked)
+
+            val abandoned = dispatch(
+                fixture.quests,
+                QuestCommand.Abandon("lifecycle-abandon", ACTIVITY_ID, tracked.revision),
+            )
+            assertTrue(abandoned.revision > tracked.revision)
+            assertEquals(QuestStatus.NOT_STARTED, fixture.quests.snapshot(ACTIVITY_ID).status)
+
+            val restarted = dispatch(
+                fixture.quests,
+                QuestCommand.Restart("lifecycle-restart", ACTIVITY_ID, abandoned.revision),
+            )
+            val afterRestart = fixture.quests.snapshot(ACTIVITY_ID)
+            assertTrue(restarted.revision > abandoned.revision)
+            assertEquals(QuestStatus.ACTIVE, afterRestart.status)
+            assertFalse(afterRestart.tracked)
+
+            val rejected = fixture.quests.dispatch(
+                QuestCommand.CompleteTurnIn(
+                    commandId = "lifecycle-turn-in-too-early",
+                    activityId = ACTIVITY_ID,
+                    expectedRevision = afterRestart.revision,
+                )
+            )
+            assertFalse(rejected.accepted)
+            assertEquals(QuestRejection.COMMAND_REJECTED, rejected.rejection)
+            assertEquals(afterRestart, fixture.quests.snapshot(ACTIVITY_ID))
+        } finally {
+            fixture.slices.close()
+        }
+    }
+
     private suspend fun dispatch(quests: QuestSession, command: QuestCommand): QuestOutcome {
         val outcome = quests.dispatch(command)
         assertTrue(outcome.accepted, "команда отклонена: $outcome")

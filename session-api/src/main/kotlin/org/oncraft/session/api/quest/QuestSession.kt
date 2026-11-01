@@ -37,6 +37,30 @@ sealed interface QuestCommand {
         val outcome: String,
     ) : QuestCommand
 
+    data class Abandon(
+        override val commandId: String,
+        override val activityId: String,
+        override val expectedRevision: Long,
+    ) : QuestCommand
+
+    data class Restart(
+        override val commandId: String,
+        override val activityId: String,
+        override val expectedRevision: Long,
+    ) : QuestCommand
+
+    data class ToggleTracked(
+        override val commandId: String,
+        override val activityId: String,
+        override val expectedRevision: Long,
+    ) : QuestCommand
+
+    data class CompleteTurnIn(
+        override val commandId: String,
+        override val activityId: String,
+        override val expectedRevision: Long,
+    ) : QuestCommand
+
     data class AdvanceHour(
         override val commandId: String,
         override val activityId: String,
@@ -82,4 +106,6 @@ data class QuestSnapshot(
     val flags: Set<String>,
     val credits: Long,
     val choices: List<QuestChoice>,
+    val tracked: Boolean = false,
+    val readyToTurnIn: Boolean = false,
 )

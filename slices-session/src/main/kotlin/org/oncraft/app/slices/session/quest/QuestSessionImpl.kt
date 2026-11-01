@@ -58,6 +58,12 @@ class QuestSessionImpl(
             is QuestCommand.SubmitInput -> activities.submitInput(command.activityId, command.value)
             is QuestCommand.CompleteMinigame ->
                 activities.completeMinigame(command.activityId, command.outcome)
+            is QuestCommand.Abandon -> activities.abandon(command.activityId)
+            is QuestCommand.Restart -> registry.get(command.activityId)
+                ?.let { activity -> activities.restart(command.activityId, activity) }
+                ?: false
+            is QuestCommand.ToggleTracked -> activities.toggleTracked(command.activityId)
+            is QuestCommand.CompleteTurnIn -> activities.completeTurnIn(command.activityId)
             is QuestCommand.AdvanceHour -> {
                 activities.enqueue(
                     TimeHourPassedEvent(
@@ -125,6 +131,8 @@ class QuestSessionImpl(
             flags = player.flags,
             credits = player.credits,
             choices = choices,
+            tracked = active?.tracked ?: false,
+            readyToTurnIn = active?.readyToTurnIn ?: false,
         )
     }
 
