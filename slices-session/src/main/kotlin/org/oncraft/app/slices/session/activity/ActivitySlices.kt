@@ -287,7 +287,10 @@ class ActivitySlices(
         } else {
             initializedState.toggleTracked(activityId)
         }
-        val updated = currentState.copy(activities = trackedState)
+        val updated = currentState.copy(
+            activities = trackedState,
+            version = currentState.version + 1,
+        )
         playerEngine.restore(updated)
         eventBus.publish(
             ActivityEventFactory.started(
@@ -643,13 +646,17 @@ class ActivitySlices(
             val attempts = recordNewlyCompleted(current.attempts, current.activities, newState)
             val group = current.group
             if (group == null) {
-                current.copy(activities = newState, attempts = attempts)
+                current.copy(
+                    activities = newState,
+                    attempts = attempts,
+                    version = current.version + 1,
+                )
             } else {
-                // Кооп: пишем в личную доску, не трогая чужой прогресс.
                 current.copy(
                     activities = newState,
                     group = group.withStateOf(playerId, newState),
                     attempts = attempts,
+                    version = current.version + 1,
                 )
             }
         }
