@@ -23,7 +23,8 @@ import org.oncraft.system.state.SystemState
  */
 class CombatEngine(
     private val flightEngine: FlightEngine = FlightEngine(),
-    private val eventBus: org.oncraft.event.model.EventBus? = null
+    private val eventBus: org.oncraft.event.model.EventBus? = null,
+    private val confirmedHitSink: (Shot) -> Unit = {},
 ) {
     /**
      * TD-88: Flight engine tick only.
@@ -154,6 +155,7 @@ class CombatEngine(
                     applyEffect = w.applyEffect,
                     autoRetarget = w.autoRetarget,
                     rangeForRetarget = w.range,
+                    knockback = w.knockback,
                 )
             }
         }
@@ -252,7 +254,19 @@ class CombatEngine(
                     shieldAbsorbed = pipeline.shieldAbsorbed,
                     hullDamage = pipeline.hullDamage,
                     systemId = systemState.systemId,
+                    knockback = s.knockback,
+                    fromX = s.fromX,
+                    fromY = s.fromY,
+                    toX = s.toX,
+                    toY = s.toY,
                 )
+            )
+            confirmedHitSink(
+                s.copy(
+                    targetId = target.shipId,
+                    toX = target.positionFloat.first,
+                    toY = target.positionFloat.second,
+                ),
             )
             if (pipeline.hullDamage > 0 && eventBus != null) {
                 val slotIndex = ModuleTargetSelector.select(

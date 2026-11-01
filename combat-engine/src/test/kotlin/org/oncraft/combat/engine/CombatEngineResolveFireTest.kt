@@ -422,4 +422,74 @@ class CombatEngineResolveFireTest {
         assertEquals(92, after.findShip("backup")!!.ship.hullHp)
         assertEquals("target", shots.single().targetId)
     }
+
+    @Test
+    fun `weapon knockback defaults to zero instead of deriving from damage`() {
+        val bus = RecordingBus()
+        val st = state(ship("shooter", 0f), ship("target", 10f))
+        val weapon = resolver(
+            ResolvedWeapon(slotIndex = 0, moduleId = "laser", damage = 1000, range = 200),
+        )
+
+        val (_, shots) = CombatEngine(eventBus = bus).resolveFire(st, plan("shooter", "target"), weapon, map())
+
+        assertEquals(0f, shots.single().knockback)
+        assertEquals(0f, bus.published.filterIsInstance<ProjectileHitEvent>().single().knockback)
+    }
+
+    @Test
+    fun `confirmed shot and hit event carry explicit knockback and direction`() {
+        val bus = RecordingBus()
+        val st = state(ship("shooter", 2f), ship("target", 10f))
+        val weapon = resolver(
+            ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "mass_driver",
+                damage = 1,
+                range = 200,
+                knockback = 7.5f,
+            ),
+        )
+
+        val (_, shots) = CombatEngine(eventBus = bus).resolveFire(st, plan("shooter", "target"), weapon, map())
+
+        val shot = shots.single()
+        val hit = bus.published.filterIsInstance<ProjectileHitEvent>().single()
+        assertEquals(7.5f, shot.knockback)
+        assertEquals(7.5f, hit.knockback)
+        assertEquals(shot.fromX, hit.fromX)
+        assertEquals(shot.fromY, hit.fromY)
+        assertEquals(shot.toX, hit.toX)
+        assertEquals(shot.toY, hit.toY)
+    }
+
+    @Test
+    fun `confirmed hit sink excludes queued shots skipped after overkill`() {
+        val confirmed = mutableListOf<org.oncraft.combat.model.Shot>()
+        val st = state(
+            ship("a", 0f),
+            ship("b", 0f),
+            ship("target", 10f, hullHp = 5),
+        )
+        val weapon = resolver(
+            ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "mass_driver",
+                damage = 10,
+                range = 200,
+                knockback = 7f,
+            ),
+        )
+
+        val (_, queued) = CombatEngine(confirmedHitSink = confirmed::add).resolveFire(
+            st,
+            plan("a", "target") + plan("b", "target"),
+            weapon,
+            map(),
+        )
+
+        assertEquals(2, queued.size)
+        assertEquals(listOf("a"), confirmed.map { it.shooterId })
+        assertEquals(7f, confirmed.single().knockback)
+    }
 }

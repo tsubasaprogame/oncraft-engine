@@ -139,10 +139,16 @@ class SystemSession(
 
     private val flightEngine = FlightEngine()
 
+    private val asteroidFragmentRecipes = map.asteroidFields.sortedBy { it.id }
+        .flatMap { AsteroidPhysicsRecipe.bodiesFor(it) }
+        .map { AsteroidPhysicsRecipe.fragmentsFor(it) }
+        .associateBy { it.sourceEntityId }
+
     val physics = SystemPhysicsAdapter(
         map = map,
         initialState = state,
         dynamicBodyDefinitions = dynamicBodyDefinitions,
+        fragmentRecipes = asteroidFragmentRecipes.values.toList(),
         eventSink = physicsEventSink,
     )
 
@@ -171,7 +177,10 @@ class SystemSession(
     override val inCombat: Boolean get() = combatState != null
 
     /** Резолвер боевого тика. Переиспользует FlightEngine. */
-    private val combatEngine = CombatEngine(eventBus = eventBus)
+    private val combatEngine = CombatEngine(
+        eventBus = eventBus,
+        confirmedHitSink = physics::applyWeaponHit,
+    )
 
     /**
      * TD-88: Scheduler — единая точка входа для периодических задач.
@@ -970,6 +979,17 @@ class SystemSession(
         lastCombatShots = emptyList()
         replaceState(cleared.systemState)
         return OnCraftResult.Success(cleared)
+    }
+
+    fun destroyAsteroid(entityId: String): Boolean {
+        val recipe = asteroidFragmentRecipes[entityId] ?: return false
+        if (physics.body(entityId)?.type != org.oncraft.physics.BodyType.DYNAMIC) return false
+        logCommand(
+            CommandKind.ASTEROID_DESTROY,
+            CommandPayload.encode(mapOf("targetId" to entityId)),
+        )
+        physics.destroyWithFragments(recipe)
+        return true
     }
 
     override fun replaceState(newState: SystemState) {
