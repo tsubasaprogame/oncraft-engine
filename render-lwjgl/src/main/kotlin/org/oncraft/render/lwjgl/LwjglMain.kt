@@ -60,30 +60,19 @@ private fun runLwjglApplication() {
             UiTheme.DARK
         },
     )
-    val pendingCommands = PendingCommandQueue()
-    val feedback = CommandFeedbackReducer()
+    val commandRuntime = ClientCommandRuntime(
+        transport = RenderClientCommandTransport(client),
+        acknowledgeInteraction = interactionInput::acknowledge,
+    )
     var lastMouseX = 0.0
 
     fun sendAll(commands: List<RenderCommand>) {
-        if (commands.isEmpty()) return
-        glfwSetWindowTitle(renderer.window, feedback.beginCommandBatch())
-        commands.forEach { command ->
-            pendingCommands.add(command)
-            client.send(command)
+        commandRuntime.submit(commands)?.let { title ->
+            glfwSetWindowTitle(renderer.window, title)
         }
     }
 
     fun send(command: RenderCommand) = sendAll(listOf(command))
-
-    fun updateWindowTitle(snapshot: RenderSnapshot?) {
-        val terminalAcks = pendingCommands.drainAcknowledged(client::ackFor)
-        terminalAcks.forEach { (_, ack) -> interactionInput.acknowledge(ack) }
-        val title = feedback.reduce(terminalAcks, client.protocolError())
-        when {
-            title != null -> glfwSetWindowTitle(renderer.window, title)
-            snapshot != null -> glfwSetWindowTitle(renderer.window, LocationPresentation(snapshot).title)
-        }
-    }
 
     glfwSetScrollCallback(renderer.window) { window, _, yOffset ->
         val x = DoubleArray(1)
@@ -228,7 +217,9 @@ private fun runLwjglApplication() {
                 interactionInput.palette,
             )
             if (interactionLayout != null) interactionInput.updateLayout(interactionLayout)
-            updateWindowTitle(frameSnapshot)
+            commandRuntime.advance(frameSnapshot)?.let { title ->
+                glfwSetWindowTitle(renderer.window, title)
+            }
         }
     } finally {
         renderer.close()
