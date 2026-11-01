@@ -179,10 +179,10 @@ readyToTurnIn = active?.readyToTurnIn ?: false,
 В `ActivitySlices.abandon` заменить запись на:
 
 ```kotlin
-playerEngine.updateActive {
-    currentState.copy(
+playerEngine.updateActive { latest ->
+    latest.copy(
         activities = newActivitiesState,
-        version = currentState.version + 1,
+        version = latest.version + 1,
     )
 }
 ```
@@ -196,10 +196,10 @@ version = state.version + 1,
 В `ActivitySlices.toggleTracked` использовать:
 
 ```kotlin
-playerEngine.updateActive {
-    currentState.copy(
+playerEngine.updateActive { latest ->
+    latest.copy(
         activities = newActivitiesState,
-        version = currentState.version + 1,
+        version = latest.version + 1,
     )
 }
 ```
@@ -207,10 +207,10 @@ playerEngine.updateActive {
 В `ActivitySlices.completeTurnIn` заменить финальную запись на:
 
 ```kotlin
-playerEngine.updateActive {
-    freshState.copy(
+playerEngine.updateActive { latest ->
+    latest.copy(
         activities = result.newState,
-        version = freshState.version + 1,
+        version = latest.version + 1,
     )
 }
 ```

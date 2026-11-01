@@ -343,10 +343,10 @@ class ActivitySlices(
             val currentState = readPlayerState() ?: return@withLock false
             if (!stateOfGroup(currentState).isActive(activityId)) return@withLock false
             val newActivitiesState = engine.abandon(activityId, stateOfGroup(currentState))
-            playerEngine.updateActive {
-                currentState.copy(
+            playerEngine.updateActive { latest ->
+                latest.copy(
                     activities = newActivitiesState,
-                    version = currentState.version + 1,
+                    version = latest.version + 1,
                 )
             }
             eventBus.publish(
@@ -427,10 +427,10 @@ class ActivitySlices(
             if (!stateOfGroup(currentState).isActive(activityId)) return@withLock false
             val newActivitiesState = stateOfGroup(currentState).toggleTracked(activityId)
             if (newActivitiesState == stateOfGroup(currentState)) return@withLock false
-            playerEngine.updateActive {
-                currentState.copy(
+            playerEngine.updateActive { latest ->
+                latest.copy(
                     activities = newActivitiesState,
-                    version = currentState.version + 1,
+                    version = latest.version + 1,
                 )
             }
             true
@@ -467,10 +467,10 @@ class ActivitySlices(
             // чтобы credits/reputation не были затёрты старым снимком.
             // Используем updateActive вместо restore — не теряем concurrent flags от SocialOrchestrator.
             val freshState = readPlayerState() ?: return@withLock false
-            playerEngine.updateActive {
-                freshState.copy(
+            playerEngine.updateActive { latest ->
+                latest.copy(
                     activities = result.newState,
-                    version = freshState.version + 1,
+                    version = latest.version + 1,
                 )
             }
 

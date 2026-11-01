@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.activity.engine.ItemChecker
+import org.oncraft.activity.model.ActiveActivity
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.app.source.FileActivitySource
@@ -166,6 +167,56 @@ class QuestSessionContractTest {
         }
     }
 
+    @Test
+    fun `toggle tracking preserves an interleaved write and advances its revision`() = runBlocking {
+        val fixture = fixture(loadActivity())
+        try {
+            val initial = fixture.quests.snapshot(ACTIVITY_ID)
+            dispatch(
+                fixture.quests,
+                QuestCommand.Accept("interleaved-accept", ACTIVITY_ID, initial.revision),
+            )
+            val accepted = fixture.quests.snapshot(ACTIVITY_ID)
+            val interleavedFlag = "interleaved-write"
+            var interleaved = false
+
+            // Interleave after toggleTracked captures currentState, before its updateActive transform.
+            fixture.playerEngine.updateActive { state ->
+                val active = state.activities.active
+                val interleavingActive = object : Map<String, ActiveActivity> by active {
+                    override fun get(key: String): ActiveActivity? {
+                        if (!interleaved) {
+                            interleaved = true
+                            runBlocking {
+                                fixture.playerEngine.updateActive { latest ->
+                                    latest.copy(
+                                        flags = latest.flags + interleavedFlag,
+                                        version = latest.version + 1,
+                                    )
+                                }
+                            }
+                        }
+                        return active[key]
+                    }
+                }
+                state.copy(activities = state.activities.copy(active = interleavingActive))
+            }
+
+            val tracked = dispatch(
+                fixture.quests,
+                QuestCommand.ToggleTracked("interleaved-track", ACTIVITY_ID, accepted.revision),
+            )
+            val afterToggle = fixture.quests.snapshot(ACTIVITY_ID)
+            assertTrue(interleaved)
+            assertEquals(accepted.revision + 2, tracked.revision)
+            assertEquals(tracked.revision, afterToggle.revision)
+            assertTrue(interleavedFlag in afterToggle.flags)
+            assertFalse(afterToggle.tracked)
+        } finally {
+            fixture.slices.close()
+        }
+    }
+
     private suspend fun dispatch(quests: QuestSession, command: QuestCommand): QuestOutcome {
         val outcome = quests.dispatch(command)
         assertTrue(outcome.accepted, "команда отклонена: $outcome")
@@ -203,7 +254,7 @@ class QuestSessionContractTest {
             playerId = PLAYER_ID,
             itemChecker = itemChecker,
         )
-        return Fixture(slices, quests)
+        return Fixture(slices, quests, playerEngine)
     }
 
     private fun projectRoot(): Path {
@@ -226,6 +277,7 @@ class QuestSessionContractTest {
     private data class Fixture(
         val slices: ActivitySlices,
         val quests: QuestSession,
+        val playerEngine: PlayerEngine,
     )
 
     private companion object {
