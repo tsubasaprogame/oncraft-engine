@@ -6,6 +6,8 @@ class PhysicsWorld(
     private val bodiesById = sortedMapOf<String, PhysicsBody>()
     private val broadphase = UniformHashGridBroadphase(cellSize = 2f)
     private val solver = ContactSolver()
+    private val continuousSolver = ContinuousCollisionSolver(solver)
+    private val kinematicStarts = sortedMapOf<String, Transform>()
     private val impacts = mutableListOf<Impact>()
 
     val bodies: List<PhysicsBody>
@@ -23,18 +25,29 @@ class PhysicsWorld(
         return body
     }
 
-    fun removeBody(entityId: String): PhysicsBody? = bodiesById.remove(entityId)
+    fun removeBody(entityId: String): PhysicsBody? {
+        kinematicStarts.remove(entityId)
+        return bodiesById.remove(entityId)
+    }
 
     fun body(entityId: String): PhysicsBody? = bodiesById[entityId]
 
     fun setKinematicPose(entityId: String, pose: Transform) {
         val body = requireNotNull(bodiesById[entityId]) { "Unknown physics entity ID: $entityId" }
         require(body.type == BodyType.KINEMATIC) { "Body $entityId is not kinematic" }
+        kinematicStarts.putIfAbsent(entityId, body.transform)
         val inverseDt = 1f / config.fixedDt
         val velocity = Vec2((pose.x - body.x) * inverseDt, (pose.y - body.y) * inverseDt)
         val angularVelocity = (pose.angle - body.angle) * inverseDt
         body.setPose(pose.x, pose.y, pose.angle)
         body.setKinematicVelocity(velocity, angularVelocity)
+    }
+
+    fun moveKinematic(entityId: String, target: Transform): Transform {
+        val body = requireNotNull(bodiesById[entityId]) { "Unknown physics entity ID: $entityId" }
+        require(body.type == BodyType.KINEMATIC) { "Body $entityId is not kinematic" }
+        kinematicStarts.putIfAbsent(entityId, body.transform)
+        return continuousSolver.moveKinematic(body, bodiesById.values.toList(), target, config.fixedDt)
     }
 
     fun applyForce(entityId: String, force: Vec2, worldPoint: Vec2? = null) {
@@ -47,11 +60,22 @@ class PhysicsWorld(
 
     fun step() {
         stepIndex++
+        val starts = bodiesById.mapValuesTo(sortedMapOf()) { kinematicStarts[it.key] ?: it.value.transform }
         for (body in bodiesById.values) {
             body.integrate(config.fixedDt)
         }
 
-        val solved = solver.solveVelocity(findContacts())
+        val continuous = continuousSolver.advance(bodiesById.values.toList(), starts, config.fixedDt)
+        kinematicStarts.clear()
+        val remainingContacts = findContacts().filter { contact ->
+            contactPairKey(contact.first.entityId, contact.second.entityId) !in continuous.handledPairs
+        }
+        val discreteContacts = if (continuous.active) {
+            remainingContacts.take(continuous.remainingImpactCapacity)
+        } else {
+            remainingContacts
+        }
+        val solved = continuous.solvedContacts + solver.solveVelocity(discreteContacts)
         repeat(POSITION_ITERATIONS) {
             val contacts = findContacts()
             if (contacts.isEmpty()) return@repeat
