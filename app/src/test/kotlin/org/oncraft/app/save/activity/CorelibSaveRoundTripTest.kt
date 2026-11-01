@@ -62,10 +62,7 @@ class CorelibSaveRoundTripTest {
                 saveDir = tempDir,
                 registry = saveRegistry,
                 playerNameProvider = { "Ranger" },
-                migrator = SaveMigrator(
-                    migrations = emptyList(),
-                    currentVersion = SaveFormat.CURRENT_VERSION,
-                ),
+                migrator = SaveMigrator(emptyList(), 1),
             )
 
             val saved = saves.save(SLOT)
@@ -75,7 +72,7 @@ class CorelibSaveRoundTripTest {
 
             val loaded = (loadedResult as Result.Success).value
             assertEquals(1, SaveFormat.CURRENT_VERSION)
-            assertEquals(SaveFormat.CURRENT_VERSION, loaded.formatVersion)
+            assertEquals(1, loaded.formatVersion)
             val playerNode = assertNotNull(loaded.sections["player"], "нет секции player")
             val restoredState = mapper.treeToValue(playerNode, PlayerState::class.java)
             val restoredEngine = PlayerEngine(
