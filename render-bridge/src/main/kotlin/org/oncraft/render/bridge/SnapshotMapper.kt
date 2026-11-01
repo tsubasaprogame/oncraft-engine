@@ -23,6 +23,7 @@ import org.oncraft.session.api.WorldPhase
 /** Converts domain state at one tick boundary; performs no I/O or simulation. */
 class SnapshotMapper(
     private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
+    private val moduleDurability: (String) -> Int? = { null },
 ) {
     private var nextSequence = 1L
 
@@ -87,7 +88,13 @@ class SnapshotMapper(
                 modelId = ship.ship.templateId,
                 modules = ship.ship.slots.mapNotNull { slot ->
                     val id = slot.moduleId ?: slot.moduleInstanceId ?: return@mapNotNull null
-                    RenderModuleState(slot.index, id, slot.enabled, slot.energyAllocation)
+                    RenderModuleState(
+                        slotIndex = slot.index,
+                        moduleId = id,
+                        enabled = slot.enabled,
+                        energyAllocation = slot.energyAllocation,
+                        broken = slot.moduleInstanceId?.let(moduleDurability) == 0,
+                    )
                 },
                 weapons = if (player) {
                     weaponResolver.weaponsFor(ship.ship).map { weapon ->
