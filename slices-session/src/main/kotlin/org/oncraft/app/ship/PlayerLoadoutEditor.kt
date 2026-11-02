@@ -126,6 +126,37 @@ class PlayerLoadoutEditor internal constructor(
         player: PlayerState.Active,
         activeShip: ShipInstance,
     ): DraftResult = when (command) {
+        is ShipEdit.UnlockSlot -> {
+            val slot = activeShip.slots.firstOrNull { it.index == command.slotIndex }
+                ?: return DraftResult.Rejected(
+                    LoadoutEditRejection.InvalidEdit("Unknown slot: ${command.slotIndex}")
+                )
+            if (!slot.locked) {
+                DraftResult.Changed(LoadoutDraft(activeShip, player.inventory, player.credits))
+            } else {
+                val cost = slot.unlockCost ?: 0L
+                if (player.credits < cost) {
+                    DraftResult.Rejected(
+                        LoadoutEditRejection.InsufficientCredits(cost, player.credits)
+                    )
+                } else {
+                    ShipLoadoutService.unlockSlot(activeShip, command.slotIndex, dock)
+                        ?.let { unlocked ->
+                            DraftResult.Changed(
+                                LoadoutDraft(
+                                    ship = unlocked,
+                                    inventory = player.inventory,
+                                    credits = player.credits - cost,
+                                ),
+                            )
+                        }
+                        ?: DraftResult.Rejected(
+                            LoadoutEditRejection.InvalidEdit("Slot cannot be unlocked")
+                        )
+                }
+            }
+        }
+
         is ShipEdit.InstallModule -> ShipLoadoutService.install(
             ship = activeShip,
             inventory = player.inventory,
@@ -230,10 +261,6 @@ class PlayerLoadoutEditor internal constructor(
                 )
             }
         }
-
-        else -> DraftResult.Rejected(
-            LoadoutEditRejection.InvalidEdit("Unsupported command: ${command::class.simpleName}")
-        )
     }
 
     private fun ShipLoadoutService.ShipEditResult?.toDraft(
