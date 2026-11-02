@@ -883,17 +883,17 @@ flat shading. Backface culling и сортировка уже были — пр�
 
 | # | Задача | Модуль | Критерий |
 |---|---|---|---|
-| 2.1 | Новый модуль `:physics` — без Compose, без `Math.*`, проходит `LayerRulesTest` | `:physics` | `grep "Math\."` в модуле = 0 |
-| 2.2 | Broadphase: uniform hash grid с детерминированным порядком обхода | `:physics` | 200 тел — замер, 0 аллокаций в тике |
-| 2.3 | Шейпы: круг (корабли), AABB/круг (станции), круг (планеты), полигон (астероиды) | `:physics` | — |
+| 2.1 ✅ | Новый модуль `:physics` — без Compose, без `Math.*`, проходит `LayerRulesTest` | `:physics` | `:physics:check` и `:core:check` зелёные; запрет `Math.*` закреплён `LayerRulesTest` |
+| 2.2 ✅ | Broadphase: uniform hash grid с детерминированным порядком обхода | `:physics` | 200 смешанных тел, 553 кандидата: 128 прогретых rebuild, 0 байт/rebuild на вызывающем потоке; median 1334.600 мкс, p95 2160.900 мкс (2026-11-02, без timing gate); кандидаты совпали с brute force |
+| 2.3 ✅ | Шейпы: круг (корабли), AABB/круг (станции), круг (планеты), полигон (астероиды) | `:physics` | `Circle`, вращаемые `Box` и выпуклые `Polygon` с кэшированными мировыми AABB покрыты тестами |
 | 2.4 | Solver: impulse-based, 2–4 итерации, `gravity = 0` | `:physics` | Стабильное разделение без провала |
 | 2.5 | **Физика 60 Гц подшагово** внутри логического 30 Гц | `TickConfig`, `GameLoop` | Логика остаётся 30 Гц, `ReplayDeterminismTest` зелёный |
 | 2.6 | Корабли `kinematic` (управляет `FlightEngine`), мир `static` | `:physics` | Корабль упирается в планету |
 | 2.7 | **Астероиды в жизнь**: `AsteroidField` → шейпы | `space-model`, `:physics` | Поле из JSON = препятствия в мире |
 | 2.8 | Object pooling тел/манифолдов + collision filtering (маски) | `:physics` | 0 аллокаций в тике (замер) |
 | 2.9 | Debug draw физики в Compose-оверлее | `SystemMapView` | Клавиша включает оси/AABB/радиусы |
-| 2.10 | **Эксперимент first**: один и тот же солвер на `Float` и на `Long`-fixed-point, 100k тиков, две JVM/машины. Вердикт до переписывания арифметики | `:physics` | Решение в ADR-001: нужен ли fixed-point вообще |
-| 2.11 | **Детерминизм (базовая часть)**: фиксированный порядок пар (сортировка по `entityId`), правило `LayerRulesTest` расширено на `:physics` | `:physics`, `core/src/test/.../LayerRulesTest.kt` | `CrossMachineDeterminismTest` зелёный |
+| 2.10 🟡 | **Эксперимент first**: 100k шагов на `Float`, вердикт до переписывания арифметики | `:physics` | Две свежие JVM на одном хосте: state `325423bdcb7055702ba399fa7fb93b852262a9a9de9a84764b405a52b5470265`, events `44ce088d3243f54d6364ca145096f8ec101fe0a4b5ab46399c365e6f13b513c8`; расхождений нет, fixed-point не обоснован. **Вторая физическая машина не проверена** |
+| 2.11 ✅ | **Детерминизм (базовая часть)**: фиксированный порядок пар (сортировка по `entityId`), правило `LayerRulesTest` расширено на `:physics` | `:physics`, `core/src/test/.../LayerRulesTest.kt` | `CrossMachineDeterminismTest` зелёный: 100 000 шагов × 2 порядка вставки × 2 свежие JVM; полные state/events SHA-256 совпали |
 | 2.12 | **CCD**: при быстрых телах корабль проскакивает тонкие объекты — swept shapes или адаптивное число подшагов для быстрых тел | `:physics` | Тест: корабль на высокой скорости не проходит сквозь станцию |
 
 > **Оценка Фазы 2: 6–7 недель** (было 4–5). Причины: CCD (2.12), эксперимент fixed-point (2.10), cross-machine тест (2.11) и integration order с `:flight-engine` (ADR-001 §Integration order).
