@@ -18,7 +18,8 @@ data class SystemState(
     @JsonProperty("ships") val ships: Map<String, ShipInSpace> = emptyMap(),
     @JsonProperty("tick") val tick: Long = 0,
     @JsonProperty("paused") val paused: Boolean = true,
-    @JsonProperty("lootDrops") val lootDrops: List<LootDrop> = emptyList()
+    @JsonProperty("lootDrops") val lootDrops: List<LootDrop> = emptyList(),
+    @JsonProperty("physics") val physics: SystemPhysicsSnapshot = SystemPhysicsSnapshot(),
 ) {
     init {
         require(systemId.isNotBlank()) { "systemId must not be blank" }

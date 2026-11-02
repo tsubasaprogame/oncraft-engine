@@ -106,6 +106,10 @@ internal class SessionCommandExecutor(
             CommandKind.QUEST_ROLL -> true
             CommandKind.MODULE_DESTROYED ->
                 CommandPayload.decode(command.payload, ModuleDestroyedEvent::class.java) != null
+            CommandKind.ASTEROID_DESTROY -> {
+                val id = targetIdOf(command.payload)
+                id != null && session.destroyAsteroid(id)
+            }
         }
     } catch (e: Exception) {
         // Реплей обязан дойти до конца: потеря одной команды лучше,

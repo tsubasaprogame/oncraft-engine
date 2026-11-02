@@ -45,4 +45,11 @@ data class ResolvedWeapon(
      * Default `false`: старое поведение — выстрел пропадает.
      */
     val autoRetarget: Boolean = false,
-)
+    val knockback: Float = 0f,
+) {
+    init {
+        require(knockback.isFinite() && knockback >= 0f) {
+            "Weapon knockback must be finite and non-negative"
+        }
+    }
+}
