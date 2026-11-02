@@ -80,8 +80,12 @@ class PlayerLoadoutEditorHullTest {
         assertEquals(installed, player.inventory.find(installed.id))
         assertEquals(1, player.inventory.totalCount("hull_mk1"))
         assertEquals(0, player.activeShip!!.maxHullHp)
+        assertEquals(0, player.activeShip!!.maxShieldHp)
+        assertEquals(0, player.activeShip!!.hullHp)
+        assertEquals(0, player.activeShip!!.shieldHp)
         assertEquals(0, player.activeShip!!.speed)
         assertEquals(0, player.activeShip!!.mass)
+        assertEquals(0.0f, player.activeShip!!.massFactor)
         assertEquals(1, fixture.recalculator.calls)
     }
 

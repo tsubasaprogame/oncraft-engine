@@ -72,33 +72,7 @@ internal object ShipStatsRecomputer {
         greedyRemap: Boolean = false,
         instanceTemplateId: (String) -> String? = { null },
     ): Pair<ShipInstance, List<ModuleOverflow>> {
-        if (hull == null && !ship.hasHull) {
-            return ship.copy(
-                slots = emptyList(),
-                speed = 0,
-                accel = 0,
-                turn = 0,
-                maxFuel = 0.0,
-                maxHullHp = 0,
-                maxShieldHp = 0,
-                hullHp = 0,
-                shieldHp = 0,
-                cargoCapacity = 0,
-                interactionRadius = 0,
-                scannerPercent = 0,
-                grabRadius = 0,
-                pullSpeed = 0,
-                mass = 0,
-                maxMass = 0,
-                massFactor = 0.0f,
-                overloaded = false,
-                stats = ship.stats + mapOf(
-                    "shieldReduction" to 0,
-                    "hullArmor" to 0,
-                    "armor" to 0,
-                ) - "damageReduction",
-            ) to emptyList()
-        }
+        val noHull = hull == null && !ship.hasHull
 
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
         //
@@ -129,14 +103,16 @@ internal object ShipStatsRecomputer {
             instanceTemplateId,
         )
 
-        val baseSpeed = baseTemplate?.speed ?: ship.speed
-        val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
-        val baseMaxHull = hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
+        // Без корпуса база носителя нулевая, но переданные слоты всё равно
+        // проходят общий конвейер: производные статы модулей не зависят от базы.
+        val baseSpeed = if (noHull) 0 else baseTemplate?.speed ?: ship.speed
+        val baseMaxFuel = if (noHull) 0 else baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
+        val baseMaxHull = if (noHull) 0 else hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
         // Решение 2026-10-21: щит — от корпуса, а не от ShipTemplate.
         // ShipTemplate.shieldHp больше не читается в основном пути (вариант C).
-        val baseMaxShield = hull?.baseShieldHp ?: 0
-        val baseMass = hull?.baseMass ?: 40
-        val maxMass = hull?.maxMass ?: 200
+        val baseMaxShield = if (noHull) 0 else hull?.baseShieldHp ?: 0
+        val baseMass = if (noHull) 0 else hull?.baseMass ?: 40
+        val maxMass = if (noHull) 0 else hull?.maxMass ?: 200
 
         // Тип-специфичные бонусы остаются здесь: конвейер применяет их как обычные
         // ADD-модификаторы, а фильтрация по типу слота — правило этого метода.
@@ -242,7 +218,7 @@ internal object ShipStatsRecomputer {
             pullSpeed = derived.pullSpeed,
             mass = derived.totalMass,
             maxMass = derived.maxMass,
-            massFactor = derived.massFactor,
+            massFactor = if (noHull) 0.0f else derived.massFactor,
             overloaded = derived.overloaded,
             stats = newStats
         ) to overflow
