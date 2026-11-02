@@ -677,6 +677,7 @@ class InteractionGlOverlayTest {
         assumeTrue(glfwInit())
         glfwDefaultWindowHints()
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
+        glfwWindowHint(org.lwjgl.glfw.GLFW.GLFW_DECORATED, GLFW_FALSE)
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3)
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
@@ -686,6 +687,10 @@ class InteractionGlOverlayTest {
         try {
             glfwMakeContextCurrent(window)
             GL.createCapabilities()
+            val actualWidth = IntArray(1)
+            val actualHeight = IntArray(1)
+            org.lwjgl.glfw.GLFW.glfwGetFramebufferSize(window, actualWidth, actualHeight)
+            assertEquals(framebufferWidth to framebufferHeight, actualWidth[0] to actualHeight[0])
             glViewport(0, 0, framebufferWidth, framebufferHeight)
             InteractionGlOverlay().use(block)
         } finally {
