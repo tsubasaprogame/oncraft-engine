@@ -134,6 +134,57 @@ class PlayerLoadoutEditor internal constructor(
             nowMs = nowMs(),
         ).toDraft(player)
 
+        is ShipEdit.UninstallModule -> ShipLoadoutService.uninstall(
+            activeShip, player.inventory, command.slotIndex, nowMs(), dock,
+        ).toDraft(player)
+
+        is ShipEdit.SwapModule -> ShipLoadoutService.swap(
+            activeShip, player.inventory, command.slotIndex, command.newInstanceId,
+            nowMs(), modules, dock,
+        ).toDraft(player)
+
+        is ShipEdit.MoveModule -> ShipLoadoutService.moveModule(
+            activeShip, command.fromIndex, command.toIndex, dock,
+        )?.let { moved ->
+            DraftResult.Changed(LoadoutDraft(moved, player.inventory, player.credits))
+        } ?: DraftResult.Rejected(LoadoutEditRejection.InvalidEdit("Invalid module move"))
+
+        is ShipEdit.SetModuleEnabled -> {
+            val slot = activeShip.slots.firstOrNull { it.index == command.slotIndex }
+                ?: return DraftResult.Rejected(
+                    LoadoutEditRejection.InvalidEdit("Unknown slot: ${command.slotIndex}")
+                )
+            DraftResult.Changed(
+                LoadoutDraft(
+                    ship = activeShip.copy(
+                        slots = activeShip.slots.map {
+                            if (it.index == slot.index) it.withEnabled(command.enabled) else it
+                        },
+                    ),
+                    inventory = player.inventory,
+                    credits = player.credits,
+                ),
+            )
+        }
+
+        is ShipEdit.SetEnergyAllocation -> {
+            val slot = activeShip.slots.firstOrNull { it.index == command.slotIndex }
+                ?: return DraftResult.Rejected(
+                    LoadoutEditRejection.InvalidEdit("Unknown slot: ${command.slotIndex}")
+                )
+            DraftResult.Changed(
+                LoadoutDraft(
+                    ship = activeShip.copy(
+                        slots = activeShip.slots.map {
+                            if (it.index == slot.index) it.withAllocation(command.allocation) else it
+                        },
+                    ),
+                    inventory = player.inventory,
+                    credits = player.credits,
+                ),
+            )
+        }
+
         else -> DraftResult.Rejected(
             LoadoutEditRejection.InvalidEdit("Unsupported command: ${command::class.simpleName}")
         )
