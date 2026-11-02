@@ -116,15 +116,76 @@ class PlayerLoadoutEditorHullTest {
     }
 
     @Test
+    fun `remove then install hull restores grid stats and conserves items`() = runBlocking {
+        val installed = ItemInstance.single("installed", "laser_mk1").copy(durability = 4)
+        val fixture = LoadoutFixture(
+            ship = LoadoutFixtures.shipWithModule().copy(
+                slots = LoadoutFixtures.shipWithModule().slots.map { slot ->
+                    if (slot.index == 0) {
+                        slot.withModuleInstance(installed.id, installed.templateId)
+                    } else {
+                        slot
+                    }
+                },
+            ),
+            inventory = Inventory.EMPTY.putInstalled(installed),
+        )
+        val dock = DockingContext.Docked("station", DockingKind.STATION)
+
+        val removed = fixture.assertCommitted(fixture.editor.edit(ShipEdit.RemoveHull, dock))
+        val hullInstanceId = removed.inventory.all().single { it.templateId == "hull_mk1" }.id
+        val restored = fixture.assertCommitted(fixture.editor.edit(ShipEdit.InstallHull(hullInstanceId), dock))
+        val ship = restored.activeShip!!
+
+        assertEquals(
+            listOf(
+                SlotType.WEAPON to 0,
+                SlotType.WEAPON to 1,
+                SlotType.ENGINE to 2,
+                SlotType.HULL to 7,
+            ),
+            ship.slots.map { it.type to it.index },
+        )
+        assertEquals(listOf(-1 to 0, 1 to 0, 0 to 1, 0 to 0), ship.slots.map { it.x to it.y })
+        assertTrue(ship.slots.single { it.index == 0 }.isEmpty)
+        assertEquals(100, ship.maxHullHp)
+        assertEquals(50, ship.maxShieldHp)
+        assertEquals(20.0, ship.maxFuel)
+        assertEquals(100, ship.cargoCapacity)
+        assertEquals(5, ship.speed)
+        assertEquals(30, ship.mass)
+        assertEquals(200, ship.maxMass)
+        assertEquals(installed, restored.inventory.find(installed.id))
+        assertFalse(restored.inventory.isInstalled(installed.id))
+        assertEquals(1, restored.inventory.totalCount("laser_mk1"))
+        assertEquals(0, restored.inventory.totalCount("hull_mk1"))
+        assertEquals(9L, restored.version)
+        assertEquals(2, fixture.recalculator.calls)
+        assertEquals(2, fixture.source.saves)
+    }
+
+    @Test
     fun `hull edit in flight is rejected without work`() = runBlocking {
         val fixture = LoadoutFixture(
             inventory = InventoryFixtures.withItems(ItemInstance.single("h", "hull_mk1")),
         )
         val before = fixture.current()
 
-        val outcome = fixture.editor.edit(ShipEdit.InstallHull("h"))
+        val install = fixture.editor.edit(ShipEdit.InstallHull("h"))
+        val remove = fixture.editor.edit(ShipEdit.RemoveHull)
 
-        assertIs<LoadoutEditOutcome.Rejected>(outcome)
+        assertEquals(
+            "Invalid hull install",
+            assertIs<LoadoutEditRejection.InvalidEdit>(
+                assertIs<LoadoutEditOutcome.Rejected>(install).reason,
+            ).message,
+        )
+        assertEquals(
+            "Invalid hull removal",
+            assertIs<LoadoutEditRejection.InvalidEdit>(
+                assertIs<LoadoutEditOutcome.Rejected>(remove).reason,
+            ).message,
+        )
         assertEquals(before, fixture.current())
         assertEquals(0, fixture.recalculator.calls)
         assertEquals(0, fixture.source.saves)

@@ -57,9 +57,23 @@ class PlayerLoadoutEditorTest {
             ShipEdit.InstallModule(slotIndex = 0, instanceId = "incoming"),
         )
 
-        assertIs<LoadoutEditRejection.InvalidEdit>(
-            assertIs<LoadoutEditOutcome.Rejected>(outcome).reason,
+        assertEquals(
+            "Invalid module install",
+            assertIs<LoadoutEditRejection.InvalidEdit>(
+                assertIs<LoadoutEditOutcome.Rejected>(outcome).reason,
+            ).message,
         )
+        listOf(
+            ShipEdit.UninstallModule(99) to "Invalid module uninstall",
+            ShipEdit.SwapModule(99, "incoming") to "Invalid module swap",
+        ).forEach { (command, message) ->
+            assertEquals(
+                message,
+                assertIs<LoadoutEditRejection.InvalidEdit>(
+                    assertIs<LoadoutEditOutcome.Rejected>(fixture.editor.edit(command)).reason,
+                ).message,
+            )
+        }
         assertEquals(before, fixture.current())
         assertEquals(0, fixture.recalculator.calls)
         assertEquals(0, fixture.source.saves)

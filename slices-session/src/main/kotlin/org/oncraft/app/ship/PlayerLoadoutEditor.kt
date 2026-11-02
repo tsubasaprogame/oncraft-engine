@@ -135,7 +135,11 @@ class PlayerLoadoutEditor internal constructor(
                 DraftResult.Changed(LoadoutDraft(activeShip, player.inventory, player.credits))
             } else {
                 val cost = slot.unlockCost ?: 0L
-                if (player.credits < cost) {
+                if (cost < 0) {
+                    DraftResult.Rejected(
+                        LoadoutEditRejection.InvalidEdit("Invalid unlock cost: $cost")
+                    )
+                } else if (player.credits < cost) {
                     DraftResult.Rejected(
                         LoadoutEditRejection.InsufficientCredits(cost, player.credits)
                     )
@@ -169,12 +173,12 @@ class PlayerLoadoutEditor internal constructor(
 
         is ShipEdit.UninstallModule -> ShipLoadoutService.uninstall(
             activeShip, player.inventory, command.slotIndex, nowMs(), dock,
-        ).toDraft(player)
+        ).toDraft(player, invalidMessage = "Invalid module uninstall")
 
         is ShipEdit.SwapModule -> ShipLoadoutService.swap(
             activeShip, player.inventory, command.slotIndex, command.newInstanceId,
             nowMs(), modules, dock,
-        ).toDraft(player)
+        ).toDraft(player, invalidMessage = "Invalid module swap")
 
         is ShipEdit.MoveModule -> ShipLoadoutService.moveModule(
             activeShip, command.fromIndex, command.toIndex, dock,
@@ -234,12 +238,12 @@ class PlayerLoadoutEditor internal constructor(
                 hull = hull,
                 dock = dock,
                 nowMs = nowMs(),
-            ).toDraft(player, Reconciliation.HULL_INSTALL)
+            ).toDraft(player, Reconciliation.HULL_INSTALL, "Invalid hull install")
         }
 
         ShipEdit.RemoveHull -> ShipLoadoutService.removeHull(
             activeShip, player.inventory, dock, nowMs(),
-        ).toDraft(player)
+        ).toDraft(player, invalidMessage = "Invalid hull removal")
 
         ShipEdit.SyncSlotsWithHull -> {
             val hull = activeShip.hullId?.let(hulls::get)
@@ -266,6 +270,7 @@ class PlayerLoadoutEditor internal constructor(
     private fun ShipLoadoutService.ShipEditResult?.toDraft(
         player: PlayerState.Active,
         reconciliation: Reconciliation = Reconciliation.STANDARD,
+        invalidMessage: String = "Invalid module install",
     ): DraftResult = this?.let { result ->
         DraftResult.Changed(
             LoadoutDraft(
@@ -275,7 +280,7 @@ class PlayerLoadoutEditor internal constructor(
                 reconciliation = reconciliation,
             )
         )
-    } ?: DraftResult.Rejected(LoadoutEditRejection.InvalidEdit("Invalid module install"))
+    } ?: DraftResult.Rejected(LoadoutEditRejection.InvalidEdit(invalidMessage))
 
     private fun recalculate(draft: LoadoutDraft): Pair<ShipInstance, Inventory> {
         val settings = config()

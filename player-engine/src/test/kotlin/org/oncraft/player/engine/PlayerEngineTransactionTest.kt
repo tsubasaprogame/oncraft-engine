@@ -6,7 +6,6 @@ import org.oncraft.player.model.PlayerSource
 import org.oncraft.player.model.PlayerState
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class PlayerEngineTransactionTest {

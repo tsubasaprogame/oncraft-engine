@@ -78,15 +78,10 @@ internal object ShipLoadoutHandlers {
         scope: CoroutineScope,
         dock: DockingContext,
         command: ShipEdit,
-        onRejected: (LoadoutEditRejection) -> Unit = {},
+        onOutcome: (LoadoutEditOutcome) -> Unit = {},
     ) {
         scope.launch {
-            when (val outcome = editor(root, appState).edit(command, dock)) {
-                is LoadoutEditOutcome.Rejected -> onRejected(outcome.reason)
-                is LoadoutEditOutcome.Committed,
-                is LoadoutEditOutcome.Unchanged,
-                is LoadoutEditOutcome.Failed -> Unit
-            }
+            onOutcome(editor(root, appState).edit(command, dock))
         }
     }
 
@@ -140,6 +135,26 @@ internal object ShipLoadoutHandlers {
         instanceId: String,
     ) = submit(root, appState, scope, dock, ShipEdit.InstallHull(instanceId))
 
+    internal fun handleUnlockOutcome(
+        outcome: LoadoutEditOutcome,
+        onPaidNotEnough: (cost: Long) -> Unit,
+        clearError: () -> Unit,
+    ) {
+        when (outcome) {
+            is LoadoutEditOutcome.Rejected -> {
+                val reason = outcome.reason
+                if (reason is LoadoutEditRejection.InsufficientCredits) {
+                    onPaidNotEnough(reason.cost)
+                } else {
+                    clearError()
+                }
+            }
+            is LoadoutEditOutcome.Committed,
+            is LoadoutEditOutcome.Unchanged -> clearError()
+            is LoadoutEditOutcome.Failed -> Unit
+        }
+    }
+
     internal fun unlockSlot(
         root: RootSlices,
         appState: AppShellState,
@@ -147,12 +162,8 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         slotIndex: Int,
         onPaidNotEnough: (cost: Long) -> Unit,
-    ) = submit(root, appState, scope, dock, ShipEdit.UnlockSlot(slotIndex)) { reason ->
-        if (reason is LoadoutEditRejection.InsufficientCredits) {
-            onPaidNotEnough(reason.cost)
-        } else {
-            appState.unlockError = null
-        }
+    ) = submit(root, appState, scope, dock, ShipEdit.UnlockSlot(slotIndex)) { outcome ->
+        handleUnlockOutcome(outcome, onPaidNotEnough) { appState.unlockError = null }
     }
 
     @Composable

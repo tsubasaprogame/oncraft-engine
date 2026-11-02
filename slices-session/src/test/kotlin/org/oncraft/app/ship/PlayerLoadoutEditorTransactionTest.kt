@@ -10,7 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 class PlayerLoadoutEditorTransactionTest {
     @Test
@@ -52,6 +51,43 @@ class PlayerLoadoutEditorTransactionTest {
         assertEquals(before, fixture.current())
         assertEquals(0, fixture.recalculator.calls)
         assertEquals(0, fixture.source.saves)
+    }
+
+    @Test
+    fun `negative unlock cost rejects without changing state or doing work`() = runBlocking {
+        val fixture = LoadoutFixture(
+            ship = LoadoutFixtures.ship(
+                Slot(type = SlotType.WEAPON, index = 0, locked = true, unlockCost = -500),
+            ),
+            credits = 100,
+        )
+        val before = fixture.current()
+
+        val outcome = fixture.editor.edit(ShipEdit.UnlockSlot(0))
+
+        assertIs<LoadoutEditRejection.InvalidEdit>(
+            assertIs<LoadoutEditOutcome.Rejected>(outcome).reason,
+        )
+        assertEquals(before, fixture.current())
+        assertEquals(0, fixture.recalculator.calls)
+        assertEquals(0, fixture.source.saves)
+    }
+
+    @Test
+    fun `zero cost unlock remains valid and commits once`() = runBlocking {
+        val fixture = LoadoutFixture(
+            ship = LoadoutFixtures.ship(
+                Slot(type = SlotType.WEAPON, index = 0, locked = true, unlockCost = 0),
+            ),
+            credits = 100,
+        )
+
+        val player = fixture.assertCommitted(fixture.editor.edit(ShipEdit.UnlockSlot(0)))
+
+        assertEquals(100L, player.credits)
+        assertFalse(player.activeShip!!.slots.single { it.index == 0 }.locked)
+        assertEquals(1, fixture.recalculator.calls)
+        assertEquals(1, fixture.source.saves)
     }
 
     @Test
