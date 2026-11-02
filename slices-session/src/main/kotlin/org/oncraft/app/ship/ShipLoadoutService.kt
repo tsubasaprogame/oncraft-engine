@@ -257,27 +257,48 @@ object ShipLoadoutService {
             }
 
         return ShipEditResult(
-            ship = ship.copy(
-                hullId = null,
-                slots = emptyList(),
-                maxHullHp = 0,
-                maxShieldHp = 0,
-                speed = 0,
-                mass = 0,
-                massFactor = 0f,
-                cargoCapacity = 0,
-            ),
+            ship = ship.copy(hullId = null, slots = emptyList()),
             inventory = inv.add(ItemInstance.single("inst-$hullId-$nowMs", hullId)),
         )
     }
 
     /**
-     * Поставить корпус на корабль. Только в доке.
+     * Поставить выбранный экземпляр корпуса на корабль. Только в доке.
      *
-     * Заменяет текущий корпус (если он есть — уходит в инвентарь) и пересоздаёт
-     * сетку слотов по новому корпусу. Модули, не влезшие в новую сетку,
-     * возвращаются в инвентарь — не теряются.
+     * Создаёт чистый проект без пересчёта статов и overflow: окончательная
+     * reconciliation выполняется один раз в PlayerLoadoutEditor.
      */
+    fun installHull(
+        ship: ShipInstance,
+        inventory: Inventory,
+        hullInstanceId: String,
+        hull: HullBlueprint,
+        dock: DockingContext,
+        nowMs: Long,
+    ): ShipEditResult? {
+        if (!LoadoutRules.canChangeHull(dock)) return null
+        if (inventory.find(hullInstanceId)?.templateId != hull.id) return null
+
+        var inv = inventory.reduceInstance(hullInstanceId, 1)
+        ship.hullId?.let { old ->
+            inv = inv.add(ItemInstance.single("inst-$old-$nowMs", old))
+        }
+
+        val baseSlots = if (ship.slots.isEmpty()) {
+            hull.providesSlots.map { definition ->
+                Slot(type = definition.type, index = definition.index, x = definition.x, y = definition.y)
+            }
+        } else {
+            ship.slots
+        }
+
+        return ShipEditResult(
+            ship = ship.copy(hullId = hull.id, slots = baseSlots),
+            inventory = inv,
+        )
+    }
+
+    @Deprecated("Use the selected-instance overload; removed after caller migration")
     fun installHull(
         ship: ShipInstance,
         inventory: Inventory,
@@ -286,66 +307,8 @@ object ShipLoadoutService {
         nowMs: Long,
         modules: ModuleRegistry,
     ): ShipEditResult? {
-        if (!LoadoutRules.canChangeHull(dock)) return null
-
-        // Новый корпус сначала ЗАБИРАЕМ из трюма, иначе он остаётся там
-        // и на корабле одновременно — игрок видит дубль и может продать
-        // корпус, который уже стоит (баг из игры).
-        //
-        // Ищем первый инстанс нужного шаблона: конкретный instanceId в сервис
-        // не передаётся, потому что корпуса не стакаются (canStackWith это
-        // гарантирует), и шаблон однозначен.
-        val hullInstance = inventory.all().firstOrNull { it.templateId == hull.id }
-            ?: return null
-        var inv = inventory.reduceInstance(hullInstance.id, 1)
-
-        // Старый корпус — обратно в трюм.
-        ship.hullId?.let { old ->
-            inv = inv.add(ItemInstance.single("inst-$old-$nowMs", old))
-        }
-
-        // TD-22 Ф3a: передаём СТАРЫЕ слоты как источник модулей —
-        // жадное сопоставление по типу живёт в `generateSlotsFromHull`.
-        // Раньше здесь создавались пустые слоты нового корпуса, и модули
-        // терялись до того, как алгоритм успевал их перенести: игрок не мог
-        // переодеться без ручной перестановки каждого модуля.
-        val oldSlots = ship.slots
-
-        // Если корпус снимали, слотов нет вовсе — recompute нечего переносить,
-        // и он вернул бы в overflow всё, что уже лежит в трюме после removeHull.
-        // Поэтому при пустой сетке строим её из нового корпуса заранее.
-        val baseSlots = if (oldSlots.isEmpty()) {
-            hull.providesSlots.map {
-                org.oncraft.entity.model.Slot(
-                    type = it.type,
-                    index = it.index,
-                    x = it.x,
-                    y = it.y,
-                )
-            }
-        } else {
-            oldSlots
-        }
-
-        val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
-            ship = ship.copy(hullId = hull.id, slots = baseSlots),
-            newSlots = baseSlots,
-            modules = modules,
-            baseTemplate = null,
-            hull = hull,
-            // TD-22 Ф3a: осознанная смена корпуса игроком — переносим модули
-            // в свободные слоты того же типа, а не сваливаем всё в трюм.
-            greedyRemap = true,
-            instanceTemplateId = { instanceId -> inventory.find(instanceId)?.templateId },
-        )
-        overflow.forEachIndexed { idx, module ->
-            inv = if (module.instanceId != null) {
-                inv.release(module.instanceId)
-            } else {
-                inv.add(ItemInstance.single("inst-${module.templateId}-$nowMs-$idx", module.templateId))
-            }
-        }
-        return ShipEditResult(recomputed, inv)
+        val selected = inventory.all().firstOrNull { it.templateId == hull.id } ?: return null
+        return installHull(ship, inventory, selected.id, hull, dock, nowMs)
     }
 
     /**

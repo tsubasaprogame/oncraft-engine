@@ -72,6 +72,34 @@ object ShipStatsRecomputer {
         greedyRemap: Boolean = false,
         instanceTemplateId: (String) -> String? = { null },
     ): Pair<ShipInstance, List<ModuleOverflow>> {
+        if (hull == null && !ship.hasHull) {
+            return ship.copy(
+                slots = emptyList(),
+                speed = 0,
+                accel = 0,
+                turn = 0,
+                maxFuel = 0.0,
+                maxHullHp = 0,
+                maxShieldHp = 0,
+                hullHp = 0,
+                shieldHp = 0,
+                cargoCapacity = 0,
+                interactionRadius = 0,
+                scannerPercent = 0,
+                grabRadius = 0,
+                pullSpeed = 0,
+                mass = 0,
+                maxMass = 0,
+                massFactor = 0.0f,
+                overloaded = false,
+                stats = ship.stats + mapOf(
+                    "shieldReduction" to 0,
+                    "hullArmor" to 0,
+                    "armor" to 0,
+                ) - "damageReduction",
+            ) to emptyList()
+        }
+
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
         //
         // Историческая семантика сохранена полностью:

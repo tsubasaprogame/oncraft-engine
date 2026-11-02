@@ -5,6 +5,7 @@ import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.item.model.ItemInstance
 import org.oncraft.player.engine.ActiveUpdate
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
@@ -83,7 +84,8 @@ class PlayerLoadoutEditor internal constructor(
                 is DraftResult.Rejected -> ActiveUpdate.Keep(LoadoutEditOutcome.Rejected(built.reason))
                 is DraftResult.Changed -> {
                     val draft = built.draft
-                    if (draft.ship == activeShip &&
+                    if (draft.reconciliation == Reconciliation.STANDARD &&
+                        draft.ship == activeShip &&
                         draft.inventory == player.inventory &&
                         draft.credits == player.credits
                     ) {
@@ -185,6 +187,50 @@ class PlayerLoadoutEditor internal constructor(
             )
         }
 
+        is ShipEdit.InstallHull -> {
+            val item = player.inventory.find(command.instanceId)
+                ?: return DraftResult.Rejected(
+                    LoadoutEditRejection.InvalidEdit("Hull instance not found: ${command.instanceId}")
+                )
+            val hull = hulls.get(item.templateId)
+                ?: return DraftResult.Rejected(
+                    LoadoutEditRejection.InvalidEdit("Hull blueprint not found: ${item.templateId}")
+                )
+            ShipLoadoutService.installHull(
+                ship = activeShip,
+                inventory = player.inventory,
+                hullInstanceId = command.instanceId,
+                hull = hull,
+                dock = dock,
+                nowMs = nowMs(),
+            ).toDraft(player, Reconciliation.HULL_INSTALL)
+        }
+
+        ShipEdit.RemoveHull -> ShipLoadoutService.removeHull(
+            activeShip, player.inventory, dock, nowMs(),
+        ).toDraft(player)
+
+        ShipEdit.SyncSlotsWithHull -> {
+            val hull = activeShip.hullId?.let(hulls::get)
+                ?: return DraftResult.Changed(
+                    LoadoutDraft(activeShip, player.inventory, player.credits)
+                )
+            val expected = hull.providesSlots.map { it.type to it.index }
+            val actual = activeShip.slots.map { it.type to it.index }
+            if (expected == actual) {
+                DraftResult.Changed(LoadoutDraft(activeShip, player.inventory, player.credits))
+            } else {
+                DraftResult.Changed(
+                    LoadoutDraft(
+                        activeShip,
+                        player.inventory,
+                        player.credits,
+                        Reconciliation.HULL_SYNC,
+                    ),
+                )
+            }
+        }
+
         else -> DraftResult.Rejected(
             LoadoutEditRejection.InvalidEdit("Unsupported command: ${command::class.simpleName}")
         )
@@ -192,20 +238,22 @@ class PlayerLoadoutEditor internal constructor(
 
     private fun ShipLoadoutService.ShipEditResult?.toDraft(
         player: PlayerState.Active,
+        reconciliation: Reconciliation = Reconciliation.STANDARD,
     ): DraftResult = this?.let { result ->
         DraftResult.Changed(
             LoadoutDraft(
                 ship = result.ship,
                 inventory = result.inventory,
                 credits = player.credits,
+                reconciliation = reconciliation,
             )
         )
     } ?: DraftResult.Rejected(LoadoutEditRejection.InvalidEdit("Invalid module install"))
 
     private fun recalculate(draft: LoadoutDraft): Pair<ShipInstance, Inventory> {
         val settings = config()
-        val baseTemplate = shipTemplates(settings.baseTemplateId)
         val hull = draft.ship.hullId?.let(hulls::get)
+        val baseTemplate = if (draft.ship.hasHull) shipTemplates(settings.baseTemplateId) else null
         val resolveTemplate = { instanceId: String -> draft.inventory.find(instanceId)?.templateId }
 
         return when (draft.reconciliation) {
@@ -220,8 +268,32 @@ class PlayerLoadoutEditor internal constructor(
             ) to draft.inventory
 
             Reconciliation.HULL_INSTALL,
-            Reconciliation.HULL_SYNC,
-            -> error("Unsupported reconciliation: ${draft.reconciliation}")
+            Reconciliation.HULL_SYNC -> {
+                val (ship, overflow) = recalculator.recomputeWithOverflow(
+                    ship = draft.ship,
+                    newSlots = draft.ship.slots,
+                    modules = modules,
+                    baseTemplate = baseTemplate,
+                    hull = hull,
+                    overloadMode = settings.overloadMode,
+                    greedyRemap = draft.reconciliation == Reconciliation.HULL_INSTALL,
+                    instanceTemplateId = resolveTemplate,
+                )
+                ship to releaseOverflow(draft.inventory, overflow)
+            }
+        }
+    }
+
+    private fun releaseOverflow(
+        initial: Inventory,
+        overflow: List<ModuleOverflow>,
+    ): Inventory = overflow.foldIndexed(initial) { index, inventory, module ->
+        if (module.instanceId != null) {
+            inventory.release(module.instanceId)
+        } else {
+            inventory.add(
+                ItemInstance.single("inst-${module.templateId}-${nowMs()}-$index", module.templateId)
+            )
         }
     }
 
