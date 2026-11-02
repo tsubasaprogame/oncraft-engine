@@ -36,12 +36,58 @@ class CombatPresentationTest {
     }
 
     @Test
-    fun `protection presentation uses shield reduction rather than legacy shield hp`() {
+    fun `hud exposes exact hull values for player and selected target only`() {
+        val player = ship("player", player = true, hullHp = 73, maxHullHp = 200, shieldHp = 999)
+        val npc = ship("npc", hullHp = 40, maxHullHp = 100, shieldReductionPercent = 35)
         val model = CombatPresentation(
-            snapshot(ships = listOf(ship("npc", shieldHp = 999, shieldReductionPercent = 35))),
+            snapshot(listOf(player, npc), combat(sharedTargetId = "npc")),
         )
 
-        assertEquals(35, model.ships.single().shieldReductionPercent)
+        assertEquals("73 / 200", model.hud.player?.text)
+        assertEquals("40 / 100", model.hud.target?.text)
+        assertEquals("ХОД 1", model.hud.turnText)
+        assertEquals("РАЗРЕШЕНИЕ", model.hud.phaseText)
+        assertEquals(90, model.hud.remainingTicks)
+    }
+
+    @Test
+    fun `hud hides missing panels and clamps countdown`() {
+        val noPlayer = CombatPresentation(snapshot(listOf(ship("npc"))))
+        val resolving = CombatPresentation(
+            snapshot(
+                listOf(ship("player", player = true)),
+                combat().copy(tickRemaining = -4),
+            ),
+        )
+
+        assertNull(noPlayer.hud.player)
+        assertNull(noPlayer.hud.target)
+        assertNull(noPlayer.hud.turnText)
+        assertNull(noPlayer.hud.phaseText)
+        assertNull(noPlayer.hud.remainingTicks)
+        assertEquals(0, resolving.hud.remainingTicks)
+    }
+
+    @Test
+    fun `hud uses first assigned weapon target when shared target is missing`() {
+        val player = ship(
+            "player",
+            player = true,
+            weapons = listOf(weapon(8), weapon(2)),
+        )
+        val model = CombatPresentation(
+            snapshot(
+                listOf(player, ship("first"), ship("second")),
+                combat(
+                    targets = listOf(
+                        RenderWeaponTarget(8, "second"),
+                        RenderWeaponTarget(2, "first"),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals("first", model.hud.target?.shipId)
     }
 
     @Test
@@ -193,6 +239,18 @@ class CombatPresentationTest {
         assertEquals(RenderPoint(0f, 0f), beam.from)
         assertEquals(RenderPoint(10f, 0f), beam.to)
         assertEquals(1f, beam.color.alpha)
+    }
+
+    @Test
+    fun `destruction effects are exposed without reinterpreting snapshots`() {
+        val destruction = ActiveDestruction("npc", RenderPoint(30f, 40f), 0.25f)
+
+        val model = CombatPresentation(
+            snapshot(listOf(ship("npc", hullHp = 0))),
+            destructions = listOf(destruction),
+        )
+
+        assertEquals(listOf(destruction), model.destructions)
     }
 
     private fun shot(volleyIndex: Int, targetId: String) = RenderShot(

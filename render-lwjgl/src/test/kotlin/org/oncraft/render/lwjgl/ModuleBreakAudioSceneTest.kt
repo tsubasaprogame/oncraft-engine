@@ -30,10 +30,11 @@ class ModuleBreakAudioSceneTest {
     }
 
     @Test
-    fun `initially broken and replacement do not invent a break`() {
+    fun `initially broken stale sequence and replacement do not invent a break`() {
         val calls = mutableListOf<Pair<String, AudioPosition>>()
         val scene = ModuleBreakAudioScene { id, position -> calls += id to position }
         scene.update(snapshot(sequence = 2, broken = true))
+        scene.update(snapshot(sequence = 1, broken = false))
 
         scene.update(snapshot(sequence = 3, broken = true, moduleId = "shield_mk2"))
 

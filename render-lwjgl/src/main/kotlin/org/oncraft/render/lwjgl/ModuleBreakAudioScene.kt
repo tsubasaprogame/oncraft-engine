@@ -19,6 +19,7 @@ internal class ModuleBreakAudioScene(
 
     fun update(snapshot: RenderSnapshot) {
         val old = current
+        if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
         if (snapshot.location.kind != RenderLocationKind.SPACE) {
             current = null
             previous = emptyMap()

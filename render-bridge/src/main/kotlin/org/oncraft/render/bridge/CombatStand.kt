@@ -1,44 +1,39 @@
 package org.oncraft.render.bridge
 
-import org.oncraft.app.system.SystemSession
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.session.api.FlightSession
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.Velocity
 
-private const val COMBAT_STAND_DISTANCE = 100
-
-internal fun prepareCombatStand(session: SystemSession, enabled: Boolean) {
+/** Places the nearest live NPC nearby for an opt-in manual combat run. */
+internal fun prepareCombatStand(
+    session: FlightSession,
+    enabled: Boolean,
+    materializeNpc: () -> ShipInSpace? = { null },
+) {
     if (!enabled) return
-    val player = requireNotNull(session.playerShip()) { "Combat stand requires a player" }
+    val player = session.playerShip() ?: error("Combat stand requires a player ship")
     val target = session.state.ships.values
         .filter { it.shipId != player.shipId && it.isAlive }
-        .minWithOrNull(
-            compareBy<ShipInSpace> { distanceSquared(player.coordinates, it.coordinates) }
-                .thenBy { it.shipId },
-        )
-        ?: error("Combat stand requires a living npc")
-    val position = Coordinates(
-        x = player.coordinates.x + COMBAT_STAND_DISTANCE,
-        y = player.coordinates.y,
-    )
+        .minByOrNull { ship ->
+            val dx = (ship.coordinates.x - player.coordinates.x).toDouble()
+            val dy = (ship.coordinates.y - player.coordinates.y).toDouble()
+            dx * dx + dy * dy
+        }
+        ?: materializeNpc()?.also { ship ->
+            session.replaceState(session.state.withShip(ship))
+        }
+        ?: error("Combat stand requires a living NPC")
     session.replaceState(
-        session.state.withShip(
-            target.copy(
-                coordinates = position,
+        session.state.updateShip(target.shipId) { ship ->
+            ship.copy(
+                coordinates = Coordinates(player.coordinates.x + COMBAT_STAND_DISTANCE, player.coordinates.y),
                 velocity = Velocity.ZERO,
-                fractionalAccum = Velocity.ZERO,
                 targetCoordinates = null,
-                targetShipId = null,
                 targetObjectId = null,
-                targetFloatX = null,
-                targetFloatY = null,
-            ),
-        ),
+            )
+        },
     )
 }
 
-private fun distanceSquared(first: Coordinates, second: Coordinates): Long {
-    val dx = first.x.toLong() - second.x.toLong()
-    val dy = first.y.toLong() - second.y.toLong()
-    return dx * dx + dy * dy
-}
+private const val COMBAT_STAND_DISTANCE = 100
