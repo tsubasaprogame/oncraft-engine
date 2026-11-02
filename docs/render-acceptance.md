@@ -1,6 +1,15 @@
 # Приёмка отделения ядра и внешнего рендера
 
-- **Дата:** 2026-10-31
+## Текущее состояние контракта — 2026-11-02
+
+- Render schema — v1. Headless-мост и LWJGL-клиент работают отдельными процессами через loopback TCP; это не multiplayer-транспорт.
+- Команды применяются на границе прохода игрового цикла. Server pending queue ограничена 1024; переполнение сервера возвращает `COMMAND_QUEUE_FULL`, eviction на клиенте — `COMMAND_QUEUE_OVERFLOW`. Также предусмотрены `DISCONNECTED` и `INCOMPATIBLE_SCHEMA`.
+- Для `:render-api`, `:render-bridge` и `:render-lwjgl` действуют пороги LINE ≥ 80 % и BRANCH ≥ 75 %; platform/GL-only классы исключены из измерения `:render-lwjgl`.
+- В предыдущей проверке `:render-api:check` и `:render-bridge:check` прошли. В `:render-lwjgl:test` был зафиксирован нативный сбой `SystemMapViewDeformationTest.ship frame samples and grid are bounded`; это известный результат прежнего прогона, а не результат документационной синхронизации.
+- Все числа FPS, покрытия и отчёты ниже относятся к указанным датированным прогонам. Они являются baseline и не должны выдаваться за свежую проверку текущей рабочей копии.
+
+## Исходная приёмка — 2026-10-31
+
 - **Проверенный код:** `3dbdd403` (`feat: add guarded uncapped render benchmarks`)
 - **Спецификация:** `docs/superpowers/specs/2026-10-30-core-render-separation-design.md`
 
