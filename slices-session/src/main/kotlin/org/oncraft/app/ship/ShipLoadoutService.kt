@@ -1,13 +1,11 @@
 package org.oncraft.app.ship
 
 import org.oncraft.blueprint.model.HullBlueprint
-import org.oncraft.blueprint.model.HullRegistry
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemInstance
 import org.oncraft.ship.model.ShipInstance
-import org.oncraft.template.model.ShipTemplate
 
 /**
  * INVENTORY-ROADMAP шаг 2: доменные операции над слотами корабля.
@@ -27,7 +25,7 @@ import org.oncraft.template.model.ShipTemplate
  * либо `null`, если операция невалидна — UI в этом случае ничего не делает,
  * как и раньше.
  */
-object ShipLoadoutService {
+internal object ShipLoadoutService {
 
     /** Результат операции над лоадаутом. */
     data class ShipEditResult(
@@ -296,82 +294,6 @@ object ShipLoadoutService {
             ship = ship.copy(hullId = hull.id, slots = baseSlots),
             inventory = inv,
         )
-    }
-
-    @Deprecated("Use the selected-instance overload; removed after caller migration")
-    fun installHull(
-        ship: ShipInstance,
-        inventory: Inventory,
-        hull: HullBlueprint,
-        dock: DockingContext,
-        nowMs: Long,
-        modules: ModuleRegistry,
-    ): ShipEditResult? {
-        val selected = inventory.all().firstOrNull { it.templateId == hull.id } ?: return null
-        return installHull(ship, inventory, selected.id, hull, dock, nowMs)
-    }
-
-    /**
-     * Пересчитать статы корабля после изменения слотов.
-     *
-     * Единая точка: раньше каждый UI-callback вызывал `recompute` сам,
-     * дублируя выбор `baseTemplate` и `hull`.
-     */
-    fun recomputeShip(
-        ship: ShipInstance,
-        slots: List<Slot>,
-        modules: ModuleRegistry,
-        hulls: HullRegistry?,
-        templateId: String,
-        templates: (String) -> Any?,
-        overloadMode: String,
-    ): ShipInstance = ShipStatsRecomputer.recompute(
-        ship = ship,
-        newSlots = slots,
-        modules = modules,
-        // TemplateRegistry отдаёт базовый Template; нужен именно ShipTemplate.
-        baseTemplate = templates(templateId) as? ShipTemplate,
-        // hullId может быть null (корабль без корпуса — маяк).
-        hull = ship.hullId?.let { hulls?.get(it) },
-        overloadMode = overloadMode,
-    )
-
-    /**
-     * Синхронизировать слоты корабля с актуальной сеткой корпуса.
-     *
-     * Нужно при загрузке старых сейвов: контент корпуса мог поменяться
-     * (например, hull_mk1 перешёл с 7 слотов на 10 с двумя двигателями).
-     * Без этого сохранённый корабль живёт со старой сеткой, и модуль
-     * нельзя поставить в слот, которого по новым правилам нет.
-     *
-     * Модули, которым не хватило места в новой сетке, возвращаются в инвентарь.
-     */
-    fun syncSlotsToHull(
-        ship: ShipInstance,
-        hull: HullBlueprint?,
-        inventory: Inventory,
-        nowMs: Long,
-    ): Pair<ShipInstance, Inventory> {
-        if (hull == null) return ship to inventory
-
-        val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
-            ship = ship,
-            newSlots = ship.slots,
-            modules = ModuleRegistry(),
-            baseTemplate = null,
-            hull = hull,
-            instanceTemplateId = { instanceId -> inventory.find(instanceId)?.templateId },
-        )
-
-        var inv = inventory
-        overflow.forEachIndexed { idx, module ->
-            inv = if (module.instanceId != null) {
-                inv.release(module.instanceId)
-            } else {
-                inv.add(ItemInstance.single("inst-${module.templateId}-$nowMs-$idx", module.templateId))
-            }
-        }
-        return recomputed to inv
     }
 
 }

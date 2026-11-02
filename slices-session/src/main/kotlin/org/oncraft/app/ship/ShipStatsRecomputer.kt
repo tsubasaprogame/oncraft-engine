@@ -29,7 +29,7 @@ data class ModuleOverflow(
     val instanceId: String?,
 )
 
-object ShipStatsRecomputer {
+internal object ShipStatsRecomputer {
 
     fun recompute(
         ship: ShipInstance,
