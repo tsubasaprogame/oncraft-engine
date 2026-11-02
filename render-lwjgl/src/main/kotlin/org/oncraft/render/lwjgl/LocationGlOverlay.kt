@@ -69,12 +69,6 @@ class LocationGlOverlay : Closeable {
     fun draw(model: LocationPresentation, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         batch.clear()
-        model.landingProgress?.let { progress ->
-            val barWidth = min(width - 32f, 360f).coerceAtLeast(0f)
-            val left = (width - barWidth) / 2f
-            rect(batch, left, 22f, barWidth, 8f, PROGRESS_BACKGROUND)
-            rect(batch, left + 1f, 23f, (barWidth - 2f) * progress.coerceIn(0, 90) / 90f, 6f, PROGRESS_COLOR)
-        }
         if (model.facilityPips.isNotEmpty()) {
             val radius = min(width, height) * 0.3f
             model.facilityPips.forEachIndexed { index, pip ->
@@ -238,8 +232,6 @@ class LocationGlOverlay : Closeable {
         const val DIGIT_WIDTH = 10
         const val DIGIT_HEIGHT = 18f
         const val DIGIT_INTRA_GAP = 4
-        val PROGRESS_BACKGROUND = CombatRgba(0.06f, 0.08f, 0.12f, 0.9f)
-        val PROGRESS_COLOR = CombatRgba(0.15f, 0.85f, 1f, 0.95f)
         val PIP_BACKGROUND = CombatRgba(0.06f, 0.08f, 0.12f, 0.9f)
         val PIP_COLOR = CombatRgba(0.15f, 0.85f, 1f, 1f)
         val DIGITS = arrayOf(
