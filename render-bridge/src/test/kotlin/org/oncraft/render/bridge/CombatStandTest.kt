@@ -36,6 +36,17 @@ class CombatStandTest {
     }
 
     @Test
+    fun `combat stand materializes a real npc when space is empty`() {
+        val session = session(includeNpcs = false)
+
+        prepareCombatStand(session, enabled = true) {
+            ship("from-hangar", 0)
+        }
+
+        assertEquals(Coordinates(100, 0), session.state.findShip("from-hangar")?.coordinates)
+    }
+
+    @Test
     fun `combat stand requires a living npc`() {
         val session = session(includeNpcs = false)
 

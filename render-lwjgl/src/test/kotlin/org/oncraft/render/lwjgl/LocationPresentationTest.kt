@@ -85,6 +85,24 @@ class LocationPresentationTest {
         assertNull(combatPresentationForLocation(combatSnapshot(RenderLocationKind.FACILITY)))
     }
 
+    @Test
+    fun `combat destructions are forwarded only in space`() {
+        val destruction = ActiveDestruction("npc", RenderPoint(30f, 40f), 0.5f)
+
+        val space = combatPresentationForLocation(
+            combatSnapshot(RenderLocationKind.SPACE),
+            destructions = listOf(destruction),
+        )
+
+        assertEquals(listOf(destruction), space?.destructions)
+        assertNull(
+            combatPresentationForLocation(
+                combatSnapshot(RenderLocationKind.PLANET),
+                destructions = listOf(destruction),
+            ),
+        )
+    }
+
     private fun combatSnapshot(kind: RenderLocationKind) = RenderSnapshot(
         sequence = 1,
         tick = 1,

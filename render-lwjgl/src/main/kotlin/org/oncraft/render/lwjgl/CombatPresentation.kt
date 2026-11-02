@@ -18,11 +18,26 @@ enum class CombatPresentationColor(val rgba: CombatRgba) {
     OUT_OF_RANGE(CombatRgba(0.55f, 0.58f, 0.62f, 1f)),
 }
 
+data class CombatHullPanelPresentation(
+    val shipId: String,
+    val currentHp: Int,
+    val maxHp: Int,
+) {
+    val text: String get() = "$currentHp / $maxHp"
+}
+
+data class CombatHudPresentation(
+    val player: CombatHullPanelPresentation?,
+    val target: CombatHullPanelPresentation?,
+    val turnText: String?,
+    val phaseText: String?,
+    val remainingTicks: Int?,
+)
+
 data class CombatShipPresentation(
     val shipId: String,
     val position: RenderPoint,
     val hpFraction: Float,
-    val shieldReductionPercent: Int,
 )
 
 data class CombatWeaponSlotPresentation(
@@ -73,6 +88,7 @@ class CombatPresentation(
     snapshot: RenderSnapshot,
     armedSlots: Set<Int> = emptySet(),
     activeShots: List<ActiveVolleyShot> = emptyList(),
+    val destructions: List<ActiveDestruction> = emptyList(),
 ) {
     val inCombat: Boolean = snapshot.combat != null
     val ships: List<CombatShipPresentation>
@@ -81,6 +97,7 @@ class CombatPresentation(
     val targetMarkers: List<CombatTargetMarkerPresentation>
     val rangeRings: List<CombatRangeRingPresentation>
     val beams: List<CombatBeamPresentation>
+    val hud: CombatHudPresentation
 
     init {
         val player = snapshot.ships.firstOrNull { it.player }
@@ -92,7 +109,7 @@ class CombatPresentation(
             } else {
                 (ship.hullHp.toFloat() / ship.maxHullHp).coerceIn(0f, 1f)
             }
-            CombatShipPresentation(ship.id, ship.position, hpFraction, ship.shieldReductionPercent)
+            CombatShipPresentation(ship.id, ship.position, hpFraction)
         }
         slots = player?.weapons.orEmpty().sortedBy { it.slotIndex }.map { weapon ->
             val targetId = targetsBySlot[weapon.slotIndex]?.targetId ?: snapshot.combat?.sharedTargetId
@@ -169,6 +186,27 @@ class CombatPresentation(
                 ),
             )
         }
+        fun panel(ship: org.oncraft.render.api.RenderShip?) = ship?.let {
+            CombatHullPanelPresentation(it.id, it.hullHp, it.maxHullHp)
+        }
+        val selectedTargetId = snapshot.combat?.sharedTargetId
+            ?: slots.firstOrNull { it.targetId != null }?.targetId
+        hud = CombatHudPresentation(
+            player = panel(player),
+            target = panel(selectedTargetId?.let(shipsById::get)),
+            turnText = snapshot.combat?.let { "ХОД ${it.turnNumber}" },
+            phaseText = snapshot.combat?.let {
+                if (snapshot.worldPhase == org.oncraft.render.api.RenderWorldPhase.RESOLVING) {
+                    "РАЗРЕШЕНИЕ"
+                } else {
+                    "ПЛАНИРОВАНИЕ"
+                }
+            },
+            remainingTicks = snapshot.combat
+                ?.takeIf { snapshot.worldPhase == org.oncraft.render.api.RenderWorldPhase.RESOLVING }
+                ?.tickRemaining
+                ?.coerceAtLeast(0),
+        )
     }
 
     private companion object {

@@ -62,3 +62,6 @@ ui-desktop-err.txt
 ui-desktop-log.txt
 
 *.zip
+
+# Isolated agent workspaces
+.worktrees/

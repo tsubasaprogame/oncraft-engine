@@ -3,7 +3,6 @@ package org.oncraft.render.lwjgl
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderLanding
-import org.oncraft.render.api.RenderLandingTiming
 import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.api.RenderWorldPhase
@@ -31,7 +30,7 @@ class LocationInputController(private val commandIds: () -> String) {
         val pending = location.pendingLanding ?: return null
         if (location.kind != RenderLocationKind.SPACE ||
             snapshot.worldPhase != RenderWorldPhase.PLANNING ||
-            !RenderLandingTiming.isReady(snapshot.tick, pending.requestTick) ||
+            snapshot.tick - pending.requestTick < LANDING_TICKS ||
             pending.targetId !in location.landableTargetIds ||
             pending == completedPending
         ) {
@@ -73,4 +72,8 @@ class LocationInputController(private val commandIds: () -> String) {
         kind = kind,
         targetId = targetId,
     )
+
+    private companion object {
+        const val LANDING_TICKS = 90L
+    }
 }

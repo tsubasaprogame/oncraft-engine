@@ -26,6 +26,7 @@ internal class CombatAudioTimeline(
 
     fun offer(snapshot: RenderSnapshot, nowNanos: Long) {
         val old = current
+        if (old != null && old.systemId == snapshot.systemId && snapshot.sequence <= old.sequence) return
         if (snapshot.location.kind != RenderLocationKind.SPACE) {
             current = null
             states = emptyMap()

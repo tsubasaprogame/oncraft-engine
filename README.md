@@ -1,125 +1,235 @@
 # OnCraft — космическая RPG в духе Space Rangers 2
 
-Модульный Kotlin/Gradle-проект: галактическая песочница, Activity-квесты на JSON, пошаговый бой, корабельные модули, живой мир и два независимых визуальных клиента.
+Модульный Kotlin/Gradle проект: галактическая песочница, квесты (Activity/JSON), полёт, симуляция мира.
+**63 модуля**, 3084 тестов (0 падений), играбельный EXE. **v17.0** — ядро отделено от рендера (§5.12).
 
-## Что реализовано
+## Возможности
 
-- **Галактика и полёт:** системы, маршруты, топливо прыжков, планеты, луны, станции, автопилот, посадка и взлёт.
-- **Симуляция:** детерминированный спавн, persistent NPC, Utility AI, ангары, перелёты, репутация и LOD-симуляция вне активной системы.
-- **Бой и корабль:** фазы `PLANNING`/`RESOLVING`, наведение каждого оружия отдельно, энергия и износ модулей, корпуса, лоадаут, рынок и инвентарь.
-- **Activity-квесты:** шаги, условия, ветвления, действия, награды, d20, социальные действия, финалы, картинки и мини-игры. Старые QM/mission-системы удалены.
-- **Сохранения:** секционный JSON, атомарная запись, отдельный autosave/replay с логом команд.
-- **Интерфейсы:** Compose Desktop и внешний LWJGL/OpenGL-клиент, работающий с тем же ядром через loopback JSON Lines/TCP.
-- **Звук:** общий `AudioEngine` и подключаемый OpenAL backend с эффектами, позиционным звуком, потоками и плейлистами.
+- **Галактика**: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
+- **Полёт в системе**: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
+- **Спавн NPC**: детерминированный (seed), по зонам безопасности, LRU-кэш систем
+- **Системная карта**: ASCII-рендер (игрок, звёзды, планеты, станции, jump points, NPC)
+- **Квесты (Activity/JSON)**: 5 дней, 31 шаг, 7 финалов, d20 броски, социалка
+- **Статы**: d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200)
+- **Социалка**: help (+15), lie (+5 self, risk caught), steal (-10..+15, risk), silent, witness
+- **Финалы**: 7 endings (burned, own, together, crack, almost, item, dead)
+- **Author Lines**: [author], [customer], [compiler] — 3 голоса, fallback chain
+- **Боты**: passive stat growth simulation per day
+- **Миссии и диалоги** (JSON, data-driven)
+- **Blueprints**: один JSON — целый корабль/персонаж (ship, pilot, inventory, loot, faction, behavior)
+- **Планеты** с 7 типами заведений (космопорт, рынок, бар, верфь, больница, банк, правительство)
+- **Персонажи, корабли, предметы**: factory + resolver, override stats
+- **Инвентарь**: immutable stacking
+- **События** (EventBus): 100+ типов, авто-append в EventStore
+- **Сохранение/загрузка**: атомарные записи, миграции v1→v2→v3→v4, fallback FAT32
+- **i18n**: EN + RU полностью, 8 языков-заглушек (zh, es, de, fr, pt-BR, ja, ko, it)
+- **Мультиплеер**: модель + engine (заглушка для offline)
+- **Симуляция мира** ✅ (Фаза 2):
+  - LOD-тиры: NEAR / MID / FAR / DORMANT с разными интервалами тиков
+  - PersistentInstance + InstanceRegistry — NPC переживают enter/leave
+  - NpcFlag (16 флагов) + NpcPriorityScorer — приоритет симуляции
+  - NpcRelation — персональная репутация per-NPC, per-player
+  - Fractional velocity accumulation (position при thrust < 1.0)
+- **Репутация** ✅ (Фаза 2):
+  - ReputationEngine — чистая логика (event + context → deltas)
+  - QuestCompletedRule → faction rep (+20 за квест)
+  - 5 уровней: ALLIED / FRIENDLY / NEUTRAL / UNFRIENDLY / HOSTILE
+  - 4 механики: убеждение, угроза, подарок, долг
+  - Процедурные фракции из JSON (content/factions/*.json — DLC-friendly)
+  - Bartering: скидка при покупке + надбавка при продаже
 
-Сетевого multiplayer нет: `:multiplayer-*` содержит модели и offline-заглушку, а render TCP предназначен только для связи двух процессов на одной машине.
+## Быстрый старт
 
-## Требования
+**Требования:** JDK 17+, Gradle 8.13+
 
-- JDK 17 или новее;
-- Gradle не нужно устанавливать отдельно — используется `gradlew`/`gradlew.bat`;
-- для LWJGL и OpenAL нужны поддерживаемые платформой нативные библиотеки, которые подтягивает Gradle.
+**Windows (PowerShell):**
+```powershell
+cd C:\Users\User\IdeaProjects\oncraft
+Remove-Item -Recurse -Force .\app\build -ErrorAction SilentlyContinue
+.\gradlew.bat clean build :app:installDist --rerun-tasks
+chcp 65001
+.\app\build\install\app\bin\app.bat
 
-## Запуск Compose Desktop
+./gradlew clean build :app:installDist --rerun-tasks
+./app/build/install/app/bin/app
 
-Из корня репозитория:
+> help
+> map
+> goto ironhold
+> enter ironhold
+> system                      # карта + Contacts
+> autopilot 400 500
+> tick 20
+> land ironhold_prime
+> visit 1
+> leave
+> takeoff
+> start example.qm
+> choose 1
+> status
+> exit
+
+## Структура проекта
+
+### Внешний рендер (v17.0)
+
+Ядро отделено от рендера: 3D-клиент живёт отдельным процессом.
 
 ```powershell
-.\gradlew.bat :ui-desktop:run --console=plain
-```
-
-Собрать desktop-дистрибутив:
-
-```powershell
-.\gradlew.bat :ui-desktop:createDistributable --console=plain
-```
-
-При упаковке `content/` и `saves/` размещаются рядом с приложением; пути задаются конфигурацией `:ui-desktop`.
-
-## Запуск внешнего LWJGL-рендера
-
-Самый простой способ — дважды щёлкнуть `play.bat` в корне репозитория. Launcher сам запустит мост, дождётся его готовности и откроет игру. После закрытия игрового окна мост остановится. Логи находятся в `.run/logs/`; при ошибке окно launcher останется открытым.
-
-Для ручного запуска по-прежнему нужны два терминала. Сначала запускается headless-ядро и мост, затем визуальный клиент:
-
-```powershell
-# Терминал 1: ядро, симуляция и loopback TCP
+# Терминал 1 — ядро + мост (headless, без Compose)
 .\gradlew.bat :render-bridge:run --console=plain
 
-# Терминал 2: GLFW/OpenGL-окно
+# Терминал 2 — окно LWJGL
 .\gradlew.bat :render-lwjgl:run --console=plain
 ```
 
-По умолчанию используется loopback-порт `4747` и стартовая система галактики. Другой порт и система:
+Порт и система настраиваются: `-Doncraft.render.port=4748 -Doncraft.systemId=<systemId>`.
+Замер кадров — `-Doncraft.render.benchmark=true` (пишет `render-lwjgl/build/reports/render/frame.txt`).
+Приёмка и цифры — `docs/render-acceptance.md`, решение — `docs/adr/002-render-bridge-and-llm.md`.
+
+### Модульный звук OpenAL
+
+`:audio-engine` предоставляет единый `AudioEngine` для Compose и LWJGL, а `:audio-openal` подключается только в их точках входа через `OpenAlBootstrap.install()`. Поддерживаются короткие эффекты, циклы, позиционный звук, несколько независимых потоков и музыкальные плейлисты с repeat/shuffle. WAV, MP3, OGG и FLAC декодируются во время воспроизведения без JavaSound; ошибка аудиоустройства оставляет безопасный no-op backend.
 
 ```powershell
-.\gradlew.bat :render-bridge:run -Doncraft.render.port=4748 -Doncraft.systemId=sol
-.\gradlew.bat :render-lwjgl:run -Doncraft.render.port=4748
-```
-
-Для визуальной проверки посадки можно запустить мост рядом с целью:
-
-```powershell
-.\gradlew.bat :render-bridge:run -Doncraft.render.startNear=earth
-```
-
-Benchmark и зафиксированные результаты описаны в [docs/render-acceptance.md](docs/render-acceptance.md). После ручного запуска оба процесса нужно закрыть.
-
-`:app` не является игровым CLI. Его `Main.kt` выполняет bootstrap, регистрирует save-секции и сообщает, что основной UI находится в `:ui-desktop`.
-
-## Тесты и проверки
-
-```powershell
-# Все JVM-тесты проекта
-.\gradlew.bat test --console=plain
-
-# Тесты отдельных модулей
-.\gradlew.bat :activity-engine:test :save-model:test :ui-desktop:test
-
-# Внешний рендер и пороги покрытия
-.\gradlew.bat :render-api:check :render-bridge:check :render-lwjgl:check
-
-# Аудио без обязательного аудиоустройства
-.\gradlew.bat :audio-engine:test :audio-openal:test
+# JVM-тесты аудио (аудиоустройство не требуется)
+.\gradlew.bat --no-daemon :audio-engine:test :audio-openal:test
 
 # Opt-in проверка реального OpenAL device/context
-.\gradlew.bat :audio-openal:openAlSmoke
+.\gradlew.bat --no-daemon :audio-openal:openAlSmoke
 ```
 
-UI-тесты существуют и находятся в `ui-desktop/src/test`, включая Compose и навигационные сценарии. Количество тестов и общий статус сборки не дублируются в документации: актуальный результат нужно получать свежим прогоном. Последний зафиксированный статус render-модулей и известный нативный сбой перечислены в [docs/render-acceptance.md](docs/render-acceptance.md).
+Спецификация — `docs/superpowers/specs/2026-10-31-openal-audio-backend-design.md`.
 
-## Структура
+### Ядро
+| Модуль | Назначение |
+|--------|------------|
+| :core | Result<T>, OnCraftError, JsonUtil |
+| :i18n | Локализация (EN, RU + 8 заглушек) |
 
-```text
-oncraft/
-├── app/                         # bootstrap и save-секции
-├── slices-*/                    # последовательная сборка приложения
-├── session-api/                 # контракт FlightSession
-├── *-model/                     # типы и сериализуемое состояние
-├── *-engine/                    # правила предметной области
-├── ui-desktop/                  # Compose Desktop
-├── render-api/                  # версионированный render-контракт
-├── render-bridge/               # headless GameLoop + JSON Lines/TCP
-├── render-lwjgl/                # отдельный OpenGL-клиент
-├── audio-engine/                # публичный аудио-контракт
-├── audio-openal/                # нативный backend
-├── content/                     # JSON-контент и ресурсы
-└── docs/                        # руководства, планы и исторические материалы
-```
+### Модели данных
+| Модуль | Назначение |
+|--------|------------|
+| :entity-model | Базовые сущности, Coordinates |
+| :template-model | Шаблоны (Ship, Character, Item) |
+| :item-model, :inventory-model | Предметы, инвентарь |
+| :character-model, :ship-model | Персонажи, корабли |
+| :activity-model | Квесты (Activity, Step, Choice, Condition) ✅ |
+| :activity-engine | Движок квестов (ActivityEngine, FinaleResolver) ✅ |
+| :stat-model | Параметры, ресурсы, пороги ✅ TD-117 |
+| :stat-engine | d20 броски, криты, фейлы ✅ TD-120 |
+| :social-model | Социальные действия ✅ TD-116 |
+| :social-engine | Социальный движок ✅ TD-119 |
+| :galaxy-model | Галактика, системы, планеты |
+| :player-model | Состояние игрока |
+| :dialogue-model | Диалоги |
+| :blueprint-model | Blueprint'ы (JSON-сущности) |
+| :grid-model, :system-state, :tick-model | Пространство, состояние системы, время |
 
-Полный перечень модулей — [docs/MODULES.md](docs/MODULES.md), потоки и инварианты — [ARCHITECTURE.md](ARCHITECTURE.md).
+### Движки
+| Модуль | Назначение |
+|--------|------------|
+| :formula | Язык формул |
+| :galaxy-engine | GalaxyEngine (travel, land, takeoff) |
+| :player-engine | PlayerEngine |
+| :flight-engine | FlightEngine (thrust, autopilot, tick) |
+| :blueprint-engine | BlueprintSpawner, LootRoller |
+| :dialogue-engine | Логика диалогов |
+| :event-model, :event-engine | EventBus, EventStore |
+| :multiplayer-model, :multiplayer-engine | Мультиплеер (stub) |
+| :world-model, :world-engine | LOD-тиры, persistent instances, NPC priority |
+| :reputation-model, :reputation-engine | Репутация (faction + personal) |
 
-## Документация
+### Сохранение, UI, приложение
+| Модуль | Назначение |
+|--------|------------|
+| :save-model | GameSaveService, миграции, атомарные записи |
+| :ui-desktop | Compose Desktop UI ✅ |
+| :app | Main.kt, FileSource'ы, сборка движков |
+| slices-core | EventBus, WorldClock, RNG, TickConfig ✅ |
+| slices-content | 14 FileXxxSource (JSON loading) ✅ |
+| slices-registry | Index/registry layer, content validation ✅ |
+| slices-domain | Game engines (dialogue, galaxy, reputation) ✅ |
+| slices-player | Player factories, settings ✅ |
+| slices-session | Runtime session, flight, combat, activities ✅ |
+| slices-root | Root facade ✅ |
+| session-api | Interface for UI (FlightSession) ✅ |
 
-- [docs/INDEX.md](docs/INDEX.md) — карта актуальных и исторических документов;
-- [AGENTS.md](AGENTS.md) — правила разработки и ключевые API;
-- [AI_CONTEXT.md](AI_CONTEXT.md) — компактный контекст для новой рабочей сессии;
-- [docs/QUESTS.md](docs/QUESTS.md) — формат Activity;
-- [content/README.md](content/README.md) — каталоги контента;
-- [docs/GALAXY.md](docs/GALAXY.md) — галактика и системы;
-- [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — save v1 и replay-autosave;
-- [docs/CLI.md](docs/CLI.md) — статус удалённого CLI и актуальные точки входа;
-- [docs/ROADMAP.md](docs/ROADMAP.md) — текущие приоритеты;
-- [docs/HISTORY.md](docs/HISTORY.md) — история решений.
+**LEGACY (удалено TD-110):** :quest-model, :parser-qm, :parser-qmm, :mission-model, :mission-engine, :ui-cli
+Архитектура
+Проект строго модулярен. Каждый модуль зависит только от нижестоящих.
 
-Лицензия пока не определена.
+Ключевые правила:
+
+api(project(...)) — для библиотечных модулей
+
+implementation(project(...)) — для прикладных (:ui-cli, :app)
+
+Иммутабельные состояния (каждое изменение — новый state)
+
+Result<T> вместо throw
+
+Data-driven: контент в JSON (content/, quests/, galaxy/)
+
+Сохранения
+Формат: JSON, посекционный (player, quest, galaxy, rng, multiplayer)
+
+Миграции: v1 → v2 → v3 → v4, применяются автоматически при загрузке
+
+Атомарные записи: writeString(tmp) → move(ATOMIC_MOVE)
+
+Fallback для FAT32: copy + delete
+
+Зависимости
+Библиотека	Версия
+Kotlin	2.1.20
+Gradle	8.13
+Jackson	2.18.2
+JLine	3.29.0
+JUnit 5	5.11.4
+Kotlin Coroutines	1.10.1
+SLF4J	2.0.16
+Тесты
+powershell
+.\gradlew.bat test                          # все
+.\gradlew.bat :blueprint-engine:test --rerun-tasks
+.\gradlew.bat :flight-engine:test --rerun-tasks
+Документация
+AI_CONTEXT.md — контекст для AI-ассистента (самый актуальный)
+
+ARCHITECTURE.md — архитектура и потоки данных
+
+docs/QUESTS.md — создание квестов
+
+docs/GALAXY.md — создание галактики
+
+docs/CLI.md — справочник команд
+
+docs/SAVE_FORMAT.md — формат сохранений
+
+## Статус
+
+**Фаза 2 (Stat/Social/Finales) — завершена ✅ (v14.0)**
+
+Работает:
+- Activity-квесты (JSON): 5 дней, 31 шаг, 7 финалов, d20 броски, социалка
+- Статы: d20 rolls, crits (19-20), fails (1-2), thresholds, burnout (max 200)
+- Социалка: help, lie, steal, silent, witness — 3 бота (k0s, mur1, gr1m)
+- Author Lines: [author], [customer], [compiler] — 3 голоса, fallback chain
+- Галактика: 6 систем, 14 маршрутов, топливо, прыжки, автопилот
+- Полёт: 2D-пространство, thrust/turn/autopilot, инерция, TimeScale
+- Спавн NPC: детерминированный (seed), по зонам
+- Системная карта: ASCII 50×20
+- Blueprint'ы (11): ship + pilot + inventory + loot + faction
+- Save/load + миграции v1→v4, атомарные записи
+- i18n: EN + RU + 8 заглушек
+- EventBus (100+ типов)
+- LOD-тиры: NEAR/MID/FAR/DORMANT, persistent NPC
+- Репутация: QuestCompletedRule → faction rep
+- Compose Desktop UI: терминальный стиль КР2, 3 колонки, SocialWizardPanel
+- EXE собран: `./gradlew :ui-desktop:createDistributable`
+
+Дальше: расширение контента corelib, TD-22-reputation-adapter-leak, ShipScreen mass UI.
+
+Лицензия
+Уточняется.

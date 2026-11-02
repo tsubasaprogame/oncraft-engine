@@ -6,6 +6,7 @@ plugins {
 
 val glOnlyClasses = listOf(
     "**/GlRenderer*",
+    "**/InstancedMesh*",
     "**/CombatGlOverlay*",
     "**/LocationGlOverlay*",
     "**/InteractionGlOverlay*",
@@ -51,6 +52,7 @@ application {
 }
 
 tasks.named<JavaExec>("run") {
+    workingDir = rootDir
     listOf(
         "oncraft.render.port",
         "oncraft.render.benchmark",
