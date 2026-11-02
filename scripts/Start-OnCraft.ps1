@@ -28,6 +28,33 @@ function Test-TcpPort {
     }
 }
 
+function Find-AdoptiumJdk {
+    $adoptiumRoot = 'C:\Program Files\Eclipse Adoptium'
+    $candidates = @(
+        Get-ChildItem -Path $adoptiumRoot -Directory -Filter 'jdk-*' -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                $java = Join-Path $_.FullName 'bin\java.exe'
+                $versionText = ($_.Name -replace '^jdk-', '') -replace '-.*$', ''
+                $version = $null
+                if ((Test-Path $java -PathType Leaf) -and
+                    [version]::TryParse($versionText, [ref]$version) -and
+                    $version.Major -ge 17) {
+                    [PSCustomObject]@{
+                        Home = $_.FullName
+                        Name = $_.Name
+                        Version = $version
+                    }
+                }
+            }
+    )
+
+    return $candidates |
+        Sort-Object -Property `
+            @{ Expression = { $_.Version }; Descending = $true }, `
+            @{ Expression = { $_.Name }; Descending = $true } |
+        Select-Object -First 1
+}
+
 function Start-GradleProcess {
     param(
         [string]$Project,
@@ -58,6 +85,11 @@ function Stop-OwnedTree {
 }
 
 try {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $logDir = Join-Path $root ".run\logs\$stamp-$PID"
+    $null = New-Item -ItemType Directory -Path $logDir -Force
+    Write-Host "OnCraft logs: $logDir"
+
     if (-not (Test-Path $gradle -PathType Leaf)) {
         throw "Gradle wrapper not found: $gradle"
     }
@@ -69,18 +101,18 @@ try {
         }
     }
     elseif ($null -eq (Get-Command java.exe -ErrorAction SilentlyContinue)) {
-        throw 'Java was not found. Set JAVA_HOME to JDK 17+ or add java.exe to PATH.'
+        $jdk = Find-AdoptiumJdk
+        if ($null -eq $jdk) {
+            throw 'Java 17+ was not found. Set JAVA_HOME, add java.exe to PATH, or install a JDK under C:\Program Files\Eclipse Adoptium\jdk-*.'
+        }
+        $env:JAVA_HOME = $jdk.Home
+        Write-Host "Using local JDK: $env:JAVA_HOME"
     }
 
     if (Test-TcpPort -Port $port) {
         Write-Host "OnCraft is already running or port $port is occupied. Close that instance first."
         exit 2
     }
-
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $logDir = Join-Path $root ".run\logs\$stamp-$PID"
-    $null = New-Item -ItemType Directory -Path $logDir -Force
-    Write-Host "OnCraft logs: $logDir"
 
     $bridge = Start-GradleProcess `
         -Project ':render-bridge:run' `
