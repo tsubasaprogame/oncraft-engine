@@ -282,6 +282,23 @@ class PlayerEngine(
             }
         }
 
+    suspend fun <T> updateActiveOutcome(
+        transform: (PlayerState.Active) -> ActiveUpdate<T>,
+    ): Result<T> = restoreMutex.withLock {
+        val active = currentState as? PlayerState.Active
+            ?: return@withLock Result.Failure(
+                OnCraftError.PlayerNotFound("No active player: $playerId")
+            )
+
+        when (val update = transform(active)) {
+            is ActiveUpdate.Keep -> Result.Success(update.value)
+            is ActiveUpdate.Commit -> when (val committed = commitLocked(update.state)) {
+                is Result.Success -> Result.Success(update.value)
+                is Result.Failure -> Result.Failure(committed.error)
+            }
+        }
+    }
+
     companion object {
         /**
          * Шкала репутации — единый источник в `ReputationThresholds`.
