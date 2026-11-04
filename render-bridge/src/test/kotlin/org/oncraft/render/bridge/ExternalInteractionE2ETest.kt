@@ -256,7 +256,7 @@ class ExternalInteractionE2ETest {
     }
 
     @Test
-    fun `real TCP buys one module at earth market and rejects locked module`() = runBlocking {
+    fun `real TCP buys and sells one module at earth market and rejects locked module`() = runBlocking {
         val fixture = Fixture(initialCredits = 500)
         try {
             TestClient(fixture.server.localPort).use { client ->
@@ -295,6 +295,38 @@ class ExternalInteractionE2ETest {
                 assertEquals(400, bought.snapshot.interaction?.credits)
                 assertEquals(1, bought.snapshot.interaction?.market?.offers?.first()?.ownedCount)
                 assertEquals(1, fixture.player().inventory.totalCount("laser_mk1"))
+                val boughtOffer = bought.snapshot.interaction?.market?.offers?.first()
+                assertEquals(2, boughtOffer?.stock)
+                val instanceId = boughtOffer?.sellableInstanceIds?.single().orEmpty()
+                assertTrue(instanceId.isNotBlank())
+                assertEquals(50, boughtOffer?.sellPrice)
+
+                val sold = fixture.command(
+                    client,
+                    RenderCommand(
+                        commandId = "market-sell",
+                        kind = RenderCommandKind.SELL_MARKET_ITEM,
+                        targetId = instanceId,
+                        quantity = 1,
+                    ),
+                )
+                assertTrue(sold.ack.accepted)
+                assertEquals(450, sold.snapshot.interaction?.credits)
+                assertEquals(0, sold.snapshot.interaction?.market?.offers?.first()?.ownedCount)
+                assertEquals(3, sold.snapshot.interaction?.market?.offers?.first()?.stock)
+
+                val repeated = fixture.commandWithoutSnapshot(
+                    client,
+                    RenderCommand(
+                        commandId = "market-sell",
+                        kind = RenderCommandKind.SELL_MARKET_ITEM,
+                        targetId = instanceId,
+                        quantity = 1,
+                    ),
+                )
+                assertTrue(repeated.accepted)
+                assertEquals(450, fixture.player().credits)
+                assertEquals(0, fixture.player().inventory.totalCount("laser_mk1"))
 
                 val rejected = fixture.commandWithoutSnapshot(
                     client,
@@ -309,7 +341,7 @@ class ExternalInteractionE2ETest {
                 assertEquals("DOMAIN_REJECTED", rejected.code)
                 assertTrue(rejected.message.orEmpty().contains("Locked"))
                 fixture.runtime.publishSnapshot()
-                assertEquals(400, client.readSnapshot().interaction?.credits)
+                assertEquals(450, client.readSnapshot().interaction?.credits)
             }
         } finally {
             fixture.close()
@@ -440,7 +472,7 @@ class ExternalInteractionE2ETest {
                                 id = "modules",
                                 labelKey = "Modules",
                                 offers = listOf(
-                                    MarketOffer(MarketKind.MODULE, "laser_mk1", price = 100),
+                                    MarketOffer(MarketKind.MODULE, "laser_mk1", price = 100, stock = 3),
                                     MarketOffer(MarketKind.MODULE, "laser_mk2", price = 200, minTier = "mk2"),
                                 ),
                             ),

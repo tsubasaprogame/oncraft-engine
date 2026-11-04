@@ -706,7 +706,6 @@ class DemoScenarioTest {
     fun `full run executes all eight stages in order`() {
         val planet = RenderLocation(kind = RenderLocationKind.PLANET, planetId = "earth")
         val bar = demoFacilityLocation("earth_bar")
-        val market = demoFacilityLocation("earth_market")
         val solJump = org.oncraft.render.api.RenderJumpPoint(
             "jp_ac", "alpha_centauri", RenderPoint(50f, 0f), 20f,
         )
@@ -718,6 +717,16 @@ class DemoScenarioTest {
             canTurnIn = true,
             currentStepId = "final",
         )
+        val initialOffer = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val boughtOffer = initialOffer.copy(
+            ownedCount = 1,
+            stock = 2,
+            sellableInstanceIds = listOf("bought-item"),
+        )
+        val soldOffer = initialOffer.copy()
         val transport = ScriptedTransport(
             initialSnapshot = demoSnapshot(),
             snapshots = mutableListOf(
@@ -758,40 +767,23 @@ class DemoScenarioTest {
                 ),
                 demoSnapshot(sequence = 10, location = bar, interaction = RenderInteraction(credits = 500)),
                 demoSnapshot(sequence = 11, location = planet),
+                marketSnapshot(sequence = 12, credits = 500, offer = initialOffer),
+                marketSnapshot(sequence = 13, credits = 400, offer = boughtOffer),
+                marketSnapshot(sequence = 14, credits = 450, offer = soldOffer),
+                demoSnapshot(sequence = 15, location = planet),
                 demoSnapshot(
-                    sequence = 12,
-                    location = market,
-                    interaction = RenderInteraction(
-                        credits = 500,
-                        market = RenderMarket(
-                            listOf(RenderMarketOffer("laser_mk1", "MODULE", 100, 0, canBuy = true)),
-                        ),
-                    ),
-                ),
-                demoSnapshot(
-                    sequence = 13,
-                    location = market,
-                    interaction = RenderInteraction(
-                        credits = 400,
-                        market = RenderMarket(
-                            listOf(RenderMarketOffer("laser_mk1", "MODULE", 100, 1, canBuy = true)),
-                        ),
-                    ),
-                ),
-                demoSnapshot(sequence = 14, location = planet),
-                demoSnapshot(
-                    sequence = 15,
+                    sequence = 16,
                     ships = listOf(demoPlayer(position = RenderPoint(50f, 0f))),
                     jumpPoints = listOf(solJump),
                 ),
                 demoSnapshot(
-                    sequence = 16,
+                    sequence = 17,
                     systemId = "alpha_centauri",
                     ships = listOf(demoPlayer(position = RenderPoint(100f, 900f))),
                     jumpPoints = listOf(alphaJump),
                 ),
                 demoSnapshot(
-                    sequence = 17,
+                    sequence = 18,
                     ships = listOf(demoPlayer(position = RenderPoint(50f, 0f))),
                     jumpPoints = listOf(solJump),
                 ),
@@ -817,6 +809,7 @@ class DemoScenarioTest {
                 RenderCommandKind.LEAVE_FACILITY,
                 RenderCommandKind.ENTER_FACILITY,
                 RenderCommandKind.BUY_MARKET_ITEM,
+                RenderCommandKind.SELL_MARKET_ITEM,
                 RenderCommandKind.LEAVE_FACILITY,
                 RenderCommandKind.TAKEOFF,
                 RenderCommandKind.HYPERJUMP,
@@ -825,6 +818,13 @@ class DemoScenarioTest {
             transport.commands.map { it.kind },
         )
         assertEquals(1, transport.commands.single { it.kind == RenderCommandKind.BUY_MARKET_ITEM }.quantity)
+        assertEquals("bought-item", transport.commands.single { it.kind == RenderCommandKind.SELL_MARKET_ITEM }.targetId)
+        assertEquals(1, transport.commands.single { it.kind == RenderCommandKind.SELL_MARKET_ITEM }.quantity)
+        val commandKinds = transport.commands.map { it.kind }
+        assertTrue(commandKinds.indexOf(RenderCommandKind.SELL_MARKET_ITEM) >
+            commandKinds.indexOf(RenderCommandKind.BUY_MARKET_ITEM))
+        assertTrue(commandKinds.indexOf(RenderCommandKind.SELL_MARKET_ITEM) <
+            commandKinds.lastIndexOf(RenderCommandKind.LEAVE_FACILITY))
     }
 
     @Test
@@ -1229,38 +1229,21 @@ class DemoScenarioTest {
     }
 
     @Test
-    fun `market buys first affordable module and proves credits and ownership changes`() {
-        val transport = ScriptedTransport(
-            initialSnapshot = demoSnapshot(
-                location = demoFacilityLocation("earth_bar"),
-                interaction = RenderInteraction(credits = 500),
-            ),
-            snapshots = mutableListOf(
-                demoSnapshot(
-                    sequence = 2,
-                    location = RenderLocation(kind = RenderLocationKind.PLANET, planetId = "earth"),
-                ),
-                demoSnapshot(
-                    sequence = 3,
-                    location = demoFacilityLocation("earth_market"),
-                    interaction = RenderInteraction(
-                        credits = 500,
-                        market = RenderMarket(
-                            listOf(RenderMarketOffer("laser_mk1", "MODULE", 100, 0, canBuy = true)),
-                        ),
-                    ),
-                ),
-                demoSnapshot(
-                    sequence = 4,
-                    location = demoFacilityLocation("earth_market"),
-                    interaction = RenderInteraction(
-                        credits = 400,
-                        market = RenderMarket(
-                            listOf(RenderMarketOffer("laser_mk1", "MODULE", 100, 1, canBuy = true)),
-                        ),
-                    ),
-                ),
-            ),
+    fun `market buys and sells first affordable module with full round trip proof`() {
+        val initialOffer = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val boughtOffer = initialOffer.copy(
+            ownedCount = 1,
+            stock = 2,
+            sellableInstanceIds = listOf("bought-item"),
+        )
+        val soldOffer = initialOffer.copy()
+        val transport = marketTransport(
+            initialOffer,
+            marketSnapshot(sequence = 4, credits = 400, offer = boughtOffer),
+            marketSnapshot(sequence = 5, credits = 450, offer = soldOffer),
         )
 
         withScenario(transport, "market-success") { it.runMarket() }
@@ -1270,21 +1253,56 @@ class DemoScenarioTest {
                 RenderCommandKind.LEAVE_FACILITY,
                 RenderCommandKind.ENTER_FACILITY,
                 RenderCommandKind.BUY_MARKET_ITEM,
+                RenderCommandKind.SELL_MARKET_ITEM,
             ),
             transport.commands.map { it.kind },
         )
         assertEquals("earth_market", transport.commands[1].targetId)
         assertEquals("laser_mk1", transport.commands[2].targetId)
-        assertEquals(1, transport.commands[2].quantity)
+        assertEquals("bought-item", transport.commands[3].targetId)
+        assertEquals(1, transport.commands[3].quantity)
         val log = Files.readString(runDir.resolve("market-success/demo.log"))
         assertTrue(log.contains("creditsBefore=500"))
-        assertTrue(log.contains("creditsAfter=400"))
+        assertTrue(log.contains("creditsAfterPurchase=400"))
+        assertTrue(log.contains("creditsAfterSale=450"))
         assertTrue(log.contains("ownedBefore=0"))
-        assertTrue(log.contains("ownedAfter=1"))
+        assertTrue(log.contains("ownedAfterPurchase=1"))
+        assertTrue(log.contains("ownedAfterSale=0"))
+        assertTrue(log.contains("stockBefore=3"))
+        assertTrue(log.contains("stockAfterPurchase=2"))
+        assertTrue(log.contains("stockAfterSale=3"))
+        assertTrue(log.contains("instanceId=bought-item"))
     }
 
     @Test
-    fun `accepted market purchase without proof is stuck`() {
+    fun `market selects an unowned module instead of a compatible existing stack`() {
+        val stacked = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, ownedCount = 1, canBuy = true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = listOf("existing-laser"),
+        )
+        val fresh = RenderMarketOffer(
+            "shield_mk1", "MODULE", 100, ownedCount = 0, canBuy = true,
+            stock = 2, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val boughtStacked = stacked.copy(
+            ownedCount = 2,
+            stock = 2,
+            sellableInstanceIds = listOf("existing-laser", "new-laser"),
+        )
+        val boughtFresh = fresh.copy(
+            ownedCount = 1,
+            stock = 1,
+            sellableInstanceIds = listOf("new-shield"),
+        )
+        fun snapshot(sequence: Long, credits: Long, first: RenderMarketOffer, second: RenderMarketOffer) =
+            demoSnapshot(
+                sequence = sequence,
+                location = demoFacilityLocation("earth_market"),
+                interaction = RenderInteraction(
+                    credits = credits,
+                    market = RenderMarket(listOf(first, second)),
+                ),
+            )
         val transport = ScriptedTransport(
             initialSnapshot = demoSnapshot(
                 location = demoFacilityLocation("earth_bar"),
@@ -1295,18 +1313,59 @@ class DemoScenarioTest {
                     sequence = 2,
                     location = RenderLocation(kind = RenderLocationKind.PLANET, planetId = "earth"),
                 ),
-                demoSnapshot(
-                    sequence = 3,
-                    location = demoFacilityLocation("earth_market"),
-                    interaction = RenderInteraction(
-                        credits = 500,
-                        market = RenderMarket(
-                            listOf(RenderMarketOffer("laser_mk1", "MODULE", 100, 0, canBuy = true)),
-                        ),
-                    ),
-                ),
+                snapshot(3, 500, stacked, fresh),
+                snapshot(4, 400, boughtStacked, boughtFresh),
+                snapshot(5, 450, stacked, fresh),
             ),
         )
+
+        withScenario(transport, "market-unowned-module") { it.runMarket() }
+
+        assertEquals("shield_mk1", transport.commands.single { it.kind == RenderCommandKind.BUY_MARKET_ITEM }.targetId)
+        assertEquals("new-shield", transport.commands.single { it.kind == RenderCommandKind.SELL_MARKET_ITEM }.targetId)
+    }
+
+    @Test
+    fun `market waits for complete purchase and sale evidence`() {
+        val initial = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, 0, true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val bought = initial.copy(ownedCount = 1, stock = 2, sellableInstanceIds = listOf("bought-item"))
+        val sold = initial.copy()
+        val transport = marketTransport(
+            initial,
+            marketSnapshot(4, 399, bought),
+            marketSnapshot(5, 400, bought.copy(ownedCount = 0)),
+            marketSnapshot(6, 400, bought.copy(sellableInstanceIds = emptyList())),
+            marketSnapshot(7, 400, bought),
+            marketSnapshot(8, 449, sold),
+            marketSnapshot(9, 450, sold.copy(ownedCount = 1)),
+            marketSnapshot(10, 450, sold.copy(stock = 2)),
+            marketSnapshot(11, 450, sold.copy(sellableInstanceIds = listOf("bought-item"))),
+            marketSnapshot(12, 450, sold),
+        )
+
+        withScenario(transport, "market-complete-evidence") { it.runMarket() }
+
+        assertEquals(
+            listOf(
+                RenderCommandKind.LEAVE_FACILITY,
+                RenderCommandKind.ENTER_FACILITY,
+                RenderCommandKind.BUY_MARKET_ITEM,
+                RenderCommandKind.SELL_MARKET_ITEM,
+            ),
+            transport.commands.map { it.kind },
+        )
+    }
+
+    @Test
+    fun `accepted market purchase without proof is stuck`() {
+        val initialOffer = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val transport = marketTransport(initialOffer)
 
         val error = assertFailsWith<DemoException> {
             withScenario(transport, "market-unconfirmed") { it.runMarket() }
@@ -1314,6 +1373,63 @@ class DemoScenarioTest {
 
         assertEquals(DemoStage.MARKET, error.stage)
         assertTrue(error.message.orEmpty().contains("STUCK"))
+    }
+
+    @Test
+    fun `purchase with unchanged stock is stuck`() {
+        val initial = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, 0, true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val inconsistent = initial.copy(
+            ownedCount = 1,
+            stock = 3,
+            sellableInstanceIds = listOf("bought-item"),
+        )
+        val transport = marketTransport(initial, marketSnapshot(4, 400, inconsistent))
+
+        val error = assertFailsWith<DemoException> {
+            withScenario(transport, "market-stock-mismatch") { it.runMarket() }
+        }
+
+        assertTrue(error.message.orEmpty().contains("STUCK"))
+        assertTrue(transport.commands.none { it.kind == RenderCommandKind.SELL_MARKET_ITEM })
+    }
+
+    @Test
+    fun `rejected sale fails immediately`() {
+        val initial = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, 0, true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val bought = initial.copy(ownedCount = 1, stock = 2, sellableInstanceIds = listOf("bought-item"))
+        val transport = marketTransport(
+            initial,
+            marketSnapshot(4, 400, bought),
+            rejectedKinds = setOf(RenderCommandKind.SELL_MARKET_ITEM),
+        )
+
+        val error = assertFailsWith<DemoException> {
+            withScenario(transport, "market-sale-rejected") { it.runMarket() }
+        }
+
+        assertTrue(error.message.orEmpty().contains("DOMAIN_REJECTED"))
+    }
+
+    @Test
+    fun `zero stock module is not selected`() {
+        val empty = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, 0, true,
+            stock = 0, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val transport = marketTransport(empty)
+
+        val error = assertFailsWith<DemoException> {
+            withScenario(transport, "market-zero-stock") { it.runMarket() }
+        }
+
+        assertTrue(error.message.orEmpty().contains("No affordable module"))
+        assertTrue(transport.commands.none { it.kind == RenderCommandKind.BUY_MARKET_ITEM })
     }
 
     @Test
@@ -1344,24 +1460,12 @@ class DemoScenarioTest {
 
     @Test
     fun `rejected market purchase fails immediately`() {
-        val transport = ScriptedTransport(
-            initialSnapshot = demoSnapshot(location = demoFacilityLocation("earth_bar")),
-            snapshots = mutableListOf(
-                demoSnapshot(
-                    sequence = 2,
-                    location = RenderLocation(kind = RenderLocationKind.PLANET, planetId = "earth"),
-                ),
-                demoSnapshot(
-                    sequence = 3,
-                    location = demoFacilityLocation("earth_market"),
-                    interaction = RenderInteraction(
-                        credits = 500,
-                        market = RenderMarket(
-                            listOf(RenderMarketOffer("laser_mk1", "MODULE", 100, 0, canBuy = true)),
-                        ),
-                    ),
-                ),
-            ),
+        val initialOffer = RenderMarketOffer(
+            "laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true,
+            stock = 3, sellPrice = 50, sellableInstanceIds = emptyList(),
+        )
+        val transport = marketTransport(
+            initialOffer,
             rejectedKinds = setOf(RenderCommandKind.BUY_MARKET_ITEM),
         )
 
@@ -1373,6 +1477,32 @@ class DemoScenarioTest {
         assertTrue(error.message.orEmpty().contains("DOMAIN_REJECTED"))
         assertEquals(2, transport.afterSequences.size)
     }
+
+    private fun marketSnapshot(sequence: Long, credits: Long, offer: RenderMarketOffer) = demoSnapshot(
+        sequence = sequence,
+        location = demoFacilityLocation("earth_market"),
+        interaction = RenderInteraction(credits = credits, market = RenderMarket(listOf(offer))),
+    )
+
+    private fun marketTransport(
+        enteredOffer: RenderMarketOffer,
+        vararg following: RenderSnapshot,
+        rejectedKinds: Set<RenderCommandKind> = emptySet(),
+    ) = ScriptedTransport(
+        initialSnapshot = demoSnapshot(
+            location = demoFacilityLocation("earth_bar"),
+            interaction = RenderInteraction(credits = 500),
+        ),
+        snapshots = mutableListOf(
+            demoSnapshot(
+                sequence = 2,
+                location = RenderLocation(kind = RenderLocationKind.PLANET, planetId = "earth"),
+            ),
+            marketSnapshot(sequence = 3, credits = 500, offer = enteredOffer),
+            *following,
+        ),
+        rejectedKinds = rejectedKinds,
+    )
 
     private fun activitySnapshot(
         sequence: Long,

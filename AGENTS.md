@@ -90,7 +90,7 @@ UI использует контракт `FlightSession`: карта и сост
 ## 3. Сохранения и детерминизм
 
 - `SaveFormat.CURRENT_VERSION = 1`; production `SaveMigrator` создан с пустым списком миграций. Миграций старых версий сейчас нет.
-- GameSave v1 содержит секции `player`, `galaxy`, `rng`, `multiplayer`, `instances`. Отдельной quest-секции нет: Activity входит в player state.
+- GameSave v1 содержит секции `player`, `galaxy`, `rng`, `multiplayer`, `instances`, `market`. Отдельной quest-секции нет: Activity входит в player state.
 - При загрузке версия проверяется. Несовместимое изменение формата требует новой версии и миграции; не утверждать, что v1 мигрируется автоматически.
 - Обычный save пишется через `<slot>.json.tmp`, затем `ATOMIC_MOVE + REPLACE_EXISTING`, с fallback на `REPLACE_EXISTING`. `player.json` не является именем слота.
 - Replay-autosave — отдельный формат v1: `autosave.json`, `autosave.json.bak`, `commands.json`; вложенные system/player state хранятся как JSON-строки.

@@ -102,7 +102,10 @@ Writer использует блокирующую очередь вместо �
 - мир и бой: `START_TURN`, `SET_AUTOPILOT`, `START_COMBAT`, `SET_WEAPON_TARGET`, `CLEAR_WEAPON_TARGET`;
 - перемещение между состояниями: `REQUEST_LANDING`, `COMPLETE_LANDING`, `TAKEOFF`, `ENTER_FACILITY`, `LEAVE_FACILITY`;
 - диалоги: `START_HUB_DIALOGUE`, `CHOOSE_DIALOGUE`, `CLOSE_DIALOGUE`;
-- Activity: `ACCEPT_ACTIVITY`, `CHOOSE_ACTIVITY`, `TURN_IN_ACTIVITY`.
+- Activity: `ACCEPT_ACTIVITY`, `CHOOSE_ACTIVITY`, `TURN_IN_ACTIVITY`;
+- рынок: `BUY_MARKET_ITEM(targetId=templateId, quantity>0)`, `SELL_MARKET_ITEM(targetId=instanceId, quantity>0)`.
+
+`RenderMarketOffer` дополнительно содержит `stock` (`null` означает бесконечный остаток), `sellPrice` и `sellableInstanceIds`. `MarketSlices` владеет рыночными остатками и под одним mutex атомарно применяет успешную покупку или продажу к игроку и остатку; после сделки текущий снимок рынков заменяется новым неизменяемым снимком.
 
 Очередь pending-команд сервера ограничена 1024 элементами. При переполнении новая команда отклоняется с `COMMAND_QUEUE_FULL`. Клиент ограничивает собственный список неподтверждённых команд; вытесненная команда завершается локальным отказом `COMMAND_QUEUE_OVERFLOW`, а не остаётся «вечно отправленной». При формировании снапшота durability модуля читается один раз на снапшот и используется согласованно для состояния слотов и оружия.
 
@@ -118,7 +121,7 @@ Writer использует блокирующую очередь вместо �
 formatVersion + savedAt + playerName + metadata + sections
 ```
 
-`SaveFormat.CURRENT_VERSION = 1`. Production регистрирует секции `player`, `galaxy`, `rng`, `multiplayer`, `instances`. Отдельной `quest`/`mission` секции нет: прогресс Activity находится внутри player state.
+`SaveFormat.CURRENT_VERSION = 1`. Production регистрирует секции `player`, `galaxy`, `rng`, `multiplayer`, `instances`, `market`. Отдельной `quest`/`mission` секции нет: прогресс Activity находится внутри player state.
 
 Запись выполняется в `<slot>.json.tmp`, затем `ATOMIC_MOVE` с `REPLACE_EXISTING`; при отсутствии atomic move используется обычный `REPLACE_EXISTING`. В production `SaveMigrator` создан с пустым списком миграций и текущей версией 1 — миграций v1→v2→v3 в активном коде нет.
 

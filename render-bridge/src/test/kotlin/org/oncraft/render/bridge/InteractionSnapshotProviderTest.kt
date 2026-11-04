@@ -297,7 +297,7 @@ class InteractionSnapshotProviderTest {
             val provider = f.provider()
             assertNull(provider.refresh())
             assertEquals(
-                RenderMarketOffer("laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true),
+                RenderMarketOffer("laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true, sellPrice = 50),
                 provider.current().market?.offers?.single(),
             )
 

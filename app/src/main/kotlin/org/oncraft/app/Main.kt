@@ -14,6 +14,7 @@ import org.oncraft.app.save.sections.MultiplayerSaveSection
 import org.oncraft.app.save.sections.GalaxySaveSection
 import org.oncraft.app.save.sections.RngSaveSection
 import org.oncraft.app.save.sections.InstanceSaveSection
+import org.oncraft.app.save.sections.MarketSaveSection
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.app.slices.root.*
 import org.oncraft.app.settings.SettingsStore
@@ -61,6 +62,7 @@ fun main(args: Array<String>) {
             register(RngSaveSection { root.config.gameSeed })
             register(MultiplayerSaveSection(root.domain.multiplayerEngine))
             register(InstanceSaveSection(root.session.instanceRegistry))
+            register(MarketSaveSection(root.session.marketSlices))
         }
 
         val gameSaveService = GameSaveService(

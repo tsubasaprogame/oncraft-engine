@@ -28,6 +28,7 @@ enum class RenderCommandKind {
     CHOOSE_ACTIVITY,
     TURN_IN_ACTIVITY,
     BUY_MARKET_ITEM,
+    SELL_MARKET_ITEM,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -150,6 +151,9 @@ data class RenderMarketOffer(
     val price: Long,
     val ownedCount: Int,
     val canBuy: Boolean,
+    val stock: Int? = null,
+    val sellPrice: Long = 0,
+    val sellableInstanceIds: List<String> = emptyList(),
 )
 
 data class RenderDialogue(

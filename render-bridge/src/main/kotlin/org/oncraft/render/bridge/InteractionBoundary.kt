@@ -15,6 +15,7 @@ import org.oncraft.dialogue.engine.DialogueSession
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.market.engine.BuyResult
 import org.oncraft.market.engine.MarketAccess
+import org.oncraft.market.engine.SellResult
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.render.api.RenderActivityStatus
@@ -33,6 +34,7 @@ import org.oncraft.session.api.quest.QuestCommand
 import org.oncraft.session.api.quest.QuestSession
 import org.oncraft.session.api.quest.QuestSnapshot
 import org.oncraft.session.api.quest.QuestStatus
+import kotlin.math.roundToLong
 
 /** Renderer-facing owner of interaction commands, dialogue identity and projection. */
 class InteractionBoundary(
@@ -53,6 +55,7 @@ class InteractionBoundary(
         RenderCommandKind.CHOOSE_DIALOGUE -> chooseDialogue(command.sessionId!!, command.choiceId!!)
         RenderCommandKind.CLOSE_DIALOGUE -> closeDialogue(command.sessionId!!)
         RenderCommandKind.BUY_MARKET_ITEM -> buyMarketItem(command)
+        RenderCommandKind.SELL_MARKET_ITEM -> sellMarketItem(command)
         RenderCommandKind.ACCEPT_ACTIVITY,
         RenderCommandKind.CHOOSE_ACTIVITY,
         RenderCommandKind.TURN_IN_ACTIVITY,
@@ -106,7 +109,12 @@ class InteractionBoundary(
                             kind = offer.kind.name,
                             price = offer.price,
                             ownedCount = player.inventory.totalCount(offer.templateId),
-                            canBuy = player.activeShip?.hullId != null &&
+                            stock = offer.stock,
+                            sellPrice = (offer.price * currentMarket.sellMultiplier).roundToLong(),
+                            sellableInstanceIds = player.inventory.findByTemplate(offer.templateId)
+                                .map { it.id }
+                                .sorted(),
+                            canBuy = offer.stock != 0 && player.activeShip?.hullId != null &&
                                 player.credits >= offer.price &&
                                 MarketAccess.canBuy(player, tab, offer, playerTier, currentMarket.factionId),
                         )
@@ -148,6 +156,20 @@ class InteractionBoundary(
             is BuyResult.Success -> Result.Success(Unit)
             else -> Result.Failure(
                 OnCraftError.ValidationError("Market purchase rejected: ${result::class.simpleName}"),
+            )
+        }
+    }
+
+    private suspend fun sellMarketItem(command: RenderCommand): Result<*> {
+        val facilityId = when (val current = galaxy.current()) {
+            is Result.Failure -> return current
+            is Result.Success -> current.value.currentFacilityId
+                ?: return Result.Failure(OnCraftError.WrongLocation("Market sale requires a facility"))
+        }
+        return when (val result = markets.sell(facilityId, command.targetId!!, command.quantity!!)) {
+            is SellResult.Success -> Result.Success(Unit)
+            else -> Result.Failure(
+                OnCraftError.ValidationError("Market sale rejected: ${result::class.simpleName}"),
             )
         }
     }

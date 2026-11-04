@@ -380,10 +380,13 @@ class DemoScenario(
         }
         val interaction = entered.interaction!!
         val offer = interaction.market!!.offers.firstOrNull {
-            it.kind == "MODULE" && it.canBuy && it.price <= interaction.credits
+            it.kind == "MODULE" && it.canBuy && it.ownedCount == 0 &&
+                it.stock?.let { stock -> stock > 0 } == true && it.price <= interaction.credits
         } ?: fail(DemoStage.MARKET, "No affordable module is available at $EARTH_MARKET_ID")
         val creditsBefore = interaction.credits
         val ownedBefore = offer.ownedCount
+        val stockBefore = offer.stock!!
+        val instancesBefore = offer.sellableInstanceIds.toSet()
 
         commander.call(
             DemoStage.MARKET,
@@ -392,12 +395,17 @@ class DemoScenario(
             quantity = 1,
         )
         val bought = waiter.await(DemoStage.MARKET, "confirmed market purchase", stageTimeout) { snapshot ->
-            val boughtOffer = snapshot.interaction?.market?.offers
-                ?.firstOrNull { it.templateId == offer.templateId }
+            val current = snapshot.interaction?.market?.offers
+                ?.firstOrNull { it.templateId == offer.templateId } ?: return@await false
+            val newIds = current.sellableInstanceIds.toSet() - instancesBefore
             snapshot.sequence > entered.sequence &&
                 snapshot.interaction?.credits == creditsBefore - offer.price &&
-                boughtOffer?.ownedCount == ownedBefore + 1
+                current.ownedCount == ownedBefore + 1 &&
+                current.stock == stockBefore - 1 &&
+                newIds.size == 1
         }
+        val boughtOffer = bought.interaction!!.market!!.offers.single { it.templateId == offer.templateId }
+        val instanceId = (boughtOffer.sellableInstanceIds.toSet() - instancesBefore).single()
         journal.transition(
             DemoStage.MARKET,
             "Module purchase confirmed",
@@ -407,9 +415,43 @@ class DemoScenario(
                 "templateId" to offer.templateId,
                 "price" to offer.price.toString(),
                 "creditsBefore" to creditsBefore.toString(),
-                "creditsAfter" to bought.interaction?.credits.toString(),
+                "creditsAfterPurchase" to bought.interaction?.credits.toString(),
                 "ownedBefore" to ownedBefore.toString(),
-                "ownedAfter" to (ownedBefore + 1).toString(),
+                "ownedAfterPurchase" to boughtOffer.ownedCount.toString(),
+                "stockBefore" to stockBefore.toString(),
+                "stockAfterPurchase" to boughtOffer.stock.toString(),
+                "instanceId" to instanceId,
+            ),
+        )
+
+        commander.call(
+            DemoStage.MARKET,
+            RenderCommandKind.SELL_MARKET_ITEM,
+            targetId = instanceId,
+            quantity = 1,
+        )
+        val sold = waiter.await(DemoStage.MARKET, "confirmed market sale", stageTimeout) { snapshot ->
+            val current = snapshot.interaction?.market?.offers
+                ?.firstOrNull { it.templateId == offer.templateId } ?: return@await false
+            snapshot.sequence > bought.sequence &&
+                snapshot.interaction?.credits == creditsBefore - offer.price + offer.sellPrice &&
+                current.ownedCount == ownedBefore &&
+                current.stock == stockBefore &&
+                instanceId !in current.sellableInstanceIds
+        }
+        val soldOffer = sold.interaction!!.market!!.offers.single { it.templateId == offer.templateId }
+        journal.transition(
+            DemoStage.MARKET,
+            "Module sale confirmed",
+            sold.tick,
+            fields = mapOf(
+                "facilityId" to EARTH_MARKET_ID,
+                "templateId" to offer.templateId,
+                "creditsAfterSale" to sold.interaction?.credits.toString(),
+                "ownedAfterSale" to soldOffer.ownedCount.toString(),
+                "stockAfterSale" to soldOffer.stock.toString(),
+                "sellPrice" to offer.sellPrice.toString(),
+                "instanceId" to instanceId,
             ),
         )
     }
