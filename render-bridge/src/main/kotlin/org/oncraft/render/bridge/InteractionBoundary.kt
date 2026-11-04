@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityRegistry
 import org.oncraft.activity.model.Reward
+import org.oncraft.app.slices.session.MarketSlices
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.interaction.InteractionSession
 import org.oncraft.core.errors.OnCraftError
@@ -12,6 +13,8 @@ import org.oncraft.dialogue.engine.DialogueEngineAPI
 import org.oncraft.dialogue.engine.DialogueExecutionResult
 import org.oncraft.dialogue.engine.DialogueSession
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.market.engine.BuyResult
+import org.oncraft.market.engine.MarketAccess
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.render.api.RenderActivityStatus
@@ -22,6 +25,8 @@ import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderDialogue
 import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderItemReward
+import org.oncraft.render.api.RenderMarket
+import org.oncraft.render.api.RenderMarketOffer
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderReward
 import org.oncraft.session.api.quest.QuestCommand
@@ -38,6 +43,7 @@ class InteractionBoundary(
     private val dialogues: DialogueEngineAPI,
     private val galaxy: GalaxyEngineAPI,
     private val activityRegistry: ActivityRegistry,
+    private val markets: MarketSlices,
 ) {
     private var cached = RenderInteraction(credits = 0)
     private var activeDialogueSessionId: String? = null
@@ -46,6 +52,7 @@ class InteractionBoundary(
         RenderCommandKind.START_HUB_DIALOGUE -> startHubDialogue()
         RenderCommandKind.CHOOSE_DIALOGUE -> chooseDialogue(command.sessionId!!, command.choiceId!!)
         RenderCommandKind.CLOSE_DIALOGUE -> closeDialogue(command.sessionId!!)
+        RenderCommandKind.BUY_MARKET_ITEM -> buyMarketItem(command)
         RenderCommandKind.ACCEPT_ACTIVITY,
         RenderCommandKind.CHOOSE_ACTIVITY,
         RenderCommandKind.TURN_IN_ACTIVITY,
@@ -58,6 +65,7 @@ class InteractionBoundary(
         val player = players.current().getOrThrow() as? PlayerState.Active
             ?: error("Player is not active")
         val location = galaxy.current().getOrThrow()
+        val market = location.currentFacilityId?.let { markets.market(it) }
         val session = activeDialogueSessionId?.let(dialogues::getSession)
         if (activeDialogueSessionId != null && session == null) {
             activeDialogueSessionId = null
@@ -87,10 +95,30 @@ class InteractionBoundary(
             }
             projectActivity(activity, quest)
         }
+        val playerTier = player.activeShip?.hullId
+            ?.let { Regex("(mk\\d)").find(it)?.groupValues?.get(1) }
+        val projectedMarket = market?.let { currentMarket ->
+            RenderMarket(
+                offers = currentMarket.tabs.flatMap { tab ->
+                    tab.offers.map { offer ->
+                        RenderMarketOffer(
+                            templateId = offer.templateId,
+                            kind = offer.kind.name,
+                            price = offer.price,
+                            ownedCount = player.inventory.totalCount(offer.templateId),
+                            canBuy = player.activeShip?.hullId != null &&
+                                player.credits >= offer.price &&
+                                MarketAccess.canBuy(player, tab, offer, playerTier, currentMarket.factionId),
+                        )
+                    }
+                },
+            )
+        }
         cached = RenderInteraction(
             credits = player.credits,
             dialogue = dialogue,
             activities = projectedActivities,
+            market = projectedMarket,
         )
         null
     } catch (error: CancellationException) {
@@ -108,6 +136,20 @@ class InteractionBoundary(
         val sessionId = activeDialogueSessionId
         activeDialogueSessionId = null
         if (sessionId != null) interactions.closeDialogue(sessionId)
+    }
+
+    private suspend fun buyMarketItem(command: RenderCommand): Result<*> {
+        val facilityId = when (val current = galaxy.current()) {
+            is Result.Failure -> return current
+            is Result.Success -> current.value.currentFacilityId
+                ?: return Result.Failure(OnCraftError.WrongLocation("Market purchase requires a facility"))
+        }
+        return when (val result = markets.buy(facilityId, command.targetId!!, command.quantity!!)) {
+            is BuyResult.Success -> Result.Success(Unit)
+            else -> Result.Failure(
+                OnCraftError.ValidationError("Market purchase rejected: ${result::class.simpleName}"),
+            )
+        }
     }
 
     private suspend fun startHubDialogue(): Result<*> {

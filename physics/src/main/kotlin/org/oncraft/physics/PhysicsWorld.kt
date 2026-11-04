@@ -139,6 +139,7 @@ class PhysicsWorld(
 
     private fun findContacts(): List<BodyContact> {
         val bodies = bodiesById.values.toList()
+        if (bodies.none { it.type == BodyType.DYNAMIC }) return emptyList()
         broadphase.rebuild(bodies)
         val contacts = mutableListOf<BodyContact>()
         for (index in 0 until broadphase.pairCount) {

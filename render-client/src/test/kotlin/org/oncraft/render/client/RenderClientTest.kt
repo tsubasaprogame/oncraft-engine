@@ -1,4 +1,4 @@
-package org.oncraft.render.lwjgl
+package org.oncraft.render.client
 
 import org.junit.jupiter.api.Test
 import org.oncraft.render.api.CommandAck
@@ -116,6 +116,86 @@ class RenderClientTest {
                 assertEquals(true, awaitValue { client.ackFor("third") }?.accepted)
                 assertNull(client.ackFor("first"))
                 assertEquals(true, client.ackFor("second")?.accepted)
+            }
+        }
+    }
+
+    @Test
+    fun `non positive acknowledgement retention is rejected before connecting`() {
+        val error = kotlin.test.assertFailsWith<IllegalArgumentException> {
+            RenderClient(port = 1, acknowledgementRetention = 0, snapshotSink = { true })
+        }
+
+        assertEquals("acknowledgementRetention must be positive", error.message)
+    }
+
+    @Test
+    fun `accepted compatible snapshot clears incompatible schema error`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(snapshot(sequence = 1).copy(schemaVersion = -1))
+                assertEquals("INCOMPATIBLE_SCHEMA", awaitValue { client.protocolError() }?.code)
+
+                server.send(snapshot(sequence = 2))
+
+                val forwarded = awaitValue {
+                    accepted.peek()?.takeIf { client.protocolError() == null }
+                }
+                assertEquals(2, forwarded.sequence)
+                assertNull(client.protocolError())
+            }
+        }
+    }
+
+    @Test
+    fun `accepted snapshot clears interaction refresh error`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(RenderProtocolError(code = "INTERACTION_REFRESH_FAILED", message = "Unavailable"))
+                awaitValue { client.protocolError() }
+
+                server.send(snapshot(sequence = 1))
+
+                val forwarded = awaitValue {
+                    accepted.peek()?.takeIf { client.protocolError() == null }
+                }
+                assertEquals(1, forwarded.sequence)
+                assertNull(client.protocolError())
+            }
+        }
+    }
+
+    @Test
+    fun `accepted snapshot without previous error keeps protocol error empty`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(snapshot(sequence = 1))
+                server.send(CommandAck(commandId = "after-clean-snapshot", accepted = true))
+
+                assertEquals(true, awaitValue { client.ackFor("after-clean-snapshot") }?.accepted)
+                assertEquals(1, awaitValue { accepted.peek() }.sequence)
+                assertNull(client.protocolError())
+            }
+        }
+    }
+
+    @Test
+    fun `accepted snapshot preserves non recoverable protocol error`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(RenderProtocolError(code = "BAD_MESSAGE", message = "Rejected"))
+                awaitValue { client.protocolError() }
+
+                server.send(snapshot(sequence = 1))
+                server.send(CommandAck(commandId = "after-bad-message-snapshot", accepted = true))
+
+                assertEquals(true, awaitValue { client.ackFor("after-bad-message-snapshot") }?.accepted)
+                assertEquals(1, awaitValue { accepted.peek() }.sequence)
+                assertEquals("BAD_MESSAGE", client.protocolError()?.code)
             }
         }
     }

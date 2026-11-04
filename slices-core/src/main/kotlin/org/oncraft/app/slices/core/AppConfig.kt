@@ -43,6 +43,9 @@ data class AppConfig(
             return if (parsed > 0) parsed else DEFAULT_NPC_PER_HANGAR
         }
 
+        fun readGameSeed(fallback: () -> Long = System::currentTimeMillis): Long =
+            System.getProperty("oncraft.seed")?.trim()?.toLongOrNull() ?: fallback()
+
         fun default(): AppConfig {
             val saveDir = Paths.get(
                 System.getProperty("oncraft.saves.dir") ?: "../saves"
@@ -53,7 +56,7 @@ data class AppConfig(
             return AppConfig(
                 baseDir = Paths.get("."),
                 saveDir = saveDir,
-                gameSeed = System.currentTimeMillis(),
+                gameSeed = readGameSeed(),
                 systemsDir = systemsDir,
                 npcPerHangar = readNpcPerHangar(),
             )
@@ -80,7 +83,7 @@ data class AppConfig(
             return AppConfig(
                 baseDir = baseDir,
                 saveDir = saveDir,
-                gameSeed = System.currentTimeMillis(),
+                gameSeed = readGameSeed(),
                 systemsDir = systemsDir,
                 npcPerHangar = readNpcPerHangar(),
             )

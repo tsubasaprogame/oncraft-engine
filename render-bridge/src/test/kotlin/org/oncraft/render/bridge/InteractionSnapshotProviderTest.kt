@@ -21,8 +21,10 @@ import org.oncraft.activity.model.ObjectiveType
 import org.oncraft.activity.model.Reward
 import org.oncraft.activity.model.Step
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
+import org.oncraft.app.slices.session.MarketSlices
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.interaction.InteractionSession
+import org.oncraft.core.errors.Result
 import org.oncraft.dialogue.engine.DialogueEngine
 import org.oncraft.dialogue.engine.DialogueRegistry
 import org.oncraft.dialogue.model.Dialogue
@@ -33,17 +35,27 @@ import org.oncraft.event.model.DialogueCompletedEvent
 import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.market.engine.MarketEngine
+import org.oncraft.market.model.Market
+import org.oncraft.market.model.MarketKind
+import org.oncraft.market.model.MarketOffer
+import org.oncraft.market.model.MarketTab
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.render.api.RenderActivityStatus
 import org.oncraft.render.api.RenderChoice
+import org.oncraft.render.api.RenderCommand
+import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderItemReward
+import org.oncraft.render.api.RenderMarketOffer
+import org.oncraft.ship.model.ShipInstance
 import org.oncraft.space.model.Facility
 import org.oncraft.space.model.FacilityType
 import org.oncraft.space.model.Planet
 import org.oncraft.space.model.StarSystem
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -102,6 +114,7 @@ class InteractionSnapshotProviderTest {
             ).getOrThrow()
             assertNull(provider.refresh())
             assertNull(provider.current().dialogue)
+            assertNull(provider.current().market)
         } finally {
             f.close()
         }
@@ -272,10 +285,81 @@ class InteractionSnapshotProviderTest {
         }
     }
 
+    @Test
+    fun `market projection and purchase use production slices and exact ownership`() = runBlocking {
+        val player = PlayerState.Active(
+            playerId = PLAYER_ID,
+            credits = 500,
+            ship = ShipInstance("player-ship", "scout", hullId = "hull_mk1"),
+        )
+        val f = fixture(player = player, initialFacilityId = MARKET_FACILITY_ID)
+        try {
+            val provider = f.provider()
+            assertNull(provider.refresh())
+            assertEquals(
+                RenderMarketOffer("laser_mk1", "MODULE", 100, ownedCount = 0, canBuy = true),
+                provider.current().market?.offers?.single(),
+            )
+
+            val result = provider.dispatch(
+                RenderCommand(
+                    commandId = "buy-module",
+                    kind = RenderCommandKind.BUY_MARKET_ITEM,
+                    targetId = "laser_mk1",
+                    quantity = 1,
+                ),
+            )
+
+            assertIs<Result.Success<*>>(result)
+            assertNull(provider.refresh())
+            assertEquals(400, provider.current().credits)
+            assertEquals(1, provider.current().market?.offers?.single()?.ownedCount)
+            val updatedPlayer = f.playerEngine.current().getOrThrow() as PlayerState.Active
+            assertEquals(1, updatedPlayer.inventory.totalCount("laser_mk1"))
+        } finally {
+            f.close()
+        }
+    }
+
+    @Test
+    fun `market purchase without credits is rejected without mutation`() = runBlocking {
+        val player = PlayerState.Active(
+            playerId = PLAYER_ID,
+            credits = 0,
+            ship = ShipInstance("player-ship", "scout", hullId = "hull_mk1"),
+        )
+        val f = fixture(player = player, initialFacilityId = MARKET_FACILITY_ID)
+        try {
+            val provider = f.provider()
+            assertNull(provider.refresh())
+            assertFalse(provider.current().market?.offers?.single()?.canBuy == true)
+
+            val result = provider.dispatch(
+                RenderCommand(
+                    commandId = "buy-without-credits",
+                    kind = RenderCommandKind.BUY_MARKET_ITEM,
+                    targetId = "laser_mk1",
+                    quantity = 1,
+                ),
+            )
+
+            assertIs<Result.Failure>(result)
+            assertTrue(result.error.message.orEmpty().contains("NotEnoughCredits"))
+            assertNull(provider.refresh())
+            assertEquals(0, provider.current().credits)
+            assertEquals(0, provider.current().market?.offers?.single()?.ownedCount)
+            val updatedPlayer = f.playerEngine.current().getOrThrow() as PlayerState.Active
+            assertEquals(0, updatedPlayer.inventory.totalCount("laser_mk1"))
+        } finally {
+            f.close()
+        }
+    }
+
     private fun fixture(
         activities: List<Activity> = emptyList(),
         dialogues: List<Dialogue> = emptyList(),
         player: PlayerState.Active = PlayerState.Active(playerId = PLAYER_ID, inventory = Inventory.EMPTY),
+        initialFacilityId: String = HUB_FACILITY_ID,
     ): Fixture {
         val activityRegistry = ActivityRegistry()
         activities.forEach(activityRegistry::register)
@@ -299,6 +383,7 @@ class InteractionSnapshotProviderTest {
                             hubNpcId = NPC_ID,
                         ),
                         Facility(OTHER_FACILITY_ID, "Other", FacilityType.MARKET),
+                        Facility(MARKET_FACILITY_ID, "Market", FacilityType.MARKET),
                     ),
                 ),
             ),
@@ -314,7 +399,7 @@ class InteractionSnapshotProviderTest {
                 ),
             ).getOrThrow()
             galaxy.land(PLANET_ID).getOrThrow()
-            galaxy.enterFacility(HUB_FACILITY_ID).getOrThrow()
+            galaxy.enterFacility(initialFacilityId).getOrThrow()
         }
         val playerEngine = PlayerEngine(PLAYER_ID, player, eventBus)
         val activitySlices = ActivitySlices(
@@ -337,7 +422,23 @@ class InteractionSnapshotProviderTest {
             localPlayerId = PLAYER_ID,
             transitionMutex = Mutex(),
         )
-        return Fixture(galaxy, dialogueEngine, activitySlices, interactions, playerEngine, activityRegistry)
+        val markets = MarketSlices(
+            markets = mapOf(
+                MARKET_FACILITY_ID to Market(
+                    facilityId = MARKET_FACILITY_ID,
+                    tabs = listOf(
+                        MarketTab(
+                            id = "modules",
+                            labelKey = "Modules",
+                            offers = listOf(MarketOffer(MarketKind.MODULE, "laser_mk1", price = 100)),
+                        ),
+                    ),
+                ),
+            ),
+            engine = MarketEngine,
+            playerEngine = playerEngine,
+        )
+        return Fixture(galaxy, dialogueEngine, activitySlices, interactions, playerEngine, activityRegistry, markets)
     }
 
     private fun dialogueCompleted() = DialogueCompletedEvent(
@@ -355,6 +456,7 @@ class InteractionSnapshotProviderTest {
         val interactions: InteractionSession,
         val playerEngine: PlayerEngine,
         val activityRegistry: ActivityRegistry,
+        val markets: MarketSlices,
     ) {
         fun provider() = InteractionBoundary(
             interactions = interactions,
@@ -371,6 +473,7 @@ class InteractionSnapshotProviderTest {
             dialogues = dialogues,
             galaxy = galaxy,
             activityRegistry = activityRegistry,
+            markets = markets,
         )
 
         fun close() = activities.close()
@@ -382,6 +485,7 @@ class InteractionSnapshotProviderTest {
         const val PLANET_ID = "earth"
         const val HUB_FACILITY_ID = "hub"
         const val OTHER_FACILITY_ID = "other"
+        const val MARKET_FACILITY_ID = "earth_market"
         const val DIALOGUE_ID = "hub-dialogue"
         const val NPC_ID = "hub-npc"
         const val ACTIVITY_ID = "quest"

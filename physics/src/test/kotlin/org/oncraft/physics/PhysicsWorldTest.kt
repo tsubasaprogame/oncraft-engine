@@ -1,6 +1,8 @@
 package org.oncraft.physics
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
+import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -110,6 +112,25 @@ class PhysicsWorldTest {
         world.step()
         assertEquals(2L, world.stepIndex)
         assertSame(config, world.config)
+    }
+
+    @Test
+    fun `kinematic only steps skip unused collision work`() {
+        val world = PhysicsWorld()
+        repeat(12) { index ->
+            world.addBody(
+                bodyDef(
+                    entityId = "kinematic-$index",
+                    shape = Circle(50f),
+                    type = BodyType.KINEMATIC,
+                ).copy(transform = Transform(index * 1_000f, 0f)),
+            )
+        }
+
+        assertTimeoutPreemptively(Duration.ofSeconds(1)) {
+            repeat(80) { world.step() }
+        }
+        assertEquals(80L, world.stepIndex)
     }
 
     private fun worldWith(ids: List<String>): PhysicsWorld {

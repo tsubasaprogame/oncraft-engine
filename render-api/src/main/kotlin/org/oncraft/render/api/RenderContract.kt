@@ -12,6 +12,7 @@ enum class RenderCommandKind {
     START_TURN,
     SET_AUTOPILOT,
     START_COMBAT,
+    END_COMBAT,
     SET_WEAPON_TARGET,
     CLEAR_WEAPON_TARGET,
     REQUEST_LANDING,
@@ -25,6 +26,7 @@ enum class RenderCommandKind {
     ACCEPT_ACTIVITY,
     CHOOSE_ACTIVITY,
     TURN_IN_ACTIVITY,
+    BUY_MARKET_ITEM,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -91,6 +93,8 @@ data class RenderShip(
     val weapons: List<RenderWeapon> = emptyList(),
     @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
     val shieldReductionPercent: Int = 0,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val autopilotTarget: RenderPoint? = null,
 )
 
 data class RenderBody(
@@ -125,6 +129,19 @@ data class RenderInteraction(
     val credits: Long,
     val dialogue: RenderDialogue? = null,
     val activities: List<RenderActivitySummary> = emptyList(),
+    val market: RenderMarket? = null,
+)
+
+data class RenderMarket(
+    val offers: List<RenderMarketOffer> = emptyList(),
+)
+
+data class RenderMarketOffer(
+    val templateId: String,
+    val kind: String,
+    val price: Long,
+    val ownedCount: Int,
+    val canBuy: Boolean,
 )
 
 data class RenderDialogue(
@@ -195,6 +212,7 @@ data class RenderCommand(
     val targetId: String? = null,
     val sessionId: String? = null,
     val choiceId: String? = null,
+    val quantity: Int? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

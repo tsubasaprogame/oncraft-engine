@@ -4,6 +4,7 @@ import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.client.RenderClient
 import java.util.UUID
 import kotlin.math.roundToInt
 import org.lwjgl.glfw.GLFW.GLFW_KEY_1

@@ -299,6 +299,19 @@ class CommandGateTest {
     }
 
     @Test
+    fun `end combat command clears active combat in planning`() {
+        val session = combatSession()
+        session.startCombat("npc-a")
+        val gate = CommandGate()
+        gate.submit(RenderCommand(commandId = "end", kind = RenderCommandKind.END_COMBAT))
+
+        val ack = drain(gate, session).single()
+
+        assertTrue(ack.accepted)
+        assertFalse(session.inCombat)
+    }
+
+    @Test
     fun `clearing one weapon target preserves the other`() {
         // Arrange
         val session = combatSession()
@@ -343,6 +356,25 @@ class CommandGateTest {
         // Assert
         assertTrue(ack.accepted)
         assertEquals(2, session.commandLog.size())
+    }
+
+    @Test
+    fun `market command requires template and positive quantity`() {
+        val gate = CommandGate()
+        val missingTarget = RenderCommand(
+            commandId = "buy-no-target",
+            kind = RenderCommandKind.BUY_MARKET_ITEM,
+            quantity = 1,
+        )
+        val invalidQuantity = RenderCommand(
+            commandId = "buy-zero",
+            kind = RenderCommandKind.BUY_MARKET_ITEM,
+            targetId = "laser_mk1",
+            quantity = 0,
+        )
+
+        assertEquals("INVALID_TARGET_ID", gate.submit(missingTarget)?.code)
+        assertEquals("INVALID_QUANTITY", gate.submit(invalidQuantity)?.code)
     }
 
     @Test
@@ -1362,6 +1394,11 @@ internal fun interactionFixture(
             dialogues = dialogues,
             galaxy = galaxy,
             activityRegistry = activityRegistry,
+            markets = org.oncraft.app.slices.session.MarketSlices(
+                markets = emptyMap(),
+                engine = org.oncraft.market.engine.MarketEngine,
+                playerEngine = playerEngine,
+            ),
         ),
         playerEngine = playerEngine,
         activityRegistry = activityRegistry,

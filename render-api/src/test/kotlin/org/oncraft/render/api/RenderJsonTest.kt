@@ -415,4 +415,34 @@ class RenderJsonTest {
         assertEquals(null, restored.location.facilities.single().hubDialogueId)
         assertEquals(null, restored.location.facilities.single().hubNpcId)
     }
+
+    @Test
+    fun `market command and projection survive schema one json round trip`() {
+        val command = RenderCommand(
+            commandId = "buy-1",
+            kind = RenderCommandKind.BUY_MARKET_ITEM,
+            targetId = "laser_mk1",
+            quantity = 1,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 13,
+            tick = 390,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            interaction = RenderInteraction(
+                credits = 500,
+                market = RenderMarket(
+                    offers = listOf(
+                        RenderMarketOffer("laser_mk1", "MODULE", 100, ownedCount = 2, canBuy = true),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(command, RenderJson.decodeCommand(RenderJson.encode(command)))
+        assertEquals(snapshot, RenderJson.decodeServerMessage(RenderJson.encode(snapshot)))
+        assertEquals(RENDER_SCHEMA_VERSION, command.schemaVersion)
+    }
 }

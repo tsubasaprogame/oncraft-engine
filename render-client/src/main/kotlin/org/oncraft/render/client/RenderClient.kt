@@ -1,4 +1,4 @@
-package org.oncraft.render.lwjgl
+package org.oncraft.render.client
 
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.LimitedLineReader

@@ -4,6 +4,7 @@ import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.client.RenderClient
 
 internal interface ClientCommandTransport {
     fun send(command: RenderCommand)

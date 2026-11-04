@@ -15,6 +15,7 @@ import org.oncraft.activity.model.ConditionType
 import org.oncraft.activity.model.Reward
 import org.oncraft.activity.model.Step
 import org.oncraft.app.dialogue.PlayerDialogueActionApplier
+import org.oncraft.app.slices.session.MarketSlices
 import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.interaction.InteractionSession
 import org.oncraft.app.slices.session.location.LocationTransitionService
@@ -40,6 +41,11 @@ import org.oncraft.event.model.PlanetTookOffEvent
 import org.oncraft.galaxy.engine.GalaxyEngine
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.inventory.model.Inventory
+import org.oncraft.market.engine.MarketEngine
+import org.oncraft.market.model.Market
+import org.oncraft.market.model.MarketKind
+import org.oncraft.market.model.MarketOffer
+import org.oncraft.market.model.MarketTab
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.render.api.CommandAck
@@ -249,9 +255,70 @@ class ExternalInteractionE2ETest {
         }
     }
 
+    @Test
+    fun `real TCP buys one module at earth market and rejects locked module`() = runBlocking {
+        val fixture = Fixture(initialCredits = 500)
+        try {
+            TestClient(fixture.server.localPort).use { client ->
+                client.readSnapshot()
+                val requested = fixture.command(
+                    client,
+                    RenderCommand(commandId = "market-request", kind = RenderCommandKind.REQUEST_LANDING, targetId = PLANET),
+                )
+                assertTrue(requested.ack.accepted)
+                fixture.session.tick(90).getOrThrow()
+                fixture.runtime.publishSnapshot()
+                client.readSnapshot()
+                assertTrue(
+                    fixture.command(
+                        client,
+                        RenderCommand(commandId = "market-land", kind = RenderCommandKind.COMPLETE_LANDING, targetId = PLANET),
+                    ).ack.accepted,
+                )
+                val entered = fixture.command(
+                    client,
+                    RenderCommand(commandId = "market-enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = EARTH_MARKET),
+                )
+                assertEquals(EARTH_MARKET, entered.snapshot.location.facilityId)
+                assertEquals(0, entered.snapshot.interaction?.market?.offers?.first()?.ownedCount)
+
+                val bought = fixture.command(
+                    client,
+                    RenderCommand(
+                        commandId = "market-buy",
+                        kind = RenderCommandKind.BUY_MARKET_ITEM,
+                        targetId = "laser_mk1",
+                        quantity = 1,
+                    ),
+                )
+                assertTrue(bought.ack.accepted)
+                assertEquals(400, bought.snapshot.interaction?.credits)
+                assertEquals(1, bought.snapshot.interaction?.market?.offers?.first()?.ownedCount)
+                assertEquals(1, fixture.player().inventory.totalCount("laser_mk1"))
+
+                val rejected = fixture.commandWithoutSnapshot(
+                    client,
+                    RenderCommand(
+                        commandId = "market-buy-locked",
+                        kind = RenderCommandKind.BUY_MARKET_ITEM,
+                        targetId = "laser_mk2",
+                        quantity = 1,
+                    ),
+                )
+                assertFalse(rejected.accepted)
+                assertEquals("DOMAIN_REJECTED", rejected.code)
+                assertTrue(rejected.message.orEmpty().contains("Locked"))
+                fixture.runtime.publishSnapshot()
+                assertEquals(400, client.readSnapshot().interaction?.credits)
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
     private data class Exchange(val ack: CommandAck, val snapshot: RenderSnapshot)
 
-    private class Fixture {
+    private class Fixture(initialCredits: Long = 0) {
         val events = InMemoryEventStore()
         private val eventBus = InMemoryEventBus(events)
         val session: SystemSession
@@ -336,6 +403,7 @@ class ExternalInteractionE2ETest {
                                 hubDialogueId = DIALOGUE,
                                 hubNpcId = NPC,
                             ),
+                            Facility(EARTH_MARKET, "Market", FacilityType.MARKET),
                         ),
                     ),
                 ),
@@ -355,8 +423,32 @@ class ExternalInteractionE2ETest {
             }
             playerEngine = PlayerEngine(
                 PLAYER,
-                PlayerState.Active(playerId = PLAYER, credits = 0, inventory = Inventory.EMPTY),
+                PlayerState.Active(
+                    playerId = PLAYER,
+                    credits = initialCredits,
+                    inventory = Inventory.EMPTY,
+                    ship = ShipInstance(PLAYER, "scout", hullId = "hull_mk1"),
+                ),
                 eventBus,
+            )
+            val markets = MarketSlices(
+                markets = mapOf(
+                    EARTH_MARKET to Market(
+                        facilityId = EARTH_MARKET,
+                        tabs = listOf(
+                            MarketTab(
+                                id = "modules",
+                                labelKey = "Modules",
+                                offers = listOf(
+                                    MarketOffer(MarketKind.MODULE, "laser_mk1", price = 100),
+                                    MarketOffer(MarketKind.MODULE, "laser_mk2", price = 200, minTier = "mk2"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                engine = MarketEngine,
+                playerEngine = playerEngine,
             )
             activities = ActivitySlices(
                 engine = ActivityEngine(activityRegistry, emptyMap()),
@@ -407,6 +499,7 @@ class ExternalInteractionE2ETest {
                 dialogues = dialogues,
                 galaxy = galaxy,
                 activityRegistry = activityRegistry,
+                markets = markets,
             )
             gate = CommandGate(
                 locationTransitions = LocationTransitionService(galaxy, transitionMutex) { session },
@@ -490,6 +583,7 @@ class ExternalInteractionE2ETest {
         const val SYSTEM = "sol"
         const val PLANET = "earth"
         const val FACILITY = "hub"
+        const val EARTH_MARKET = "earth_market"
         const val DIALOGUE = "hub-dialogue"
         const val NPC = "hub-npc"
         const val QUEST = "quest"

@@ -112,6 +112,7 @@ class CommandGate(
                                 }
                             }
                             RenderCommandKind.START_COMBAT -> session.startCombat(command.targetId!!)
+                            RenderCommandKind.END_COMBAT -> session.endCombat()
                             RenderCommandKind.SET_WEAPON_TARGET ->
                                 session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
                             RenderCommandKind.CLEAR_WEAPON_TARGET ->
@@ -238,6 +239,8 @@ class CommandGate(
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
             command.kind in TARGET_COMMANDS && command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
+            command.kind == RenderCommandKind.BUY_MARKET_ITEM && (command.quantity ?: 0) <= 0 ->
+                "INVALID_QUANTITY"
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
@@ -270,6 +273,7 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
+            RenderCommandKind.BUY_MARKET_ITEM,
         )
         val SESSION_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
@@ -285,6 +289,7 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
+            RenderCommandKind.BUY_MARKET_ITEM,
         ) - setOf(RenderCommandKind.TAKEOFF, RenderCommandKind.LEAVE_FACILITY)
     }
 }
