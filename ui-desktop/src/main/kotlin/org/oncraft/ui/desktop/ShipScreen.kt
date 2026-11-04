@@ -387,7 +387,7 @@ fun ShipScreen(
                 Text("Характеристики", color = Color(0xFFB0BEC5), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 StatRow("Корпус", "${ship.hullHp} / ${ship.maxHullHp}")
-                StatRow("Щит", "${ship.shieldHp} / ${ship.maxShieldHp}")
+                StatRow("Щит", "${ship.stats["shieldReduction"] ?: 0} %")
                 StatRow("Топливо", "${ship.fuel} / ${ship.maxFuel}")
                 StatRow("Трюм", "${ship.cargoCapacity}")
                 StatRow("Скорость", "${ship.speed}")

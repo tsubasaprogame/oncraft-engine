@@ -75,6 +75,9 @@ import org.oncraft.tick.model.TimeScale
 import org.oncraft.audio.AudioEngine
 import org.oncraft.audio.AudioLifecycle
 import org.oncraft.event.model.EventListener
+import org.oncraft.ui.desktop.combat.CombatHitSound
+import org.oncraft.ui.desktop.combat.resolveCombatHitFeedback
+import org.oncraft.ui.desktop.combat.syncCombatTargetBaseline
 import org.oncraft.ui.desktop.dialogue.DialogueHost
 import org.oncraft.ui.desktop.input.cameraKeySignal
 import org.oncraft.ui.desktop.input.installKeyboardDispatcher
@@ -762,26 +765,31 @@ private fun OnCraftApp(
                     worldState.combatWaypoint = wp
                 }
                 val tgt = sysSnap.combatState?.plans?.get(sysSnap.playerShipId)?.target
+                val targetShip = tgt?.let { sysSnap.state.findShip(it) }
+                worldState.combatTargetHp = syncCombatTargetBaseline(
+                    previousTargetId = worldState.combatTarget,
+                    previousTargetHp = worldState.combatTargetHp,
+                    currentTargetId = tgt,
+                    currentTargetHp = targetShip?.ship?.hullHp,
+                )
                 if (tgt != worldState.combatTarget) {
                     worldState.combatTarget = tgt
                 }
                 val shots = sysSnap.combatState?.lastShots ?: emptyList()
                 if (shots != worldState.combatShots) {
                     worldState.combatShots = shots
-                    val targetId = sysSnap.combatState?.plans?.get(sysSnap.playerShipId)?.target
-                    val newDmg = if (targetId != null) {
-                        shots.filter { it.targetId == targetId }.sumOf { it.damage }
-                    } else 0
-                    if (newDmg > 0) {
-                        worldState.combatLastDamage = newDmg
-                        val targetShip = targetId?.let { sysSnap.state.findShip(it) }
-                        val prevHp = worldState.combatTargetHp
-                        val hullLost = targetShip != null && prevHp != null &&
-                            targetShip.ship.hullHp < prevHp.first
-                        worldState.damagePopupIsShield = !hullLost
+                    val feedback = resolveCombatHitFeedback(
+                        previousHullHp = worldState.combatTargetHp,
+                        currentHullHp = targetShip?.ship?.hullHp,
+                    )
+                    worldState.combatLastDamage = feedback.hullDamage
+                    if (feedback.hullDamage > 0) {
                         worldState.damageEventCounter++
-                    } else {
-                        worldState.combatLastDamage = 0
+                    }
+                    when (feedback.sound) {
+                        CombatHitSound.EXPLOSION -> AudioEngine.play("audio/combat/explosion.wav")
+                        CombatHitSound.HIT -> AudioEngine.play("audio/combat/hit.wav")
+                        null -> Unit
                     }
 
                     // c.3.4 / TD-109c fix: звук выстрела — по одному в свой момент.
@@ -800,32 +808,8 @@ private fun OnCraftApp(
                     }
                     worldState.combatShotsPlayedCount = shots.count { it.shooterId == sysSnap.playerShipId }
 
-                    // c.3.4: звук попадания/взрыва по цели.
-                    if (targetId != null) {
-                        val targetShip = sysSnap.state.findShip(targetId)
-                        if (targetShip != null) {
-                            val currentHp = targetShip.ship.hullHp to targetShip.ship.shieldHp
-                            val prevHp = worldState.combatTargetHp
-                            if (prevHp != null && prevHp != currentHp) {
-                                val hpLost = (prevHp.first - currentHp.first) + (prevHp.second - currentHp.second)
-                                if (hpLost > 0) {
-                                    val justDied = prevHp.first > 0 && currentHp.first <= 0
-                                    val shieldJustBroke = prevHp.second > 0 && currentHp.second <= 0
-                                    when {
-                                        justDied -> AudioEngine.play("audio/combat/explosion.wav")
-                                        shieldJustBroke -> AudioEngine.play("audio/combat/shield_down.wav")
-                                        currentHp.first < prevHp.first -> AudioEngine.play("audio/combat/hit.wav")
-                                        else -> { /* щит поглотил — тихо */ }
-                                    }
-                                }
-                            }
-                            worldState.combatTargetHp = currentHp
-                        } else {
-                            worldState.combatTargetHp = null
-                        }
-                    } else {
-                        worldState.combatTargetHp = null
-                    }
+                    // Базовая линия следующего снапшота — только HP корпуса.
+                    worldState.combatTargetHp = targetShip?.ship?.hullHp
 
                     // Если игрок больше не стрелял в этом ходу — обнулим счётчик для следующего RESOLVING.
                     if (sysSnap.combatState?.isResolving != true) {

@@ -88,14 +88,11 @@ internal class SystemViewState {
     /** Выстрелы текущего разрешения хода — для отрисовки траекторий. */
     var combatShots: List<Shot> by mutableStateOf(emptyList())
 
-    /** Последний полученный урон игроком — для всплывашки. */
+    /** Последний фактический урон корпуса цели — для всплывашки. */
     var combatLastDamage: Int by mutableStateOf(0)
 
     /** Счётчик событий урона: инкремент запускает анимацию всплывашки. */
     var damageEventCounter: Int by mutableStateOf(0)
-
-    /** true — урон пришёл в щит (синий), false — в корпус (красный). */
-    var damagePopupIsShield: Boolean by mutableStateOf(false)
 
     /** Сколько выстрелов игрока уже озвучено — чтобы не дублировать звук. */
     var combatShotsPlayedCount: Int by mutableStateOf(0)
@@ -111,8 +108,8 @@ internal class SystemViewState {
      */
     var volleyElapsedTicks: Float by mutableStateOf(Float.MAX_VALUE)
 
-    /** HP цели (hull, shield). null — цели нет. */
-    var combatTargetHp: Pair<Int, Int>? by mutableStateOf(null)
+    /** HP корпуса цели в предыдущем снапшоте. null — базовой линии нет. */
+    var combatTargetHp: Int? by mutableStateOf(null)
 
     /** Автопродолжение ходов: при true ход запускается сам после завершения. */
     var autoContinue: Boolean by mutableStateOf(false)
