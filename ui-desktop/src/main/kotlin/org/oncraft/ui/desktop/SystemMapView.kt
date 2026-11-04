@@ -128,6 +128,9 @@ private const val SHOT_ANIM_TICKS = 9f
 private fun volleyTotalTicks(shots: List<org.oncraft.combat.model.Shot>): Float =
     (shots.maxOfOrNull { it.delayTicks } ?: 0).toFloat()
 
+internal fun hitFlashRestartKey(damageEventCounter: Int, combatLastDamage: Int): Pair<Int, Int> =
+    damageEventCounter to combatLastDamage
+
 /** TD-65 §2.5: текст тултипа по id, когда объект уже зафиксирован. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -154,7 +157,6 @@ fun SystemMapView(
     takeoffActive: Boolean = false,
     combatLastDamage: Int = 0,
     damageEventCounter: Int = 0,
-    damagePopupIsShield: Boolean = false,
     autoContinue: Boolean = false,
     onToggleAutoContinue: (Boolean) -> Unit = {},
     worldPhase: org.oncraft.session.api.WorldPhase = org.oncraft.session.api.WorldPhase.PLANNING,
@@ -259,7 +261,7 @@ fun SystemMapView(
     var hitFlashProgress by remember {
         mutableStateOf(1f)
     }
-    androidx.compose.runtime.LaunchedEffect(combatLastDamage) {
+    androidx.compose.runtime.LaunchedEffect(hitFlashRestartKey(damageEventCounter, combatLastDamage)) {
         if (combatLastDamage > 0) {
             hitFlashProgress = 0f
             val startNs = System.nanoTime()
@@ -1379,11 +1381,8 @@ fun SystemMapView(
                     val p = hitFlashProgress
                     val r = 8f + p * 24f
                     val alpha = (1f - p).coerceIn(0f, 1f)
-                    // Цвет: синий если щит ещё жив, красный если hull.
-                    val ringColor = if (targetShip.ship.shieldHp > 0)
-                        Color(0xFF42A5F5).copy(alpha = alpha)
-                    else
-                        Color(0xFFFF5252).copy(alpha = alpha)
+                    // Вспышка запускается только фактическим уроном корпуса.
+                    val ringColor = Color(0xFFFF5252).copy(alpha = alpha)
                     drawCircle(
                         color = ringColor,
                         radius = r,
@@ -1616,7 +1615,7 @@ fun SystemMapView(
                 val fontSp = (14f + ps * 0.6f).coerceIn(12f, 36f)
                 val shiftRight = 22f
                 val shiftUp = 6f
-                val popupColor = if (damagePopupIsShield) Color(0xFF42A5F5) else Color(0xFFFF5252)
+                val popupColor = Color(0xFFFF5252)
                 Text(
                     text = damagePopupText,
                     style = TextStyle(

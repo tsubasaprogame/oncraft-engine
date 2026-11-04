@@ -57,6 +57,7 @@ internal fun ShipScreenTestHost(
         hullId = "hull_mk1",
         hullHp = 200, maxHullHp = 200, shieldHp = 100, maxShieldHp = 100,
         fuel = 20.0, maxFuel = 20.0, cargoCapacity = 200, speed = 1,
+        stats = mapOf("shieldReduction" to 35, "hullArmor" to 2),
         slots = listOf(
             Slot(type = SlotType.WEAPON, index = 0, x = -1, y = 0, moduleId = "laser_mk1"),
             Slot(type = SlotType.WEAPON, index = 1, x = 1, y = 0, moduleId = "laser_mk1"),
