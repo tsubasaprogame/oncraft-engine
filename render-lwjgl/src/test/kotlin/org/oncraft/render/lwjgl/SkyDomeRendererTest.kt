@@ -1,0 +1,95 @@
+package org.oncraft.render.lwjgl
+
+import org.joml.Matrix4f
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.lwjgl.glfw.GLFW.*
+import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL33C.*
+import org.lwjgl.system.MemoryUtil
+import java.nio.ByteBuffer
+import kotlin.test.*
+
+class SkyDomeRendererTest {
+    @Test
+    fun `panorama is identical from different camera translations`() = withGl {
+        SkyDomeRenderer.forTesting(rgba(), rgba(), rgba()).use { sky ->
+            val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
+            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 120L)
+            val first = readPixels()
+            assertTrue(first.any { it.toInt() != 0 })
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            val moved = Matrix4f().lookAt(100f, 50f, -75f, 100f, 50f, -76f, 0f, 1f, 0f)
+            sky.draw(moved, projection, StarfieldOptions(), tick = 120L)
+            assertContentEquals(first, readPixels())
+            assertTrue(glIsEnabled(GL_DEPTH_TEST))
+            val vao = sky.vao
+            val panorama = sky.texture
+            val nebula0 = sky.nebulaTexture0
+            val nebula1 = sky.nebulaTexture1
+            val program = sky.program
+            sky.close()
+            assertFalse(glIsVertexArray(vao))
+            assertFalse(glIsTexture(panorama))
+            assertFalse(glIsTexture(nebula0))
+            assertFalse(glIsTexture(nebula1))
+            assertFalse(glIsProgram(program))
+            assertEquals(GL_NO_ERROR, glGetError())
+        }
+    }
+
+    @Test
+    fun `nebula animation is deterministic and follows game ticks`() = withGl {
+        SkyDomeRenderer.forTesting(rgba(), rgba(), rgba()).use { sky ->
+            val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
+            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 0L)
+            val initial = readPixels()
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 3600L)
+            val animated = readPixels()
+            assertFalse(initial.contentEquals(animated))
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 3600L)
+            assertContentEquals(animated, readPixels())
+            assertEquals(GL_NO_ERROR, glGetError())
+        }
+    }
+
+    @Test
+    fun `missing panorama and disabled sky are safe no ops`() = withGl {
+        SkyDomeRenderer.forTesting(null).use { sky ->
+            sky.draw(Matrix4f(), Matrix4f(), StarfieldOptions())
+            sky.draw(Matrix4f(), Matrix4f(), StarfieldOptions(skyEnabled = false))
+            assertTrue(readPixels().all { it.toInt() == 0 })
+            assertEquals(GL_NO_ERROR, glGetError())
+        }
+    }
+
+    private fun withGl(block: () -> Unit) {
+        assumeTrue(glfwInit())
+        glfwDefaultWindowHints(); glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3)
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
+        val window = glfwCreateWindow(64, 64, "sky-test", 0L, 0L)
+        if (window == 0L) glfwTerminate(); assumeTrue(window != 0L)
+        try {
+            glfwMakeContextCurrent(window); GL.createCapabilities()
+            glViewport(0, 0, 64, 64); glEnable(GL_DEPTH_TEST); glClearColor(0f, 0f, 0f, 0f)
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            block()
+        } finally { glfwDestroyWindow(window); glfwTerminate() }
+    }
+
+    private fun rgba(): ByteBuffer = MemoryUtil.memAlloc(16).apply {
+        intArrayOf(255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255).forEach { put(it.toByte()) }
+        flip()
+    }
+
+    private fun readPixels(): ByteArray {
+        val pixels = MemoryUtil.memAlloc(64 * 64 * 4)
+        return try {
+            glReadPixels(0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, pixels)
+            ByteArray(pixels.remaining()).apply { pixels.get(this) }
+        } finally { MemoryUtil.memFree(pixels) }
+    }
+}

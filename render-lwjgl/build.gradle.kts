@@ -11,6 +11,8 @@ val glOnlyClasses = listOf(
     "**/LocationGlOverlay*",
     "**/InteractionGlOverlay*",
     "**/LwjglMain*",
+    "**/StarfieldRenderer*",
+    "**/SkyDomeRenderer*",
 )
 
 tasks.jacocoTestReport {
@@ -59,6 +61,12 @@ tasks.named<JavaExec>("run") {
         "oncraft.render.vsync",
         "oncraft.render.maxP95Ms",
         "oncraft.render.theme",
+        "oncraft.render.stars",
+        "oncraft.render.sky",
+        "oncraft.render.starBrightness",
+        "oncraft.render.starSaturation",
+        "oncraft.render.starGlow",
+        "oncraft.render.starParallax",
     ).forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }

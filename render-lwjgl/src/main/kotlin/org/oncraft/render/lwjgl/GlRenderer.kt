@@ -98,6 +98,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val lightDirectionLocation: Int
     private val shipViewProjectionLocation: Int
     private val shipLightDirectionLocation: Int
+    private val starfieldOptions = RenderOptions.starfield(System::getProperty)
+    private var skyDome: SkyDomeRenderer? = null
     private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
         FrameBenchmark(
             p95LimitNanos = RenderOptions.p95LimitNanos(System.getProperty("oncraft.render.maxP95Ms")),
@@ -132,11 +134,12 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             glEnable(GL_DEPTH_TEST)
             program = createProgram("render/basic.vert")
             shipProgram = createProgram("render/instanced.vert")
-            instancedCube = InstancedMesh(Mesh.cube())
+            instancedCube = InstancedMesh(Mesh.ship())
             sphere = GpuMesh(Mesh.sphere())
             combatOverlay = CombatGlOverlay()
             locationOverlay = LocationGlOverlay()
             interactionOverlay = InteractionGlOverlay()
+            skyDome = SkyDomeRenderer.fromResources()
             modelLocation = uniformLocation(program, "uModel")
             normalMatrixLocation = uniformLocation(program, "uNormalMatrix")
             mvpLocation = uniformLocation(program, "uMvp")
@@ -146,6 +149,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             shipLightDirectionLocation = uniformLocation(shipProgram, "uLightDirection")
             glfwShowWindow(window)
         } catch (failure: Throwable) {
+            skyDome?.close()
             glfwFreeCallbacks(window)
             glfwDestroyWindow(window)
             glfwTerminate()
@@ -185,13 +189,15 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             val target = snapshot.ships.firstOrNull { it.player }
                 ?.let { Vector3f(it.position.x / SceneGeometry.WORLD_SCALE, 0f, -it.position.y / SceneGeometry.WORLD_SCALE) }
                 ?: Vector3f()
-            val viewProjection = Matrix4f(camera.projection(width[0].toFloat() / height[0]))
-                .mul(camera.view(target))
+            val view = camera.view(target)
+            val projection = camera.projection(width[0].toFloat() / height[0])
+            val viewProjection = Matrix4f(projection).mul(view)
             glUseProgram(program)
             glUniform3f(lightDirectionLocation, -0.45f, -1f, -0.3f)
 
             when (snapshot.location.kind) {
                 RenderLocationKind.SPACE -> {
+                    skyDome?.draw(view, projection, starfieldOptions, snapshot.tick)
                     snapshot.bodies.forEach { body ->
                         val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f)
                         val color = when (body.kind) {
@@ -267,6 +273,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     override fun close() {
         if (closed) return
         closed = true
+        skyDome?.close()
         interactionOverlay.close()
         locationOverlay.close()
         combatOverlay.close()
