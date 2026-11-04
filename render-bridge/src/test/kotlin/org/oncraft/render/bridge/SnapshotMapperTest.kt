@@ -101,6 +101,40 @@ class SnapshotMapperTest {
     }
 
     @Test
+    fun `maps jump points with deterministic order and exact destinations`() {
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(id = "player", templateId = "scout"),
+            coordinates = Coordinates(10, 20),
+        )
+        val session = SystemSession(
+            map = StarSystem(
+                id = "sol",
+                jumpPoints = listOf(
+                    org.oncraft.space.model.JumpPoint("jp_sirius", "sirius", Coordinates(800, 200), 25),
+                    org.oncraft.space.model.JumpPoint("jp_ac", "alpha_centauri", Coordinates(900, 100), 20),
+                ),
+            ),
+            playerShipId = player.shipId,
+            initialState = SystemState("sol", mapOf(player.shipId to player)),
+        )
+
+        val snapshot = SnapshotMapper().map(session)
+
+        assertEquals(
+            listOf(
+                org.oncraft.render.api.RenderJumpPoint(
+                    "jp_ac", "alpha_centauri", RenderPoint(900f, 100f), 20f,
+                ),
+                org.oncraft.render.api.RenderJumpPoint(
+                    "jp_sirius", "sirius", RenderPoint(800f, 200f), 25f,
+                ),
+            ),
+            snapshot.jumpPoints,
+        )
+    }
+
+    @Test
     fun `maps authoritative autopilot target for player ship`() {
         val player = ShipInSpace(
             shipId = "player",

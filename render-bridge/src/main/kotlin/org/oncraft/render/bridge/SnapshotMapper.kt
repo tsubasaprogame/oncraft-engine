@@ -6,6 +6,7 @@ import org.oncraft.render.api.RenderBody
 import org.oncraft.render.api.RenderBodyKind
 import org.oncraft.render.api.RenderCombat
 import org.oncraft.render.api.RenderInteraction
+import org.oncraft.render.api.RenderJumpPoint
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderLocationKind
@@ -166,6 +167,17 @@ class SnapshotMapper(
                 pendingLanding = pendingLanding,
             ),
             interaction = interaction,
+            jumpPoints = session.map.jumpPoints.sortedBy { it.id }.map { jumpPoint ->
+                RenderJumpPoint(
+                    id = jumpPoint.id,
+                    targetSystemId = jumpPoint.targetSystemId,
+                    position = RenderPoint(
+                        jumpPoint.coordinates.x.toFloat(),
+                        jumpPoint.coordinates.y.toFloat(),
+                    ),
+                    radius = jumpPoint.radius.toFloat(),
+                )
+            },
         )
     }
 }

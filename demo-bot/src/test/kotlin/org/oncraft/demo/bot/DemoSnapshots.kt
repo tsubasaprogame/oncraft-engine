@@ -8,6 +8,7 @@ import org.oncraft.render.api.RenderChoice
 import org.oncraft.render.api.RenderCombat
 import org.oncraft.render.api.RenderDialogue
 import org.oncraft.render.api.RenderInteraction
+import org.oncraft.render.api.RenderJumpPoint
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShip
@@ -20,22 +21,25 @@ import org.oncraft.render.api.RenderWorldPhase
 internal fun demoSnapshot(
     sequence: Long = 1,
     tick: Long = sequence * 10,
+    systemId: String = "sol",
     ships: List<RenderShip> = listOf(demoPlayer(), demoNpc()),
     bodies: List<RenderBody> = listOf(demoEarth()),
     worldPhase: RenderWorldPhase = RenderWorldPhase.PLANNING,
     combat: RenderCombat? = null,
     location: RenderLocation = RenderLocation(),
     interaction: RenderInteraction? = null,
+    jumpPoints: List<RenderJumpPoint> = emptyList(),
 ) = RenderSnapshot(
     sequence = sequence,
     tick = tick,
-    systemId = "sol",
+    systemId = systemId,
     worldPhase = worldPhase,
     ships = ships,
     bodies = bodies,
     combat = combat,
     location = location,
     interaction = interaction,
+    jumpPoints = jumpPoints,
 )
 
 internal fun demoPlayer(

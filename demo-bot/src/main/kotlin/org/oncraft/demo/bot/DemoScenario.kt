@@ -24,6 +24,7 @@ class DemoScenario(
         runActivity()
         runMarket()
         runReturn()
+        runHyperjump()
     }
 
     fun runFlight() {
@@ -425,6 +426,94 @@ class DemoScenario(
             it.location.kind == RenderLocationKind.SPACE
         }
         journal.transition(DemoStage.RETURN, "Returned to space", space.tick)
+    }
+
+    fun runHyperjump() {
+        val initial = transport.latestSnapshot() ?: waiter.await(
+            DemoStage.HYPERJUMP,
+            "initial hyperjump snapshot",
+            stageTimeout,
+        ) { true }
+        val destination = initial.jumpPoints.minWithOrNull(
+            compareBy<org.oncraft.render.api.RenderJumpPoint> { it.targetSystemId }.thenBy { it.id },
+        ) ?: fail(DemoStage.HYPERJUMP, "No hyperjump destination is available")
+
+        jumpTo(destination.targetSystemId)
+        jumpTo(initial.systemId)
+    }
+
+    private fun jumpTo(targetSystemId: String) {
+        var current = transport.latestSnapshot() ?: waiter.await(
+            DemoStage.HYPERJUMP,
+            "snapshot before $targetSystemId",
+            stageTimeout,
+        ) { true }
+        val sourceSystemId = current.systemId
+        val jumpPoint = current.jumpPoints.firstOrNull { it.targetSystemId == targetSystemId }
+            ?: fail(DemoStage.HYPERJUMP, "No jump point leads from $sourceSystemId to $targetSystemId")
+
+        if (!current.isInside(jumpPoint)) {
+            commander.call(
+                DemoStage.HYPERJUMP,
+                RenderCommandKind.SET_AUTOPILOT,
+                x = jumpPoint.position.x.toInt(),
+                y = jumpPoint.position.y.toInt(),
+            )
+            var travelTurns = 0
+            while (!current.isInside(jumpPoint)) {
+                if (current.worldPhase != RenderWorldPhase.PLANNING) {
+                    current = waiter.await(DemoStage.HYPERJUMP, "jump point approach", stageTimeout) {
+                        it.isInside(jumpPoint) || it.worldPhase == RenderWorldPhase.PLANNING
+                    }
+                    continue
+                }
+                if (travelTurns >= MAX_TRAVEL_TURNS) {
+                    fail(DemoStage.HYPERJUMP, "Jump point was not reached within $MAX_TRAVEL_TURNS turns")
+                }
+                commander.call(DemoStage.HYPERJUMP, RenderCommandKind.START_TURN)
+                travelTurns++
+                current = waiter.await(DemoStage.HYPERJUMP, "jump point approach", stageTimeout) {
+                    it.sequence > current.sequence &&
+                        (it.isInside(jumpPoint) || it.worldPhase == RenderWorldPhase.PLANNING)
+                }
+            }
+        }
+        if (current.worldPhase != RenderWorldPhase.PLANNING) {
+            current = waiter.await(DemoStage.HYPERJUMP, "PLANNING before hyperjump", stageTimeout) {
+                it.worldPhase == RenderWorldPhase.PLANNING
+            }
+        }
+
+        commander.call(DemoStage.HYPERJUMP, RenderCommandKind.HYPERJUMP, targetId = targetSystemId)
+        val arrived = waiter.await(DemoStage.HYPERJUMP, "arrival in $targetSystemId", stageTimeout) {
+            it.systemId == targetSystemId && it.location.kind == RenderLocationKind.SPACE &&
+                it.playerOrNull() != null
+        }
+        val arrivalPoint = arrived.jumpPoints.firstOrNull { it.targetSystemId == sourceSystemId }
+            ?: fail(DemoStage.HYPERJUMP, "No return jump point in $targetSystemId leads to $sourceSystemId")
+        if (!arrived.isInside(arrivalPoint)) {
+            fail(DemoStage.HYPERJUMP, "Arrival in $targetSystemId is outside the return jump point")
+        }
+        journal.transition(
+            DemoStage.HYPERJUMP,
+            "Hyperjump confirmed",
+            arrived.tick,
+            fields = mapOf(
+                "fromSystemId" to sourceSystemId,
+                "toSystemId" to targetSystemId,
+                "arrivalJumpPointId" to arrivalPoint.id,
+                "position" to arrived.playerOrNull()!!.position.toString(),
+            ),
+        )
+    }
+
+    private fun RenderSnapshot.isInside(
+        jumpPoint: org.oncraft.render.api.RenderJumpPoint,
+    ): Boolean {
+        val player = playerOrNull() ?: return false
+        val dx = player.position.x - jumpPoint.position.x
+        val dy = player.position.y - jumpPoint.position.y
+        return kotlin.math.hypot(dx, dy) <= jumpPoint.radius
     }
 
     private val stateChanges = StateChangeLogger(journal)

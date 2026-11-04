@@ -17,7 +17,7 @@ fun main() {
                 ).run()
             }
         }
-        result.onSuccess { journal.pass(stages = 7) }
+        result.onSuccess { journal.pass(stages = 8) }
             .onFailure { journal.fail(it) }
         result.isFailure
     }
