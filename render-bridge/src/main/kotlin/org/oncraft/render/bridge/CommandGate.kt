@@ -20,6 +20,7 @@ class CommandGate(
     private val interactionBoundary: InteractionBoundary? = null,
     private val completedRetention: Int = 1024,
     private val pendingRetention: Int = 1024,
+    private val hyperjumpBoundary: HyperjumpBoundary? = null,
 ) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
@@ -96,6 +97,8 @@ class CommandGate(
                         session.worldPhase != WorldPhase.PLANNING ->
                         rejection(command.commandId, "INVALID_WORLD_PHASE")
 
+                    command.kind == RenderCommandKind.HYPERJUMP -> drainHyperjump(command)
+
                     command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
 
                     command.kind in INTERACTION_COMMANDS -> drainInteraction(command)
@@ -153,6 +156,11 @@ class CommandGate(
             interactionCommandIds -= eldest.key
             locationState.releaseCompletion(eldest.key)
         }
+    }
+
+    private suspend fun drainHyperjump(command: RenderCommand): CommandAck {
+        val handler = hyperjumpBoundary ?: return rejection(command.commandId, "HYPERJUMP_UNAVAILABLE")
+        return resultAck(command.commandId, handler.jump(command.targetId!!))
     }
 
     private suspend fun drainInteraction(command: RenderCommand): CommandAck {
@@ -260,6 +268,7 @@ class CommandGate(
 
     private companion object {
         val LOCATION_COMMANDS = setOf(
+            RenderCommandKind.HYPERJUMP,
             RenderCommandKind.REQUEST_LANDING,
             RenderCommandKind.COMPLETE_LANDING,
             RenderCommandKind.TAKEOFF,

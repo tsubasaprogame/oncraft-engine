@@ -44,9 +44,16 @@ fun main() = runBlocking {
         activityRegistry = root.registry.activity,
         markets = root.session.marketSlices,
     )
+    val hyperjumpBoundary = HyperjumpBoundary(
+        initialSession = session,
+        galaxy = root.domain.galaxyEngine,
+        sessionLoader = root.session.sessionLoader,
+        dematerializeSystem = root.session::dematerializeSystem,
+    )
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
         interactionBoundary = interactionBoundary,
+        hyperjumpBoundary = hyperjumpBoundary,
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
@@ -69,6 +76,7 @@ fun main() = runBlocking {
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
         interactionProvider = interactionBoundary,
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
+        hyperjumpBoundary = hyperjumpBoundary,
     )
     startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
     server.start()
@@ -76,7 +84,7 @@ fun main() = runBlocking {
 
     val timeScale = configuredTimeScale()
     val loop = GameLoop(
-        tickSource = { root.session.sessionLoader(systemId) },
+        tickSource = { hyperjumpBoundary.currentSession },
         isPaused = { false },
         timeScale = { timeScale },
         onTick = {},

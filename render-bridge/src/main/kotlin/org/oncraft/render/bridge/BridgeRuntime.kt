@@ -6,13 +6,14 @@ import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.session.api.FlightSession
 
 class BridgeRuntime(
-    private val session: FlightSession,
+    private var session: FlightSession,
     private val mapper: SnapshotMapper,
     private val gate: CommandGate,
     private val server: RenderTcpServer,
     private val locationProvider: LocationSnapshotProvider? = null,
     private val interactionProvider: InteractionBoundary? = null,
     private val snapshotTransform: (RenderSnapshot) -> RenderSnapshot = { it },
+    private val hyperjumpBoundary: HyperjumpBoundary? = null,
 ) {
     private var locationRefreshRetry = false
     private var interactionRefreshRetry = false
@@ -60,6 +61,7 @@ class BridgeRuntime(
         val interactionBefore = interactionProvider?.current()
         val interactionRetried = interactionRefreshRetry
         val acknowledgements = gate.drain(session)
+        hyperjumpBoundary?.let { session = it.currentSession }
         acknowledgements.forEach(server::sendAck)
         val pendingChanged = publishedLocationRevision != gate.locationRevision()
         val acceptedLocation = acknowledgements.any {

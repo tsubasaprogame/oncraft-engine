@@ -41,6 +41,32 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `jump points and hyperjump command survive json round trip`() {
+        val snapshot = RenderSnapshot(
+            sequence = 5,
+            tick = 120,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            jumpPoints = listOf(
+                RenderJumpPoint("jp_ac", "alpha_centauri", RenderPoint(900f, 100f), 20f),
+            ),
+        )
+        val command = RenderCommand(
+            commandId = "jump-1",
+            kind = RenderCommandKind.HYPERJUMP,
+            targetId = "alpha_centauri",
+        )
+
+        val restoredSnapshot = RenderJson.decodeServerMessage(RenderJson.encode(snapshot))
+        val restoredCommand = RenderJson.decodeCommand(RenderJson.encode(command))
+
+        assertEquals(snapshot, restoredSnapshot)
+        assertEquals(command, restoredCommand)
+    }
+
+    @Test
     fun `command and acknowledgement survive json round trip`() {
         // Arrange
         val command = RenderCommand(commandId = "cmd-1", kind = RenderCommandKind.SET_AUTOPILOT, x = 20, y = 30)

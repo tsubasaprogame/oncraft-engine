@@ -8,4 +8,5 @@ enum class DemoStage {
     ACTIVITY,
     MARKET,
     RETURN,
+    HYPERJUMP,
 }

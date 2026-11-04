@@ -600,10 +600,119 @@ class DemoScenarioTest {
     }
 
     @Test
-    fun `full run executes all seven stages in order`() {
+    fun `hyperjump approaches the zone and returns to the original system`() {
+        val solJump = org.oncraft.render.api.RenderJumpPoint(
+            "jp_ac", "alpha_centauri", RenderPoint(50f, 0f), 20f,
+        )
+        val alphaJump = org.oncraft.render.api.RenderJumpPoint(
+            "jp_sol", "sol", RenderPoint(100f, 900f), 20f,
+        )
+        val transport = ScriptedTransport(
+            initialSnapshot = demoSnapshot(jumpPoints = listOf(solJump)),
+            snapshots = mutableListOf(
+                demoSnapshot(
+                    sequence = 2,
+                    ships = listOf(demoPlayer(position = RenderPoint(50f, 0f))),
+                    jumpPoints = listOf(solJump),
+                ),
+                demoSnapshot(
+                    sequence = 3,
+                    systemId = "alpha_centauri",
+                    ships = listOf(demoPlayer(position = RenderPoint(100f, 900f))),
+                    jumpPoints = listOf(alphaJump),
+                ),
+                demoSnapshot(
+                    sequence = 4,
+                    ships = listOf(demoPlayer(position = RenderPoint(50f, 0f))),
+                    jumpPoints = listOf(solJump),
+                ),
+            ),
+        )
+
+        withScenario(transport, "hyperjump-round-trip") { it.runHyperjump() }
+
+        assertEquals(
+            listOf(
+                RenderCommandKind.SET_AUTOPILOT,
+                RenderCommandKind.START_TURN,
+                RenderCommandKind.HYPERJUMP,
+                RenderCommandKind.HYPERJUMP,
+            ),
+            transport.commands.map { it.kind },
+        )
+        assertEquals(
+            listOf("alpha_centauri", "sol"),
+            transport.commands.filter { it.kind == RenderCommandKind.HYPERJUMP }.map { it.targetId },
+        )
+    }
+
+    @Test
+    fun `hyperjump requires an available destination`() {
+        val transport = ScriptedTransport(
+            snapshots = mutableListOf(demoSnapshot(sequence = 2, jumpPoints = emptyList())),
+        )
+
+        val error = assertFailsWith<DemoException> {
+            withScenario(transport, "hyperjump-no-destination") { it.runHyperjump() }
+        }
+
+        assertEquals(DemoStage.HYPERJUMP, error.stage)
+        assertTrue(error.message.orEmpty().contains("No hyperjump destination"))
+        assertTrue(transport.commands.isEmpty())
+    }
+
+    @Test
+    fun `hyperjump rejects missing or unsafe return arrival zones`() {
+        val solJump = org.oncraft.render.api.RenderJumpPoint(
+            "jp_ac", "alpha_centauri", RenderPoint(0f, 0f), 20f,
+        )
+        val alphaJump = org.oncraft.render.api.RenderJumpPoint(
+            "jp_sol", "sol", RenderPoint(100f, 900f), 20f,
+        )
+        val missingReturn = ScriptedTransport(
+            initialSnapshot = demoSnapshot(jumpPoints = listOf(solJump)),
+            snapshots = mutableListOf(
+                demoSnapshot(sequence = 2, systemId = "alpha_centauri", jumpPoints = emptyList()),
+            ),
+        )
+
+        val missingError = assertFailsWith<DemoException> {
+            withScenario(missingReturn, "hyperjump-no-return") { it.runHyperjump() }
+        }
+
+        assertTrue(missingError.message.orEmpty().contains("No return jump point"))
+        assertEquals(listOf(RenderCommandKind.HYPERJUMP), missingReturn.commands.map { it.kind })
+
+        val outsideReturn = ScriptedTransport(
+            initialSnapshot = demoSnapshot(jumpPoints = listOf(solJump)),
+            snapshots = mutableListOf(
+                demoSnapshot(
+                    sequence = 2,
+                    systemId = "alpha_centauri",
+                    jumpPoints = listOf(alphaJump),
+                ),
+            ),
+        )
+
+        val outsideError = assertFailsWith<DemoException> {
+            withScenario(outsideReturn, "hyperjump-outside-return") { it.runHyperjump() }
+        }
+
+        assertTrue(outsideError.message.orEmpty().contains("outside the return jump point"))
+        assertEquals(listOf(RenderCommandKind.HYPERJUMP), outsideReturn.commands.map { it.kind })
+    }
+
+    @Test
+    fun `full run executes all eight stages in order`() {
         val planet = RenderLocation(kind = RenderLocationKind.PLANET, planetId = "earth")
         val bar = demoFacilityLocation("earth_bar")
         val market = demoFacilityLocation("earth_market")
+        val solJump = org.oncraft.render.api.RenderJumpPoint(
+            "jp_ac", "alpha_centauri", RenderPoint(50f, 0f), 20f,
+        )
+        val alphaJump = org.oncraft.render.api.RenderJumpPoint(
+            "jp_sol", "sol", RenderPoint(100f, 900f), 20f,
+        )
         val readyActivity = demoActivity(
             status = RenderActivityStatus.READY_TO_TURN_IN,
             canTurnIn = true,
@@ -670,7 +779,22 @@ class DemoScenarioTest {
                     ),
                 ),
                 demoSnapshot(sequence = 14, location = planet),
-                demoSnapshot(sequence = 15),
+                demoSnapshot(
+                    sequence = 15,
+                    ships = listOf(demoPlayer(position = RenderPoint(50f, 0f))),
+                    jumpPoints = listOf(solJump),
+                ),
+                demoSnapshot(
+                    sequence = 16,
+                    systemId = "alpha_centauri",
+                    ships = listOf(demoPlayer(position = RenderPoint(100f, 900f))),
+                    jumpPoints = listOf(alphaJump),
+                ),
+                demoSnapshot(
+                    sequence = 17,
+                    ships = listOf(demoPlayer(position = RenderPoint(50f, 0f))),
+                    jumpPoints = listOf(solJump),
+                ),
             ),
         )
 
@@ -695,6 +819,8 @@ class DemoScenarioTest {
                 RenderCommandKind.BUY_MARKET_ITEM,
                 RenderCommandKind.LEAVE_FACILITY,
                 RenderCommandKind.TAKEOFF,
+                RenderCommandKind.HYPERJUMP,
+                RenderCommandKind.HYPERJUMP,
             ),
             transport.commands.map { it.kind },
         )

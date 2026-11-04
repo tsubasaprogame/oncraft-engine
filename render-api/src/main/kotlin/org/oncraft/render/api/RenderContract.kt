@@ -11,6 +11,7 @@ enum class RenderLocationKind { SPACE, PLANET, FACILITY }
 enum class RenderCommandKind {
     START_TURN,
     SET_AUTOPILOT,
+    HYPERJUMP,
     START_COMBAT,
     END_COMBAT,
     SET_WEAPON_TARGET,
@@ -103,6 +104,13 @@ data class RenderBody(
     val position: RenderPoint,
     val radius: Float,
     val modelId: String,
+)
+
+data class RenderJumpPoint(
+    val id: String,
+    val targetSystemId: String,
+    val position: RenderPoint,
+    val radius: Float,
 )
 
 data class RenderFacility(
@@ -199,6 +207,8 @@ data class RenderSnapshot(
     val combat: RenderCombat? = null,
     val location: RenderLocation = RenderLocation(),
     val interaction: RenderInteraction? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val jumpPoints: List<RenderJumpPoint> = emptyList(),
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 
