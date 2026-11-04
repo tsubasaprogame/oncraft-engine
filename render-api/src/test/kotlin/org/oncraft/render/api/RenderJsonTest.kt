@@ -467,8 +467,46 @@ class RenderJsonTest {
             ),
         )
 
+        val sell = RenderCommand(
+            commandId = "sell-1",
+            kind = RenderCommandKind.SELL_MARKET_ITEM,
+            targetId = "item-instance-1",
+            quantity = 1,
+        )
+        val snapshotWithStock = snapshot.copy(
+            interaction = snapshot.interaction?.copy(
+                market = RenderMarket(
+                    offers = listOf(
+                        RenderMarketOffer(
+                            templateId = "laser_mk1",
+                            kind = "MODULE",
+                            price = 100,
+                            ownedCount = 2,
+                            canBuy = true,
+                            stock = 3,
+                            sellPrice = 50,
+                            sellableInstanceIds = listOf("item-instance-1"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
         assertEquals(command, RenderJson.decodeCommand(RenderJson.encode(command)))
+        assertEquals(sell, RenderJson.decodeCommand(RenderJson.encode(sell)))
         assertEquals(snapshot, RenderJson.decodeServerMessage(RenderJson.encode(snapshot)))
+        assertEquals(snapshotWithStock, RenderJson.decodeServerMessage(RenderJson.encode(snapshotWithStock)))
         assertEquals(RENDER_SCHEMA_VERSION, command.schemaVersion)
+    }
+
+    @Test
+    fun `old market offer decodes with additive schema one defaults`() {
+        val oldOffer = RenderJson.decodeServerMessage(
+            """{"schemaVersion":1,"sequence":1,"tick":0,"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],"interaction":{"credits":0,"market":{"offers":[{"templateId":"laser_mk1","kind":"MODULE","price":100,"ownedCount":0,"canBuy":true}]}},"type":"SNAPSHOT"}""",
+        ) as RenderSnapshot
+
+        assertEquals(null, oldOffer.interaction?.market?.offers?.single()?.stock)
+        assertEquals(0, oldOffer.interaction?.market?.offers?.single()?.sellPrice)
+        assertEquals(emptyList(), oldOffer.interaction?.market?.offers?.single()?.sellableInstanceIds)
     }
 }

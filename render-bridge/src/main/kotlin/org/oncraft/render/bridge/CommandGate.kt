@@ -247,8 +247,7 @@ class CommandGate(
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
             command.kind in TARGET_COMMANDS && command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
-            command.kind == RenderCommandKind.BUY_MARKET_ITEM && (command.quantity ?: 0) <= 0 ->
-                "INVALID_QUANTITY"
+            command.kind in MARKET_COMMANDS && (command.quantity ?: 0) <= 0 -> "INVALID_QUANTITY"
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
@@ -275,6 +274,10 @@ class CommandGate(
             RenderCommandKind.ENTER_FACILITY,
             RenderCommandKind.LEAVE_FACILITY,
         )
+        val MARKET_COMMANDS = setOf(
+            RenderCommandKind.BUY_MARKET_ITEM,
+            RenderCommandKind.SELL_MARKET_ITEM,
+        )
         val INTERACTION_COMMANDS = setOf(
             RenderCommandKind.START_HUB_DIALOGUE,
             RenderCommandKind.CHOOSE_DIALOGUE,
@@ -282,8 +285,7 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
-            RenderCommandKind.BUY_MARKET_ITEM,
-        )
+        ) + MARKET_COMMANDS
         val SESSION_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
             RenderCommandKind.CLOSE_DIALOGUE,
@@ -292,13 +294,12 @@ class CommandGate(
             RenderCommandKind.CHOOSE_DIALOGUE,
             RenderCommandKind.CHOOSE_ACTIVITY,
         )
-        val TARGET_COMMANDS = LOCATION_COMMANDS + setOf(
+        val TARGET_COMMANDS = LOCATION_COMMANDS + MARKET_COMMANDS + setOf(
             RenderCommandKind.SET_WEAPON_TARGET,
             RenderCommandKind.START_COMBAT,
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
-            RenderCommandKind.BUY_MARKET_ITEM,
         ) - setOf(RenderCommandKind.TAKEOFF, RenderCommandKind.LEAVE_FACILITY)
     }
 }

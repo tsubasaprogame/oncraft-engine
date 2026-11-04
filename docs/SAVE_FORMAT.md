@@ -26,7 +26,13 @@
     "galaxy": {},
     "rng": {},
     "multiplayer": {},
-    "instances": {}
+    "instances": {},
+    "market": {
+      "earth_market": {
+        "laser_mk1": 3,
+        "food": 20
+      }
+    }
   }
 }
 ```
@@ -42,6 +48,9 @@
 | `rng` | `RngSaveSection` | `gameSeed` |
 | `multiplayer` | `MultiplayerSaveSection` | Состояние `MultiplayerEngine`, включая offline-режим |
 | `instances` | `InstanceSaveSection` | Persistent NPC instances и их расположение |
+| `market` | `MarketSaveSection` | Конечные остатки предложений по `facilityId` и `templateId`; бесконечные остатки (`stock = null`) не сериализуются |
+
+Секция `market` необязательна: save без неё остаётся корректным **v1**, новых миграций не требуется. При восстановлении отрицательные остатки отклоняются. Отсутствующая секция или отдельная запись оставляет остаток из загруженного контента; неизвестные рынки и предложения не создаются.
 
 Отдельных секций `quest`, `mission` и `settings` в текущем production bootstrap нет. Activity progress входит в `player`. Настройки приложения хранятся отдельно через `SettingsStore`.
 

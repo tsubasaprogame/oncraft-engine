@@ -94,6 +94,8 @@ import org.oncraft.save.model.SaveMigrator
 import org.oncraft.save.model.SaveRegistry
 import org.oncraft.session.api.FlightSession
 import org.oncraft.app.save.sections.InstanceSaveSection
+import org.oncraft.app.save.sections.MarketSaveSection
+import org.oncraft.app.save.sections.MarketStockSaveCodec
 import org.oncraft.world.model.PersistentInstance
 import com.fasterxml.jackson.module.kotlin.KotlinModule
 import java.nio.file.Path
@@ -141,6 +143,7 @@ private fun runComposeApplication() {
                     val saveDir = Paths.get(System.getProperty("oncraft.saves.dir") ?: "saves")
                     val saveRegistry = SaveRegistry().apply {
                         register(InstanceSaveSection(root.session.instanceRegistry))
+                        register(MarketSaveSection(root.session.marketSlices))
                     }
                     val gameSaveService = GameSaveService(
                         saveDir = saveDir,
@@ -238,6 +241,21 @@ private fun runComposeApplication() {
                                             "[UI-Desktop] multiplayer restore failed: ${it.message}",
                                         )
                                     }
+                                }
+
+                                runCatching {
+                                    val marketNode = sections["market"]
+                                    val stocks = if (marketNode == null || marketNode.isNull) {
+                                        emptyMap()
+                                    } else {
+                                        MarketStockSaveCodec.decode(marketNode, sectionMapper)
+                                    }
+                                    kotlinx.coroutines.runBlocking {
+                                        root.session.marketSlices.restoreStock(stocks)
+                                    }
+                                    restored += "market"
+                                }.onFailure {
+                                    System.err.println("[UI-Desktop] market restore failed: ${it.message}")
                                 }
 
                                 println("[UI-Desktop] Loaded sections: ${restored.joinToString()}")

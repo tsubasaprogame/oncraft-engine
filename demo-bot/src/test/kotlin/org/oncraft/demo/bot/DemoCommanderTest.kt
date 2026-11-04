@@ -61,6 +61,22 @@ class DemoCommanderTest {
     }
 
     @Test
+    fun `market sale command retains instance and quantity`() {
+        val transport = ScriptedTransport()
+        DemoJournal(runDir).use { journal ->
+            DemoCommander(transport, journal).call(
+                DemoStage.MARKET,
+                RenderCommandKind.SELL_MARKET_ITEM,
+                targetId = "instance-1",
+                quantity = 1,
+            )
+        }
+
+        assertEquals("instance-1", transport.commands.single().targetId)
+        assertEquals(1, transport.commands.single().quantity)
+    }
+
+    @Test
     fun `accepted acknowledgement is logged and returned`() {
         val transport = ScriptedTransport()
         DemoJournal(runDir).use { journal ->

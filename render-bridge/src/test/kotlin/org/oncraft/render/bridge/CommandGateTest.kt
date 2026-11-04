@@ -3,6 +3,8 @@ package org.oncraft.render.bridge
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.activity.engine.ItemChecker
 import org.oncraft.activity.model.Activity
@@ -358,17 +360,18 @@ class CommandGateTest {
         assertEquals(2, session.commandLog.size())
     }
 
-    @Test
-    fun `market command requires template and positive quantity`() {
+    @ParameterizedTest
+    @EnumSource(value = RenderCommandKind::class, names = ["BUY_MARKET_ITEM", "SELL_MARKET_ITEM"])
+    fun `market command requires template and positive quantity`(kind: RenderCommandKind) {
         val gate = CommandGate()
         val missingTarget = RenderCommand(
-            commandId = "buy-no-target",
-            kind = RenderCommandKind.BUY_MARKET_ITEM,
+            commandId = "${kind.name}-no-target",
+            kind = kind,
             quantity = 1,
         )
         val invalidQuantity = RenderCommand(
-            commandId = "buy-zero",
-            kind = RenderCommandKind.BUY_MARKET_ITEM,
+            commandId = "${kind.name}-zero",
+            kind = kind,
             targetId = "laser_mk1",
             quantity = 0,
         )
