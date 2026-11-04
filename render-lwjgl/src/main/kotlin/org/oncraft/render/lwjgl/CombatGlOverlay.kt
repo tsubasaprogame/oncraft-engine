@@ -155,6 +155,14 @@ class CombatGlOverlay : Closeable {
                 )
             }
         }
+        model.autopilot?.let { route ->
+            val from = project(route.from, camera, target, width, height)
+            val destination = project(route.target, camera, target, width, height)
+            if (from != null && destination != null) {
+                line(batch, from.x, from.y, destination.x, destination.y, 2f, AUTOPILOT_ROUTE_COLOR)
+            }
+            if (destination != null) drawAutopilotMarker(batch, destination)
+        }
         model.ships.forEach { ship ->
             project(ship.position, camera, target, width, height)?.let { screen ->
                 drawShipStatus(batch, ship, screen)
@@ -215,6 +223,8 @@ class CombatGlOverlay : Closeable {
         model.turnText?.let { drawHudText(it, width / 2f - 48f, 16f, 18f, width, height) }
         model.phaseText?.let { drawHudText(it, width / 2f - 90f, 40f, 15f, width, height) }
         model.remainingTicks?.let { drawHudText("ТИКИ  $it", width / 2f - 42f, 62f, 14f, width, height) }
+        model.autopilotText?.let { drawHudText(it, 16f, 42f, 15f, width, height) }
+        drawHudText(model.controlsText, 16f, height - 28f, 14f, width, height)
     }
 
     private fun drawHudText(text: String, x: Float, y: Float, size: Float, width: Int, height: Int) {
@@ -297,6 +307,13 @@ class CombatGlOverlay : Closeable {
         val y = screen.y - 43f
         rect(batch, x, y, 56f, 6f, STATUS_BACKGROUND)
         rect(batch, x + 1f, y + 1f, 54f * ship.hpFraction, 4f, HP_COLOR)
+    }
+
+    private fun drawAutopilotMarker(batch: VertexBatch, screen: Vector2f) {
+        screenCircle(batch, screen.x, screen.y, 18f, AUTOPILOT_COLOR)
+        line(batch, screen.x, screen.y - 30f, screen.x, screen.y + 22f, 2f, AUTOPILOT_COLOR)
+        line(batch, screen.x, screen.y - 30f, screen.x + 18f, screen.y - 23f, 2f, AUTOPILOT_COLOR)
+        line(batch, screen.x + 18f, screen.y - 23f, screen.x, screen.y - 16f, 2f, AUTOPILOT_COLOR)
     }
 
     private fun drawTargetMarker(
@@ -514,6 +531,8 @@ class CombatGlOverlay : Closeable {
         val STATUS_BACKGROUND = CombatRgba(0.06f, 0.08f, 0.12f, 0.85f)
         val PIP_BACKGROUND = CombatRgba(0.06f, 0.08f, 0.12f, 0.9f)
         val HP_COLOR = CombatRgba(0.25f, 0.9f, 0.35f, 0.95f)
+        val AUTOPILOT_COLOR = CombatRgba(0.15f, 0.85f, 1f, 1f)
+        val AUTOPILOT_ROUTE_COLOR = AUTOPILOT_COLOR.copy(alpha = 0.65f)
         val HUD_COLOR = CombatRgba(0.9f, 0.95f, 1f, 1f)
         val DIGITS = arrayOf(
             booleanArrayOf(true, true, true, true, true, true, false),
