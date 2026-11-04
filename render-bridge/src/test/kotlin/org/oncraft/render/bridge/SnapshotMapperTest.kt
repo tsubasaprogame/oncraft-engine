@@ -101,6 +101,25 @@ class SnapshotMapperTest {
     }
 
     @Test
+    fun `maps authoritative autopilot target for player ship`() {
+        val player = ShipInSpace(
+            shipId = "player",
+            ship = ShipInstance(id = "player", templateId = "scout"),
+            coordinates = Coordinates(10, 20),
+            targetCoordinates = Coordinates(120, 240),
+        )
+        val session = SystemSession(
+            map = StarSystem(id = "sol"),
+            playerShipId = player.shipId,
+            initialState = SystemState("sol", mapOf(player.shipId to player)),
+        )
+
+        val snapshot = SnapshotMapper().map(session)
+
+        assertEquals(RenderPoint(120f, 240f), snapshot.ships.single().autopilotTarget)
+    }
+
+    @Test
     fun `maps broken only from zero instance durability`() {
         val player = ShipInSpace(
             shipId = "player",

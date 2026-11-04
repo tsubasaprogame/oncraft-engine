@@ -42,6 +42,7 @@ fun main() = runBlocking {
         dialogues = root.domain.dialogueEngine,
         galaxy = root.domain.galaxyEngine,
         activityRegistry = root.registry.activity,
+        markets = root.session.marketSlices,
     )
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
@@ -73,14 +74,18 @@ fun main() = runBlocking {
     server.start()
     runtime.initialize()
 
+    val timeScale = configuredTimeScale()
     val loop = GameLoop(
         tickSource = { root.session.sessionLoader(systemId) },
         isPaused = { false },
-        timeScale = { 1.0 },
-        onTick = { runtime.publishSnapshot() },
+        timeScale = { timeScale },
+        onTick = {},
         onWorldTick = { current, tick ->
             root.session.aggregateTicker.tick(tick)
             root.session.tickReputationDecay(current.gameTime.totalHours.toLong())
+        },
+        onTickBatchDone = { ranTicks ->
+            publishSnapshotAfterBatch(ranTicks, runtime::publishSnapshot)
         },
     )
     val cleaned = AtomicBoolean(false)
@@ -102,6 +107,20 @@ fun main() = runBlocking {
     } finally {
         cleanup()
     }
+}
+
+internal fun publishSnapshotAfterBatch(ranTicks: Boolean, publishSnapshot: () -> Unit) {
+    if (ranTicks) publishSnapshot()
+}
+
+internal fun configuredTimeScale(): Double {
+    val property = "oncraft.render.timeScale"
+    val raw = System.getProperty(property) ?: return 1.0
+    val value = raw.trim().toDoubleOrNull()
+    require(value != null && value in 0.5..5.0) {
+        "$property must be a finite number in 0.5..5.0, got '$raw'"
+    }
+    return value
 }
 
 internal suspend fun startBridgeGalaxy(galaxy: Galaxy, galaxyEngine: GalaxyEngineAPI) {

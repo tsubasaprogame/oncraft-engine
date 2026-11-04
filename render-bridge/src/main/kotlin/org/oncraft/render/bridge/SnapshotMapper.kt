@@ -112,6 +112,9 @@ class SnapshotMapper(
                     emptyList()
                 },
                 shieldReductionPercent = ship.ship.stats["shieldReduction"] ?: 0,
+                autopilotTarget = ship.targetCoordinates?.let { target ->
+                    RenderPoint(target.x.toFloat(), target.y.toFloat())
+                },
             )
         }
         val combat = session.combatState?.let { state ->

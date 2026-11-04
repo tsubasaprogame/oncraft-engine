@@ -1,5 +1,6 @@
 package org.oncraft.render.bridge
 
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.oncraft.app.system.SystemSession
 import org.oncraft.entity.model.Coordinates
@@ -9,10 +10,54 @@ import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BridgeMainTest {
+    @AfterEach
+    fun clearTimeScaleProperty() {
+        System.clearProperty("oncraft.render.timeScale")
+    }
+
+    @Test
+    fun `time scale defaults to one`() {
+        System.clearProperty("oncraft.render.timeScale")
+
+        assertEquals(1.0, configuredTimeScale())
+    }
+
+    @Test
+    fun `time scale accepts a trimmed value in supported range`() {
+        System.setProperty("oncraft.render.timeScale", " 2.5 ")
+
+        assertEquals(2.5, configuredTimeScale())
+    }
+
+    @Test
+    fun `time scale rejects malformed and out of range values`() {
+        listOf("fast", "0.49", "5.01", "NaN", "Infinity", "-Infinity").forEach { raw ->
+            System.setProperty("oncraft.render.timeScale", raw)
+
+            val error = assertFailsWith<IllegalArgumentException> { configuredTimeScale() }
+
+            assertTrue(error.message.orEmpty().contains("oncraft.render.timeScale"))
+            assertTrue(error.message.orEmpty().contains(raw))
+        }
+    }
+
+    @Test
+    fun `only non-empty tick batches request snapshot publication`() {
+        var publications = 0
+
+        publishSnapshotAfterBatch(false) { publications++ }
+        assertEquals(0, publications)
+
+        publishSnapshotAfterBatch(true) { publications++ }
+        publishSnapshotAfterBatch(true) { publications++ }
+        assertEquals(2, publications)
+    }
+
     @Test
     fun `default start keeps the player position unchanged`() {
         val session = session()
