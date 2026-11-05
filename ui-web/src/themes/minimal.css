@@ -1,0 +1,83 @@
+[data-theme='minimal'] {
+  color-scheme: light;
+
+  --surface-page: #e8edf2;
+  --surface-chrome: #f1f4f7;
+  --surface-panel: #f8fafc;
+  --surface-raised: #fff;
+  --surface-active: #e4edf8;
+  --surface-scene: #e8edf2;
+  --surface-scene-raised: #f1f4f7;
+  --surface-glass-label: rgb(255 255 255 / 86%);
+  --surface-glass-subtle: rgb(255 255 255 / 72%);
+  --surface-glass-node: rgb(255 255 255 / 88%);
+  --surface-glass: rgb(248 250 252 / 94%);
+  --surface-glass-strong: rgb(255 255 255 / 97%);
+  --surface-editor-toolbar: #eef2f7;
+  --surface-editor: #f8fafc;
+  --surface-backdrop: rgb(38 50 65 / 28%);
+
+  --text-primary: #263241;
+  --text-secondary: #455568;
+  --text-muted: #5d6b7a;
+  --text-on-accent: #fff;
+  --text-selection: #fff;
+  --text-scene: #263241;
+  --text-scene-secondary: #455568;
+
+  --border-default: #c7d0db;
+  --border-active: #175fcc;
+  --border-overlay: #c7d0db;
+  --border-subtle: #dbe2ea;
+  --border-editor: #c7d0db;
+  --border-editor-strong: #7ca3d6;
+
+  --accent-primary: #175fcc;
+  --accent-primary-hover: #1250aa;
+  --accent-muted: #7ca3d6;
+  --accent-resource: #805500;
+  --accent-danger: #b42318;
+  --accent-success: #157347;
+  --accent-hull: #92510a;
+  --accent-notice: #805500;
+
+  --radius-panel: 12px;
+  --radius-control: 7px;
+  --radius-editor: 10px;
+  --space-panel: 20px;
+  --space-control: 10px;
+  --type-label-tracking: .04em;
+  --type-label-transform: none;
+  --type-heading-leading: 1.35;
+  --type-copy-leading: 1.65;
+  --focus-ring: #175fcc;
+  --disabled-opacity: 0.5;
+  --radar-target-outline: #175fcc;
+
+  --shadow-overlay: 0 12px 32px rgb(38 50 65 / 14%);
+  --shadow-editor: 0 8px 22px rgb(38 50 65 / 12%);
+  --shadow-toast: 0 8px 24px rgb(38 50 65 / 12%);
+  --shadow-weapon: 0 6px 18px rgb(38 50 65 / 10%);
+  --shadow-radar: inset 0 0 16px rgb(38 50 65 / 7%);
+  --shadow-radar-target: 0 0 5px currentColor;
+  --shadow-planet: -12px 8px 36px rgb(23 95 204 / 8%);
+  --shadow-system-node: 0 0 8px rgb(23 95 204 / 15%);
+  --shadow-weapon-range: inset 0 0 18px rgb(23 95 204 / 6%);
+
+  --scene-nebula-primary: rgb(107 150 199 / 18%);
+  --scene-nebula-secondary: rgb(103 166 157 / 14%);
+  --scene-star-primary: rgb(69 85 104 / 38%);
+  --scene-star-secondary: rgb(23 95 204 / 28%);
+  --scene-sun-glow: rgb(180 130 40 / 18%);
+  --scene-planet-screen-glow: rgb(23 95 204 / 8%);
+  --scene-planet-glow: rgb(23 95 204 / 10%);
+  --scene-planet-ground: rgb(69 85 104 / 12%);
+  --scene-planet-ring: rgb(23 95 204 / 16%);
+  --scene-planet-land-primary: rgb(21 115 71 / 20%);
+  --scene-planet-land-secondary: rgb(21 115 71 / 14%);
+  --scene-planet-body-start: #d6e2ed;
+  --scene-planet-body-end: #f1f4f7;
+  --scene-map-glow: rgb(23 95 204 / 10%);
+  --scene-map-star: rgb(69 85 104 / 35%);
+  --surface-danger-subtle: rgb(180 35 24 / 7%);
+}
