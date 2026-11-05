@@ -29,7 +29,7 @@ data class ModuleOverflow(
     val instanceId: String?,
 )
 
-object ShipStatsRecomputer {
+internal object ShipStatsRecomputer {
 
     fun recompute(
         ship: ShipInstance,
@@ -72,6 +72,8 @@ object ShipStatsRecomputer {
         greedyRemap: Boolean = false,
         instanceTemplateId: (String) -> String? = { null },
     ): Pair<ShipInstance, List<ModuleOverflow>> {
+        val noHull = hull == null && !ship.hasHull
+
         // INVENTORY-ROADMAP шаг 1: тело переведено на единый конвейер ShipStatsCalculator.
         //
         // Историческая семантика сохранена полностью:
@@ -101,14 +103,16 @@ object ShipStatsRecomputer {
             instanceTemplateId,
         )
 
-        val baseSpeed = baseTemplate?.speed ?: ship.speed
-        val baseMaxFuel = baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
-        val baseMaxHull = hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
+        // Без корпуса база носителя нулевая, но переданные слоты всё равно
+        // проходят общий конвейер: производные статы модулей не зависят от базы.
+        val baseSpeed = if (noHull) 0 else baseTemplate?.speed ?: ship.speed
+        val baseMaxFuel = if (noHull) 0 else baseTemplate?.maxFuel ?: ship.maxFuel.toInt()
+        val baseMaxHull = if (noHull) 0 else hull?.baseHullHp ?: baseTemplate?.hullHp ?: ship.maxHullHp
         // Решение 2026-10-21: щит — от корпуса, а не от ShipTemplate.
         // ShipTemplate.shieldHp больше не читается в основном пути (вариант C).
-        val baseMaxShield = hull?.baseShieldHp ?: 0
-        val baseMass = hull?.baseMass ?: 40
-        val maxMass = hull?.maxMass ?: 200
+        val baseMaxShield = if (noHull) 0 else hull?.baseShieldHp ?: 0
+        val baseMass = if (noHull) 0 else hull?.baseMass ?: 40
+        val maxMass = if (noHull) 0 else hull?.maxMass ?: 200
 
         // Тип-специфичные бонусы остаются здесь: конвейер применяет их как обычные
         // ADD-модификаторы, а фильтрация по типу слота — правило этого метода.
@@ -214,7 +218,7 @@ object ShipStatsRecomputer {
             pullSpeed = derived.pullSpeed,
             mass = derived.totalMass,
             maxMass = derived.maxMass,
-            massFactor = derived.massFactor,
+            massFactor = if (noHull) 0.0f else derived.massFactor,
             overloaded = derived.overloaded,
             stats = newStats
         ) to overflow

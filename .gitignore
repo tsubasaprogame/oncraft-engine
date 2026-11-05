@@ -1,4 +1,5 @@
 .gradle/
+.run/
 build/
 .kotlin/
 !gradle/wrapper/gradle-wrapper.jar
@@ -26,6 +27,7 @@ saves/
 # TD-52 ext: временные скрипты отладки
 *.ps1
 !gradlew*.ps1
+!scripts/Start-OnCraft.ps1
 
 # IDE
 .gigaide/

@@ -1,11 +1,10 @@
 package org.oncraft.render.lwjgl
 
-import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderSnapshot
-import java.util.ArrayDeque
+import org.oncraft.render.client.RenderClient
 import java.util.UUID
 import kotlin.math.roundToInt
 import org.lwjgl.glfw.GLFW.GLFW_KEY_1
@@ -49,10 +48,10 @@ fun main() = org.oncraft.audio.AudioLifecycle.run(
 private fun runLwjglApplication() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
-    val client = RenderClient(port)
+    val snapshotRuntime = ClientSnapshotRuntime()
+    val client = RenderClient(port, snapshotSink = snapshotRuntime::accept)
     val renderer = if (benchmark) GlRenderer(1920, 1080) else GlRenderer(1280, 720)
     val camera = OrbitCamera()
-    val interpolator = SnapshotInterpolator()
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val locationInput = LocationInputController { UUID.randomUUID().toString() }
     val interactionInput = InteractionModalController(
@@ -63,43 +62,19 @@ private fun runLwjglApplication() {
             UiTheme.DARK
         },
     )
-    val volleyTimeline = VolleyTimeline()
-    val spatialAudioListener = SpatialAudioListener()
-    val engineAudioScene = EngineAudioScene()
-    val moduleBreakAudioScene = ModuleBreakAudioScene()
-    val combatAudioTimeline = CombatAudioTimeline()
-    val destructionTimeline = CombatDestructionTimeline()
-    val pendingCommands = ArrayDeque<RenderCommand>()
-    val feedback = CommandFeedbackReducer()
+    val commandRuntime = ClientCommandRuntime(
+        transport = RenderClientCommandTransport(client),
+        acknowledgeInteraction = interactionInput::acknowledge,
+    )
     var lastMouseX = 0.0
 
     fun sendAll(commands: List<RenderCommand>) {
-        if (commands.isEmpty()) return
-        glfwSetWindowTitle(renderer.window, feedback.beginCommandBatch())
-        commands.forEach { command ->
-            pendingCommands.addLast(command)
-            client.send(command)
+        commandRuntime.submit(commands)?.let { title ->
+            glfwSetWindowTitle(renderer.window, title)
         }
     }
 
     fun send(command: RenderCommand) = sendAll(listOf(command))
-
-    fun updateWindowTitle(snapshot: RenderSnapshot?) {
-        val terminalAcks = mutableListOf<Pair<RenderCommand, CommandAck>>()
-        val acknowledgements = pendingCommands.iterator()
-        while (acknowledgements.hasNext()) {
-            val command = acknowledgements.next()
-            val ack = client.ackFor(command.commandId) ?: continue
-            acknowledgements.remove()
-            interactionInput.acknowledge(ack)
-            terminalAcks += command to ack
-        }
-        val title = feedback.reduce(terminalAcks, client.protocolError())
-        when {
-            title != null -> glfwSetWindowTitle(renderer.window, title)
-            snapshot != null -> glfwSetWindowTitle(renderer.window, LocationPresentation(snapshot).title)
-        }
-    }
 
     glfwSetScrollCallback(renderer.window) { window, _, yOffset ->
         val x = DoubleArray(1)
@@ -226,18 +201,8 @@ private fun runLwjglApplication() {
     try {
         while (!renderer.shouldClose()) {
             val now = System.nanoTime()
-            client.consumeLatestSnapshot()?.let {
-                spatialAudioListener.update(it)
-                engineAudioScene.update(it)
-                moduleBreakAudioScene.update(it)
-                interpolator.offer(it, now)
-                volleyTimeline.offer(it, now)
-                combatAudioTimeline.offer(it, now)
-                destructionTimeline.offer(it, now)
-            }
-            combatAudioTimeline.sample(now)
-            val snapshot = interpolator.sample(now)
-            combatInput.dispatchInput(snapshot, renderer::pollEvents)
+            val frame = snapshotRuntime.advance(now)
+            combatInput.dispatchInput(frame.snapshot, renderer::pollEvents)
             val frameSnapshot = combatInput.snapshot
             frameSnapshot?.let { current ->
                 locationInput.completeLanding(current)?.let(::send)
@@ -246,8 +211,8 @@ private fun runLwjglApplication() {
                 combatPresentationForLocation(
                     it,
                     combatInput.armedSlots,
-                    volleyTimeline.sample(now),
-                    destructionTimeline.sample(now),
+                    frame.activeShots,
+                    frame.destructions,
                 )
             }
             val interactionModel = frameSnapshot?.let(interactionInput::update)
@@ -259,7 +224,9 @@ private fun runLwjglApplication() {
                 interactionInput.palette,
             )
             if (interactionLayout != null) interactionInput.updateLayout(interactionLayout)
-            updateWindowTitle(frameSnapshot)
+            commandRuntime.advance(frameSnapshot)?.let { title ->
+                glfwSetWindowTitle(renderer.window, title)
+            }
         }
     } finally {
         renderer.close()

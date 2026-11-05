@@ -6,6 +6,7 @@ import org.oncraft.render.api.RenderBody
 import org.oncraft.render.api.RenderBodyKind
 import org.oncraft.render.api.RenderCombat
 import org.oncraft.render.api.RenderInteraction
+import org.oncraft.render.api.RenderJumpPoint
 import org.oncraft.render.api.RenderLanding
 import org.oncraft.render.api.RenderLocation
 import org.oncraft.render.api.RenderLocationKind
@@ -23,7 +24,7 @@ import org.oncraft.session.api.WorldPhase
 /** Converts domain state at one tick boundary; performs no I/O or simulation. */
 class SnapshotMapper(
     private val weaponResolver: WeaponResolver = NoOpWeaponResolver,
-    private val moduleDurability: (String) -> Int? = { null },
+    private val moduleDurabilitySnapshot: () -> (String) -> Int? = { { null } },
 ) {
     private var nextSequence = 1L
 
@@ -33,6 +34,7 @@ class SnapshotMapper(
         pendingLanding: RenderLanding? = null,
         interaction: RenderInteraction? = null,
     ): RenderSnapshot {
+        val moduleDurability = moduleDurabilitySnapshot()
         val tick = session.gameTime.tick
         val bodies = buildList {
             session.map.planets.forEach { planet ->
@@ -111,6 +113,9 @@ class SnapshotMapper(
                     emptyList()
                 },
                 shieldReductionPercent = ship.ship.stats["shieldReduction"] ?: 0,
+                autopilotTarget = ship.targetCoordinates?.let { target ->
+                    RenderPoint(target.x.toFloat(), target.y.toFloat())
+                },
             )
         }
         val combat = session.combatState?.let { state ->
@@ -162,6 +167,17 @@ class SnapshotMapper(
                 pendingLanding = pendingLanding,
             ),
             interaction = interaction,
+            jumpPoints = session.map.jumpPoints.sortedBy { it.id }.map { jumpPoint ->
+                RenderJumpPoint(
+                    id = jumpPoint.id,
+                    targetSystemId = jumpPoint.targetSystemId,
+                    position = RenderPoint(
+                        jumpPoint.coordinates.x.toFloat(),
+                        jumpPoint.coordinates.y.toFloat(),
+                    ),
+                    radius = jumpPoint.radius.toFloat(),
+                )
+            },
         )
     }
 }

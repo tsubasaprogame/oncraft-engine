@@ -27,6 +27,7 @@ import org.oncraft.app.slices.session.activity.ActivitySlices
 import org.oncraft.app.slices.session.activity.PlayerItemChecker
 import org.oncraft.app.slices.session.interaction.InteractionSession
 import org.oncraft.app.slices.session.location.LocationTransitionService
+import org.oncraft.app.slices.session.quest.QuestSessionImpl
 import org.oncraft.event.model.EventListener
 import org.oncraft.market.engine.MarketEngine
 import org.oncraft.player.engine.PlayerEngine
@@ -37,6 +38,7 @@ import org.oncraft.reputation.engine.ReputationEngine
 import org.oncraft.reputation.model.ReputationThresholds
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.session.api.FlightSession
+import org.oncraft.session.api.quest.QuestSession
 import org.oncraft.world.engine.InstanceRegistry
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.PersistentInstance
@@ -75,6 +77,7 @@ data class SessionSlices(
     val autoSaveCoordinator: org.oncraft.replay.save.AutoSaveCoordinator,
     val runtimeFactory: SystemRuntimeFactory,
     val activitySlices: ActivitySlices,
+    val quests: QuestSession,
     val marketSlices: MarketSlices,
     val reputationEngine: ReputationEngine,
     val lootRoller: LootRoller,
@@ -164,6 +167,14 @@ data class SessionSlices(
                 itemChecker = itemChecker,
                 statConfigs = registry.statConfigs,
                 commandLog = commandLog,
+            )
+            val quests = QuestSessionImpl(
+                activities = activitySlices,
+                activityEngine = activityEngine,
+                registry = registry.activity,
+                playerEngine = playerEngine,
+                playerId = localPlayerId,
+                itemChecker = itemChecker,
             )
             // TD-140: миграция старых сейвов — инициализировать questStats.
             CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
@@ -424,6 +435,7 @@ data class SessionSlices(
                 autoSaveCoordinator = autoSaveCoordinator,
                 runtimeFactory = runtimeFactory,
                 activitySlices = activitySlices,
+                quests = quests,
                 marketSlices = marketSlices,
                 reputationEngine = reputationEngine,
                 lootRoller = lootRoller,

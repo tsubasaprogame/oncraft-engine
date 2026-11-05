@@ -253,6 +253,35 @@ class CombatPresentationTest {
         assertEquals(listOf(destruction), model.destructions)
     }
 
+    @Test
+    fun `presents only the player autopilot route`() {
+        val player = ship(
+            "player",
+            player = true,
+            x = 10f,
+            y = 20f,
+            autopilotTarget = RenderPoint(120f, 240f),
+        )
+        val npc = ship("npc", autopilotTarget = RenderPoint(500f, 600f))
+
+        val model = CombatPresentation(snapshot(listOf(player, npc)))
+
+        assertEquals(RenderPoint(10f, 20f), model.autopilot?.from)
+        assertEquals(RenderPoint(120f, 240f), model.autopilot?.target)
+        assertEquals("АВТОПИЛОТ  120 : 240", model.hud.autopilotText)
+        assertNull(CombatPresentation(snapshot(listOf(npc))).autopilot)
+    }
+
+    @Test
+    fun `presents basic flight controls outside combat`() {
+        val model = CombatPresentation(snapshot(listOf(ship("player", player = true))))
+
+        assertEquals(
+            "ЛКМ: маршрут   ПКМ: камера   Колесо: масштаб   L: посадка",
+            model.hud.controlsText,
+        )
+    }
+
     private fun shot(volleyIndex: Int, targetId: String) = RenderShot(
         shooterId = "player",
         targetId = targetId,
@@ -300,6 +329,7 @@ class CombatPresentationTest {
         x: Float = 0f,
         y: Float = 0f,
         weapons: List<RenderWeapon> = emptyList(),
+        autopilotTarget: RenderPoint? = null,
     ) = RenderShip(
         id = id,
         player = player,
@@ -314,6 +344,7 @@ class CombatPresentationTest {
         modules = emptyList(),
         weapons = weapons,
         shieldReductionPercent = shieldReductionPercent,
+        autopilotTarget = autopilotTarget,
     )
 
     private fun weapon(slotIndex: Int, range: Int = 100) = RenderWeapon(

@@ -41,6 +41,32 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `jump points and hyperjump command survive json round trip`() {
+        val snapshot = RenderSnapshot(
+            sequence = 5,
+            tick = 120,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            jumpPoints = listOf(
+                RenderJumpPoint("jp_ac", "alpha_centauri", RenderPoint(900f, 100f), 20f),
+            ),
+        )
+        val command = RenderCommand(
+            commandId = "jump-1",
+            kind = RenderCommandKind.HYPERJUMP,
+            targetId = "alpha_centauri",
+        )
+
+        val restoredSnapshot = RenderJson.decodeServerMessage(RenderJson.encode(snapshot))
+        val restoredCommand = RenderJson.decodeCommand(RenderJson.encode(command))
+
+        assertEquals(snapshot, restoredSnapshot)
+        assertEquals(command, restoredCommand)
+    }
+
+    @Test
     fun `command and acknowledgement survive json round trip`() {
         // Arrange
         val command = RenderCommand(commandId = "cmd-1", kind = RenderCommandKind.SET_AUTOPILOT, x = 20, y = 30)
@@ -414,5 +440,73 @@ class RenderJsonTest {
         assertEquals(null, restored.interaction)
         assertEquals(null, restored.location.facilities.single().hubDialogueId)
         assertEquals(null, restored.location.facilities.single().hubNpcId)
+    }
+
+    @Test
+    fun `market command and projection survive schema one json round trip`() {
+        val command = RenderCommand(
+            commandId = "buy-1",
+            kind = RenderCommandKind.BUY_MARKET_ITEM,
+            targetId = "laser_mk1",
+            quantity = 1,
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 13,
+            tick = 390,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            interaction = RenderInteraction(
+                credits = 500,
+                market = RenderMarket(
+                    offers = listOf(
+                        RenderMarketOffer("laser_mk1", "MODULE", 100, ownedCount = 2, canBuy = true),
+                    ),
+                ),
+            ),
+        )
+
+        val sell = RenderCommand(
+            commandId = "sell-1",
+            kind = RenderCommandKind.SELL_MARKET_ITEM,
+            targetId = "item-instance-1",
+            quantity = 1,
+        )
+        val snapshotWithStock = snapshot.copy(
+            interaction = snapshot.interaction?.copy(
+                market = RenderMarket(
+                    offers = listOf(
+                        RenderMarketOffer(
+                            templateId = "laser_mk1",
+                            kind = "MODULE",
+                            price = 100,
+                            ownedCount = 2,
+                            canBuy = true,
+                            stock = 3,
+                            sellPrice = 50,
+                            sellableInstanceIds = listOf("item-instance-1"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(command, RenderJson.decodeCommand(RenderJson.encode(command)))
+        assertEquals(sell, RenderJson.decodeCommand(RenderJson.encode(sell)))
+        assertEquals(snapshot, RenderJson.decodeServerMessage(RenderJson.encode(snapshot)))
+        assertEquals(snapshotWithStock, RenderJson.decodeServerMessage(RenderJson.encode(snapshotWithStock)))
+        assertEquals(RENDER_SCHEMA_VERSION, command.schemaVersion)
+    }
+
+    @Test
+    fun `old market offer decodes with additive schema one defaults`() {
+        val oldOffer = RenderJson.decodeServerMessage(
+            """{"schemaVersion":1,"sequence":1,"tick":0,"systemId":"sol","worldPhase":"PLANNING","ships":[],"bodies":[],"interaction":{"credits":0,"market":{"offers":[{"templateId":"laser_mk1","kind":"MODULE","price":100,"ownedCount":0,"canBuy":true}]}},"type":"SNAPSHOT"}""",
+        ) as RenderSnapshot
+
+        assertEquals(null, oldOffer.interaction?.market?.offers?.single()?.stock)
+        assertEquals(0, oldOffer.interaction?.market?.offers?.single()?.sellPrice)
+        assertEquals(emptyList(), oldOffer.interaction?.market?.offers?.single()?.sellableInstanceIds)
     }
 }
