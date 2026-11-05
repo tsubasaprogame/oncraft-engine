@@ -11,7 +11,9 @@ enum class RenderLocationKind { SPACE, PLANET, FACILITY }
 enum class RenderCommandKind {
     START_TURN,
     SET_AUTOPILOT,
+    HYPERJUMP,
     START_COMBAT,
+    END_COMBAT,
     SET_WEAPON_TARGET,
     CLEAR_WEAPON_TARGET,
     REQUEST_LANDING,
@@ -25,6 +27,8 @@ enum class RenderCommandKind {
     ACCEPT_ACTIVITY,
     CHOOSE_ACTIVITY,
     TURN_IN_ACTIVITY,
+    BUY_MARKET_ITEM,
+    SELL_MARKET_ITEM,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -91,6 +95,8 @@ data class RenderShip(
     val weapons: List<RenderWeapon> = emptyList(),
     @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
     val shieldReductionPercent: Int = 0,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val autopilotTarget: RenderPoint? = null,
 )
 
 data class RenderBody(
@@ -99,6 +105,13 @@ data class RenderBody(
     val position: RenderPoint,
     val radius: Float,
     val modelId: String,
+)
+
+data class RenderJumpPoint(
+    val id: String,
+    val targetSystemId: String,
+    val position: RenderPoint,
+    val radius: Float,
 )
 
 data class RenderFacility(
@@ -125,6 +138,22 @@ data class RenderInteraction(
     val credits: Long,
     val dialogue: RenderDialogue? = null,
     val activities: List<RenderActivitySummary> = emptyList(),
+    val market: RenderMarket? = null,
+)
+
+data class RenderMarket(
+    val offers: List<RenderMarketOffer> = emptyList(),
+)
+
+data class RenderMarketOffer(
+    val templateId: String,
+    val kind: String,
+    val price: Long,
+    val ownedCount: Int,
+    val canBuy: Boolean,
+    val stock: Int? = null,
+    val sellPrice: Long = 0,
+    val sellableInstanceIds: List<String> = emptyList(),
 )
 
 data class RenderDialogue(
@@ -182,6 +211,8 @@ data class RenderSnapshot(
     val combat: RenderCombat? = null,
     val location: RenderLocation = RenderLocation(),
     val interaction: RenderInteraction? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val jumpPoints: List<RenderJumpPoint> = emptyList(),
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 
@@ -195,6 +226,7 @@ data class RenderCommand(
     val targetId: String? = null,
     val sessionId: String? = null,
     val choiceId: String? = null,
+    val quantity: Int? = null,
     val type: RenderMessageType = RenderMessageType.COMMAND,
 )
 

@@ -34,10 +34,26 @@ fun main() = runBlocking {
             .xor(instance.instanceId.hashCode().toLong())
         root.session.systemSpawner.rebuildShip(instance, player.coordinates, Random(seed))
     }
+    val interactionBoundary = InteractionBoundary(
+        interactions = root.session.interactions,
+        quests = root.session.quests,
+        activities = root.session.activitySlices,
+        players = root.session.playerEngine,
+        dialogues = root.domain.dialogueEngine,
+        galaxy = root.domain.galaxyEngine,
+        activityRegistry = root.registry.activity,
+        markets = root.session.marketSlices,
+    )
+    val hyperjumpBoundary = HyperjumpBoundary(
+        initialSession = session,
+        galaxy = root.domain.galaxyEngine,
+        sessionLoader = root.session.sessionLoader,
+        dematerializeSystem = root.session::dematerializeSystem,
+    )
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
-        interactions = root.session.interactions,
-        galaxy = root.domain.galaxyEngine,
+        interactionBoundary = interactionBoundary,
+        hyperjumpBoundary = hyperjumpBoundary,
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
@@ -48,38 +64,36 @@ fun main() = runBlocking {
         session,
         SnapshotMapper(
             weaponResolver = root.session.moduleWeaponResolver,
-            moduleDurability = { instanceId ->
+            moduleDurabilitySnapshot = {
                 val active = (runBlocking { root.session.playerEngine.current() } as?
                     org.oncraft.core.errors.Result.Success)
                     ?.value as? org.oncraft.player.model.PlayerState.Active
-                active?.inventory?.find(instanceId)?.durability
+                { instanceId -> active?.inventory?.find(instanceId)?.durability }
             },
         ),
         gate,
         server,
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
-        interactionProvider = InteractionSnapshotProvider(
-            interactions = root.session.interactions,
-            activities = root.session.activitySlices,
-            players = root.session.playerEngine,
-            dialogues = root.domain.dialogueEngine,
-            galaxy = root.domain.galaxyEngine,
-            activityRegistry = root.registry.activity,
-        ),
+        interactionProvider = interactionBoundary,
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
+        hyperjumpBoundary = hyperjumpBoundary,
     )
     startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
     server.start()
     runtime.initialize()
 
+    val timeScale = configuredTimeScale()
     val loop = GameLoop(
-        tickSource = { root.session.sessionLoader(systemId) },
+        tickSource = { hyperjumpBoundary.currentSession },
         isPaused = { false },
-        timeScale = { 1.0 },
-        onTick = { runtime.publishSnapshot() },
+        timeScale = { timeScale },
+        onTick = {},
         onWorldTick = { current, tick ->
             root.session.aggregateTicker.tick(tick)
             root.session.tickReputationDecay(current.gameTime.totalHours.toLong())
+        },
+        onTickBatchDone = { ranTicks ->
+            publishSnapshotAfterBatch(ranTicks, runtime::publishSnapshot)
         },
     )
     val cleaned = AtomicBoolean(false)
@@ -101,6 +115,20 @@ fun main() = runBlocking {
     } finally {
         cleanup()
     }
+}
+
+internal fun publishSnapshotAfterBatch(ranTicks: Boolean, publishSnapshot: () -> Unit) {
+    if (ranTicks) publishSnapshot()
+}
+
+internal fun configuredTimeScale(): Double {
+    val property = "oncraft.render.timeScale"
+    val raw = System.getProperty(property) ?: return 1.0
+    val value = raw.trim().toDoubleOrNull()
+    require(value != null && value in 0.5..5.0) {
+        "$property must be a finite number in 0.5..5.0, got '$raw'"
+    }
+    return value
 }
 
 internal suspend fun startBridgeGalaxy(galaxy: Galaxy, galaxyEngine: GalaxyEngineAPI) {

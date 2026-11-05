@@ -337,7 +337,6 @@ internal fun SystemScreenHost(
             },
             combatLastDamage = worldState.combatLastDamage,
             damageEventCounter = worldState.damageEventCounter,
-            damagePopupIsShield = worldState.damagePopupIsShield,
             autoContinue = worldState.autoContinue,
             onToggleAutoContinue = { worldState.autoContinue = it },
             weaponPanelOpen = worldState.weaponPanelOpen,

@@ -1,13 +1,11 @@
 package org.oncraft.app.ship
 
 import org.oncraft.blueprint.model.HullBlueprint
-import org.oncraft.blueprint.model.HullRegistry
 import org.oncraft.blueprint.model.ModuleRegistry
 import org.oncraft.entity.model.Slot
 import org.oncraft.inventory.model.Inventory
 import org.oncraft.item.model.ItemInstance
 import org.oncraft.ship.model.ShipInstance
-import org.oncraft.template.model.ShipTemplate
 
 /**
  * INVENTORY-ROADMAP шаг 2: доменные операции над слотами корабля.
@@ -27,7 +25,7 @@ import org.oncraft.template.model.ShipTemplate
  * либо `null`, если операция невалидна — UI в этом случае ничего не делает,
  * как и раньше.
  */
-object ShipLoadoutService {
+internal object ShipLoadoutService {
 
     /** Результат операции над лоадаутом. */
     data class ShipEditResult(
@@ -257,158 +255,45 @@ object ShipLoadoutService {
             }
 
         return ShipEditResult(
-            ship = ship.copy(
-                hullId = null,
-                slots = emptyList(),
-                maxHullHp = 0,
-                maxShieldHp = 0,
-                speed = 0,
-                mass = 0,
-                massFactor = 0f,
-                cargoCapacity = 0,
-            ),
+            ship = ship.copy(hullId = null, slots = emptyList()),
             inventory = inv.add(ItemInstance.single("inst-$hullId-$nowMs", hullId)),
         )
     }
 
     /**
-     * Поставить корпус на корабль. Только в доке.
+     * Поставить выбранный экземпляр корпуса на корабль. Только в доке.
      *
-     * Заменяет текущий корпус (если он есть — уходит в инвентарь) и пересоздаёт
-     * сетку слотов по новому корпусу. Модули, не влезшие в новую сетку,
-     * возвращаются в инвентарь — не теряются.
+     * Создаёт чистый проект без пересчёта статов и overflow: окончательная
+     * reconciliation выполняется один раз в PlayerLoadoutEditor.
      */
     fun installHull(
         ship: ShipInstance,
         inventory: Inventory,
+        hullInstanceId: String,
         hull: HullBlueprint,
         dock: DockingContext,
         nowMs: Long,
-        modules: ModuleRegistry,
     ): ShipEditResult? {
         if (!LoadoutRules.canChangeHull(dock)) return null
+        if (inventory.find(hullInstanceId)?.templateId != hull.id) return null
 
-        // Новый корпус сначала ЗАБИРАЕМ из трюма, иначе он остаётся там
-        // и на корабле одновременно — игрок видит дубль и может продать
-        // корпус, который уже стоит (баг из игры).
-        //
-        // Ищем первый инстанс нужного шаблона: конкретный instanceId в сервис
-        // не передаётся, потому что корпуса не стакаются (canStackWith это
-        // гарантирует), и шаблон однозначен.
-        val hullInstance = inventory.all().firstOrNull { it.templateId == hull.id }
-            ?: return null
-        var inv = inventory.reduceInstance(hullInstance.id, 1)
-
-        // Старый корпус — обратно в трюм.
+        var inv = inventory.reduceInstance(hullInstanceId, 1)
         ship.hullId?.let { old ->
             inv = inv.add(ItemInstance.single("inst-$old-$nowMs", old))
         }
 
-        // TD-22 Ф3a: передаём СТАРЫЕ слоты как источник модулей —
-        // жадное сопоставление по типу живёт в `generateSlotsFromHull`.
-        // Раньше здесь создавались пустые слоты нового корпуса, и модули
-        // терялись до того, как алгоритм успевал их перенести: игрок не мог
-        // переодеться без ручной перестановки каждого модуля.
-        val oldSlots = ship.slots
-
-        // Если корпус снимали, слотов нет вовсе — recompute нечего переносить,
-        // и он вернул бы в overflow всё, что уже лежит в трюме после removeHull.
-        // Поэтому при пустой сетке строим её из нового корпуса заранее.
-        val baseSlots = if (oldSlots.isEmpty()) {
-            hull.providesSlots.map {
-                org.oncraft.entity.model.Slot(
-                    type = it.type,
-                    index = it.index,
-                    x = it.x,
-                    y = it.y,
-                )
+        val baseSlots = if (ship.slots.isEmpty()) {
+            hull.providesSlots.map { definition ->
+                Slot(type = definition.type, index = definition.index, x = definition.x, y = definition.y)
             }
         } else {
-            oldSlots
+            ship.slots
         }
 
-        val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
+        return ShipEditResult(
             ship = ship.copy(hullId = hull.id, slots = baseSlots),
-            newSlots = baseSlots,
-            modules = modules,
-            baseTemplate = null,
-            hull = hull,
-            // TD-22 Ф3a: осознанная смена корпуса игроком — переносим модули
-            // в свободные слоты того же типа, а не сваливаем всё в трюм.
-            greedyRemap = true,
-            instanceTemplateId = { instanceId -> inventory.find(instanceId)?.templateId },
+            inventory = inv,
         )
-        overflow.forEachIndexed { idx, module ->
-            inv = if (module.instanceId != null) {
-                inv.release(module.instanceId)
-            } else {
-                inv.add(ItemInstance.single("inst-${module.templateId}-$nowMs-$idx", module.templateId))
-            }
-        }
-        return ShipEditResult(recomputed, inv)
-    }
-
-    /**
-     * Пересчитать статы корабля после изменения слотов.
-     *
-     * Единая точка: раньше каждый UI-callback вызывал `recompute` сам,
-     * дублируя выбор `baseTemplate` и `hull`.
-     */
-    fun recomputeShip(
-        ship: ShipInstance,
-        slots: List<Slot>,
-        modules: ModuleRegistry,
-        hulls: HullRegistry?,
-        templateId: String,
-        templates: (String) -> Any?,
-        overloadMode: String,
-    ): ShipInstance = ShipStatsRecomputer.recompute(
-        ship = ship,
-        newSlots = slots,
-        modules = modules,
-        // TemplateRegistry отдаёт базовый Template; нужен именно ShipTemplate.
-        baseTemplate = templates(templateId) as? ShipTemplate,
-        // hullId может быть null (корабль без корпуса — маяк).
-        hull = ship.hullId?.let { hulls?.get(it) },
-        overloadMode = overloadMode,
-    )
-
-    /**
-     * Синхронизировать слоты корабля с актуальной сеткой корпуса.
-     *
-     * Нужно при загрузке старых сейвов: контент корпуса мог поменяться
-     * (например, hull_mk1 перешёл с 7 слотов на 10 с двумя двигателями).
-     * Без этого сохранённый корабль живёт со старой сеткой, и модуль
-     * нельзя поставить в слот, которого по новым правилам нет.
-     *
-     * Модули, которым не хватило места в новой сетке, возвращаются в инвентарь.
-     */
-    fun syncSlotsToHull(
-        ship: ShipInstance,
-        hull: HullBlueprint?,
-        inventory: Inventory,
-        nowMs: Long,
-    ): Pair<ShipInstance, Inventory> {
-        if (hull == null) return ship to inventory
-
-        val (recomputed, overflow) = ShipStatsRecomputer.recomputeWithOverflow(
-            ship = ship,
-            newSlots = ship.slots,
-            modules = ModuleRegistry(),
-            baseTemplate = null,
-            hull = hull,
-            instanceTemplateId = { instanceId -> inventory.find(instanceId)?.templateId },
-        )
-
-        var inv = inventory
-        overflow.forEachIndexed { idx, module ->
-            inv = if (module.instanceId != null) {
-                inv.release(module.instanceId)
-            } else {
-                inv.add(ItemInstance.single("inst-${module.templateId}-$nowMs-$idx", module.templateId))
-            }
-        }
-        return recomputed to inv
     }
 
 }
