@@ -48,6 +48,8 @@ AppConfig.fromArgs
 - Server pending queue ограничена 1024 командами. Переполнение сервера — `COMMAND_QUEUE_FULL`, eviction на клиенте — `COMMAND_QUEUE_OVERFLOW`; также используются `DISCONNECTED` и `INCOMPATIBLE_SCHEMA`.
 - GL-вызовы выполняет только поток, владеющий контекстом. Compose↔OpenGL interop не добавлять.
 - TCP-мост — локальный транспорт одного игрока, не реализация multiplayer.
+- `ui-web/` — настраиваемый браузерный HUD и альтернативный клиент того же моста. `ui-web/server/runtime-server.mjs` только ретранслирует versioned render messages между loopback WebSocket и TCP; игровые правила в Node/React не дублировать.
+- Live web HUD запускается через `play-web.bat`; `npm run dev` без `?runtime=live` остаётся демонстрационным режимом для разработки компоновки.
 - Для render-модулей действуют quality gates LINE ≥ 80 %, BRANCH ≥ 75 %; GL-only классы `:render-lwjgl` исключены осознанно.
 
 Запуск и команды описаны в [README.md](README.md), приёмка — в [docs/render-acceptance.md](docs/render-acceptance.md).
