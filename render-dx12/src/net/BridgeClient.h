@@ -26,4 +26,7 @@ private:
     mutable std::mutex mutex_;
     Snapshot latest_;
     unsigned long long received_ = 0;
+#ifdef _WIN32
+    void* sock_ = nullptr;  // SOCKET (void* чтобы не тащить winsock2.h в заголовок)
+#endif
 };

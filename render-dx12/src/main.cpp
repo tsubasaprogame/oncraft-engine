@@ -6,6 +6,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <shellapi.h>
+#include <cwchar>
+
+#include "net/BridgeClient.h"
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -231,13 +235,21 @@ void ShutdownDx12(Dx12Context& ctx) {
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     int maxFrames = -1;  // безлимит; флаг «--frames N» ограничивает для headless-теста
+    int probeSeconds = 0;  // флаг «--probe N»: N секунд собирать снапшоты, печатать статистику, выйти
     bool vsync = true;   // в обычном режиме ждём кадр; в headless-режиме (скрытое окно) — без vsync
     bool hidden = false;
+    int port = 4747;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
         if (wcscmp(argv[i], L"--frames") == 0 && i + 1 < argc) {
             maxFrames = static_cast<int>(wcstol(argv[i + 1], nullptr, 10));
+            ++i;
+        } else if (wcscmp(argv[i], L"--probe") == 0 && i + 1 < argc) {
+            probeSeconds = static_cast<int>(wcstol(argv[i + 1], nullptr, 10));
+            ++i;
+        } else if (wcscmp(argv[i], L"--port") == 0 && i + 1 < argc) {
+            port = static_cast<int>(wcstol(argv[i + 1], nullptr, 10));
             ++i;
         } else if (wcscmp(argv[i], L"--hidden") == 0) {
             hidden = true;
@@ -245,6 +257,43 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
     if (argv) LocalFree(argv);
     if (hidden || maxFrames > 0) vsync = false;
+
+    // --- Режим --probe: сеть без окна и DX12 (критерий приёмки Этапа 2) ---
+    if (probeSeconds > 0) {
+        const char* outPath = "probe-result.txt";
+        FILE* out = nullptr;
+        fopen_s(&out, outPath, "w");
+        if (!out) return 2;
+
+        BridgeClient client("127.0.0.1", static_cast<unsigned short>(port));
+        if (!client.connect()) {
+            fprintf(out, "PROBE FAIL: cannot connect to 127.0.0.1:%d\n", port);
+            fclose(out);
+            return 2;
+        }
+        fprintf(out, "PROBE: connected to 127.0.0.1:%d, collecting %d sec...\n", port, probeSeconds);
+        Sleep(static_cast<DWORD>(probeSeconds) * 1000);
+
+        Snapshot snap = client.latest();
+        fprintf(out, "PROBE RESULT\n");
+        fprintf(out, "  received_total: %llu\n", client.snapshotsReceived());
+        fprintf(out, "  systemId: %s\n", snap.systemId.c_str());
+        fprintf(out, "  worldPhase: %s\n", snap.worldPhase.c_str());
+        fprintf(out, "  sequence: %lld\n", snap.sequence);
+        fprintf(out, "  tick: %lld\n", snap.tick);
+        fprintf(out, "  ships: %zu\n", snap.ships.size());
+        fprintf(out, "  bodies: %zu\n", snap.bodies.size());
+        for (const Ship& s : snap.ships) {
+            fprintf(out, "    ship %s pos=(%.1f,%.1f) hull=%.0f/%.0f\n",
+                    s.id.c_str(), s.position.x, s.position.y, s.hullHp, s.maxHullHp);
+        }
+
+        client.disconnect();
+        bool ok = client.snapshotsReceived() > 0;
+        fprintf(out, "PROBE: %s\n", ok ? "OK" : "FAIL (no data)");
+        fclose(out);
+        return ok ? 0 : 3;
+    }
 
     if (!CreateWindowInstance(hInstance, nCmdShow)) return 1;
 
