@@ -47,20 +47,12 @@ const documentWith = (...items: LayoutItem[]): InterfaceDocumentV1 => {
 }
 
 const planetModePanelIds = new Set(['equipment.shop', 'loadout.ship', 'market.commodities'])
-const areExclusivePlanetModePanels = (first: LayoutItem, second: LayoutItem) => (
-  first.kind === 'panel'
-  && second.kind === 'panel'
-  && first.definitionId !== second.definitionId
-  && planetModePanelIds.has(first.definitionId)
-  && planetModePanelIds.has(second.definitionId)
-)
-
 const expectNoVisibleSiblingOverlaps = (document: InterfaceDocumentV1) => {
   for (const [screenId, screen] of Object.entries(document.screens)) {
     const visible = screen.items.filter((item) => !item.hidden)
     for (const [index, item] of visible.entries()) {
       for (const sibling of visible.slice(index + 1)) {
-        if (item.parentId === sibling.parentId && !(screenId === 'planet' && areExclusivePlanetModePanels(item, sibling))) {
+        if (item.parentId === sibling.parentId && !canShareRuntimeSpace(screenId, item, sibling)) {
           expect(itemsOverlap(item, sibling), `${screenId}: ${item.id} overlaps ${sibling.id}`).toBe(false)
         }
       }
@@ -165,9 +157,12 @@ describe('versioned interface defaults', () => {
     expect(validateInterfaceDocument(document, registryIds)).toEqual({ success: true, document })
   })
 
-  it('limits shared runtime space to distinct planet mode panels', () => {
-    const [equipment, loadout, market] = createDefaultInterfaceDocument().screens.planet.items
+  it('limits shared runtime space to the planet shell and distinct mode panels', () => {
+    const document = createDefaultInterfaceDocument()
+    const shell = document.screens.planet.items.find((item) => item.definitionId === 'planet.screen')!
+    const [equipment, loadout, market] = document.screens.planet.items
       .filter((item) => planetModePanelIds.has(item.definitionId))
+    expect(canShareRuntimeSpace('planet', shell, equipment)).toBe(true)
     expect(canShareRuntimeSpace('planet', equipment, loadout)).toBe(true)
     expect(canShareRuntimeSpace('planet', loadout, market)).toBe(true)
     expect(canShareRuntimeSpace('space', equipment, loadout)).toBe(false)

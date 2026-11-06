@@ -197,18 +197,18 @@ export const createDefaultInterfaceDocument = (): InterfaceDocumentV1 => ({
       rows: GRID_ROWS,
       items: [
         panelItem('planet-topbar-resources', 'topbar.resources', 0, 0, 24, 1),
-        panelItem('planet-screen', 'planet.screen', 0, 1, 24, 3),
+        panelItem('planet-screen', 'planet.screen', 0, 1, 24, 15),
         panelItem('planet-equipment', 'equipment.shop', 0, 4, 24, 12),
         panelItem('planet-loadout', 'loadout.ship', 0, 4, 24, 12),
         panelItem('planet-market', 'market.commodities', 0, 4, 24, 12),
-        ...boundCommands('planet-mode', 'planet.mode', 'planetMode', ['port', 'equipment', 'market', 'ship'], 'planet-screen', 0, 1, 3, 1, 4),
-        ...boundCommands('planet-facility', 'planet.facility', 'facility', ['spaceport', 'bar', 'archive'], 'planet-screen', 0, 2, 4, 1, 3),
+        ...boundCommands('planet-mode', 'planet.mode', 'planetMode', ['port', 'equipment', 'market', 'ship'], 'planet-screen', 0, 1, 4, 1, 4),
+        ...boundCommands('planet-facility', 'planet.facility', 'facility', ['spaceport', 'bar', 'archive'], 'planet-screen', 0, 6, 4, 1, 1),
         commandItem('planet-takeoff', 'planet.takeoff', 'planet-screen', 20, 1),
-        commandItem('planet-primary', 'planet.primary', 'planet-screen', 0, 3, 4, 1),
-        commandItem('planet-diagnostics', 'planet.diagnostics', 'planet-screen', 4, 3, 3, 1),
-        commandItem('planet-dialogue', 'planet.dialogue', 'planet-screen', 7, 3, 3, 1),
-        commandItem('planet-archive', 'planet.archive', 'planet-screen', 10, 3, 3, 1),
-        commandItem('planet-city-route', 'planet.cityRoute', 'planet-screen', 13, 3, 3, 1),
+        commandItem('planet-primary', 'planet.primary', 'planet-screen', 5, 15, 4, 1),
+        commandItem('planet-diagnostics', 'planet.diagnostics', 'planet-screen', 9, 15, 3, 1),
+        commandItem('planet-dialogue', 'planet.dialogue', 'planet-screen', 16, 1, 4, 1),
+        commandItem('planet-archive', 'planet.archive', 'planet-screen', 12, 15, 3, 1),
+        commandItem('planet-city-route', 'planet.cityRoute', 'planet-screen', 19, 14, 5, 1),
         ...boundCommands('planet-module', 'equipment.selectModule', 'module', ['laser-mk2', 'missile-mk1', 'pulse-mk1', 'laser-mk1', 'scanner-mk1', 'engine-mk2', 'laser-mk3', 'scanner-mk2', 'engine-mk3', 'pulse-mk2'], 'planet-equipment', 3, 6, 3, 3, 5),
         commandItem('planet-equipment-buy', 'equipment.buy', 'planet-equipment', 18, 15, 6, 1),
         commandItem('planet-open-loadout', 'equipment.openLoadout', 'planet-equipment', 0, 15, 4, 1),
@@ -271,8 +271,8 @@ export const canShareRuntimeSpace = (screenId: string | undefined, first: Layout
   && first.parentId === null
   && second.parentId === null
   && first.definitionId !== second.definitionId
-  && PLANET_MODE_PANELS.has(first.definitionId)
-  && PLANET_MODE_PANELS.has(second.definitionId)
+  && (first.definitionId === 'planet.screen' || PLANET_MODE_PANELS.has(first.definitionId))
+  && (second.definitionId === 'planet.screen' || PLANET_MODE_PANELS.has(second.definitionId))
 )
 
 const hasOnlyFields = (value: Record<string, unknown>, fields: ReadonlySet<string>): boolean => (
