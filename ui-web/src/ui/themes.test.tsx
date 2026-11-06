@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import indexSource from '../index.css?raw'
+import appSource from '../App.css?raw'
 import editorSource from '../styles/editor.css?raw'
 import overlaysSource from '../styles/overlays.css?raw'
 import planetSource from '../styles/planet.css?raw'
@@ -102,6 +103,22 @@ describe('semantic theme tokens', () => {
     for (const source of [spaceSource, planetSource, overlaysSource, editorSource]) {
       expect(source).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(|oklch\(|var\(--(?:navy|cyan|amber|red|green)-|var\(--text-(?:100|300|500)\b|:\s*(?:white|black)\b/i)
     }
+  })
+
+  it('uses the approved B8 green palette without changing minimal', () => {
+    expect(tacticalSource).toContain('--accent-primary: #b7f36b;')
+    expect(tacticalSource).toContain('--surface-page: #0d100c;')
+    expect(tacticalSource).toContain('--surface-scene: #0b0e0a;')
+    expect(tacticalSource).toContain('--radius-panel: 5px;')
+    expect(tacticalSource).toContain('--radius-control: 3px;')
+    expect(minimalSource).toContain('--accent-primary: #175fcc;')
+  })
+
+  it('loads the B8 space skin after the base geometry', () => {
+    expect(appSource.indexOf("@import './styles/space.css';")).toBeGreaterThanOrEqual(0)
+    expect(appSource.indexOf("@import './styles/space.css';")).toBeLessThan(
+      appSource.indexOf("@import './styles/space-b8.css';"),
+    )
   })
 
   it('keeps tactical compact and gives minimal calmer live spacing and typography', () => {

@@ -7,11 +7,53 @@ import { EquipmentShop } from './EquipmentShop'
 afterEach(cleanup)
 
 describe('EquipmentShop', () => {
-  it('buys the selected module into cargo without installing it', async () => {
+  it('requires explicit confirmation before buying the selected module', async () => {
+    const user = userEvent.setup()
     const dispatch = vi.fn()
     render(<EquipmentShop state={initialGameState} dispatch={dispatch} />)
-    await userEvent.setup().click(screen.getByRole('button', { name: /Сканер MK II/ }))
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Купить в трюм' }))
+    await user.click(screen.getByRole('button', { name: /Сканер MK II/ }))
+    await user.click(screen.getByRole('button', { name: 'Купить в трюм' }))
+
+    const confirmation = screen.getByRole('dialog', { name: 'Покупка модуля' })
+    expect(confirmation).toHaveTextContent('Вы хотите купить?')
+    expect(confirmation).toHaveTextContent('Сканер MK II')
+    expect(dispatch).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Нет' }))
+    expect(screen.queryByRole('dialog', { name: 'Покупка модуля' })).not.toBeInTheDocument()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Купить в трюм' }))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Покупка модуля' })).not.toBeInTheDocument()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Купить в трюм' }))
+    await user.click(screen.getByRole('button', { name: 'Да' }))
+    expect(dispatch).toHaveBeenCalledWith({ type: 'module/buy', moduleId: 'scanner-mk2' })
+  })
+
+  it('shows live module details on hover', async () => {
+    const user = userEvent.setup()
+    render(<EquipmentShop state={initialGameState} dispatch={vi.fn()} />)
+    const scanner = screen.getByRole('button', { name: /Сканер MK II/ })
+
+    await user.hover(scanner)
+
+    const preview = within(scanner).getByRole('tooltip')
+    expect(preview).toHaveTextContent('Сканер MK II')
+    expect(preview).toHaveTextContent('Мощность')
+    expect(preview).toHaveTextContent('72')
+    expect(preview).toHaveTextContent('1 800')
+  })
+
+  it('buys the selected module into cargo without installing it', async () => {
+    const dispatch = vi.fn()
+    const user = userEvent.setup()
+    render(<EquipmentShop state={initialGameState} dispatch={dispatch} />)
+    await user.click(screen.getByRole('button', { name: /Сканер MK II/ }))
+    await user.click(screen.getByRole('button', { name: 'Купить в трюм' }))
+    await user.click(screen.getByRole('button', { name: 'Да' }))
     expect(dispatch).toHaveBeenCalledWith({ type: 'module/buy', moduleId: 'scanner-mk2' })
     expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'module/install' }))
   })
@@ -108,6 +150,7 @@ describe('EquipmentShop', () => {
       visibleModuleIds: ['laser-mk3', 'scanner-mk2', 'engine-mk3', 'pulse-mk2'],
     })
     act(() => local.confirm())
+    await user.click(screen.getByRole('button', { name: 'Да' }))
     expect(dispatch).toHaveBeenCalledWith({ type: 'module/buy', moduleId: 'scanner-mk2' })
   })
 
@@ -122,6 +165,7 @@ describe('EquipmentShop', () => {
     const inspector = screen.getByRole('complementary', { name: 'Сравнение модуля' })
     expect(within(inspector).getByRole('heading', { name: fallback.name })).toBeInTheDocument()
     await user.click(within(inspector).getByRole('button', { name: 'Купить в трюм' }))
+    await user.click(screen.getByRole('button', { name: 'Да' }))
     expect(dispatch).toHaveBeenCalledWith({ type: 'module/buy', moduleId: fallback.id })
     expect(dispatch).not.toHaveBeenCalledWith({ type: 'module/buy', moduleId: 'scanner-mk2' })
   })
@@ -143,6 +187,7 @@ describe('EquipmentShop', () => {
       visibleModuleIds: ['scanner-mk2'],
     })
     act(() => updated.confirm())
+    await user.click(screen.getByRole('button', { name: 'Да' }))
     expect(dispatch).toHaveBeenCalledWith({ type: 'module/buy', moduleId: 'laser-mk3' })
     expect(dispatch).not.toHaveBeenCalledWith({ type: 'module/buy', moduleId: 'scanner-mk2' })
   })

@@ -137,7 +137,7 @@ describe('LayoutRenderer', () => {
     const document = createDefaultInterfaceDocument()
     const source = document.screens.space.items
     document.screens.space.items = [
-      { ...source.find((item) => item.id === 'space-hud')!, x: 0, y: 12 },
+      { ...source.find((item) => item.id === 'space-hud')!, x: 0, y: 12, height: 4 },
       { ...source.find((item) => item.id === 'space-map')!, x: 0, y: 13 },
     ]
     render(<InterfaceTestHarness initialEditing initialDocument={document} dispatch={vi.fn()} screenId="space" />)

@@ -1,9 +1,19 @@
 import { useEffect, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { CheckCircle2 } from 'lucide-react'
 import './App.css'
 import { BottomHud } from './components/BottomHud'
+import { LiveLoadout } from './components/planet/LiveLoadout'
+import { InventoryPanel } from './components/planet/InventoryPanel'
+import { ShipLoadout } from './components/planet/ShipLoadout'
+import { JournalPanel } from './components/shared/JournalPanel'
+import { NewsPanel } from './components/shared/NewsPanel'
 import { Overlay } from './components/shared/Overlay'
+import { RadialMenu } from './components/shared/RadialMenu'
+import { SearchPanel } from './components/shared/SearchPanel'
+import { SettingsPanel } from './components/shared/SettingsPanel'
+import { UtilityBar } from './components/shared/UtilityBar'
+import { useNotes } from './components/shared/notes'
 import { SpaceScreen } from './components/SpaceScreen'
 import { TopBar } from './components/TopBar'
 import { targetInSystem } from './data/demo'
@@ -12,12 +22,11 @@ import { InterfaceProvider, useInterface } from './ui/InterfaceContext'
 import { LayoutEditor } from './ui/LayoutEditor'
 import { LayoutRenderer } from './ui/LayoutRenderer'
 import type { PanelContext } from './ui/panels'
+import { useInterfacePreferences } from './ui/useInterfacePreferences'
 
-type LegacyOverlayId = 'ship' | 'quests' | 'market' | 'dialogue' | 'help'
+type LegacyOverlayId = 'market' | 'dialogue' | 'help'
 
 const legacyOverlayContent: Record<LegacyOverlayId, { title: string; reason: string }> = {
-  ship: { title: 'Корабль и комплектация', reason: 'Управление кораблём пока недоступно: установка модулей ещё не подключена' },
-  quests: { title: 'Журнал заданий', reason: 'Журнал пока недоступен: состояние заданий ещё не подключено' },
   market: { title: 'Торговый ряд', reason: 'Планетарные покупка и продажа пока недоступны: товарный рынок ещё не подключён' },
   dialogue: { title: 'Канал связи', reason: 'Планетарный диалог пока недоступен: сценарии собеседников ещё не подключены' },
   help: { title: 'Управление', reason: 'Справка пока недоступна: раздел справки ещё не подключён' },
@@ -79,12 +88,15 @@ function AppContent() {
   const { state, dispatch, status, statusMessage, live } = useOnCraftRuntime()
   const [weaponsOpen, setWeaponsOpen] = useState(false)
   const [activeSlot, setActiveSlot] = useState(0)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { notes, addNote, removeNote } = useNotes()
+  const { preferences, update: updatePreference } = useInterfacePreferences()
   const { state: layoutState, editing } = useInterface()
   const close = () => dispatch({ type: 'overlay/close' })
   const selectedTarget = targetInSystem(state.systemId, state.selectedTargetId, state.targets)
   const pilotSelected = selectedTarget?.targetType === 'ship'
     && (state.targetHull[selectedTarget.id] ?? selectedTarget.maxHull) > 0
-  const legacyOverlay: LegacyOverlayId | null = state.overlay === 'ship' || state.overlay === 'quests' || state.overlay === 'market' || state.overlay === 'dialogue' || state.overlay === 'help'
+  const legacyOverlay: LegacyOverlayId | null = state.overlay === 'market' || state.overlay === 'dialogue' || state.overlay === 'help'
     ? state.overlay
     : null
   const configurableOverlay = state.overlay && state.overlay in configurableOverlayTitles
@@ -100,6 +112,11 @@ function AppContent() {
     closeOverlay: close,
     local: {},
   }
+  const shellStyle = {
+    '--ui-scale': preferences.scale / 100,
+    '--ui-inverse-scale': 100 / preferences.scale,
+    '--ui-brightness': preferences.brightness / 100,
+  } as CSSProperties
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -107,40 +124,57 @@ function AppContent() {
       const key = event.key.toLowerCase()
       if (key === 'escape') {
         if (state.overlay) return
+        if (menuOpen) {
+          setMenuOpen(false)
+          return
+        }
         if (weaponsOpen) {
           setWeaponsOpen(false)
           return
         }
-        dispatch({ type: 'target/select', targetId: null })
+        if (selectedTarget) {
+          dispatch({ type: 'target/select', targetId: null })
+          return
+        }
+        setMenuOpen(true)
         return
       }
-      if (state.screen !== 'space' || state.overlay) return
+      if (state.overlay || menuOpen) return
       if (event.code === 'Space' && isSpaceInteractiveTarget(event.target)) return
 
-      if (key === 'm') {
+      if (key === '/') {
+        event.preventDefault()
+        dispatch({ type: 'overlay/open', overlay: 'search' })
+      } else if (key === 'j') {
+        event.preventDefault()
+        dispatch({ type: 'overlay/open', overlay: 'quests' })
+      } else if (key === 'm') {
         event.preventDefault()
         dispatch({ type: 'overlay/open', overlay: 'map' })
-      } else if (key === 't' && pilotSelected) {
+      } else if (key === 'i' && state.screen === 'planet') {
+        event.preventDefault()
+        dispatch({ type: 'overlay/open', overlay: 'inventory' })
+      } else if (state.screen === 'space' && key === 't' && pilotSelected) {
         event.preventDefault()
         dispatch({ type: 'overlay/open', overlay: 'communication' })
-      } else if (key === 'i' && selectedTarget) {
+      } else if (state.screen === 'space' && key === 'i' && selectedTarget) {
         event.preventDefault()
         dispatch({ type: 'overlay/open', overlay: 'scan' })
-      } else if (key === 'w') {
+      } else if (state.screen === 'space' && key === 'w') {
         event.preventDefault()
         setWeaponsOpen((open) => !open)
-      } else if (/^[1-5]$/.test(key)) {
+      } else if (state.screen === 'space' && /^[1-5]$/.test(key)) {
         event.preventDefault()
         setActiveSlot(Number(key) - 1)
         setWeaponsOpen(true)
-      } else if (event.code === 'Space') {
+      } else if (state.screen === 'space' && event.code === 'Space') {
         event.preventDefault()
         dispatch({ type: 'turn/end' })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [dispatch, editing, state.screen, state.overlay, selectedTarget, pilotSelected, weaponsOpen])
+  }, [dispatch, editing, menuOpen, state.screen, state.overlay, selectedTarget, pilotSelected, weaponsOpen])
 
   const guardClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!editing || !isGuardedGameplayTarget(event.target)) return
@@ -156,11 +190,14 @@ function AppContent() {
   return (
     <div
       className={`game-shell screen-${state.screen}`}
+      style={shellStyle}
       data-testid="game-shell"
       data-theme={layoutState.present.themeId}
       data-editing={editing}
       data-runtime={live ? 'live' : 'demo'}
       data-runtime-status={status}
+      data-reduced-motion={preferences.reducedMotion}
+      data-hints={preferences.hints}
       onClickCapture={guardClick}
       onKeyDownCapture={guardKeyDown}
     >
@@ -189,6 +226,7 @@ function AppContent() {
           <LayoutRenderer screenId={state.screen} workspace="hud" context={context} />
         )}
       </main>
+      <UtilityBar state={state} dispatch={dispatch} onMenu={() => setMenuOpen(true)} />
       {state.screen === 'planet' && <BottomHud state={state} dispatch={dispatch} externalCommands />}
 
       {configurableOverlay && (
@@ -196,11 +234,34 @@ function AppContent() {
           <LayoutRenderer screenId={configurableOverlay} workspace="overlay" context={context} />
         </Overlay>
       )}
+      {state.overlay === 'ship' && (
+        <Overlay title="Корабль и комплектация" onClose={close} editing={editing}>
+          {live ? <LiveLoadout state={state} dispatch={dispatch} externalCommands={false} /> : <ShipLoadout state={state} dispatch={dispatch} />}
+        </Overlay>
+      )}
+      {state.overlay === 'inventory' && (
+        <Overlay title="Инвентарь" onClose={close} editing={editing}><InventoryPanel state={state} dispatch={dispatch} /></Overlay>
+      )}
+      {state.overlay === 'search' && (
+        <Overlay title="Поиск" onClose={close} editing={editing}>
+          <SearchPanel state={state} dispatch={dispatch} notes={notes} onAddNote={addNote} onRemoveNote={removeNote} />
+        </Overlay>
+      )}
+      {state.overlay === 'news' && (
+        <Overlay title="Новости" onClose={close} editing={editing}><NewsPanel state={state} notes={notes} onAddNote={addNote} /></Overlay>
+      )}
+      {state.overlay === 'quests' && (
+        <Overlay title="Журнал заданий" onClose={close} editing={editing}><JournalPanel state={state} dispatch={dispatch} /></Overlay>
+      )}
+      {state.overlay === 'settings' && (
+        <Overlay title="Настройки" onClose={close} editing={editing}><SettingsPanel preferences={preferences} onChange={updatePreference} /></Overlay>
+      )}
       {legacyOverlay && (
         <Overlay title={legacyOverlayContent[legacyOverlay].title} onClose={close} editing={editing}>
           <p className="overlay-note">{legacyOverlayContent[legacyOverlay].reason}</p>
         </Overlay>
       )}
+      {menuOpen && <RadialMenu dispatch={dispatch} onClose={() => setMenuOpen(false)} />}
 
       {state.notice && (
         <div className="toast" role="status">

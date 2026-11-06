@@ -1,7 +1,7 @@
 export type ScreenId = 'space' | 'planet'
 export type SystemId = string
 export type TargetId = string
-export type OverlayId = 'map' | 'ship' | 'communication' | 'scan' | 'prices' | 'pilotTrade' | 'quests' | 'market' | 'dialogue' | 'help' | null
+export type OverlayId = 'map' | 'ship' | 'communication' | 'scan' | 'prices' | 'pilotTrade' | 'quests' | 'market' | 'dialogue' | 'help' | 'inventory' | 'news' | 'search' | 'settings' | null
 export type PlanetMode = 'port' | 'equipment' | 'market' | 'ship'
 export type DamageType = 'energy' | 'explosive'
 export type TargetType = 'planet' | 'station' | 'ship' | 'jump'
@@ -60,6 +60,9 @@ export interface EquipmentModule {
   stock: number
   condition: number
   stats: Record<string, number>
+  slotIndex?: number
+  enabled?: boolean
+  energyAllocation?: number
 }
 
 export interface Commodity {

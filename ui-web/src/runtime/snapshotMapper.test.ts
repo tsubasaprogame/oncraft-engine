@@ -69,6 +69,8 @@ describe('snapshotToGameState', () => {
       expect.objectContaining({ id: 'food', stock: 20, owned: 6, sellPrice: 24 }),
     ])
     expect(state.marketOffers?.[1].stock).toBe(Number.MAX_SAFE_INTEGER)
+    expect(state.modules[0]).toMatchObject({ slotIndex: 0, enabled: true, energyAllocation: 2 })
+    expect(state.installedModules).toEqual({ 'slot-0': 'laser_mk1' })
   })
 
   it('uses facility identity for the planet screen', () => {

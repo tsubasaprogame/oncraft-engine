@@ -118,6 +118,9 @@ export function snapshotToGameState(snapshot: RenderSnapshot, previous: GameStat
     stock: 0,
     condition: module.broken ? 0 : 100,
     stats: { 'Распределение энергии': module.energyAllocation },
+    slotIndex: module.slotIndex,
+    enabled: module.enabled,
+    energyAllocation: module.energyAllocation,
   }))
   const offers: MarketOffer[] = snapshot.interaction?.market?.offers.map((offer) => ({
     id: offer.templateId,

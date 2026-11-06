@@ -178,7 +178,7 @@ test('real pointer reparents a compatible command and detaches it to the workspa
 
   await dragToGrid(page, command.locator(':scope > .layout-drag-handle'), 10.5, 13.5)
   await expect.poll(async () => (await layoutItem(page, 'space-weapons-toggle')).parentId).toBe('space-hud')
-  expect(await layoutItem(page, 'space-hud')).toMatchObject({ x: 0, y: 12, width: 24, height: 4 })
+  expect(await layoutItem(page, 'space-hud')).toMatchObject({ x: 0, y: 12, width: 24, height: 2 })
 
   await dragToGrid(page, command.locator(':scope > .layout-drag-handle'), 1.5, 6.5)
   await expect.poll(async () => (await layoutItem(page, 'space-weapons-toggle')).parentId).toBeNull()

@@ -71,10 +71,10 @@ export const panelRegistry: Readonly<Record<string, PanelDefinition>> = {
       variant="scene"
     />
   )),
-  'space.hud': panel('space.hud', 'Команды корабля', 'Основные команды и состояние корабля', 12, 3, (context) => (
+  'space.hud': panel('space.hud', 'Команды корабля', 'Основные команды и состояние корабля', 12, 2, (context) => (
     <SpaceScreen state={context.state} dispatch={context.dispatch} variant="hud" />
   )),
-  'space.weapons': panel('space.weapons', 'Оружие', 'Оружейные слоты и назначение целей', 8, 4, (context) => (
+  'space.weapons': panel('space.weapons', 'Оружие', 'Оружейные слоты и назначение целей', 8, 2, (context) => (
     <SpaceScreen
       state={context.state}
       dispatch={context.dispatch}
@@ -99,7 +99,7 @@ export const panelRegistry: Readonly<Record<string, PanelDefinition>> = {
   )),
   'loadout.ship': panel('loadout.ship', 'Комплектация', 'Слоты корабля и установка модулей', 14, 9, (context) => (
     context.state.runtime === 'live'
-      ? <LiveLoadout state={context.state} />
+      ? <LiveLoadout state={context.state} dispatch={context.dispatch} />
       : <ShipLoadout state={context.state} dispatch={context.dispatch} registerLocal={context.registerLocal} externalCommands />
   )),
   'market.commodities': panel('market.commodities', 'Товарный рынок', 'Покупка и продажа товаров', 14, 9, (context) => (

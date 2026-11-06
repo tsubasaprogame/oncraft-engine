@@ -60,6 +60,33 @@ describe('ShipLoadout', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'module/install', moduleId: 'scanner-mk2', slotId: 'scanner' })
   })
 
+  it('keeps the B8 ship command layout stable when changing modules', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<ShipLoadout state={initialGameState} dispatch={vi.fn()} />)
+    const layout = container.querySelector('[data-testid="ship-loadout"]')
+    expect(layout).toHaveClass('ship-command-layout')
+
+    await user.click(screen.getByRole('tab', { name: 'Сканер' }))
+    expect(container.querySelector('[data-testid="ship-loadout"]')).toBe(layout)
+    expect(layout).toHaveClass('ship-command-layout')
+  })
+
+  it('shows real live module power without offering unsupported installation', async () => {
+    const user = userEvent.setup()
+    const state = {
+      ...initialGameState,
+      runtime: 'live' as const,
+      modules: initialGameState.modules.map((module) => ({ ...module, slotIndex: 5, enabled: true, energyAllocation: 3 })),
+      installedModules: { 'slot-5': 'scanner-mk1' },
+    }
+    render(<ShipLoadout state={state} dispatch={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Установить' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Слот 5' }))
+    expect(screen.getByText('Питание')).toBeInTheDocument()
+    expect(screen.getByText('3', { exact: true })).toBeInTheDocument()
+    expect(screen.queryByText(/Реактор R-2/)).not.toBeInTheDocument()
+  })
+
   it('registers the selected slot, compatible cargo, and install action', async () => {
     const user = userEvent.setup()
     const dispatch = vi.fn()

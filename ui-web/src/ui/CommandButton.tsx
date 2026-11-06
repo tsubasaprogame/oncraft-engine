@@ -1,6 +1,8 @@
 import type { KeyboardEvent } from 'react'
+import { targetInSystem } from '../data/demo'
 import type { CommandContext, CommandDefinition } from './commands'
 import type { LayoutItem } from './schema'
+import { EquipmentModuleCard } from '../components/planet/EquipmentModuleCard'
 
 export interface CommandButtonProps {
   definition: CommandDefinition
@@ -37,6 +39,20 @@ export function CommandButton({ definition, item, context, editing, onSelect }: 
                   : definition.id === 'space.weaponSlot'
                     ? context.activeSlot === Number(item.binding?.id)
                     : undefined
+  const equipmentModule = definition.id === 'equipment.selectModule'
+    ? context.state.modules.find((module) => module.id === item.binding?.id) ?? null
+    : null
+  const weapon = definition.id === 'space.weaponSlot'
+    ? context.state.weapons.find((candidate) => String(candidate.slotIndex) === item.binding?.id) ?? null
+    : null
+  const weaponTarget = weapon ? targetInSystem(context.state.systemId, weapon.targetId, context.state.targets) : null
+  const weaponTargetDestroyed = Boolean(weaponTarget && (context.state.targetHull[weaponTarget.id] ?? weaponTarget.maxHull) <= 0)
+  const weaponOutOfRange = Boolean(weapon && weaponTarget && !weaponTargetDestroyed && weaponTarget.distance > weapon.range)
+  const describedBy = [
+    equipmentModule ? `${item.id}-preview` : null,
+    weapon ? `${item.id}-tooltip` : null,
+    !editing && !enabled && reason ? `${item.id}-reason` : null,
+  ].filter(Boolean).join(' ') || undefined
   const navigateTabs = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!isTab || editing || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
     const grid = event.currentTarget.closest('.react-grid-layout')
@@ -45,21 +61,21 @@ export function CommandButton({ definition, item, context, editing, onSelect }: 
     const currentIndex = tabs.indexOf(event.currentTarget)
     if (currentIndex < 0 || !tabs.length) return
     event.preventDefault()
-    const nextIndex = event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? tabs.length - 1
-        : (currentIndex + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length
-    const next = tabs[nextIndex]
-    next.focus()
-    next.click()
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (currentIndex + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length
+    const nextTab = tabs[next]
+    nextTab.focus()
+    nextTab.click()
   }
   return (
     <button
       type="button"
       id={definition.id === 'planet.mode' ? `planet-tab-${item.binding?.id}` : undefined}
       role={isTab ? 'tab' : undefined}
-      className={inScene ? `${primary ? 'primary-button' : 'action-button'}${definition.id === 'space.weapons' ? ` weapon-toggle${context.weaponsOpen ? ' active' : ''}` : ''}` : undefined}
+      className={equipmentModule
+        ? `equipment-card equipment-module-command${selected ? ' active' : ''}${context.state.credits < equipmentModule.price ? ' unaffordable' : ''}`
+        : weapon
+          ? `weapon-slot${selected ? ' active' : ''}`
+          : inScene ? `${primary ? 'primary-button' : 'action-button'}${definition.id === 'space.weapons' ? ` weapon-toggle${context.weaponsOpen ? ' active' : ''}` : ''}` : undefined}
       data-command-id={definition.id}
       data-binding-id={item.binding?.id}
       aria-label={label}
@@ -73,10 +89,25 @@ export function CommandButton({ definition, item, context, editing, onSelect }: 
       onKeyDown={navigateTabs}
       style={{ pointerEvents: 'auto' }}
       disabled={!editing && !enabled}
-      aria-describedby={!editing && !enabled && reason ? `${item.id}-reason` : undefined}
+      aria-describedby={describedBy}
       onClick={() => editing ? onSelect(item.id) : definition.execute(context, item.binding)}
     >
-      {definition.icon}<span>{label}</span>
+      {equipmentModule
+        ? <EquipmentModuleCard module={equipmentModule} idPrefix={item.id} credits={context.state.credits} />
+        : weapon
+          ? <>
+            <span className="weapon-slot-number">Слот {weapon.slotIndex + 1}</span>
+            <strong>{weapon.name}</strong>
+            <span className="weapon-target">Цель: {weaponTargetDestroyed ? 'уничтожена' : weaponTarget?.name ?? 'не назначена'}</span>
+            {weaponOutOfRange && <span className="weapon-out-of-range">Вне дальности</span>}
+            <span id={`${item.id}-tooltip`} role="tooltip" className="weapon-slot-tooltip">
+              <strong>{weapon.name}</strong>
+              <span className="weapon-slot-stats">Урон {weapon.damage} · Дальность {weapon.range} км</span>
+              <span>Инициатива {weapon.initiative} · {weapon.damageType === 'energy' ? 'Энергетический' : 'Взрывной'}</span>
+              <span>Цель: {weaponTargetDestroyed ? 'уничтожена' : weaponTarget?.name ?? 'не назначена'}</span>
+            </span>
+          </>
+          : <>{definition.icon}<span>{label}</span></>}
       {!editing && !enabled && reason && <span id={`${item.id}-reason`} className="sr-only">{reason}</span>}
     </button>
   )

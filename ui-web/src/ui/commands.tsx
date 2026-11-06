@@ -241,7 +241,7 @@ export const commandRegistry: Readonly<Record<CommandId, CommandDefinition>> = {
   },
   'space.weaponSlot': {
     id: 'space.weaponSlot', label: 'Слот оружия', description: 'Выбрать оружейный слот', icon: <Crosshair size={14} />,
-    compatiblePanels: ['space.screen', 'space.weapons'], minWidth: 3, minHeight: 2,
+    compatiblePanels: ['space.screen', 'space.weapons'], minWidth: 2, minHeight: 1,
     labelFor: (context, binding) => {
       const weapon = context.state.weapons.find(({ slotIndex }) => String(slotIndex) === binding?.id)
       if (!weapon) return 'Слот оружия'
@@ -264,7 +264,7 @@ export const commandRegistry: Readonly<Record<CommandId, CommandDefinition>> = {
   },
   'space.weaponAssignAll': {
     id: 'space.weaponAssignAll', label: 'Все на цель', description: 'Назначить все оружейные слоты на выбранную цель', icon: <Crosshair size={14} />,
-    compatiblePanels: ['space.weapons'], minWidth: 4, minHeight: 1,
+    compatiblePanels: ['space.weapons'], minWidth: 3, minHeight: 1,
     isEnabled: (context) => !weaponTargetReason(context), unavailableReason: weaponTargetReason,
     execute: ({ state, dispatch }) => {
       if (state.selectedTargetId) dispatch({ type: 'weapon/assignAll', targetId: state.selectedTargetId, onlyUnassigned: false })
@@ -272,7 +272,7 @@ export const commandRegistry: Readonly<Record<CommandId, CommandDefinition>> = {
   },
   'space.weaponAssignUnassigned': {
     id: 'space.weaponAssignUnassigned', label: 'Неназначенные', description: 'Назначить свободные оружейные слоты на выбранную цель', icon: <Crosshair size={14} />,
-    compatiblePanels: ['space.weapons'], minWidth: 4, minHeight: 1,
+    compatiblePanels: ['space.weapons'], minWidth: 3, minHeight: 1,
     isEnabled: (context) => !weaponTargetReason(context), unavailableReason: weaponTargetReason,
     execute: ({ state, dispatch }) => {
       if (state.selectedTargetId) dispatch({ type: 'weapon/assignAll', targetId: state.selectedTargetId, onlyUnassigned: true })
@@ -280,13 +280,13 @@ export const commandRegistry: Readonly<Record<CommandId, CommandDefinition>> = {
   },
   'space.weaponClear': {
     id: 'space.weaponClear', label: 'Снять', description: 'Снять цель с активного оружейного слота', icon: <X size={14} />,
-    compatiblePanels: ['space.weapons'], minWidth: 3, minHeight: 1,
+    compatiblePanels: ['space.weapons'], minWidth: 2, minHeight: 1,
     isEnabled: alwaysEnabled, unavailableReason: noUnavailableReason,
     execute: (context) => context.dispatch({ type: 'weapon/clear', slotIndex: context.activeSlot ?? 0 }),
   },
   'space.weaponClearAll': {
     id: 'space.weaponClearAll', label: 'Снять все', description: 'Снять цели со всех оружейных слотов', icon: <X size={14} />,
-    compatiblePanels: ['space.weapons'], minWidth: 3, minHeight: 1,
+    compatiblePanels: ['space.weapons'], minWidth: 2, minHeight: 1,
     isEnabled: alwaysEnabled, unavailableReason: noUnavailableReason,
     execute: ({ dispatch }) => dispatch({ type: 'weapon/clearAll' }),
   },
@@ -438,7 +438,7 @@ export const commandRegistry: Readonly<Record<CommandId, CommandDefinition>> = {
   },
   'equipment.selectCategory': {
     id: 'equipment.selectCategory', label: 'Фильтр оборудования', description: 'Отфильтровать модули по типу слота', icon: <Wrench size={16} />,
-    compatiblePanels: ['equipment.shop'], minWidth: 4, minHeight: 1,
+    compatiblePanels: ['equipment.shop'], minWidth: 3, minHeight: 1,
     labelFor: bindingLabel(equipmentCategoryLabels, 'Фильтр оборудования'),
     isEnabled: dynamicEnabled('equipment.selectCategory', 'category'), unavailableReason: dynamicReason('equipment.selectCategory', 'category'),
     execute: ({ local }, binding) => {
@@ -447,7 +447,7 @@ export const commandRegistry: Readonly<Record<CommandId, CommandDefinition>> = {
   },
   'equipment.selectModule': {
     id: 'equipment.selectModule', label: 'Выбрать модуль', description: 'Выбрать модуль в каталоге оборудования', icon: <Wrench size={16} />,
-    compatiblePanels: ['equipment.shop'], minWidth: 4, minHeight: 2,
+    compatiblePanels: ['equipment.shop'], minWidth: 3, minHeight: 3,
     labelFor: moduleLabel,
     isEnabled: dynamicEnabled('equipment.selectModule', 'module'), unavailableReason: dynamicReason('equipment.selectModule', 'module'),
     execute: ({ local }, binding) => {
