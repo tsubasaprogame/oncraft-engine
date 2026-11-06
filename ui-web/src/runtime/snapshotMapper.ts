@@ -173,6 +173,13 @@ export function snapshotToGameState(snapshot: RenderSnapshot, previous: GameStat
     route,
     turn: snapshot.combat?.turnNumber ?? snapshot.tick,
     credits: snapshot.interaction?.credits ?? previous.credits,
+    player: snapshot.interaction?.player
+      ? {
+        id: snapshot.interaction.player.playerId,
+        name: snapshot.interaction.player.name,
+        reputation: snapshot.interaction.player.reputation,
+      }
+      : null,
     hull: player.maxHullHp > 0 ? Math.round(player.hullHp / player.maxHullHp * 100) : 0,
     damageReduction: player.shieldReductionPercent ?? 0,
     shipSpeed: Math.round(player.speed),

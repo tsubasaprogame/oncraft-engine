@@ -1,7 +1,7 @@
 export type ScreenId = 'space' | 'planet'
 export type SystemId = string
 export type TargetId = string
-export type OverlayId = 'map' | 'ship' | 'communication' | 'scan' | 'prices' | 'pilotTrade' | 'quests' | 'market' | 'dialogue' | 'help' | 'inventory' | 'news' | 'search' | 'settings' | null
+export type OverlayId = 'map' | 'ship' | 'communication' | 'scan' | 'prices' | 'pilotTrade' | 'quests' | 'market' | 'dialogue' | 'help' | 'inventory' | 'news' | 'search' | 'settings' | 'player' | null
 export type PlanetMode = 'port' | 'equipment' | 'market' | 'ship'
 export type DamageType = 'energy' | 'explosive'
 export type TargetType = 'planet' | 'station' | 'ship' | 'jump'
@@ -93,10 +93,17 @@ export interface FacilityState {
   kind: string
 }
 
+export interface PlayerProfile {
+  id: string
+  name: string
+  reputation: Record<string, number>
+}
+
 export interface GameState {
   screen: ScreenId
   planetMode: PlanetMode
   overlay: OverlayId
+  player?: PlayerProfile | null
   systemId: SystemId
   targets: SpaceTarget[]
   selectedTargetId: TargetId | null
