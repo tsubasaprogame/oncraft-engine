@@ -397,6 +397,30 @@ class RenderJsonTest {
     }
 
     @Test
+    fun `player profile survives schema one json round trip`() {
+        val player = RenderPlayer(
+            playerId = "player-1",
+            name = "Рейнджер",
+            reputation = mapOf("rangers" to 25, "pirates" to -15),
+        )
+        val snapshot = RenderSnapshot(
+            sequence = 14,
+            tick = 420,
+            systemId = "sol",
+            worldPhase = RenderWorldPhase.PLANNING,
+            ships = emptyList(),
+            bodies = emptyList(),
+            interaction = RenderInteraction(credits = 500, player = player),
+        )
+
+        val restored = RenderJson.decodeServerMessage(RenderJson.encode(snapshot))
+
+        assertIs<RenderSnapshot>(restored)
+        assertEquals(player, restored.interaction?.player)
+        assertEquals(RENDER_SCHEMA_VERSION, restored.schemaVersion)
+    }
+
+    @Test
     fun `interaction commands survive json round trip with session choice and target ids`() {
         val commands = listOf(
             RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE),

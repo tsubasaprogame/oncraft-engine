@@ -355,6 +355,28 @@ class InteractionSnapshotProviderTest {
         }
     }
 
+    @Test
+    fun `refresh projects current player identity and reputation`() = runBlocking {
+        val player = PlayerState.Active(
+            playerId = PLAYER_ID,
+            name = "Рейнджер",
+            reputation = mapOf("rangers" to 25, "pirates" to -15),
+        )
+        val f = fixture(player = player)
+        try {
+            val provider = f.provider()
+
+            assertNull(provider.refresh())
+
+            val projected = provider.current().player
+            assertEquals(PLAYER_ID, projected?.playerId)
+            assertEquals("Рейнджер", projected?.name)
+            assertEquals(mapOf("rangers" to 25, "pirates" to -15), projected?.reputation)
+        } finally {
+            f.close()
+        }
+    }
+
     private fun fixture(
         activities: List<Activity> = emptyList(),
         dialogues: List<Dialogue> = emptyList(),
