@@ -46,6 +46,7 @@
 Следующие документы описывают состояние или решение на конкретную дату. Ссылки на удалённые QM/Mission/CLI, старые счётчики и прежние API внутри них — часть истории, а не руководство к текущему коду.
 
 - [QUEST-PRIMITIVES-ANALYSIS.md](QUEST-PRIMITIVES-ANALYSIS.md) — анализ квестовых примитивов.
+- [TD-236-monaco-ai-world-editor-research.md](TD-236-monaco-ai-world-editor-research.md) — исследование Monaco, безопасного editor API и AI World Builder.
 - [TD-235-npc-comm.md](TD-235-npc-comm.md) — дизайн NPC-связи.
 - [TD-200-chat-message-format.md](TD-200-chat-message-format.md) — формат игрового лога.
 - [REPORT-2026-10-19-chat.md](REPORT-2026-10-19-chat.md) — отчёт серии изменений чата.
