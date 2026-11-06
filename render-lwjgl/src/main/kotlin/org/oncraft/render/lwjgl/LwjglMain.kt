@@ -50,7 +50,12 @@ private fun runLwjglApplication() {
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
     val snapshotRuntime = ClientSnapshotRuntime()
     val client = RenderClient(port, snapshotSink = snapshotRuntime::accept)
-    val renderer = if (benchmark) GlRenderer(1920, 1080) else GlRenderer(1280, 720)
+    val earthPreview = RenderOptions.earth(System::getProperty).preview
+    val renderer = if (RenderOptions.fullHd(benchmark, earthPreview)) {
+        GlRenderer(1920, 1080)
+    } else {
+        GlRenderer(1280, 720)
+    }
     val camera = OrbitCamera()
     val combatInput = CombatFrameInputAdapter { UUID.randomUUID().toString() }
     val locationInput = LocationInputController { UUID.randomUUID().toString() }
