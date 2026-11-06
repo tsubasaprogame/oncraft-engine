@@ -254,7 +254,7 @@ export function LayoutEditor({ screenId }: LayoutEditorProps) {
                 value={state.present.themeId}
                 onChange={(event) => dispatch({ type: 'theme/set', themeId: event.target.value as InterfaceDocumentV1['themeId'] })}
               >
-                <option value="tactical">Тактическая</option>
+                <option value="tactical">Тактическая · зелёная</option>
                 <option value="minimal">Минимальная</option>
               </select>
             </label>

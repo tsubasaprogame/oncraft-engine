@@ -64,6 +64,13 @@
   --shadow-planet: -20px 12px 70px rgb(183 243 107 / 10%);
   --shadow-system-node: 0 0 16px var(--accent-muted);
   --shadow-weapon-range: inset 0 0 24px rgb(183 243 107 / 5%);
+  --shadow-utility: 0 8px 28px rgb(0 0 0 / 24%);
+  --shadow-radial: 0 24px 80px rgb(0 0 0 / 45%);
+  --radial-halo: rgb(183 243 107 / 5%);
+  --blueprint-fill-core: rgb(183 243 107 / 18%);
+  --blueprint-fill-face: rgb(85 120 66 / 55%);
+  --blueprint-stroke-core: #d5ffa0;
+  --blueprint-stroke-face: #8ba977;
 
   --scene-nebula-primary: rgb(92 132 72 / 22%);
   --scene-nebula-secondary: rgb(54 99 68 / 18%);
