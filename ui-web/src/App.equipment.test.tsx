@@ -15,6 +15,7 @@ it('buys, manually installs, and uses scanner-mk2 after takeoff', async () => {
   await user.click(screen.getByRole('tab', { name: 'Оборудование' }))
   await user.click(screen.getByRole('button', { name: /Сканер MK II/ }))
   await user.click(screen.getByRole('button', { name: 'Купить в трюм' }))
+  await user.click(screen.getByRole('button', { name: 'Да' }))
   expect(screen.getByText('Сканер MK II перемещён в трюм')).toBeInTheDocument()
   expect(screen.getByTitle('Кредиты')).toHaveTextContent((12840 - 1800).toLocaleString('ru-RU').replace(/\u00a0/g, ' '))
   expect(screen.getByText('На складе').parentElement).toHaveTextContent('На складе0')

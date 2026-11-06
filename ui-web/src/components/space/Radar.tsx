@@ -10,6 +10,9 @@ interface RadarProps {
 export function Radar({ targets, targetHull = {}, selectedId, onSelect }: RadarProps) {
   return (
     <div className="radar" role="group" aria-label="Радар">
+      <span className="radar-caption" aria-hidden="true">
+        РАДАР · {targets.filter((target) => target.inRadar).length}
+      </span>
       {targets.filter((target) => target.inRadar).map((target) => {
         const destroyed = target.targetType === 'ship' && (targetHull[target.id] ?? target.maxHull) <= 0
         return (

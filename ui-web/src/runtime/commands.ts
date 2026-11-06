@@ -30,7 +30,8 @@ export function commandsForAction(action: GameAction, state: GameState, idFactor
     case 'notice':
       return local()
     case 'overlay/open':
-      if (['map', 'communication', 'scan', 'prices', 'pilotTrade', 'ship', 'quests', 'market', 'dialogue', 'help'].includes(action.overlay)) {
+      if (['map', 'ship', 'quests', 'inventory', 'news', 'search', 'settings'].includes(action.overlay)) return local()
+      if (['communication', 'scan', 'prices', 'pilotTrade', 'market', 'dialogue', 'help'].includes(action.overlay)) {
         return rejected('Эта демонстрационная панель не подключена к текущему игровому контракту')
       }
       return local()

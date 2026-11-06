@@ -66,6 +66,7 @@ test('shop and loadout restore filters, modules, purchase, cargo and install', a
   await itemCommand(page, 'planet-equipment-category-scanner').click()
   await itemCommand(page, 'planet-module-scanner-mk2').click()
   await itemCommand(page, 'planet-equipment-buy').click()
+  await page.getByRole('dialog', { name: 'Покупка модуля' }).getByRole('button', { name: 'Да', exact: true }).click()
   await expect(page.getByTitle('Кредиты')).toContainText('11 040')
   await expect(page.locator('.equipment-facts dd').last()).toHaveText('0')
 

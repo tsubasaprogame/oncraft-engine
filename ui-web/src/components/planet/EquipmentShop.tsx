@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRightLeft, Coins, PackageOpen, Ship, Wrench } from 'lucide-react'
+import { ArrowRightLeft, Coins, PackageOpen, Ship } from 'lucide-react'
 import type { Dispatch, EquipmentModule, GameState } from '../../types'
 import type { CommandLocalHandlers } from '../../ui/commands'
 import { modulePurchaseError } from '../../state/equipment'
+import { EquipmentModuleCard } from './EquipmentModuleCard'
 
 type ShopFilter = 'all' | EquipmentModule['slot']
 
@@ -37,9 +38,11 @@ interface EquipmentShopProps {
 export function EquipmentShop({ state, dispatch, registerLocal, externalCommands = false }: EquipmentShopProps) {
   const [filter, setFilter] = useState<ShopFilter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [purchasePending, setPurchasePending] = useState(false)
   const changeFilter = (next: ShopFilter) => {
     setFilter(next)
     setSelectedId(null)
+    setPurchasePending(false)
   }
   const saleCatalogue = useMemo(() => state.modules.filter((module) => module.price > 0), [state.modules])
   const visibleModules = useMemo(
@@ -64,7 +67,7 @@ export function EquipmentShop({ state, dispatch, registerLocal, externalCommands
       },
       selectModule: setSelectedId,
       confirm: () => {
-        if (selected && !unavailableReason) dispatch({ type: 'module/buy', moduleId: selected.id })
+        if (selected && !unavailableReason) setPurchasePending(true)
       },
       getEquipmentSelection: () => ({
         moduleId: selected?.id ?? null,
@@ -73,7 +76,19 @@ export function EquipmentShop({ state, dispatch, registerLocal, externalCommands
         category: filter,
       }),
     })
-  }, [dispatch, filter, registerLocal, selected, unavailableReason, visibleModules])
+  }, [filter, registerLocal, selected, unavailableReason, visibleModules])
+
+  useEffect(() => {
+    if (!purchasePending) return
+    const cancelOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setPurchasePending(false)
+    }
+    document.addEventListener('keydown', cancelOnEscape, true)
+    return () => document.removeEventListener('keydown', cancelOnEscape, true)
+  }, [purchasePending])
 
   return (
     <div className="equipment-layout">
@@ -115,15 +130,12 @@ export function EquipmentShop({ state, dispatch, registerLocal, externalCommands
             <button
               key={module.id}
               type="button"
-              className={`equipment-card ${selected?.id === module.id ? 'active' : ''}`}
+              className={`equipment-card ${selected?.id === module.id ? 'active' : ''} ${state.credits < module.price ? 'unaffordable' : ''}`}
               aria-pressed={selected?.id === module.id}
+              aria-describedby={`equipment-${module.id}-preview`}
               onClick={() => setSelectedId(module.id)}
             >
-              <span className="equipment-card-icon"><Wrench size={21} /></span>
-              <strong>{module.name}</strong>
-              <span className="equipment-slot">{slotLabels[module.slot]}</span>
-              <span className="equipment-card-meta"><span>Состояние {module.condition}%</span><span>Склад {module.stock}</span></span>
-              <b>{module.price} кр.</b>
+              <EquipmentModuleCard module={module} idPrefix={`equipment-${module.id}`} credits={state.credits} />
             </button>
           ))}
         </div>}
@@ -165,18 +177,34 @@ export function EquipmentShop({ state, dispatch, registerLocal, externalCommands
               className="primary-button equipment-buy"
               hidden={externalCommands}
               disabled={Boolean(unavailableReason)}
-              onClick={() => dispatch({ type: 'module/buy', moduleId: selected.id })}
+              onClick={() => setPurchasePending(true)}
             >
               <PackageOpen size={17} />Купить в трюм
             </button>
-            <p className="equipment-price">Стоимость: <strong>{selected.price} кр.</strong></p>
+            {!externalCommands && <p className="equipment-price">Стоимость: <strong>{selected.price} кр.</strong></p>}
             {unavailableReason && <p className="command-reason" role="alert">{unavailableReason}</p>}
-            {!unavailableReason && <p className="command-hint">После покупки выберите «Корабль / трюм», чтобы установить модуль вручную.</p>}
+            {!externalCommands && !unavailableReason && <p className="command-hint">После покупки выберите «Корабль / трюм», чтобы установить модуль вручную.</p>}
           </>
         ) : (
           <p className="command-reason" role="alert">{unavailableReason}</p>
         )}
       </aside>
+      {purchasePending && selected && (
+        <div className="purchase-confirmation-backdrop">
+          <section className="purchase-confirmation" role="dialog" aria-modal="true" aria-label="Покупка модуля">
+            <span className="eyebrow">Подтверждение сделки</span>
+            <h2>Вы хотите купить?</h2>
+            <p><strong>{selected.name}</strong><span>{selected.price.toLocaleString('ru-RU')} кр. · в трюм</span></p>
+            <div className="purchase-confirmation-actions">
+              <button type="button" className="action-button" autoFocus onClick={() => setPurchasePending(false)}>Нет</button>
+              <button type="button" className="primary-button" onClick={() => {
+                dispatch({ type: 'module/buy', moduleId: selected.id })
+                setPurchasePending(false)
+              }}>Да</button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

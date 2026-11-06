@@ -132,6 +132,39 @@ describe('versioned interface defaults', () => {
     expect(validateInterfaceDocument(document, registryIds)).toEqual({ success: true, document })
   })
 
+  it('lays out equipment stock in five-column rows inside the catalogue', () => {
+    const stock = createDefaultInterfaceDocument().screens.planet.items
+      .filter((item) => item.definitionId === 'equipment.selectModule')
+
+    expect(stock.slice(0, 5).map((item) => item.y)).toEqual([6, 6, 6, 6, 6])
+    expect(stock.slice(0, 5).map((item) => item.x)).toEqual([3, 6, 9, 12, 15])
+    expect(stock.slice(0, 5).map((item) => [item.width, item.height])).toEqual(Array(5).fill([3, 3]))
+    expect(stock[5]?.y).toBe(9)
+  })
+
+  it('places weapons in a compact two-row dock below the ship HUD', () => {
+    const document = createDefaultInterfaceDocument()
+    const items = document.screens.space.items
+    const weapons = items.find((item) => item.id === 'space-weapons')!
+    const context = items.find((item) => item.id === 'space-context-actions')!
+    const hud = items.find((item) => item.id === 'space-hud')!
+    const slots = items.filter((item) => item.definitionId === 'space.weaponSlot')
+    const commands = items.filter((item) => item.parentId === weapons.id
+      && item.kind === 'command'
+      && item.definitionId !== 'space.weaponSlot')
+
+    expect(weapons).toMatchObject({ x: 4, y: 14, width: 16, height: 2 })
+    expect(context).toMatchObject({ x: 4, y: 10, width: 16, height: 2 })
+    expect(hud).toMatchObject({ x: 0, y: 12, width: 24, height: 2 })
+    expect(slots.map((item) => [item.x, item.y, item.width, item.height])).toEqual([
+      [4, 14, 3, 1], [7, 14, 3, 1], [10, 14, 3, 1], [13, 14, 3, 1], [16, 14, 3, 1],
+    ])
+    expect(commands.map((item) => [item.x, item.y, item.width, item.height])).toEqual([
+      [4, 15, 4, 1], [8, 15, 4, 1], [12, 15, 3, 1], [15, 15, 3, 1],
+    ])
+    expect(validateInterfaceDocument(document, registryIds)).toEqual({ success: true, document })
+  })
+
   it('limits shared runtime space to distinct planet mode panels', () => {
     const [equipment, loadout, market] = createDefaultInterfaceDocument().screens.planet.items
       .filter((item) => planetModePanelIds.has(item.definitionId))

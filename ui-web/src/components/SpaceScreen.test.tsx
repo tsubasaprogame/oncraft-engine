@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { initialGameState } from '../data/demo'
+import { initialGameState, targetsForSystem } from '../data/demo'
 import type { RouteState, TargetId } from '../types'
 import { SpaceScreen } from './SpaceScreen'
 
@@ -40,6 +40,14 @@ describe('SpaceScreen', () => {
     const radar = screen.getByRole('group', { name: 'Радар' })
     await user.click(within(radar).getByRole('button', { name: 'Выбрать Ржавый' }))
     expect(dispatch).toHaveBeenCalledWith({ type: 'target/select', targetId: 'pirate' })
+  })
+
+  it('labels the compact radar with the real number of contacts', () => {
+    render(<SpaceScreen state={initialGameState} dispatch={vi.fn()} />)
+    const radar = screen.getByRole('group', { name: 'Радар' })
+    expect(radar.querySelector('.radar-caption')).toHaveTextContent(
+      `РАДАР · ${targetsForSystem(initialGameState.systemId, initialGameState.targets).filter((target) => target.inRadar).length}`,
+    )
   })
 
   it('sets and clears a route with explicit commands', async () => {

@@ -80,4 +80,48 @@ describe('GalaxyMap', () => {
     expect(screen.getByTestId('low-fuel-system')).toHaveTextContent('sol')
     expect(screen.getByTestId('low-fuel-route')).toHaveTextContent('null')
   })
+
+  it('switches projection without replacing or hiding the shared map plane', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<GalaxyMap state={initialGameState} dispatch={vi.fn()} />)
+    const plane = screen.getByTestId('galaxy-map-plane')
+    const map = container.querySelector('.galaxy-map')
+
+    expect(map).toHaveAttribute('data-view', '2d')
+    await user.click(screen.getByRole('button', { name: '3D' }))
+
+    expect(screen.getByTestId('galaxy-map-plane')).toBe(plane)
+    expect(plane).toBeVisible()
+    expect(map).toHaveAttribute('data-view', '3d')
+    expect(screen.getByRole('button', { name: '3D' })).toHaveAttribute('aria-pressed', 'true')
+    expect(container.querySelectorAll('.galaxy-map-plane')).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: '2D' }))
+    expect(screen.getByTestId('galaxy-map-plane')).toBe(plane)
+    expect(map).toHaveAttribute('data-view', '2d')
+  })
+
+  it('shows one jump and the segment fuel cost from the current game state', () => {
+    const state = {
+      ...initialGameState,
+      targets: initialGameState.targets.map((target) => target.id === 'jump-vega' ? { ...target, fuelCost: 11 } : target),
+    }
+    render(<GalaxyMap state={state} dispatch={vi.fn()} />)
+
+    expect(screen.getByTestId('galaxy-route-total')).toHaveTextContent('1 переход · 11 ⛽')
+    expect(screen.getByTestId('galaxy-route-segment')).toHaveTextContent('Сол → Вега · 1 прыжок · 11 ⛽')
+  })
+
+  it('does not invent demo fuel for a live route with unknown cost', () => {
+    const state = {
+      ...initialGameState,
+      runtime: 'live' as const,
+      targets: initialGameState.targets.map((target) => target.id === 'jump-vega' ? { ...target, fuelCost: 0 } : target),
+    }
+    render(<GalaxyMap state={state} dispatch={vi.fn()} />)
+
+    expect(screen.getByTestId('galaxy-route-total')).toHaveTextContent('1 переход · ⛽ —')
+    expect(screen.getByTestId('galaxy-route-segment')).toHaveTextContent('Сол → Вега · 1 прыжок · ⛽ —')
+    expect(screen.getByTestId('galaxy-route-segment')).not.toHaveTextContent('8 ⛽')
+  })
 })
