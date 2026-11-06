@@ -28,13 +28,15 @@ export function ShipBlueprint({ shipName }: { shipName: string }) {
       context.save()
       context.translate(width / 2, height / 2 + 4)
       const squash = .58 + Math.abs(Math.cos(angle)) * .42
+      const styles = getComputedStyle(canvas)
       context.scale(squash, 1)
       faces.forEach((points, index) => {
         context.beginPath()
         points.forEach(([x, y], point) => point ? context.lineTo(x, y) : context.moveTo(x, y))
         context.closePath()
-        context.fillStyle = index === 5 ? 'rgba(92, 137, 127, .45)' : 'rgba(47, 82, 76, .64)'
-        context.strokeStyle = index === 5 ? '#a6d9bd' : '#6e9d90'
+        const core = index === 5
+        context.fillStyle = styles.getPropertyValue(core ? '--blueprint-fill-core' : '--blueprint-fill-face').trim()
+        context.strokeStyle = styles.getPropertyValue(core ? '--blueprint-stroke-core' : '--blueprint-stroke-face').trim()
         context.lineWidth = 1.2
         context.fill()
         context.stroke()

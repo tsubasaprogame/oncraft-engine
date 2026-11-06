@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import indexSource from '../index.css?raw'
 import appSource from '../App.css?raw'
+import shipBlueprintSource from '../components/planet/ShipBlueprint.tsx?raw'
 import editorSource from '../styles/editor.css?raw'
 import overlaysSource from '../styles/overlays.css?raw'
 import planetSource from '../styles/planet.css?raw'
@@ -92,6 +93,9 @@ describe('semantic theme tokens', () => {
       'radius-panel', 'radius-control', 'space-panel', 'space-control',
       'type-label-tracking', 'type-label-transform', 'type-heading-leading', 'type-copy-leading',
       'focus-ring', 'disabled-opacity',
+      'shadow-utility', 'shadow-radial', 'radial-halo',
+      'blueprint-fill-core', 'blueprint-fill-face',
+      'blueprint-stroke-core', 'blueprint-stroke-face',
     ]
     for (const token of requiredTokens) {
       expect(tacticalSource).toContain(`--${token}:`)
@@ -100,7 +104,7 @@ describe('semantic theme tokens', () => {
     expect(indexSource).toContain("@import './themes/tactical.css'")
     expect(indexSource).toContain("@import './themes/minimal.css'")
 
-    for (const source of [spaceSource, planetSource, overlaysSource, editorSource]) {
+    for (const source of [spaceSource, planetSource, overlaysSource, editorSource, appSource, shipBlueprintSource]) {
       expect(source).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(|oklch\(|var\(--(?:navy|cyan|amber|red|green)-|var\(--text-(?:100|300|500)\b|:\s*(?:white|black)\b/i)
     }
   })
