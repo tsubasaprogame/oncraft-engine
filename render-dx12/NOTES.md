@@ -95,3 +95,18 @@ ClearRenderTargetView на Этапе 1.
 Политика PowerShell машины блокирует прямой запуск .ps1 (нет цифровой подписи) — всегда запускать через
 `-ExecutionPolicy Bypass`. ВАЖНО: скрытое окно (WindowStyle Hidden) с Present(1,0) повисает — DWM не выдаёт
 vsync невидимому окну; при заданном лимите кадров программа сама отключает vsync.
+
+## Этап 3 — сцена (2026-11-07)
+
+- Портированы cube/ship/sphere, OrbitCamera и двухснапшотовая интерполяция;
+  `screenToGround` считает луч в double, чтобы не терять точность на обращении матрицы.
+- Добавлены D3D12 depth buffer, resize, HLSL-кэш, раздельные per-frame instance buffers
+  для тел и кораблей, режимы SPACE/PLANET/FACILITY и `--demo`.
+- HLSL `viewProjection` объявлен `row_major`: это соответствует `XMFLOAT4X4` и
+  `mul(vector, matrix)`. Без этого кадр очищался, но вся геометрия клипировалась.
+- Нормаль использует transpose(inverse(world)), как `Matrix4f.normal` в LWJGL.
+- Проверки: `scene_tests` 4/4; `render_smoke.py` — 60 кадров, 4 инстанса;
+  `capture_demo.py` — 3114 цветных пикселей, визуально 2 тела и 2 корабля;
+  `live_probe.py` — живой `sol`, 1 корабль, 11 тел, 120 кадров без ошибок.
+- Бок-о-бок сравнение с OpenGL и resize живого окна остаются в финальной приёмке;
+  звёздное небо и текстовые overlay-ы в этот срез не входят.

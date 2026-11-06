@@ -1,0 +1,25 @@
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+report = root / "render-dx12" / "build" / "render-smoke.txt"
+report.unlink(missing_ok=True)
+executable = root / "render-dx12" / "build" / "Debug" / "oncraft-render-dx12.exe"
+result = subprocess.run(
+    [str(executable), "--demo", "--frames", "60"],
+    cwd=root,
+    timeout=60,
+    check=False,
+)
+if result.returncode != 0:
+    print(f"render_smoke: FAIL: exit code {result.returncode}")
+    sys.exit(1)
+if not report.exists():
+    print("render_smoke: FAIL: render-smoke.txt was not created")
+    sys.exit(1)
+text = report.read_text(encoding="utf-8")
+if not text.startswith("RENDER OK") or "instances=4" not in text:
+    print(f"render_smoke: FAIL: {text}")
+    sys.exit(1)
+print(f"render_smoke: PASS: {text.strip()}")

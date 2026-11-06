@@ -6,9 +6,9 @@ project(oncraft-render-dx12 LANGUAGES CXX)
 # C++17
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-# Windows GUI app (no console window)
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup")
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
 
 # Include directories
 include_directories(
@@ -16,10 +16,14 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-# Source files
-add_executable(oncraft-render-dx12
+# Windows GUI app (no console window)
+add_executable(oncraft-render-dx12 WIN32
     src/main.cpp
     src/net/BridgeClient.cpp
+    src/dx/Renderer.cpp
+    src/scene/MeshFactory.cpp
+    src/scene/OrbitCamera.cpp
+    src/scene/SnapshotInterpolator.cpp
 )
 
 # Link libraries
@@ -36,4 +40,15 @@ target_link_libraries(oncraft-render-dx12 PRIVATE
 # Debug by default
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(oncraft-dx12-scene-tests
+        tests/scene_tests.cpp
+        src/scene/MeshFactory.cpp
+        src/scene/SnapshotInterpolator.cpp
+        src/scene/OrbitCamera.cpp
+    )
+    add_test(NAME oncraft-dx12-scene-tests COMMAND oncraft-dx12-scene-tests)
 endif()
