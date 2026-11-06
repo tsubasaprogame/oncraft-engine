@@ -22,6 +22,44 @@
   background: var(--surface-chrome);
 }
 
+.layout-command[data-parent-id='planet-screen'] > button {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.layout-command[data-parent-id='planet-screen'] > button > svg { flex: 0 0 auto; }
+.layout-command[data-parent-id='planet-screen'] > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layout-command[data-parent-id='planet-screen'] > .planet-tab-command,
+.layout-command[data-parent-id='planet-screen'] > .facility-command {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+}
+
+.layout-command[data-parent-id='planet-screen'] > .planet-tab-command:hover,
+.layout-command[data-parent-id='planet-screen'] > .planet-tab-command.active,
+.layout-command[data-parent-id='planet-screen'] > .facility-command:hover,
+.layout-command[data-parent-id='planet-screen'] > .facility-command.active {
+  border-color: var(--accent-muted);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
 .planet-tabs {
   display: flex;
   min-width: 0;
@@ -183,6 +221,15 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-raised);
+}
+
+.planet-facilities.configurable {
+  display: flex;
+  flex-direction: column;
+}
+
+.planet-facilities.configurable .planet-note {
+  margin-top: auto;
 }
 
 .planet-note {

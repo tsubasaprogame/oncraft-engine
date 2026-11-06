@@ -22,7 +22,9 @@ export function CommandButton({ definition, item, context, editing, onSelect }: 
     || definition.id === 'market.selectCategory' || definition.id === 'loadout.selectSlot'
   const selected = definition.id === 'planet.mode'
     ? context.state.planetMode === item.binding?.id
-    : definition.id === 'equipment.selectCategory'
+    : definition.id === 'planet.facility'
+      ? context.local.getPlanetSelection?.()?.facility === item.binding?.id
+      : definition.id === 'equipment.selectCategory'
       ? context.local.getEquipmentSelection?.()?.category === item.binding?.id
       : definition.id === 'market.selectCategory'
         ? context.local.getMarketSelection?.()?.category === item.binding?.id
@@ -53,6 +55,13 @@ export function CommandButton({ definition, item, context, editing, onSelect }: 
     weapon ? `${item.id}-tooltip` : null,
     !editing && !enabled && reason ? `${item.id}-reason` : null,
   ].filter(Boolean).join(' ') || undefined
+  const planetClass = definition.id === 'planet.mode'
+    ? `planet-tab-command${selected ? ' active' : ''}`
+    : definition.id === 'planet.facility'
+      ? `facility-command${selected ? ' active' : ''}`
+      : definition.id === 'planet.primary' || definition.id === 'planet.takeoff'
+        ? 'primary-button'
+        : definition.id.startsWith('planet.') ? 'action-button' : undefined
   const navigateTabs = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!isTab || editing || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
     const grid = event.currentTarget.closest('.react-grid-layout')
@@ -75,7 +84,7 @@ export function CommandButton({ definition, item, context, editing, onSelect }: 
         ? `equipment-card equipment-module-command${selected ? ' active' : ''}${context.state.credits < equipmentModule.price ? ' unaffordable' : ''}`
         : weapon
           ? `weapon-slot${selected ? ' active' : ''}`
-          : inScene ? `${primary ? 'primary-button' : 'action-button'}${definition.id === 'space.weapons' ? ` weapon-toggle${context.weaponsOpen ? ' active' : ''}` : ''}` : undefined}
+          : inScene ? `${primary ? 'primary-button' : 'action-button'}${definition.id === 'space.weapons' ? ` weapon-toggle${context.weaponsOpen ? ' active' : ''}` : ''}` : planetClass}
       data-command-id={definition.id}
       data-binding-id={item.binding?.id}
       aria-label={label}

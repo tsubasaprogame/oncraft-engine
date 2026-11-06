@@ -143,7 +143,7 @@ export function PlanetScreen({
         {showModeContent && state.planetMode === 'market' && <CommodityMarket state={state} dispatch={dispatch} />}
         {state.planetMode === 'port' && (
           <div className="planet-grid">
-            <aside className="left-rail planet-facilities">
+            <aside className={externalCommands ? 'left-rail planet-facilities configurable' : 'left-rail planet-facilities'}>
               <div className="rail-title"><span className="eyebrow">Столичный сектор</span><h2>Куда отправимся?</h2></div>
               {!externalCommands && <nav className="facility-list" aria-label="Доступные места на планете">
                 {(Object.keys(facilities) as FacilityId[]).map((id) => {
