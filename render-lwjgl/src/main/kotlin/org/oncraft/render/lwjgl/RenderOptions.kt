@@ -9,8 +9,17 @@ data class StarfieldOptions(
     val parallaxGain: Float = 0.05f,
 )
 
+data class EarthRenderOptions(
+    val preview: Boolean = false,
+    val capture: String? = null,
+    val sun: String = "day",
+    val cloudQuality: CloudQuality = CloudQuality.BALANCED,
+)
+
 /** Pure parsing for optional local render-benchmark settings. */
 object RenderOptions {
+    fun fullHd(benchmark: Boolean, earthPreview: Boolean): Boolean = benchmark || earthPreview
+
     fun vsyncEnabled(raw: String?): Boolean = raw?.toBooleanStrict() ?: true
 
     fun p95LimitNanos(raw: String?): Long {
@@ -30,6 +39,17 @@ object RenderOptions {
         glow = floatOption(property, "oncraft.render.starGlow", 0.35f, 0f..1f),
         parallaxGain = floatOption(property, "oncraft.render.starParallax", 0.05f, 0f..100f),
     )
+
+    fun earth(property: (String) -> String?): EarthRenderOptions {
+        val sun = property("oncraft.render.earthSun")?.lowercase() ?: "day"
+        require(sun in setOf("day", "terminator", "night")) { "Unknown Earth sun preset: $sun" }
+        return EarthRenderOptions(
+            preview = property("oncraft.render.earthPreview")?.toBooleanStrict() ?: false,
+            capture = property("oncraft.render.earthCapture")?.takeIf { it.isNotBlank() },
+            sun = sun,
+            cloudQuality = CloudQuality.parse(property("oncraft.render.cloudQuality")),
+        )
+    }
 
     private fun floatOption(
         property: (String) -> String?,
