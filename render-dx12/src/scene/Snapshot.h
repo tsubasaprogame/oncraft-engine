@@ -11,7 +11,7 @@ struct Point {
 
 struct Ship {
     std::string id;
-    std::string player;
+    bool player = false;  // JSON-протокол: булево (см. RenderContract.Ship.player)
     std::string modelId;
     Point position;
     double heading = 0;
@@ -52,7 +52,7 @@ inline void to_json(nlohmann::json& j, const Point& p) {
 
 inline void from_json(const nlohmann::json& j, Ship& s) {
     j.at("id").get_to(s.id);
-    j.at("player").get_to(s.player);
+    if (j.contains("player")) j.at("player").get_to(s.player);
     j.at("modelId").get_to(s.modelId);
     j.at("position").get_to(s.position);
     j.at("heading").get_to(s.heading);
