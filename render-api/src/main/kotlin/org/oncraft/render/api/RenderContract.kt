@@ -134,8 +134,15 @@ data class RenderLocation(
     val pendingLanding: RenderLanding? = null,
 )
 
+data class RenderPlayer(
+    val playerId: String,
+    val name: String,
+    val reputation: Map<String, Int> = emptyMap(),
+)
+
 data class RenderInteraction(
     val credits: Long,
+    val player: RenderPlayer? = null,
     val dialogue: RenderDialogue? = null,
     val activities: List<RenderActivitySummary> = emptyList(),
     val market: RenderMarket? = null,

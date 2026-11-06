@@ -28,6 +28,7 @@ import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderItemReward
 import org.oncraft.render.api.RenderMarket
 import org.oncraft.render.api.RenderMarketOffer
+import org.oncraft.render.api.RenderPlayer
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderReward
 import org.oncraft.session.api.quest.QuestCommand
@@ -124,6 +125,11 @@ class InteractionBoundary(
         }
         cached = RenderInteraction(
             credits = player.credits,
+            player = RenderPlayer(
+                playerId = player.playerId,
+                name = player.name,
+                reputation = player.reputation,
+            ),
             dialogue = dialogue,
             activities = projectedActivities,
             market = projectedMarket,
