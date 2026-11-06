@@ -30,6 +30,13 @@ struct Body {
     double radius = 0;
 };
 
+struct Location {
+    std::string kind = "SPACE";
+    std::string systemId;
+    std::string planetId;
+    std::string facilityId;
+};
+
 struct Snapshot {
     long long sequence = 0;
     long long tick = 0;
@@ -37,6 +44,7 @@ struct Snapshot {
     std::string worldPhase;
     std::vector<Ship> ships;
     std::vector<Body> bodies;
+    Location location;
 };
 
 // JSON serialization functions
@@ -92,6 +100,19 @@ inline void to_json(nlohmann::json& j, const Body& b) {
                        {"radius", b.radius}};
 }
 
+inline void from_json(const nlohmann::json& j, Location& location) {
+    if (j.contains("kind")) j.at("kind").get_to(location.kind);
+    if (j.contains("systemId")) j.at("systemId").get_to(location.systemId);
+    if (j.contains("planetId") && !j.at("planetId").is_null()) j.at("planetId").get_to(location.planetId);
+    if (j.contains("facilityId") && !j.at("facilityId").is_null()) j.at("facilityId").get_to(location.facilityId);
+}
+
+inline void to_json(nlohmann::json& j, const Location& location) {
+    j = nlohmann::json{{"kind", location.kind}, {"systemId", location.systemId}};
+    if (!location.planetId.empty()) j["planetId"] = location.planetId;
+    if (!location.facilityId.empty()) j["facilityId"] = location.facilityId;
+}
+
 inline void from_json(const nlohmann::json& j, Snapshot& s) {
     j.at("sequence").get_to(s.sequence);
     j.at("tick").get_to(s.tick);
@@ -99,6 +120,7 @@ inline void from_json(const nlohmann::json& j, Snapshot& s) {
     j.at("worldPhase").get_to(s.worldPhase);
     j.at("ships").get_to(s.ships);
     j.at("bodies").get_to(s.bodies);
+    if (j.contains("location")) j.at("location").get_to(s.location);
 }
 
 inline void to_json(nlohmann::json& j, const Snapshot& s) {
@@ -107,7 +129,8 @@ inline void to_json(nlohmann::json& j, const Snapshot& s) {
                        {"systemId", s.systemId},
                        {"worldPhase", s.worldPhase},
                        {"ships", s.ships},
-                       {"bodies", s.bodies}};
+                       {"bodies", s.bodies},
+                       {"location", s.location}};
 }
 
 // Helper function to compare snapshot versions

@@ -1,0 +1,9 @@
+#pragma once
+
+#include "scene/Mesh.h"
+
+namespace MeshFactory {
+    Mesh createCube();
+    Mesh createShip();
+    Mesh createSphere(int segments = 24, int rings = 12);
+}

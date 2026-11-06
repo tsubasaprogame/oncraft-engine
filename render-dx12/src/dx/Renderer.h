@@ -1,0 +1,34 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+
+#include <DirectXMath.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "scene/OrbitCamera.h"
+#include "scene/Snapshot.h"
+
+class Renderer {
+public:
+    Renderer();
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    void initialize(HWND window, int width, int height);
+    void resize(int width, int height);
+    std::uint32_t render(
+        const Snapshot* snapshot,
+        const DirectX::XMFLOAT3& target,
+        const OrbitCamera& camera,
+        bool vsync);
+    void shutdown();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};

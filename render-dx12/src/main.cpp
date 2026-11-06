@@ -1,31 +1,30 @@
-// OnCraft DX12 Render Client — Этап 1: окно + swap chain + чистый кадр.
-// Скелет по конспекту render-dx12/NOTES.md (протокол, решения, критерии приёмки).
+// OnCraft DX12 Render Client — окно, TCP-снапшоты и инстансированная 3D-сцена.
 #include <windows.h>
-#include <d3d12.h>
-#include <dxgi1_4.h>
+#include <shellapi.h>
+
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <shellapi.h>
 #include <cwchar>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 
+#include "dx/Renderer.h"
 #include "net/BridgeClient.h"
-
-#pragma comment(lib, "d3d12.lib")
-#pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "dxguid.lib")
+#include "scene/OrbitCamera.h"
+#include "scene/SnapshotInterpolator.h"
 
 namespace {
 
-constexpr int kWidth = 1280;
-constexpr int kHeight = 720;
-constexpr UINT kFrameCount = 2;
-// Фон сцены — тёмная тема (см. UiPalette.kt).
-const FLOAT kClearColor[4] = {0.05f, 0.07f, 0.12f, 1.0f};
-
-HWND g_hwnd = nullptr;
+Renderer* g_renderer = nullptr;
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_SIZE && g_renderer) {
+        g_renderer->resize(static_cast<int>(LOWORD(lParam)), static_cast<int>(HIWORD(lParam)));
+        return 0;
+    }
     if (msg == WM_DESTROY) {
         PostQuitMessage(0);
         return 0;
@@ -33,291 +32,226 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool CreateWindowInstance(HINSTANCE hInstance, int nCmdShow) {
-    WNDCLASSEXW wc = {};
-    wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW;
-    wc.lpfnWndProc = WndProc;
-    wc.hInstance = hInstance;
-    wc.hCursor = reinterpret_cast<HCURSOR>(LoadImageW(
+bool createWindowInstance(HINSTANCE instance, int showCommand, HWND& output) {
+    WNDCLASSEXW windowClass = {};
+    windowClass.cbSize = sizeof(windowClass);
+    windowClass.style = CS_HREDRAW | CS_VREDRAW;
+    windowClass.lpfnWndProc = WndProc;
+    windowClass.hInstance = instance;
+    windowClass.hCursor = reinterpret_cast<HCURSOR>(LoadImageW(
         nullptr, MAKEINTRESOURCEW(32512), IMAGE_CURSOR, 0, 0, LR_SHARED));
-    wc.hbrBackground = nullptr;
-    wc.lpszClassName = L"OnCraftDx12Window";
-    if (!RegisterClassExW(&wc)) return false;
+    windowClass.lpszClassName = L"OnCraftDx12Window";
+    if (!RegisterClassExW(&windowClass)) return false;
 
-    RECT rc = {0, 0, kWidth, kHeight};
-    AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    g_hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"OnCraft — DX12",
+    RECT rectangle = {0, 0, 1280, 720};
+    AdjustWindowRect(&rectangle, WS_OVERLAPPEDWINDOW, FALSE);
+    output = CreateWindowExW(
+        0,
+        windowClass.lpszClassName,
+        L"OnCraft — DX12",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT,
-        rc.right - rc.left, rc.bottom - rc.top,
-        nullptr, nullptr, hInstance, nullptr);
-    if (!g_hwnd) return false;
-    ShowWindow(g_hwnd, nCmdShow);
-    UpdateWindow(g_hwnd);
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        rectangle.right - rectangle.left,
+        rectangle.bottom - rectangle.top,
+        nullptr,
+        nullptr,
+        instance,
+        nullptr);
+    if (!output) return false;
+    ShowWindow(output, showCommand);
+    UpdateWindow(output);
     return true;
 }
 
-struct Dx12Context {
-    ID3D12Device* device = nullptr;
-    ID3D12CommandQueue* queue = nullptr;
-    IDXGISwapChain3* swapChain = nullptr;
-    ID3D12DescriptorHeap* rtvHeap = nullptr;
-    ID3D12Resource* backBuffers[kFrameCount] = {};
-    ID3D12CommandAllocator* allocators[kFrameCount] = {};
-    ID3D12GraphicsCommandList* commandList = nullptr;
-    ID3D12Fence* fence = nullptr;
-    HANDLE fenceEvent = nullptr;
-    UINT rtvDescriptorSize = 0;
-    UINT64 fenceValues[kFrameCount] = {};
-    UINT frameIndex = 0;
-};
-
-void WaitForGpu(Dx12Context& ctx) {
-    ctx.fenceValues[ctx.frameIndex]++;
-    ctx.queue->Signal(ctx.fence, ctx.fenceValues[ctx.frameIndex]);
-    const UINT64 completed = ctx.fence->GetCompletedValue();
-    const UINT64 target = ctx.fenceValues[ctx.frameIndex];
-    if (completed < target) {
-        ctx.fence->SetEventOnCompletion(target, ctx.fenceEvent);
-        WaitForSingleObject(ctx.fenceEvent, INFINITE);
-    }
-    ctx.frameIndex = ctx.swapChain->GetCurrentBackBufferIndex();
+std::int64_t nowNanos() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool InitDx12(Dx12Context& ctx) {
-#ifdef _DEBUG
-    ID3D12Debug* debug = nullptr;
-    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
-        debug->EnableDebugLayer();
-        debug->Release();
-    }
-#endif
-    UINT dxgiFlags = 0;
-#ifdef _DEBUG
-    dxgiFlags |= DXGI_CREATE_FACTORY_DEBUG;
-#endif
-    IDXGIFactory4* factory = nullptr;
-    if (FAILED(CreateDXGIFactory2(dxgiFlags, IID_PPV_ARGS(&factory)))) return false;
-
-    if (FAILED(D3D12CreateDevice(
-            nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&ctx.device)))) {
-        factory->Release();
-        return false;
-    }
-
-    D3D12_COMMAND_QUEUE_DESC queueDesc = {};
-    queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-    if (FAILED(ctx.device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&ctx.queue)))) {
-        factory->Release();
-        return false;
-    }
-
-    DXGI_SWAP_CHAIN_DESC1 scDesc = {};
-    scDesc.Width = kWidth;
-    scDesc.Height = kHeight;
-    scDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    scDesc.SampleDesc.Count = 1;
-    scDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    scDesc.BufferCount = kFrameCount;
-    scDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    scDesc.Flags = 0;
-
-    IDXGISwapChain1* sc1 = nullptr;
-    if (FAILED(factory->CreateSwapChainForHwnd(
-            ctx.queue, g_hwnd, &scDesc, nullptr, nullptr, &sc1))) {
-        factory->Release();
-        return false;
-    }
-    factory->Release();
-    if (FAILED(sc1->QueryInterface(IID_PPV_ARGS(&ctx.swapChain)))) {
-        sc1->Release();
-        return false;
-    }
-    sc1->Release();
-
-    D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
-    rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    rtvDesc.NumDescriptors = kFrameCount;
-    if (FAILED(ctx.device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&ctx.rtvHeap)))) {
-        return false;
-    }
-    ctx.rtvDescriptorSize = ctx.device->GetDescriptorHandleIncrementSize(
-        D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-
-    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle =
-        ctx.rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    for (UINT i = 0; i < kFrameCount; ++i) {
-        if (FAILED(ctx.swapChain->GetBuffer(i, IID_PPV_ARGS(&ctx.backBuffers[i])))) {
-            return false;
-        }
-        ctx.device->CreateRenderTargetView(ctx.backBuffers[i], nullptr, rtvHandle);
-        rtvHandle.ptr += ctx.rtvDescriptorSize;
-        ctx.fenceValues[i] = 0;
-    }
-
-    for (UINT i = 0; i < kFrameCount; ++i) {
-        if (FAILED(ctx.device->CreateCommandAllocator(
-                D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&ctx.allocators[i])))) {
-            return false;
+DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
+    if (snapshot) {
+        for (const Ship& ship : snapshot->ships) {
+            if (ship.player) {
+                return {
+                    static_cast<float>(ship.position.x / 10.0),
+                    0.0f,
+                    static_cast<float>(-ship.position.y / 10.0),
+                };
+            }
         }
     }
-    if (FAILED(ctx.device->CreateCommandList(
-            0, D3D12_COMMAND_LIST_TYPE_DIRECT, ctx.allocators[0], nullptr,
-            IID_PPV_ARGS(&ctx.commandList)))) {
-        return false;
-    }
-    ctx.commandList->Close();
-
-    if (FAILED(ctx.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&ctx.fence)))) {
-        return false;
-    }
-    ctx.fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!ctx.fenceEvent) return false;
-    ctx.frameIndex = ctx.swapChain->GetCurrentBackBufferIndex();
-    return true;
+    return {0.0f, 0.0f, 0.0f};
 }
 
-void RenderFrame(Dx12Context& ctx, bool vsync) {
-    ID3D12CommandAllocator* allocator = ctx.allocators[ctx.frameIndex];
-    allocator->Reset();
-    ctx.commandList->Reset(allocator, nullptr);
+Snapshot makeDemoSnapshot() {
+    Snapshot snapshot;
+    snapshot.systemId = "demo";
+    snapshot.sequence = 1;
+    snapshot.tick = 30;
+    snapshot.worldPhase = "PLANNING";
+    snapshot.location.kind = "SPACE";
 
-    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle =
-        ctx.rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    rtvHandle.ptr += static_cast<SIZE_T>(ctx.frameIndex) * ctx.rtvDescriptorSize;
+    Body planet;
+    planet.id = "demo-planet";
+    planet.kind = "PLANET";
+    planet.position = {-25.0, -10.0};
+    planet.radius = 12.0;
+    snapshot.bodies.push_back(planet);
+    Body station;
+    station.id = "demo-station";
+    station.kind = "STATION";
+    station.position = {25.0, 20.0};
+    station.radius = 3.0;
+    snapshot.bodies.push_back(station);
 
-    D3D12_RESOURCE_BARRIER barrier = {};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = ctx.backBuffers[ctx.frameIndex];
-    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    ctx.commandList->ResourceBarrier(1, &barrier);
-
-    ctx.commandList->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
-    ctx.commandList->ClearRenderTargetView(rtvHandle, kClearColor, 0, nullptr);
-
-    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-    ctx.commandList->ResourceBarrier(1, &barrier);
-    ctx.commandList->Close();
-
-    ID3D12CommandList* lists[] = {ctx.commandList};
-    ctx.queue->ExecuteCommandLists(1, lists);
-    ctx.swapChain->Present(vsync ? 1 : 0, 0);
-    WaitForGpu(ctx);
+    Ship player;
+    player.id = "player";
+    player.player = true;
+    player.position = {0.0, 0.0};
+    player.heading = 25.0;
+    snapshot.ships.push_back(player);
+    Ship pirate;
+    pirate.id = "pirate";
+    pirate.position = {15.0, -20.0};
+    pirate.heading = 160.0;
+    snapshot.ships.push_back(pirate);
+    return snapshot;
 }
 
-void ShutdownDx12(Dx12Context& ctx) {
-    if (ctx.fence && ctx.queue) {
-        ctx.queue->Signal(ctx.fence, ctx.fenceValues[ctx.frameIndex] + 1);
-        if (ctx.fence->GetCompletedValue() < ctx.fenceValues[ctx.frameIndex] + 1) {
-            ctx.fence->SetEventOnCompletion(
-                ctx.fenceValues[ctx.frameIndex] + 1, ctx.fenceEvent);
-            WaitForSingleObject(ctx.fenceEvent, INFINITE);
-        }
+int runProbe(int seconds, int port) {
+    const char* outputPath = "probe-result.txt";
+    FILE* output = nullptr;
+    fopen_s(&output, outputPath, "w");
+    if (!output) return 2;
+
+    BridgeClient client("127.0.0.1", static_cast<unsigned short>(port));
+    if (!client.connect()) {
+        fprintf(output, "PROBE FAIL: cannot connect to 127.0.0.1:%d\n", port);
+        fclose(output);
+        return 2;
     }
-    if (ctx.fenceEvent) CloseHandle(ctx.fenceEvent);
-    for (auto& bb : ctx.backBuffers) if (bb) bb->Release();
-    for (auto& al : ctx.allocators) if (al) al->Release();
-    if (ctx.commandList) ctx.commandList->Release();
-    if (ctx.rtvHeap) ctx.rtvHeap->Release();
-    if (ctx.fence) ctx.fence->Release();
-    if (ctx.swapChain) ctx.swapChain->Release();
-    if (ctx.queue) ctx.queue->Release();
-    if (ctx.device) ctx.device->Release();
+    fprintf(output, "PROBE: connected to 127.0.0.1:%d, collecting %d sec...\n", port, seconds);
+    Sleep(static_cast<DWORD>(seconds) * 1000);
+
+    const Snapshot snapshot = client.latest();
+    fprintf(output, "PROBE RESULT\n");
+    fprintf(output, "  received_total: %llu\n", client.snapshotsReceived());
+    fprintf(output, "  systemId: %s\n", snapshot.systemId.c_str());
+    fprintf(output, "  worldPhase: %s\n", snapshot.worldPhase.c_str());
+    fprintf(output, "  sequence: %lld\n", snapshot.sequence);
+    fprintf(output, "  tick: %lld\n", snapshot.tick);
+    fprintf(output, "  ships: %zu\n", snapshot.ships.size());
+    fprintf(output, "  bodies: %zu\n", snapshot.bodies.size());
+    for (const Ship& ship : snapshot.ships) {
+        fprintf(output, "    ship %s pos=(%.1f,%.1f) hull=%.0f/%.0f\n",
+                ship.id.c_str(), ship.position.x, ship.position.y, ship.hullHp, ship.maxHullHp);
+    }
+
+    client.disconnect();
+    const bool ok = client.snapshotsReceived() > 0;
+    fprintf(output, "PROBE: %s\n", ok ? "OK" : "FAIL (no data)");
+    fclose(output);
+    return ok ? 0 : 3;
 }
 
-}  // namespace
+} // namespace
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
-    int maxFrames = -1;  // безлимит; флаг «--frames N» ограничивает для headless-теста
-    int probeSeconds = 0;  // флаг «--probe N»: N секунд собирать снапшоты, печатать статистику, выйти
-    bool vsync = true;   // в обычном режиме ждём кадр; в headless-режиме (скрытое окно) — без vsync
-    bool hidden = false;
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+    int maxFrames = -1;
+    int probeSeconds = 0;
     int port = 4747;
+    bool vsync = true;
+    bool hidden = false;
+    bool demo = false;
+
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; i < argc; ++i) {
-        if (wcscmp(argv[i], L"--frames") == 0 && i + 1 < argc) {
-            maxFrames = static_cast<int>(wcstol(argv[i + 1], nullptr, 10));
-            ++i;
-        } else if (wcscmp(argv[i], L"--probe") == 0 && i + 1 < argc) {
-            probeSeconds = static_cast<int>(wcstol(argv[i + 1], nullptr, 10));
-            ++i;
-        } else if (wcscmp(argv[i], L"--port") == 0 && i + 1 < argc) {
-            port = static_cast<int>(wcstol(argv[i + 1], nullptr, 10));
-            ++i;
-        } else if (wcscmp(argv[i], L"--hidden") == 0) {
+    for (int index = 1; index < argc; ++index) {
+        if (wcscmp(argv[index], L"--frames") == 0 && index + 1 < argc) {
+            maxFrames = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--probe") == 0 && index + 1 < argc) {
+            probeSeconds = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--port") == 0 && index + 1 < argc) {
+            port = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--hidden") == 0) {
             hidden = true;
+        } else if (wcscmp(argv[index], L"--demo") == 0) {
+            demo = true;
         }
     }
     if (argv) LocalFree(argv);
     if (hidden || maxFrames > 0) vsync = false;
+    if (probeSeconds > 0) return runProbe(probeSeconds, port);
+    if (hidden) showCommand = SW_HIDE;
 
-    // --- Режим --probe: сеть без окна и DX12 (критерий приёмки Этапа 2) ---
-    if (probeSeconds > 0) {
-        const char* outPath = "probe-result.txt";
-        FILE* out = nullptr;
-        fopen_s(&out, outPath, "w");
-        if (!out) return 2;
+    HWND window = nullptr;
+    if (!createWindowInstance(instance, showCommand, window)) return 1;
 
-        BridgeClient client("127.0.0.1", static_cast<unsigned short>(port));
-        if (!client.connect()) {
-            fprintf(out, "PROBE FAIL: cannot connect to 127.0.0.1:%d\n", port);
-            fclose(out);
-            return 2;
-        }
-        fprintf(out, "PROBE: connected to 127.0.0.1:%d, collecting %d sec...\n", port, probeSeconds);
-        Sleep(static_cast<DWORD>(probeSeconds) * 1000);
-
-        Snapshot snap = client.latest();
-        fprintf(out, "PROBE RESULT\n");
-        fprintf(out, "  received_total: %llu\n", client.snapshotsReceived());
-        fprintf(out, "  systemId: %s\n", snap.systemId.c_str());
-        fprintf(out, "  worldPhase: %s\n", snap.worldPhase.c_str());
-        fprintf(out, "  sequence: %lld\n", snap.sequence);
-        fprintf(out, "  tick: %lld\n", snap.tick);
-        fprintf(out, "  ships: %zu\n", snap.ships.size());
-        fprintf(out, "  bodies: %zu\n", snap.bodies.size());
-        for (const Ship& s : snap.ships) {
-            fprintf(out, "    ship %s pos=(%.1f,%.1f) hull=%.0f/%.0f\n",
-                    s.id.c_str(), s.position.x, s.position.y, s.hullHp, s.maxHullHp);
+    Renderer renderer;
+    std::unique_ptr<BridgeClient> client;
+    try {
+        renderer.initialize(window, 1280, 720);
+        g_renderer = &renderer;
+        if (!demo) {
+            client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
+            if (!client->connect()) client.reset();
         }
 
-        client.disconnect();
-        bool ok = client.snapshotsReceived() > 0;
-        fprintf(out, "PROBE: %s\n", ok ? "OK" : "FAIL (no data)");
-        fclose(out);
-        return ok ? 0 : 3;
-    }
+        SnapshotInterpolator interpolator;
+        OrbitCamera camera;
+        if (demo) camera.distance = 25.0f;
+        const Snapshot demoSnapshot = demo ? makeDemoSnapshot() : Snapshot{};
+        Snapshot lastOffered;
+        bool hasLastOffered = false;
+        int framesRendered = 0;
+        std::uint32_t lastInstanceCount = 0;
+        bool running = true;
+        while (running) {
+            MSG message;
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                if (message.message == WM_QUIT) running = false;
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            if (!running) break;
 
-    if (!CreateWindowInstance(hInstance, nCmdShow)) return 1;
+            if (client) {
+                const Snapshot latest = client->latest();
+                if (!hasLastOffered || isNewer(latest, lastOffered)) {
+                    interpolator.offer(latest, nowNanos());
+                    lastOffered = latest;
+                    hasLastOffered = true;
+                }
+            }
+            std::optional<Snapshot> sampled = demo
+                ? std::optional<Snapshot>(demoSnapshot)
+                : interpolator.sample(nowNanos());
+            const Snapshot* snapshot = sampled ? &*sampled : nullptr;
+            lastInstanceCount = renderer.render(snapshot, cameraTarget(snapshot), camera, vsync);
+            ++framesRendered;
+            if (maxFrames > 0 && framesRendered >= maxFrames) running = false;
+        }
 
-    Dx12Context ctx;
-    if (!InitDx12(ctx)) {
-        ShutdownDx12(ctx);
+        if (demo && maxFrames > 0) {
+            std::filesystem::create_directories("render-dx12/build");
+            FILE* report = nullptr;
+            fopen_s(&report, "render-dx12/build/render-smoke.txt", "w");
+            if (report) {
+                fprintf(report, "RENDER OK frames=%d instances=%u\n", framesRendered, lastInstanceCount);
+                fclose(report);
+            }
+        }
+    } catch (const std::exception& error) {
+        if (client) client->disconnect();
+        renderer.shutdown();
+        g_renderer = nullptr;
+        MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
         return 2;
     }
 
-    int framesRendered = 0;
-    bool running = true;
-    while (running) {
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) running = false;
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if (!running) break;
-        RenderFrame(ctx, vsync);
-        ++framesRendered;
-        if (maxFrames > 0 && framesRendered >= maxFrames) running = false;
-    }
-
-    ShutdownDx12(ctx);
+    if (client) client->disconnect();
+    renderer.shutdown();
+    g_renderer = nullptr;
     return 0;
 }
