@@ -86,6 +86,8 @@ chcp 65001
 Порт и система настраиваются: `-Doncraft.render.port=4748 -Doncraft.systemId=<systemId>`.
 Замер кадров — `-Doncraft.render.benchmark=true` (пишет `render-lwjgl/build/reports/render/frame.txt`).
 Приёмка и цифры — `docs/render-acceptance.md`, решение — `docs/adr/002-render-bridge-and-llm.md`.
+Нативный импорт GLB, Земля с объёмными облаками и ночными огнями — `docs/render-earth-import.md`.
+Происхождение и лицензии ресурсов рендера — `docs/ASSET-LICENSES.md`.
 
 ### Браузерный HUD
 
