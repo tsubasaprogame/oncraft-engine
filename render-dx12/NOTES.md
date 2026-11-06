@@ -1,0 +1,99 @@
+# Конспект разведки (Этап 0) — подготовлен Аколитом
+
+Контекст у местной модели всего 32k токенов — файлы проекта большие,
+поэтому разведка свёрнута сюда. **Не читай заново:** AGENTS.md, AI_CONTEXT.md,
+ADR-002, RenderContract.kt, GlRenderer.kt, LwjglMain.kt. Всё нужное — ниже.
+Мелкие файлы (до 3 KB) читать можно: OrbitCamera.kt, UiPalette.kt,
+SceneGeometry.kt, SnapshotInterpolator.kt, шейдеры в resources/render/.
+
+## Протокол (зеркало render-api)
+
+- TCP loopback, newline-delimited JSON, порт 4747 (аргумент `--port`).
+- Сервер→клиент по строке: объект с `type` = `SNAPSHOT` | `COMMAND_ACK` |
+  `PROTOCOL_ERROR`. Клиент→сервер: `RenderCommand` (`type: COMMAND`).
+- Snapshot: `schemaVersion`(=1), `sequence`(long, растёт), `tick`,
+  `systemId`, `worldPhase`(PLANNING|RESOLVING), `ships[]`, `bodies[]`,
+  `combat?`, `location`, `interaction?`.
+- Ship: `id, player, position{x,y}, heading(градусы 0..360), speed,
+  hullHp, maxHullHp, shieldHp, maxShieldHp, modelId`.
+- Body: `id, kind(PLANET|MOON|STATION), position{x,y}, radius, modelId`.
+- CommandAck: `commandId, accepted, code?, message?`.
+- **Дедуп (как в RenderClient.accept):** игнорировать снапшот, если тот же
+  `systemId` и `sequence <=` последнего принятого. Смена systemId — сброс.
+
+## Мир (SceneGeometry.kt)
+
+```
+WORLD_SCALE = 10f
+SHIP_HEIGHT = 0.65f
+world.x = position.x / 10
+world.y = 0.65            // корабли летают на фиксированной высоте
+world.z = -position.y / 10  // МИНУС! юг мира -> +z
+```
+
+## Тик и интерполяция (SnapshotInterpolator.kt)
+
+- Тик 33_333_333 нс (30 тиков/с). Держать буфер из ДВУХ снапшотов.
+- alpha = clamp((now - receivedAt) / tickNanos, 0..1).
+- Позиции: lerp(x,y). Heading: `old + IEEEremainder(new-old, 360) * alpha`,
+  результат нормализовать в [0,360).
+- Тела — lerp позиций, без heading.
+
+## Меши (Mesh.kt — портировать 1:1)
+
+Вершина: позиция (3 float) + нормаль (3 float). Индексы int.
+- `cube()` — единичный куб, нормали по граням.
+- `ship()` — плоский корпус (смотри файл, ~40 вершин).
+- `sphere(segments=24, rings=12)` — сфера радиуса 1.
+Порядок индексов и направление обхода важны: OpenGL CCW с front-face CCW.
+В D3D12 по умолчанию тоже CCW — оставить как есть, при «вывернутых»
+мешах переключить RasterizerDesc.FrontCounterClockwise.
+
+## Шейдеры (GLSL → HLSL)
+
+Источники: render-lwjgl/src/main/resources/render/{basic.vert, basic.frag,
+instanced.vert, overlay.frag}. Порты: shaders/basic.hlsl, instanced.hlsl.
+basic.vert: uniform mat4 viewProjection; attribute pos/normal + uniform
+world + color. instanced.vert: per-instance world matrix + color.
+frag: простой lambert + flat tint.
+
+## Камера (OrbitCamera.kt — 2.3 KB, читай целиком)
+
+Методы: rotate(dx), zoom(dy), screenToGround(mx,my,w,h). Проекция
+перспективная, вверх = +Y, смотрит на центр сцены. Для D3D12 помни:
+clip z в [0..1], а не [-1..1] — используй DirectXMath (встроен в Windows SDK:
+`#include <DirectXMath.h>`, `DirectX::XMMatrixPerspectiveFovLH`).
+
+## Палитра (UiPalette.kt — 2.4 KB, читай целиком)
+
+Тёмная тема по умолчанию. Возьми фон сцены (тёмно-синий/чёрный) для
+ClearRenderTargetView на Этапе 1.
+
+## Решения (зафиксировано)
+
+- Swap chain: 2 буфера, flip-model (`DXGI_SWAP_EFFECT_FLIP_DISCARD`),
+  `DXGI_FORMAT_R8G8B8A8_UNORM`, vsync по умолчанию.
+- Один command queue; fence на кадр; per-frame command allocator
+  (2 фрейма в полёте → 2 allocator-а, индекс кадра % 2).
+- Debug layer: `D3D12GetDebugInterface` + `EnableDebugLayer` под `#ifdef _DEBUG`,
+  флаг CMAKE_BUILD_TYPE=Debug по умолчанию в build.ps1.
+- Сеть: Winsock2, `ws2_32.lib`; reader-тред; nlohmann/json уже в
+  third_party/nlohmann/json.hpp (MIT) — включать через include_directories.
+
+## Ловушки машины
+
+- curl.exe и Invoke-WebRequest — сломаны (schannel). Скачивать только через
+  node (`C:\Program Files\nodejs\node.exe`).
+- python в PATH — заглушка Store. Не использовать.
+- Компилятор: MSVC 2022 (C:\Program Files\Microsoft Visual Studio\2022\
+  Community), Windows SDK 10.0.26100, cmake в PATH.
+- CMake для MSVC: `cmake -S . -B build` (генератор VS 2022 по умолчанию),
+  сборка: `cmake --build build --config Debug`.
+
+## Сборка (критерий Этапа 1)
+
+`render-dx12/build.ps1` → cmake configure + build. Бинарь
+`build/Debug/oncraft-render-dx12.exe`. Проверка: запуск с таймаутом 10 с,
+окно 1280x720 тёмное, закрытие без падения (exit code 0 или корректный
+WM_CLOSE). Для headless-проверки добавь флаг `--frames N`: отрисовать N
+кадров и выйти с кодом 0 — этим же критерием пользоваться в скрипте.
