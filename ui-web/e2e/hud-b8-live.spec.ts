@@ -105,6 +105,7 @@ test('B8 live HUD visual acceptance for every shared overlay', async ({ page }) 
 test('shared B8 overlays work in space and on planet', async ({ page }) => {
   const overlays = [
     ['Новости', 'Новости'],
+    ['Пилот P', 'Пилот'],
     ['Поиск /', 'Поиск'],
     ['Корабль', 'Корабль и комплектация'],
     ['Инвентарь I', 'Инвентарь'],
@@ -135,4 +136,35 @@ test('shared B8 overlays work in space and on planet', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Взлететь' })).toBeVisible()
   await expectSharedOverlays()
   await expectDocumentFits(page)
+})
+
+
+test('player profile fits both desktop sizes', async ({ page }) => {
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    const playerButton = page.getByRole('button', { name: 'Пилот P', exact: true })
+    await expect(playerButton).toBeVisible()
+    await playerButton.click()
+
+    const player = page.getByRole('dialog', { name: 'Пилот' })
+    await expectInViewport(page, player)
+    await expect(player.getByTestId('player-panel')).toBeVisible()
+    await expect(player.getByRole('heading', { name: 'Рейнджер' })).toBeVisible()
+    await expect(player.getByText('+32')).toBeVisible()
+    await expect(player.getByText('−15')).toBeVisible()
+    await page.screenshot({
+      path: `test-results/visual/player-profile-live-${viewport.width}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    })
+    await expectDocumentFits(page)
+    await page.keyboard.press('Escape')
+    await expect(player).toHaveCount(0)
+
+    await page.keyboard.press('p')
+    await expectInViewport(page, player)
+    await page.keyboard.press('Escape')
+    await expect(player).toHaveCount(0)
+  }
 })

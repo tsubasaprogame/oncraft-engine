@@ -9,6 +9,7 @@ import { ShipLoadout } from './components/planet/ShipLoadout'
 import { JournalPanel } from './components/shared/JournalPanel'
 import { NewsPanel } from './components/shared/NewsPanel'
 import { Overlay } from './components/shared/Overlay'
+import { PlayerPanel } from './components/shared/PlayerPanel'
 import { RadialMenu } from './components/shared/RadialMenu'
 import { SearchPanel } from './components/shared/SearchPanel'
 import { SettingsPanel } from './components/shared/SettingsPanel'
@@ -148,6 +149,9 @@ function AppContent() {
       } else if (key === 'j') {
         event.preventDefault()
         dispatch({ type: 'overlay/open', overlay: 'quests' })
+      } else if (key === 'p') {
+        event.preventDefault()
+        dispatch({ type: 'overlay/open', overlay: 'player' })
       } else if (key === 'm') {
         event.preventDefault()
         dispatch({ type: 'overlay/open', overlay: 'map' })
@@ -233,6 +237,9 @@ function AppContent() {
         <Overlay title={configurableOverlayTitles[configurableOverlay]} onClose={close} editing={editing} externalCommands>
           <LayoutRenderer screenId={configurableOverlay} workspace="overlay" context={context} />
         </Overlay>
+      )}
+      {state.overlay === 'player' && (
+        <Overlay title="Пилот" onClose={close} editing={editing}><PlayerPanel state={state} dispatch={dispatch} /></Overlay>
       )}
       {state.overlay === 'ship' && (
         <Overlay title="Корабль и комплектация" onClose={close} editing={editing}>

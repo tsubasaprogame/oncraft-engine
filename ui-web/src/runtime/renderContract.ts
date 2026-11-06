@@ -96,6 +96,11 @@ export interface RenderSnapshot {
   }
   interaction?: {
     credits: number
+    player?: {
+      playerId: string
+      name: string
+      reputation: Record<string, number>
+    } | null
     market?: { offers: RenderMarketOffer[] } | null
   } | null
 }

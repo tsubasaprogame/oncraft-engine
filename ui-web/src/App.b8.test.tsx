@@ -9,6 +9,17 @@ afterEach(() => {
 })
 
 describe('B8 live HUD integration', () => {
+  it('opens the shared player overlay with a button and P shortcut', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: /Пилот/ }))
+    expect(screen.getByRole('dialog', { name: 'Пилот' })).toBeInTheDocument()
+    expect(screen.getByTestId('player-panel')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.keyboard('p')
+    expect(screen.getByRole('dialog', { name: 'Пилот' })).toBeInTheDocument()
+  })
+
   it('opens ship and inventory from the shared utility bar', async () => {
     const user = userEvent.setup()
     render(<App />)

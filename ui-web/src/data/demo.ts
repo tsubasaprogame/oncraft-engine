@@ -16,6 +16,12 @@ export const targetInSystem = (systemId: SystemId, targetId: TargetId | null, ta
 export const initialGameState: GameState = {
   screen: 'space', planetMode: 'port', overlay: null, systemId: 'sol', targets: demoTargets, selectedTargetId: 'earth', route: null,
   turn: 12, credits: 12840, fuel: 38, hull: 76, damageReduction: 18, cargoCapacity: 42, scannerPower: 55, shipSpeed: 240,
+  shipName: '«Заводной»', locationName: 'Система Сол · свободное пространство',
+  player: {
+    id: 'ranger-01',
+    name: 'Рейнджер',
+    reputation: { federation: 32, rangers: 25, pirates: -15 },
+  },
   weapons: [
     { slotIndex: 0, moduleId: 'laser-mk2', name: 'Лазер MK II', damage: 14, range: 1200, initiative: 8, damageType: 'energy', targetId: null },
     { slotIndex: 1, moduleId: 'missile-mk1', name: 'Ракеты ×6', damage: 28, range: 2500, initiative: 5, damageType: 'explosive', targetId: null },

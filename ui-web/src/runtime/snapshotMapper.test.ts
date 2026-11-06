@@ -36,6 +36,11 @@ const snapshot: RenderSnapshot = {
   },
   interaction: {
     credits: 900,
+    player: {
+      playerId: 'player-1',
+      name: 'Рейнджер',
+      reputation: { rangers: 25, pirates: -15 },
+    },
     market: {
       offers: [
         { templateId: 'food', kind: 'ITEM', price: 40, ownedCount: 6, canBuy: true, stock: 20, sellPrice: 24 },
@@ -71,6 +76,21 @@ describe('snapshotToGameState', () => {
     expect(state.marketOffers?.[1].stock).toBe(Number.MAX_SAFE_INTEGER)
     expect(state.modules[0]).toMatchObject({ slotIndex: 0, enabled: true, energyAllocation: 2 })
     expect(state.installedModules).toEqual({ 'slot-0': 'laser_mk1' })
+  })
+
+  it('maps the live player profile and clears it when the server omits it', () => {
+    const mapped = snapshotToGameState(snapshot, initialGameState)
+    expect(mapped.player).toEqual({
+      id: 'player-1',
+      name: 'Рейнджер',
+      reputation: { rangers: 25, pirates: -15 },
+    })
+
+    const withoutProfile = snapshotToGameState({
+      ...snapshot,
+      interaction: { ...snapshot.interaction!, player: undefined },
+    }, initialGameState)
+    expect(withoutProfile.player).toBeNull()
   })
 
   it('uses facility identity for the planet screen', () => {
