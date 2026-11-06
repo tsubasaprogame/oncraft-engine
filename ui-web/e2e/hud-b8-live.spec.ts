@@ -25,6 +25,19 @@ async function expectDocumentFits(page: Page) {
   expect(dimensions.scrollHeight).toBeLessThanOrEqual(dimensions.height)
 }
 
+async function expectNoOverlap(first: Locator, second: Locator) {
+  const [a, b] = await Promise.all([first.boundingBox(), second.boundingBox()])
+  expect(a).not.toBeNull()
+  expect(b).not.toBeNull()
+  if (!a || !b) return
+  const overlapWidth = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const overlapHeight = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  expect(
+    overlapWidth <= 1 || overlapHeight <= 1,
+    `${await first.getAttribute('data-item-id')} overlaps ${await second.getAttribute('class')}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`,
+  ).toBe(true)
+}
+
 test('B8 live HUD visual acceptance for every shared overlay', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -167,4 +180,113 @@ test('player profile fits both desktop sizes', async ({ page }) => {
     await page.keyboard.press('Escape')
     await expect(player).toHaveCount(0)
   }
+})
+
+test('green tactical theme covers space, planet, menu and ship', async ({ page }) => {
+  const token = (selector: string, name: string) => page.locator(selector).evaluate(
+    (element, property) => getComputedStyle(element).getPropertyValue(property).trim(),
+    name,
+  )
+
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    const shell = page.getByTestId('game-shell')
+    await expect(shell).toHaveAttribute('data-theme', 'tactical')
+    await expect.poll(() => token('[data-testid="game-shell"]', '--accent-primary')).toBe('#b7f36b')
+    await expectDocumentFits(page)
+    await page.screenshot({
+      path: `test-results/visual/green-space-${viewport.width}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    })
+
+    await page.getByRole('button', { name: 'Корабль', exact: true }).click()
+    const ship = page.getByRole('dialog', { name: 'Корабль и комплектация' })
+    await expectInViewport(page, ship)
+    const blueprint = ship.locator('.ship-blueprint canvas')
+    await expect(blueprint).toBeVisible()
+    await expect.poll(() => token('.ship-blueprint canvas', '--blueprint-stroke-core')).toBe('#d5ffa0')
+    await page.screenshot({
+      path: `test-results/visual/green-ship-${viewport.width}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    })
+    await page.keyboard.press('Escape')
+    await expect(ship).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Открыть меню игры' }).click()
+    const menu = page.getByRole('dialog', { name: 'Меню игры' })
+    await expectInViewport(page, menu)
+    await page.screenshot({
+      path: `test-results/visual/green-menu-${viewport.width}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    })
+    await menu.getByRole('button', { name: /Продолжить/ }).click()
+    await expect(menu).toHaveCount(0)
+
+    const contextCommands = page.locator('[data-item-id="space-context-actions"] .layout-command')
+    await contextCommands.getByRole('button', { name: 'Маршрут', exact: true }).click()
+    const endTurn = page.getByRole('button', { name: 'Завершить ход Space' })
+    await endTurn.click()
+    await endTurn.click()
+    await contextCommands.getByRole('button', { name: 'Сесть' }).click()
+    await expect(page.getByRole('button', { name: 'Взлететь' })).toBeVisible()
+    await expectDocumentFits(page)
+
+    const planetScreen = page.locator('[data-item-id="planet-screen"]')
+    const scene = page.locator('.planet-scene')
+    const [screenBox, sceneBox] = await Promise.all([planetScreen.boundingBox(), scene.boundingBox()])
+    expect(screenBox).not.toBeNull()
+    expect(sceneBox).not.toBeNull()
+    expect(sceneBox!.height).toBeGreaterThan(screenBox!.height * 0.75)
+    for (const id of ['spaceport', 'bar', 'archive']) {
+      const command = page.locator(`[data-item-id="planet-facility-${id}"]`)
+      await expectInViewport(page, command)
+      await expectNoOverlap(command, page.locator('.rail-title'))
+      await expectNoOverlap(command, page.locator('.planet-note'))
+      await expectNoOverlap(command, page.locator('.planet-heading'))
+    }
+    await expectNoOverlap(page.locator('[data-item-id="planet-primary"]'), page.locator('.planet-heading'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-primary"]'), page.locator('.facility-focus > div'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-dialogue"]'), page.locator('.npc-title'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-dialogue"]'), page.locator('.npc-panel blockquote'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-dialogue"]'), page.locator('.local-quest h2'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-dialogue"]'), page.locator('.local-quest p'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-city-route"]'), page.locator('.local-quest h2'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-city-route"]'), page.locator('.local-quest p'))
+
+    for (const id of ['planet-mode-port', 'planet-mode-equipment', 'planet-mode-market', 'planet-mode-ship', 'planet-facility-spaceport', 'planet-primary', 'planet-diagnostics', 'planet-dialogue', 'planet-city-route']) {
+      const overflow = await page.locator(`[data-item-id="${id}"] > button`).evaluate((button) => ({
+        horizontal: button.scrollWidth - button.clientWidth,
+        vertical: button.scrollHeight - button.clientHeight,
+        label: (button.querySelector('span')?.scrollWidth ?? 0) - (button.querySelector('span')?.clientWidth ?? 0),
+      }))
+      expect(overflow.horizontal, `${id} horizontal overflow`).toBeLessThanOrEqual(1)
+      expect(overflow.vertical, `${id} vertical overflow`).toBeLessThanOrEqual(1)
+      expect(overflow.label, `${id} label overflow`).toBeLessThanOrEqual(1)
+    }
+
+    await expectNoOverlap(page.locator('[data-item-id="planet-dialogue"]'), page.locator('.toast'))
+    await expectNoOverlap(page.locator('[data-item-id="planet-city-route"]'), page.locator('.toast'))
+    await page.screenshot({
+      path: `test-results/visual/green-planet-${viewport.width}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    })
+  }
+
+  const shell = page.getByTestId('game-shell')
+  const layoutBefore = await page.getByTestId('layout-planet').getAttribute('data-layout')
+  await page.getByRole('button', { name: 'Настроить интерфейс' }).click()
+  const themeSelect = page.getByLabel('Тема интерфейса')
+  await themeSelect.selectOption('minimal')
+  await expect(shell).toHaveAttribute('data-theme', 'minimal')
+  await expect.poll(() => token('[data-testid="game-shell"]', '--accent-primary')).toBe('#175fcc')
+  await themeSelect.selectOption('tactical')
+  await expect(shell).toHaveAttribute('data-theme', 'tactical')
+  await expect.poll(() => token('[data-testid="game-shell"]', '--accent-primary')).toBe('#b7f36b')
+  await expect(page.getByTestId('layout-planet')).toHaveAttribute('data-layout', layoutBefore ?? '')
+  await page.getByRole('button', { name: 'Готово', exact: true }).click()
 })
