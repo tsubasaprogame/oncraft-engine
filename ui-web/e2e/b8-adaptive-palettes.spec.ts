@@ -38,3 +38,20 @@ test('space and planet palettes persist independently across transitions and rel
   await choosePalette(page, 'planet', 'auto')
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'human')
 })
+
+
+test('Earth government uses human House representatives and completes the existing quest', async ({ page }) => {
+  await page.goto('/prototypes/city-command-center-v8.html')
+  await page.locator('[data-building="archive"]').click()
+  await expect(page.getByRole('heading', { name: 'Правительство', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Ирия Верес', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Марк Соллен', exact: true })).toBeVisible()
+  await expect(page.getByText('Кел-Ан', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.social-art')).toHaveJSProperty('complete', true)
+  await expect(page.locator('.social-npc-sprite')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Передать пакет →' }).click()
+  await expect(page.getByText('Пакет данных передан · задание «Тихий канал» завершено')).toBeVisible()
+  await expect(page.locator('#resource-inventory')).toHaveText('19 / 96')
+  await page.locator('[data-utility="inventory"]').click()
+  await expect(page.locator('[data-storage-location="ship"][data-storage-index="1"] .item-count')).toHaveText('1')
+})
