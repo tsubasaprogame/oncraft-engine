@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "audio/AudioEngine.h"
 #include "dx/Renderer.h"
 #include "input/GameInput.h"
 #include "net/BridgeClient.h"
@@ -451,6 +452,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool vsync = true;
     bool hidden = false;
     bool demo = false;
+    bool audioEnabled = true;
     bool lightTheme = false;
     std::string demoScene = "space";
     SkyOptions skyOptions;
@@ -478,6 +480,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"activities" ? "activities" : "space";
         } else if (wcscmp(argv[index], L"--light-theme") == 0) {
             lightTheme = true;
+        } else if (wcscmp(argv[index], L"--no-audio") == 0) {
+            audioEnabled = false;
         } else if (wcscmp(argv[index], L"--no-sky") == 0) {
             skyOptions.skyEnabled = false;
         } else if (wcscmp(argv[index], L"--no-stars") == 0) {
@@ -507,6 +511,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     }
 
     Renderer renderer;
+    AudioEngine audio;
     std::unique_ptr<BridgeClient> client;
     WindowState state;
     state.renderer = &renderer;
@@ -535,6 +540,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         }
         state.snapshot = demoSnapshot;
         state.hasSnapshot = demo;
+        audio.initialize("render-dx12/assets/audio/combat", audioEnabled);
+        if (demo) audio.update(demoSnapshot, nowNanos());
         const std::set<int> demoArmedSlots = {0, 2};
         std::vector<ActiveVolleyShot> demoShots;
         std::vector<ActiveDestruction> demoDestructions;
@@ -586,6 +593,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     interpolator.offer(latest, receivedAt);
                     volleyTimeline.offer(latest, receivedAt);
                     destructionTimeline.offer(latest, receivedAt);
+                    audio.update(latest, receivedAt);
                     lastOffered = latest;
                     hasLastOffered = true;
                     state.snapshot = latest;
@@ -594,6 +602,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 }
             }
             const auto frameNow = nowNanos();
+            audio.sampleCombat(frameNow);
             std::optional<Snapshot> sampled = demo
                 ? std::optional<Snapshot>(demoSnapshot)
                 : interpolator.sample(frameNow);
@@ -648,6 +657,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                         combatModel.ships.size(), combatModel.slots.size(), combatModel.slotPips.size(),
                         combatModel.targetMarkers.size(), combatModel.rangeRings.size(), combatModel.beams.size(),
                         combatModel.destructions.size());
+                    if (audio.ready()) {
+                        fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",
+                            audio.activeLoops(), static_cast<unsigned long long>(audio.oneShotsPlayed()));
+                    } else {
+                        fprintf(report, "AUDIO DISABLED warning=%s\n", audio.warning().c_str());
+                    }
                     fclose(report);
                 }
             }
@@ -674,12 +689,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             if (report) {
                 fprintf(report, "RENDER OK frames=%d instances=%u\n", framesRendered, lastInstanceCount);
                 fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f\n", averageMs, p95Ms);
+                if (audio.ready()) {
+                    fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",
+                        audio.activeLoops(), static_cast<unsigned long long>(audio.oneShotsPlayed()));
+                } else {
+                    fprintf(report, "AUDIO DISABLED warning=%s\n", audio.warning().c_str());
+                }
                 fclose(report);
             }
         }
     } catch (const std::exception& error) {
         g_state = nullptr;
         if (client) client->disconnect();
+        audio.shutdown();
         renderer.shutdown();
         MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
         if (uninitializeCom) CoUninitialize();
@@ -688,6 +710,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
 
     g_state = nullptr;
     if (client) client->disconnect();
+    audio.shutdown();
     renderer.shutdown();
     if (uninitializeCom) CoUninitialize();
     return 0;
