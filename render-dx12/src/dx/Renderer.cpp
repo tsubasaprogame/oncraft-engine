@@ -14,6 +14,8 @@
 #include <vector>
 #include <wrl.h>
 
+#include "dx/OverlayRenderer.h"
+#include "presentation/LocationPresentation.h"
 #include "scene/MeshFactory.h"
 
 #pragma comment(lib, "d3d12.lib")
@@ -209,6 +211,7 @@ struct Renderer::Impl {
     GpuMesh sphere;
     GpuMesh ship;
     SkyRenderer sky;
+    OverlayRenderer overlay;
 
     void waitForGpu() {
         if (!queue || !fence || !fenceEvent) return;
@@ -380,6 +383,8 @@ struct Renderer::Impl {
         sphere = uploadMesh(device.Get(), MeshFactory::createSphere());
         ship = uploadMesh(device.Get(), MeshFactory::createShip());
         sky.initialize(device.Get(), queue.Get(), "render-dx12/assets/render", skyOptions);
+        overlay.initialize(device.Get());
+        overlay.resize(width, height);
         std::filesystem::create_directories("render-dx12/build");
         FILE* features = nullptr;
         fopen_s(&features, "render-dx12/build/render-features.txt", "w");
@@ -394,6 +399,7 @@ struct Renderer::Impl {
             } else {
                 fprintf(features, "STARS DISABLED count=%zu\n", sky.starCount());
             }
+            fprintf(features, overlay.ready() ? "OVERLAY OK\n" : "OVERLAY DISABLED\n");
             fclose(features);
         }
     }
@@ -411,6 +417,7 @@ struct Renderer::Impl {
                   DXGI_FORMAT_R8G8B8A8_UNORM, 0),
               "Resize swap chain");
         createRenderTargets();
+        overlay.resize(width, height);
         frameIndex = swapChain->GetCurrentBackBufferIndex();
     }
 
@@ -523,6 +530,9 @@ struct Renderer::Impl {
                 commandList.Get(), frameIndex, camera, target,
                 static_cast<float>(width) / static_cast<float>(height), width, height);
         }
+        if (snapshot) {
+            overlay.draw(commandList.Get(), presentLocation(*snapshot), width, height);
+        }
 
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
@@ -558,4 +568,8 @@ std::uint32_t Renderer::render(
     bool vsync) {
     return impl_->render(snapshot, target, camera, vsync);
 }
-void Renderer::shutdown() { impl_->shutdown(); }
+void Renderer::shutdown() {
+    if (!impl_) return;
+    impl_->shutdown();
+    impl_.reset();
+}

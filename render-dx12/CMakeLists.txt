@@ -24,11 +24,15 @@ add_executable(oncraft-render-dx12 WIN32
     src/dx/Renderer.cpp
     src/dx/TextureLoader.cpp
     src/dx/SkyRenderer.cpp
+    src/dx/OverlayRenderer.cpp
+    src/presentation/LocationPresentation.cpp
     src/scene/MeshFactory.cpp
     src/scene/OrbitCamera.cpp
     src/scene/SnapshotInterpolator.cpp
     src/scene/StarCatalog.cpp
 )
+
+target_compile_definitions(oncraft-render-dx12 PRIVATE NOMINMAX)
 
 # Link libraries
 target_link_libraries(oncraft-render-dx12 PRIVATE
@@ -36,6 +40,8 @@ target_link_libraries(oncraft-render-dx12 PRIVATE
     dxgi
     dxguid
     d3dcompiler
+    d2d1
+    dwrite
     windowscodecs
     ole32
     user32

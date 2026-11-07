@@ -184,7 +184,7 @@ DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
     return {0.0f, 0.0f, 0.0f};
 }
 
-Snapshot makeDemoSnapshot() {
+Snapshot makeDemoSnapshot(const std::string& scene) {
     Snapshot snapshot;
     snapshot.systemId = "demo";
     snapshot.sequence = 1;
@@ -216,6 +216,21 @@ Snapshot makeDemoSnapshot() {
     pirate.position = {15.0, -20.0};
     pirate.heading = 160.0;
     snapshot.ships.push_back(pirate);
+
+    snapshot.location.facilities = {
+        {"port", "Земной космопорт", "SPACEPORT", std::nullopt, std::nullopt},
+        {"lab", "Исследовательский центр", "SCIENCE", std::nullopt, std::nullopt},
+        {"market", "Торговый ряд", "MARKET", std::nullopt, std::nullopt},
+        {"shipyard", "Верфь", "SHIPYARD", std::nullopt, std::nullopt},
+    };
+    if (scene == "planet") {
+        snapshot.location.kind = "PLANET";
+        snapshot.location.planetId = planet.id;
+    } else if (scene == "facility") {
+        snapshot.location.kind = "FACILITY";
+        snapshot.location.planetId = planet.id;
+        snapshot.location.facilityId = "port";
+    }
     return snapshot;
 }
 
@@ -265,6 +280,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool vsync = true;
     bool hidden = false;
     bool demo = false;
+    std::string demoScene = "space";
     SkyOptions skyOptions;
 
     int argc = 0;
@@ -280,6 +296,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             hidden = true;
         } else if (wcscmp(argv[index], L"--demo") == 0) {
             demo = true;
+        } else if (wcscmp(argv[index], L"--demo-scene") == 0 && index + 1 < argc) {
+            demo = true;
+            const std::wstring value = argv[++index];
+            demoScene = value == L"planet" ? "planet" : value == L"facility" ? "facility" : "space";
         } else if (wcscmp(argv[index], L"--no-sky") == 0) {
             skyOptions.skyEnabled = false;
         } else if (wcscmp(argv[index], L"--no-stars") == 0) {
@@ -325,7 +345,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         state.client = client.get();
         state.camera = &camera;
         g_state = &state;
-        const Snapshot demoSnapshot = demo ? makeDemoSnapshot() : Snapshot{};
+        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene) : Snapshot{};
         Snapshot lastOffered;
         bool hasLastOffered = false;
         int framesRendered = 0;
