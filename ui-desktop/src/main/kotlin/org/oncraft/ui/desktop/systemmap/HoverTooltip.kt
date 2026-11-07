@@ -2,6 +2,7 @@ package org.oncraft.ui.desktop.systemmap
 
 import androidx.compose.ui.geometry.Offset
 import org.oncraft.session.api.FlightSession
+import org.oncraft.ship.model.ShipInstance
 import org.oncraft.space.model.StarSystem
 import org.oncraft.space.model.hit.CelestialScreenInfo
 import org.oncraft.space.model.hit.resolveCelestialHit
@@ -83,11 +84,17 @@ internal fun buildShipTooltip(
         val dy = (sh.positionFloat.second - playerShip.positionFloat.second).toDouble()
         kotlin.math.sqrt(dx * dx + dy * dy).toInt()
     } else 0
-    return buildString {
-        append("${ship.name}\n")
-        append("Hull: ${ship.hullHp}/${ship.maxHullHp}\n")
-        append("Shield: ${ship.shieldHp}/${ship.maxShieldHp}\n")
-        append("Dist: $dist\n")
-        append("Faction: ${sh.faction}")
-    }
+    return buildShipTooltipText(ship, sh.faction, dist)
+}
+
+internal fun buildShipTooltipText(
+    ship: ShipInstance,
+    faction: String?,
+    dist: Int,
+): String = buildString {
+    append("${ship.name}\n")
+    append("Hull: ${ship.hullHp}/${ship.maxHullHp}\n")
+    append("Shield: ${ship.stats["shieldReduction"] ?: 0}%\n")
+    append("Dist: $dist\n")
+    append("Faction: $faction")
 }

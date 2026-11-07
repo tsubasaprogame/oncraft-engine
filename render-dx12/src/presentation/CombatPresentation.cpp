@@ -34,6 +34,10 @@ CombatModel presentCombat(
                 static_cast<float>(ship.hullHp / ship.maxHullHp), 0.0f, 1.0f)});
     }
 
+    if (player && player->autopilotTarget) {
+        model.autopilot = AutopilotRouteModel{player->position, *player->autopilotTarget};
+    }
+
     std::map<int, std::string> targetsBySlot;
     if (snapshot.combat) {
         for (const auto& target : snapshot.combat->weaponTargets) targetsBySlot[target.slotIndex] = target.targetId;

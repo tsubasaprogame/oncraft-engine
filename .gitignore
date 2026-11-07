@@ -1,4 +1,5 @@
 .gradle/
+.run/
 build/
 .kotlin/
 !gradle/wrapper/gradle-wrapper.jar
@@ -26,6 +27,14 @@ saves/
 # TD-52 ext: временные скрипты отладки
 *.ps1
 !gradlew*.ps1
+!scripts/Start-OnCraft.ps1
+!scripts/Start-OnCraftWeb.ps1
+
+# Browser HUD dependencies and generated output
+ui-web/node_modules/
+ui-web/dist/
+ui-web/test-results/
+ui-web/playwright-report/
 
 # IDE
 .gigaide/
@@ -33,6 +42,7 @@ saves/
 # Служебные папки инструментов (не часть проекта)
 .veai/
 .gigacode_vsc/
+.superpowers/
 
 # Скриншоты отладки
 screenshot*.png

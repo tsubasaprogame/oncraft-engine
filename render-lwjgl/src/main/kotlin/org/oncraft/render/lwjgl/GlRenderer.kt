@@ -100,6 +100,14 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val shipLightDirectionLocation: Int
     private val skyOptions = RenderOptions.sky(System::getProperty)
     private var skyDome: SkyDomeRenderer? = null
+    private var texturedModels: TexturedModelRenderer? = null
+    private val earthOptions = RenderOptions.earth(System::getProperty)
+    private var clouds: VolumetricCloudRenderer? = null
+    private var cloudInitializationFailed = false
+    private var captureFrame = 0
+    private var captureWritten = false
+    private var previousCaptureTime = 0L
+    private val captureFrameTimes = mutableListOf<Long>()
     private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
         FrameBenchmark(
             p95LimitNanos = RenderOptions.p95LimitNanos(System.getProperty("oncraft.render.maxP95Ms")),
@@ -139,6 +147,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             combatOverlay = CombatGlOverlay()
             locationOverlay = LocationGlOverlay()
             interactionOverlay = InteractionGlOverlay()
+            texturedModels = TexturedModelRenderer()
             skyDome = SkyDomeRenderer.fromResources()
             modelLocation = uniformLocation(program, "uModel")
             normalMatrixLocation = uniformLocation(program, "uNormalMatrix")
@@ -150,6 +159,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             glfwShowWindow(window)
         } catch (failure: Throwable) {
             skyDome?.close()
+            clouds?.close()
+            texturedModels?.close()
             glfwFreeCallbacks(window)
             glfwDestroyWindow(window)
             glfwTerminate()
@@ -158,7 +169,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         }
     }
 
-    fun shouldClose(): Boolean = glfwWindowShouldClose(window) || frameBenchmark?.isComplete == true
+    fun shouldClose(): Boolean = glfwWindowShouldClose(window) || frameBenchmark?.isComplete == true || captureWritten
 
     fun pollEvents() = glfwPollEvents()
 
@@ -185,7 +196,9 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
 
         gpuFrameTimer?.beginFrame()
-        if (snapshot != null && width[0] > 0 && height[0] > 0) {
+        if (earthOptions.preview && width[0] > 0 && height[0] > 0) {
+            drawEarthPreview(width[0], height[0])
+        } else if (snapshot != null && width[0] > 0 && height[0] > 0) {
             val target = snapshot.ships.firstOrNull { it.player }
                 ?.let { Vector3f(it.position.x / SceneGeometry.WORLD_SCALE, 0f, -it.position.y / SceneGeometry.WORLD_SCALE) }
                 ?: Vector3f()
@@ -214,7 +227,28 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             yawRadians = 0f,
                             scale = Vector3f(radius),
                         )
-                        drawMesh(sphere, transform, viewProjection, color)
+                        val imported = texturedModels?.draw(
+                            body.modelId,
+                            transform,
+                            viewProjection,
+                            Vector3f(-0.45f, -1f, -0.3f),
+                        ) == true
+                        if (imported && body.modelId == "habitable") {
+                            drawVolumetricClouds(
+                                transform,
+                                camera.position(target),
+                                view,
+                                projection,
+                                Vector3f(-0.45f, -1f, -0.3f),
+                                snapshot.tick,
+                                width[0],
+                                height[0],
+                            )
+                        }
+                        if (!imported) {
+                            glUseProgram(program)
+                            drawMesh(sphere, transform, viewProjection, color)
+                        }
                     }
                     glUseProgram(shipProgram)
                     setMatrix(shipViewProjectionLocation, viewProjection)
@@ -239,7 +273,28 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                             yawRadians = 0f,
                             scale = Vector3f(radius),
                         )
-                        drawMesh(sphere, transform, viewProjection, color)
+                        val imported = texturedModels?.draw(
+                            body.modelId,
+                            transform,
+                            viewProjection,
+                            Vector3f(-0.45f, -1f, -0.3f),
+                        ) == true
+                        if (imported && body.modelId == "habitable") {
+                            drawVolumetricClouds(
+                                transform,
+                                camera.position(target),
+                                view,
+                                projection,
+                                Vector3f(-0.45f, -1f, -0.3f),
+                                snapshot.tick,
+                                width[0],
+                                height[0],
+                            )
+                        }
+                        if (!imported) {
+                            glUseProgram(program)
+                            drawMesh(sphere, transform, viewProjection, color)
+                        }
                     }
                 }
                 RenderLocationKind.FACILITY -> Unit
@@ -256,6 +311,11 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                 )
             }
         }
+        recordEarthCapture(
+            width[0],
+            height[0],
+            EarthCapture.shouldRecord(earthOptions.preview, snapshot != null),
+        )
         val gpuTimesNanos = gpuFrameTimer?.let { timer ->
             timer.endFrame()
             timer.poll()
@@ -274,6 +334,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         if (closed) return
         closed = true
         skyDome?.close()
+        clouds?.close()
+        texturedModels?.close()
         interactionOverlay.close()
         locationOverlay.close()
         combatOverlay.close()
@@ -286,6 +348,66 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         glfwDestroyWindow(window)
         glfwTerminate()
         org.lwjgl.glfw.GLFW.glfwSetErrorCallback(null)?.free()
+    }
+
+    private fun drawEarthPreview(width: Int, height: Int) {
+        val cameraPosition = Vector3f(0f, 0.8f, 6f)
+        val view = Matrix4f().lookAt(cameraPosition, Vector3f(), Vector3f(0f, 1f, 0f))
+        val projection = Matrix4f().perspective(org.joml.Math.toRadians(45f), width.toFloat() / height, 0.05f, 100f)
+        val viewProjection = Matrix4f(projection).mul(view)
+        val transform = MeshTransform.of(Vector3f(), 0f, Vector3f(2f))
+        val lightDirection = when (earthOptions.sun) {
+            "terminator" -> Vector3f(-1f, -0.08f, 0f).normalize()
+            "night" -> Vector3f(0.25f, 0.35f, 1f).normalize()
+            else -> Vector3f(-0.25f, -0.35f, -1f).normalize()
+        }
+        val imported = texturedModels?.draw("habitable", transform, viewProjection, lightDirection) == true
+        if (imported) {
+            drawVolumetricClouds(transform, cameraPosition, view, projection, lightDirection,
+                captureFrame.toLong(), width, height)
+        } else {
+            glUseProgram(program)
+            drawMesh(sphere, transform, viewProjection, Vector3f(0.35f, 0.58f, 0.85f))
+        }
+    }
+
+    private fun drawVolumetricClouds(
+        transform: MeshTransform,
+        cameraPosition: Vector3f,
+        view: Matrix4f,
+        projection: Matrix4f,
+        lightDirection: Vector3f,
+        tick: Long,
+        width: Int,
+        height: Int,
+    ) {
+        if (cloudInitializationFailed) return
+        try {
+            val renderer = clouds ?: VolumetricCloudRenderer().also { clouds = it }
+            renderer.resize(width, height)
+            renderer.draw(cameraPosition, view, projection, transform, lightDirection, tick, earthOptions.cloudQuality)
+        } catch (failure: Throwable) {
+            cloudInitializationFailed = true
+            clouds?.close()
+            clouds = null
+            System.err.println("Volumetric clouds disabled: ${failure.message}")
+        }
+    }
+
+    private fun recordEarthCapture(width: Int, height: Int, sceneAvailable: Boolean) {
+        val output = earthOptions.capture ?: return
+        if (captureWritten || width <= 0 || height <= 0) return
+        if (!sceneAvailable) return
+        val now = System.nanoTime()
+        if (previousCaptureTime != 0L && captureFrame >= 60) {
+            captureFrameTimes += now - previousCaptureTime
+        }
+        previousCaptureTime = now
+        captureFrame++
+        if (captureFrame >= 180) {
+            EarthCapture.write(java.nio.file.Path.of(output), width, height, captureFrameTimes, captureFrame)
+            captureWritten = true
+        }
     }
 
     private fun createProgram(vertexShaderPath: String): Int {

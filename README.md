@@ -86,6 +86,20 @@ chcp 65001
 Порт и система настраиваются: `-Doncraft.render.port=4748 -Doncraft.systemId=<systemId>`.
 Замер кадров — `-Doncraft.render.benchmark=true` (пишет `render-lwjgl/build/reports/render/frame.txt`).
 Приёмка и цифры — `docs/render-acceptance.md`, решение — `docs/adr/002-render-bridge-and-llm.md`.
+Нативный импорт GLB, Земля с объёмными облаками и ночными огнями — `docs/render-earth-import.md`.
+Происхождение и лицензии ресурсов рендера — `docs/ASSET-LICENSES.md`.
+
+### Браузерный HUD
+
+Настраиваемый web-интерфейс из `ui-web/` работает как альтернативный клиент того же `render-bridge`: Kotlin-ядро остаётся источником состояния и обрабатывает команды схемы `render-api v1`.
+
+```bat
+play-web.bat
+```
+
+Лаунчер собирает HUD, запускает ядро и открывает `http://127.0.0.1:4780`. Требуются JDK 17+ и Node.js LTS; LWJGL для этого варианта не запускается. Нажатие Enter в окне лаунчера останавливает запущенные им процессы. Подробности, ручной запуск и ограничения — `ui-web/README.md`.
+
+Web HUD и LWJGL не являются двумя одновременными multiplayer-клиентами: это альтернативные интерфейсы одного локального игрока.
 
 ### Модульный звук OpenAL
 

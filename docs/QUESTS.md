@@ -1,234 +1,202 @@
-# Activities (Quests)
+# Activities (квесты)
 
-## Формат JSON
+Единая система заданий OnCraft. Один JSON-файл в `content/activities/` описывает одну `Activity`. Старые QM/QMM и Mission API удалены.
 
-Квесты хранятся в JSON-файлах с расширением `.json` в `content/activities/`.
+Источники истины по схеме: `activity-model/.../Activity.kt`, `Step.kt`, `Choice.kt`, `Condition.kt`, `Action.kt`.
 
-### Структура
+## 1. Минимальный пример
 
 ```json
 {
-  "id": "corelib",
-  "name": "Corelib Quest",
-  "kind": "MAIN",
-  "description": "A 5-day narrative quest with 7 endings",
+  "id": "station_errand",
+  "kind": "WORK",
+  "title": "Station Errand",
+  "description": "Report to the government office.",
+  "source": "STATION",
+  "giverFacilityId": "earth_market",
   "steps": [
     {
-      "id": "step_1",
-      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
-      "action": { "type": "GIVE_CREDITS", "amount": 100 },
-      "day": 1,
-      "sceneText": "You meet the barkeeper at dawn..."
-    }
-  ],
-  "choices": [
-    {
-      "id": "choice_1",
-      "text": "Help the barkeeper",
-      "nextStepId": "step_2",
+      "id": "report",
+      "condition": {
+        "type": "VISIT",
+        "facilityId": "earth_government"
+      },
+      "sceneText": "The clerk is waiting for the report.",
       "onComplete": [
-        { "type": "SET_FLAG", "flag": "helped_barkeeper" }
+        { "type": "SET_FLAG", "key": "station_errand_done", "value": "true" }
       ]
     }
   ],
-  "authorLines": {
-    "d1.default": "Day 1: The barkeeper looks tired.",
-    "d1.helped": "Day 1: You helped the barkeeper."
+  "reward": {
+    "credits": 250,
+    "reputation": { "federation": 5 }
   },
-  "customerLines": {
-    "d1.default": "Day 1: The customer sends word.",
-    "d1.honest": "Day 1: The customer trusts you."
-  },
-  "compilerLines": {
-    "d3.pool1": "Day 3: Compiler note #1",
-    "d3.pool2": "Day 3: Compiler note #2"
-  },
-  "statConfigId": "corelib",
-  "socialConfigId": "corelib",
-  "giverFacilityId": "earth_bar",
-  "giverNpcId": "barkeeper",
-  "returnToGiver": true
+  "repeatable": false,
+  "version": 1
 }
 ```
 
-### Поля Activity
+Обязательные поля `Activity`: `id`, `kind`, `title`, `steps`, `source`. `steps` не может быть пустым. Первый элемент списка — стартовый шаг.
 
-| Поле | Тип | Обязательный | Описание |
-|------|-----|-------------|----------|
-| `id` | String | Да | Уникальный ID активности |
-| `name` | String | Да | Название активности |
-| `kind` | String | Да | Тип: MAIN, SIDE, EVENT |
-| `steps` | List<Step> | Да | Список шагов |
-| `choices` | List<Choice> | Нет | Варианты выбора |
-| `authorLines` | Map<String, String> | Нет | Тексты автора [author] |
-| `customerLines` | Map<String, String> | Нет | Тексты заказчика [customer] |
-| `compilerLines` | Map<String, String> | Нет | Тексты компилятора [compiler] |
-| `statConfigId` | String? | Нет | ID конфига статов |
-| `socialConfigId` | String? | Нет | ID конфига социалки |
+### Типы и источники
 
-### Поля Step
+- `kind`: `STORY`, `LORE`, `WORK`, `EVENT`;
+- `source`: `DIALOGUE`, `STATION`, `PLANET`, `EVENT`.
 
-| Поле | Тип | Обязательный | Описание |
-|------|-----|-------------|----------|
-| `id` | String | Да | Уникальный ID шага |
-| `condition` | Condition | Да | Условие выполнения |
-| `action` | Action | Нет | Действие при выполнении |
-| `day` | Int | Нет | День (для author-line) |
-| `sceneText` | String? | Нет | Текст сцены (заменяет describeCondition) |
+Для `STATION` обычно задаются `giverFacilityId` и при необходимости `giverNpcId`. Для `PLANET` используется `planetId`, для `EVENT` — `eventKind` и при необходимости `eventFactionId`. Возврат к заказчику настраивается через `returnToGiver`, `turnInDialogueId`, `turnInFacilityId`, `turnInNpcId`.
 
-### Поля Condition
-
-| Поле | Тип | Обязательный | Описание |
-|------|-----|-------------|----------|
-| `type` | String | Да | Тип: TALK_TO, KILL, VISIT, WAIT, DELIVER, CHOICE |
-| `npcId` | String? | Нет | ID NPC (для TALK_TO) |
-| `systemId` | String? | Нет | ID системы (для VISIT) |
-| `days` | Int? | Нет | Количество дней (для WAIT) |
-
-### Поля Action
-
-| Поле | Тип | Обязательный | Описание |
-|------|-----|-------------|----------|
-| `type` | String | Да | Тип: GIVE_CREDITS, GIVE_ITEM, ADD_REPUTATION, SET_FLAG, PUBLISH_EVENT, ADD_QUEST_STAT |
-| `amount` | Int? | Нет | Количество (для GIVE_CREDITS) |
-| `flag` | String? | Нет | Флаг (для SET_FLAG) |
-| `stat` | String? | Нет | Стат (для ADD_QUEST_STAT) |
-
-## Условия (Conditions)
-
-Условия определяют, когда шаг считается выполненным.
-
-### Доступные типы
-
-| Тип | Описание |
-|-----|----------|
-| `TALK_TO` | Поговорить с NPC |
-| `KILL` | Убить цель |
-| `VISIT` | Посетить систему/планету |
-| `WAIT` | Подождать N дней |
-| `DELIVER` | Доставить предмет |
-| `CHOICE` | Сделать выбор |
-
-### Примеры
-
-```json
-"condition": { "type": "TALK_TO", "npcId": "barkeeper" }
-"condition": { "type": "VISIT", "systemId": "sol" }
-"condition": { "type": "WAIT", "days": 3 }
-```
-
-## Действия (Actions)
-
-Действия выполняются при выполнении шага или выборе варианта.
-
-### Встроенные действия
-
-| Действие | Описание |
-|----------|----------|
-| `GIVE_CREDITS` | Дать кредиты |
-| `GIVE_ITEM` | Дать предмет |
-| `ADD_REPUTATION` | Добавить репутацию |
-| `SET_FLAG` | Установить флаг |
-| `PUBLISH_EVENT` | Опубликовать событие |
-| `ADD_QUEST_STAT` | Добавить стат квеста |
-| `UNLOCK_ACTIVITY` | Разблокировать активность |
-| `UNLOCK_FACILITY` | Разблокировать заведение |
-| `SET_QUEST_MODE` | Установить режим квеста |
-
-### Примеры
-
-```json
-"action": { "type": "GIVE_CREDITS", "amount": 100 }
-"action": { "type": "SET_FLAG", "flag": "helped_barkeeper" }
-"action": { "type": "ADD_REPUTATION", "factionId": "corpo", "value": 5 }
-```
-
-## Выбор (Choice)
-
-Выборы позволяют игроку сделать выбор с последствиями.
+## 2. Step и Choice
 
 ```json
 {
-  "id": "choice_1",
-  "text": "Help the barkeeper",
-  "nextStepId": "step_2",
-  "onComplete": [
-    { "type": "SET_FLAG", "flag": "helped_barkeeper" },
-    { "type": "ADD_REPUTATION", "factionId": "corpo", "value": 5 }
+  "id": "choose_answer",
+  "day": 1,
+  "phase": "MORNING",
+  "sceneText": "Choose how to answer.",
+  "condition": { "type": "CHOICE" },
+  "choices": [
+    {
+      "id": "honest",
+      "text": "Tell the truth",
+      "nextStepId": "after_answer",
+      "onComplete": [
+        { "type": "SET_FLAG", "key": "honest", "value": "true" },
+        { "type": "ADD_QUEST_STAT", "key": "stability", "amount": 2 }
+      ]
+    },
+    {
+      "id": "silent",
+      "kind": "MOVE",
+      "text": "Leave",
+      "nextStepId": "after_answer"
+    }
   ]
 }
 ```
 
-**Важно:** `onComplete` — единственный источник действий для кнопки. НЕ `step.onComplete`.
+`choices` находится **внутри Step**, а не на верхнем уровне Activity.
 
-## Статы (TD-117)
+| Поле Step | Назначение |
+|---|---|
+| `condition` | Как завершается шаг |
+| `onComplete` | Действия при завершении шага |
+| `choices` | Варианты игрока и их собственные действия |
+| `nextStepId` | Следующий шаг; `null` без choices означает терминальный шаг |
+| `day`, `phase`, `sceneText` | Время и текст сцены |
+| `imageId` | ID из `content/images/manifest.json` |
+| `locationId` | `system:<id>` или `facility:<id>`; для фактической проверки места используется `CHECK_LOCATION` |
+| `objective` | Текст/тип цели только для UI, не игровая проверка |
+| `nextCondition`, `nextOnFalse` | Условный автопереход после завершения шага |
+| `input` | Числовой или строковый ввод игрока |
+| `tickStats` | Изменения при первом входе в шаг |
+| `minigame` | Ссылка на игру и действия `onWin`/`onLose`/`onAbort` |
+| `sync`, `syncPolicy` | Контракт будущих coop-барьеров; одиночный режим сохраняет соло-паритет |
 
-### d20 Rolls
+Для последствий конкретной кнопки используйте `Choice.onComplete`. `Choice.condition` — выражение `FinaleCondition`, ограничивающее доступность; `hideIfLocked` скрывает недоступный вариант. `kind: MOVE` относит выбор к зоне перемещения/времени, `AUTO` — к обычным действиям.
 
+## 3. Condition: завершение шага
+
+| Тип | Основные поля |
+|---|---|
+| `TALK_TO` | `npcId`, `dialogueId` |
+| `KILL` | `factionId`, `count` |
+| `VISIT` | `systemId`, `planetId` или `facilityId` |
+| `DELIVER` | `itemId`, `count`, `facilityId` |
+| `WAIT` | `ticks` — именно тики, не `days` |
+| `CHOICE` | Игрок выбирает один из `choices` |
+| `FLAG_NOT_SET` | `flag`; используется для пропуска уже пройденного обучения/шага |
+| `STEP_VISITED` | `visitedStepId`, `visitedMin`, `visitedMax` |
+| `CHECK_LOCATION` | `locationId`, например `facility:earth_bar` |
+
+Пример ожидания:
+
+```json
+{ "type": "WAIT", "ticks": 90 }
 ```
-STAT_ACTION: d20 + модификатор
-- Криты: 19-20 (двойной эффект)
-- Обычные: 3-18
-- Фейлы: 1-2 (штрафы)
+
+## 4. Action: эффекты
+
+| Тип | Поля и эффект |
+|---|---|
+| `GIVE_CREDITS` | `amount` |
+| `GIVE_ITEM` | `itemId`, `count` |
+| `ADD_REPUTATION` | `factionId`, `delta` |
+| `UNLOCK_ACTIVITY` | `activityId` |
+| `UNLOCK_FACILITY` | `facilityId` |
+| `SET_FLAG` | `key`, `value`; глобальный `PlayerState.flags` |
+| `PUBLISH_EVENT` | `eventType`, `payload` |
+| `ADD_QUEST_STAT` | `key`, `amount`; числовый локальный стат Activity |
+| `SET_QUEST_MODE` | `value` |
+| `ROLL_QUEST_MODE` | Seeded d20: режим `lies` или `truth` |
+| `STAT_ACTION` | `statId`, `multiplier`; d20-проверка |
+| `SET_RESOURCE` | `resourceId`, `resourceAmount` |
+| `ADD_RESOURCE` | `resourceId`, `amount` |
+| `NO_SLEEP` | `threshold` |
+| `ADVANCE_DAY` | `toDay`; `null` — следующий день |
+| `ROLL_RANDOM` | `statId`, `rollMin`, `rollMax`, обязательный стабильный `rollId` |
+
+Пример репутации — поле `delta`, не `value`:
+
+```json
+{ "type": "ADD_REPUTATION", "factionId": "federation", "delta": 5 }
 ```
 
-### Ресурсы
+## 5. Условные переходы и доступность выбора
 
-| Ресурс | Описание | Лимит |
-|--------|----------|-------|
-| `energy` | Энергия (расходуется при действиях) | 0..100 |
-| `burnout` | Выгорание (🔥) | 0..200 |
-| `stability` | Стабильность (для NO_SLEEP) | 0..100 |
+`Step.nextCondition` и `Choice.condition` используют `FinaleCondition`, а не `Condition`. Это выражения с discriminator `type`: `FlagSet`, `FlagNotSet`, `StatAbove`, `StatBelow`, `StatBetween`, `TeamSumAtLeast`, `TeamSumAtLeastOffset`, `And`, `Or`, `Not`, `RandomChance`, `StepVisited`, `ItemHeld`, `StringEquals`, `SumOfStats`.
 
-### NO_SLEEP (Ролл Стабильности)
-
-- **Успех:** 30 энергии, +25🔥
-- **Провал:** 60 энергии, 0🔥
-
-## Социалка (TD-116)
-
-### Действия
-
-| Действие | Эффект | Риск |
-|----------|--------|------|
-| `help` | +15 цели | Нет |
-| `lie` | +5 себе | caught_lying |
-| `steal` | -10..+15 вилка | caught_stealing |
-| `silent` | Нет эффекта | Нет |
-| `witness` | Свидетель действия | Нет |
-
-### Боты
-
-3 бота: `k0s`, `mur1`, `gr1m`.
-Пассивный рост статов каждый день (чтобы игрок не тащил их в одиночку).
-
-## Финалы (TD-121)
-
-7 финалов с приоритетом:
-
-1. **Сгорел** — burnout > 100 (принудительный)
-2. **Свой** — own ending
-3. **Вместе** — together ending
-4. **С трещиной** — crack ending
-5. **Почти** — almost ending
-6. **Провал по предмету** — item failure
-7. **Мёртвый движок** — dead engine
-
-Приоритет строго задан в `FinaleResolver`.
-
-## Author Lines (TD-22)
-
-### 3 голоса
-
-| Голос | Цвет | Описание |
-|-------|------|----------|
-| `[author]` | #78909C (серый) | Автор комментирует выбор |
-| `[customer]` | #80CBC4 (бирюзовый) | Заказчик реагирует |
-| `[compiler]` | #7E57C2 (фиолетовый) | Компилятор даёт заметки |
-
-### Fallback chain
-
+```json
+{
+  "id": "conditional_exit",
+  "condition": { "type": "CHOICE" },
+  "nextCondition": {
+    "type": "StatAbove",
+    "stat": "stability",
+    "value": 10
+  },
+  "nextStepId": "stable_path",
+  "nextOnFalse": "unstable_path",
+  "choices": [
+    { "id": "continue", "text": "Continue" }
+  ]
+}
 ```
+
+`nextCondition` вычисляется после `onComplete`, поэтому видит только что установленные флаги и статы. Ложное условие без `nextOnFalse` оставляет шаг текущим.
+
+## 6. Награды и состояние
+
+```json
+"reward": {
+  "credits": 500,
+  "items": [{ "itemId": "laser_mk1", "count": 1 }],
+  "reputation": { "federation": 20 },
+  "unlocks": ["next_facility"],
+  "nextActivities": ["next_activity"]
+}
+```
+
+- Глобальные флаги: `PlayerState.flags`.
+- Числовые статы и ресурсы Activity: `ActiveActivity.questStats`.
+- Строковый ввод: `ActiveActivity.stringStats`.
+- Счётчики посещений: `visitedCounts`, а не author-controlled `questStats`.
+- `inventorySources`: `quest`, `player`, `ship`. Мутируемый квестовый инвентарь — только `quest`; player/ship выступают read-only источниками для проверок.
+- Префиксы `inventory.`, `applied.`, `check.` зарезервированы и не должны записываться авторскими действиями напрямую.
+
+## 7. Текстовые голоса и configs
+
+| Поле Activity | Тип JSON |
+|---|---|
+| `authorLines` | Object: ключ → текст |
+| `customerLines` | Object: ключ → текст |
+| `compilerLines` | **Array of strings** |
+| `daySceneVariants` | Object: ключ → вариант сцены |
+| `ambientEvents` | Object: phase → массив строк |
+| `tips` | Array of strings |
+
+Для author-line используется fallback:
+
+```text
 d{day}.{mode}.{flag}
 → d{day}.{mode}
 → d{day}.{flag}
@@ -236,59 +204,15 @@ d{day}.{mode}.{flag}
 → d{day}
 ```
 
-### extractFlag
+`statConfigId` и `socialConfigId` ссылаются на конфиги из `content/stats/` и `content/social/`. d20-криты, ресурсы, социальные действия и финальные правила настраиваются данными, но вычисляются Kotlin-движками.
 
-Сканирует предыдущие дни для моральных флагов (honest/lied/silent).
+## 8. Проверка новой Activity
 
-## Цикл дня
+1. Проверить JSON и уникальность `id` Activity, Step и Choice.
+2. Проверить все `nextStepId`, `nextOnFalse`, giver/turn-in references, item/faction/location IDs.
+3. Убедиться, что терминальный шаг достижим и нет случайных orphan steps.
+4. Перезапустить игру и прочитать сообщения `ContentValidator`.
+5. Пройти каждую ветку в Compose или LWJGL UI, включая отказ/повтор и save/load.
+6. Для seeded действий проверить воспроизводимость, не заменяя их на `Random.Default`.
 
-```
-Утро (действие)
-  → Социалка (1 раз)
-  → Сон (или NO_SLEEP ролл)
-  → Ночной лор
-  → Следующий день
-```
-
-## Пример квеста
-
-```json
-{
-  "id": "corelib",
-  "name": "Corelib Quest",
-  "steps": [
-    {
-      "id": "day1_morning",
-      "condition": { "type": "TALK_TO", "npcId": "barkeeper" },
-      "action": { "type": "ADD_QUEST_STAT", "stat": "progress", "value": 1 },
-      "day": 1,
-      "sceneText": "Day 1: You meet the barkeeper at dawn..."
-    }
-  ],
-  "choices": [
-    {
-      "id": "choice_help",
-      "text": "Help the barkeeper",
-      "nextStepId": "day2_morning",
-      "onComplete": [
-        { "type": "SET_FLAG", "flag": "helped_barkeeper" },
-        { "type": "ADD_REPUTATION", "factionId": "corpo", "value": 5 }
-      ]
-    }
-  ],
-  "authorLines": {
-    "d1.default": "Day 1: The barkeeper looks tired.",
-    "d1.helped": "Day 1: You helped the barkeeper."
-  }
-}
-```
-
-## Tips
-
-1. **Условия** проверяются перед показом шага
-2. **Действия** выполняются при выполнении шага
-3. **Choice.onComplete** — единственный источник действий для кнопки
-4. **Флаги** хранятся в `questStats` (не в PlayerState.flags)
-5. **Выгорание** ограничено сверху (200), чтобы кап не съедал дельты
-6. **Мультиклики** блокируются через `isProcessing` в Compose
-7. **Принудительный финал** по выгоранию (>100) перехватывается синхронно в `Main.kt`
+Текущие validators проверяют placeholders, граф и mechanics, но не заменяют полное прохождение. В частности, не полагайтесь на автоматическую проверку каждого `imageId` и `locationId`.
