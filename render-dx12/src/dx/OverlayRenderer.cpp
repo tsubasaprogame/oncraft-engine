@@ -1,5 +1,7 @@
 #include "dx/OverlayRenderer.h"
 
+#include "presentation/OverlayVisibility.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -82,6 +84,9 @@ struct OverlayRenderer::Impl {
     ComPtr<ID3D12DescriptorHeap> descriptorHeap;
     ComPtr<ID3D12Resource> texture;
     ComPtr<ID3D12Resource> upload;
+    LocationModel cachedLocation;
+    CombatModel cachedCombat;
+    bool cacheValid = false;
 
     ComPtr<IWICImagingFactory> wicFactory;
     ComPtr<IWICBitmap> bitmap;
@@ -162,6 +167,7 @@ struct OverlayRenderer::Impl {
     void resize(int newWidth, int newHeight) {
         width = std::max(1, newWidth);
         height = std::max(1, newHeight);
+        cacheValid = false;
         brush.Reset();
         renderTarget.Reset();
         bitmap.Reset();
@@ -612,57 +618,71 @@ struct OverlayRenderer::Impl {
         InteractionLayout* interactionLayout) {
         if (!isReady || !renderTarget || !texture || !upload) return;
         if (interactionLayout) *interactionLayout = {};
-        renderTarget->BeginDraw();
-        renderTarget->Clear({0, 0, 0, 0});
-        renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-        if (interaction) {
-            drawInteraction(*interaction, interactionLayout);
-        } else {
-            drawLocation(location);
-            if (combat) drawCombat(*combat, camera, target);
-        }
-        check(renderTarget->EndDraw(), "Draw overlay bitmap");
+        if (!hasOverlayContent(location, combat, interaction)) return;
+        const bool dynamic = hasDynamicOverlayContent(location, combat, interaction);
+        const bool redraw = dynamic || !cacheValid ||
+            !hasSameStaticOverlayContent(location, combat, cachedLocation, &cachedCombat);
+        if (redraw) {
+            renderTarget->BeginDraw();
+            renderTarget->Clear({0, 0, 0, 0});
+            renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+            if (interaction) {
+                drawInteraction(*interaction, interactionLayout);
+            } else {
+                drawLocation(location);
+                if (combat) drawCombat(*combat, camera, target);
+            }
+            check(renderTarget->EndDraw(), "Draw overlay bitmap");
 
-        WICRect lockRect = {0, 0, width, height};
-        ComPtr<IWICBitmapLock> lock;
-        check(bitmap->Lock(&lockRect, WICBitmapLockRead, &lock), "Lock overlay bitmap");
-        UINT stride = 0;
-        UINT byteCount = 0;
-        BYTE* pixels = nullptr;
-        check(lock->GetStride(&stride), "Read overlay stride");
-        check(lock->GetDataPointer(&byteCount, &pixels), "Read overlay pixels");
-        void* mapped = nullptr;
-        const D3D12_RANGE readRange = {0, 0};
-        check(upload->Map(0, &readRange, &mapped), "Map overlay upload");
-        auto* destination = static_cast<BYTE*>(mapped);
-        for (int row = 0; row < height; ++row) {
-            std::memcpy(destination + static_cast<std::size_t>(row) * uploadRowPitch,
-                        pixels + static_cast<std::size_t>(row) * stride, width * 4);
-        }
-        upload->Unmap(0, nullptr);
-        lock.Reset();
+            WICRect lockRect = {0, 0, width, height};
+            ComPtr<IWICBitmapLock> lock;
+            check(bitmap->Lock(&lockRect, WICBitmapLockRead, &lock), "Lock overlay bitmap");
+            UINT stride = 0;
+            UINT byteCount = 0;
+            BYTE* pixels = nullptr;
+            check(lock->GetStride(&stride), "Read overlay stride");
+            check(lock->GetDataPointer(&byteCount, &pixels), "Read overlay pixels");
+            void* mapped = nullptr;
+            const D3D12_RANGE readRange = {0, 0};
+            check(upload->Map(0, &readRange, &mapped), "Map overlay upload");
+            auto* destination = static_cast<BYTE*>(mapped);
+            for (int row = 0; row < height; ++row) {
+                std::memcpy(destination + static_cast<std::size_t>(row) * uploadRowPitch,
+                            pixels + static_cast<std::size_t>(row) * stride, width * 4);
+            }
+            upload->Unmap(0, nullptr);
+            lock.Reset();
 
-        D3D12_RESOURCE_BARRIER barrier = {};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barrier.Transition.pResource = texture.Get();
-        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-        list->ResourceBarrier(1, &barrier);
-        D3D12_TEXTURE_COPY_LOCATION copyTarget = {};
-        copyTarget.pResource = texture.Get();
-        copyTarget.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        D3D12_TEXTURE_COPY_LOCATION source = {};
-        source.pResource = upload.Get();
-        source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        source.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        source.PlacedFootprint.Footprint.Width = static_cast<UINT>(width);
-        source.PlacedFootprint.Footprint.Height = static_cast<UINT>(height);
-        source.PlacedFootprint.Footprint.Depth = 1;
-        source.PlacedFootprint.Footprint.RowPitch = uploadRowPitch;
-        list->CopyTextureRegion(&copyTarget, 0, 0, 0, &source, nullptr);
-        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        list->ResourceBarrier(1, &barrier);
+            D3D12_RESOURCE_BARRIER barrier = {};
+            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition.pResource = texture.Get();
+            barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            list->ResourceBarrier(1, &barrier);
+            D3D12_TEXTURE_COPY_LOCATION copyTarget = {};
+            copyTarget.pResource = texture.Get();
+            copyTarget.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            D3D12_TEXTURE_COPY_LOCATION source = {};
+            source.pResource = upload.Get();
+            source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            source.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            source.PlacedFootprint.Footprint.Width = static_cast<UINT>(width);
+            source.PlacedFootprint.Footprint.Height = static_cast<UINT>(height);
+            source.PlacedFootprint.Footprint.Depth = 1;
+            source.PlacedFootprint.Footprint.RowPitch = uploadRowPitch;
+            list->CopyTextureRegion(&copyTarget, 0, 0, 0, &source, nullptr);
+            barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+            barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            list->ResourceBarrier(1, &barrier);
+
+            if (dynamic) {
+                cacheValid = false;
+            } else {
+                cachedLocation = location;
+                cachedCombat = combat ? *combat : CombatModel{};
+                cacheValid = true;
+            }
+        }
 
         list->SetPipelineState(pipeline.Get());
         list->SetGraphicsRootSignature(rootSignature.Get());
