@@ -66,4 +66,15 @@ if(BUILD_TESTING)
     )
     target_link_libraries(oncraft-dx12-bridge-tests PRIVATE ws2_32 rpcrt4)
     add_test(NAME oncraft-dx12-bridge-tests COMMAND oncraft-dx12-bridge-tests)
+    add_executable(oncraft-dx12-presentation-tests
+        tests/presentation_tests.cpp
+        src/net/RenderCommand.cpp
+        src/input/GameInput.cpp
+        src/presentation/LocationPresentation.cpp
+        src/presentation/CombatPresentation.cpp
+        src/presentation/InteractionPresentation.cpp
+        src/timeline/CombatTimelines.cpp
+    )
+    target_link_libraries(oncraft-dx12-presentation-tests PRIVATE rpcrt4)
+    add_test(NAME oncraft-dx12-presentation-tests COMMAND oncraft-dx12-presentation-tests)
 endif()
