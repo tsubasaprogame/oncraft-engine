@@ -56,6 +56,35 @@ class SkyDomeRendererTest {
     }
 
     @Test
+    fun `construction restores the previously bound shader program`() = withGl {
+        SkyDomeRenderer.forTesting(null).use { previous ->
+            glUseProgram(previous.program)
+            try {
+                SkyDomeRenderer.forTesting(rgba()).use {
+                    assertEquals(previous.program, glGetInteger(GL_CURRENT_PROGRAM))
+                }
+            } finally {
+                glUseProgram(0)
+            }
+        }
+    }
+
+    @Test
+    fun `draw restores the previously bound shader program`() = withGl {
+        SkyDomeRenderer.forTesting(null).use { previous ->
+            SkyDomeRenderer.forTesting(rgba()).use { sky ->
+                glUseProgram(previous.program)
+                try {
+                    sky.draw(Matrix4f(), Matrix4f(), SkyOptions())
+                    assertEquals(previous.program, glGetInteger(GL_CURRENT_PROGRAM))
+                } finally {
+                    glUseProgram(0)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `missing panorama and disabled sky are safe no ops`() = withGl {
         SkyDomeRenderer.forTesting(null).use { sky ->
             sky.draw(Matrix4f(), Matrix4f(), SkyOptions())
