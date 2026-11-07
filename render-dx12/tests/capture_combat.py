@@ -24,11 +24,11 @@ try:
     report = REPORT.read_text(encoding="utf-8") if REPORT.exists() else ""
     required = (
         "COMBAT OK", "ships=3", "slots=2", "pips=2", "markers=2",
-        "rings=2", "beams=2", "destructions=1",
+        "rings=2", "beams=2", "destructions=1", "AUDIO OK",
     )
     missing = [token for token in required if token not in report]
-    if missing:
-        raise AssertionError(f"combat layers unavailable: {missing}; {report}")
+    if missing or "one_shots=0" in report:
+        raise AssertionError(f"combat layers/audio voices unavailable: {missing}; {report}")
     image = capture_window(hwnd)
     image.save(IMAGE, optimize=True)
     pixels = list(image.get_flattened_data())

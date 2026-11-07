@@ -19,6 +19,7 @@ include_directories(
 # Windows GUI app (no console window)
 add_executable(oncraft-render-dx12 WIN32
     src/main.cpp
+    src/audio/AudioEngine.cpp
     src/net/BridgeClient.cpp
     src/net/RenderCommand.cpp
     src/dx/Renderer.cpp
@@ -52,6 +53,7 @@ target_link_libraries(oncraft-render-dx12 PRIVATE
     gdi32
     ws2_32
     rpcrt4
+    xaudio2
 )
 
 # Debug by default
@@ -99,4 +101,10 @@ if(BUILD_TESTING)
     add_test(NAME oncraft-dx12-star-catalog-tests COMMAND oncraft-dx12-star-catalog-tests)
     set_tests_properties(oncraft-dx12-star-catalog-tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_executable(oncraft-dx12-audio-tests
+        tests/audio_tests.cpp
+        src/audio/AudioEngine.cpp
+    )
+    target_link_libraries(oncraft-dx12-audio-tests PRIVATE xaudio2 ole32)
+    add_test(NAME oncraft-dx12-audio-tests COMMAND oncraft-dx12-audio-tests)
 endif()

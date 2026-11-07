@@ -31,4 +31,15 @@ feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
 if "SKY OK textures=3" not in feature_text or "STARS OK count=49454" not in feature_text:
     print(f"render_smoke: FAIL: sky/star features unavailable: {feature_text}")
     sys.exit(1)
-print(f"render_smoke: PASS: {text.strip()}")
+report.unlink(missing_ok=True)
+disabled = subprocess.run(
+    [str(executable), "--demo", "--frames", "2", "--no-audio"],
+    cwd=root,
+    timeout=60,
+    check=False,
+)
+disabled_text = report.read_text(encoding="utf-8") if report.exists() else ""
+if disabled.returncode != 0 or "AUDIO DISABLED" not in disabled_text:
+    print(f"render_smoke: FAIL: --no-audio diagnostics unavailable: {disabled_text}")
+    sys.exit(1)
+print(f"render_smoke: PASS: {text.strip()} AUDIO DISABLED")
