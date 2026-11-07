@@ -76,7 +76,7 @@ class CombatGlOverlay : Closeable {
     private val textVao = glGenVertexArrays()
     private val textVbo = glGenBuffers()
     private val texture = glGenTextures()
-    private val font = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
+    private val font = StbFontAtlas.load("/fonts/Canada1500-Regular.ttf")
     private val viewportLocation = glGetUniformLocation(program, "uViewport")
     private val textViewportLocation = glGetUniformLocation(textProgram, "uViewport")
     private val textContentScaleLocation = glGetUniformLocation(textProgram, "uContentScale")

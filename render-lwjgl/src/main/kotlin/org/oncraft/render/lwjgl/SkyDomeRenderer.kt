@@ -28,6 +28,7 @@ class SkyDomeRenderer private constructor(
     private val matrix = MemoryUtil.memAllocFloat(16)
 
     init {
+        val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
         try {
             if (background != null) texture = uploadTexture(background, repeatS = true)
             if (nebula0 != null) nebulaTexture0 = uploadTexture(nebula0, repeatS = false)
@@ -46,12 +47,14 @@ class SkyDomeRenderer private constructor(
                 if (nebulaTexture0 == 0) 0f else 1f,
                 if (nebulaTexture1 == 0) 0f else 1f,
             )
+            glUseProgram(previousProgram)
             vao = glGenVertexArrays()
         } catch (failure: Throwable) { close(); throw failure }
     }
 
-    fun draw(view: Matrix4f, projection: Matrix4f, options: StarfieldOptions, tick: Long = 0L) {
+    fun draw(view: Matrix4f, projection: Matrix4f, options: SkyOptions, tick: Long = 0L) {
         if (closed || texture == 0 || !options.skyEnabled) return
+        val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
         rotationView.set(view).setTranslation(0f, 0f, 0f)
         inverse.set(projection).mul(rotationView).invert()
         glUseProgram(program); matrix.clear()
@@ -68,7 +71,7 @@ class SkyDomeRenderer private constructor(
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, 0)
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0)
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, 0)
-        glUseProgram(0)
+        glUseProgram(previousProgram)
     }
 
     override fun close() {

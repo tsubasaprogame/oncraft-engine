@@ -98,7 +98,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private val lightDirectionLocation: Int
     private val shipViewProjectionLocation: Int
     private val shipLightDirectionLocation: Int
-    private val starfieldOptions = RenderOptions.starfield(System::getProperty)
+    private val skyOptions = RenderOptions.sky(System::getProperty)
     private var skyDome: SkyDomeRenderer? = null
     private var texturedModels: TexturedModelRenderer? = null
     private val earthOptions = RenderOptions.earth(System::getProperty)
@@ -210,7 +210,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
 
             when (snapshot.location.kind) {
                 RenderLocationKind.SPACE -> {
-                    skyDome?.draw(view, projection, starfieldOptions, snapshot.tick)
+                    skyDome?.draw(view, projection, skyOptions, snapshot.tick)
                     snapshot.bodies.forEach { body ->
                         val radius = (body.radius / SceneGeometry.WORLD_SCALE).coerceAtLeast(0.15f)
                         val color = when (body.kind) {

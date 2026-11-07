@@ -12,18 +12,18 @@ import kotlin.test.assertTrue
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TextLayoutTest {
     private lateinit var regular: StbFontAtlas
-    private lateinit var semibold: StbFontAtlas
+    private lateinit var bold: StbFontAtlas
 
     @BeforeAll
     fun loadFonts() {
-        regular = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
-        semibold = StbFontAtlas.load("/fonts/NotoSans-SemiBold.ttf")
+        regular = StbFontAtlas.load("/fonts/Canada1500-Regular.ttf")
+        bold = StbFontAtlas.load("/fonts/Canada1500-Bold.ttf")
     }
 
     @AfterAll
     fun closeFonts() {
         regular.close()
-        semibold.close()
+        bold.close()
     }
 
     @Test
@@ -97,7 +97,7 @@ class TextLayoutTest {
         assertSame(original, layouts.layout("Ая cache", 120f, regular, 18f, 1f))
         assertNotSame(original, layouts.layout("Ая changed", 120f, regular, 18f, 1f))
         assertNotSame(original, layouts.layout("Ая cache", 121f, regular, 18f, 1f))
-        assertNotSame(original, layouts.layout("Ая cache", 120f, semibold, 18f, 1f))
+        assertNotSame(original, layouts.layout("Ая cache", 120f, bold, 18f, 1f))
         assertNotSame(original, layouts.layout("Ая cache", 120f, regular, 19f, 1f))
         assertNotSame(original, layouts.layout("Ая cache", 120f, regular, 18f, 2f))
     }

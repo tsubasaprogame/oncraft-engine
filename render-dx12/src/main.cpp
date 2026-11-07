@@ -1,0 +1,707 @@
+// OnCraft DX12 Render Client — окно, TCP-снапшоты и инстансированная 3D-сцена.
+#include <windows.h>
+#include <windowsx.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+#include "audio/AudioEngine.h"
+#include "dx/Renderer.h"
+#include "input/GameInput.h"
+#include "net/BridgeClient.h"
+#include "presentation/CombatPresentation.h"
+#include "scene/OrbitCamera.h"
+#include "scene/SnapshotInterpolator.h"
+#include "timeline/CombatTimelines.h"
+
+namespace {
+
+struct WindowState {
+    Renderer* renderer = nullptr;
+    BridgeClient* client = nullptr;
+    OrbitCamera* camera = nullptr;
+    GameInput* input = nullptr;
+    Snapshot snapshot;
+    bool hasSnapshot = false;
+    bool modalOpen = false;
+    InteractionLayout interactionLayout;
+    bool rightMouseDown = false;
+    int lastMouseX = 0;
+    std::deque<RenderCommand> pendingCommands;
+};
+
+WindowState* g_state = nullptr;
+
+DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot);
+
+std::wstring widen(const std::string& text) {
+    if (text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (size <= 0) return std::wstring(text.begin(), text.end());
+    std::wstring result(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
+    return result;
+}
+
+void setWindowTitle(HWND window, const std::string& text) {
+    const std::wstring wide = widen(text);
+    SetWindowTextW(window, wide.c_str());
+}
+
+void dispatchCommand(HWND window, WindowState& state, const RenderCommand& command) {
+    if (!state.client) return;
+    if (!state.client->sendCommand(command)) {
+        setWindowTitle(window, "OnCraft - SEND FAILED " + command.kind);
+        return;
+    }
+    state.pendingCommands.push_back(command);
+    setWindowTitle(window, "OnCraft - WAIT " + command.kind);
+}
+
+void dispatchCommands(HWND window, WindowState& state, const std::vector<RenderCommand>& commands) {
+    for (const auto& command : commands) dispatchCommand(window, state, command);
+}
+
+std::optional<Key> keyFromWParam(WPARAM value) {
+    if (value >= '1' && value <= '9') {
+        return static_cast<Key>(static_cast<int>(Key::Number1) + static_cast<int>(value - '1'));
+    }
+    switch (value) {
+    case VK_SPACE: return Key::Space;
+    case 'L': return Key::L;
+    case 'A': return Key::A;
+    case 'X': return Key::X;
+    case 'T': return Key::T;
+    case 'J': return Key::J;
+    case VK_TAB: return Key::Tab;
+    case VK_F2: return Key::F2;
+    case VK_RETURN: return Key::Enter;
+    case VK_UP: return Key::Up;
+    case VK_DOWN: return Key::Down;
+    case VK_LEFT: return Key::Left;
+    case VK_RIGHT: return Key::Right;
+    case VK_PRIOR: return Key::PageUp;
+    case VK_NEXT: return Key::PageDown;
+    case VK_HOME: return Key::Home;
+    case VK_END: return Key::End;
+    case VK_ESCAPE: return Key::Escape;
+    default: return std::nullopt;
+    }
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    WindowState* state = g_state;
+    if (msg == WM_SIZE && state && state->renderer) {
+        state->renderer->resize(static_cast<int>(LOWORD(lParam)), static_cast<int>(HIWORD(lParam)));
+        return 0;
+    }
+    if (msg == WM_DESTROY) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    if (!state) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    switch (msg) {
+    case WM_KEYDOWN:
+        if ((lParam & (1LL << 30)) == 0 && state->input && state->hasSnapshot) {
+            const auto key = keyFromWParam(wParam);
+            if (key) {
+                dispatchCommands(hwnd, *state, state->input->onKey(state->snapshot, *key));
+                return 0;
+            }
+        }
+        break;
+    case WM_LBUTTONDOWN: {
+        const int x = GET_X_LPARAM(lParam);
+        const int y = GET_Y_LPARAM(lParam);
+        if (state->modalOpen && state->input && state->hasSnapshot) {
+            dispatchCommands(hwnd, *state, state->input->onModalClick(
+                state->snapshot, state->interactionLayout, static_cast<float>(x), static_cast<float>(y)));
+            return 0;
+        }
+        if (state->input && state->camera && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
+            RECT clientRect = {};
+            GetClientRect(hwnd, &clientRect);
+            const int width = clientRect.right - clientRect.left;
+            const int height = clientRect.bottom - clientRect.top;
+            const auto target = cameraTarget(&state->snapshot);
+            std::optional<std::string> targetId;
+            float nearest = 26.0f;
+            for (const auto& ship : state->snapshot.ships) {
+                if (ship.player) continue;
+                DirectX::XMFLOAT2 screen;
+                if (!state->camera->worldToScreen(
+                        {static_cast<float>(ship.position.x / 10.0), 0.65f,
+                         static_cast<float>(-ship.position.y / 10.0)}, width, height, target, screen)) {
+                    continue;
+                }
+                const float distance = std::hypot(screen.x - x, screen.y - y);
+                if (distance <= nearest) {
+                    nearest = distance;
+                    targetId = ship.id;
+                }
+            }
+            std::optional<Point> groundPoint;
+            DirectX::XMFLOAT3 ground = {};
+            if (state->camera->screenToGround(x, y, width, height, target, ground)) {
+                groundPoint = Point{ground.x * 10.0, -ground.z * 10.0};
+            }
+            dispatchCommands(hwnd, *state, state->input->onPrimaryClick(
+                state->snapshot, targetId, groundPoint));
+            return 0;
+        }
+        break;
+    }
+    case WM_RBUTTONDOWN:
+        if (state->modalOpen) return 0;
+        state->rightMouseDown = true;
+        state->lastMouseX = GET_X_LPARAM(lParam);
+        SetCapture(hwnd);
+        return 0;
+    case WM_MOUSEMOVE: {
+        const int x = GET_X_LPARAM(lParam);
+        const int y = GET_Y_LPARAM(lParam);
+        if (state->modalOpen && state->input) {
+            state->input->onModalMouseMove(
+                state->interactionLayout, static_cast<float>(x), static_cast<float>(y));
+            return 0;
+        }
+        if (state->rightMouseDown && state->camera) {
+            state->camera->rotate(static_cast<float>(x - state->lastMouseX) * 0.01f);
+        }
+        state->lastMouseX = x;
+        return 0;
+    }
+    case WM_RBUTTONUP:
+        state->rightMouseDown = false;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        state->rightMouseDown = false;
+        return 0;
+    case WM_MOUSEWHEEL: {
+        const float steps = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+        if (state->modalOpen && state->input) {
+            POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &point);
+            state->input->onModalScroll(state->interactionLayout,
+                static_cast<float>(point.x), static_cast<float>(point.y), steps);
+            return 0;
+        }
+        if (state->camera) state->camera->zoom(-steps * 5.0f);
+        return 0;
+    }
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+bool createWindowInstance(HINSTANCE instance, int showCommand, HWND& output) {
+    WNDCLASSEXW windowClass = {};
+    windowClass.cbSize = sizeof(windowClass);
+    windowClass.style = CS_HREDRAW | CS_VREDRAW;
+    windowClass.lpfnWndProc = WndProc;
+    windowClass.hInstance = instance;
+    windowClass.hCursor = reinterpret_cast<HCURSOR>(LoadImageW(
+        nullptr, MAKEINTRESOURCEW(32512), IMAGE_CURSOR, 0, 0, LR_SHARED));
+    windowClass.lpszClassName = L"OnCraftDx12Window";
+    if (!RegisterClassExW(&windowClass)) return false;
+
+    RECT rectangle = {0, 0, 1280, 720};
+    AdjustWindowRect(&rectangle, WS_OVERLAPPEDWINDOW, FALSE);
+    output = CreateWindowExW(
+        0,
+        windowClass.lpszClassName,
+        L"OnCraft — DX12",
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        rectangle.right - rectangle.left,
+        rectangle.bottom - rectangle.top,
+        nullptr,
+        nullptr,
+        instance,
+        nullptr);
+    if (!output) return false;
+    ShowWindow(output, showCommand);
+    UpdateWindow(output);
+    return true;
+}
+
+std::int64_t nowNanos() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
+    if (snapshot) {
+        for (const Ship& ship : snapshot->ships) {
+            if (ship.player) {
+                return {
+                    static_cast<float>(ship.position.x / 10.0),
+                    0.0f,
+                    static_cast<float>(-ship.position.y / 10.0),
+                };
+            }
+        }
+    }
+    return {0.0f, 0.0f, 0.0f};
+}
+
+Snapshot makeDemoSnapshot(const std::string& scene) {
+    Snapshot snapshot;
+    snapshot.systemId = "demo";
+    snapshot.sequence = 1;
+    snapshot.tick = 30;
+    snapshot.worldPhase = "PLANNING";
+    snapshot.location.kind = "SPACE";
+
+    Body planet;
+    planet.id = "demo-planet";
+    planet.kind = "PLANET";
+    planet.position = {-25.0, -10.0};
+    planet.radius = 12.0;
+    snapshot.bodies.push_back(planet);
+    Body station;
+    station.id = "demo-station";
+    station.kind = "STATION";
+    station.position = {25.0, 20.0};
+    station.radius = 3.0;
+    snapshot.bodies.push_back(station);
+
+    Ship player;
+    player.id = "player";
+    player.player = true;
+    player.position = {0.0, 0.0};
+    player.heading = 25.0;
+    player.hullHp = 80;
+    player.maxHullHp = 100;
+    snapshot.ships.push_back(player);
+    Ship pirate;
+    pirate.id = "pirate";
+    pirate.position = {15.0, -20.0};
+    pirate.heading = 160.0;
+    pirate.hullHp = 60;
+    pirate.maxHullHp = 120;
+    snapshot.ships.push_back(pirate);
+
+    snapshot.location.facilities = {
+        {"port", "Земной космопорт", "SPACEPORT", std::nullopt, std::nullopt},
+        {"lab", "Исследовательский центр", "SCIENCE", std::nullopt, std::nullopt},
+        {"market", "Торговый ряд", "MARKET", std::nullopt, std::nullopt},
+        {"shipyard", "Верфь", "SHIPYARD", std::nullopt, std::nullopt},
+    };
+    if (scene == "dialogue" || scene == "activities") {
+        snapshot.location.kind = "FACILITY";
+        snapshot.location.planetId = planet.id;
+        snapshot.location.facilityId = "port";
+        Interaction interaction;
+        interaction.credits = 1250;
+        Dialogue dialogue;
+        dialogue.sessionId = "demo-session";
+        dialogue.dialogueId = "demo-hub";
+        dialogue.npcId = "dispatcher";
+        dialogue.title = "Диспетчер космопорта";
+        dialogue.speaker = "Мира Волкова · координатор рейсов";
+        dialogue.body =
+            "Привет, капитан. Внешний радиомаяк снова молчит, а грузовые рейсы уже выстроились в очередь. "
+            "Нужен пилот, который проверит навигационные буи и вернётся с журналом телеметрии.\n\n"
+            "Сначала осмотри ближний буй. Если увидишь следы вмешательства, не включай передатчик на полной мощности: "
+            "это может разбудить старую систему защиты. После проверки загляни ко мне — я подготовлю разрешение на посадку "
+            "и отмечу безопасный коридор. Средства на ремонт выделим сразу, а координаты второго буя передадим после отчёта.";
+        dialogue.choices = {
+            {"accept", "Принять поручение и получить координаты", true},
+            {"details", "Расспросить о маяке и системе защиты", true},
+            {"blocked", "Потребовать военный эскорт (недостаточно репутации)", false},
+        };
+        interaction.dialogue = dialogue;
+        ActivitySummary delivery;
+        delivery.activityId = "demo-delivery";
+        delivery.title = "Тихий маяк";
+        delivery.body =
+            "Проверьте навигационные буи у внешней орбиты. Сканирование займёт несколько ходов; "
+            "после каждого осмотра записывайте показания и не приближайтесь к неизвестным сигнатурам.\n\n"
+            "Вернитесь к диспетчеру с журналом телеметрии. Дополнительные сведения откроют следующий этап.";
+        delivery.objective = "Осмотреть два навигационных буя";
+        delivery.status = "AVAILABLE";
+        delivery.canAccept = true;
+        delivery.reward.credits = 900;
+        delivery.reward.items = {{"repair_kit", 2}};
+        delivery.reward.reputation = {{"earth", 3}};
+        ActivitySummary patrol;
+        patrol.activityId = "demo-patrol";
+        patrol.title = "Безопасный коридор";
+        patrol.body = "Сопроводите грузовой рейс до станции и доложите о завершении.";
+        patrol.objective = "Рейс завершён";
+        patrol.status = "READY_TO_TURN_IN";
+        patrol.readyToTurnIn = true;
+        patrol.canTurnIn = true;
+        patrol.progress = 1;
+        patrol.reward.credits = 450;
+        interaction.activities = {delivery, patrol};
+        snapshot.interaction = std::move(interaction);
+    }
+    if (scene == "planet") {
+        snapshot.location.kind = "PLANET";
+        snapshot.location.planetId = planet.id;
+    } else if (scene == "facility") {
+        snapshot.location.kind = "FACILITY";
+        snapshot.location.planetId = planet.id;
+        snapshot.location.facilityId = "port";
+    } else if (scene == "combat") {
+        snapshot.worldPhase = "RESOLVING";
+        snapshot.ships[0].weapons = {
+            {0, "laser_mk1", 25, 300, 10, "ENERGY"},
+            {2, "laser_mk2", 35, 200, 8, "ENERGY"},
+        };
+        snapshot.ships[1].position = {150.0, -200.0};
+        Ship distantPirate;
+        distantPirate.id = "pirate-2";
+        distantPirate.position = {400.0, 300.0};
+        distantPirate.heading = 220.0;
+        distantPirate.hullHp = 0;
+        distantPirate.maxHullHp = 90;
+        snapshot.ships.push_back(distantPirate);
+
+        Combat combat;
+        combat.turnNumber = 3;
+        combat.resolutionTicksTotal = 60;
+        combat.tickRemaining = 42;
+        combat.sharedTargetId = "pirate";
+        combat.weaponTargets = {{0, "pirate"}, {2, "pirate-2"}};
+        Shot first;
+        first.shooterId = "player";
+        first.targetId = "pirate";
+        first.from = snapshot.ships[0].position;
+        first.to = snapshot.ships[1].position;
+        first.damage = 25;
+        first.moduleId = "laser_mk1";
+        first.slotIndex = 0;
+        first.damageType = "ENERGY";
+        first.volleyIndex = 0;
+        combat.lastShots.push_back(first);
+        Shot second = first;
+        second.targetId = "pirate-2";
+        second.to = distantPirate.position;
+        second.damage = 35;
+        second.moduleId = "laser_mk2";
+        second.slotIndex = 2;
+        second.volleyIndex = 1;
+        second.delayTicks = 2;
+        combat.lastShots.push_back(second);
+        snapshot.combat = std::move(combat);
+    }
+    return snapshot;
+}
+
+int runProbe(int seconds, int port) {
+    const char* outputPath = "probe-result.txt";
+    FILE* output = nullptr;
+    fopen_s(&output, outputPath, "w");
+    if (!output) return 2;
+
+    BridgeClient client("127.0.0.1", static_cast<unsigned short>(port));
+    if (!client.connect()) {
+        fprintf(output, "PROBE FAIL: cannot connect to 127.0.0.1:%d\n", port);
+        fclose(output);
+        return 2;
+    }
+    fprintf(output, "PROBE: connected to 127.0.0.1:%d, collecting %d sec...\n", port, seconds);
+    Sleep(static_cast<DWORD>(seconds) * 1000);
+
+    const Snapshot snapshot = client.latest();
+    fprintf(output, "PROBE RESULT\n");
+    fprintf(output, "  received_total: %llu\n", client.snapshotsReceived());
+    fprintf(output, "  systemId: %s\n", snapshot.systemId.c_str());
+    fprintf(output, "  worldPhase: %s\n", snapshot.worldPhase.c_str());
+    fprintf(output, "  sequence: %lld\n", snapshot.sequence);
+    fprintf(output, "  tick: %lld\n", snapshot.tick);
+    fprintf(output, "  ships: %zu\n", snapshot.ships.size());
+    fprintf(output, "  bodies: %zu\n", snapshot.bodies.size());
+    for (const Ship& ship : snapshot.ships) {
+        fprintf(output, "    ship %s pos=(%.1f,%.1f) hull=%.0f/%.0f\n",
+                ship.id.c_str(), ship.position.x, ship.position.y, ship.hullHp, ship.maxHullHp);
+    }
+
+    client.disconnect();
+    const bool ok = client.snapshotsReceived() > 0;
+    fprintf(output, "PROBE: %s\n", ok ? "OK" : "FAIL (no data)");
+    fclose(output);
+    return ok ? 0 : 3;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    int maxFrames = -1;
+    int probeSeconds = 0;
+    int port = 4747;
+    bool vsync = true;
+    bool hidden = false;
+    bool demo = false;
+    bool audioEnabled = true;
+    bool lightTheme = false;
+    std::string demoScene = "space";
+    SkyOptions skyOptions;
+
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    for (int index = 1; index < argc; ++index) {
+        if (wcscmp(argv[index], L"--frames") == 0 && index + 1 < argc) {
+            maxFrames = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--probe") == 0 && index + 1 < argc) {
+            probeSeconds = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--port") == 0 && index + 1 < argc) {
+            port = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--hidden") == 0) {
+            hidden = true;
+        } else if (wcscmp(argv[index], L"--demo") == 0) {
+            demo = true;
+        } else if (wcscmp(argv[index], L"--demo-scene") == 0 && index + 1 < argc) {
+            demo = true;
+            const std::wstring value = argv[++index];
+            demoScene = value == L"planet" ? "planet"
+                : value == L"facility" ? "facility"
+                : value == L"combat" ? "combat"
+                : value == L"dialogue" ? "dialogue"
+                : value == L"activities" ? "activities" : "space";
+        } else if (wcscmp(argv[index], L"--light-theme") == 0) {
+            lightTheme = true;
+        } else if (wcscmp(argv[index], L"--no-audio") == 0) {
+            audioEnabled = false;
+        } else if (wcscmp(argv[index], L"--no-sky") == 0) {
+            skyOptions.skyEnabled = false;
+        }
+    }
+    if (argv) LocalFree(argv);
+    if (hidden || maxFrames > 0) vsync = false;
+    if (probeSeconds > 0) return runProbe(probeSeconds, port);
+    if (hidden) showCommand = SW_HIDE;
+
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return 1;
+    const bool uninitializeCom = SUCCEEDED(comResult);
+    HWND window = nullptr;
+    if (!createWindowInstance(instance, showCommand, window)) {
+        if (uninitializeCom) CoUninitialize();
+        return 1;
+    }
+
+    Renderer renderer;
+    AudioEngine audio;
+    std::unique_ptr<BridgeClient> client;
+    WindowState state;
+    state.renderer = &renderer;
+    try {
+        renderer.initialize(window, 1280, 720, skyOptions);
+        if (!demo) {
+            client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
+            if (!client->connect()) client.reset();
+        }
+
+        SnapshotInterpolator interpolator;
+        OrbitCamera camera;
+        GameInput gameInput;
+        VolleyTimeline volleyTimeline;
+        CombatDestructionTimeline destructionTimeline;
+        if (demo) camera.distance = demoScene == "combat" ? 90.0f : 25.0f;
+        state.client = client.get();
+        state.camera = &camera;
+        state.input = &gameInput;
+        g_state = &state;
+        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene) : Snapshot{};
+        gameInput.interactionState().lightTheme = lightTheme;
+        gameInput.interactionState().activitiesOpen = demoScene == "activities";
+        if (demoScene == "dialogue" || demoScene == "activities") {
+            gameInput.interactionState().bodyScroll = demoScene == "activities" ? 55.0f : 30.0f;
+        }
+        state.snapshot = demoSnapshot;
+        state.hasSnapshot = demo;
+        audio.initialize("render-dx12/assets/audio/combat", audioEnabled);
+        if (demo) audio.update(demoSnapshot, nowNanos());
+        const std::set<int> demoArmedSlots = {0, 2};
+        std::vector<ActiveVolleyShot> demoShots;
+        std::vector<ActiveDestruction> demoDestructions;
+        if (demoScene == "combat" && demoSnapshot.combat) {
+            for (const auto& shot : demoSnapshot.combat->lastShots) {
+                demoShots.push_back({shot, shot.volleyIndex == 0 ? 1.0f : 4.0f});
+            }
+            demoDestructions.push_back({"pirate-2", demoSnapshot.ships.back().position, 0.35f});
+        }
+        Snapshot lastOffered;
+        bool hasLastOffered = false;
+        int framesRendered = 0;
+        std::uint32_t lastInstanceCount = 0;
+        std::deque<double> frameTimesMs;
+        bool running = true;
+        while (running) {
+            MSG message;
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                if (message.message == WM_QUIT) running = false;
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            if (!running) break;
+
+            if (client) {
+                auto pending = state.pendingCommands.begin();
+                while (pending != state.pendingCommands.end()) {
+                    const auto ack = client->ackFor(pending->commandId);
+                    if (!ack) {
+                        ++pending;
+                        continue;
+                    }
+                    gameInput.acknowledge(*ack);
+                    std::string title = "OnCraft - ACK " + pending->kind;
+                    if (ack->accepted) {
+                        title += ": ACCEPTED";
+                    } else {
+                        title += ": REJECTED";
+                        if (!ack->code.empty()) title += " " + ack->code;
+                        if (!ack->message.empty()) title += " " + ack->message;
+                    }
+                    setWindowTitle(window, title);
+                    pending = state.pendingCommands.erase(pending);
+                }
+
+                const Snapshot latest = client->latest();
+                if (client->snapshotsReceived() > 0 && (!hasLastOffered || isNewer(latest, lastOffered))) {
+                    const auto receivedAt = nowNanos();
+                    interpolator.offer(latest, receivedAt);
+                    volleyTimeline.offer(latest, receivedAt);
+                    destructionTimeline.offer(latest, receivedAt);
+                    audio.update(latest, receivedAt);
+                    lastOffered = latest;
+                    hasLastOffered = true;
+                    state.snapshot = latest;
+                    state.hasSnapshot = true;
+                    dispatchCommands(window, state, gameInput.completeLanding(latest));
+                }
+            }
+            const auto frameNow = nowNanos();
+            audio.sampleCombat(frameNow);
+            std::optional<Snapshot> sampled = demo
+                ? std::optional<Snapshot>(demoSnapshot)
+                : interpolator.sample(frameNow);
+            const Snapshot* snapshot = sampled ? &*sampled : nullptr;
+            CombatModel combatModel;
+            const CombatModel* combat = nullptr;
+            if (snapshot && snapshot->location.kind == "SPACE") {
+                const auto& armedSlots = demoScene == "combat" ? demoArmedSlots : gameInput.armedSlots();
+                combatModel = presentCombat(
+                    *snapshot,
+                    armedSlots,
+                    demo ? demoShots : volleyTimeline.sample(frameNow),
+                    demo ? demoDestructions : destructionTimeline.sample(frameNow));
+                combat = &combatModel;
+            }
+            auto interactionModel = snapshot
+                ? presentInteraction(*snapshot, gameInput.interactionState()) : std::optional<InteractionModel>{};
+            state.modalOpen = interactionModel.has_value();
+            InteractionLayout interactionLayout;
+            const auto frameStarted = std::chrono::steady_clock::now();
+            lastInstanceCount = renderer.render(
+                snapshot, cameraTarget(snapshot), camera, vsync, combat,
+                interactionModel ? &*interactionModel : nullptr, &interactionLayout);
+            state.interactionLayout = interactionLayout;
+            gameInput.interactionState().maxBodyScroll = interactionLayout.maxBodyScroll;
+            gameInput.interactionState().maxChoicesScroll = interactionLayout.maxChoicesScroll;
+            if (demo && interactionModel && framesRendered == 0) {
+                gameInput.interactionState().bodyScroll = std::min(55.0f, interactionLayout.maxBodyScroll);
+            }
+            if (interactionModel && (demoScene == "dialogue" || demoScene == "activities") && framesRendered == 0) {
+                std::filesystem::create_directories("render-dx12/build");
+                FILE* report = nullptr;
+                fopen_s(&report, "render-dx12/build/render-interaction.txt", "w");
+                if (report) {
+                    const std::size_t activityCount = snapshot->interaction
+                        ? snapshot->interaction->activities.size() : 0;
+                    fprintf(report,
+                        "INTERACTION OK choices=%zu activities=%zu navigation=%d body_scroll_max=%.1f choices_scroll_max=%.1f\n",
+                        interactionModel->choices.size(), activityCount,
+                        interactionModel->activityNavigation ? 1 : 0,
+                        interactionLayout.maxBodyScroll, interactionLayout.maxChoicesScroll);
+                    fclose(report);
+                }
+            }
+            if (demoScene == "combat" && framesRendered == 0) {
+                std::filesystem::create_directories("render-dx12/build");
+                FILE* report = nullptr;
+                fopen_s(&report, "render-dx12/build/render-combat.txt", "w");
+                if (report) {
+                    fprintf(report,
+                        "COMBAT OK ships=%zu slots=%zu pips=%zu markers=%zu rings=%zu beams=%zu destructions=%zu\n",
+                        combatModel.ships.size(), combatModel.slots.size(), combatModel.slotPips.size(),
+                        combatModel.targetMarkers.size(), combatModel.rangeRings.size(), combatModel.beams.size(),
+                        combatModel.destructions.size());
+                    if (audio.ready()) {
+                        fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",
+                            audio.activeLoops(), static_cast<unsigned long long>(audio.oneShotsPlayed()));
+                    } else {
+                        fprintf(report, "AUDIO DISABLED warning=%s\n", audio.warning().c_str());
+                    }
+                    fclose(report);
+                }
+            }
+            if (maxFrames > 0) {
+                frameTimesMs.push_back(std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - frameStarted).count());
+            }
+            ++framesRendered;
+            if (maxFrames > 0 && framesRendered >= maxFrames) running = false;
+        }
+
+        if (maxFrames > 0) {
+            double averageMs = 0.0;
+            for (const double frameMs : frameTimesMs) averageMs += frameMs;
+            if (!frameTimesMs.empty()) averageMs /= static_cast<double>(frameTimesMs.size());
+            std::deque<double> sortedTimes = frameTimesMs;
+            std::sort(sortedTimes.begin(), sortedTimes.end());
+            const double p95Ms = sortedTimes.empty() ? 0.0 : sortedTimes[
+                static_cast<size_t>(std::ceil(static_cast<double>(sortedTimes.size()) * 0.95)) - 1];
+
+            std::filesystem::create_directories("render-dx12/build");
+            FILE* report = nullptr;
+            fopen_s(&report, "render-dx12/build/render-smoke.txt", "w");
+            if (report) {
+                fprintf(report, "RENDER OK frames=%d instances=%u\n", framesRendered, lastInstanceCount);
+                fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f\n", averageMs, p95Ms);
+                if (audio.ready()) {
+                    fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",
+                        audio.activeLoops(), static_cast<unsigned long long>(audio.oneShotsPlayed()));
+                } else {
+                    fprintf(report, "AUDIO DISABLED warning=%s\n", audio.warning().c_str());
+                }
+                fclose(report);
+            }
+        }
+    } catch (const std::exception& error) {
+        g_state = nullptr;
+        if (client) client->disconnect();
+        audio.shutdown();
+        renderer.shutdown();
+        MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
+        if (uninitializeCom) CoUninitialize();
+        return 2;
+    }
+
+    g_state = nullptr;
+    if (client) client->disconnect();
+    audio.shutdown();
+    renderer.shutdown();
+    if (uninitializeCom) CoUninitialize();
+    return 0;
+}
