@@ -265,6 +265,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool vsync = true;
     bool hidden = false;
     bool demo = false;
+    SkyOptions skyOptions;
 
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -279,6 +280,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             hidden = true;
         } else if (wcscmp(argv[index], L"--demo") == 0) {
             demo = true;
+        } else if (wcscmp(argv[index], L"--no-sky") == 0) {
+            skyOptions.skyEnabled = false;
+        } else if (wcscmp(argv[index], L"--no-stars") == 0) {
+            skyOptions.starsEnabled = false;
+        } else if (wcscmp(argv[index], L"--star-brightness") == 0 && index + 1 < argc) {
+            skyOptions.brightness = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 3.0f);
+        } else if (wcscmp(argv[index], L"--star-saturation") == 0 && index + 1 < argc) {
+            skyOptions.saturation = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 2.0f);
+        } else if (wcscmp(argv[index], L"--star-glow") == 0 && index + 1 < argc) {
+            skyOptions.glow = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 1.0f);
+        } else if (wcscmp(argv[index], L"--star-parallax") == 0 && index + 1 < argc) {
+            skyOptions.parallaxGain = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 100.0f);
         }
     }
     if (argv) LocalFree(argv);
@@ -286,15 +299,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     if (probeSeconds > 0) return runProbe(probeSeconds, port);
     if (hidden) showCommand = SW_HIDE;
 
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return 1;
+    const bool uninitializeCom = SUCCEEDED(comResult);
     HWND window = nullptr;
-    if (!createWindowInstance(instance, showCommand, window)) return 1;
+    if (!createWindowInstance(instance, showCommand, window)) {
+        if (uninitializeCom) CoUninitialize();
+        return 1;
+    }
 
     Renderer renderer;
     std::unique_ptr<BridgeClient> client;
     WindowState state;
     state.renderer = &renderer;
     try {
-        renderer.initialize(window, 1280, 720);
+        renderer.initialize(window, 1280, 720, skyOptions);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -388,11 +407,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         if (client) client->disconnect();
         renderer.shutdown();
         MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
+        if (uninitializeCom) CoUninitialize();
         return 2;
     }
 
     g_state = nullptr;
     if (client) client->disconnect();
     renderer.shutdown();
+    if (uninitializeCom) CoUninitialize();
     return 0;
 }
