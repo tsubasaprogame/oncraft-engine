@@ -223,6 +223,20 @@ try:
         positions = {body["id"]: body["position"] for body in snapshot["bodies"]}
         print(f"visual_compare: {label} sequence={snapshot['sequence']} tick={snapshot['tick']} phase={snapshot['worldPhase']} bodies={positions}")
 
+    from PIL import ImageStat
+
+    def planet_luma(image: Image.Image) -> float:
+        red, green, blue = ImageStat.Stat(image.crop((825, 180, 875, 225))).mean
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    gl_luma = planet_luma(gl_image)
+    dx_luma = planet_luma(dx_image)
+    print(f"visual_compare: planet luma OpenGL={gl_luma:.3f} DX12={dx_luma:.3f}")
+    if dx_luma < gl_luma * 0.70:
+        raise AssertionError(
+            f"DX12 planet lighting is too dark: OpenGL={gl_luma:.3f}, DX12={dx_luma:.3f}"
+        )
+
     comparison = Image.new("RGB", (gl_image.width + dx_image.width, max(gl_image.height, dx_image.height) + 30), (12, 16, 24))
     comparison.paste(gl_image, (0, 30))
     comparison.paste(dx_image, (gl_image.width, 30))

@@ -305,7 +305,8 @@ struct Renderer::Impl {
         description.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
         description.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         description.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
-        description.RasterizerState.FrontCounterClockwise = TRUE;
+        // Match the outward-facing sphere/ship triangles with the top-left D3D viewport.
+        description.RasterizerState.FrontCounterClockwise = FALSE;
         description.RasterizerState.DepthClipEnable = TRUE;
         description.DepthStencilState.DepthEnable = TRUE;
         description.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
