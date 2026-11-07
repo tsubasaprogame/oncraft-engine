@@ -43,6 +43,7 @@ struct Ship {
     std::vector<ModuleState> modules;
     std::vector<Weapon> weapons;
     int shieldReductionPercent = 0;
+    std::optional<Point> autopilotTarget;
 };
 
 struct Body {
@@ -247,6 +248,7 @@ inline void from_json(const nlohmann::json& json, Ship& ship) {
     render_json::readDefault(json, "modules", ship.modules);
     render_json::readDefault(json, "weapons", ship.weapons);
     render_json::readDefault(json, "shieldReductionPercent", ship.shieldReductionPercent);
+    render_json::readOptional(json, "autopilotTarget", ship.autopilotTarget);
 }
 
 inline void to_json(nlohmann::json& json, const Ship& ship) {
@@ -256,6 +258,7 @@ inline void to_json(nlohmann::json& json, const Ship& ship) {
             {"shieldHp", ship.shieldHp}, {"maxShieldHp", ship.maxShieldHp},
             {"modules", ship.modules}, {"weapons", ship.weapons},
             {"shieldReductionPercent", ship.shieldReductionPercent}};
+    render_json::writeOptional(json, "autopilotTarget", ship.autopilotTarget);
 }
 
 inline void from_json(const nlohmann::json& json, Body& body) {
