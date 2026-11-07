@@ -108,7 +108,11 @@ void testCombatCommandsAndPresentation() {
     expect(cleared.size() == 2 && cleared[0].slotIndex == 0 && cleared[1].slotIndex == 2,
            "X clears all targets in stable order");
 
+    snapshot.ships[0].autopilotTarget = Point{120, 240};
     const auto model = presentCombat(snapshot, {}, {}, {});
+    expect(model.autopilot.has_value() && model.autopilot->from.x == 0 &&
+           model.autopilot->target.x == 120 && model.autopilot->target.y == 240,
+           "player autopilot route must be presented");
     expect(model.inCombat && model.hud.turnText == "ХОД 3", "combat HUD turn");
     expect(model.hud.player.has_value() && model.hud.player->currentHp == 180,
            "combat HUD player HP");

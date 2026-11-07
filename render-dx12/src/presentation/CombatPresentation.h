@@ -79,8 +79,14 @@ struct CombatBeamModel {
     Rgba color;
 };
 
+struct AutopilotRouteModel {
+    Point from;
+    Point target;
+};
+
 struct CombatModel {
     bool inCombat = false;
+    std::optional<AutopilotRouteModel> autopilot;
     std::vector<CombatShipModel> ships;
     std::vector<CombatWeaponSlotModel> slots;
     std::vector<CombatSlotPipModel> slotPips;
