@@ -64,7 +64,7 @@
 ## 5. Текст и ввод
 
 - `lwjgl-stb` + natives Windows, отдельно от audio-openal.
-- TTF с кириллицей в `render-lwjgl/src/main/resources/fonts/` вместе с SIL OFL. KenVector не используем: нет русских glyph.
+- Canada 1500 Regular/Bold с кириллицей в `render-lwjgl/src/main/resources/fonts/`; шрифт распространяется под CC0 (public domain), обязательный лицензионный файл не нужен. KenVector не используем: нет русских glyph.
 - Один atlas 1024×1024, Basic Latin + Cyrillic + UI punctuation, `GL_R8/GL_RED`, linear filtering, clamp. Native buffers и atlas texture освобождаются один раз.
 - Wrap по Unicode code points, advance/kerning, explicit newline, last whitespace, аварийный перенос длинного слова, replacement glyph. Emoji/bidi/ligatures не входят.
 - Layout кэшируется по `(text,width,font,size,scale)`; atlas не пересобирается и TTF не читается кадром.
