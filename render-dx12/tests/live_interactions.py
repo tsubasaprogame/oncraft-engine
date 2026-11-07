@@ -26,6 +26,8 @@ WM_LBUTTONUP = 0x0202
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetClientRect.restype = wintypes.BOOL
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
 
@@ -166,7 +168,12 @@ try:
         time.sleep(0.5)
         capture_window(hwnd).save(BUILD / "live-dialogue.png", optimize=True)
 
-        coordinates = (600 << 16) | 100
+        rect = wintypes.RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # One 44 px choice with 24 px padding: its centre is height - 70.
+        click_x, click_y = 100, rect.bottom - rect.top - 70
+        coordinates = (click_y << 16) | click_x
         user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, coordinates)
         user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, coordinates)
         print(wait_for_title(client, hwnd, "CHOOSE_DIALOGUE"))
