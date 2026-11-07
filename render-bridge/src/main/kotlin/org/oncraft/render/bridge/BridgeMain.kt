@@ -34,6 +34,11 @@ fun main() = runBlocking {
             .xor(instance.instanceId.hashCode().toLong())
         root.session.systemSpawner.rebuildShip(instance, player.coordinates, Random(seed))
     }
+    val connectedPlayers = ConnectedPlayerRegistry()
+    val itemTransferBoundary = ItemTransferBoundary(
+        root.session.playerEngine,
+        players = connectedPlayers,
+    )
     val interactionBoundary = InteractionBoundary(
         interactions = root.session.interactions,
         quests = root.session.quests,
@@ -43,6 +48,7 @@ fun main() = runBlocking {
         galaxy = root.domain.galaxyEngine,
         activityRegistry = root.registry.activity,
         markets = root.session.marketSlices,
+        itemTransfers = itemTransferBoundary,
     )
     val hyperjumpBoundary = HyperjumpBoundary(
         initialSession = session,
@@ -53,11 +59,23 @@ fun main() = runBlocking {
     val gate = CommandGate(
         locationTransitions = root.session.locationTransitions,
         interactionBoundary = interactionBoundary,
+        itemTransferBoundary = itemTransferBoundary,
         hyperjumpBoundary = hyperjumpBoundary,
+    )
+    val clientSessions = ClientSessionRegistry(
+        rootPlayer = root.session.playerEngine,
+        rootGate = gate,
+        connectedPlayers = connectedPlayers,
+        rootInteraction = interactionBoundary,
     )
     val server = RenderTcpServer(
         port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747,
         onCommand = gate::submit,
+        multiClient = true,
+        onClientCommand = clientSessions::submit,
+        onClientConnected = clientSessions::connect,
+        onClientDisconnected = clientSessions::disconnect,
+        snapshotForClient = clientSessions::snapshotForClient,
     )
     val benchmarkShipCount = BenchmarkScene.parseShipCount(System.getProperty("oncraft.render.shipCount"))
     val runtime = BridgeRuntime(
@@ -109,6 +127,8 @@ fun main() = runBlocking {
     try {
         while (currentCoroutineContext().isActive) {
             runtime.drainCommands()
+            clientSessions.drainSecondary(hyperjumpBoundary.currentSession, server)
+            clientSessions.refreshAndPublish(server)
             delay(TickConfig.LOGIC_INTERVAL_MS)
             loop.runOnce()
         }

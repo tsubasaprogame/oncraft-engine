@@ -93,6 +93,20 @@ describe('snapshotToGameState', () => {
     expect(withoutProfile.player).toBeNull()
   })
 
+  it('maps authoritative inventory and connected trade partners', () => {
+    const state = snapshotToGameState({
+      ...snapshot,
+      interaction: {
+        ...snapshot.interaction!,
+        inventory: [{ templateId: 'iron', count: 5 }],
+        tradePartners: [{ playerId: 'player-2', name: 'Мира', reputation: {} }],
+      },
+    }, initialGameState)
+
+    expect(state.inventory).toEqual([{ templateId: 'iron', name: 'Iron', count: 5 }])
+    expect(state.tradePartners).toEqual([{ id: 'player-2', name: 'Мира', reputation: {} }])
+  })
+
   it('uses facility identity for the planet screen', () => {
     const state = snapshotToGameState({
       ...snapshot,

@@ -29,6 +29,7 @@ enum class RenderCommandKind {
     TURN_IN_ACTIVITY,
     BUY_MARKET_ITEM,
     SELL_MARKET_ITEM,
+    TRANSFER_ITEM,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -140,12 +141,19 @@ data class RenderPlayer(
     val reputation: Map<String, Int> = emptyMap(),
 )
 
+data class RenderInventoryItem(
+    val templateId: String,
+    val count: Int,
+)
+
 data class RenderInteraction(
     val credits: Long,
     val player: RenderPlayer? = null,
     val dialogue: RenderDialogue? = null,
     val activities: List<RenderActivitySummary> = emptyList(),
     val market: RenderMarket? = null,
+    val inventory: List<RenderInventoryItem> = emptyList(),
+    val tradePartners: List<RenderPlayer> = emptyList(),
 )
 
 data class RenderMarket(

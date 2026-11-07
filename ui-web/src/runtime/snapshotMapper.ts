@@ -193,6 +193,16 @@ export function snapshotToGameState(snapshot: RenderSnapshot, previous: GameStat
     pendingLandingTargetId: snapshot.location.pendingLanding?.targetId ?? null,
     facilities: snapshot.location.facilities ?? [],
     marketOffers: offers,
+    inventory: snapshot.interaction?.inventory?.map((item) => ({
+      templateId: item.templateId,
+      name: displayId(item.templateId),
+      count: item.count,
+    })) ?? [],
+    tradePartners: snapshot.interaction?.tradePartners?.map((partner) => ({
+      id: partner.playerId,
+      name: partner.name,
+      reputation: partner.reputation,
+    })) ?? [],
     inCombat: Boolean(snapshot.combat),
   }
 }

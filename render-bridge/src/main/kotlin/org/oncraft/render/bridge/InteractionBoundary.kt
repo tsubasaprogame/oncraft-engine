@@ -47,6 +47,7 @@ class InteractionBoundary(
     private val galaxy: GalaxyEngineAPI,
     private val activityRegistry: ActivityRegistry,
     private val markets: MarketSlices,
+    private val itemTransfers: ItemTransferBoundary? = null,
 ) {
     private var cached = RenderInteraction(credits = 0)
     private var activeDialogueSessionId: String? = null
@@ -133,6 +134,16 @@ class InteractionBoundary(
             dialogue = dialogue,
             activities = projectedActivities,
             market = projectedMarket,
+            inventory = player.inventory.available()
+                .groupBy { it.templateId }
+                .map { (templateId, items) ->
+                    org.oncraft.render.api.RenderInventoryItem(
+                        templateId = templateId,
+                        count = items.sumOf { it.count },
+                    )
+                }
+                .sortedBy { it.templateId },
+            tradePartners = itemTransfers?.recipients().orEmpty(),
         )
         null
     } catch (error: CancellationException) {

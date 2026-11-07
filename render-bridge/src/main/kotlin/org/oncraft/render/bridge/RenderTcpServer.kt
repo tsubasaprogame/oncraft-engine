@@ -15,6 +15,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal fun logUnexpectedTransportFailure(
@@ -26,18 +27,23 @@ internal fun logUnexpectedTransportFailure(
     sink("Render TCP $context failed: ${error.message ?: error.javaClass.simpleName}")
 }
 
-/** Single-client loopback transport. Socket I/O never runs on the game thread. */
+/** Loopback transport. Legacy mode replaces its client; opt-in multi-client keeps independent sessions. */
 class RenderTcpServer(
     private val port: Int,
     private val onCommand: (RenderCommand) -> CommandAck?,
-    disconnectedAckRetention: Int,
+    disconnectedAckRetention: Int = 256,
+    private val multiClient: Boolean = false,
+    private val onClientCommand: (Long, RenderCommand) -> CommandAck? = { _, _ -> null },
+    private val onClientConnected: (Long) -> Unit = {},
+    private val onClientDisconnected: (Long) -> Unit = {},
+    private val snapshotForClient: (RenderSnapshot, Long) -> RenderSnapshot = { snapshot, _ -> snapshot },
 ) : AutoCloseable {
     constructor(
         port: Int,
         onCommand: (RenderCommand) -> CommandAck?,
     ) : this(port, onCommand, disconnectedAckRetention = 256)
 
-    private class ClientConnection(val socket: Socket) {
+    private class ClientConnection(val id: Long, val socket: Socket) {
         val pendingSnapshot = AtomicReference<RenderSnapshot?>()
         val outbound = ArrayBlockingQueue<RenderServerMessage>(256)
         private val work = ArrayBlockingQueue<Unit>(1)
@@ -56,6 +62,8 @@ class RenderTcpServer(
 
     private val latestSnapshot = AtomicReference<RenderSnapshot?>()
     private val activeClient = AtomicReference<ClientConnection?>()
+    private val clients = LinkedHashMap<Long, ClientConnection>()
+    private val nextClientId = AtomicLong(0)
     private val clientLock = Any()
     private val pendingAcks: ArrayBlockingQueue<CommandAck>
 
@@ -84,10 +92,26 @@ class RenderTcpServer(
 
     fun publish(snapshot: RenderSnapshot) {
         latestSnapshot.set(snapshot)
-        activeClient.get()?.let { client ->
-            client.pendingSnapshot.set(snapshot)
-            client.signal()
+        val recipients = if (multiClient) {
+            synchronized(clientLock) { clients.values.toList() }
+        } else {
+            listOfNotNull(activeClient.get())
         }
+        recipients.forEach { client -> offerSnapshot(client, snapshot) }
+    }
+
+    /** Republishes the latest shared world state with this client's current interaction projection. */
+    fun publish(clientId: Long) {
+        if (!multiClient) return
+        val snapshot = latestSnapshot.get() ?: return
+        val client = synchronized(clientLock) { clients[clientId] } ?: return
+        offerSnapshot(client, snapshot)
+    }
+
+    private fun offerSnapshot(client: ClientConnection, snapshot: RenderSnapshot) {
+        val projected = if (multiClient) snapshotForClient(snapshot, client.id) else snapshot
+        client.pendingSnapshot.set(projected)
+        client.signal()
     }
 
     fun sendAck(ack: CommandAck) {
@@ -106,11 +130,23 @@ class RenderTcpServer(
         }
     }
 
+    fun sendAck(clientId: Long, ack: CommandAck) {
+        if (!multiClient) return sendAck(ack)
+        val client = synchronized(clientLock) { clients[clientId] } ?: return
+        if (!client.outbound.offer(ack)) closeClient(client) else client.signal()
+    }
+
     fun sendError(error: RenderProtocolError) {
         latestSnapshot.set(null)
-        val client = activeClient.get() ?: return
-        client.pendingSnapshot.set(null)
-        if (!client.outbound.offer(error)) closeClient(client) else client.signal()
+        val recipients = if (multiClient) {
+            synchronized(clientLock) { clients.values.toList() }
+        } else {
+            listOfNotNull(activeClient.get())
+        }
+        recipients.forEach { client ->
+            client.pendingSnapshot.set(null)
+            if (!client.outbound.offer(error)) closeClient(client) else client.signal()
+        }
     }
 
     private fun acceptLoop(server: ServerSocket) {
@@ -118,16 +154,26 @@ class RenderTcpServer(
             try {
                 val socket = server.accept()
                 socket.tcpNoDelay = true
-                val client = ClientConnection(socket)
+                val client = ClientConnection(nextClientId.incrementAndGet(), socket)
+                if (multiClient) onClientConnected(client.id)
                 val previous = synchronized(clientLock) {
-                    val replaced = activeClient.getAndSet(client)
-                    client.pendingSnapshot.set(latestSnapshot.get())
-                    pendingAcks.drainTo(client.outbound)
+                    val replaced = if (multiClient) {
+                        clients[client.id] = client
+                        activeClient.compareAndSet(null, client)
+                        null
+                    } else {
+                        activeClient.getAndSet(client)
+                    }
+                    client.pendingSnapshot.set(latestSnapshot.get()?.let { snapshot ->
+                        if (multiClient) snapshotForClient(snapshot, client.id) else snapshot
+                    })
+                    if (activeClient.get() === client) pendingAcks.drainTo(client.outbound)
                     replaced
                 }
                 if (previous != null) closeClient(previous)
-                daemonThread("render-tcp-writer") { writerLoop(client) }
-                daemonThread("render-tcp-reader") { readerLoop(client) }
+                val suffix = if (multiClient) "-${client.id}" else ""
+                daemonThread("render-tcp-writer$suffix") { writerLoop(client) }
+                daemonThread("render-tcp-reader$suffix") { readerLoop(client) }
             } catch (_: SocketException) {
                 if (running && serverSocket === server) continue
                 break
@@ -144,7 +190,8 @@ class RenderTcpServer(
             while (running && client.running) {
                 val line = reader.readLine() ?: break
                 try {
-                    val ack = onCommand(RenderJson.decodeCommand(line))
+                    val command = RenderJson.decodeCommand(line)
+                    val ack = if (multiClient) onClientCommand(client.id, command) else onCommand(command)
                     if (ack != null) {
                         if (!client.outbound.offer(ack)) break
                         client.signal()
@@ -196,17 +243,35 @@ class RenderTcpServer(
     }
 
     private fun closeClient(client: ClientConnection) {
+        val wasRunning = client.running
         client.running = false
         client.signal()
         activeClient.compareAndSet(client, null)
+        val removed = if (multiClient) {
+            synchronized(clientLock) { clients.remove(client.id, client) }
+        } else {
+            false
+        }
         runCatching { client.socket.close() }
+        if (multiClient && wasRunning && removed) {
+            runCatching { onClientDisconnected(client.id) }
+                .onFailure { logUnexpectedTransportFailure("disconnect", it as? Exception ?: Exception(it)) }
+        }
     }
 
     override fun close() {
         running = false
         runCatching { serverSocket?.close() }
         serverSocket = null
-        activeClient.getAndSet(null)?.let(::closeClient)
+        val connected = synchronized(clientLock) {
+            val values = clients.values.toList()
+            clients.clear()
+            values
+        }
+        activeClient.getAndSet(null)?.let { primary ->
+            if (primary !in connected) closeClient(primary)
+        }
+        connected.forEach(::closeClient)
     }
 
     private fun daemonThread(name: String, action: () -> Unit) {

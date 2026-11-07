@@ -12,6 +12,7 @@ export type RenderCommandKind =
   | 'LEAVE_FACILITY'
   | 'BUY_MARKET_ITEM'
   | 'SELL_MARKET_ITEM'
+  | 'TRANSFER_ITEM'
 
 export interface RenderCommand {
   schemaVersion: 1
@@ -22,6 +23,7 @@ export interface RenderCommand {
   y?: number
   slotIndex?: number
   targetId?: string
+  choiceId?: string
   quantity?: number
 }
 
@@ -102,6 +104,12 @@ export interface RenderSnapshot {
       reputation: Record<string, number>
     } | null
     market?: { offers: RenderMarketOffer[] } | null
+    inventory?: Array<{ templateId: string; count: number }>
+    tradePartners?: Array<{
+      playerId: string
+      name: string
+      reputation: Record<string, number>
+    }>
   } | null
 }
 export interface CommandAck {

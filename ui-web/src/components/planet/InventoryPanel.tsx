@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, PackageOpen, Ship } from 'lucide-react'
 import type { Dispatch, GameState } from '../../types'
 
@@ -12,6 +12,14 @@ interface CargoItem {
 }
 
 function cargoItems(state: GameState): CargoItem[] {
+  if (state.runtime === 'live') {
+    return (state.inventory ?? []).map((item) => ({
+      id: item.templateId,
+      name: item.name,
+      quantity: item.count,
+      description: 'Предмет в трюме корабля',
+    }))
+  }
   const commodities = state.commodities.filter(({ owned }) => owned > 0).map((commodity) => ({
     id: `commodity-${commodity.id}`,
     name: commodity.name,
@@ -73,10 +81,65 @@ export function CargoInventory({ state, compact = false }: { state: GameState; c
 }
 
 export function InventoryPanel({ state, dispatch }: { state: GameState; dispatch: Dispatch }) {
+  const partners = state.tradePartners ?? []
+  const inventory = state.inventory ?? []
+  const [recipientChoice, setRecipientChoice] = useState('')
+  const [itemChoice, setItemChoice] = useState('')
+  const [quantity, setQuantity] = useState('1')
+  const recipientId = partners.some((partner) => partner.id === recipientChoice) ? recipientChoice : partners[0]?.id ?? ''
+  const templateId = inventory.some((item) => item.templateId === itemChoice) ? itemChoice : inventory[0]?.templateId ?? ''
+  const selectedItem = inventory.find((item) => item.templateId === templateId)
+  const quantityNumber = Number(quantity)
+  const canTransfer = state.runtime === 'live'
+    && Boolean(recipientId && selectedItem)
+    && Number.isSafeInteger(quantityNumber)
+    && quantityNumber >= 1
+    && quantityNumber <= (selectedItem?.count ?? 0)
+
+  const submitTransfer = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!canTransfer) return
+    dispatch({ type: 'inventory/transfer', recipientId, templateId, quantity: quantityNumber })
+  }
+
   return (
     <div className="inventory-layout" data-testid="inventory-panel">
       <div>
         <CargoInventory state={state} />
+        <form className="item-transfer" onSubmit={submitTransfer} aria-label="Сетевой обмен">
+          <div className="item-transfer-head">
+            <div>
+              <span className="eyebrow">Сетевой обмен</span>
+              <h3>Передать предметы</h3>
+            </div>
+            <p data-testid="trade-local-player">
+              {state.player ? `${state.player.name} · ${state.player.id}` : 'Профиль пилота не передан'}
+            </p>
+          </div>
+          <div className="item-transfer-fields">
+            <label>
+              Получатель
+              <select aria-label="Получатель" value={recipientId} disabled={!partners.length} onChange={(event) => setRecipientChoice(event.target.value)}>
+                {!partners.length && <option value="">Нет подключённых игроков</option>}
+                {partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
+              </select>
+            </label>
+            <label>
+              Предмет для передачи
+              <select aria-label="Предмет для передачи" value={templateId} disabled={!inventory.length} onChange={(event) => setItemChoice(event.target.value)}>
+                {!inventory.length && <option value="">Трюм пуст</option>}
+                {inventory.map((item) => <option key={item.templateId} value={item.templateId}>{item.name} · {item.count}</option>)}
+              </select>
+            </label>
+            <label>
+              Количество для передачи
+              <input aria-label="Количество для передачи" type="number" min="1" max={selectedItem?.count} step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+            </label>
+            <button type="submit" className="item-transfer-submit" disabled={!canTransfer}>Передать предметы</button>
+          </div>
+          {!partners.length && <p className="command-hint">Нет подключённых игроков для обмена.</p>}
+          <small>Количество изменится только после подтверждения игровым миром.</small>
+        </form>
         <button type="button" className="text-button inventory-ship-link" onClick={() => dispatch({ type: 'overlay/open', overlay: 'ship' })}>
           <Ship size={15} />В корабль<ChevronRight size={15} />
         </button>

@@ -68,3 +68,57 @@ test('clicking a building on the panorama pins its connector until the panel clo
   await expect(page.locator('#city-connector')).not.toHaveClass(/visible/)
   await expect(page.locator('#city-connector-path')).toHaveCSS('stroke-dashoffset', '1px')
 })
+
+test('right-clicking a Ksi dock building and the panorama persists a custom connector anchor', async ({ page }) => {
+  await page.goto(`${prototype}?layout=8V&race=ksi`)
+
+  const marketButton = page.locator('.city-dock [data-building="market"]')
+  const scene = page.locator('#city-scene')
+  const marketHotspot = page.locator('.city-hotspot[data-hotspot="market"]')
+  await marketButton.click({ button: 'right' })
+  await expect(marketButton).toHaveAttribute('data-binding', 'true')
+
+  const bounds = await scene.boundingBox()
+  if (!bounds) throw new Error('City scene has no bounds')
+  await scene.click({ button: 'right', position: { x: bounds.width * 0.31, y: bounds.height * 0.27 } })
+
+  await expect(marketHotspot).toHaveAttribute('data-custom-anchor', 'true')
+  await expect(marketButton).not.toHaveAttribute('data-binding', 'true')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('b8:city-building-anchors:ksi:v1'))).not.toBeNull()
+
+  await marketButton.hover()
+  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', /translate\(/)
+  const pinnedTarget = await page.locator('#city-connector-target').getAttribute('transform')
+
+  await page.reload()
+  await expect(marketHotspot).toHaveAttribute('data-custom-anchor', 'true')
+  await marketButton.hover()
+  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', pinnedTarget)
+})
+
+test('residents support the same persisted right-click panorama binding as other buildings', async ({ page }) => {
+  await page.goto(`${prototype}?layout=8V&race=human`)
+
+  const residentsButton = page.locator('.city-dock [data-building="residents"]')
+  const residentsHotspot = page.locator('.city-hotspot[data-hotspot="residents"]')
+  await expect(residentsHotspot).toBeVisible()
+  await residentsButton.click({ button: 'right' })
+  await expect(residentsButton).toHaveAttribute('data-binding', 'true')
+
+  const scene = page.locator('#city-scene')
+  const bounds = await scene.boundingBox()
+  if (!bounds) throw new Error('City scene has no bounds')
+  await scene.click({ button: 'right', position: { x: bounds.width * 0.57, y: bounds.height * 0.44 } })
+
+  await expect(residentsHotspot).toHaveAttribute('data-custom-anchor', 'true')
+  await expect(residentsButton).not.toHaveAttribute('data-binding', 'true')
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('b8:city-building-anchors:human:v1') || '{}'))
+  expect(saved.residents).toBeDefined()
+
+  await residentsButton.hover()
+  const pinnedTarget = await page.locator('#city-connector-target').getAttribute('transform')
+  await page.reload()
+  await expect(residentsHotspot).toHaveAttribute('data-custom-anchor', 'true')
+  await residentsButton.hover()
+  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', pinnedTarget)
+})

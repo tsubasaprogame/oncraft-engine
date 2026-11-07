@@ -18,9 +18,11 @@ data class PendingLanding(val targetId: String, val requestTick: Long)
 class CommandGate(
     private val locationTransitions: LocationTransitionService? = null,
     private val interactionBoundary: InteractionBoundary? = null,
+    private val itemTransferBoundary: ItemTransferBoundary? = null,
     private val completedRetention: Int = 1024,
     private val pendingRetention: Int = 1024,
     private val hyperjumpBoundary: HyperjumpBoundary? = null,
+    private val allowedKinds: Set<RenderCommandKind>? = null,
 ) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
@@ -99,6 +101,8 @@ class CommandGate(
 
                     command.kind == RenderCommandKind.HYPERJUMP -> drainHyperjump(command)
 
+                    command.kind == RenderCommandKind.TRANSFER_ITEM -> drainItemTransfer(command)
+
                     command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
 
                     command.kind in INTERACTION_COMMANDS -> drainInteraction(command)
@@ -166,6 +170,11 @@ class CommandGate(
     private suspend fun drainInteraction(command: RenderCommand): CommandAck {
         val handler = interactionBoundary ?: return rejection(command.commandId, "INTERACTION_UNAVAILABLE")
         return resultAck(command.commandId, handler.dispatch(command))
+    }
+
+    private suspend fun drainItemTransfer(command: RenderCommand): CommandAck {
+        val handler = itemTransferBoundary ?: return rejection(command.commandId, "ITEM_TRANSFER_UNAVAILABLE")
+        return resultAck(command.commandId, handler.transfer(command))
     }
 
     private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {
@@ -244,10 +253,11 @@ class CommandGate(
         val code = when {
             command.commandId.isBlank() -> "INVALID_COMMAND_ID"
             command.schemaVersion != RENDER_SCHEMA_VERSION -> "INCOMPATIBLE_SCHEMA"
+            allowedKinds?.contains(command.kind) == false -> "COMMAND_NOT_ALLOWED"
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
             command.kind in TARGET_COMMANDS && command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
-            command.kind in MARKET_COMMANDS && (command.quantity ?: 0) <= 0 -> "INVALID_QUANTITY"
+            command.kind in QUANTITY_COMMANDS && (command.quantity ?: 0) <= 0 -> "INVALID_QUANTITY"
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
@@ -278,6 +288,7 @@ class CommandGate(
             RenderCommandKind.BUY_MARKET_ITEM,
             RenderCommandKind.SELL_MARKET_ITEM,
         )
+        val QUANTITY_COMMANDS = MARKET_COMMANDS + RenderCommandKind.TRANSFER_ITEM
         val INTERACTION_COMMANDS = setOf(
             RenderCommandKind.START_HUB_DIALOGUE,
             RenderCommandKind.CHOOSE_DIALOGUE,
@@ -285,6 +296,7 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
+            RenderCommandKind.TRANSFER_ITEM,
         ) + MARKET_COMMANDS
         val SESSION_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
@@ -293,6 +305,7 @@ class CommandGate(
         val CHOICE_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
             RenderCommandKind.CHOOSE_ACTIVITY,
+            RenderCommandKind.TRANSFER_ITEM,
         )
         val TARGET_COMMANDS = LOCATION_COMMANDS + MARKET_COMMANDS + setOf(
             RenderCommandKind.SET_WEAPON_TARGET,
@@ -300,6 +313,7 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
+            RenderCommandKind.TRANSFER_ITEM,
         ) - setOf(RenderCommandKind.TAKEOFF, RenderCommandKind.LEAVE_FACILITY)
     }
 }
