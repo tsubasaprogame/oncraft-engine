@@ -10,6 +10,10 @@ struct RenderCommand {
     std::string kind;
     std::optional<int> x;
     std::optional<int> y;
+    std::optional<int> slotIndex;
+    std::optional<std::string> targetId;
+    std::optional<std::string> sessionId;
+    std::optional<std::string> choiceId;
 };
 
 struct CommandAck {
@@ -22,6 +26,18 @@ struct CommandAck {
 
 RenderCommand startTurnCommand(const std::string& commandId);
 RenderCommand setAutopilotCommand(const std::string& commandId, int x, int y);
+RenderCommand simpleCommand(const std::string& commandId, const std::string& kind);
+RenderCommand targetCommand(
+    const std::string& commandId, const std::string& kind, const std::string& targetId);
+RenderCommand weaponTargetCommand(
+    const std::string& commandId,
+    const std::string& kind,
+    int slotIndex,
+    const std::string& targetId);
+RenderCommand dialogueChoiceCommand(
+    const std::string& commandId, const std::string& sessionId, const std::string& choiceId);
+RenderCommand activityChoiceCommand(
+    const std::string& commandId, const std::string& targetId, const std::string& choiceId);
 std::string encodeCommand(const RenderCommand& command);
 std::optional<CommandAck> decodeCommandAck(const nlohmann::json& message);
 std::string makeCommandId();
