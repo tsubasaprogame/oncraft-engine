@@ -760,15 +760,18 @@ const socialScenes={
  archive:{
   image:'assets/procedural/venues/human/government/earth-capital-v1.png',
   alt:'Правительство Земли · кабинет Домов в высотке',
+  layers:[{id:'government-table-front',image:'assets/procedural/venues/human/government/table-front.png',depth:30,x:0,y:0,w:100,h:100}],
   npcs:[
-   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',sprite:'assets/procedural/npc/human/iria-veres.png',depth:20,pose:'standing',quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',x:16,y:22,w:20,h:68,actions:[{id:'deliver-package',label:'Передать пакет →'}]},
-   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',sprite:'assets/procedural/npc/human/mark-sollen.png',depth:20,pose:'standing',quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',x:67,y:23,w:20,h:68,actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
+   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',sprite:'assets/procedural/npc/human/iria-veres.png',depth:20,pose:'standing',quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',x:39,y:20,w:17,h:57,actions:[{id:'deliver-package',label:'Передать пакет →'}]},
+   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',sprite:'assets/procedural/npc/human/mark-sollen.png',depth:20,pose:'standing',quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',x:63,y:20,w:17,h:57,actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
   ]
  },
- bar:{image:'assets/procedural/venues/human/bar/earth-capital-v1.png',alt:'Бар «Дальний причал» · синее освещение Земли',npcs:[
-  {id:'tirk',name:'Тирк',role:'Кси · торговец обязательствами',glyph:'Т',sprite:'assets/procedural/npc/ksi/tirk.png',depth:40,pose:'standing',quote:'«Тебе это нужно? Что дашь?»',x:13,y:25,w:23,h:56,actions:[{id:'ksi-terms',label:'Предложить сделку',reply:'«Ты меня оскорбляешь. Ты даже не попробовал»'}]},
-  {id:'barkeeper',name:'Barkeeper',role:'Бар «Дальний причал»',glyph:'B',sprite:'assets/procedural/npc/human/barkeeper.png',depth:20,pose:'standing',quote:'«Привет, пилот. Что будешь?»',x:43,y:21,w:16,h:34,actions:[{id:'hear-vega',label:'Спросить о Веге'},{id:'accept-work',label:'Взять сопровождение до Веги →'},{id:'greeting',label:'Просто поздороваться',reply:'«Ну, заходи ещё. Всегда рад.»'}]},
-  {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors.png',depth:40,pose:'standing',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:66,y:19,w:26,h:65,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
+ bar:{image:'assets/procedural/venues/human/bar/earth-capital-v1.png',alt:'Бар «Дальний причал» · синее освещение Земли',
+  layers:[{id:'bar-counter-front',image:'assets/procedural/venues/human/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
+  npcs:[
+  {id:'tirk',name:'Тирк',role:'Кси · торговец обязательствами',glyph:'Т',sprite:'assets/procedural/npc/ksi/tirk-seated.png',depth:40,pose:'seated',quote:'«Тебе это нужно? Что дашь?»',x:19,y:28,w:21,h:49,actions:[{id:'ksi-terms',label:'Предложить сделку',reply:'«Ты меня оскорбляешь. Ты даже не попробовал»'}]},
+  {id:'barkeeper',name:'Barkeeper',role:'Бар «Дальний причал»',glyph:'B',sprite:'assets/procedural/npc/human/barkeeper.png',depth:20,pose:'standing',quote:'«Привет, пилот. Что будешь?»',x:43,y:17,w:16,h:46,actions:[{id:'hear-vega',label:'Спросить о Веге'},{id:'accept-work',label:'Взять сопровождение до Веги →'},{id:'greeting',label:'Просто поздороваться',reply:'«Ну, заходи ещё. Всегда рад.»'}]},
+  {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors-seated.png',depth:40,pose:'seated',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:68,y:27,w:22,h:50,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
  ]}
 };
 const socialState={archive:{selected:'iria-veres',quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
