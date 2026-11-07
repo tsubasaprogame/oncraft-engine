@@ -443,7 +443,9 @@ struct Renderer::Impl {
         const XMFLOAT3& target,
         const OrbitCamera& camera,
         bool vsync,
-        const CombatModel* combat) {
+        const CombatModel* combat,
+        const InteractionModel* interaction,
+        InteractionLayout* interactionLayout) {
         allocators[frameIndex]->Reset();
         commandList->Reset(allocators[frameIndex].Get(), pipeline.Get());
         commandList->SetGraphicsRootSignature(rootSignature.Get());
@@ -532,7 +534,8 @@ struct Renderer::Impl {
                 static_cast<float>(width) / static_cast<float>(height), width, height);
         }
         if (snapshot) {
-            overlay.draw(commandList.Get(), presentLocation(*snapshot), combat, camera, target, width, height);
+            overlay.draw(commandList.Get(), presentLocation(*snapshot), combat, interaction,
+                         camera, target, width, height, interactionLayout);
         }
 
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -567,8 +570,10 @@ std::uint32_t Renderer::render(
     const DirectX::XMFLOAT3& target,
     const OrbitCamera& camera,
     bool vsync,
-    const CombatModel* combat) {
-    return impl_->render(snapshot, target, camera, vsync, combat);
+    const CombatModel* combat,
+    const InteractionModel* interaction,
+    InteractionLayout* interactionLayout) {
+    return impl_->render(snapshot, target, camera, vsync, combat, interaction, interactionLayout);
 }
 void Renderer::shutdown() {
     if (!impl_) return;

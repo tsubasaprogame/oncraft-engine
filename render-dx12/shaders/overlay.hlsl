@@ -19,5 +19,6 @@ VertexOutput VSMain(uint vertexId : SV_VertexID)
 
 float4 PSMain(VertexOutput input) : SV_TARGET
 {
-    return overlayTexture.Sample(overlaySampler, input.uv);
+    float4 bgra = overlayTexture.Sample(overlaySampler, input.uv);
+    return float4(bgra.b, bgra.g, bgra.r, bgra.a);
 }

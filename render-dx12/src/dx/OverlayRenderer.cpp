@@ -430,18 +430,182 @@ struct OverlayRenderer::Impl {
         }
     }
 
+    void color(std::uint32_t argb) {
+        color(
+            static_cast<float>((argb >> 16) & 0xFF) / 255.0f,
+            static_cast<float>((argb >> 8) & 0xFF) / 255.0f,
+            static_cast<float>(argb & 0xFF) / 255.0f,
+            static_cast<float>((argb >> 24) & 0xFF) / 255.0f);
+    }
+
+    ComPtr<IDWriteTextFormat> format(float size, DWRITE_TEXT_ALIGNMENT alignment, bool centeredVertically) {
+        ComPtr<IDWriteTextFormat> result;
+        check(writeFactory->CreateTextFormat(
+            L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, size, L"ru-RU", &result), "Create interaction text format");
+        result->SetTextAlignment(alignment);
+        result->SetParagraphAlignment(centeredVertically
+            ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        result->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        return result;
+    }
+
+    float measureText(const std::string& value, float textWidth, float size) {
+        const std::wstring wide = widen(value);
+        ComPtr<IDWriteTextLayout> layout;
+        check(writeFactory->CreateTextLayout(
+            wide.c_str(), static_cast<UINT32>(wide.size()), format(size, DWRITE_TEXT_ALIGNMENT_LEADING, false).Get(),
+            std::max(1.0f, textWidth), 10000.0f, &layout), "Measure interaction text");
+        DWRITE_TEXT_METRICS metrics = {};
+        check(layout->GetMetrics(&metrics), "Read interaction text metrics");
+        return metrics.height;
+    }
+
+    void textBlock(
+        const std::string& value, const UiRect& rectangle, float size,
+        DWRITE_TEXT_ALIGNMENT alignment = DWRITE_TEXT_ALIGNMENT_LEADING,
+        bool centeredVertically = false) {
+        if (rectangle.width <= 0 || rectangle.height <= 0) return;
+        const std::wstring wide = widen(value);
+        const auto textFormat = format(size, alignment, centeredVertically);
+        renderTarget->DrawText(
+            wide.c_str(), static_cast<UINT32>(wide.size()), textFormat.Get(),
+            {rectangle.x, rectangle.y, rectangle.right(), rectangle.bottom()}, brush.Get(),
+            D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+
+    void clip(const UiRect& rectangle) {
+        renderTarget->PushAxisAlignedClip(
+            {rectangle.x, rectangle.y, rectangle.right(), rectangle.bottom()},
+            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
+
+    void scrollbar(const UiRect& viewport, float contentHeight, float scroll, const UiPalette& palette) {
+        if (contentHeight <= viewport.height || viewport.height <= 0) return;
+        const float trackWidth = 5.0f;
+        const float thumbHeight = std::max(24.0f, viewport.height * viewport.height / contentHeight);
+        const float travel = viewport.height - thumbHeight;
+        const float fraction = std::clamp(scroll / std::max(1.0f, contentHeight - viewport.height), 0.0f, 1.0f);
+        color(palette.panelRaised);
+        rect(viewport.right() - trackWidth - 3, viewport.y + 3, trackWidth, viewport.height - 6);
+        color(palette.accent);
+        rect(viewport.right() - trackWidth - 3, viewport.y + 3 + travel * fraction,
+             trackWidth, thumbHeight);
+    }
+
+    void drawInteraction(const InteractionModel& model, InteractionLayout* output) {
+        const auto palette = interactionPalette(model.lightTheme);
+        const float innerWidth = std::max(1.0f, width - 80.0f);
+        const float bodyWidth = width >= 720 ? (innerWidth - 16.0f) * 0.70f : innerWidth;
+        const float subtitleHeight = measureText(model.subtitle, bodyWidth - 32.0f, 16.0f);
+        const float bodyHeight = measureText(model.body, bodyWidth - 32.0f, 18.0f);
+        const float bodyContentHeight = 16.0f + subtitleHeight + 8.0f + bodyHeight + 16.0f;
+        const auto layout = measureInteractionLayout(
+            width, height, bodyContentHeight, static_cast<int>(model.choices.size()),
+            model.bodyScroll, model.choicesScroll, model.activityNavigation);
+        if (output) *output = layout;
+
+        color(palette.window);
+        rect(0, 0, static_cast<float>(width), static_cast<float>(height));
+        color(palette.panelRaised);
+        rect(0, 0, static_cast<float>(width), 72);
+        color(palette.text);
+        textBlock(model.title, {24, 8, std::max(0.0f, width - 190.0f), 32}, 24);
+        color(palette.accent);
+        textBlock(model.status, {24, 40, std::max(0.0f, width - 190.0f), 24}, 14);
+
+        color(palette.panel);
+        rect(layout.body.x, layout.body.y, layout.body.width, layout.body.height);
+        color(palette.border);
+        outline(layout.body.x, layout.body.y, layout.body.width, layout.body.height);
+        clip(layout.body);
+        const float textX = layout.body.x + 16;
+        const float textWidth = std::max(0.0f, layout.body.width - 32);
+        const float contentY = layout.body.y + 16 - layout.bodyScroll;
+        color(palette.textSecondary);
+        textBlock(model.subtitle, {textX, contentY, textWidth, subtitleHeight + 4}, 16);
+        color(palette.text);
+        textBlock(model.body, {textX, contentY + subtitleHeight + 8, textWidth, bodyHeight + 4}, 18);
+        renderTarget->PopAxisAlignedClip();
+        scrollbar(layout.body, bodyContentHeight, layout.bodyScroll, palette);
+
+        if (layout.summary.width > 0 && layout.summary.height > 0) {
+            color(palette.panelRaised);
+            rect(layout.summary.x, layout.summary.y, layout.summary.width, layout.summary.height);
+            color(palette.border);
+            outline(layout.summary.x, layout.summary.y, layout.summary.width, layout.summary.height);
+            clip(layout.summary);
+            float y = layout.summary.y + 16;
+            color(palette.accent);
+            const float summaryHeight = measureText(model.summaryTitle, layout.summary.width - 32, 17);
+            textBlock(model.summaryTitle, {layout.summary.x + 16, y, layout.summary.width - 32, summaryHeight + 4}, 17);
+            y += summaryHeight + 16;
+            color(palette.textSecondary);
+            for (const auto& lineValue : model.summaryLines) {
+                const float lineHeight = measureText(lineValue, layout.summary.width - 32, 14);
+                textBlock(lineValue, {layout.summary.x + 16, y, layout.summary.width - 32, lineHeight + 4}, 14);
+                y += lineHeight + 12;
+            }
+            renderTarget->PopAxisAlignedClip();
+        }
+
+        if (layout.choicesViewport.height > 0) {
+            color(palette.panel);
+            rect(layout.choicesViewport.x, layout.choicesViewport.y,
+                 layout.choicesViewport.width, layout.choicesViewport.height);
+            clip(layout.choicesViewport);
+            for (std::size_t index = 0; index < model.choices.size() && index < layout.choiceRects.size(); ++index) {
+                const auto& choice = model.choices[index];
+                const auto& rectangle = layout.choiceRects[index];
+                const bool hovered = static_cast<int>(index) == model.hoveredChoiceIndex;
+                color(hovered && choice.enabled ? palette.choiceHover : palette.choice);
+                rect(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
+                color(static_cast<int>(index) == model.focusedChoiceIndex && choice.enabled
+                    ? palette.accent : palette.border);
+                outline(rectangle.x, rectangle.y, rectangle.width, rectangle.height,
+                    static_cast<int>(index) == model.focusedChoiceIndex ? 2.0f : 1.0f);
+                color(choice.enabled ? palette.text : palette.textSecondary);
+                textBlock(std::to_string(index + 1) + ". " + choice.text,
+                    {rectangle.x + 14, rectangle.y + 3, rectangle.width - 28, rectangle.height - 6},
+                    16, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+            }
+            renderTarget->PopAxisAlignedClip();
+            const float contentHeight = 48 + model.choices.size() * 52 - 8;
+            scrollbar(layout.choicesViewport, contentHeight, layout.choicesScroll, palette);
+        }
+
+        for (const auto* navigation : {&layout.previousActivityRect, &layout.nextActivityRect}) {
+            if (navigation->width <= 0) continue;
+            color(palette.choice);
+            rect(navigation->x, navigation->y, navigation->width, navigation->height);
+            color(palette.accent);
+            outline(navigation->x, navigation->y, navigation->width, navigation->height);
+            textBlock(navigation == &layout.previousActivityRect ? "<" : ">", *navigation, 24,
+                      DWRITE_TEXT_ALIGNMENT_CENTER, true);
+        }
+        color(palette.textSecondary);
+        textBlock("F2 — тема   Tab — задания   Esc — назад", {24, height - 22.0f, width - 48.0f, 18}, 12);
+    }
+
     void draw(
         ID3D12GraphicsCommandList* list,
         const LocationModel& location,
         const CombatModel* combat,
+        const InteractionModel* interaction,
         const OrbitCamera& camera,
-        const DirectX::XMFLOAT3& target) {
+        const DirectX::XMFLOAT3& target,
+        InteractionLayout* interactionLayout) {
         if (!isReady || !renderTarget || !texture || !upload) return;
+        if (interactionLayout) *interactionLayout = {};
         renderTarget->BeginDraw();
         renderTarget->Clear({0, 0, 0, 0});
         renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-        drawLocation(location);
-        if (combat) drawCombat(*combat, camera, target);
+        if (interaction) {
+            drawInteraction(*interaction, interactionLayout);
+        } else {
+            drawLocation(location);
+            if (combat) drawCombat(*combat, camera, target);
+        }
         check(renderTarget->EndDraw(), "Draw overlay bitmap");
 
         WICRect lockRect = {0, 0, width, height};
@@ -503,11 +667,13 @@ void OverlayRenderer::draw(
     ID3D12GraphicsCommandList* list,
     const LocationModel& location,
     const CombatModel* combat,
+    const InteractionModel* interaction,
     const OrbitCamera& camera,
     const DirectX::XMFLOAT3& cameraTarget,
     int width,
-    int height) {
+    int height,
+    InteractionLayout* interactionLayout) {
     if (impl_->width != width || impl_->height != height) impl_->resize(width, height);
-    impl_->draw(list, location, combat, camera, cameraTarget);
+    impl_->draw(list, location, combat, interaction, camera, cameraTarget, interactionLayout);
 }
 bool OverlayRenderer::ready() const { return impl_->isReady; }

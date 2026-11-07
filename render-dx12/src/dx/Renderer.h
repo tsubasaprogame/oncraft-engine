@@ -14,6 +14,8 @@
 #include "scene/Snapshot.h"
 
 struct CombatModel;
+struct InteractionModel;
+struct InteractionLayout;
 
 class Renderer {
 public:
@@ -29,7 +31,9 @@ public:
         const DirectX::XMFLOAT3& target,
         const OrbitCamera& camera,
         bool vsync,
-        const CombatModel* combat = nullptr);
+        const CombatModel* combat = nullptr,
+        const InteractionModel* interaction = nullptr,
+        InteractionLayout* interactionLayout = nullptr);
     void shutdown();
 
 private:

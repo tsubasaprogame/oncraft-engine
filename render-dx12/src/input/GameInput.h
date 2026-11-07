@@ -23,6 +23,10 @@ public:
         const std::optional<std::string>& targetId,
         const std::optional<Point>& ground);
     std::vector<RenderCommand> onChoiceClick(const Snapshot& snapshot, int choiceIndex);
+    std::vector<RenderCommand> onModalClick(
+        const Snapshot& snapshot, const InteractionLayout& layout, float x, float y);
+    bool onModalMouseMove(const InteractionLayout& layout, float x, float y);
+    bool onModalScroll(const InteractionLayout& layout, float x, float y, float wheelSteps);
     std::vector<RenderCommand> completeLanding(const Snapshot& snapshot);
     void acknowledge(const CommandAck& ack);
 

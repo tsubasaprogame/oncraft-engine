@@ -264,6 +264,39 @@ std::vector<RenderCommand> GameInput::onChoiceClick(const Snapshot& snapshot, in
     return activateChoice(snapshot, choiceIndex);
 }
 
+std::vector<RenderCommand> GameInput::onModalClick(
+    const Snapshot& snapshot, const InteractionLayout& layout, float x, float y) {
+    if (layout.previousActivityRect.contains(x, y)) {
+        selectActivity(snapshot, -1);
+        return {};
+    }
+    if (layout.nextActivityRect.contains(x, y)) {
+        selectActivity(snapshot, 1);
+        return {};
+    }
+    const auto choice = layout.choiceAt(x, y);
+    return choice ? activateChoice(snapshot, *choice) : std::vector<RenderCommand>{};
+}
+
+bool GameInput::onModalMouseMove(const InteractionLayout& layout, float x, float y) {
+    const auto choice = layout.choiceAt(x, y);
+    interaction_.hoveredChoiceIndex = choice.value_or(-1);
+    return true;
+}
+
+bool GameInput::onModalScroll(
+    const InteractionLayout& layout, float x, float y, float wheelSteps) {
+    const float amount = -wheelSteps * 120.0f;
+    if (layout.body.contains(x, y)) {
+        interaction_.bodyScroll = std::clamp(
+            interaction_.bodyScroll + amount, 0.0f, std::max(0.0f, interaction_.maxBodyScroll));
+    } else if (layout.choicesViewport.contains(x, y)) {
+        interaction_.choicesScroll = std::clamp(
+            interaction_.choicesScroll + amount, 0.0f, std::max(0.0f, interaction_.maxChoicesScroll));
+    }
+    return true;
+}
+
 std::vector<RenderCommand> GameInput::completeLanding(const Snapshot& snapshot) {
     observeLanding(snapshot);
     const auto& location = snapshot.location;

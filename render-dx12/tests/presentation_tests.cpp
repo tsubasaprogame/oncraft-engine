@@ -173,6 +173,82 @@ void testInteractionCommandsAndTheme() {
     expect(input.onKey(snapshot, Key::Enter).size() == 1, "ACK releases interaction gate");
 }
 
+void testInteractionMouseAndScroll() {
+    auto snapshot = makeSnapshot();
+    snapshot.location.kind = "FACILITY";
+    Interaction interaction;
+    ActivitySummary available;
+    available.activityId = "delivery";
+    available.title = "Доставка";
+    available.status = "AVAILABLE";
+    available.canAccept = true;
+    ActivitySummary ready;
+    ready.activityId = "patrol";
+    ready.title = "Патруль";
+    ready.status = "READY_TO_TURN_IN";
+    ready.readyToTurnIn = true;
+    ready.canTurnIn = true;
+    interaction.activities = {available, ready};
+    snapshot.interaction = interaction;
+
+    GameInput input;
+    input.interactionState().activitiesOpen = true;
+    auto layout = measureInteractionLayout(900, 700, 1800, 4, 0, 0, true);
+    input.interactionState().maxBodyScroll = layout.maxBodyScroll;
+    input.interactionState().maxChoicesScroll = layout.maxChoicesScroll;
+    expect(input.onModalScroll(layout, layout.body.x + 10, layout.body.y + 10, -3),
+           "body wheel is consumed");
+    expectNear(input.interactionState().bodyScroll, 360, 0.01, "body wheel scrolls by lines");
+    expect(input.onModalScroll(layout, layout.choicesViewport.x + 30,
+                              layout.choicesViewport.y + 30, -2),
+           "choices wheel is consumed");
+    expect(input.interactionState().choicesScroll > 0, "choices wheel scrolls choices");
+
+    const auto& choice = layout.choiceRects.front();
+    expect(input.onModalMouseMove(layout, choice.x + 5, choice.y + 5),
+           "choice hover is modal");
+    expect(input.interactionState().hoveredChoiceIndex == 0, "hover tracks choice");
+    const auto accepted = input.onModalClick(snapshot, layout, choice.x + 5, choice.y + 5);
+    expect(accepted.size() == 1 && accepted[0].kind == "ACCEPT_ACTIVITY",
+           "accept pseudo choice click sends dedicated command");
+    expect(input.onModalClick(snapshot, layout, choice.x + 5, choice.y + 5).empty(),
+           "modal click is ACK gated");
+    input.acknowledge(CommandAck{1, accepted[0].commandId, true, "", ""});
+
+    const auto previous = layout.previousActivityRect;
+    expect(input.onModalClick(snapshot, layout, previous.x + 5, previous.y + 5).empty(),
+           "activity navigation is local");
+    expect(input.interactionState().selectedActivityId == "patrol", "previous activity wraps");
+    input.onKey(snapshot, Key::Number1);
+    input.acknowledge(CommandAck{1, input.interactionState().pendingCommandId, true, "", ""});
+    const auto turnIn = input.onKey(snapshot, Key::Number1);
+    expect(turnIn.size() == 1 && turnIn[0].kind == "TURN_IN_ACTIVITY",
+           "turn-in pseudo choice sends dedicated command");
+}
+
+void testInteractionScrollingKeysAndDisabledChoice() {
+    auto snapshot = makeSnapshot();
+    snapshot.location.kind = "FACILITY";
+    Interaction interaction;
+    Dialogue dialogue;
+    dialogue.sessionId = "scroll";
+    dialogue.choices = {{"disabled", "Недоступно", false}, {"next", "Далее", true}};
+    interaction.dialogue = dialogue;
+    snapshot.interaction = interaction;
+    GameInput input;
+    input.interactionState().maxBodyScroll = 500;
+    input.onKey(snapshot, Key::End);
+    expectNear(input.interactionState().bodyScroll, 500, 0.01, "End reaches body end");
+    input.onKey(snapshot, Key::PageUp);
+    expectNear(input.interactionState().bodyScroll, 260, 0.01, "PageUp scrolls a page");
+    input.onKey(snapshot, Key::Home);
+    expectNear(input.interactionState().bodyScroll, 0, 0.01, "Home returns to start");
+    expect(input.onKey(snapshot, Key::Number1).empty(), "disabled choice cannot activate");
+    input.onKey(snapshot, Key::Down);
+    expect(input.interactionState().focusedChoiceIndex == 1, "focus skips disabled choice");
+    expect(input.onKey(snapshot, Key::Enter).size() == 1, "focused enabled choice activates");
+}
+
 } // namespace
 
 int main() {
@@ -181,7 +257,9 @@ int main() {
         testCombatCommandsAndPresentation();
         testCombatTimelines();
         testInteractionCommandsAndTheme();
-        std::cout << "presentation_tests: 4 passed\n";
+        testInteractionMouseAndScroll();
+        testInteractionScrollingKeysAndDisabledChoice();
+        std::cout << "presentation_tests: 6 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "presentation_tests: FAIL: " << error.what() << '\n';
