@@ -6,6 +6,7 @@
 
 #include "presentation/CombatPresentation.h"
 #include "presentation/LocationPresentation.h"
+#include "presentation/InteractionPresentation.h"
 #include "scene/OrbitCamera.h"
 
 class OverlayRenderer {
@@ -21,10 +22,12 @@ public:
         ID3D12GraphicsCommandList* commandList,
         const LocationModel& location,
         const CombatModel* combat,
+        const InteractionModel* interaction,
         const OrbitCamera& camera,
         const DirectX::XMFLOAT3& cameraTarget,
         int width,
-        int height);
+        int height,
+        InteractionLayout* interactionLayout = nullptr);
     bool ready() const;
 
 private:

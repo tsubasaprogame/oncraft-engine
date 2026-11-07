@@ -35,6 +35,7 @@ struct InteractionModel {
     float bodyScroll = 0;
     float choicesScroll = 0;
     bool activityNavigation = false;
+    bool lightTheme = false;
 };
 
 struct InteractionState {
@@ -46,6 +47,7 @@ struct InteractionState {
     std::string currentTargetId;
     std::string pendingCommandId;
     int focusedChoiceIndex = -1;
+    int hoveredChoiceIndex = -1;
     float bodyScroll = 0;
     float choicesScroll = 0;
     float maxBodyScroll = 0;

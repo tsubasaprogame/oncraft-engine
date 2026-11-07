@@ -134,8 +134,10 @@ std::optional<InteractionModel> presentInteraction(const Snapshot& snapshot, Int
     state.bodyScroll = std::clamp(state.bodyScroll, 0.0f, std::max(0.0f, state.maxBodyScroll));
     state.choicesScroll = std::clamp(state.choicesScroll, 0.0f, std::max(0.0f, state.maxChoicesScroll));
     model.focusedChoiceIndex = state.focusedChoiceIndex;
+    model.hoveredChoiceIndex = state.hoveredChoiceIndex;
     model.bodyScroll = state.bodyScroll;
     model.choicesScroll = state.choicesScroll;
+    model.lightTheme = state.lightTheme;
     return model;
 }
 

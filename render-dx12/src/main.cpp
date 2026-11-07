@@ -33,6 +33,8 @@ struct WindowState {
     GameInput* input = nullptr;
     Snapshot snapshot;
     bool hasSnapshot = false;
+    bool modalOpen = false;
+    InteractionLayout interactionLayout;
     bool rightMouseDown = false;
     int lastMouseX = 0;
     std::deque<RenderCommand> pendingCommands;
@@ -80,6 +82,18 @@ std::optional<Key> keyFromWParam(WPARAM value) {
     case 'A': return Key::A;
     case 'X': return Key::X;
     case 'T': return Key::T;
+    case 'J': return Key::J;
+    case VK_TAB: return Key::Tab;
+    case VK_F2: return Key::F2;
+    case VK_RETURN: return Key::Enter;
+    case VK_UP: return Key::Up;
+    case VK_DOWN: return Key::Down;
+    case VK_LEFT: return Key::Left;
+    case VK_RIGHT: return Key::Right;
+    case VK_PRIOR: return Key::PageUp;
+    case VK_NEXT: return Key::PageDown;
+    case VK_HOME: return Key::Home;
+    case VK_END: return Key::End;
     case VK_ESCAPE: return Key::Escape;
     default: return std::nullopt;
     }
@@ -107,14 +121,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
         }
         break;
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDOWN: {
+        const int x = GET_X_LPARAM(lParam);
+        const int y = GET_Y_LPARAM(lParam);
+        if (state->modalOpen && state->input && state->hasSnapshot) {
+            dispatchCommands(hwnd, *state, state->input->onModalClick(
+                state->snapshot, state->interactionLayout, static_cast<float>(x), static_cast<float>(y)));
+            return 0;
+        }
         if (state->input && state->camera && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
             RECT clientRect = {};
             GetClientRect(hwnd, &clientRect);
             const int width = clientRect.right - clientRect.left;
             const int height = clientRect.bottom - clientRect.top;
-            const int x = GET_X_LPARAM(lParam);
-            const int y = GET_Y_LPARAM(lParam);
             const auto target = cameraTarget(&state->snapshot);
             std::optional<std::string> targetId;
             float nearest = 26.0f;
@@ -142,13 +161,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         break;
+    }
     case WM_RBUTTONDOWN:
+        if (state->modalOpen) return 0;
         state->rightMouseDown = true;
         state->lastMouseX = GET_X_LPARAM(lParam);
         SetCapture(hwnd);
         return 0;
     case WM_MOUSEMOVE: {
         const int x = GET_X_LPARAM(lParam);
+        const int y = GET_Y_LPARAM(lParam);
+        if (state->modalOpen && state->input) {
+            state->input->onModalMouseMove(
+                state->interactionLayout, static_cast<float>(x), static_cast<float>(y));
+            return 0;
+        }
         if (state->rightMouseDown && state->camera) {
             state->camera->rotate(static_cast<float>(x - state->lastMouseX) * 0.01f);
         }
@@ -162,12 +189,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_CAPTURECHANGED:
         state->rightMouseDown = false;
         return 0;
-    case WM_MOUSEWHEEL:
-        if (state->camera) {
-            const float steps = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
-            state->camera->zoom(-steps * 5.0f);
+    case WM_MOUSEWHEEL: {
+        const float steps = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+        if (state->modalOpen && state->input) {
+            POINT point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hwnd, &point);
+            state->input->onModalScroll(state->interactionLayout,
+                static_cast<float>(point.x), static_cast<float>(point.y), steps);
+            return 0;
         }
+        if (state->camera) state->camera->zoom(-steps * 5.0f);
         return 0;
+    }
     default:
         break;
     }
@@ -269,6 +302,56 @@ Snapshot makeDemoSnapshot(const std::string& scene) {
         {"market", "Торговый ряд", "MARKET", std::nullopt, std::nullopt},
         {"shipyard", "Верфь", "SHIPYARD", std::nullopt, std::nullopt},
     };
+    if (scene == "dialogue" || scene == "activities") {
+        snapshot.location.kind = "FACILITY";
+        snapshot.location.planetId = planet.id;
+        snapshot.location.facilityId = "port";
+        Interaction interaction;
+        interaction.credits = 1250;
+        Dialogue dialogue;
+        dialogue.sessionId = "demo-session";
+        dialogue.dialogueId = "demo-hub";
+        dialogue.npcId = "dispatcher";
+        dialogue.title = "Диспетчер космопорта";
+        dialogue.speaker = "Мира Волкова · координатор рейсов";
+        dialogue.body =
+            "Привет, капитан. Внешний радиомаяк снова молчит, а грузовые рейсы уже выстроились в очередь. "
+            "Нужен пилот, который проверит навигационные буи и вернётся с журналом телеметрии.\n\n"
+            "Сначала осмотри ближний буй. Если увидишь следы вмешательства, не включай передатчик на полной мощности: "
+            "это может разбудить старую систему защиты. После проверки загляни ко мне — я подготовлю разрешение на посадку "
+            "и отмечу безопасный коридор. Средства на ремонт выделим сразу, а координаты второго буя передадим после отчёта.";
+        dialogue.choices = {
+            {"accept", "Принять поручение и получить координаты", true},
+            {"details", "Расспросить о маяке и системе защиты", true},
+            {"blocked", "Потребовать военный эскорт (недостаточно репутации)", false},
+        };
+        interaction.dialogue = dialogue;
+        ActivitySummary delivery;
+        delivery.activityId = "demo-delivery";
+        delivery.title = "Тихий маяк";
+        delivery.body =
+            "Проверьте навигационные буи у внешней орбиты. Сканирование займёт несколько ходов; "
+            "после каждого осмотра записывайте показания и не приближайтесь к неизвестным сигнатурам.\n\n"
+            "Вернитесь к диспетчеру с журналом телеметрии. Дополнительные сведения откроют следующий этап.";
+        delivery.objective = "Осмотреть два навигационных буя";
+        delivery.status = "AVAILABLE";
+        delivery.canAccept = true;
+        delivery.reward.credits = 900;
+        delivery.reward.items = {{"repair_kit", 2}};
+        delivery.reward.reputation = {{"earth", 3}};
+        ActivitySummary patrol;
+        patrol.activityId = "demo-patrol";
+        patrol.title = "Безопасный коридор";
+        patrol.body = "Сопроводите грузовой рейс до станции и доложите о завершении.";
+        patrol.objective = "Рейс завершён";
+        patrol.status = "READY_TO_TURN_IN";
+        patrol.readyToTurnIn = true;
+        patrol.canTurnIn = true;
+        patrol.progress = 1;
+        patrol.reward.credits = 450;
+        interaction.activities = {delivery, patrol};
+        snapshot.interaction = std::move(interaction);
+    }
     if (scene == "planet") {
         snapshot.location.kind = "PLANET";
         snapshot.location.planetId = planet.id;
@@ -368,6 +451,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool vsync = true;
     bool hidden = false;
     bool demo = false;
+    bool lightTheme = false;
     std::string demoScene = "space";
     SkyOptions skyOptions;
 
@@ -389,7 +473,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             const std::wstring value = argv[++index];
             demoScene = value == L"planet" ? "planet"
                 : value == L"facility" ? "facility"
-                : value == L"combat" ? "combat" : "space";
+                : value == L"combat" ? "combat"
+                : value == L"dialogue" ? "dialogue"
+                : value == L"activities" ? "activities" : "space";
+        } else if (wcscmp(argv[index], L"--light-theme") == 0) {
+            lightTheme = true;
         } else if (wcscmp(argv[index], L"--no-sky") == 0) {
             skyOptions.skyEnabled = false;
         } else if (wcscmp(argv[index], L"--no-stars") == 0) {
@@ -440,6 +528,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         state.input = &gameInput;
         g_state = &state;
         const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene) : Snapshot{};
+        gameInput.interactionState().lightTheme = lightTheme;
+        gameInput.interactionState().activitiesOpen = demoScene == "activities";
+        if (demoScene == "dialogue" || demoScene == "activities") {
+            gameInput.interactionState().bodyScroll = demoScene == "activities" ? 55.0f : 30.0f;
+        }
         state.snapshot = demoSnapshot;
         state.hasSnapshot = demo;
         const std::set<int> demoArmedSlots = {0, 2};
@@ -516,8 +609,35 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     demo ? demoDestructions : destructionTimeline.sample(frameNow));
                 combat = &combatModel;
             }
+            auto interactionModel = snapshot
+                ? presentInteraction(*snapshot, gameInput.interactionState()) : std::optional<InteractionModel>{};
+            state.modalOpen = interactionModel.has_value();
+            InteractionLayout interactionLayout;
             const auto frameStarted = std::chrono::steady_clock::now();
-            lastInstanceCount = renderer.render(snapshot, cameraTarget(snapshot), camera, vsync, combat);
+            lastInstanceCount = renderer.render(
+                snapshot, cameraTarget(snapshot), camera, vsync, combat,
+                interactionModel ? &*interactionModel : nullptr, &interactionLayout);
+            state.interactionLayout = interactionLayout;
+            gameInput.interactionState().maxBodyScroll = interactionLayout.maxBodyScroll;
+            gameInput.interactionState().maxChoicesScroll = interactionLayout.maxChoicesScroll;
+            if (demo && interactionModel && framesRendered == 0) {
+                gameInput.interactionState().bodyScroll = std::min(55.0f, interactionLayout.maxBodyScroll);
+            }
+            if (interactionModel && (demoScene == "dialogue" || demoScene == "activities") && framesRendered == 0) {
+                std::filesystem::create_directories("render-dx12/build");
+                FILE* report = nullptr;
+                fopen_s(&report, "render-dx12/build/render-interaction.txt", "w");
+                if (report) {
+                    const std::size_t activityCount = snapshot->interaction
+                        ? snapshot->interaction->activities.size() : 0;
+                    fprintf(report,
+                        "INTERACTION OK choices=%zu activities=%zu navigation=%d body_scroll_max=%.1f choices_scroll_max=%.1f\n",
+                        interactionModel->choices.size(), activityCount,
+                        interactionModel->activityNavigation ? 1 : 0,
+                        interactionLayout.maxBodyScroll, interactionLayout.maxChoicesScroll);
+                    fclose(report);
+                }
+            }
             if (demoScene == "combat" && framesRendered == 0) {
                 std::filesystem::create_directories("render-dx12/build");
                 FILE* report = nullptr;
