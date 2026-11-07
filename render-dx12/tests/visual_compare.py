@@ -195,7 +195,7 @@ try:
 
         with (BUILD / "opengl-visual.log").open("w", encoding="utf-8") as opengl_log:
             opengl = subprocess.Popen(
-                ["cmd", "/c", "gradlew.bat", ":render-lwjgl:run", f"-Doncraft.render.port={PORT}", "-Doncraft.render.sky=false", "--console=plain"],
+                ["cmd", "/c", "gradlew.bat", ":render-lwjgl:run", f"-Doncraft.render.port={PORT}", "--console=plain"],
                 cwd=ROOT,
                 env=environment,
                 stdout=opengl_log,
