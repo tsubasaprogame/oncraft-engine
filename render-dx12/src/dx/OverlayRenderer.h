@@ -1,0 +1,28 @@
+#pragma once
+
+#include <memory>
+
+#include <d3d12.h>
+
+#include "presentation/LocationPresentation.h"
+
+class OverlayRenderer {
+public:
+    OverlayRenderer();
+    ~OverlayRenderer();
+    OverlayRenderer(const OverlayRenderer&) = delete;
+    OverlayRenderer& operator=(const OverlayRenderer&) = delete;
+
+    void initialize(ID3D12Device* device);
+    void resize(int width, int height);
+    void draw(
+        ID3D12GraphicsCommandList* commandList,
+        const LocationModel& location,
+        int width,
+        int height);
+    bool ready() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
