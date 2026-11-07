@@ -39,3 +39,38 @@ test('furniture occludes rear NPCs while seated guests remain in front', async (
   })
   await page.screenshot({ path: 'test-results/visual/b8-layered-government-1440.png', fullPage: true, animations: 'disabled' })
 })
+
+test('dialogue cards stay separate on desktop and flow below the scene on mobile', async ({ page }) => {
+  await page.goto(prototype)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-building="bar"]').click()
+  await expect(page.locator('.social-dialogue-card')).toHaveCount(3)
+  await expect(page.locator('.social-dialogue')).toHaveCSS('position', 'absolute')
+  await expect(page.locator('.social-card-label')).toHaveText(['Говорящий', 'Реплика', 'Ответы'])
+  const panel = (await page.locator('#popover').boundingBox())!
+  const cards = await page.locator('.social-dialogue-card').evaluateAll(elements => elements.map(element => {
+    const rect = element.getBoundingClientRect()
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+  }))
+  for (const card of cards) {
+    expect(card.left).toBeGreaterThanOrEqual(panel.x)
+    expect(card.right).toBeLessThanOrEqual(panel.x + panel.width)
+    expect(card.bottom).toBeLessThanOrEqual(panel.y + panel.height)
+  }
+  expect(cards[0].right).toBeLessThan(cards[1].left)
+  expect(cards[1].right).toBeLessThan(cards[2].left)
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll('.social-stage img')] as HTMLImageElement[]
+    return images.length > 0 && images.every(image => image.complete && image.naturalWidth > 0 && !image.hidden)
+  })
+  await page.screenshot({ path: 'test-results/visual/b8-dialogue-cards-bar-1440.png', fullPage: true, animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.social-dialogue')).toHaveCSS('position', 'static')
+  await expect(page.locator('.social-actions button')).toHaveCount(3)
+  await page.locator('[data-social-action="greeting"]').click()
+  await expect(page.locator('.social-quote')).toContainText('Ну, заходи ещё')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/visual/b8-dialogue-cards-bar-390.png', fullPage: true, animations: 'disabled' })
+  await page.locator('[data-social-action="accept-work"]').click()
+  await expect(page.locator('.social-notice')).toContainText('Сопровождение до Веги')
+})
