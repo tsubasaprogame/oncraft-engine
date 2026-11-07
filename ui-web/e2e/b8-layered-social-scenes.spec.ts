@@ -74,3 +74,33 @@ test('dialogue cards stay separate on desktop and flow below the scene on mobile
   await page.locator('[data-social-action="accept-work"]').click()
   await expect(page.locator('.social-notice')).toContainText('Сопровождение до Веги')
 })
+
+test('dialogue keeps one compact geometry across NPCs and bartender actions', async ({ page }) => {
+  await page.goto(prototype)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-building="bar"]').click()
+
+  async function geometry() {
+    return page.evaluate(() => ({
+      panelHeight: document.querySelector('#popover')!.getBoundingClientRect().height,
+      dialogueHeight: document.querySelector('.social-dialogue')!.getBoundingClientRect().height,
+      cardHeights: [...document.querySelectorAll('.social-dialogue-card')].map(card => card.getBoundingClientRect().height),
+    }))
+  }
+
+  const initial = await geometry()
+  expect(initial.dialogueHeight).toBeLessThanOrEqual(140)
+  for (const npcId of ['tirk', 'dors', 'barkeeper']) {
+    await page.locator(`[data-social-npc="${npcId}"]`).click()
+    const current = await geometry()
+    expect(current.panelHeight).toBe(initial.panelHeight)
+    expect(current.dialogueHeight).toBe(initial.dialogueHeight)
+    expect(new Set(current.cardHeights).size).toBe(1)
+  }
+
+  await page.locator('[data-social-action="hear-vega"]').click()
+  expect(await geometry()).toEqual(initial)
+  await page.locator('[data-social-action="accept-work"]').click()
+  await expect(page.locator('.social-notice')).toContainText('Сопровождение до Веги')
+  expect(await geometry()).toEqual(initial)
+})
