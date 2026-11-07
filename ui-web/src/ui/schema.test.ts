@@ -107,6 +107,13 @@ describe('versioned interface defaults', () => {
     }
   })
 
+  it('places end turn in the utility bar instead of the default space grid', () => {
+    const document = createDefaultInterfaceDocument()
+
+    expect(document.screens.space.items.find((item) => item.id === 'space-end-turn')?.hidden).toBe(true)
+    expect(registryIds.commands.has('space.endTurn')).toBe(true)
+  })
+
   it('has no visible sibling overlaps on any default screen', () => {
     const document = createDefaultInterfaceDocument()
     expectNoVisibleSiblingOverlaps(document)

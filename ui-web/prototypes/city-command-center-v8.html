@@ -779,15 +779,60 @@ function openRadialMenu(){closeWeaponPanel();if(!panel.classList.contains('hidde
 function closeRadialMenu(){document.getElementById('radial-menu').classList.add('hidden');}
 function radialStub(message){closeRadialMenu();showToast(message);}
 function openSettingsFromRadial(){closeRadialMenu();openBuilding('settings');}
+const governmentPlaces=[
+ {placement:'standing-left',pose:'standing',x:10,y:12,w:17,h:65},
+ {placement:'seated-left',pose:'seated',x:34,y:20,w:17,h:57},
+ {placement:'standing-right',pose:'standing',x:76,y:12,w:17,h:65},
+ {placement:'seated-right',pose:'seated',x:57,y:20,w:17,h:57}
+];
+const governmentPositionKey='b8:government-place-overrides:v1',barPositionKey='b8:bar-npc-overrides:v1';
+function positionOverrides(key){
+ try{return JSON.parse(localStorage.getItem(key)||'{}');}catch{return {};}
+}
+function governmentPositionOverrides(){return positionOverrides(governmentPositionKey);}
+function randomizeGovernmentNpcs(npcs){
+ const overrides=governmentPositionOverrides();
+ const available=governmentPlaces.map(place=>({...place,...(overrides[place.placement]||{})}));
+ return npcs.map(npc=>{
+  const place=available.splice(Math.floor(Math.random()*available.length),1)[0];
+  return {...npc,...place,sprite:place.pose==='seated'?npc.seatedSprite:npc.standingSprite,mirrored:Math.random()>=.5};
+ });
+}
+function updateSocialNpcPosition(npc){
+ const sprite=panel.querySelector(`.social-npc-sprite[data-npc-id="${npc.id}"]`),hotspot=panel.querySelector(`[data-social-npc="${npc.id}"]`),label=panel.querySelector(`[data-npc-label="${npc.id}"]`);
+ if(sprite){sprite.style.left=npc.x+'%';sprite.style.top=npc.y+'%';}
+ if(hotspot){hotspot.style.left=npc.x+'%';hotspot.style.top=npc.y+'%';}
+ if(label){label.style.left=(npc.x+npc.w/2)+'%';label.style.top=npc.y+'%';}
+}
+function startSocialPlacementDrag(event,sceneId,npcId){
+ if(event.button!==2||!['archive','bar'].includes(sceneId))return;
+ event.preventDefault();event.stopPropagation();
+ const npc=socialScenes[sceneId].npcs.find(item=>item.id===npcId),stage=event.currentTarget.closest('.social-stage');
+ if(!npc||!stage)return;
+ const bounds=stage.getBoundingClientRect(),pointerX=(event.clientX-bounds.left)/bounds.width*100,pointerY=(event.clientY-bounds.top)/bounds.height*100,offsetX=pointerX-npc.x,offsetY=pointerY-npc.y;
+ const move=moveEvent=>{
+  const x=(moveEvent.clientX-bounds.left)/bounds.width*100,y=(moveEvent.clientY-bounds.top)/bounds.height*100;
+  npc.x=Math.max(0,Math.min(100-npc.w,x-offsetX));npc.y=Math.max(0,Math.min(100-npc.h,y-offsetY));
+  updateSocialNpcPosition(npc);
+ };
+ const finish=()=>{
+  window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',finish);
+  const key=sceneId==='archive'?governmentPositionKey:barPositionKey,overrideId=sceneId==='archive'?npc.placement:npc.id,overrides=positionOverrides(key);
+  overrides[overrideId]={x:npc.x,y:npc.y};
+  try{localStorage.setItem(key,JSON.stringify(overrides));}catch{}
+  showToast(`${npc.name} · ${overrideId} · x ${npc.x.toFixed(1)} · y ${npc.y.toFixed(1)} · сохранено`);
+ };
+ window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);
+}
 const socialScenes={
  archive:{
-  image:'assets/procedural/venues/human/government/earth-capital-v1.png',
+  image:'assets/procedural/venues/human/government/earth-capital-v2.png',
   alt:'Правительство Земли · кабинет Домов в высотке',
-  layers:[{id:'government-table-front',image:'assets/procedural/venues/human/government/table-front.png',depth:30,x:0,y:0,w:100,h:100}],
-  npcs:[
-   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',sprite:'assets/procedural/npc/human/iria-veres.png',depth:20,pose:'standing',quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',x:39,y:20,w:17,h:57,actions:[{id:'deliver-package',label:'Передать пакет →'}]},
-   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',sprite:'assets/procedural/npc/human/mark-sollen.png',depth:20,pose:'standing',quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',x:63,y:20,w:17,h:57,actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
-  ]
+  layers:[{id:'government-table-front',image:'assets/procedural/venues/human/government/table-front-v2.png',depth:30,x:0,y:0,w:100,h:100}],
+  npcs:randomizeGovernmentNpcs([
+   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',standingSprite:'assets/procedural/npc/human/iria-veres.png',seatedSprite:'assets/procedural/npc/human/iria-veres-seated.png',depth:20,quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',actions:[{id:'deliver-package',label:'Передать пакет →'}]},
+   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',standingSprite:'assets/procedural/npc/human/mark-sollen.png',seatedSprite:'assets/procedural/npc/human/mark-sollen-seated.png',depth:20,quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
+  ])
  },
  bar:{image:'assets/procedural/venues/human/bar/earth-capital-v1.png',alt:'Бар «Дальний причал» · синее освещение Земли',
   layers:[{id:'bar-counter-front',image:'assets/procedural/venues/human/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
@@ -797,6 +842,7 @@ const socialScenes={
   {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors-seated.png',depth:40,pose:'seated',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:68,y:27,w:22,h:50,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
  ]}
 };
+for(const npc of socialScenes.bar.npcs)Object.assign(npc,positionOverrides(barPositionKey)[npc.id]||{});
 const socialState={archive:{selected:'iria-veres',quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
 function selectSocialNpc(sceneId,npcId){const scene=socialScenes[sceneId];if(!scene||!scene.npcs.some(npc=>npc.id===npcId))return;socialState[sceneId]={selected:npcId,quote:'',notice:''};openBuilding(sceneId);}
 function deliverArchivePackage(){const item=shipInventory.find(candidate=>candidate.id==='data-package'),state=socialState.archive;state.quote='';if(!item){state.notice='Пакет данных не найден в трюме · задание не изменено';openBuilding('archive');return;}item.count-=1;if(!item.count)shipInventory.splice(shipInventory.indexOf(item),1);completeJournalQuest('quiet-channel');journalState.selected='quiet-channel';state.notice='Пакет данных передан · задание «Тихий канал» завершено';openBuilding('archive');showToast('Тихий канал · задание завершено');}
@@ -804,7 +850,7 @@ function socialAction(sceneId,actionId){const scene=socialScenes[sceneId],state=
 function socialRect(item){return `left:${item.x??0}%;top:${item.y??0}%;width:${item.w??100}%;height:${item.h??100}%;z-index:${item.depth??20}`;}
 function renderSocialVisual(item){
  const style=socialRect(item);
- if(item.kind==='npc')return `<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" data-npc-id="${item.id}" data-pose="${item.pose||'standing'}" style="${style}" onerror="this.hidden=true">`;
+ if(item.kind==='npc')return `<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" data-npc-id="${item.id}" data-pose="${item.pose||'standing'}" data-placement="${item.placement||''}" data-mirrored="${item.mirrored?'true':'false'}" style="${style}${item.mirrored?';transform:scaleX(-1)':''}" onerror="this.hidden=true">`;
  return `<img class="social-scene-layer" src="${item.image}" alt="" draggable="false" data-layer-id="${item.id}" style="${style}" onerror="this.hidden=true">`;
 }
 function socialScenePanel(sceneId){
@@ -814,7 +860,7 @@ function socialScenePanel(sceneId){
   ...scene.npcs.filter(item=>item.sprite).map((item,index)=>({...item,kind:'npc',depth:item.depth??20,index:(scene.layers||[]).length+index}))
  ].sort((a,b)=>(a.depth??20)-(b.depth??20)||a.index-b.index);
  return `<div class="social-scene" data-scene="${sceneId}">
-  <div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"></button>`).join('')}${scene.npcs.map(item=>`<span class="social-npc-label ${item.id===npc.id?'selected':''}" data-npc-label="${item.id}" style="left:${item.x+item.w/2}%;top:${item.y}%">${item.name}</span>`).join('')}</div>
+  <div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" ${['archive','bar'].includes(sceneId)?`onpointerdown="startSocialPlacementDrag(event,'${sceneId}','${item.id}')" oncontextmenu="return false"`:''} aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"></button>`).join('')}${scene.npcs.map(item=>`<span class="social-npc-label ${item.id===npc.id?'selected':''}" data-npc-label="${item.id}" style="left:${item.x+item.w/2}%;top:${item.y}%">${item.name}</span>`).join('')}</div>
   <div class="social-dialogue">
    <section class="social-person social-dialogue-card" aria-label="Говорящий"><span class="social-card-label">Говорящий</span><div class="social-person-main"><span class="social-portrait">${npc.glyph}${npc.sprite?`<img class="social-portrait-image" src="${npc.sprite}" alt="" onerror="this.remove()">`:''}</span><div><div class="eyebrow">${npc.role}</div><h3 class="social-speaker">${npc.name}</h3></div></div></section>
    <section class="social-conversation social-dialogue-card" aria-label="Реплика"><span class="social-card-label">Реплика</span><blockquote class="quote social-quote">${quote}</blockquote>${state.notice?`<p class="social-notice">${state.notice}</p>`:''}</section>
@@ -859,7 +905,7 @@ const configs={
  galaxy:{title:'Галактическая карта',pos:'galaxy-pos',eyebrow:'Ближние системы · текущий маршрут',body:()=>galaxyPanel(),footer:'5 известных систем · ПКМ — вращение · ⌖ — миссии'},
  settings:{title:'Настройки',pos:'settings-pos',eyebrow:'Интерфейс · выбор палитры сохраняется',body:()=>settingsPanel(),footer:'Космос и планеты настраиваются независимо'}
 };
-function openBuilding(id){markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();stopEquipmentScene();hidePortTooltip();syncInventoryResource();const cfg=configs[id];panel.className='popover '+cfg.pos+(cfg.bare?' bare':'');const head=cfg.bare?'':`<div class="pop-head"><div><div class="eyebrow">${cfg.eyebrow}</div><h2>${cfg.title}</h2></div><button class="close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>`;panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div>${cfg.footer?`<div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`:''}`;shade.classList.remove('hidden');document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();}
+function openBuilding(id){if(id==='archive'&&(panel.classList.contains('hidden')||!panel.classList.contains('archive-pos')))socialScenes.archive.npcs=randomizeGovernmentNpcs(socialScenes.archive.npcs);markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();stopEquipmentScene();hidePortTooltip();syncInventoryResource();const cfg=configs[id];panel.className='popover '+cfg.pos+(cfg.bare?' bare':'');const head=cfg.bare?'':`<div class="pop-head"><div><div class="eyebrow">${cfg.eyebrow}</div><h2>${cfg.title}</h2></div><button class="close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>`;panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div>${cfg.footer?`<div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`:''}`;shade.classList.remove('hidden');document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();}
 function closeBuilding(){clearCityActive();closeWeaponPanel();hidePortTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');shade.classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));}
 function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.classList.remove('hidden');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>t.classList.add('hidden'),4200);}
 function diagnostics(){document.getElementById('panel-notice').textContent='Диагностика завершена · повреждений модулей нет';}

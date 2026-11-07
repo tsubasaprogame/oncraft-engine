@@ -69,7 +69,7 @@
 <header class="topbar">
   <div class="brand"><div class="brand-mark"></div><div><div class="brand-name">ONCRAFT</div><div class="brand-sub">ЭКСПЕДИЦИОННЫЙ ТЕРМИНАЛ</div></div></div>
   <div class="location"><b id="location-name">СИСТЕМА ГЕЛИОС</b><span id="location-sub">Сектор 07 · орбита Земли</span></div>
-  <div class="resources"><span><i class="resource-dot"></i>Кредиты<b>18 420</b></span><span class="optional">Топливо<b>74 / 100</b></span><span>Дата<b>12.08.3017</b></span></div>
+  <div class="resources"><span><i class="resource-dot"></i>Кредиты<b id="credits-value">18 420</b></span><span class="optional">Топливо<b id="fuel-value">74 / 100</b></span><span>Дата<b>12.08.3017</b></span></div>
 </header>
 <main class="main">
 <section id="space-screen" class="screen active" aria-label="Космос">
@@ -128,8 +128,8 @@
     <button class="system-star" data-system="sirius" data-label="Сириус" style="--star:#d6e6ed;--size:10px"></button>
     <button class="system-star" data-system="altair" data-label="Альтаир" style="--star:#e9d6a1;--size:9px"></button>
     <button class="system-star" data-system="riga" data-label="Рига" style="--star:#e3a277;--size:8px"></button>
-    <button class="system-star" data-system="nyx" data-label="Никс" style="--star:#b9a6df;--size:9px"></button>
-    <button class="system-star" data-system="aurora" data-label="Аврора" style="--star:#9fd8bc;--size:10px"></button>
+    <button class="system-star" data-system="nyx" data-label="Никс" style="--star:#d88470;--size:9px"></button>
+    <button class="system-star" data-system="aurora" data-label="Аврора" style="--star:#f1e5c0;--size:10px"></button>
   </div>
   <aside class="system-panel"><div class="screen-kicker">Выбранная система</div><h2 id="system-name">Гелиос</h2><div class="system-type" id="system-type">G2V · ЖЁЛТЫЙ КАРЛИК</div><div class="system-facts"><span>ПЛАНЕТЫ<b id="system-planets">6</b></span><span>РАССТОЯНИЕ<b id="system-distance">0,0 св. г.</b></span><span>КОНТРОЛЬ<b id="system-control">Коалиция</b></span><span>УГРОЗА<b id="system-threat">Низкая</b></span></div><div class="route-status" id="route-status">Текущее положение корабля.</div><button id="plot-route" class="route-button">Проложить маршрут</button></aside>
   <div class="galaxy-scale">10 световых лет</div><div class="galaxy-help">Выбор системы · левая кнопка<br>Перспектива / схема · кнопка 3D<br>Маршрут строится через промежуточные узлы</div>

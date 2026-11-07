@@ -48,7 +48,7 @@ describe('final wave App integration', () => {
     expect(within(scene()).getByText('Корпус 42 / 64')).toBeVisible()
   })
 
-  it('uses installed engine MK III shared speed in navigation HUD', async () => {
+  it('does not duplicate installed engine speed in navigation HUD', async () => {
     const user = userEvent.setup()
     render(<App />)
     await landOnEarth(user)
@@ -63,7 +63,7 @@ describe('final wave App integration', () => {
     await user.click(screen.getByRole('button', { name: 'Взлететь' }))
     await user.click(within(scene()).getByRole('button', { name: 'Маршрут' }))
 
-    expect(screen.getByText('320 км/с')).toBeVisible()
+    expect(screen.queryByText('320 км/с')).not.toBeInTheDocument()
   })
 
   it('renders only local Vega objects and clears stale rail assignments after jump', async () => {

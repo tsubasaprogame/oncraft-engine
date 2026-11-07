@@ -16,6 +16,7 @@ test('NPC use explicit depth bands and keep hotspots above the composition', asy
 })
 
 test('furniture occludes rear NPCs while seated guests remain in front', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0 })
   await page.goto(prototype)
   await page.locator('[data-building="bar"]').click()
   await expect(page.locator('[data-layer-id="bar-counter-front"]')).toHaveCSS('z-index', '30')
@@ -33,11 +34,108 @@ test('furniture occludes rear NPCs while seated guests remain in front', async (
   await expect(page.locator('[data-layer-id="government-table-front"]')).toHaveCSS('z-index', '30')
   await expect(page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')).toHaveCSS('z-index', '20')
   await expect(page.locator('.social-npc-sprite[data-npc-id="mark-sollen"]')).toHaveCSS('z-index', '20')
+  await expect(page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')).toHaveAttribute('data-pose', 'standing')
+  await expect(page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')).toHaveAttribute('data-placement', 'standing-left')
+  await expect(page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')).toHaveAttribute('src', /iria-veres\.png$/)
+  await expect(page.locator('.social-npc-sprite[data-npc-id="mark-sollen"]')).toHaveAttribute('data-pose', 'seated')
+  await expect(page.locator('.social-npc-sprite[data-npc-id="mark-sollen"]')).toHaveAttribute('data-placement', 'seated-left')
+  await expect(page.locator('.social-npc-sprite[data-npc-id="mark-sollen"]')).toHaveAttribute('src', /mark-sollen-seated\.png$/)
   await page.waitForFunction(() => {
     const images = [...document.querySelectorAll('.social-stage img')] as HTMLImageElement[]
     return images.length > 0 && images.every(image => image.complete && image.naturalWidth > 0 && !image.hidden)
   })
   await page.screenshot({ path: 'test-results/visual/b8-layered-government-1440.png', fullPage: true, animations: 'disabled' })
+})
+
+test('government mirrors NPCs and uses the remaining seated and standing places', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0.999999 })
+  await page.goto(prototype)
+  await page.locator('[data-building="archive"]').click()
+  const iria = page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')
+  const mark = page.locator('.social-npc-sprite[data-npc-id="mark-sollen"]')
+  await expect(iria).toHaveAttribute('data-placement', 'seated-right')
+  await expect(iria).toHaveAttribute('data-pose', 'seated')
+  await expect(iria).toHaveAttribute('data-mirrored', 'true')
+  await expect(iria).toHaveCSS('transform', 'matrix(-1, 0, 0, 1, 0, 0)')
+  await expect(mark).toHaveAttribute('data-placement', 'standing-right')
+  await expect(mark).toHaveAttribute('data-pose', 'standing')
+  await expect(mark).toHaveAttribute('data-mirrored', 'true')
+  await expect(mark).toHaveAttribute('src', /mark-sollen\.png$/)
+  await expect(mark).toHaveCSS('transform', 'matrix(-1, 0, 0, 1, 0, 0)')
+  await page.waitForFunction(() => {
+    const images = [...document.querySelectorAll('.social-stage img')] as HTMLImageElement[]
+    return images.length > 0 && images.every(image => image.complete && image.naturalWidth > 0 && !image.hidden)
+  })
+  await page.screenshot({ path: 'test-results/visual/b8-layered-government-mirrored-1440.png', fullPage: true, animations: 'disabled' })
+})
+
+test('government rearranges on entry but stays fixed during dialogue', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0 })
+  await page.goto(prototype)
+  await page.locator('[data-building="archive"]').click()
+  const iria = page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')
+  await expect(iria).toHaveAttribute('data-placement', 'standing-left')
+
+  await page.evaluate(() => { Math.random = () => 0.999999 })
+  await page.locator('#popover .close').click()
+  await page.locator('.building[data-building="archive"]').click()
+  await expect(iria).toHaveAttribute('data-placement', 'seated-right')
+  const mark = page.locator('.social-npc-sprite[data-npc-id="mark-sollen"]')
+  await expect(mark).toHaveAttribute('data-placement', 'standing-right')
+
+  await page.evaluate(() => { Math.random = () => 0 })
+  await page.locator('[data-social-npc="mark-sollen"]').click()
+  await expect(iria).toHaveAttribute('data-placement', 'seated-right')
+  await expect(mark).toHaveAttribute('data-placement', 'standing-right')
+})
+
+test('government NPCs can be moved with right drag and keep their saved positions', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0 })
+  await page.goto(prototype)
+  await page.locator('[data-building="archive"]').click()
+  const hotspot = page.locator('[data-social-npc="iria-veres"]')
+  const box = (await hotspot.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 30, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  const saved = await page.evaluate(() => {
+    const raw = localStorage.getItem('b8:government-place-overrides:v1')
+    return raw ? JSON.parse(raw) : null
+  })
+  expect(saved).not.toBeNull()
+  expect(saved['standing-left'].x).toBeGreaterThan(10)
+  expect(saved['standing-left'].y).toBeGreaterThan(12)
+
+  await page.reload()
+  await page.locator('[data-building="archive"]').click()
+  const sprite = page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')
+  expect(Number.parseFloat(await sprite.evaluate(element => (element as HTMLElement).style.left))).toBeCloseTo(saved['standing-left'].x, 3)
+  expect(Number.parseFloat(await sprite.evaluate(element => (element as HTMLElement).style.top))).toBeCloseTo(saved['standing-left'].y, 3)
+})
+
+test('bar NPCs can be moved with right drag and keep their saved positions', async ({ page }) => {
+  await page.goto(prototype)
+  await page.locator('[data-building="bar"]').click()
+  const hotspot = page.locator('[data-social-npc="tirk"]')
+  const box = (await hotspot.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  const saved = await page.evaluate(() => {
+    const raw = localStorage.getItem('b8:bar-npc-overrides:v1')
+    return raw ? JSON.parse(raw) : null
+  })
+  expect(saved).not.toBeNull()
+  expect(saved.tirk.x).toBeGreaterThan(19)
+  expect(saved.tirk.y).toBeGreaterThan(28)
+
+  await page.reload()
+  await page.locator('[data-building="bar"]').click()
+  const sprite = page.locator('.social-npc-sprite[data-npc-id="tirk"]')
+  expect(Number.parseFloat(await sprite.evaluate(element => (element as HTMLElement).style.left))).toBeCloseTo(saved.tirk.x, 3)
+  expect(Number.parseFloat(await sprite.evaluate(element => (element as HTMLElement).style.top))).toBeCloseTo(saved.tirk.y, 3)
 })
 
 test('dialogue cards stay separate on desktop and flow below the scene on mobile', async ({ page }) => {

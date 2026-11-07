@@ -45,10 +45,12 @@
   position: relative;
   z-index: 30;
   display: flex;
-  max-width: calc(100vw - 32px);
+  width: calc(100% - 32px);
+  max-width: none;
   flex: 0 0 auto;
   align-self: center;
   align-items: stretch;
+  justify-content: space-between;
   gap: 5px;
   margin: 4px auto;
   padding: 5px;
@@ -87,7 +89,19 @@
   color: var(--accent-primary);
 }
 
+.utility-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  margin-left: auto;
+}
+
 .utility-links { display: flex; gap: 2px; }
+
+.utility-bar .utility-end-turn {
+  border-color: var(--accent-muted);
+  color: var(--accent-primary);
+}
 
 .radial-menu {
   position: fixed;
@@ -179,7 +193,8 @@
 
 @media (max-width: 850px) {
   .utility-bar { width: calc(100% - 20px); max-width: none; margin: 4px 10px; overflow-x: auto; }
-  .utility-links { flex: 1; justify-content: space-around; }
+  .utility-actions { flex: none; }
+  .utility-links { flex: none; justify-content: flex-start; }
   .utility-bar button { padding-inline: 7px; }
   .utility-bar .key { display: none; }
   .settings-layout { grid-template-columns: 1fr; }
