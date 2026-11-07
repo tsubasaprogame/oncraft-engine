@@ -20,6 +20,7 @@ include_directories(
 add_executable(oncraft-render-dx12 WIN32
     src/main.cpp
     src/net/BridgeClient.cpp
+    src/net/RenderCommand.cpp
     src/dx/Renderer.cpp
     src/scene/MeshFactory.cpp
     src/scene/OrbitCamera.cpp
@@ -35,6 +36,7 @@ target_link_libraries(oncraft-render-dx12 PRIVATE
     user32
     gdi32
     ws2_32
+    rpcrt4
 )
 
 # Debug by default
@@ -51,4 +53,17 @@ if(BUILD_TESTING)
         src/scene/OrbitCamera.cpp
     )
     add_test(NAME oncraft-dx12-scene-tests COMMAND oncraft-dx12-scene-tests)
+    add_executable(oncraft-dx12-protocol-tests
+        tests/protocol_tests.cpp
+        src/net/RenderCommand.cpp
+    )
+    target_link_libraries(oncraft-dx12-protocol-tests PRIVATE rpcrt4)
+    add_test(NAME oncraft-dx12-protocol-tests COMMAND oncraft-dx12-protocol-tests)
+    add_executable(oncraft-dx12-bridge-tests
+        tests/bridge_tests.cpp
+        src/net/BridgeClient.cpp
+        src/net/RenderCommand.cpp
+    )
+    target_link_libraries(oncraft-dx12-bridge-tests PRIVATE ws2_32 rpcrt4)
+    add_test(NAME oncraft-dx12-bridge-tests COMMAND oncraft-dx12-bridge-tests)
 endif()
