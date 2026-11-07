@@ -9,7 +9,7 @@
 window.b8PaletteStore = B8Palette.createPaletteStore()
 window.b8PaletteState = {
   playerRaceId: 'human',
-  planetRaceId: 'human',
+  planetRaceId: new URLSearchParams(location.search).get('race') === 'ksi' ? 'ksi' : 'human',
   settings: b8PaletteStore.load(),
 }
 window.refreshB8Palette = function (context) {
@@ -214,7 +214,7 @@ body{background:var(--bg);color:var(--ink)}
 .social-npc-label::after{position:absolute;top:100%;left:50%;width:1px;height:22px;background:linear-gradient(180deg,var(--accent),rgb(var(--accent-rgb)/.18));box-shadow:0 0 5px rgb(var(--accent-rgb)/.35);content:""}
 .social-npc-label.selected{border-color:var(--accent);color:var(--accent)}
 .social-dialogue{position:absolute;z-index:70;right:14px;bottom:14px;left:14px;display:grid;grid-auto-rows:140px;grid-template-columns:190px minmax(0,1fr) 250px;gap:10px;padding:0;border:0;background:transparent;pointer-events:none}
-.social-dialogue-card{position:relative;min-width:0;max-height:174px;padding:12px 14px;border:1px solid rgb(var(--accent-rgb)/.28);background:linear-gradient(145deg,rgb(13 25 39/.94),rgb(7 14 23/.9));box-shadow:0 12px 32px rgb(0 0 0/.34),inset 0 1px rgb(255 255 255/.035);backdrop-filter:blur(10px);pointer-events:auto}
+.social-dialogue-card{position:relative;min-width:0;max-height:174px;padding:12px 14px;border:1px solid rgb(var(--accent-rgb)/.28);background:linear-gradient(145deg,color-mix(in srgb,var(--panel) 94%,transparent),color-mix(in srgb,var(--scene-shade) 90%,transparent));box-shadow:0 12px 32px rgb(0 0 0/.34),inset 0 1px rgb(255 255 255/.035);backdrop-filter:blur(10px);pointer-events:auto}
 .social-card-label{display:block;margin-bottom:7px;color:var(--accent);font-size:8px;line-height:1.2;letter-spacing:.14em;text-transform:uppercase}
 .social-person{display:block;overflow:hidden}
 .social-person-main{display:flex;min-width:0;align-items:center;gap:11px}
@@ -230,6 +230,17 @@ body{background:var(--bg);color:var(--ink)}
 @media(max-width:1100px){.social-dialogue{grid-template-columns:160px minmax(0,1fr) 220px;gap:8px}.social-dialogue-card{padding:11px}}
 @media(max-width:700px){.social-scene{overflow-y:auto}.social-stage{min-height:240px;flex:0 0 48%}.social-dialogue{position:static;display:flex;flex:0 0 auto;padding:10px;overflow:visible;flex-direction:column;gap:8px;pointer-events:auto}.social-dialogue-card{max-height:none}.social-conversation{overflow:visible}.social-actions{display:block}.social-answer-list{max-height:none;overflow:visible}.social-person-main{align-items:center}}
 @media(prefers-reduced-motion:reduce){.social-dialogue-card{backdrop-filter:none}}
+/* B8 · компактные окна без повторяющихся заголовков: место живёт в верхней цепочке. */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.system-place{color:var(--accent)!important}.frame.compact-panel-open .system{visibility:visible!important}
+.popover.compact-panel{border-radius:0}
+.compact-close{position:absolute;z-index:40;top:8px;right:8px;background:color-mix(in srgb,var(--panel) 88%,transparent)}
+.compact-panel.galaxy-pos .galaxy-toolbar{padding-right:34px}
+.equipment-grid-pos .pop-body{height:100%}.equipment-grid{height:100%;grid-template-rows:repeat(3,minmax(112px,1fr))}
+@keyframes compact-panel-appear{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@media(min-width:701px){.popover.compact-panel{top:52px;right:0;bottom:146px;left:0;z-index:22;max-height:calc(100% - 198px);margin:auto;transform:none;animation:compact-panel-appear .16s ease-out}.popover.compact-panel:is(.utility-pos,.inventory-pos,.galaxy-pos,.ship-pos){height:fit-content}}
+@media(max-width:700px){.compact-close{top:6px;right:6px}.system-place{max-width:38vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(prefers-reduced-motion:reduce){.popover.compact-panel{animation:none}}
 </style>
 </head>
 <body>
@@ -250,7 +261,7 @@ body{background:var(--bg);color:var(--ink)}
 <main class="page">
 <header class="head"><div><h1><span>B8</span> · Командный центр</h1><p>Город, здания и основные разделы игры — в компактных панелях одного стиля.</p></div><div class="note">Панели стали шире · Esc закрывает любую из них</div></header>
 <div class="frame">
-  <div class="top"><div class="system"><strong>Земля</strong><span>/ столичный сектор</span></div><div class="resources"><span>₡ <b>12 480</b></span><span>ТРЮМ <b id="resource-inventory">22 / 24</b></span><span>ХОД <b id="turn-value">128</b></span></div></div>
+  <div class="top"><div class="system"><strong>Земля</strong><span>/ столичный сектор</span><span id="system-place" class="system-place hidden"></span></div><div class="resources"><span>₡ <b>12 480</b></span><span>ТРЮМ <b id="resource-inventory">22 / 24</b></span><span>ХОД <b id="turn-value">128</b></span></div></div>
   <div id="city-scene" class="city-scene">
     <img class="city-art city-art-generated" src="assets/b8-city-isometric.jpg" alt="Объёмный город: космопорт, ангар, рынок, бар и правительство" draggable="false">
     <svg class="city-art" style="display:none" viewBox="0 0 1400 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -259,11 +270,11 @@ body{background:var(--bg);color:var(--ink)}
       <g><path d="M235 480L280 335h140l45 145Z" fill="url(#metal)"/><path d="M283 465l22-105h90l25 105Z" fill="#14251f"/><path d="M318 465v-72h62v72" fill="var(--accent)" opacity=".12"/><path d="M265 350h170" stroke="#a6b69d" stroke-opacity=".45" stroke-width="4"/><path d="M302 333l20-62h55l20 62" fill="#33473c"/><path d="M337 271v-60" stroke="#83917e" stroke-width="5"/><circle cx="337" cy="208" r="7" fill="var(--accent)" opacity=".8" filter="url(#glow)"/></g><g><path d="M510 520v-115l70-45 70 45v115Z" fill="url(#glass)"/><path d="M535 520v-95l45-28 45 28v95Z" fill="#12231c"/><path d="M550 435h60M550 452h60M550 469h60" stroke="#91a58b" stroke-opacity=".3" stroke-width="3"/><path d="M506 405l74-49 74 49" fill="none" stroke="#7f9180" stroke-width="4"/></g><g><path d="M755 470q0-145 125-145t125 145Z" fill="url(#glass)"/><path d="M780 465q5-110 100-110t100 110" fill="#1a2c24"/><path d="M880 330v135M815 365l65 100 65-100M780 405h200" stroke="#7c9480" stroke-opacity=".38" stroke-width="3"/><ellipse cx="880" cy="470" rx="145" ry="18" fill="#111e17"/><path d="M770 470h220" stroke="var(--accent)" stroke-opacity=".45" stroke-width="3"/></g><g><path d="M1030 525V395h105v130Z" fill="#28392f"/><path d="M1045 410h75v55h-75Z" fill="#d3b56d" opacity=".16"/><path d="M1045 475h75" stroke="#d3b56d" stroke-opacity=".45" stroke-width="3"/><path d="M1018 395h130l-15-25h-100Z" fill="#53604d"/><circle cx="1082" cy="385" r="5" fill="#d9c47b" filter="url(#glow)"/></g><g><path d="M1170 430l30-190 30 190Z" fill="url(#metal)"/><path d="M1190 430l10-245 10 245Z" fill="#354b40"/><path d="M1160 430h80l25 55h-130Z" fill="#26382e"/><path d="M1200 190v-55" stroke="#9aab94" stroke-width="3"/><path d="M1199 230v130" stroke="var(--accent)" stroke-opacity=".45" stroke-width="3" filter="url(#glow)"/></g><g fill="#101b14"><path d="M0 620l180-70 160 45 170-35 150 70 210-50 190 50 170-65 170 45v90H0Z"/></g><g stroke="var(--accent)" stroke-opacity=".22"><path d="M90 625h190M680 640h210M1090 610h150"/><path d="M460 600h70M1260 655h90"/></g>
     </svg>
     <div class="city-shade"></div>
-    <button class="city-hotspot" data-hotspot="spaceport" aria-label="Открыть космопорт — здание на панораме" onclick="openBuilding('spaceport')"></button>
-    <button class="city-hotspot" data-hotspot="equipment" aria-label="Открыть магазин оборудования — здание на панораме" onclick="openBuilding('equipment')"></button>
-    <button class="city-hotspot" data-hotspot="market" aria-label="Открыть товарный рынок — здание на панораме" onclick="openBuilding('market')"></button>
-    <button class="city-hotspot" data-hotspot="bar" aria-label="Открыть бар «Дальний причал» — здание на панораме" onclick="openBuilding('bar')"></button>
-    <button class="city-hotspot" data-hotspot="archive" aria-label="Открыть правительство — здание на панораме" onclick="openBuilding('archive')"></button>
+    <button class="city-hotspot" data-hotspot="spaceport" aria-label="Открыть космопорт — здание на панораме" onclick="toggleBuilding('spaceport')"></button>
+    <button class="city-hotspot" data-hotspot="equipment" aria-label="Открыть магазин оборудования — здание на панораме" onclick="toggleBuilding('equipment')"></button>
+    <button class="city-hotspot" data-hotspot="market" aria-label="Открыть товарный рынок — здание на панораме" onclick="toggleBuilding('market')"></button>
+    <button class="city-hotspot" data-hotspot="bar" aria-label="Открыть бар «Дальний причал» — здание на панораме" onclick="toggleBuilding('bar')"></button>
+    <button class="city-hotspot" data-hotspot="archive" aria-label="Открыть правительство — здание на панораме" onclick="toggleBuilding('archive')"></button>
     <svg id="city-connector" class="city-connector" aria-hidden="true">
       <path id="city-connector-path" class="city-connector-path" pathLength="1" d=""></path>
       <g id="city-connector-target" class="city-connector-target">
@@ -273,12 +284,12 @@ body{background:var(--bg);color:var(--ink)}
       </g>
     </svg>
     <nav class="city-dock" aria-label="Здания столичного сектора">
-      <button class="building spaceport" data-building="spaceport" onclick="openBuilding('spaceport')">Космопорт <small>корабль и вылет</small></button>
-      <button class="building equipment" data-building="equipment" onclick="openBuilding('equipment')">Оборудование <small>модули</small></button>
-      <button class="building market" data-building="market" onclick="openBuilding('market')">Товарный рынок <small>торговля</small></button>
-      <button class="building bar" data-building="bar" onclick="openBuilding('bar')">Бар «Дальний причал» <small>пилоты и слухи</small></button>
-      <button class="building archive" data-building="archive" onclick="openBuilding('archive')">Правительство <small>Дома и репутация</small></button>
-      <button class="building residents" data-building="residents" onclick="openBuilding('residents')">Жители <small>контакты планеты</small></button>
+      <button class="building spaceport" data-building="spaceport" onclick="toggleBuilding('spaceport')">Космопорт <small>корабль и вылет</small></button>
+      <button class="building equipment" data-building="equipment" onclick="toggleBuilding('equipment')">Оборудование <small>модули</small></button>
+      <button class="building market" data-building="market" onclick="toggleBuilding('market')">Товарный рынок <small>торговля</small></button>
+      <button class="building bar" data-building="bar" onclick="toggleBuilding('bar')">Бар «Дальний причал» <small>пилоты и слухи</small></button>
+      <button class="building archive" data-building="archive" onclick="toggleBuilding('archive')">Правительство <small>Дома и репутация</small></button>
+      <button class="building residents" data-building="residents" onclick="toggleBuilding('residents')">Жители <small>контакты планеты</small></button>
     </nav>
   </div>
   <div id="space-scene" class="space-scene hidden" aria-label="Космос, окрестности Земли">
@@ -326,7 +337,7 @@ body{background:var(--bg);color:var(--ink)}
   <div id="modal-shade" class="modal-shade hidden" onclick="closeBuilding()"></div><section id="popover" class="popover hidden" aria-modal="true" role="dialog"></section>
   <div id="radial-menu" class="radial-menu hidden" role="dialog" aria-modal="true" aria-label="Меню игры"><div class="radial-shell"><div class="radial-core">OC</div><button class="radial-action" data-radial-action="continue" style="--x:0px;--y:-130px" onclick="closeRadialMenu()">Продолжить<small>Esc</small></button><button class="radial-action" data-radial-action="save" style="--x:124px;--y:-40px" onclick="radialStub('Макет сохранения игры')">Сохранить<small>текущий ход 128</small></button><button class="radial-action" data-radial-action="load" style="--x:76px;--y:105px" onclick="radialStub('Макет загрузки игры')">Загрузить<small>слоты сохранений</small></button><button class="radial-action" data-radial-action="settings" style="--x:-76px;--y:105px" onclick="openSettingsFromRadial()">Настройки<small>интерфейс · графика · звук</small></button><button class="radial-action" data-radial-action="exit" style="--x:-124px;--y:-40px" onclick="radialStub('Макет выхода в главное меню')">Выйти<small>в главное меню</small></button></div><div class="radial-caption">МЕНЮ ИГРЫ · ESC — ЗАКРЫТЬ</div></div>
   <div id="toast" class="toast hidden"></div>
-  <div class="city-bottom"><div class="location-status"><button class="menu-launcher" data-menu-launcher onclick="openRadialMenu()" aria-label="Открыть меню игры"><span class="menu-launcher-icon" aria-hidden="true">◈</span><span>Меню</span><span class="key">Esc</span></button></div><nav class="utilities" aria-label="Основные разделы"><button class="utility icon-button" data-utility="news" data-tooltip="Новости" aria-label="Новости" onclick="openBuilding('news')"><svg class="utility-svg"><use href="#i-news"/></svg></button><button class="utility icon-button" data-utility="search" data-tooltip="Поиск и заметки · /" aria-label="Поиск и заметки" onclick="openBuilding('search')"><svg class="utility-svg"><use href="#i-search"/></svg></button><button class="utility icon-button" data-utility="ship" data-tooltip="Корабль" aria-label="Корабль" onclick="openBuilding('ship')"><svg class="utility-svg"><use href="#i-ship"/></svg></button><button class="utility icon-button" data-utility="pilots" data-tooltip="Пилоты · NPC и кооператив" aria-label="Пилоты" onclick="openBuilding('pilots')"><svg class="utility-svg"><use href="#i-pilots"/></svg></button><button class="utility icon-button" data-utility="inventory" data-tooltip="Инвентарь · I" aria-label="Инвентарь" onclick="openBuilding('inventory')"><svg class="utility-svg"><use href="#i-inventory"/></svg></button><button class="utility icon-button" data-utility="journal" data-tooltip="Журнал · J" aria-label="Журнал" onclick="openBuilding('journal')"><svg class="utility-svg"><use href="#i-journal"/></svg></button><button class="utility icon-button" data-utility="favorites" data-tooltip="Избранное · сохранённые находки" aria-label="Избранное" onclick="openBuilding('favorites')"><svg class="utility-svg"><use href="#i-favorites"/></svg></button><button class="utility icon-button hidden" data-space-only data-utility="scanner" data-tooltip="Сканер · наведите на объект" aria-label="Сканер" onclick="scanSpaceTarget()"><svg class="utility-svg"><use href="#i-scanner"/></svg></button><button class="utility icon-button hidden" data-space-only data-utility="talk" data-tooltip="Переговоры · наведите на корабль" aria-label="Переговоры" onclick="talkToTarget()"><svg class="utility-svg"><use href="#i-talk"/></svg></button><button id="weapon-utility" class="utility icon-button hidden" data-space-only data-utility="weapons" data-tooltip="Оружие · W" aria-label="Оружие" onclick="toggleWeaponPanel()"><svg class="utility-svg"><use href="#i-weapons"/></svg></button><button class="utility icon-button" data-utility="replay" data-tooltip="Реплей" aria-label="Реплей" onclick="radialStub('Макет реплея последнего боя')"><svg class="utility-svg"><use href="#i-replay"/></svg></button><button class="utility icon-button" data-utility="galaxy" data-tooltip="Галактика · M" aria-label="Галактика" onclick="openBuilding('galaxy')"><svg class="utility-svg"><use href="#i-galaxy"/></svg></button></nav><div class="flight-actions"><button id="turn-action" class="skip-turn" onclick="skipTurn()">Пропустить ход <span>+1</span></button><button id="context-action" class="takeoff" onclick="enterSpace()">На орбиту ↑</button></div></div>
+  <div class="city-bottom"><div class="location-status"><button class="menu-launcher" data-menu-launcher onclick="toggleRadialMenu()" aria-label="Открыть или закрыть меню игры" aria-controls="radial-menu" aria-expanded="false"><span class="menu-launcher-icon" aria-hidden="true">◈</span><span>Меню</span><span class="key">Esc</span></button></div><nav class="utilities" aria-label="Основные разделы"><button class="utility icon-button" data-utility="news" data-tooltip="Новости" aria-label="Новости" onclick="togglePanel('news')"><svg class="utility-svg"><use href="#i-news"/></svg></button><button class="utility icon-button" data-utility="search" data-tooltip="Поиск и заметки · /" aria-label="Поиск и заметки" onclick="togglePanel('search')"><svg class="utility-svg"><use href="#i-search"/></svg></button><button class="utility icon-button" data-utility="ship" data-tooltip="Корабль" aria-label="Корабль" onclick="togglePanel('ship')"><svg class="utility-svg"><use href="#i-ship"/></svg></button><button class="utility icon-button" data-utility="pilots" data-tooltip="Пилоты · NPC и кооператив" aria-label="Пилоты" onclick="togglePanel('pilots')"><svg class="utility-svg"><use href="#i-pilots"/></svg></button><button class="utility icon-button" data-utility="inventory" data-tooltip="Инвентарь · I" aria-label="Инвентарь" onclick="togglePanel('inventory')"><svg class="utility-svg"><use href="#i-inventory"/></svg></button><button class="utility icon-button" data-utility="journal" data-tooltip="Журнал · J" aria-label="Журнал" onclick="togglePanel('journal')"><svg class="utility-svg"><use href="#i-journal"/></svg></button><button class="utility icon-button" data-utility="favorites" data-tooltip="Избранное · сохранённые находки" aria-label="Избранное" onclick="togglePanel('favorites')"><svg class="utility-svg"><use href="#i-favorites"/></svg></button><button class="utility icon-button hidden" data-space-only data-utility="scanner" data-tooltip="Сканер · наведите на объект" aria-label="Сканер" onclick="scanSpaceTarget()"><svg class="utility-svg"><use href="#i-scanner"/></svg></button><button class="utility icon-button hidden" data-space-only data-utility="talk" data-tooltip="Переговоры · наведите на корабль" aria-label="Переговоры" onclick="talkToTarget()"><svg class="utility-svg"><use href="#i-talk"/></svg></button><button id="weapon-utility" class="utility icon-button hidden" data-space-only data-utility="weapons" data-tooltip="Оружие · W" aria-label="Оружие" onclick="toggleWeaponPanel()"><svg class="utility-svg"><use href="#i-weapons"/></svg></button><button class="utility icon-button" data-utility="replay" data-tooltip="Реплей" aria-label="Реплей" onclick="radialStub('Макет реплея последнего боя')"><svg class="utility-svg"><use href="#i-replay"/></svg></button><button class="utility icon-button" data-utility="galaxy" data-tooltip="Галактика · M" aria-label="Галактика" onclick="togglePanel('galaxy')"><svg class="utility-svg"><use href="#i-galaxy"/></svg></button></nav><div class="flight-actions"><button id="turn-action" class="skip-turn" onclick="skipTurn()">Пропустить ход <span>+1</span></button><button id="context-action" class="takeoff" onclick="enterSpace()">На орбиту ↑</button></div></div>
 </div>
 <div class="approval option" data-choice="city-command-center-v8" onclick="toggleSelect(this)"><span>15 разных 3D-модулей для любого корабля · красный цвет — только нехватка кредитов.</span><strong>Принять B8 за основу →</strong></div>
 </main>
@@ -775,17 +786,23 @@ function settingsPanel(){
  return `<div class="settings-layout" id="settings-panel"><aside class="settings-tabs" aria-label="Разделы настроек"><button class="settings-tab active" data-settings-tab="general" onclick="switchSettingsTab('general')">Общие</button><button class="settings-tab" data-settings-tab="graphics" onclick="switchSettingsTab('graphics')">Графика</button><button class="settings-tab" data-settings-tab="audio" onclick="switchSettingsTab('audio')">Звук</button></aside><div><section class="settings-section" id="settings-general"><h3>Интерфейс</h3><p class="settings-intro">Только параметры, влияющие на читаемость и комфорт.</p>${paletteSettingGroup('space')}${paletteSettingGroup('planet')}<label class="settings-row" data-setting="ui-scale"><span>Масштаб интерфейса<small>Единый размер панелей и текста</small></span><select><option>90%</option><option selected>100%</option><option>110%</option><option>125%</option></select></label><label class="settings-row" data-setting="hints"><span>Игровые подсказки<small>Короткие подсказки у новых действий</small></span><input class="settings-check" type="checkbox" checked></label><label class="settings-row" data-setting="reduced-motion"><span>Уменьшить анимацию<small>Без перелётов и пульсации интерфейса</small></span><input class="settings-check" type="checkbox"></label></section><section class="settings-section hidden" id="settings-graphics"><h3>Графика</h3><p class="settings-intro">Эффекты объединены в пресеты, без десятков отдельных переключателей.</p><label class="settings-row" data-setting="display-mode"><span>Режим экрана</span><select><option selected>Полноэкранный</option><option>Оконный</option></select></label><label class="settings-row" data-setting="resolution"><span>Разрешение</span><select><option selected>Авто</option><option>1920 × 1080</option><option>1600 × 900</option><option>1280 × 720</option></select></label><label class="settings-row" data-setting="quality"><span>Качество графики<small>Фоны, частицы и эффекты одним пресетом</small></span><select><option>Низкое</option><option selected>Среднее</option><option>Высокое</option></select></label><label class="settings-row" data-setting="vsync"><span>Вертикальная синхронизация</span><input class="settings-check" type="checkbox" checked></label><label class="settings-row" data-setting="brightness"><span>Яркость</span><input type="range" min="50" max="150" value="100"></label></section><section class="settings-section hidden" id="settings-audio"><h3>Звук</h3><p class="settings-intro">Три независимых уровня вместо отдельных переключателей для каждой локации.</p><label class="settings-row" data-setting="master-volume"><span>Общая громкость</span><input type="range" min="0" max="100" value="80"></label><label class="settings-row" data-setting="music-volume"><span>Музыка</span><input type="range" min="0" max="100" value="65"></label><label class="settings-row" data-setting="effects-volume"><span>Эффекты и интерфейс</span><input type="range" min="0" max="100" value="85"></label></section></div></div>`;
 }
 function switchSettingsTab(id){document.querySelectorAll('.settings-section').forEach(section=>section.classList.toggle('hidden',section.id!=='settings-'+id));document.querySelectorAll('[data-settings-tab]').forEach(button=>button.classList.toggle('active',button.dataset.settingsTab===id));}
-function openRadialMenu(){closeWeaponPanel();if(!panel.classList.contains('hidden'))closeBuilding();document.getElementById('radial-menu').classList.remove('hidden');document.querySelector('[data-radial-action="continue"]').focus();}
-function closeRadialMenu(){document.getElementById('radial-menu').classList.add('hidden');}
+function openRadialMenu(){closeWeaponPanel();if(!panel.classList.contains('hidden'))closeBuilding();document.getElementById('radial-menu').classList.remove('hidden');document.querySelector('[data-menu-launcher]').setAttribute('aria-expanded','true');document.querySelector('[data-radial-action="continue"]').focus();}
+function closeRadialMenu(){document.getElementById('radial-menu').classList.add('hidden');document.querySelector('[data-menu-launcher]').setAttribute('aria-expanded','false');}
+function toggleRadialMenu(){if(document.getElementById('radial-menu').classList.contains('hidden'))openRadialMenu();else closeRadialMenu();}
 function radialStub(message){closeRadialMenu();showToast(message);}
 function openSettingsFromRadial(){closeRadialMenu();openBuilding('settings');}
+const raceQuery=new URLSearchParams(location.search),selectedRaceId=raceQuery.get('race')==='ksi'?'ksi':'human',selectedLayoutCode=raceQuery.get('layout')||'8V';
+document.documentElement.dataset.raceId=selectedRaceId;document.documentElement.dataset.layoutCode=selectedLayoutCode;
+const raceCityImages={human:'assets/b8-city-isometric.jpg',ksi:'assets/procedural/planets/habitable/earth-capital-v1/ksi.png'};
+document.querySelector('.city-art-generated').src=raceCityImages[selectedRaceId];
+function racePositionKey(key){return selectedRaceId==='human'?key:`${key}:${selectedRaceId}`;}
 const governmentPlaces=[
  {placement:'standing-left',pose:'standing',x:10,y:12,w:17,h:65},
  {placement:'seated-left',pose:'seated',x:34,y:20,w:17,h:57},
  {placement:'standing-right',pose:'standing',x:76,y:12,w:17,h:65},
  {placement:'seated-right',pose:'seated',x:57,y:20,w:17,h:57}
 ];
-const governmentPositionKey='b8:government-place-overrides:v1',barPositionKey='b8:bar-npc-overrides:v1';
+const governmentPositionKey=racePositionKey('b8:government-place-overrides:v1'),barPositionKey=racePositionKey('b8:bar-npc-overrides:v1');
 function positionOverrides(key){
  try{return JSON.parse(localStorage.getItem(key)||'{}');}catch{return {};}
 }
@@ -842,8 +859,26 @@ const socialScenes={
   {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors-seated.png',depth:40,pose:'seated',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:68,y:27,w:22,h:50,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
  ]}
 };
+const ksiRacePack={
+ archive:{
+  image:'assets/procedural/venues/ksi/government/earth-capital-v1.png',alt:'Долговая книга Кси · зал обязательств',
+  layers:[{id:'government-table-front',image:'assets/procedural/venues/ksi/government/table-front.png',depth:30,x:0,y:0,w:100,h:100}],
+  npcs:[{id:'tirk-ledger',name:'Тирк',role:'Кси · хранитель долговой книги',glyph:'Т',standingSprite:'assets/procedural/npc/ksi/tirk.png',seatedSprite:'assets/procedural/npc/ksi/tirk-seated.png',depth:20,quote:'«Твой долг уже имеет цену. Твоя цена — отдельный вопрос»',actions:[{id:'ledger-terms',label:'Уточнить условия долга',reply:'«Долг будет записан честно. Цену обсудим отдельно»'}]}]
+ },
+ bar:{
+  image:'assets/procedural/venues/ksi/bar/earth-capital-v1.png',alt:'Бар Кси · зелёное освещение и долговые связи',
+  layers:[{id:'bar-counter-front',image:'assets/procedural/venues/ksi/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
+  bartender:{name:'Шшеин',role:'Кси · бармен долговой книги',glyph:'Ш',sprite:'assets/procedural/npc/ksi/shshein.png',standingSprite:'assets/procedural/npc/ksi/shshein.png',seatedSprite:'assets/procedural/npc/ksi/shshein-seated.png',quote:'«Выпивка не долг. Но одолжение может им стать»'}
+ }
+};
+if(selectedRaceId==='ksi'){
+ socialScenes.archive={...socialScenes.archive,...ksiRacePack.archive,npcs:randomizeGovernmentNpcs(ksiRacePack.archive.npcs)};
+ socialScenes.bar={...socialScenes.bar,...ksiRacePack.bar,npcs:socialScenes.bar.npcs.map(npc=>npc.id==='barkeeper'?{...npc,...ksiRacePack.bar.bartender}:npc)};
+ const archiveDock=document.querySelector('.city-dock [data-building="archive"]');archiveDock.innerHTML='Долговая книга <small>долг и обязательства</small>';
+ document.querySelector('.city-hotspot[data-hotspot="archive"]').setAttribute('aria-label','Открыть долговую книгу — здание на панораме');
+}
 for(const npc of socialScenes.bar.npcs)Object.assign(npc,positionOverrides(barPositionKey)[npc.id]||{});
-const socialState={archive:{selected:'iria-veres',quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
+const socialState={archive:{selected:socialScenes.archive.npcs[0].id,quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
 function selectSocialNpc(sceneId,npcId){const scene=socialScenes[sceneId];if(!scene||!scene.npcs.some(npc=>npc.id===npcId))return;socialState[sceneId]={selected:npcId,quote:'',notice:''};openBuilding(sceneId);}
 function deliverArchivePackage(){const item=shipInventory.find(candidate=>candidate.id==='data-package'),state=socialState.archive;state.quote='';if(!item){state.notice='Пакет данных не найден в трюме · задание не изменено';openBuilding('archive');return;}item.count-=1;if(!item.count)shipInventory.splice(shipInventory.indexOf(item),1);completeJournalQuest('quiet-channel');journalState.selected='quiet-channel';state.notice='Пакет данных передан · задание «Тихий канал» завершено';openBuilding('archive');showToast('Тихий канал · задание завершено');}
 function socialAction(sceneId,actionId){const scene=socialScenes[sceneId],state=socialState[sceneId];if(!scene||!state)return;const npc=scene.npcs.find(item=>item.id===state.selected),action=npc?.actions.find(item=>item.id===actionId);if(!action)return;if(sceneId==='archive'&&actionId==='deliver-package'){deliverArchivePackage();return;}state.quote=action.reply||'';state.notice='';if(actionId==='accept-work'){activateJournalQuest('escort-vega');journalState.selected='escort-vega';state.notice='Сопровождение до Веги · контракт активен в журнале · повторный приём не создаёт дубликат';}if(actionId==='hear-vega'){activateJournalQuest('vega-signal');journalState.selected='vega-signal';state.notice='Сигнал над Вегой · ветка отмечена в журнале';}openBuilding(sceneId);}
@@ -899,14 +934,29 @@ const configs={
  news:{title:'Новости Содружества',pos:'utility-pos',eyebrow:'Информационная сеть · ход 128',body:()=>newsPanel(),footer:'3 сводки · ☆ — сохранить с метаданными'},
  search:{title:'Поиск',pos:'search-pos',eyebrow:'Город · корабль · галактика',body:()=>`<div class="search-box"><span>⌕</span><input id="search-input" aria-label="Поиск" placeholder="Место, система или раздел…" oninput="renderSearch(this.value)"><span class="key">/</span></div><div id="search-results" class="search-results"></div>`,footer:'Прокрутка результатов · ☆ — в избранное'},
  favorites:{title:'Избранное',pos:'utility-pos',eyebrow:'Сохранённые находки и их источники',body:()=>favoritesPanel(),footer:'Метаданные: источник, место, ход и описание'},
- ship:{title:'«Заводной»',pos:'ship-pos',bare:true,body:()=>`<div class="ship-summary"><span>Корпус<b>${portState.hull} / 100</b></span><span>Броня<b>12</b></span><span>Реактор<b id="ship-summary-reactor">${powerUsed()} / 24</b></span><span>Трюм<b>${shipInventory.length} / ${shipInventoryLimit}</b></span><span>Масса<b>${inventoryMass(shipInventory).toLocaleString('ru-RU')} / ${SHIP_MASS_LIMIT}</b></span><span>Скорость<b>${portState.modulesDamaged?218:240}</b></span><button class="close summary-close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>${shipCommand()}`,footer:'7 установленных · 1 свободный · 1 закрытый · броня только у корпуса'},
+ ship:{title:'«Заводной»',pos:'ship-pos',bare:true,body:()=>`<div class="ship-summary"><span>Корпус<b>${portState.hull} / 100</b></span><span>Броня<b>12</b></span><span>Реактор<b id="ship-summary-reactor">${powerUsed()} / 24</b></span><span>Трюм<b>${shipInventory.length} / ${shipInventoryLimit}</b></span><span>Масса<b>${inventoryMass(shipInventory).toLocaleString('ru-RU')} / ${SHIP_MASS_LIMIT}</b></span><span>Скорость<b>${portState.modulesDamaged?218:240}</b></span></div>${shipCommand()}`,footer:'7 установленных · 1 свободный · 1 закрытый · броня только у корпуса'},
  pilots:{title:'Пилоты',pos:'pilots-pos',eyebrow:'Рейтинг · контакты · кооператив',body:()=>pilotsPanel(),footer:'5 пилотов · общие задания и прогресс группы'},
  inventory:{title:'Трюм и хранилище',pos:'inventory-pos',eyebrow:'Корабль и планета · общий инвентарь',body:()=>storageInventoryPanel(),footer:''},
  galaxy:{title:'Галактическая карта',pos:'galaxy-pos',eyebrow:'Ближние системы · текущий маршрут',body:()=>galaxyPanel(),footer:'5 известных систем · ПКМ — вращение · ⌖ — миссии'},
  settings:{title:'Настройки',pos:'settings-pos',eyebrow:'Интерфейс · выбор палитры сохраняется',body:()=>settingsPanel(),footer:'Космос и планеты настраиваются независимо'}
 };
-function openBuilding(id){if(id==='archive'&&(panel.classList.contains('hidden')||!panel.classList.contains('archive-pos')))socialScenes.archive.npcs=randomizeGovernmentNpcs(socialScenes.archive.npcs);markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();stopEquipmentScene();hidePortTooltip();syncInventoryResource();const cfg=configs[id];panel.className='popover '+cfg.pos+(cfg.bare?' bare':'');const head=cfg.bare?'':`<div class="pop-head"><div><div class="eyebrow">${cfg.eyebrow}</div><h2>${cfg.title}</h2></div><button class="close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>`;panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div>${cfg.footer?`<div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`:''}`;shade.classList.remove('hidden');document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();}
-function closeBuilding(){clearCityActive();closeWeaponPanel();hidePortTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');shade.classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));}
+if(selectedRaceId==='ksi'){configs.archive.title='Долговая книга';configs.archive.eyebrow='Кси · долг и обязательства';}
+const compactPanelIds=new Set(['spaceport','equipment','market','bar','archive','residents','news','search','favorites','ship','pilots','inventory','journal','galaxy','settings']);
+function openBuilding(id){
+ const isCompact=compactPanelIds.has(id);
+ if(id==='archive'&&(panel.classList.contains('hidden')||!panel.classList.contains('archive-pos')))socialScenes.archive.npcs=randomizeGovernmentNpcs(socialScenes.archive.npcs);
+ markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();stopEquipmentScene();hidePortTooltip();syncInventoryResource();
+ const cfg=configs[id];panel.className='popover '+cfg.pos+(cfg.bare?' bare':'')+(isCompact?' compact-panel':'');panel.dataset.panelId=id;panel.setAttribute('aria-label',cfg.title);
+ const head=isCompact?`<h2 class="sr-only">${cfg.title}</h2><button class="close compact-close" aria-label="Закрыть" onclick="closeBuilding()">×</button>`:`<div class="pop-head"><div><div class="eyebrow">${cfg.eyebrow}</div><h2>${cfg.title}</h2></div><button class="close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>`;
+ panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div>${!isCompact&&cfg.footer?`<div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`:''}`;
+ shade.classList.remove('hidden');document.querySelector('.frame').classList.toggle('compact-panel-open',isCompact);
+ const systemPlace=document.getElementById('system-place');systemPlace.textContent=isCompact?`/ ${cfg.title}`:'';systemPlace.classList.toggle('hidden',!isCompact);
+ document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));
+ if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();
+}
+function togglePanel(id){if(!panel.classList.contains('hidden')&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);}
+function toggleBuilding(id){citySuppressedBuilding='';if(!panel.classList.contains('hidden')&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);const connector=document.getElementById('city-connector');connector.dataset.pinned=id;setCityActive(id);}
+function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));}
 function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.classList.remove('hidden');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>t.classList.add('hidden'),4200);}
 function diagnostics(){document.getElementById('panel-notice').textContent='Диагностика завершена · повреждений модулей нет';}
 function comparison(){const m=modules[selectedModule];return `<div class="compare"><div class="compare-row"><span></span><span class="old">Сейчас</span><span class="new">Новый</span></div><div class="compare-row"><span>${m[4]}</span><b class="old">${m[5]}</b><b class="new">${m[6]}</b></div></div>`;}
@@ -934,9 +984,10 @@ function selectSystem(id){
  selectedSystem=id;document.querySelectorAll('.star-node').forEach(node=>node.classList.toggle('selected',node.dataset.system===id));document.getElementById('system-name').textContent=system.name;document.getElementById('system-description').textContent=system.description;updateGalaxyRouteVisual();
  if(galaxyView==='3d')drawGalaxy3d();else renderGalaxyMissionMarker();flyGalaxyCameraTo(id);
 }
-let cityActiveBuilding='',cityConnectorFrame=0;
-function clearCityActive(id){
+let cityActiveBuilding='',citySuppressedBuilding='',cityConnectorFrame=0;
+function clearCityActive(id,force=false){
  const connector=document.getElementById('city-connector');if(id&&connector.dataset.active!==id)return;
+ const pinned=connector.dataset.pinned;if(!force&&pinned){if(cityActiveBuilding!==pinned)setCityActive(pinned);return;}
  cityActiveBuilding='';cancelAnimationFrame(cityConnectorFrame);connector.classList.remove('visible');connector.removeAttribute('data-active');
  document.querySelectorAll('.building.city-active,.city-hotspot.city-active').forEach(element=>element.classList.remove('city-active'));
 }
@@ -948,6 +999,7 @@ function positionArchiveHotspot(){
  hotspot.style.left=`${offsetX+width*.73}px`;hotspot.style.top=`${offsetY+height*.06}px`;hotspot.style.width=`${width*.18}px`;hotspot.style.height=`${height*.54}px`;
 }
 function setCityActive(id){
+ if(citySuppressedBuilding===id)return;
  const scene=document.getElementById('city-scene'),connector=document.getElementById('city-connector'),path=document.getElementById('city-connector-path'),target=document.getElementById('city-connector-target');
  const label=scene.querySelector(`.building[data-building="${id}"]`),hotspot=scene.querySelector(`.city-hotspot[data-hotspot="${id}"]`);if(!label||!hotspot)return;
  if(id==='archive')positionArchiveHotspot();
@@ -961,8 +1013,8 @@ function setCityActive(id){
 }
 document.querySelectorAll('.building[data-building],.city-hotspot[data-hotspot]').forEach(element=>{
  const id=element.dataset.building||element.dataset.hotspot;
- element.addEventListener('pointerenter',()=>setCityActive(id));element.addEventListener('focus',()=>setCityActive(id));
- element.addEventListener('pointerleave',()=>clearCityActive(id));element.addEventListener('blur',()=>clearCityActive(id));
+ element.addEventListener('pointerenter',()=>setCityActive(id));element.addEventListener('focus',()=>{citySuppressedBuilding='';setCityActive(id);});
+ element.addEventListener('pointerleave',()=>{if(citySuppressedBuilding===id)citySuppressedBuilding='';clearCityActive(id);});element.addEventListener('blur',()=>clearCityActive(id));
 });
 const cityImage=document.querySelector('.city-art-generated');if(cityImage.complete)positionArchiveHotspot();else cityImage.addEventListener('load',positionArchiveHotspot,{once:true});
 window.addEventListener('resize',()=>{clearCityActive();positionArchiveHotspot();});
