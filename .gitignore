@@ -63,3 +63,6 @@ ui-desktop-log.txt
 
 # Isolated agent workspaces
 .worktrees/
+
+__pycache__/
+.skill-work/
