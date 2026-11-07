@@ -6,17 +6,17 @@
 @tailwind utilities;
 
 @font-face {
-  font-family: 'Noto Sans OnCraft';
-  src: url('/fonts/NotoSans-Regular.ttf') format('truetype');
+  font-family: 'Canada 1500 OnCraft';
+  src: url('/fonts/Canada1500-Regular.ttf') format('truetype');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: 'Noto Sans OnCraft';
-  src: url('/fonts/NotoSans-SemiBold.ttf') format('truetype');
-  font-weight: 600 800;
+  font-family: 'Canada 1500 OnCraft';
+  src: url('/fonts/Canada1500-Bold.ttf') format('truetype');
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -44,7 +44,7 @@ body,
 body {
   background: var(--surface-page);
   color: var(--text-primary);
-  font-family: 'Noto Sans OnCraft', sans-serif;
+  font-family: 'Canada 1500 OnCraft', sans-serif;
   font-size: 16px;
   line-height: 1.5;
 }

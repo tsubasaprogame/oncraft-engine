@@ -89,7 +89,7 @@ internal object DefaultInteractionGlResourceBackend : InteractionGlResourceBacke
     override fun genVertexArray(): Int = glGenVertexArrays()
     override fun genBuffer(): Int = glGenBuffers()
     override fun genTexture(): Int = glGenTextures()
-    override fun loadFont(): StbFontAtlas = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
+    override fun loadFont(): StbFontAtlas = StbFontAtlas.load("/fonts/Canada1500-Regular.ttf")
     override fun allocateFloat(capacity: Int): FloatBuffer = MemoryUtil.memAllocFloat(capacity)
     override fun deleteProgram(program: Int) = glDeleteProgram(program)
     override fun deleteVertexArray(vao: Int) = glDeleteVertexArrays(vao)
