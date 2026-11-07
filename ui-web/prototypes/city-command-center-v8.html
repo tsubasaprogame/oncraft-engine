@@ -638,7 +638,7 @@ const journalState={selected:'quiet-channel',tracked:new Set(['quiet-channel']),
 function selectJournal(id){if(!journalQuests.some(quest=>quest.id===id))return;journalState.selected=id;openBuilding('journal');}
 function toggleJournalCategory(category){if(!(category in journalState.collapsed))return;journalState.collapsed[category]=!journalState.collapsed[category];openBuilding('journal');}
 function toggleJournalCompleted(){journalState.hideCompleted=!journalState.hideCompleted;if(journalState.hideCompleted&&journalQuests.find(quest=>quest.id===journalState.selected)?.completed)journalState.selected='quiet-channel';openBuilding('journal');}
-function toggleJournalTracking(id){const quest=journalQuests.find(candidate=>candidate.id===id);if(!quest||quest.completed)return;if(journalState.tracked.has(id))journalState.tracked.delete(id);else{journalState.tracked.add(id);if(quest.target.kind==='system')notifySection('galaxy','Новая отметка задания: '+quest.title);}openBuilding('journal');}
+function toggleJournalTracking(id){const quest=journalQuests.find(candidate=>candidate.id===id);if(!quest||quest.completed)return;if(journalState.tracked.has(id))journalState.tracked.delete(id);else{journalState.tracked.clear();journalState.tracked.add(id);if(quest.target.kind==='system')notifySection('galaxy','Новая отметка задания: '+quest.title);}openBuilding('journal');}
 function completeJournalQuest(id){const quest=journalQuests.find(candidate=>candidate.id===id);if(!quest)return;quest.completed=true;quest.category='done';journalState.tracked.delete(id);notifySection('journal','Завершено: '+quest.title);}
 function activateJournalQuest(id){const quest=journalQuests.find(candidate=>candidate.id===id);if(!quest||quest.completed)return false;const changed=!quest.steps[0][1];quest.steps[0][1]=true;if(changed)notifySection('journal','Новое задание: '+quest.title);return true;}
 function openJournalTarget(id){const quest=journalQuests.find(candidate=>candidate.id===id);if(!quest||quest.completed)return;if(quest.target.kind==='system'){openBuilding('galaxy');selectSystem(quest.target.id);}else openBuilding(quest.target.id);}
@@ -850,10 +850,10 @@ function closeRadialMenu(){document.getElementById('radial-menu').classList.add(
 function toggleRadialMenu(){if(document.getElementById('radial-menu').classList.contains('hidden'))openRadialMenu();else closeRadialMenu();}
 function radialStub(message){closeRadialMenu();showToast(message);}
 function openSettingsFromRadial(){closeRadialMenu();openBuilding('settings');}
-const raceQuery=new URLSearchParams(location.search),selectedRaceId=raceQuery.get('race')==='ksi'?'ksi':'human',selectedLayoutCode=raceQuery.get('layout')||'8V';
+const raceQuery=new URLSearchParams(location.search),requestedRaceId=raceQuery.get('race')||'human',selectedRaceId=['human','ksi','reglane','morn','tikhie','kovanye'].includes(requestedRaceId)?requestedRaceId:'human',selectedLayoutCode=raceQuery.get('layout')||'8V',selectedNpcSeed=raceQuery.get('npcSeed')||'';
 document.documentElement.dataset.raceId=selectedRaceId;document.documentElement.dataset.layoutCode=selectedLayoutCode;
 const raceCityImages={human:'assets/b8-city-isometric.jpg',ksi:'assets/procedural/planets/habitable/earth-capital-v1/ksi.png'};
-document.querySelector('.city-art-generated').src=raceCityImages[selectedRaceId];
+document.querySelector('.city-art-generated').src=raceCityImages[selectedRaceId]||raceCityImages.human;
 function racePositionKey(key){return selectedRaceId==='human'?key:`${key}:${selectedRaceId}`;}
 const governmentPlaces=[
  {placement:'standing-left',pose:'standing',x:10,y:12,w:17,h:65},
@@ -900,6 +900,38 @@ function startSocialPlacementDrag(event,sceneId,npcId){
  };
  window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',finish);
 }
+const b8BartenderPacks={
+ human:{
+  male:{name:'Barkeeper',role:'Люди · бар «Дальний причал»',glyph:'B',quote:'«Привет, пилот. Что будешь?»',standingSprite:'assets/procedural/npc/human/barkeeper.png',seatedSprite:'assets/procedural/npc/human/barkeeper-seated.png'},
+  female:{name:'Лира',role:'Люди · хранительница маршрутных историй',glyph:'Л',quote:'«Закажи что-нибудь простое. Сложным здесь становится только обратный путь»',standingSprite:'assets/procedural/npc/human/bartender-female.png',seatedSprite:'assets/procedural/npc/human/bartender-female-seated.png'}
+ },
+ ksi:{
+  male:{name:'Шшеин',role:'Кси · бармен долговой книги',glyph:'Ш',quote:'«Выпивка не долг. Но одолжение может им стать»',standingSprite:'assets/procedural/npc/ksi/shshein.png',seatedSprite:'assets/procedural/npc/ksi/shshein-seated.png'},
+  female:{name:'Шшира',role:'Кси · хранительница малых обязательств',glyph:'Ш',quote:'«У каждого одолжения есть вес. Я лишь помогаю тебе его заметить»',standingSprite:'assets/procedural/npc/ksi/bartender-female.png',seatedSprite:'assets/procedural/npc/ksi/bartender-female-seated.png'}
+ },
+ reglane:{
+  male:{name:'Кел-Ор',role:'Реглан · разрешения и заказы',glyph:'К',scale:.88,quote:'«Твой заказ почти оформлен. Осталось решить, кто разрешил тебе его желать»',standingSprite:'assets/procedural/npc/reglane/bartender-male.png',seatedSprite:'assets/procedural/npc/reglane/bartender-male-seated.png'},
+  female:{name:'Кел-Ан',role:'Реглан · начальница отдыха по форме',glyph:'К',quote:'«Отдых не нарушает регламент, если правильно оформить его начало и конец»',standingSprite:'assets/procedural/npc/reglane/dors.png',seatedSprite:'assets/procedural/npc/reglane/dors-seated.png'}
+ },
+ morn:{
+  male:{name:'Марр',role:'Морн · точные дозы и прогнозы',glyph:'М',quote:'«Ты хочешь напиток или предсказуемое облегчение? Это разные заказы»',standingSprite:'assets/procedural/npc/morn/bartender-male.png',seatedSprite:'assets/procedural/npc/morn/bartender-male-seated.png'},
+  female:{name:'Орр',role:'Морн · аналитик состояний',glyph:'О',quote:'«Я заметил твою усталость. Уточни, какую её причину мы будем устранять»',standingSprite:'assets/procedural/npc/morn/bartender-female.png',seatedSprite:'assets/procedural/npc/morn/bartender-female-seated.png'}
+ },
+ tikhie:{
+  male:{name:'Сомн',role:'Тихие · пауза как часть заказа',glyph:'С',quote:'«Сначала ответь себе. Потом я скажу, что именно ты заказал»',standingSprite:'assets/procedural/npc/tikhie/bartender-male.png',seatedSprite:'assets/procedural/npc/tikhie/bartender-male-seated.png'},
+  female:{name:'Ним',role:'Тихие · слушатель за жёлтым визором',glyph:'Н',quote:'«Здесь можно молчать. Заказ не станет менее важным от того, что ты его осмыслил»',standingSprite:'assets/procedural/npc/tikhie/bartender-female.png',seatedSprite:'assets/procedural/npc/tikhie/bartender-female-seated.png'}
+ },
+ kovanye:{
+  male:{name:'Гарн',role:'Кованые · следы, металл и работа',glyph:'Г',quote:'«Не рассказывай, как было. Покажи вмятину — я сам прочитаю историю»',standingSprite:'assets/procedural/npc/kovanye/bartender-male.png',seatedSprite:'assets/procedural/npc/kovanye/bartender-male-seated.png'},
+  female:{name:'Рагна',role:'Кованые · мастер доказательств',glyph:'Р',scale:.94,quote:'«Красивая история не чинит броню. Дай деталь, и я скажу, чего ей не хватает»',standingSprite:'assets/procedural/npc/kovanye/bartender-female.png',seatedSprite:'assets/procedural/npc/kovanye/bartender-female-seated.png'}
+ }
+};
+function b8BartenderPack(raceId){return b8BartenderPacks[raceId]||b8BartenderPacks.human;}
+function bartenderSeedHash(seed){let hash=0;for(const char of String(seed))hash=(Math.imul(hash,31)+char.codePointAt(0))>>>0;return hash;}
+function resolveBartenderAppearance(raceId,seed=''){
+ const hash=bartenderSeedHash(seed),variant=hash&1?'female':'male',pose=hash&2?'seated':'standing',actor=b8BartenderPack(raceId)[variant];
+ return {...actor,variant,pose,mirrored:Boolean(hash&4),sprite:pose==='seated'?actor.seatedSprite:actor.standingSprite};
+}
 const socialScenes={
  archive:{
   image:'assets/procedural/venues/human/government/earth-capital-v2.png',
@@ -914,7 +946,7 @@ const socialScenes={
   layers:[{id:'bar-counter-front',image:'assets/procedural/venues/human/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
   npcs:[
   {id:'tirk',name:'Тирк',role:'Кси · торговец обязательствами',glyph:'Т',sprite:'assets/procedural/npc/ksi/tirk-seated.png',depth:40,pose:'seated',quote:'«Тебе это нужно? Что дашь?»',x:19,y:28,w:21,h:49,actions:[{id:'ksi-terms',label:'Предложить сделку',reply:'«Ты меня оскорбляешь. Ты даже не попробовал»'}]},
-  {id:'barkeeper',name:'Barkeeper',role:'Бар «Дальний причал»',glyph:'B',sprite:'assets/procedural/npc/human/barkeeper.png',depth:20,pose:'standing',quote:'«Привет, пилот. Что будешь?»',x:43,y:17,w:16,h:46,actions:[{id:'hear-vega',label:'Спросить о Веге'},{id:'accept-work',label:'Взять сопровождение до Веги →'},{id:'greeting',label:'Просто поздороваться',reply:'«Ну, заходи ещё. Всегда рад.»'}]},
+  {id:'barkeeper',name:'Barkeeper',role:'Бар «Дальний причал»',glyph:'B',sprite:'assets/procedural/npc/human/barkeeper.png',depth:20,pose:'standing',quote:'«Привет, пилот. Что будешь?»',x:43,y:17,w:16,h:46,actions:[{id:'hear-vega',label:'Спросить о Веге'},{id:'accept-work',label:'Взять сопровождение до Веги →'},{id:'greeting',label:'Просто поздороваться',reply:'«Ну, заходи ещё. Здесь тебе всегда рады.»'}]},
   {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors-seated.png',depth:40,pose:'seated',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:68,y:27,w:22,h:50,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
  ]}
 };
@@ -932,9 +964,15 @@ const ksiRacePack={
 };
 if(selectedRaceId==='ksi'){
  socialScenes.archive={...socialScenes.archive,...ksiRacePack.archive,npcs:randomizeGovernmentNpcs(ksiRacePack.archive.npcs)};
- socialScenes.bar={...socialScenes.bar,...ksiRacePack.bar,npcs:socialScenes.bar.npcs.map(npc=>npc.id==='barkeeper'?{...npc,...ksiRacePack.bar.bartender}:npc)};
+ socialScenes.bar={...socialScenes.bar,...ksiRacePack.bar,npcs:socialScenes.bar.npcs};
  const archiveDock=document.querySelector('.city-dock [data-building="archive"]');archiveDock.innerHTML='Долговая книга <small>долг и обязательства</small>';
  document.querySelector('.city-hotspot[data-hotspot="archive"]').setAttribute('aria-label','Открыть долговую книгу — здание на панораме');
+}
+const selectedBartender=resolveBartenderAppearance(selectedRaceId,selectedNpcSeed);
+socialScenes.bar.npcs=socialScenes.bar.npcs.map(npc=>npc.id==='barkeeper'?{...npc,...selectedBartender}:npc);
+if(selectedRaceId==='reglane'){
+ const dorsActor=b8BartenderPack('reglane')[selectedBartender.variant==='male'?'female':'male'];
+ socialScenes.bar.npcs=socialScenes.bar.npcs.map(npc=>npc.id==='dors'?{...npc,sprite:dorsActor.seatedSprite,scale:dorsActor.scale}:npc);
 }
 for(const npc of socialScenes.bar.npcs)Object.assign(npc,positionOverrides(barPositionKey)[npc.id]||{});
 const socialState={archive:{selected:socialScenes.archive.npcs[0].id,quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
@@ -944,7 +982,7 @@ function socialAction(sceneId,actionId){const scene=socialScenes[sceneId],state=
 function socialRect(item){return `left:${item.x??0}%;top:${item.y??0}%;width:${item.w??100}%;height:${item.h??100}%;z-index:${item.depth??20}`;}
 function renderSocialVisual(item){
  const style=socialRect(item);
- if(item.kind==='npc')return `<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" data-npc-id="${item.id}" data-pose="${item.pose||'standing'}" data-placement="${item.placement||''}" data-mirrored="${item.mirrored?'true':'false'}" style="${style}${item.mirrored?';transform:scaleX(-1)':''}" onerror="this.hidden=true">`;
+ if(item.kind==='npc')return `<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" data-npc-id="${item.id}" data-pose="${item.pose||'standing'}" data-npc-variant="${item.variant||''}" data-placement="${item.placement||''}" data-mirrored="${item.mirrored?'true':'false'}" style="${style}${item.mirrored?';transform:scaleX(-1)':''}${item.scale?`;scale:${item.scale};transform-origin:center bottom`:''}" onerror="this.hidden=true">`;
  return `<img class="social-scene-layer" src="${item.image}" alt="" draggable="false" data-layer-id="${item.id}" style="${style}" onerror="this.hidden=true">`;
 }
 function socialScenePanel(sceneId){

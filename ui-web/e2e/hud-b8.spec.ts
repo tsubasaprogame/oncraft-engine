@@ -1,11 +1,6 @@
 import { expect, test } from '@playwright/test'
-import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 
-const prototypeUrl = pathToFileURL(path.resolve(
-  process.cwd(),
-  '../.superpowers/brainstorm/1812-1793917219/content/city-command-center-v8.html',
-)).href
+const prototypeUrl = '/prototypes/city-command-center-v8.html'
 
 test.beforeEach(async ({ page }) => {
   await page.goto(prototypeUrl)
@@ -42,7 +37,7 @@ test('B8 equipment reveals details only while hovering a module', async ({ page 
   await expect(tooltip).toContainText('размер 23')
   await expect(tooltip).toContainText('1 725 ₡')
   await expect(tooltip).toContainText('Подходит любому кораблю')
-  await page.locator('.pop-head').hover()
+  await page.locator('.compact-close').hover()
   await expect(tooltip).toBeHidden()
 })
 
@@ -87,7 +82,7 @@ test('B8 equipment marks modules red only when credits are insufficient', async 
 
 test('B8 journal opens from navigation and keyboard with collapsible categories', async ({ page }) => {
   await page.locator('[data-utility="journal"]').click()
-  await expect(page.locator('.pop-head h2')).toHaveText('Журнал заданий')
+  await expect(page.locator('#popover h2')).toHaveText('Журнал заданий')
   await expect(page.locator('.journal-category[data-category]')).toHaveCount(4)
   await expect(page.locator('#journal-detail')).toHaveAttribute('data-quest-id', 'quiet-channel')
   await expect(page.locator('#journal-detail')).toContainText('Тихий канал')
@@ -99,7 +94,7 @@ test('B8 journal opens from navigation and keyboard with collapsible categories'
 
   await page.keyboard.press('Escape')
   await page.keyboard.press('j')
-  await expect(page.locator('.pop-head h2')).toHaveText('Журнал заданий')
+  await expect(page.locator('#popover h2')).toHaveText('Журнал заданий')
 })
 
 test('B8 journal selects branches without changing the window geometry', async ({ page }) => {
@@ -147,14 +142,14 @@ test('B8 journal opens galaxy and local building targets', async ({ page }) => {
   await page.evaluate(() => openBuilding('journal'))
   await page.locator('.journal-quest[data-quest-id="vega-signal"]').click()
   await page.locator('#journal-target').click()
-  await expect(page.locator('.pop-head h2')).toHaveText('Галактическая карта')
+  await expect(page.locator('#popover h2')).toHaveText('Галактическая карта')
   await expect(page.locator('.star-node.selected')).toHaveAttribute('data-system', 'vega')
-  await expect(page.locator('#system-name')).toHaveText('Вега')
+  expect(await page.evaluate(() => selectedSystem)).toBe('vega')
 
   await page.evaluate(() => openBuilding('journal'))
   await page.locator('.journal-quest[data-quest-id="quiet-channel"]').click()
   await page.locator('#journal-target').click()
-  await expect(page.locator('.pop-head h2')).toHaveText('Главный Архив')
+  await expect(page.locator('#popover h2')).toHaveText('Правительство')
   await expect(page.locator('.building.active')).toHaveAttribute('data-building', 'archive')
 })
 
