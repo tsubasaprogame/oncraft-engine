@@ -35,9 +35,9 @@ import androidx.compose.ui.unit.sp
  */
 @Immutable
 data class AppTypography(
-    /** Заголовки. TODO(ui): Orbitron SemiBold. */
+    /** Заголовки. TODO(ui): Canada 1500 Bold. */
     val display: FontFamily = FontFamily.SansSerif,
-    /** Основной текст. TODO(ui): Rajdhani Medium. */
+    /** Основной текст. TODO(ui): Canada 1500 Regular. */
     val body: FontFamily = FontFamily.SansSerif,
 ) {
 
