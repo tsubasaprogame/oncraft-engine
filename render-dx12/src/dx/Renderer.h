@@ -13,6 +13,8 @@
 #include "scene/OrbitCamera.h"
 #include "scene/Snapshot.h"
 
+struct CombatModel;
+
 class Renderer {
 public:
     Renderer();
@@ -26,7 +28,8 @@ public:
         const Snapshot* snapshot,
         const DirectX::XMFLOAT3& target,
         const OrbitCamera& camera,
-        bool vsync);
+        bool vsync,
+        const CombatModel* combat = nullptr);
     void shutdown();
 
 private:

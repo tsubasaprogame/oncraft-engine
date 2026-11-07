@@ -4,7 +4,9 @@
 
 #include <d3d12.h>
 
+#include "presentation/CombatPresentation.h"
 #include "presentation/LocationPresentation.h"
+#include "scene/OrbitCamera.h"
 
 class OverlayRenderer {
 public:
@@ -18,6 +20,9 @@ public:
     void draw(
         ID3D12GraphicsCommandList* commandList,
         const LocationModel& location,
+        const CombatModel* combat,
+        const OrbitCamera& camera,
+        const DirectX::XMFLOAT3& cameraTarget,
         int width,
         int height);
     bool ready() const;
