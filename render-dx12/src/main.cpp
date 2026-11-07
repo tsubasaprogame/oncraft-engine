@@ -3,6 +3,7 @@
 #include <windowsx.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -257,6 +258,7 @@ int runProbe(int seconds, int port) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int maxFrames = -1;
     int probeSeconds = 0;
     int port = 4747;
@@ -309,6 +311,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         bool hasLastOffered = false;
         int framesRendered = 0;
         std::uint32_t lastInstanceCount = 0;
+        std::deque<double> frameTimesMs;
         bool running = true;
         while (running) {
             MSG message;
@@ -352,17 +355,31 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 ? std::optional<Snapshot>(demoSnapshot)
                 : interpolator.sample(nowNanos());
             const Snapshot* snapshot = sampled ? &*sampled : nullptr;
+            const auto frameStarted = std::chrono::steady_clock::now();
             lastInstanceCount = renderer.render(snapshot, cameraTarget(snapshot), camera, vsync);
+            if (maxFrames > 0) {
+                frameTimesMs.push_back(std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - frameStarted).count());
+            }
             ++framesRendered;
             if (maxFrames > 0 && framesRendered >= maxFrames) running = false;
         }
 
-        if (demo && maxFrames > 0) {
+        if (maxFrames > 0) {
+            double averageMs = 0.0;
+            for (const double frameMs : frameTimesMs) averageMs += frameMs;
+            if (!frameTimesMs.empty()) averageMs /= static_cast<double>(frameTimesMs.size());
+            std::deque<double> sortedTimes = frameTimesMs;
+            std::sort(sortedTimes.begin(), sortedTimes.end());
+            const double p95Ms = sortedTimes.empty() ? 0.0 : sortedTimes[
+                static_cast<size_t>(std::ceil(static_cast<double>(sortedTimes.size()) * 0.95)) - 1];
+
             std::filesystem::create_directories("render-dx12/build");
             FILE* report = nullptr;
             fopen_s(&report, "render-dx12/build/render-smoke.txt", "w");
             if (report) {
                 fprintf(report, "RENDER OK frames=%d instances=%u\n", framesRendered, lastInstanceCount);
+                fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f\n", averageMs, p95Ms);
                 fclose(report);
             }
         }

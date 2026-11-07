@@ -13,6 +13,13 @@ ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "render-dx12" / "build" / "Debug" / "oncraft-render-dx12.exe"
 OUTPUT = ROOT / "render-dx12" / "build" / "demo.png"
 WM_CLOSE = 0x0010
+WM_MOUSEMOVE = 0x0200
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+WM_MOUSEWHEEL = 0x020A
+MK_RBUTTON = 0x0002
+SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
 PW_RENDERFULLCONTENT = 2
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -25,6 +32,7 @@ user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsWindowVisible.restype = wintypes.BOOL
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.GetWindowDC.argtypes = [wintypes.HWND]
 user32.GetWindowDC.restype = wintypes.HDC
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -101,12 +109,50 @@ try:
     image.save(OUTPUT, optimize=True)
     client = image.crop((30, 60, image.width - 30, image.height - 30))
     bright_pixels = sum(
-        1 for red, green, blue in client.getdata()
+        1 for red, green, blue in client.get_flattened_data()
         if max(red, green, blue) > 40 and max(red, green, blue) - min(red, green, blue) > 15
     )
     print(f"capture_demo: {OUTPUT} {image.width}x{image.height} bright={bright_pixels}")
     if bright_pixels < 500:
         raise AssertionError(f"demo scene is blank: only {bright_pixels} colored pixels")
+    right_edge = image.crop((image.width - 100, 60, image.width, image.height - 100))
+    bottom_edge = image.crop((30, image.height - 100, image.width - 100, image.height))
+    edge_brightness = max(
+        channel_max
+        for edge in (right_edge, bottom_edge)
+        for _, channel_max in edge.getextrema()
+    )
+    if edge_brightness <= 10:
+        raise AssertionError("DPI scaling leaves black bands at the window edges")
+
+    start = (300 << 16) | 400
+    finish = (320 << 16) | 500
+    user32.PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, start)
+    user32.PostMessageW(hwnd, WM_MOUSEMOVE, MK_RBUTTON, finish)
+    user32.PostMessageW(hwnd, WM_RBUTTONUP, 0, finish)
+    user32.PostMessageW(hwnd, WM_MOUSEWHEEL, 120 << 16, 0)
+    time.sleep(0.5)
+    controlled = capture_window(hwnd)
+    controlled_output = OUTPUT.with_name("demo-controls.png")
+    controlled.save(controlled_output, optimize=True)
+    if controlled.tobytes() == image.tobytes():
+        raise AssertionError("camera drag and wheel did not change the rendered frame")
+    print(f"capture_demo: camera controls changed frame: {controlled_output}")
+
+    if not user32.SetWindowPos(hwnd, None, 0, 0, 960, 640, SWP_NOMOVE | SWP_NOZORDER):
+        raise ctypes.WinError(ctypes.get_last_error())
+    time.sleep(0.5)
+    resized = capture_window(hwnd)
+    resized_output = OUTPUT.with_name("demo-resized.png")
+    resized.save(resized_output, optimize=True)
+    resized_client = resized.crop((30, 60, resized.width - 30, resized.height - 30))
+    resized_bright = sum(
+        1 for red, green, blue in resized_client.get_flattened_data()
+        if max(red, green, blue) > 40 and max(red, green, blue) - min(red, green, blue) > 15
+    )
+    print(f"capture_demo: {resized_output} {resized.width}x{resized.height} bright={resized_bright}")
+    if resized_bright < 500:
+        raise AssertionError(f"resized scene is blank: only {resized_bright} colored pixels")
 finally:
     if process.poll() is None:
         hwnd = find_window(process.pid)

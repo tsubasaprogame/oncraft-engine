@@ -142,6 +142,17 @@ void testCameraRoundTripAndZoomLimits() {
            "invalid viewport must be rejected");
 }
 
+void testCameraMatchesOpenGlHandedness() {
+    OrbitCamera camera;
+    const DirectX::XMFLOAT3 target{0.0f, 0.0f, 0.0f};
+    const DirectX::XMFLOAT3 point{5.0f, 0.0f, 0.0f};
+    DirectX::XMFLOAT2 screen{};
+    expect(camera.worldToScreen(point, 1280, 720, target, screen),
+           "reference point must project");
+    expect(screen.x > 640.0f,
+           "OpenGL right-handed camera places +X on the right");
+}
+
 } // namespace
 
 int main() {
@@ -150,7 +161,8 @@ int main() {
         testInterpolatorMatchesKotlinRules();
         testSnapshotLocationJson();
         testCameraRoundTripAndZoomLimits();
-        std::cout << "scene_tests: 4 passed\n";
+        testCameraMatchesOpenGlHandedness();
+        std::cout << "scene_tests: 5 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "scene_tests: FAIL: " << error.what() << '\n';
