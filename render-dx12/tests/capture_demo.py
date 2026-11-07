@@ -110,9 +110,9 @@ try:
     time.sleep(1.0)
     if "--require-sky" in sys.argv:
         feature_text = FEATURES.read_text(encoding="utf-8") if FEATURES.exists() else ""
-        if "SKY OK textures=3" not in feature_text or "STARS OK count=49454" not in feature_text:
-            raise AssertionError(f"sky/star features unavailable: {feature_text}")
-        print("capture_demo: SKY OK / STARS OK")
+        if "BACKGROUND OK textures=3" not in feature_text:
+            raise AssertionError(f"background features unavailable: {feature_text}")
+        print("capture_demo: BACKGROUND OK")
     image = capture_window(hwnd)
     image.save(OUTPUT, optimize=True)
     client = image.crop((30, 60, image.width - 30, image.height - 30))

@@ -1,12 +1,9 @@
 package org.oncraft.render.lwjgl
 
-data class StarfieldOptions(
-    val starsEnabled: Boolean = true,
+data class SkyOptions(
     val skyEnabled: Boolean = true,
     val brightness: Float = 1f,
     val saturation: Float = 1f,
-    val glow: Float = 0.35f,
-    val parallaxGain: Float = 0.05f,
 )
 
 /** Pure parsing for optional local render-benchmark settings. */
@@ -22,13 +19,10 @@ object RenderOptions {
         return (milliseconds * 1_000_000).toLong()
     }
 
-    fun starfield(property: (String) -> String?): StarfieldOptions = StarfieldOptions(
-        starsEnabled = vsyncEnabled(property("oncraft.render.stars")),
+    fun sky(property: (String) -> String?): SkyOptions = SkyOptions(
         skyEnabled = vsyncEnabled(property("oncraft.render.sky")),
-        brightness = floatOption(property, "oncraft.render.starBrightness", 1f, 0f..3f),
-        saturation = floatOption(property, "oncraft.render.starSaturation", 1f, 0f..2f),
-        glow = floatOption(property, "oncraft.render.starGlow", 0.35f, 0f..1f),
-        parallaxGain = floatOption(property, "oncraft.render.starParallax", 0.05f, 0f..100f),
+        brightness = floatOption(property, "oncraft.render.skyBrightness", 1f, 0f..3f),
+        saturation = floatOption(property, "oncraft.render.skySaturation", 1f, 0f..2f),
     )
 
     private fun floatOption(

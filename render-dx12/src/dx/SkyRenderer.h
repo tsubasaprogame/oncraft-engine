@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <filesystem>
 #include <memory>
 
@@ -10,11 +9,8 @@
 
 struct SkyOptions {
     bool skyEnabled = true;
-    bool starsEnabled = true;
     float brightness = 1.0f;
     float saturation = 1.0f;
-    float glow = 0.35f;
-    float parallaxGain = 0.05f;
 };
 
 class SkyRenderer {
@@ -36,17 +32,8 @@ public:
         const DirectX::XMFLOAT3& target,
         float aspect,
         long long tick);
-    void drawStars(
-        ID3D12GraphicsCommandList* commandList,
-        unsigned frameIndex,
-        const OrbitCamera& camera,
-        const DirectX::XMFLOAT3& target,
-        float aspect,
-        int width,
-        int height);
 
     int skyTextureCount() const;
-    std::size_t starCount() const;
 
 private:
     struct Impl;

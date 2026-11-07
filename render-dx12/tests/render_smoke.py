@@ -28,8 +28,8 @@ if len(lines) < 2 or not lines[1].startswith("FRAME TIME avg_ms=") or " p95_ms="
     sys.exit(1)
 features = root / "render-dx12" / "build" / "render-features.txt"
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
-if "SKY OK textures=3" not in feature_text or "STARS OK count=49454" not in feature_text:
-    print(f"render_smoke: FAIL: sky/star features unavailable: {feature_text}")
+if "BACKGROUND OK textures=3" not in feature_text:
+    print(f"render_smoke: FAIL: background features unavailable: {feature_text}")
     sys.exit(1)
 report.unlink(missing_ok=True)
 disabled = subprocess.run(
