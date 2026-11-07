@@ -103,6 +103,25 @@
 @media(max-width:650px){.section-notice{top:-3px;right:-2px;width:10px;height:10px}.section-notice:after{top:2px;left:2px}}
 @media(prefers-reduced-motion:reduce){.section-notice{animation:none}.social-hotspot,.social-hotspot span{transition:none}}
 </style>
+<style>
+/* B8 · чистые заголовки, компактные окна и верхний HUD под большими панелями. */
+.head .note,.pop-footer span:last-child,.menu-launcher .key,.radial-action[data-radial-action="continue"] small,.radial-caption{display:none}
+.bar-pos .pop-head .eyebrow,.market-pos .pop-head .eyebrow,:is(.bar-pos,.archive-pos,.market-pos,.inventory-pos,.equipment-grid-pos) .pop-footer{display:none}
+.equipment-cell-name{position:absolute;z-index:2;top:7px;right:7px;left:7px;overflow:hidden;color:#cbd7c5;font-size:8px;font-weight:500;line-height:1.3;text-align:left;text-overflow:ellipsis;text-shadow:0 1px 6px #000;white-space:nowrap;pointer-events:none}
+.equipment-cell-price{position:absolute;z-index:2;right:7px;bottom:6px;color:var(--accent);font-size:10px;font-weight:500;font-variant-numeric:tabular-nums;line-height:1;text-shadow:0 1px 6px #000;pointer-events:none}
+.equipment-cell.unaffordable .equipment-cell-price{color:#e87878}
+@media(min-width:701px){
+  .popover:is(.archive-pos,.bar-pos,.market-pos,.inventory-pos,.pilots-pos,.journal-pos,.ship-pos,.equipment-grid-pos,.galaxy-pos,.settings-pos){z-index:22}
+  .popover.market-pos{top:18px;width:840px;height:min(500px,calc(100% - 154px));margin-left:-420px}
+  .market-pos .pop-head{padding-bottom:12px}
+  .market-pos .pop-body{padding-top:12px}
+  .popover.inventory-pos{top:18px;height:auto;max-height:calc(100% - 154px);overflow-y:auto}
+  .popover.equipment-grid-pos{top:18px;height:min(460px,calc(100% - 154px))}
+  .equipment-grid-pos .pop-head{padding-top:13px;padding-bottom:10px}
+  .equipment-grid-pos .pop-body{padding-top:12px;padding-bottom:12px}
+}
+.frame:has(.popover:is(.archive-pos,.bar-pos,.market-pos,.inventory-pos,.pilots-pos,.journal-pos,.ship-pos,.equipment-grid-pos,.galaxy-pos,.settings-pos):not(.hidden)) .system{visibility:hidden}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -358,13 +377,47 @@ function equipmentMesh(type,index){const part=(x,z,wf,wb,h,d,y=0)=>{const mesh=m
 function drawEquipmentIcon(canvas,angle){const ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);const scale=Math.min(canvas.width,canvas.height)/115;drawMeshGroup(ctx,equipmentMesh(canvas.dataset.type,Number(canvas.dataset.index)),angle,canvas.width/2,canvas.height/2,scale,true);}
 function hideEquipmentTooltip(){const tooltip=document.getElementById('equipment-tooltip');if(tooltip)tooltip.classList.add('hidden');}
 function showEquipmentTooltip(id,cell){const item=equipmentStock.find(candidate=>candidate.id===id),tooltip=document.getElementById('equipment-tooltip');if(!item||!tooltip)return;const affordable=equipmentAffordable(item),missing=item.price-portState.credits;tooltip.dataset.moduleId=id;tooltip.innerHTML=`<div class="eyebrow">Модуль корабля</div><h3>${item.name}</h3><p>Урон ${item.damage} · дальность ${item.range} · размер ${item.size}</p><b class="tooltip-price ${affordable?'':'unavailable'}">${item.price.toLocaleString('ru-RU')} ₡</b><span class="tooltip-availability ${affordable?'':'unavailable'}">${affordable?'Подходит любому кораблю':'Недостаточно средств · не хватает '+missing.toLocaleString('ru-RU')+' ₡'}</span>`;tooltip.classList.remove('hidden');const rect=cell.getBoundingClientRect(),tip=tooltip.getBoundingClientRect();let left=rect.right+12;if(left+tip.width>innerWidth-12)left=rect.left-tip.width-12;tooltip.style.left=Math.max(12,left)+'px';tooltip.style.top=Math.max(12,Math.min(rect.top,innerHeight-tip.height-12))+'px';}
-function startEquipmentScene(){const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;document.querySelectorAll('.equipment-cell').forEach(cell=>{const icon=cell.querySelector('.equipment-3d'),id=cell.dataset.moduleId;drawEquipmentIcon(icon,.65);cell.onmouseenter=()=>{showEquipmentTooltip(id,cell);if(reduced)return;let angle=.65;const spin=()=>{angle+=.045;drawEquipmentIcon(icon,angle);moduleAnimations[id]=requestAnimationFrame(spin);};spin();};cell.onmouseleave=()=>{hideEquipmentTooltip();cancelAnimationFrame(moduleAnimations[id]);delete moduleAnimations[id];drawEquipmentIcon(icon,.65);};cell.onfocus=()=>showEquipmentTooltip(id,cell);cell.onblur=hideEquipmentTooltip;});}
+const equipmentRotations=new Map(),equipmentSpinBoost=new Map();
+let equipmentAnimation=0,equipmentLastTime=0;
+function stopEquipmentScene(){cancelAnimationFrame(equipmentAnimation);equipmentAnimation=0;equipmentLastTime=0;equipmentSpinBoost.clear();}
+function startEquipmentScene(){
+ stopEquipmentScene();
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches,cells=[...document.querySelectorAll('.equipment-cell')];
+ cells.forEach(cell=>{
+  const icon=cell.querySelector('.equipment-3d'),id=cell.dataset.moduleId;
+  if(!equipmentRotations.has(id))equipmentRotations.set(id,.65);
+  drawEquipmentIcon(icon,equipmentRotations.get(id));
+  cell.onmouseenter=()=>showEquipmentTooltip(id,cell);
+  cell.onmouseleave=()=>{hideEquipmentTooltip();equipmentSpinBoost.set(id,0);};
+  cell.addEventListener('wheel',event=>{
+   event.preventDefault();
+   if(reduced){const angle=equipmentRotations.get(id)+Math.sign(event.deltaY||1)*.18;equipmentRotations.set(id,angle);drawEquipmentIcon(icon,angle);return;}
+   equipmentSpinBoost.set(id,Math.min(8,(equipmentSpinBoost.get(id)||0)+Math.max(1,Math.abs(event.deltaY)*.012)));
+  },{passive:false});
+  cell.onfocus=()=>showEquipmentTooltip(id,cell);
+  cell.onblur=hideEquipmentTooltip;
+ });
+ if(reduced||!cells.length)return;
+ equipmentLastTime=performance.now();
+ const spin=now=>{
+  const dt=Math.min(.05,Math.max(0,(now-equipmentLastTime)/1000));equipmentLastTime=now;
+  cells.forEach(cell=>{
+   if(!cell.isConnected)return;
+   const icon=cell.querySelector('.equipment-3d'),id=cell.dataset.moduleId,boost=equipmentSpinBoost.get(id)||0;
+   equipmentRotations.set(id,equipmentRotations.get(id)+(.18+boost)*dt);
+   equipmentSpinBoost.set(id,Math.max(0,boost-dt*6));
+   drawEquipmentIcon(icon,equipmentRotations.get(id));
+  });
+  equipmentAnimation=requestAnimationFrame(spin);
+ };
+ equipmentAnimation=requestAnimationFrame(spin);
+}
 function equipmentInventoryItem(stock){return {id:stock.id,equipmentId:stock.id,name:stock.name,glyph:'▧',count:1,mass:stock.size,desc:`Модуль корабля · урон ${stock.damage} · дальность ${stock.range} · размер ${stock.size}`};}
 function openPurchaseConfirmation(id){const item=equipmentStock.find(candidate=>candidate.id===id),dialog=document.getElementById('purchase-confirmation');if(!item||!dialog)return;const affordable=equipmentAffordable(item),missing=item.price-portState.credits,destination=purchaseDestination(equipmentInventoryItem(item));pendingEquipmentId=id;hideEquipmentTooltip();dialog.dataset.moduleId=id;const message=!affordable?'Не хватает '+missing.toLocaleString('ru-RU')+' ₡. Покупка сейчас недоступна.':!destination?'Нет места на корабле и на планете. Кредиты не будут списаны.':destination==='planet'?'Трюм переполнен · модуль будет помещён в хранилище планеты.':'Подходит любому кораблю. Модуль будет помещён в трюм.';dialog.innerHTML=`<div class="purchase-dialog" role="dialog" aria-modal="true" aria-labelledby="purchase-title"><div class="eyebrow">${item.name} · ${item.price.toLocaleString('ru-RU')} ₡</div><h3 id="purchase-title">Вы хотите купить?</h3><p>${message}</p><div class="purchase-actions"><button id="purchase-no" onclick="closePurchaseConfirmation()">Нет</button><button class="confirm-buy" ${affordable&&destination?'onclick="confirmEquipmentPurchase()"':'disabled'}>Да</button></div></div>`;dialog.classList.remove('hidden');document.getElementById('purchase-no').focus();}
 function closePurchaseConfirmation(){const dialog=document.getElementById('purchase-confirmation');if(dialog)dialog.classList.add('hidden');pendingEquipmentId=null;}
 function syncCredits(){document.querySelector('.resources span:first-child b').textContent=portState.credits.toLocaleString('ru-RU');}
 function confirmEquipmentPurchase(){const stock=equipmentStock.find(candidate=>candidate.id===pendingEquipmentId);if(!stock||!equipmentAffordable(stock))return;const item=equipmentInventoryItem(stock),destination=purchaseDestination(item);if(!destination){showToast('Нет места на корабле и на планете · кредиты не списаны');return;}if(!addToStorage(destination,item))return;portState.credits-=stock.price;syncCredits();closePurchaseConfirmation();openBuilding('equipment');showToast(`${item.name} · куплено за ${stock.price.toLocaleString('ru-RU')} ₡ → ${destination==='ship'?'трюм корабля':'хранилище планеты'}`);}
-function equipmentPanel(){return `<div class="equipment-grid">${equipmentStock.map(item=>`<button class="equipment-cell ${equipmentAffordable(item)?'':'unaffordable'}" data-module-id="${item.id}" aria-label="${item.name}" onclick="openPurchaseConfirmation('${item.id}')"><canvas class="equipment-3d" width="360" height="224" data-type="${item.type}" data-index="${item.index}"></canvas></button>`).join('')}</div><div id="equipment-tooltip" class="equipment-tooltip hidden" role="tooltip"></div><div id="purchase-confirmation" class="purchase-confirmation hidden" data-module-id=""></div>`;}
+function equipmentPanel(){return `<div class="equipment-grid">${equipmentStock.map(item=>`<button class="equipment-cell ${equipmentAffordable(item)?'':'unaffordable'}" data-module-id="${item.id}" aria-label="${item.name} · С ${item.price.toLocaleString('ru-RU')}" onclick="openPurchaseConfirmation('${item.id}')"><canvas class="equipment-3d" width="360" height="224" data-type="${item.type}" data-index="${item.index}"></canvas><span class="equipment-cell-name">${item.name}</span><span class="equipment-cell-price">С ${item.price.toLocaleString('ru-RU')}</span></button>`).join('')}</div><div id="equipment-tooltip" class="equipment-tooltip hidden" role="tooltip"></div><div id="purchase-confirmation" class="purchase-confirmation hidden" data-module-id=""></div>`;}
 const journalQuests=[
  {id:'quiet-channel',category:'main',title:'Тихий канал',source:'Главный Архив · Кел-Ан',description:'Передать запечатанный пакет данных без посторонних наблюдателей.',steps:[['Получить пакет данных',true],['Прибыть в столичный сектор',true],['Поговорить с начальницей Кел-Ан',false]],goal:'Поговорить с Кел-Ан в Главном Архиве',reward:'Репутация Содружества',target:{kind:'building',id:'archive'},completed:false},
  {id:'vega-signal',category:'main',title:'Сигнал над Вегой',source:'Бар «Дальний причал» · Barkeeper',description:'Найти источник исчезающего навигационного сигнала и выяснить, почему транспортники избегают Веги.',steps:[['Услышать слух в баре',true],['Прибыть в систему Вега',false],['Найти источник сигнала',false]],goal:'Прибыть в систему Вега',reward:'1 800 ₡',target:{kind:'system',id:'vega'},completed:false},
@@ -571,21 +624,21 @@ renderSectionNotices();
 const configs={
  journal:{title:'Журнал заданий',pos:'journal-pos',eyebrow:'Ветки и текущие цели',body:()=>journalPanel(),footer:'J · независимое отслеживание веток'},
  spaceport:{title:'Космопорт «Восток»',pos:'spaceport-pos',eyebrow:'Ангар 04 · посадка завершена',body:()=>spaceportPanel(),footer:'Диспетчер Сев · 5 жителей планеты'},
- equipment:{title:'Оборудование',pos:'equipment-grid-pos',eyebrow:'Магазин · 15 модулей · для любого корабля',body:()=>equipmentPanel(),footer:'5 × 3 · красный — недостаточно кредитов'},
- market:{title:'Товарный рынок',pos:'market-pos',eyebrow:'Покупка и продажа · склад станции',body:()=>marketPanel(),footer:'Слева покупка · справа продажа · операции меняют демонстрационное состояние'},
- bar:{title:'Бар «Дальний причал»',pos:'bar-pos',eyebrow:'3 собеседника · работа и слухи',body:()=>socialScenePanel('bar'),footer:'Выберите собеседника на сцене · диалог остаётся внутри бара'},
- archive:{title:'Главный Архив',pos:'archive-pos',eyebrow:'archive_primary · дела Содружества',body:()=>socialScenePanel('archive'),footer:'Кел-Ан · клерк Дорс · Зал Форм'},
+ equipment:{title:'Оборудование',pos:'equipment-grid-pos',eyebrow:'Магазин · 15 модулей · для любого корабля',body:()=>equipmentPanel(),footer:''},
+ market:{title:'Товарный рынок',pos:'market-pos',eyebrow:'',body:()=>marketPanel(),footer:''},
+ bar:{title:'Бар «Дальний причал»',pos:'bar-pos',eyebrow:'',body:()=>socialScenePanel('bar'),footer:''},
+ archive:{title:'Главный Архив',pos:'archive-pos',eyebrow:'archive_primary · дела Содружества',body:()=>socialScenePanel('archive'),footer:''},
  news:{title:'Новости Содружества',pos:'utility-pos',eyebrow:'Информационная сеть · ход 128',body:()=>newsPanel(),footer:'3 сводки · ☆ — сохранить с метаданными'},
  search:{title:'Поиск',pos:'search-pos',eyebrow:'Город · корабль · галактика',body:()=>`<div class="search-box"><span>⌕</span><input id="search-input" aria-label="Поиск" placeholder="Место, система или раздел…" oninput="renderSearch(this.value)"><span class="key">/</span></div><div id="search-results" class="search-results"></div>`,footer:'Прокрутка результатов · ☆ — в избранное'},
  favorites:{title:'Избранное',pos:'utility-pos',eyebrow:'Сохранённые находки и их источники',body:()=>favoritesPanel(),footer:'Метаданные: источник, место, ход и описание'},
  ship:{title:'«Заводной»',pos:'ship-pos',bare:true,body:()=>`<div class="ship-summary"><span>Корпус<b>${portState.hull} / 100</b></span><span>Броня<b>12</b></span><span>Реактор<b id="ship-summary-reactor">${powerUsed()} / 24</b></span><span>Трюм<b>${shipInventory.length} / ${shipInventoryLimit}</b></span><span>Масса<b>${inventoryMass(shipInventory).toLocaleString('ru-RU')} / ${SHIP_MASS_LIMIT}</b></span><span>Скорость<b>${portState.modulesDamaged?218:240}</b></span><button class="close summary-close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>${shipCommand()}`,footer:'7 установленных · 1 свободный · 1 закрытый · броня только у корпуса'},
  pilots:{title:'Пилоты',pos:'pilots-pos',eyebrow:'Рейтинг · контакты · кооператив',body:()=>pilotsPanel(),footer:'5 пилотов · общие задания и прогресс группы'},
- inventory:{title:'Трюм и хранилище',pos:'inventory-pos',eyebrow:'Корабль и планета · общий инвентарь',body:()=>storageInventoryPanel(),footer:'Клик — переместить · 8 ячеек на страницу · покупки без места остаются на планете'},
+ inventory:{title:'Трюм и хранилище',pos:'inventory-pos',eyebrow:'Корабль и планета · общий инвентарь',body:()=>storageInventoryPanel(),footer:''},
  galaxy:{title:'Галактическая карта',pos:'galaxy-pos',eyebrow:'Ближние системы · текущий маршрут',body:()=>galaxyPanel(),footer:'5 известных систем · ПКМ — вращение · ⌖ — миссии'},
  settings:{title:'Настройки',pos:'settings-pos',eyebrow:'Макет · параметры не применяются к игре',body:()=>settingsPanel(),footer:'3 раздела · только необходимое · логика будет добавлена позже'}
 };
-function openBuilding(id){markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();syncInventoryResource();const cfg=configs[id];panel.className='popover '+cfg.pos+(cfg.bare?' bare':'');const head=cfg.bare?'':`<div class="pop-head"><div><div class="eyebrow">${cfg.eyebrow}</div><h2>${cfg.title}</h2></div><button class="close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>`;panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div><div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`;shade.classList.remove('hidden');document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();}
-function closeBuilding(){clearCityActive();closeWeaponPanel();stopShipScene();stopGalaxyScene();panel.classList.add('hidden');shade.classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));}
+function openBuilding(id){markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();stopEquipmentScene();syncInventoryResource();const cfg=configs[id];panel.className='popover '+cfg.pos+(cfg.bare?' bare':'');const head=cfg.bare?'':`<div class="pop-head"><div><div class="eyebrow">${cfg.eyebrow}</div><h2>${cfg.title}</h2></div><button class="close" aria-label="Закрыть" onclick="closeBuilding()">×</button></div>`;panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div>${cfg.footer?`<div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`:''}`;shade.classList.remove('hidden');document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();}
+function closeBuilding(){clearCityActive();closeWeaponPanel();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');shade.classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));}
 function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.classList.remove('hidden');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>t.classList.add('hidden'),4200);}
 function diagnostics(){document.getElementById('panel-notice').textContent='Диагностика завершена · повреждений модулей нет';}
 function comparison(){const m=modules[selectedModule];return `<div class="compare"><div class="compare-row"><span></span><span class="old">Сейчас</span><span class="new">Новый</span></div><div class="compare-row"><span>${m[4]}</span><b class="old">${m[5]}</b><b class="new">${m[6]}</b></div></div>`;}
