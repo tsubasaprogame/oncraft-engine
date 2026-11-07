@@ -335,6 +335,21 @@ struct OverlayRenderer::Impl {
             }
         }
 
+        if (model.autopilot) {
+            const auto from = project(model.autopilot->from, camera, target);
+            const auto destination = project(model.autopilot->target, camera, target);
+            color(0.2f, 0.85f, 1.0f, 0.9f);
+            if (from && destination) {
+                line(from->x, from->y, destination->x, destination->y, 2.0f);
+            }
+            if (destination) {
+                circle(destination->x, destination->y, 18, 2.0f);
+                line(destination->x, destination->y - 30, destination->x, destination->y + 22, 2.0f);
+                line(destination->x, destination->y - 30, destination->x + 18, destination->y - 23, 2.0f);
+                line(destination->x + 18, destination->y - 23, destination->x, destination->y - 16, 2.0f);
+            }
+        }
+
         if (model.inCombat) {
             for (const auto& ship : model.ships) {
                 const auto screen = project(ship.position, camera, target);
