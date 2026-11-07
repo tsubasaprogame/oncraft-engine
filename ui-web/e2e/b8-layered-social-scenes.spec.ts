@@ -141,3 +141,19 @@ test('NPC labels stay above sprites and dialogue with connector lines', async ({
     expect(connectorHeight).toBeGreaterThan(0)
   }
 })
+
+test('a single answer keeps the same compact height as bartender answers', async ({ page }) => {
+  await page.goto(prototype)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-building="bar"]').click()
+  const bartenderHeights = await page.locator('.social-answer-list button').evaluateAll(buttons =>
+    buttons.map(button => button.getBoundingClientRect().height),
+  )
+  expect(bartenderHeights).toHaveLength(3)
+
+  await page.locator('[data-social-npc="dors"]').click()
+  const singleHeight = (await page.locator('.social-answer-list button').boundingBox())!.height
+  for (const height of bartenderHeights) {
+    expect(singleHeight).toBeCloseTo(height, 1)
+  }
+})
