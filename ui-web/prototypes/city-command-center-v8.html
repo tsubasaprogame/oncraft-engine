@@ -210,9 +210,12 @@ body{background:var(--bg);color:var(--ink)}
 .social-scene{position:relative}
 .social-stage{min-height:0}
 .social-stage-shade{background:linear-gradient(180deg,transparent 42%,rgb(3 8 14/.28) 64%,rgb(3 8 14/.9) 100%)}
-.social-dialogue{position:absolute;z-index:70;right:14px;bottom:14px;left:14px;display:grid;grid-auto-rows:132px;grid-template-columns:190px minmax(0,1fr) 250px;gap:10px;padding:0;border:0;background:transparent;pointer-events:none}
+.social-npc-label{position:absolute;z-index:80;padding:5px 9px;border:1px solid rgb(var(--accent-rgb)/.38);background:rgb(7 14 23/.92);box-shadow:0 5px 18px rgb(0 0 0/.3);color:var(--ink);font-size:9px;line-height:1.2;white-space:nowrap;pointer-events:none;transform:translate(-50%,calc(-100% - 22px))}
+.social-npc-label::after{position:absolute;top:100%;left:50%;width:1px;height:22px;background:linear-gradient(180deg,var(--accent),rgb(var(--accent-rgb)/.18));box-shadow:0 0 5px rgb(var(--accent-rgb)/.35);content:""}
+.social-npc-label.selected{border-color:var(--accent);color:var(--accent)}
+.social-dialogue{position:absolute;z-index:70;right:14px;bottom:14px;left:14px;display:grid;grid-auto-rows:140px;grid-template-columns:190px minmax(0,1fr) 250px;gap:10px;padding:0;border:0;background:transparent;pointer-events:none}
 .social-dialogue-card{position:relative;min-width:0;max-height:174px;padding:12px 14px;border:1px solid rgb(var(--accent-rgb)/.28);background:linear-gradient(145deg,rgb(13 25 39/.94),rgb(7 14 23/.9));box-shadow:0 12px 32px rgb(0 0 0/.34),inset 0 1px rgb(255 255 255/.035);backdrop-filter:blur(10px);pointer-events:auto}
-.social-card-label{display:block;margin-bottom:9px;color:var(--accent);font-size:8px;line-height:1.2;letter-spacing:.14em;text-transform:uppercase}
+.social-card-label{display:block;margin-bottom:7px;color:var(--accent);font-size:8px;line-height:1.2;letter-spacing:.14em;text-transform:uppercase}
 .social-person{display:block;overflow:hidden}
 .social-person-main{display:flex;min-width:0;align-items:center;gap:11px}
 .social-portrait{position:relative;width:46px;height:58px;overflow:hidden}
@@ -222,8 +225,8 @@ body{background:var(--bg);color:var(--ink)}
 .social-quote{margin:0;font-size:11px;line-height:1.65}
 .social-actions{display:flex;min-height:0;overflow:hidden;flex-direction:column}
 .social-actions .social-card-label{flex:0 0 auto}
-.social-answer-list{display:grid;min-height:0;max-height:none;flex:1;gap:7px;overflow-y:auto;scrollbar-width:thin}
-.social-answer-list button{padding:8px 10px;line-height:1.4}
+.social-answer-list{display:grid;min-height:0;max-height:none;flex:1;gap:5px;overflow-y:auto;scrollbar-width:thin}
+.social-answer-list button{padding:6px 10px;line-height:1.25}
 @media(max-width:1100px){.social-dialogue{grid-template-columns:160px minmax(0,1fr) 220px;gap:8px}.social-dialogue-card{padding:11px}}
 @media(max-width:700px){.social-scene{overflow-y:auto}.social-stage{min-height:240px;flex:0 0 48%}.social-dialogue{position:static;display:flex;flex:0 0 auto;padding:10px;overflow:visible;flex-direction:column;gap:8px;pointer-events:auto}.social-dialogue-card{max-height:none}.social-conversation{overflow:visible}.social-actions{display:block}.social-answer-list{max-height:none;overflow:visible}.social-person-main{align-items:center}}
 @media(prefers-reduced-motion:reduce){.social-dialogue-card{backdrop-filter:none}}
@@ -811,7 +814,7 @@ function socialScenePanel(sceneId){
   ...scene.npcs.filter(item=>item.sprite).map((item,index)=>({...item,kind:'npc',depth:item.depth??20,index:(scene.layers||[]).length+index}))
  ].sort((a,b)=>(a.depth??20)-(b.depth??20)||a.index-b.index);
  return `<div class="social-scene" data-scene="${sceneId}">
-  <div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"><span>${item.name}</span></button>`).join('')}</div>
+  <div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"></button>`).join('')}${scene.npcs.map(item=>`<span class="social-npc-label ${item.id===npc.id?'selected':''}" data-npc-label="${item.id}" style="left:${item.x+item.w/2}%;top:${item.y}%">${item.name}</span>`).join('')}</div>
   <div class="social-dialogue">
    <section class="social-person social-dialogue-card" aria-label="Говорящий"><span class="social-card-label">Говорящий</span><div class="social-person-main"><span class="social-portrait">${npc.glyph}${npc.sprite?`<img class="social-portrait-image" src="${npc.sprite}" alt="" onerror="this.remove()">`:''}</span><div><div class="eyebrow">${npc.role}</div><h3 class="social-speaker">${npc.name}</h3></div></div></section>
    <section class="social-conversation social-dialogue-card" aria-label="Реплика"><span class="social-card-label">Реплика</span><blockquote class="quote social-quote">${quote}</blockquote>${state.notice?`<p class="social-notice">${state.notice}</p>`:''}</section>
