@@ -22,4 +22,8 @@ text = report.read_text(encoding="utf-8")
 if not text.startswith("RENDER OK") or "instances=4" not in text:
     print(f"render_smoke: FAIL: {text}")
     sys.exit(1)
+lines = text.strip().splitlines()
+if len(lines) < 2 or not lines[1].startswith("FRAME TIME avg_ms=") or " p95_ms=" not in lines[1]:
+    print(f"render_smoke: FAIL: missing frame metrics: {text}")
+    sys.exit(1)
 print(f"render_smoke: PASS: {text.strip()}")

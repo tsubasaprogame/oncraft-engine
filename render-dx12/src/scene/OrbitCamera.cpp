@@ -23,12 +23,12 @@ XMFLOAT3 OrbitCamera::position(const XMFLOAT3& target) const {
 
 XMMATRIX OrbitCamera::view(const XMFLOAT3& target) const {
     const XMFLOAT3 eye = position(target);
-    return XMMatrixLookAtLH(
+    return XMMatrixLookAtRH(
         XMLoadFloat3(&eye), XMLoadFloat3(&target), XMVectorSet(0, 1, 0, 0));
 }
 
 XMMATRIX OrbitCamera::projection(float aspect) const {
-    return XMMatrixPerspectiveFovLH(XMConvertToRadians(60.0f), aspect, 0.1f, 2000.0f);
+    return XMMatrixPerspectiveFovRH(XMConvertToRadians(60.0f), aspect, 0.1f, 2000.0f);
 }
 
 XMMATRIX OrbitCamera::viewProjection(float aspect, const XMFLOAT3& target) const {
@@ -79,14 +79,14 @@ bool OrbitCamera::screenToGround(
     fy /= forwardLength;
     fz /= forwardLength;
 
-    double rx = fz;
-    double rz = -fx;
+    double rx = -fz;
+    double rz = fx;
     const double rightLength = std::sqrt(rx * rx + rz * rz);
     rx /= rightLength;
     rz /= rightLength;
-    const double ux = fy * rz;
-    const double uy = fz * rx - fx * rz;
-    const double uz = -fy * rx;
+    const double ux = -fy * rz;
+    const double uy = fx * rz - fz * rx;
+    const double uz = fy * rx;
 
     const double tangent = std::tan(30.0 * 3.14159265358979323846 / 180.0);
     const double sx = nx * tangent * static_cast<double>(width) / static_cast<double>(height);
