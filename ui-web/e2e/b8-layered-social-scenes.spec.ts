@@ -98,9 +98,46 @@ test('dialogue keeps one compact geometry across NPCs and bartender actions', as
     expect(new Set(current.cardHeights).size).toBe(1)
   }
 
+  const answerGeometry = await page.locator('.social-answer-list').evaluate(list => ({
+    clientHeight: list.clientHeight,
+    scrollHeight: list.scrollHeight,
+    listTop: list.getBoundingClientRect().top,
+    listBottom: list.getBoundingClientRect().bottom,
+    buttons: [...list.querySelectorAll('button')].map(button => ({
+      top: button.getBoundingClientRect().top,
+      bottom: button.getBoundingClientRect().bottom,
+    })),
+  }))
+  expect(answerGeometry.scrollHeight).toBeLessThanOrEqual(answerGeometry.clientHeight + 1)
+  for (const button of answerGeometry.buttons) {
+    expect(button.top).toBeGreaterThanOrEqual(answerGeometry.listTop)
+    expect(button.bottom).toBeLessThanOrEqual(answerGeometry.listBottom)
+  }
+
   await page.locator('[data-social-action="hear-vega"]').click()
   expect(await geometry()).toEqual(initial)
   await page.locator('[data-social-action="accept-work"]').click()
   await expect(page.locator('.social-notice')).toContainText('Сопровождение до Веги')
   expect(await geometry()).toEqual(initial)
+})
+
+test('NPC labels stay above sprites and dialogue with connector lines', async ({ page }) => {
+  await page.goto(prototype)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-building="bar"]').click()
+  await expect(page.locator('.social-npc-label')).toHaveCount(3)
+  const dialogueTop = (await page.locator('.social-dialogue').boundingBox())!.y
+
+  for (const npcId of ['tirk', 'barkeeper', 'dors']) {
+    const label = page.locator(`[data-npc-label="${npcId}"]`)
+    await expect(label).toBeVisible()
+    await expect(label).toHaveCSS('z-index', '80')
+    await expect(label).toHaveCSS('pointer-events', 'none')
+    const labelBox = (await label.boundingBox())!
+    const hotspotBox = (await page.locator(`[data-social-npc="${npcId}"]`).boundingBox())!
+    expect(labelBox.y + labelBox.height).toBeLessThan(hotspotBox.y)
+    expect(labelBox.y + labelBox.height).toBeLessThan(dialogueTop)
+    const connectorHeight = Number.parseFloat(await label.evaluate(element => getComputedStyle(element, '::after').height))
+    expect(connectorHeight).toBeGreaterThan(0)
+  }
 })
