@@ -1,195 +1,176 @@
-# Galaxy
+# Галактика и системы
 
-## Формат
+Галактика загружается из `content/galaxy/*.json`; подробные карты систем — из `content/systems/*.json`. Текущие эталонные файлы — `content/galaxy/milky_way.json` и `content/systems/sol.json`. Модели находятся в `:galaxy-model` и `:space-model`.
 
-Галактика загружается из JSON-файла (`content/galaxy/*.json`). Системы — из `content/systems/*.json`.
-
-### Galaxy
+## Galaxy
 
 ```json
 {
-  "id": "my_galaxy",
-  "title": "My Galaxy",
+  "id": "milky_way",
+  "title": "Milky Way",
   "startSystemId": "sol",
   "startFuel": 20,
   "systems": {
-    "sol": { ... },
-    "alpha": { ... }
+    "sol": {
+      "id": "sol",
+      "name": "Solar System",
+      "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
+      "starClass": "G",
+      "planets": []
+    }
   },
   "routes": [
     {
-      "id": "sol-alpha",
+      "id": "sol_ac",
       "fromSystemId": "sol",
-      "toSystemId": "alpha",
-      "distance": 4.37,
-      "fuelCost": 5
+      "toSystemId": "alpha_centauri",
+      "distance": 4.0,
+      "fuelCost": 2
     }
   ]
 }
 ```
 
-**Поля:**
-- `systems` — `Map<String, StarSystem>` (ключ = systemId)
-- `routes` — направленные (from → to), НЕ двусторонние
-- `fuelCost` — **Int** (топливо)
-- `startFuel` — стартовое топливо (по умолчанию 20)
+- `systems` — `Map<String, StarSystem>` для галактической карты; ключ совпадает с `id`.
+- Полные planets/jumpPoints/stations системы загружаются из отдельного файла в `content/systems/`.
+- `routes` — **направленные**: обратный переход требует отдельного объекта.
+- `distance` — число с дробной частью, `fuelCost` и `startFuel` — целые.
+- Топливо прыжков расходуется из `GalaxyState.fuel`.
 
-### StarSystem
+## StarSystem
 
 ```json
 {
   "id": "sol",
-  "name": "Sol",
-  "description": "Human home system",
+  "name": "Solar System",
+  "description": "Home system of humanity.",
   "starClass": "G",
   "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
   "width": 1000,
   "height": 1000,
-  "planets": [ ... ],
-  "jumpPoints": [ ... ],
-  "stations": [ ... ],
-  "asteroidFields": [ ... ],
-  "image": { "type": "background", "path": "sol.jpg" }
+  "planets": [],
+  "jumpPoints": [],
+  "stations": [],
+  "asteroidFields": []
 }
 ```
 
-**Поля:**
-- `width`/`height` — размер 2D-сетки системы
-- `starClass` — класс звезды (G, M, K, O, B, A, F)
-- `questFile` — опционально, путь к квест-файлу
-- `stations` — StationLocation (статичные или орбитальные)
-- `asteroidFields` — поля астероидов
+`width` и `height` задают границы внутрисистемной карты. `image` опционально содержит `AssetRef`. Поле `questFile` остаётся в модели для совместимости, но текущий контент его не использует: Activity хранятся отдельно в `content/activities/`.
 
-### Planet
+## Planet и Moon
+
+Пример планеты:
 
 ```json
 {
   "id": "earth",
   "name": "Earth",
-  "type": "TERRAN",
-  "description": "Human homeworld",
-  "population": 10000000000,
-  "coordinates": { "x": 100, "y": 200 },
+  "type": "HABITABLE",
+  "description": "Homeworld of humanity.",
+  "population": 8000000000,
+  "coordinates": { "x": 680, "y": 500 },
   "radius": 50,
-  "orbit": { "periodTicks": 3000, "radius": 500, "startAngle": 0 },
-  "facilities": [ ... ],
-  "moons": [ ... ],
-  "image": { "type": "planet", "path": "earth.png" }
+  "orbit": {
+    "centerX": 500.0,
+    "centerY": 500.0,
+    "radius": 240.0,
+    "periodTicks": 8760,
+    "phase0": 0.0,
+    "clockwise": false
+  },
+  "facilities": [],
+  "moons": []
 }
 ```
 
-**Поля:**
-- `type` — PlanetType: TERRAN, ROCKY, GAS_GIANT, ICE, etc.
-- `orbit` — опционально, для интерполяции позиции
-- `facilities` — List<Facility>
-- `moons` — List<Moon> (с собственной орбитой вокруг планеты)
+`PlanetType`: `LAVA`, `ROCKY`, `GAS_GIANT`, `HABITABLE`, `ICE`, `DESERT`, `OCEAN`, `MOON`.
 
-### Moon
+`coordinates` — статичная позиция/fallback. Если задана `orbit`, позиция вычисляется детерминированно от tick. `radius` и `periodTicks` орбиты должны быть положительными. Для луны `centerX/centerY` обычно равны нулю: её Orbit задаёт смещение относительно родительской планеты, а абсолютную позицию вычисляет `Planet.positionOfMoonFloat`.
 
-```json
-{
-  "id": "moon1",
-  "name": "Moon",
-  "position": { "x": 10, "y": 0 },
-  "radius": 10,
-  "orbit": { "periodTicks": 500, "radius": 80, "startAngle": 0 }
-}
-```
+`Moon` использует `id`, `name`, `type`, `description`, `population`, `radius`, `orbit`, `facilities`, `image`; отдельного `position` у модели нет.
 
-### Facility
+## Facility
 
 ```json
 {
-  "id": "port",
-  "name": "Cosmoport",
+  "id": "earth_spaceport",
+  "name": "Earth Spaceport",
   "type": "SPACEPORT",
-  "description": "Spaceport for takeoff and landing",
+  "description": "",
   "available": true,
   "hubDialogueId": "earth_spaceport_hub",
-  "hubNpcId": "npc_port_01"
+  "hubNpcId": "dispatcher"
 }
 ```
 
-**Типы (FacilityType):**
-| Тип | Описание |
-|---|---|
-| `SPACEPORT` | Взлёт/посадка, ангар |
-| `MARKET` | Торговля |
-| `BAR` | Социализация, диалоги |
-| `SHIPYARD` | Ремонт и апгрейд кораблей |
-| `HOSPITAL` | Лечение |
-| `BANK` | Хранение кредитов |
-| `GOVERNMENT` | Фракции, квесты |
-| `COMBAT_ZONE` | Зона боя |
+Типы: `SPACEPORT`, `MARKET`, `GOVERNMENT`, `BAR`, `SHIPYARD`, `HOSPITAL`, `BANK`.
 
-### StationLocation
+- `available` управляет доступностью объекта.
+- `hubDialogueId` и `hubNpcId` опциональны и связывают вход с hub-диалогом.
+- Facility принадлежит планете или луне. `StationLocation` не содержит собственного списка facilities; станция считается имеющей ангар по определению, планета/луна — при наличии `SPACEPORT`.
+
+## JumpPoint
 
 ```json
 {
-  "stationId": "station_1",
-  "coordinates": { "x": 500, "y": 300 },
-  "orbit": { "periodTicks": 6000, "radius": 200, "startAngle": 0 }
-}
-```
-
-### JumpPoint
-
-```json
-{
+  "id": "jp_ac",
   "targetSystemId": "alpha_centauri",
-  "coordinates": { "x": 800, "y": 100 }
+  "radius": 20
 }
 ```
 
-### AsteroidField
+`id`, `targetSystemId` обязательны; `radius` по умолчанию `20`. `coordinates` можно задать вручную. Если координаты опущены, загрузчик вычисляет зону на границе карты в направлении целевой системы через `JumpZoneGeometry`.
+
+## StationLocation
 
 ```json
 {
-  "center": { "x": 300, "y": 400 },
-  "radius": 100,
-  "density": 0.5
+  "stationId": "earth_station",
+  "coordinates": { "x": 678, "y": 527 },
+  "radius": 30,
+  "orbit": {
+    "centerX": 500.0,
+    "centerY": 500.0,
+    "radius": 240.0,
+    "periodTicks": 8760,
+    "phase0": 0.15,
+    "clockwise": false
+  }
 }
 ```
 
-## Flow
+Без `orbit` станция использует статичные `coordinates`.
 
-```
-Space (SystemSession)
-  |
-  +-> autopilot → jumpPoint → SystemEntered event
-  |
-  +-> land <planet> (check canLand(), set currentPlanet)
-  |     |
-  |     +-> visit <facility> (interact with facility)
-  |     |     +-> hubDialogueId? → auto-open Dialogue
-  |
-  +-> leave (set currentPlanet = null)
-  +-> takeoff (return to space)
+## AsteroidField
+
+```json
+{
+  "id": "belt_1",
+  "center": { "x": 300, "y": 400 },
+  "radius": 200,
+  "dangerLevel": 1
+}
 ```
 
-## Events
+`image` опционально содержит `AssetRef`. Поля `density` в текущей модели нет.
 
-| Событие | Триггер |
-|---------|---------|
-| `SystemEntered` | Переход между системами через jumpPoint |
-| `PlanetLanded` | Приземление на планету |
-| `FuelSpent` | Расход топлива при прыжке |
-| `ShipKilled` | Уничтожение корабля в бою |
-| `LootPickedUp` | Подбор лута (RMB) |
-| `PlayerStateChanged` | Изменение PlayerState (credits, inventory, reputation) |
+## Поток взаимодействия
 
-## Navigation
+```text
+SystemSession / FlightSession
+  ├─ автопилот → зона JumpPoint → переход по маршруту
+  ├─ canLand → REQUEST/COMPLETE_LANDING → PLANET
+  │    └─ ENTER_FACILITY → hubDialogueId → диалог
+  ├─ LEAVE_FACILITY → PLANET
+  └─ TAKEOFF → SPACE
+```
 
-- `SystemMapView` — 8 файлов (static layers, HUD, sprite drawing, rmb menu, input controller, coordinates, hover tooltip, combat overlay)
-- `GridNavigator` — навигация по 2D-сетке системы
-- `CelestialBody` — интерполяция позиции через `positionAtFloat(tick)`
-- `Moon` — позиция относительно планеты через `positionRelativeToParentFloat(tick)`
-- `hasHangar(objectId)` — станция = космопорт ИЛИ планета/луна с FacilityType.SPACEPORT
+Для внешнего рендера эти действия передаются версионированными `RenderCommand`; UI не обращается к внутренностям `SystemSession` напрямую.
 
-## Tips
+## Навигация и проверка контента
 
-1. **Routes направленные** — если sol→alpha, то alpha→sol нужно отдельно
-2. **Planets** имеют `orbit` для интерполяции позиции
-3. **Moons** орбитируют вокруг планет
-4. **Stations** — отдельные объекты, не привязаны к планетам
-5. **Facilities** могут иметь `hubDialogueId` для авто-открытия диалога
+- `GridNavigator` — навигация внутри системы.
+- `positionAtFloat`/`positionOfMoonFloat` — позиции без преждевременного округления для интерполяции.
+- `StarSystem.hasHangar(objectId)` — единое правило наличия ангара.
+- После правки JSON проверять совпадение `id`, маршруты в обе стороны, `targetSystemId`, диалоги/NPC и загрузку через `ContentSlices`/`RegistrySlices`.
+- Activity не подключаются через `questFile`; их формат описан в [QUESTS.md](QUESTS.md).

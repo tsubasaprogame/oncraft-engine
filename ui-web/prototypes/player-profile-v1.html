@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OnCraft — макет пилота B8</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070b08;
+      --panel: rgba(12, 18, 13, .97);
+      --panel-raised: #111a13;
+      --panel-soft: #0d140f;
+      --line: rgba(183, 243, 107, .16);
+      --line-strong: rgba(183, 243, 107, .42);
+      --accent: #b7f36b;
+      --accent-soft: rgba(183, 243, 107, .08);
+      --text: #e2e9df;
+      --muted: #829080;
+      --danger: #ef806f;
+      --radius: 12px;
+      --gap: 18px;
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 50% 30%, rgba(80, 120, 60, .08), transparent 42%),
+        radial-gradient(circle, rgba(183, 243, 107, .24) 0 1px, transparent 1.2px),
+        var(--bg);
+      background-size: auto, 83px 83px, auto;
+      color: var(--text);
+    }
+    button { font: inherit; }
+    .prototype-label {
+      position: fixed;
+      top: 18px;
+      left: 22px;
+      color: var(--muted);
+      font-size: 10px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .backdrop {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 58px 24px 24px;
+      background: rgba(3, 7, 4, .42);
+    }
+    .player-window {
+      width: min(1040px, 100%);
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius);
+      background: var(--panel);
+      box-shadow: 0 28px 90px rgba(0, 0, 0, .55), 0 0 50px rgba(183, 243, 107, .035);
+    }
+    .window-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 22px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(183, 243, 107, .025);
+    }
+    .eyebrow {
+      color: var(--accent);
+      font-size: 9px;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1 { margin-top: 4px; font-size: 22px; font-weight: 550; }
+    .close {
+      width: 36px;
+      height: 36px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 23px;
+    }
+    .player-layout {
+      display: grid;
+      grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+      gap: var(--gap);
+      padding: 22px;
+    }
+    .identity, .reputation {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--panel-soft);
+    }
+    .identity { padding: 22px; }
+    .pilot-heading {
+      display: flex;
+      align-items: center;
+      gap: 17px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .monogram {
+      position: relative;
+      flex: 0 0 82px;
+      width: 82px;
+      height: 82px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--accent-soft), transparent 70%);
+      color: var(--accent);
+      font-size: 26px;
+      font-weight: 300;
+      letter-spacing: .06em;
+    }
+    .monogram::before, .monogram::after {
+      content: "";
+      position: absolute;
+      inset: 8px;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+    }
+    .monogram::after { inset: -5px 25px; border-radius: 3px; }
+    .pilot-heading h2 { font-size: 25px; font-weight: 500; }
+    .pilot-id { margin-top: 6px; color: var(--muted); font-size: 11px; letter-spacing: .08em; }
+    .online { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--accent); font-size: 10px; }
+    .online::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    .section-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 15px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+    .section-title::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+    .summary { margin-top: 20px; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); }
+    .stat { min-width: 0; padding: 13px 14px; background: var(--panel-soft); }
+    .stat.wide { grid-column: 1 / -1; }
+    .stat dt { color: var(--muted); font-size: 10px; }
+    .stat dd { margin: 5px 0 0; overflow: hidden; color: var(--text); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+    .stat dd.accent { color: var(--accent); font-variant-numeric: tabular-nums; }
+    .hull-track { height: 3px; margin-top: 9px; background: rgba(255, 255, 255, .06); }
+    .hull-track i { display: block; width: 76%; height: 100%; background: var(--accent); }
+    .reputation { padding: 20px; }
+    .reputation-list { display: grid; gap: 6px; }
+    .reputation-row { padding: 14px; border: 1px solid transparent; border-radius: 7px; background: rgba(255, 255, 255, .015); }
+    .reputation-row:hover { border-color: var(--line); background: var(--accent-soft); }
+    .reputation-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .faction { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .faction-mark { width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--accent); font-size: 9px; }
+    .reputation-value { color: var(--accent); font-size: 15px; font-variant-numeric: tabular-nums; }
+    .reputation-value.negative { color: var(--danger); }
+    .reputation-track { position: relative; height: 4px; margin-top: 12px; background: rgba(255, 255, 255, .06); }
+    .reputation-track::after { content: ""; position: absolute; top: -3px; bottom: -3px; left: 50%; width: 1px; background: rgba(255, 255, 255, .2); }
+    .reputation-fill { position: absolute; top: 0; bottom: 0; left: 50%; width: var(--size); background: var(--accent); }
+    .reputation-fill.negative { right: 50%; left: auto; background: var(--danger); }
+    .scale { display: flex; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 8px; }
+    .quick-links { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin-top: 17px; }
+    .quick-link {
+      padding: 12px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      font-size: 11px;
+    }
+    .quick-link:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+    .quick-link span { display: block; margin-bottom: 5px; color: var(--accent); font-size: 17px; }
+    .window-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 22px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 9px;
+      letter-spacing: .06em;
+    }
+    @media (max-width: 760px) {
+      .backdrop { padding: 52px 12px 12px; }
+      .player-layout { grid-template-columns: 1fr; padding: 14px; }
+      .identity { padding: 16px; }
+      .window-footer { flex-direction: column; gap: 5px; }
+    }
+  </style>
+</head>
+<body>
+  <span class="prototype-label">Редактируемый макет · player-profile-v1.html</span>
+  <main class="backdrop">
+    <section class="player-window" aria-labelledby="window-title">
+      <header class="window-header">
+        <div><span class="eyebrow">OnCraft / личное дело</span><h1 id="window-title">Пилот</h1></div>
+        <button class="close" type="button" aria-label="Закрыть макет">×</button>
+      </header>
+      <div class="player-layout">
+        <section class="identity" aria-labelledby="identity-title">
+          <div class="pilot-heading">
+            <div class="monogram" aria-hidden="true">РН</div>
+            <div><h2 id="identity-title">Рейнджер</h2><p class="pilot-id">ID · RANGER–01</p><span class="online">профиль активен</span></div>
+          </div>
+          <div class="summary">
+            <h3 class="section-title">Текущая сводка</h3>
+            <dl class="stats">
+              <div class="stat"><dt>Кредиты</dt><dd class="accent">12 840 ₡</dd></div>
+              <div class="stat"><dt>Ход</dt><dd>12</dd></div>
+              <div class="stat"><dt>Корабль</dt><dd>«Заводной»</dd></div>
+              <div class="stat"><dt>Корпус</dt><dd>76 %<div class="hull-track"><i></i></div></dd></div>
+              <div class="stat wide"><dt>Текущая позиция</dt><dd>Система Сол · свободное пространство</dd></div>
+            </dl>
+          </div>
+        </section>
+        <section class="reputation" aria-labelledby="reputation-title">
+          <h3 class="section-title" id="reputation-title">Репутация</h3>
+          <div class="reputation-list">
+            <article class="reputation-row">
+              <div class="reputation-heading"><span class="faction"><i class="faction-mark">СД</i>Содружество</span><strong class="reputation-value">+32</strong></div>
+              <div class="reputation-track"><i class="reputation-fill" style="--size:16%"></i></div>
+              <div class="scale"><span>−100</span><span>0</span><span>+100</span></div>
+            </article>
+            <article class="reputation-row">
+              <div class="reputation-heading"><span class="faction"><i class="faction-mark">РЖ</i>Рейнджеры</span><strong class="reputation-value">+25</strong></div>
+              <div class="reputation-track"><i class="reputation-fill" style="--size:12.5%"></i></div>
+              <div class="scale"><span>−100</span><span>0</span><span>+100</span></div>
+            </article>
+            <article class="reputation-row">
+              <div class="reputation-heading"><span class="faction"><i class="faction-mark">КР</i>Корсары</span><strong class="reputation-value negative">−15</strong></div>
+              <div class="reputation-track"><i class="reputation-fill negative" style="--size:7.5%"></i></div>
+              <div class="scale"><span>−100</span><span>0</span><span>+100</span></div>
+            </article>
+          </div>
+          <nav class="quick-links" aria-label="Связанные разделы">
+            <button class="quick-link" type="button"><span>△</span>Корабль</button>
+            <button class="quick-link" type="button"><span>▣</span>Инвентарь</button>
+            <button class="quick-link" type="button"><span>≡</span>Журнал</button>
+          </nav>
+        </section>
+      </div>
+      <footer class="window-footer"><span>Только данные текущего профиля · без выдуманных уровней и навыков</span><span>P · открыть / Esc · закрыть</span></footer>
+    </section>
+  </main>
+</body>
+</html>

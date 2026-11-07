@@ -1,136 +1,45 @@
-# CLI Reference
+# CLI: текущий статус
 
-## Команды
+Интерактивный игровой CLI удалён вместе с `:ui-cli`, QM/mission-системами и их командами. Команды `map`, `goto`, `land`, `start <file.qm>`, `missions`, `combat.*`, `save <slot>` и подобные **не работают** и не должны использоваться в новых инструкциях.
 
-### Общие
+## Что делает `:app`
 
-| Команда | Описание |
-|---------|----------|
-| `help` | Справка по командам |
-| `status` | Статус игрока (credits, inventory, ship, version) |
-| `exit` / `quit` | Выход |
+`app/src/main/kotlin/org/oncraft/app/Main.kt` — минимальный bootstrap:
 
-### Квесты
+1. загружает настройки;
+2. вызывает `RootSlices.bootstrap(args)`;
+3. создаёт `SaveMigrator` для текущего save v1;
+4. регистрирует секции `player`, `galaxy`, `rng`, `multiplayer`, `instances`;
+5. выводит, что основной UI — `:ui-desktop`.
 
-| Команда | Описание |
-|---------|----------|
-| `start <file.qm>` | Загрузить квест |
-| `choose <option>` | Выбрать опцию в текущей локации |
-| `back` | Вернуться в предыдущую локацию |
-| `inventory` | Показать инвентарь |
+Интерактивного цикла ввода команд там нет. Названия `[CLI]` в двух диагностических строках не означают наличие CLI.
 
-### Галактика
+## Актуальные точки входа
 
-| Команда | Описание |
-|---------|----------|
-| `map` | Показать галактическую карту |
-| `goto <system>` | Перейти в систему (требует топливо) |
-| `system` | Показать текущую систему |
-| `land <planet>` | Приземлиться на планету |
-| `leave` | Покинуть планету |
-| `takeoff` | Взлететь |
-| `visit <facility>` | Посетить заведение |
+### Compose Desktop
 
-### Сохранения
-
-| Команда | Описание |
-|---------|----------|
-| `save <slot>` | Сохранить игру |
-| `load <slot>` | Загрузить игру |
-| `list` | Показать сохранённые слоты |
-
-### Бой (debug)
-
-| Команда | Описание |
-|---------|----------|
-| `combat.start <shipId>` | Начать бой с кораблём (shipId из Contacts) |
-| `combat.waypoint <x> <y>` | Задаить waypoint в бою |
-| `combat.setTarget <shipId>` | Выбрать цель |
-| `combat.setWaypointObject <objectId>` | Waypoint с привязкой к планете/луне |
-| `combat.ready` | Отметить готовность |
-| `combat.resolve <ticks>` | Резолвить N тактов |
-| `combat.status` | Показать статус боя (фаза, target, shots) |
-| `combat.end` | Завершить бой |
-
-### Примеры
-
-```
-> help
-> map
-> goto 1
-> system
-> land 1
-> visit 1
-> leave
-> takeoff
-> start example.qm
-> choose 1
-> status
-> save game1
-> load game1
-> exit
+```powershell
+.\gradlew.bat :ui-desktop:run --console=plain
 ```
 
-### Бой (debug)
+### Внешний LWJGL-рендер
 
-```
-> enter sol
-> combat.start <realShipId>     (shipId берётся из Contacts: id=courier--9345b41)
-> combat.ready
-> combat.resolve 5
-> combat.status
-> combat.end
+В двух отдельных терминалах:
+
+```powershell
+.\gradlew.bat :render-bridge:run --console=plain
+.\gradlew.bat :render-lwjgl:run --console=plain
 ```
 
-## Вывод
+Это два процесса одной машины: headless-ядро и визуальный клиент. Их JSON Lines/TCP-команды являются программным render-протоколом, а не текстовым CLI. Список команд находится в `render-api/.../RenderContract.kt`, архитектура — в [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
-### Player Status
+## Проверки из командной строки
 
-```
-+==================================================+
-|                 Player: Ranger                   +
-+==================================================+
-
-  Credits:    1000
-  Ship:       Freighter
-  Version:    5
-
-  Inventory (2):
-    1. iron x10
-    2. Excalibur (sword) x1
+```powershell
+.\gradlew.bat test --console=plain
+.\gradlew.bat :ui-desktop:test --console=plain
+.\gradlew.bat :render-api:check :render-bridge:check :render-lwjgl:check
+.\gradlew.bat :audio-engine:test :audio-openal:test
 ```
 
-### Galaxy Map
-
-```
-+==================================================+
-|              Galaxy Map                          +
-+==================================================+
-
-  Systems:
-    1. sol (current)
-    2. alpha
-    3. beta
-
-  Routes:
-    sol -> alpha
-    sol -> beta
-    alpha -> beta
-```
-
-## Ошибки
-
-| Сообщение | Причина |
-|-----------|---------|
-| `Not enough fuel` | Недостаточно топлива для перехода |
-| `System not found: X` | Система не существует |
-| `Quest not found: X` | Квест не загружен |
-| `Slot already exists` | Слот сохранения уже существует |
-| `Slot not found: X` | Слот не найден |
-
-## Горячие клавиши (JLine)
-
-- `Ctrl+C` — прервать ввод
-- `Ctrl+D` — выход
-- `Up/Down` — история команд
-- `Tab` — автодополнение
+Справка по запуску и benchmark: [../README.md](../README.md), [render-acceptance.md](render-acceptance.md).

@@ -86,6 +86,8 @@ class SystemSession(
      */
     val commandLog: CommandLog = CommandLog(),
     private val moduleDurability: (String) -> Int? = { null },
+    dynamicBodyDefinitions: List<org.oncraft.physics.BodyDef> = emptyList(),
+    physicsEventSink: (SystemPhysicsEvent) -> Unit = {},
 ) : FlightSession {
 
     /**
@@ -137,6 +139,28 @@ class SystemSession(
 
     private val flightEngine = FlightEngine()
 
+    private val asteroidBodyDefinitions = map.asteroidFields.sortedBy { it.id }
+        .flatMap { AsteroidPhysicsRecipe.bodiesFor(it) }
+        .associateBy { it.entityId }
+    private val asteroidFragmentRecipes = asteroidBodyDefinitions.values
+        .map { AsteroidPhysicsRecipe.fragmentsFor(it) }
+        .associateBy { it.sourceEntityId }
+
+    val physics = SystemPhysicsAdapter(
+        map = map,
+        initialState = state,
+        dynamicBodyDefinitions = dynamicBodyDefinitions,
+        fragmentRecipes = asteroidFragmentRecipes.values.toList(),
+        eventSink = physicsEventSink,
+    )
+
+    init {
+        val snapshot = physics.snapshot()
+        if (snapshot != state.physics) {
+            state = state.copy(physics = snapshot)
+        }
+    }
+
     /**
      * TD-63 шаг 5: бой больше НЕ отдельная сессия — он часть этого цикла.
      * Состояние боя живёт прямо здесь, а его резолвер — [CombatEngine].
@@ -155,7 +179,10 @@ class SystemSession(
     override val inCombat: Boolean get() = combatState != null
 
     /** Резолвер боевого тика. Переиспользует FlightEngine. */
-    private val combatEngine = CombatEngine(eventBus = eventBus)
+    private val combatEngine = CombatEngine(
+        eventBus = eventBus,
+        confirmedHitSink = physics::applyWeaponHit,
+    )
 
     /**
      * TD-88: Scheduler — единая точка входа для периодических задач.
@@ -356,6 +383,7 @@ class SystemSession(
         }
 
         repeat(n) {
+            val physicsStartState = state
             // TD-63: учёт хода. Один тик = один тик хода.
             //
             // `worldPhase` в RESOLVING — значит этот тик принадлежит ходу.
@@ -423,6 +451,8 @@ class SystemSession(
                     }
                     combatState = updated
                     replaceState(updated.systemState)
+                    state = physics.advance(afterFire, state)
+                    combatState = combatState?.copy(systemState = state)
 
                     // Износ модулей: ровно один раз за боевой ход, как регенерация (TD-161).
                     // Форсаж (allocation > 100%) изнашивает модуль, недокорм — нет.
@@ -595,6 +625,7 @@ class SystemSession(
 
             // Общий tick (движение по velocity)
             state = flightEngine.tick(state, map)
+            state = physics.advance(physicsStartState, state)
             time = time.advance()
         }
 
@@ -952,8 +983,22 @@ class SystemSession(
         return OnCraftResult.Success(cleared)
     }
 
+    fun destroyAsteroid(entityId: String): Boolean {
+        val source = asteroidBodyDefinitions[entityId] ?: return false
+        val body = physics.body(entityId)
+        if (body?.type != org.oncraft.physics.BodyType.DYNAMIC) return false
+        val recipe = AsteroidPhysicsRecipe.fragmentsFor(source.copy(transform = body.transform))
+        if (!physics.destroyWithFragments(recipe)) return false
+        logCommand(
+            CommandKind.ASTEROID_DESTROY,
+            CommandPayload.encode(mapOf("targetId" to entityId)),
+        )
+        return true
+    }
+
     override fun replaceState(newState: SystemState) {
-        state = newState
+        physics.replaceState(newState)
+        state = newState.copy(physics = physics.snapshot())
     }
 
     /**
@@ -1306,15 +1351,22 @@ class SystemSession(
         val ship = playerShip() ?: return false
         val tick = state.tick
 
+        val shipPosition = ship.positionFloat
+        fun distanceTo(position: Pair<Float, Float>): Double {
+            val dx = (shipPosition.first - position.first).toDouble()
+            val dy = (shipPosition.second - position.second).toDouble()
+            return kotlin.math.sqrt(dx * dx + dy * dy)
+        }
+
         map.findPlanet(targetId)?.let { planet ->
-            val pos = planet.positionAt(tick)
-            return GridNavigator.distance(ship.coordinates, pos) <= landingRadiusOf(planet)
+            return distanceTo(planet.positionAtFloat(tick)) <=
+                landingRadiusOf(planet) + LANDING_ARRIVAL_TOLERANCE
         }
 
         map.planets.forEach { planet ->
             planet.findMoon(targetId)?.let { moon ->
-                val moonPos = planet.positionOfMoon(moon, tick)
-                return GridNavigator.distance(ship.coordinates, moonPos) <= landingRadiusOf(moon)
+                return distanceTo(planet.positionOfMoonFloat(moon, tick)) <=
+                    landingRadiusOf(moon) + LANDING_ARRIVAL_TOLERANCE
             }
         }
 
@@ -1329,7 +1381,8 @@ class SystemSession(
      * ленд-зоны со стороны корабля: она ближайшая и даёт прямолинейный
      * подлёт без разворотов.
      *
-     * Возвращает `null`, если цель не планета/луна или корабля нет.
+     * Возвращает `null`, если цель не планета/луна, корабля нет или
+     * целочисленная точка не может соблюсти зазор и границу зоны.
      * Координаты — в тех же единицах, что и `positionAt`.
      *
      * Если корабль уже ВНУТРИ зоны — возвращается его текущая позиция:
@@ -1343,15 +1396,15 @@ class SystemSession(
      * в `Coordinates.toInt()`. Корабль замирал на волоске от посадки и
      * посадка не срабатывала — это и был баг «автопилот не садится».
      *
-     * Теперь цель — [LANDING_APPROACH_FRACTION] от радиуса, то есть заведомо
-     * внутри зоны. Подлёт остаётся прямолинейным (та же сторона), но
-     * финиш гарантированно внутри.
+     * Теперь цель рассчитывается от физического радиуса тела и корабля
+     * с абсолютным зазором, затем ограничивается внутренней частью зоны.
+     * Подлёт остаётся прямолинейным (та же сторона).
      */
     override fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
         val tick = state.tick
 
-        fun pointTowards(centerX: Float, centerY: Float, radius: Double): Coordinates {
+        fun pointTowards(centerX: Float, centerY: Float, radius: Double, colliderRadius: Float): Coordinates? {
             val dx = ship.positionFloat.first - centerX
             val dy = ship.positionFloat.second - centerY
             val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
@@ -1362,24 +1415,49 @@ class SystemSession(
                     ship.positionFloat.second.toInt(),
                 )
             }
-            // Иначе — точка ВНУТРИ зоны со стороны корабля, не на границе.
-            val target = radius * LANDING_APPROACH_FRACTION
+            val maxInside = (radius - LANDING_ZONE_MARGIN).coerceAtLeast(0.0)
+            val minClearance = (colliderRadius + physics.collisionRadius(ship) + LANDING_CLEARANCE)
+                .toDouble()
+            val target = minClearance.coerceIn(0.0, maxInside)
             val k = (target / dist).toFloat()
-            return Coordinates(
-                (centerX + dx * k).toInt(),
-                (centerY + dy * k).toInt(),
-            )
+            val idealX = centerX + dx * k
+            val idealY = centerY + dy * k
+            val floorX = kotlin.math.floor(idealX.toDouble()).toInt()
+            val floorY = kotlin.math.floor(idealY.toDouble()).toInt()
+            return listOf(
+                floorX to floorY,
+                floorX to floorY + 1,
+                floorX + 1 to floorY,
+                floorX + 1 to floorY + 1,
+            ).filter { (x, y) ->
+                val candidateDx = (x - centerX).toDouble()
+                val candidateDy = (y - centerY).toDouble()
+                val candidateDistance = kotlin.math.sqrt(
+                    candidateDx * candidateDx + candidateDy * candidateDy,
+                )
+                candidateDistance >= minClearance && candidateDistance <= radius
+            }.minWithOrNull(
+                compareBy<Pair<Int, Int>>(
+                    { (x, y) ->
+                        val errorX = (x - idealX).toDouble()
+                        val errorY = (y - idealY).toDouble()
+                        errorX * errorX + errorY * errorY
+                    },
+                    { it.first },
+                    { it.second },
+                ),
+            )?.let { (x, y) -> Coordinates(x, y) }
         }
 
         map.findPlanet(targetId)?.let { planet ->
             val pos = planet.positionAtFloat(tick)
-            return pointTowards(pos.first, pos.second, landingRadiusOf(planet))
+            return pointTowards(pos.first, pos.second, landingRadiusOf(planet), physics.planetColliderRadius(planet))
         }
 
         map.planets.forEach { planet ->
             planet.findMoon(targetId)?.let { moon ->
                 val moonPos = planet.positionOfMoonFloat(moon, tick)
-                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon))
+                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon), physics.moonColliderRadius(moon))
             }
         }
 
@@ -1616,15 +1694,14 @@ class SystemSession(
         /** TD-22c: расстояние подбора лута. */
         const val PICKUP_DISTANCE: Float = 5f
 
-        /**
-         * Куда целиться при посадке — доля радиуса ленд-зоны от центра.
-         *
-         * 0.6 выбрано так, чтобы точка заведомо лежала **внутри** зоны
-         * с запасом на округление координат и тормозной путь автопилота.
-         * При 1.0 (на границе) корабль замирал в миллиметре от зоны,
-         * и `canLand` не срабатывал.
-         */
-        const val LANDING_APPROACH_FRACTION: Double = 0.6
+        /** Абсолютный зазор между физическими поверхностями при посадке. */
+        const val LANDING_CLEARANCE: Float = 0.5f
+
+        /** Запас от границы ленд-зоны против округления координат. */
+        const val LANDING_ZONE_MARGIN: Double = 0.5
+
+        /** Допуск на остановку автопилота и целочисленные координаты подхода. */
+        const val LANDING_ARRIVAL_TOLERANCE: Double = 1.0
 
         /** Сколько тиков NPC летит в транзите между системами (30 сек при 30 Гц). */
         const val NPC_TRANSIT_TICKS: Long = 900L

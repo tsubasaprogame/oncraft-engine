@@ -1,0 +1,91 @@
+:root,
+[data-theme='tactical'] {
+  color-scheme: dark;
+
+  --surface-page: #0d100c;
+  --surface-chrome: #10170f;
+  --surface-panel: rgb(16 23 15 / 96%);
+  --surface-raised: #142014;
+  --surface-active: rgb(183 243 107 / 7%);
+  --surface-scene: #0b0e0a;
+  --surface-scene-raised: #10170f;
+  --surface-glass-label: rgb(11 18 12 / 82%);
+  --surface-glass-subtle: rgb(11 18 12 / 64%);
+  --surface-glass-node: rgb(11 18 12 / 80%);
+  --surface-glass: rgb(13 21 15 / 91%);
+  --surface-glass-strong: rgb(13 21 15 / 96%);
+  --surface-editor-toolbar: rgb(13 21 15 / 94%);
+  --surface-editor: rgb(13 21 15 / 97%);
+  --surface-backdrop: rgb(3 7 3 / 76%);
+
+  --text-primary: #edf2e9;
+  --text-secondary: #b2bdb0;
+  --text-muted: #8d988a;
+  --text-on-accent: #10170f;
+  --text-selection: #10170f;
+  --text-scene: #edf2e9;
+  --text-scene-secondary: #b2bdb0;
+
+  --border-default: rgb(237 242 233 / 13%);
+  --border-active: #b7f36b;
+  --border-overlay: rgb(183 243 107 / 40%);
+  --border-subtle: rgb(183 243 107 / 20%);
+  --border-editor: rgb(183 243 107 / 35%);
+  --border-editor-strong: rgb(183 243 107 / 48%);
+
+  --accent-primary: #b7f36b;
+  --accent-primary-hover: #d5ffa0;
+  --accent-muted: rgb(183 243 107 / 40%);
+  --accent-resource: #d6bd77;
+  --accent-danger: #e87878;
+  --accent-success: #b7f36b;
+  --accent-hull: #b7f36b;
+  --accent-notice: #ffd38a;
+
+  --radius-panel: 5px;
+  --radius-control: 3px;
+  --radius-editor: 0;
+  --space-panel: 18px;
+  --space-control: 8px;
+  --type-label-tracking: .13em;
+  --type-label-transform: uppercase;
+  --type-heading-leading: 1.25;
+  --type-copy-leading: 1.55;
+  --focus-ring: var(--accent-primary);
+  --disabled-opacity: 0.42;
+  --radar-target-outline: #edf2e9;
+
+  --shadow-overlay: 0 28px 90px rgb(0 0 0 / 60%);
+  --shadow-editor: 0 16px 40px rgb(0 0 0 / 45%);
+  --shadow-toast: 0 16px 50px rgb(0 0 0 / 50%);
+  --shadow-weapon: 0 14px 36px rgb(0 0 0 / 38%);
+  --shadow-radar: inset 0 0 28px rgb(2 6 4 / 72%);
+  --shadow-radar-target: 0 0 9px currentColor;
+  --shadow-planet: -20px 12px 70px rgb(183 243 107 / 10%);
+  --shadow-system-node: 0 0 16px var(--accent-muted);
+  --shadow-weapon-range: inset 0 0 24px rgb(183 243 107 / 5%);
+  --shadow-utility: 0 8px 28px rgb(0 0 0 / 24%);
+  --shadow-radial: 0 24px 80px rgb(0 0 0 / 45%);
+  --radial-halo: rgb(183 243 107 / 5%);
+  --blueprint-fill-core: rgb(183 243 107 / 18%);
+  --blueprint-fill-face: rgb(85 120 66 / 55%);
+  --blueprint-stroke-core: #d5ffa0;
+  --blueprint-stroke-face: #8ba977;
+
+  --scene-nebula-primary: rgb(92 132 72 / 22%);
+  --scene-nebula-secondary: rgb(54 99 68 / 18%);
+  --scene-star-primary: rgb(237 242 233 / 80%);
+  --scene-star-secondary: rgb(183 243 107 / 55%);
+  --scene-sun-glow: rgb(214 189 119 / 30%);
+  --scene-planet-screen-glow: rgb(183 243 107 / 8%);
+  --scene-planet-glow: rgb(183 243 107 / 18%);
+  --scene-planet-ground: rgb(68 92 54 / 52%);
+  --scene-planet-ring: rgb(183 243 107 / 18%);
+  --scene-planet-land-primary: rgb(183 243 107 / 25%);
+  --scene-planet-land-secondary: rgb(113 151 89 / 22%);
+  --scene-planet-body-start: #29372a;
+  --scene-planet-body-end: #10170f;
+  --scene-map-glow: rgb(183 243 107 / 10%);
+  --scene-map-star: rgb(237 242 233 / 55%);
+  --surface-danger-subtle: rgb(232 120 120 / 8%);
+}

@@ -12,6 +12,8 @@ import org.oncraft.market.model.Market
 import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 
+typealias MarketStockSnapshot = Map<String, Map<String, Int>>
+
 /**
  * Serializes all market transactions against PlayerState.
  *
@@ -20,24 +22,71 @@ import org.oncraft.player.model.PlayerState
  * single atomic snapshot. No split restore (TD-22: two restores open a
  * loss window).
  *
- * Markets are static after bootstrap in TD-22 F2.4. Dynamic pricing (F3)
- * can extend this class; the caller contract stays the same.
+ * Market snapshots are replaced atomically with successful trades and stock
+ * restoration; dynamic pricing (F3) can extend the same caller contract.
  *
  * TD-80/3e-3: публикует TradeCompletedEvent после успешной сделки.
  * Используется ReputationEngine для witness factionOpinions.
  */
 class MarketSlices(
-    private val markets: Map<String, Market>,
+    markets: Map<String, Market>,
     private val engine: MarketEngine,
     private val playerEngine: PlayerEngine,
     private val eventBus: org.oncraft.event.model.EventBus? = null,
     private val systemIdResolver: () -> String? = { null }
 ) {
+    init {
+        markets.forEach { (facilityId, market) ->
+            val templateIds = mutableSetOf<String>()
+            market.tabs.flatMap { it.offers }.forEach { offer ->
+                require(templateIds.add(offer.templateId)) {
+                    "Duplicate market templateId '${offer.templateId}' in facility '$facilityId'"
+                }
+            }
+        }
+    }
+
     private val mutex = Mutex()
+    private val bootstrapMarkets: Map<String, Market> = markets.toMap()
+
+    @Volatile
+    private var markets: Map<String, Market> = bootstrapMarkets
 
     /** Market authored for facilityId, or null. */
     suspend fun market(facilityId: String): Market? = mutex.withLock {
         markets[facilityId]
+    }
+
+    fun stockSnapshot(): MarketStockSnapshot {
+        val snapshot = markets
+        return snapshot.toSortedMap().mapNotNull { (facilityId, market) ->
+            val stocks = market.tabs.flatMap { it.offers }
+                .filter { it.stock != null }
+                .sortedBy { it.templateId }
+                .associate { it.templateId to it.stock!! }
+            if (stocks.isEmpty()) null else facilityId to stocks
+        }.toMap()
+    }
+
+    suspend fun restoreStock(snapshot: MarketStockSnapshot) = mutex.withLock {
+        snapshot.forEach { (facilityId, stocks) ->
+            stocks.forEach { (templateId, stock) ->
+                require(stock >= 0) { "Negative market stock: $facilityId/$templateId=$stock" }
+            }
+        }
+        markets = bootstrapMarkets.mapValues { (facilityId, market) ->
+            val saved = snapshot[facilityId].orEmpty()
+            market.copy(
+                tabs = market.tabs.map { tab ->
+                    tab.copy(
+                        offers = tab.offers.map { offer ->
+                            if (offer.stock == null) offer
+                            else offer.copy(stock = saved[offer.templateId] ?: offer.stock)
+                        },
+                    )
+                },
+            )
+        }
     }
 
     /**
@@ -52,7 +101,9 @@ class MarketSlices(
             // TD-22 Ф3a: тир корабля игрока — гейт на minTier.
             val result = engine.buy(state, market, templateId, qty, playerTier(state))
             if (result is BuyResult.Success) {
+                val updated = markets.withStockDelta(facilityId, templateId, -qty)
                 playerEngine.restore(result.newState)
+                markets = updated
                 publishTradeEvent(result, market, "buy")
             }
             result
@@ -69,11 +120,32 @@ class MarketSlices(
             val state  = readPlayerState()      ?: return@withLock SellResult.NotFound
             val result = engine.sell(state, market, instanceId, qty, playerTier(state))
             if (result is SellResult.Success) {
+                val updated = markets.withStockDelta(facilityId, result.templateId, result.qty)
                 playerEngine.restore(result.newState)
+                markets = updated
                 publishTradeEvent(result, market, "sell")
             }
             result
         }
+
+    private fun Map<String, Market>.withStockDelta(
+        facilityId: String,
+        templateId: String,
+        delta: Int,
+    ): Map<String, Market> {
+        val market = getValue(facilityId)
+        val updated = market.copy(
+            tabs = market.tabs.map { tab ->
+                tab.copy(
+                    offers = tab.offers.map { offer ->
+                        if (offer.templateId != templateId || offer.stock == null) offer
+                        else offer.copy(stock = Math.addExact(offer.stock!!, delta))
+                    },
+                )
+            },
+        )
+        return this + (facilityId to updated)
+    }
 
     /**
      * Опубликовать TradeCompletedEvent после успешной сделки.

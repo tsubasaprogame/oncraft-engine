@@ -12,6 +12,15 @@ val glOnlyClasses = listOf(
     "**/InteractionGlOverlay*",
     "**/LwjglMain*",
     "**/SkyDomeRenderer*",
+    "**/GlShaderProgram*",
+    "**/StbTexture*",
+    "**/TexturedModelRenderer*",
+    "**/CloudNoiseVolumes*",
+    "**/CloudBlitter*",
+    "**/CloudGlState*",
+    "**/CubeWeatherField*",
+    "**/VolumetricCloudRenderer*",
+    "**/EarthCapture*",
 )
 
 tasks.jacocoTestReport {
@@ -63,6 +72,10 @@ tasks.named<JavaExec>("run") {
         "oncraft.render.sky",
         "oncraft.render.skyBrightness",
         "oncraft.render.skySaturation",
+        "oncraft.render.earthPreview",
+        "oncraft.render.earthSun",
+        "oncraft.render.earthCapture",
+        "oncraft.render.cloudQuality",
     ).forEach { name ->
         System.getProperty(name)?.let { systemProperty(name, it) }
     }
@@ -70,12 +83,15 @@ tasks.named<JavaExec>("run") {
 
 dependencies {
     api(project(":render-api"))
+    implementation(project(":render-client"))
     implementation(project(":audio-openal"))
     implementation(libs.lwjgl.core)
     implementation(libs.lwjgl.opengl)
     implementation(libs.lwjgl.glfw)
     implementation(libs.lwjgl.joml)
     implementation(libs.lwjgl.stb)
+    implementation(libs.jackson.databind)
+    implementation(libs.jackson.module.kotlin)
     runtimeOnly("org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl-opengl:${libs.versions.lwjgl.get()}:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl-glfw:${libs.versions.lwjgl.get()}:natives-windows")

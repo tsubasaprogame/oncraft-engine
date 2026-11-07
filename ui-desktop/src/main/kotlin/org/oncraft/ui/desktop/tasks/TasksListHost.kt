@@ -24,16 +24,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import org.oncraft.activity.model.Activity
 import org.oncraft.activity.model.ActivityKind
 import org.oncraft.activity.model.ActivityMeta
 import org.oncraft.activity.model.ActivitySource
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.core.errors.Result
 import org.oncraft.player.model.PlayerState
+import org.oncraft.session.api.quest.QuestCommand
 import org.oncraft.ui.desktop.ActivityRow
 import org.oncraft.ui.desktop.SoundButton
 import org.oncraft.ui.desktop.nav.Screen
+import org.oncraft.ui.desktop.quest.dispatchAtCurrentRevision
 import org.oncraft.ui.desktop.state.TasksData
 import org.oncraft.ui.desktop.world.AppShellState
 import org.oncraft.ui.desktop.world.QuestDialogueState
@@ -166,19 +167,16 @@ internal fun TasksListHost(
             }
 
             // TD-126 Task 2: Replay function
-            fun replayActivity(activityId: String, activity: Activity) {
+            fun replayActivity(activityId: String) {
                 scope.launch {
                     // TD-136: ручной state.copy + accept не работали для завершённого
                     // квеста — mapValues по пустому active ничего не создавал,
                     // а accept отбивался проверкой isCompleted. restart снимает
                     // completed и пересоздаёт ActiveActivity атомарно.
-                    root.session.activitySlices.restart(activityId, activity)
+                    root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
+                        QuestCommand.Restart(id, activity, revision)
+                    }
                 }
-            }
-
-            // Helper: get activity by id
-            fun getActivityById(activityId: String): Activity? {
-                return root.registry.activity.get(activityId)
             }
 
             // TD-126: anyFinale hoisted outside sections
@@ -190,12 +188,18 @@ internal fun TasksListHost(
                 Spacer(Modifier.height(8.dp))
                 activeStory.forEach { meta ->
                     val replayAction = if (anyFinale) {
-                        { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                        { replayActivity(meta.id) }
                     } else null
                     ActivityRow(
                         meta,
                         onActivityClick = { navigateToActivity(meta.id) },
-                        onTrack = { scope.launch { root.session.activitySlices.toggleTracked(meta.id) } },
+                        onTrack = {
+                            scope.launch {
+                                root.session.quests.dispatchAtCurrentRevision(meta.id) { id, activity, revision ->
+                                    QuestCommand.ToggleTracked(id, activity, revision)
+                                }
+                            }
+                        },
                         onReplay = replayAction
                     )
                 }
@@ -208,12 +212,18 @@ internal fun TasksListHost(
                 Spacer(Modifier.height(8.dp))
                 activeLore.forEach { meta ->
                     val replayAction = if (anyFinale) {
-                        { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                        { replayActivity(meta.id) }
                     } else null
                     ActivityRow(
                         meta,
                         onActivityClick = { navigateToActivity(meta.id) },
-                        onTrack = { scope.launch { root.session.activitySlices.toggleTracked(meta.id) } },
+                        onTrack = {
+                            scope.launch {
+                                root.session.quests.dispatchAtCurrentRevision(meta.id) { id, activity, revision ->
+                                    QuestCommand.ToggleTracked(id, activity, revision)
+                                }
+                            }
+                        },
                         onReplay = replayAction
                     )
                 }
@@ -226,12 +236,18 @@ internal fun TasksListHost(
                 Spacer(Modifier.height(8.dp))
                 activeWork.forEach { meta ->
                     val replayAction = if (anyFinale) {
-                        { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                        { replayActivity(meta.id) }
                     } else null
                     ActivityRow(
                         meta,
                         onActivityClick = { navigateToActivity(meta.id) },
-                        onTrack = { scope.launch { root.session.activitySlices.toggleTracked(meta.id) } },
+                        onTrack = {
+                            scope.launch {
+                                root.session.quests.dispatchAtCurrentRevision(meta.id) { id, activity, revision ->
+                                    QuestCommand.ToggleTracked(id, activity, revision)
+                                }
+                            }
+                        },
                         onReplay = replayAction
                     )
                 }
@@ -250,7 +266,7 @@ internal fun TasksListHost(
                         onActivityClick = { navigateToActivity(meta.id) },
                         onTrack = null,
                         onReplay = if (done) {
-                            { replayActivity(meta.id, getActivityById(meta.id)!!) }
+                            { replayActivity(meta.id) }
                         } else null,
                         isCompleted = done,
                     )

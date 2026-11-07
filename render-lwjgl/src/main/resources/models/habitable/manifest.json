@@ -1,0 +1,31 @@
+{
+  "bounds": {
+    "center": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "radius": 1.0
+  },
+  "formatVersion": 1,
+  "geometry": "geometry.bin",
+  "modelId": "habitable",
+  "primitives": [
+    {
+      "indexCount": 218880,
+      "material": {
+        "alphaCutoff": 0.5,
+        "alphaMode": "OPAQUE",
+        "baseColorFactor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "baseColorTexture": "basecolor-0.png"
+      },
+      "vertexCount": 37940
+    }
+  ],
+  "sourceSha256": "c92dd811b773258ab085255796498b882c773e1e704e0d2631e8eab568f2b59b"
+}
