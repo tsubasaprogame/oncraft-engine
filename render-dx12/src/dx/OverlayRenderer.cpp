@@ -239,6 +239,32 @@ struct OverlayRenderer::Impl {
         renderTarget->DrawRectangle({x, y, x + rectWidth, y + rectHeight}, brush.Get(), thickness);
     }
 
+    void line(float x1, float y1, float x2, float y2, float thickness = 1.5f) {
+        renderTarget->DrawLine({x1, y1}, {x2, y2}, brush.Get(), thickness);
+    }
+
+    void circle(float x, float y, float radius, float thickness = 1.5f) {
+        renderTarget->DrawEllipse({{x, y}, radius, radius}, brush.Get(), thickness);
+    }
+
+    void color(const Rgba& rgba) {
+        color(rgba.red, rgba.green, rgba.blue, rgba.alpha);
+    }
+
+    std::optional<DirectX::XMFLOAT2> project(
+        const Point& point,
+        const OrbitCamera& camera,
+        const DirectX::XMFLOAT3& target,
+        float height = 0.65f) const {
+        DirectX::XMFLOAT2 output;
+        if (!camera.worldToScreen(
+                {static_cast<float>(point.x / 10.0), height, static_cast<float>(-point.y / 10.0)},
+                width, this->height, target, output)) {
+            return std::nullopt;
+        }
+        return output;
+    }
+
     void text(
         const std::string& value,
         float x,
@@ -288,12 +314,134 @@ struct OverlayRenderer::Impl {
         }
     }
 
-    void draw(ID3D12GraphicsCommandList* list, const LocationModel& location) {
+    void drawCombat(
+        const CombatModel& model,
+        const OrbitCamera& camera,
+        const DirectX::XMFLOAT3& target) {
+        constexpr double pi = 3.14159265358979323846;
+        for (const auto& ring : model.rangeRings) {
+            color(ring.color.red, ring.color.green, ring.color.blue, 0.28f);
+            std::optional<DirectX::XMFLOAT2> previous;
+            for (int segment = 0; segment <= 64; ++segment) {
+                const double angle = segment * 2.0 * pi / 64.0;
+                const Point edge{
+                    ring.center.x + std::cos(angle) * ring.radius,
+                    ring.center.y + std::sin(angle) * ring.radius};
+                auto current = project(edge, camera, target, 0.0f);
+                if (previous && current) {
+                    line(previous->x, previous->y, current->x, current->y, 1.0f);
+                }
+                previous = current;
+            }
+        }
+
+        if (model.inCombat) {
+            for (const auto& ship : model.ships) {
+                const auto screen = project(ship.position, camera, target);
+                if (!screen) continue;
+                color(0.02f, 0.025f, 0.035f, 0.9f);
+                rect(screen->x - 28, screen->y - 48, 56, 6);
+                color(ship.hpFraction < 0.3f ? 1.0f : 0.25f,
+                      ship.hpFraction < 0.3f ? 0.25f : 0.95f, 0.25f, 0.95f);
+                rect(screen->x - 27, screen->y - 47, 54 * ship.hpFraction, 4);
+            }
+        }
+
+        for (const auto& marker : model.targetMarkers) {
+            const auto screen = project(marker.position, camera, target);
+            if (!screen) continue;
+            color(marker.color);
+            circle(screen->x, screen->y, 19, 2.0f);
+            for (std::size_t index = 0; index < marker.digits.size(); ++index) {
+                const auto& digit = marker.digits[index];
+                const float x = screen->x + 24 + static_cast<float>(index) * 21;
+                color(0.02f, 0.025f, 0.035f, 0.92f);
+                rect(x, screen->y - 10, 19, 20);
+                color(digit.color);
+                outline(x, screen->y - 10, 19, 20, 1.0f);
+                text(std::to_string(digit.slotIndex + 1), x, screen->y - 10, 19, 20, 12,
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }
+
+        for (const auto& beam : model.beams) {
+            const auto from = project(beam.from, camera, target);
+            const auto to = project(beam.to, camera, target);
+            if (!from || !to) continue;
+            color(beam.color);
+            line(from->x, from->y, to->x, to->y, 3.0f);
+        }
+
+        for (const auto& destruction : model.destructions) {
+            const auto screen = project(destruction.position, camera, target);
+            if (!screen) continue;
+            color(1.0f, 0.42f, 0.08f, 1.0f - destruction.progress);
+            circle(screen->x, screen->y, 25 + destruction.progress * 65, 3.0f);
+        }
+
+        if (!model.slotPips.empty()) {
+            const float totalWidth = static_cast<float>(model.slotPips.size()) * 36 - 6;
+            const float left = (width - totalWidth) / 2.0f;
+            const float y = height - 52.0f;
+            for (const auto& pip : model.slotPips) {
+                const float x = left + pip.ordinal * 36.0f;
+                color(0.025f, 0.035f, 0.05f, 0.94f);
+                rect(x, y, 30, 30);
+                color(pip.color);
+                outline(x, y, 30, 30, 2.0f);
+                text(std::to_string(pip.ordinal + 1), x, y, 30, 30, 16,
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+                if (pip.targetColor) {
+                    color(*pip.targetColor);
+                    rect(x + 4, y + 34, 22, 3);
+                }
+            }
+        }
+
+        if (model.inCombat) {
+            auto hullPanel = [this](const HullPanelModel& panel, float x, float y) {
+                color(0.025f, 0.035f, 0.055f, 0.92f);
+                rect(x, y, 230, 58);
+                color(0.15f, 0.85f, 1.0f, 1.0f);
+                text("КОРПУС", x + 12, y + 4, 206, 22, 14);
+                const std::string hp = std::to_string(panel.currentHp) + " / " + std::to_string(panel.maxHp);
+                text(hp, x + 12, y + 25, 206, 27, 20);
+                color(0.08f, 0.1f, 0.13f, 1.0f);
+                rect(x + 12, y + 51, 206, 3);
+                color(0.25f, 0.95f, 0.35f, 1.0f);
+                const float fraction = panel.maxHp > 0
+                    ? std::clamp(static_cast<float>(panel.currentHp) / panel.maxHp, 0.0f, 1.0f) : 0.0f;
+                rect(x + 12, y + 51, 206 * fraction, 3);
+            };
+            if (model.hud.player) hullPanel(*model.hud.player, 16, 16);
+            if (model.hud.target) {
+                color(0.8f, 0.35f, 0.12f, 1.0f);
+                text("ЦЕЛЬ", width - 246.0f, 8, 230, 20, 12);
+                hullPanel(*model.hud.target, width - 246.0f, 28);
+            }
+            color(0.96f, 0.84f, 0.35f, 1.0f);
+            text(model.hud.turnText, width / 2.0f - 130, 14, 260, 28, 20,
+                 DWRITE_TEXT_ALIGNMENT_CENTER);
+            color(0.75f, 0.8f, 0.88f, 1.0f);
+            std::string phase = model.hud.phaseText;
+            if (model.hud.remainingTicks) phase += " · " + std::to_string(*model.hud.remainingTicks);
+            text(phase, width / 2.0f - 150, 42, 300, 24, 13,
+                 DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
+
+    void draw(
+        ID3D12GraphicsCommandList* list,
+        const LocationModel& location,
+        const CombatModel* combat,
+        const OrbitCamera& camera,
+        const DirectX::XMFLOAT3& target) {
         if (!isReady || !renderTarget || !texture || !upload) return;
         renderTarget->BeginDraw();
         renderTarget->Clear({0, 0, 0, 0});
         renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
         drawLocation(location);
+        if (combat) drawCombat(*combat, camera, target);
         check(renderTarget->EndDraw(), "Draw overlay bitmap");
 
         WICRect lockRect = {0, 0, width, height};
@@ -321,9 +469,9 @@ struct OverlayRenderer::Impl {
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
         list->ResourceBarrier(1, &barrier);
-        D3D12_TEXTURE_COPY_LOCATION target = {};
-        target.pResource = texture.Get();
-        target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION copyTarget = {};
+        copyTarget.pResource = texture.Get();
+        copyTarget.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         D3D12_TEXTURE_COPY_LOCATION source = {};
         source.pResource = upload.Get();
         source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
@@ -332,7 +480,7 @@ struct OverlayRenderer::Impl {
         source.PlacedFootprint.Footprint.Height = static_cast<UINT>(height);
         source.PlacedFootprint.Footprint.Depth = 1;
         source.PlacedFootprint.Footprint.RowPitch = uploadRowPitch;
-        list->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+        list->CopyTextureRegion(&copyTarget, 0, 0, 0, &source, nullptr);
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         list->ResourceBarrier(1, &barrier);
@@ -354,9 +502,12 @@ void OverlayRenderer::resize(int width, int height) { impl_->resize(width, heigh
 void OverlayRenderer::draw(
     ID3D12GraphicsCommandList* list,
     const LocationModel& location,
+    const CombatModel* combat,
+    const OrbitCamera& camera,
+    const DirectX::XMFLOAT3& cameraTarget,
     int width,
     int height) {
     if (impl_->width != width || impl_->height != height) impl_->resize(width, height);
-    impl_->draw(list, location);
+    impl_->draw(list, location, combat, camera, cameraTarget);
 }
 bool OverlayRenderer::ready() const { return impl_->isReady; }

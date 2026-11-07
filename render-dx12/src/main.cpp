@@ -17,9 +17,12 @@
 #include <string>
 
 #include "dx/Renderer.h"
+#include "input/GameInput.h"
 #include "net/BridgeClient.h"
+#include "presentation/CombatPresentation.h"
 #include "scene/OrbitCamera.h"
 #include "scene/SnapshotInterpolator.h"
+#include "timeline/CombatTimelines.h"
 
 namespace {
 
@@ -27,6 +30,7 @@ struct WindowState {
     Renderer* renderer = nullptr;
     BridgeClient* client = nullptr;
     OrbitCamera* camera = nullptr;
+    GameInput* input = nullptr;
     Snapshot snapshot;
     bool hasSnapshot = false;
     bool rightMouseDown = false;
@@ -62,6 +66,25 @@ void dispatchCommand(HWND window, WindowState& state, const RenderCommand& comma
     setWindowTitle(window, "OnCraft - WAIT " + command.kind);
 }
 
+void dispatchCommands(HWND window, WindowState& state, const std::vector<RenderCommand>& commands) {
+    for (const auto& command : commands) dispatchCommand(window, state, command);
+}
+
+std::optional<Key> keyFromWParam(WPARAM value) {
+    if (value >= '1' && value <= '9') {
+        return static_cast<Key>(static_cast<int>(Key::Number1) + static_cast<int>(value - '1'));
+    }
+    switch (value) {
+    case VK_SPACE: return Key::Space;
+    case 'L': return Key::L;
+    case 'A': return Key::A;
+    case 'X': return Key::X;
+    case 'T': return Key::T;
+    case VK_ESCAPE: return Key::Escape;
+    default: return std::nullopt;
+    }
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     WindowState* state = g_state;
     if (msg == WM_SIZE && state && state->renderer) {
@@ -76,27 +99,46 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     switch (msg) {
     case WM_KEYDOWN:
-        if (wParam == VK_SPACE && (lParam & (1LL << 30)) == 0 &&
-            state->client && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
-            dispatchCommand(hwnd, *state, startTurnCommand(makeCommandId()));
-            return 0;
+        if ((lParam & (1LL << 30)) == 0 && state->input && state->hasSnapshot) {
+            const auto key = keyFromWParam(wParam);
+            if (key) {
+                dispatchCommands(hwnd, *state, state->input->onKey(state->snapshot, *key));
+                return 0;
+            }
         }
         break;
     case WM_LBUTTONDOWN:
-        if (state->client && state->camera && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
+        if (state->input && state->camera && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
             RECT clientRect = {};
             GetClientRect(hwnd, &clientRect);
-            DirectX::XMFLOAT3 ground = {};
+            const int width = clientRect.right - clientRect.left;
+            const int height = clientRect.bottom - clientRect.top;
             const int x = GET_X_LPARAM(lParam);
             const int y = GET_Y_LPARAM(lParam);
-            if (state->camera->screenToGround(
-                    x, y, clientRect.right - clientRect.left, clientRect.bottom - clientRect.top,
-                    cameraTarget(&state->snapshot), ground)) {
-                dispatchCommand(hwnd, *state, setAutopilotCommand(
-                    makeCommandId(),
-                    static_cast<int>(std::lround(ground.x * 10.0f)),
-                    static_cast<int>(std::lround(-ground.z * 10.0f))));
+            const auto target = cameraTarget(&state->snapshot);
+            std::optional<std::string> targetId;
+            float nearest = 26.0f;
+            for (const auto& ship : state->snapshot.ships) {
+                if (ship.player) continue;
+                DirectX::XMFLOAT2 screen;
+                if (!state->camera->worldToScreen(
+                        {static_cast<float>(ship.position.x / 10.0), 0.65f,
+                         static_cast<float>(-ship.position.y / 10.0)}, width, height, target, screen)) {
+                    continue;
+                }
+                const float distance = std::hypot(screen.x - x, screen.y - y);
+                if (distance <= nearest) {
+                    nearest = distance;
+                    targetId = ship.id;
+                }
             }
+            std::optional<Point> groundPoint;
+            DirectX::XMFLOAT3 ground = {};
+            if (state->camera->screenToGround(x, y, width, height, target, ground)) {
+                groundPoint = Point{ground.x * 10.0, -ground.z * 10.0};
+            }
+            dispatchCommands(hwnd, *state, state->input->onPrimaryClick(
+                state->snapshot, targetId, groundPoint));
             return 0;
         }
         break;
@@ -210,11 +252,15 @@ Snapshot makeDemoSnapshot(const std::string& scene) {
     player.player = true;
     player.position = {0.0, 0.0};
     player.heading = 25.0;
+    player.hullHp = 80;
+    player.maxHullHp = 100;
     snapshot.ships.push_back(player);
     Ship pirate;
     pirate.id = "pirate";
     pirate.position = {15.0, -20.0};
     pirate.heading = 160.0;
+    pirate.hullHp = 60;
+    pirate.maxHullHp = 120;
     snapshot.ships.push_back(pirate);
 
     snapshot.location.facilities = {
@@ -230,6 +276,48 @@ Snapshot makeDemoSnapshot(const std::string& scene) {
         snapshot.location.kind = "FACILITY";
         snapshot.location.planetId = planet.id;
         snapshot.location.facilityId = "port";
+    } else if (scene == "combat") {
+        snapshot.worldPhase = "RESOLVING";
+        snapshot.ships[0].weapons = {
+            {0, "laser_mk1", 25, 300, 10, "ENERGY"},
+            {2, "laser_mk2", 35, 200, 8, "ENERGY"},
+        };
+        snapshot.ships[1].position = {150.0, -200.0};
+        Ship distantPirate;
+        distantPirate.id = "pirate-2";
+        distantPirate.position = {400.0, 300.0};
+        distantPirate.heading = 220.0;
+        distantPirate.hullHp = 0;
+        distantPirate.maxHullHp = 90;
+        snapshot.ships.push_back(distantPirate);
+
+        Combat combat;
+        combat.turnNumber = 3;
+        combat.resolutionTicksTotal = 60;
+        combat.tickRemaining = 42;
+        combat.sharedTargetId = "pirate";
+        combat.weaponTargets = {{0, "pirate"}, {2, "pirate-2"}};
+        Shot first;
+        first.shooterId = "player";
+        first.targetId = "pirate";
+        first.from = snapshot.ships[0].position;
+        first.to = snapshot.ships[1].position;
+        first.damage = 25;
+        first.moduleId = "laser_mk1";
+        first.slotIndex = 0;
+        first.damageType = "ENERGY";
+        first.volleyIndex = 0;
+        combat.lastShots.push_back(first);
+        Shot second = first;
+        second.targetId = "pirate-2";
+        second.to = distantPirate.position;
+        second.damage = 35;
+        second.moduleId = "laser_mk2";
+        second.slotIndex = 2;
+        second.volleyIndex = 1;
+        second.delayTicks = 2;
+        combat.lastShots.push_back(second);
+        snapshot.combat = std::move(combat);
     }
     return snapshot;
 }
@@ -299,7 +387,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         } else if (wcscmp(argv[index], L"--demo-scene") == 0 && index + 1 < argc) {
             demo = true;
             const std::wstring value = argv[++index];
-            demoScene = value == L"planet" ? "planet" : value == L"facility" ? "facility" : "space";
+            demoScene = value == L"planet" ? "planet"
+                : value == L"facility" ? "facility"
+                : value == L"combat" ? "combat" : "space";
         } else if (wcscmp(argv[index], L"--no-sky") == 0) {
             skyOptions.skyEnabled = false;
         } else if (wcscmp(argv[index], L"--no-stars") == 0) {
@@ -341,11 +431,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
 
         SnapshotInterpolator interpolator;
         OrbitCamera camera;
-        if (demo) camera.distance = 25.0f;
+        GameInput gameInput;
+        VolleyTimeline volleyTimeline;
+        CombatDestructionTimeline destructionTimeline;
+        if (demo) camera.distance = demoScene == "combat" ? 90.0f : 25.0f;
         state.client = client.get();
         state.camera = &camera;
+        state.input = &gameInput;
         g_state = &state;
         const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene) : Snapshot{};
+        state.snapshot = demoSnapshot;
+        state.hasSnapshot = demo;
+        const std::set<int> demoArmedSlots = {0, 2};
+        std::vector<ActiveVolleyShot> demoShots;
+        std::vector<ActiveDestruction> demoDestructions;
+        if (demoScene == "combat" && demoSnapshot.combat) {
+            for (const auto& shot : demoSnapshot.combat->lastShots) {
+                demoShots.push_back({shot, shot.volleyIndex == 0 ? 1.0f : 4.0f});
+            }
+            demoDestructions.push_back({"pirate-2", demoSnapshot.ships.back().position, 0.35f});
+        }
         Snapshot lastOffered;
         bool hasLastOffered = false;
         int framesRendered = 0;
@@ -369,6 +474,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                         ++pending;
                         continue;
                     }
+                    gameInput.acknowledge(*ack);
                     std::string title = "OnCraft - ACK " + pending->kind;
                     if (ack->accepted) {
                         title += ": ACCEPTED";
@@ -383,19 +489,48 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
 
                 const Snapshot latest = client->latest();
                 if (client->snapshotsReceived() > 0 && (!hasLastOffered || isNewer(latest, lastOffered))) {
-                    interpolator.offer(latest, nowNanos());
+                    const auto receivedAt = nowNanos();
+                    interpolator.offer(latest, receivedAt);
+                    volleyTimeline.offer(latest, receivedAt);
+                    destructionTimeline.offer(latest, receivedAt);
                     lastOffered = latest;
                     hasLastOffered = true;
                     state.snapshot = latest;
                     state.hasSnapshot = true;
+                    dispatchCommands(window, state, gameInput.completeLanding(latest));
                 }
             }
+            const auto frameNow = nowNanos();
             std::optional<Snapshot> sampled = demo
                 ? std::optional<Snapshot>(demoSnapshot)
-                : interpolator.sample(nowNanos());
+                : interpolator.sample(frameNow);
             const Snapshot* snapshot = sampled ? &*sampled : nullptr;
+            CombatModel combatModel;
+            const CombatModel* combat = nullptr;
+            if (snapshot && snapshot->location.kind == "SPACE") {
+                const auto& armedSlots = demoScene == "combat" ? demoArmedSlots : gameInput.armedSlots();
+                combatModel = presentCombat(
+                    *snapshot,
+                    armedSlots,
+                    demo ? demoShots : volleyTimeline.sample(frameNow),
+                    demo ? demoDestructions : destructionTimeline.sample(frameNow));
+                combat = &combatModel;
+            }
             const auto frameStarted = std::chrono::steady_clock::now();
-            lastInstanceCount = renderer.render(snapshot, cameraTarget(snapshot), camera, vsync);
+            lastInstanceCount = renderer.render(snapshot, cameraTarget(snapshot), camera, vsync, combat);
+            if (demoScene == "combat" && framesRendered == 0) {
+                std::filesystem::create_directories("render-dx12/build");
+                FILE* report = nullptr;
+                fopen_s(&report, "render-dx12/build/render-combat.txt", "w");
+                if (report) {
+                    fprintf(report,
+                        "COMBAT OK ships=%zu slots=%zu pips=%zu markers=%zu rings=%zu beams=%zu destructions=%zu\n",
+                        combatModel.ships.size(), combatModel.slots.size(), combatModel.slotPips.size(),
+                        combatModel.targetMarkers.size(), combatModel.rangeRings.size(), combatModel.beams.size(),
+                        combatModel.destructions.size());
+                    fclose(report);
+                }
+            }
             if (maxFrames > 0) {
                 frameTimesMs.push_back(std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - frameStarted).count());
