@@ -32,6 +32,13 @@ data class CombatHudPresentation(
     val turnText: String?,
     val phaseText: String?,
     val remainingTicks: Int?,
+    val autopilotText: String?,
+    val controlsText: String,
+)
+
+data class CombatAutopilotPresentation(
+    val from: RenderPoint,
+    val target: RenderPoint,
 )
 
 data class CombatShipPresentation(
@@ -97,6 +104,7 @@ class CombatPresentation(
     val targetMarkers: List<CombatTargetMarkerPresentation>
     val rangeRings: List<CombatRangeRingPresentation>
     val beams: List<CombatBeamPresentation>
+    val autopilot: CombatAutopilotPresentation?
     val hud: CombatHudPresentation
 
     init {
@@ -186,6 +194,9 @@ class CombatPresentation(
                 ),
             )
         }
+        autopilot = player?.autopilotTarget?.let { target ->
+            CombatAutopilotPresentation(from = player.position, target = target)
+        }
         fun panel(ship: org.oncraft.render.api.RenderShip?) = ship?.let {
             CombatHullPanelPresentation(it.id, it.hullHp, it.maxHullHp)
         }
@@ -206,6 +217,14 @@ class CombatPresentation(
                 ?.takeIf { snapshot.worldPhase == org.oncraft.render.api.RenderWorldPhase.RESOLVING }
                 ?.tickRemaining
                 ?.coerceAtLeast(0),
+            autopilotText = autopilot?.let {
+                "АВТОПИЛОТ  ${it.target.x.toInt()} : ${it.target.y.toInt()}"
+            },
+            controlsText = if (snapshot.combat == null) {
+                "ЛКМ: маршрут   ПКМ: камера   Колесо: масштаб   L: посадка"
+            } else {
+                "ЛКМ: цель/маршрут   1–9: оружие   Space: ход   X: сброс   Esc: отмена"
+            },
         )
     }
 

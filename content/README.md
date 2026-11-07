@@ -1,366 +1,109 @@
-# OnCraft Content Creation Guide
+# OnCraft Content Guide
 
-## Overview
+Игровой контент загружается из JSON при bootstrap. Основной путь: `File*Source` → `RegistrySlices` → engines/runtime. Изменения JSON обычно не требуют правки Kotlin, но требуют перезапуска приложения и проверки ссылок.
 
-This directory contains all game content files for OnCraft. Content is created using JSON and .qm (Quest Markup) formats.
+## Каталоги
 
-**No code changes required** — content is loaded at runtime from JSON files.
+| Каталог | Содержимое |
+|---|---|
+| `activities/` | Activity-квесты: шаги, выборы, действия, награды и конфигурация экранов |
+| `ai_profiles/` | Профили поведения NPC |
+| `assets/` | Спрайты, фоны, звуки и другие игровые ресурсы |
+| `blueprints/` | NPC/ship blueprints |
+| `blueprints/defaults/` | Asset defaults для типов объектов |
+| `dialogues/` | Диалоги и hub-диалоги |
+| `factions/` | Фракции |
+| `galaxy/` | Галактика, стартовая система и направленные маршруты |
+| `hulls/` | Корпуса кораблей и базовые характеристики |
+| `images/` | `manifest.json` и изображения Activity |
+| `items/` | Предметы и товары |
+| `markets/` | Рынки facilities |
+| `minigames/` | JSON-конфигурации мини-игр |
+| `modules/` | Корабельные модули |
+| `social/` | Конфигурации социальных действий |
+| `stats/` | Конфигурации статов и ресурсов |
+| `systems/` | Полные описания отдельных систем |
+| `templates/` | Общие templates; сейчас основной файл — `starter.json` |
 
----
+`content/missions/`, `content/quests/`, `.qm` и `.qmm` не используются текущим runtime.
 
-## Directory Structure
+## Быстрый пример Activity
 
-```
-content/
-├── blueprints/          # NPC, SHIP, STATION blueprints
-│   └── *.json
-├── dialogues/           # Dialogue definitions
-│   └── *.json
-├── missions/            # Mission definitions
-│   └── *.json
-├── systems/             # Galaxy system definitions
-│   └── *.json
-└── templates/           # Template files (copy these!)
-    ├── quest_template.qm
-    ├── mission_template.json
-    ├── dialogue_template.json
-    ├── blueprint_npc_template.json
-    ├── blueprint_ship_template.json
-    └── system_template.json
-```
+Создайте `content/activities/my_delivery.json`:
 
----
-
-## Creating Content — Quick Start
-
-### 1. Copy Template
-```bash
-cp content/templates/mission_template.json content/missions/my_mission.json
-```
-
-### 2. Edit File
-Open the copied file and replace template values with your content.
-
-### 3. Test in Game
-```bash
-.\app\build\install\app\bin\app.bat
-> missions
-> take my_mission
-```
-
----
-
-## Content Types
-
-### Quests (.qm files)
-
-**Location:** `quests/`  
-**Parser:** `:parser-qm` module  
-**Command:** `start <filename>.qm`
-
-**Key Elements:**
-- `quest_id` — Unique identifier
-- `title` — Display name
-- `parameter` — Quest variables (STRING, NUMBER, BOOLEAN)
-- `location` — Quest states with IDs
-- `transition` — Connections between locations
-
-**Example:**
-```qm
-quest_id: my_quest
-title: My Quest
-parameter id: "player_level" type: NUMBER initial: 1
-
-location id: "start"
-    name: "Start"
-    description: "Where it begins"
-
-transition "continue" from "start" to "end"
-    text: "Continue?"
-    command set_param player_level = 5
-```
-
-**Tips:**
-- Use descriptive location IDs (e.g., "cave_entrance", "boss_fight")
-- Parameters are shared across all locations
-- Transitions can have conditions (e.g., `hp > 50`)
-
----
-
-### Missions (.json files)
-
-**Location:** `content/missions/`  
-**Command:** `missions`, `take <id>`, `complete <id>`
-
-**Key Elements:**
-- `id` — Unique mission ID
-- `title` — Display name
-- `objectives` — Array of tasks to complete
-- `reward` — Credits, items, reputation
-
-**Objective Types:**
-- `COLLECT` — Collect items
-- `DEFEAT` — Defeat enemies
-- `VISIT` — Visit location
-- `DELIVER` — Deliver items
-- `EXPLORE` — Explore area
-
-**Example:**
 ```json
 {
-  "id": "collect_resources",
-  "title": "Gather Resources",
-  "objectives": [
+  "id": "my_delivery",
+  "kind": "WORK",
+  "title": "Delivery",
+  "description": "Visit Ironhold.",
+  "source": "STATION",
+  "giverFacilityId": "earth_market",
+  "steps": [
     {
-      "id": "iron",
-      "description": "Collect 10 iron",
-      "type": "COLLECT",
-      "targetCount": 10,
-      "done": false
+      "id": "visit_ironhold",
+      "condition": { "type": "VISIT", "systemId": "ironhold" },
+      "sceneText": "Arrive at Ironhold."
     }
   ],
-  "reward": {
-    "credits": 500,
-    "items": ["tool_basic"],
-    "reputation": {"alliance": 5}
-  }
+  "reward": { "credits": 100 },
+  "version": 1
 }
 ```
 
-**Tips:**
-- Keep objectives simple (1-3 per mission)
-- Rewards should scale with objective difficulty
-- Use faction IDs for reputation changes
+Затем перезапустите игру и проверьте:
 
----
+- файл появился в загруженных activities без ошибок JSON;
+- `giverFacilityId`, `systemId` и reward item IDs существуют;
+- все `nextStepId` и `Choice.nextStepId` указывают на реальные шаги;
+- сценарий можно принять, пройти и завершить в UI.
 
-### Dialogues (.json files)
+Полная схема и список действий — [../docs/QUESTS.md](../docs/QUESTS.md). Галактика — [../docs/GALAXY.md](../docs/GALAXY.md).
 
-**Location:** `content/dialogues/`  
-**Command:** `dialogue <id> <npc>`, `select <id>`
+## Связанные конфиги
 
-**Key Elements:**
-- `id` — Unique dialogue ID
-- `title` — Display name
-- `startNodeId` — First node ID
-- `nodes` — Array of dialogue nodes
-- `choices` — Player options
+Activity может ссылаться на:
 
-**Node Structure:**
 ```json
 {
-  "id": "node_1",
-  "speaker": "Merchant",
-  "text": "Welcome! What do you need?",
-  "terminal": false,
-  "choices": [
-    {
-      "id": "buy",
-      "text": "Show me your wares",
-      "nextNodeId": "node_shop",
-      "conditions": [],
-      "actions": []
-    }
-  ]
+  "statConfigId": "corelib",
+  "socialConfigId": "corelib"
 }
 ```
 
-**Available Actions:**
-- `GIVE_CREDITS` — Give player credits
-- `TAKE_CREDITS` — Take credits from player
-- `GIVE_ITEM` — Give item to player
-- `TAKE_ITEM` — Take item from player
-- `ADD_REPUTATION` — Change faction reputation
-- `SET_FLAG` — Set dialogue flag
-- `START_MISSION` — Start a mission
-- `COMPLETE_MISSION` — Complete a mission
-- `TRIGGER_EVENT` — Trigger game event
-- `UNLOCK_SYSTEM` — Unlock galaxy system
+Соответствующие файлы находятся в `stats/` и `social/`. ID конфига должен совпадать с загруженным ключом. Текстовые голоса хранятся в самой Activity: `authorLines` и `customerLines` — объекты, `compilerLines` — массив.
 
-**Available Conditions:**
-- `FLAG` — Check if flag is set
-- `CREDITS` — Check player credits
-- `ITEM` — Check if player has item
-- `DIALOGUE_COMPLETED` — Check if dialogue was completed
+## Изображения
 
-**Tips:**
-- Use `terminal: true` for end nodes
-- `nextNodeId: null` also ends dialogue
-- Actions execute when choice is selected
-- Conditions filter available choices
+`Step.imageId` содержит ID из `images/manifest.json`, а не прямой путь. Манифест связывает ID с файлом; при bootstrap `FileImageManifestSource.verify` проверяет сам манифест и сообщает о проблемах.
 
----
+Не следует считать, что каждая ссылка `imageId` или `locationId` уже проверяется отдельным валидатором: при добавлении таких полей нужна ручная проверка и тест сценария.
 
-### Blueprints (.json files)
+## Валидация при загрузке
 
-**Location:** `content/blueprints/`  
-**Command:** `blueprints`
+`RegistrySlices` выполняет дедупликацию и запускает текущие проверки:
 
-**Types:**
-- `NPC` — Non-player character
-- `SHIP` — Space ship
-- `STATION` — Space station
+- аудио-ссылки и ресурсы;
+- blueprint references;
+- placeholders в Activity;
+- связность графа Activity;
+- согласованность `MechanicsConfig` с содержимым.
 
-**NPC Blueprint:**
-```json
-{
-  "id": "merchant_alice",
-  "kind": "NPC",
-  "name": "Alice the Merchant",
-  "faction": "alliance",
-  "level": 5,
-  "stats": {
-    "hp": 150,
-    "attack": 20,
-    "defense": 10,
-    "speed": 8
-  },
-  "pilot": {
-    "name": "Alice",
-    "voiceProfile": "female_human_1"
-  }
-}
+Ошибки и предупреждения выводятся в stderr. Валидация не заменяет прохождение контента: логический тупик или неверный геймплейный эффект может быть формально корректным JSON.
+
+## Запуск для проверки
+
+```powershell
+# Compose Desktop
+.\gradlew.bat :ui-desktop:run --console=plain
+
+# Либо внешний рендер в двух терминалах
+.\gradlew.bat :render-bridge:run --console=plain
+.\gradlew.bat :render-lwjgl:run --console=plain
 ```
 
-**Ship Blueprint:**
-```json
-{
-  "id": "pirate_interceptor",
-  "kind": "SHIP",
-  "name": "Pirate Interceptor",
-  "faction": "pirates",
-  "ship": {
-    "hullHp": 300,
-    "shieldHp": 150,
-    "fuel": 75.0,
-    "speed": 12,
-    "attack": 25,
-    "defense": 15
-  },
-  "lootTable": [
-    {
-      "type": "CREDITS",
-      "min": 200,
-      "max": 800,
-      "chance": 1.0
-    },
-    {
-      "type": "ITEM",
-      "templateId": "weapon_laser",
-      "count": "1 to 2",
-      "chance": 0.5
-    }
-  ]
-}
-```
+Пути к каталогам можно переопределить через `-Doncraft.<name>.dir=...`; production-настройки Compose находятся в `ui-desktop/build.gradle.kts`.
 
-**Tips:**
-- Loot tables use `chance` (0.0-1.0) for drop rates
-- `count` can be number or range ("1 to 3")
-- Voice profiles: `male_human_1`, `female_human_1`, etc.
+## Legacy examples
 
----
-
-### Galaxy Systems (.json files)
-
-**Location:** `content/systems/`  
-**Command:** `map`, `goto <n>`, `system`, `land <n>`
-
-**Key Elements:**
-- `systemId` — Unique system ID
-- `planets` — Planets in system
-- `stations` — Space stations
-- `jumpPoints` — Connections to other systems
-- `routes` — Travel routes with fuel costs
-
-**Example:**
-```json
-{
-  "id": "sol_system",
-  "systemId": "sol",
-  "name": "Sol",
-  "systems": [
-    {
-      "id": "sol",
-      "name": "Sol",
-      "planets": [
-        {
-          "id": "earth",
-          "name": "Earth",
-          "facilities": [
-            {
-              "id": "earth_spaceport",
-              "name": "Earth Spaceport",
-              "type": "SPACEPORT"
-            }
-          ]
-        }
-      ],
-      "jumpPoints": [
-        {
-          "id": "jump_alpha",
-          "targetSystemId": "alpha_centauri",
-          "coordinates": {"x": 100, "y": 100}
-        }
-      ]
-    }
-  ]
-}
-```
-
-**Tips:**
-- Coordinates are (x, y) positions
-- Routes connect systems for travel
-- Facilities go on planets, not directly in system
-
----
-
-## Best Practices
-
-### Naming Conventions
-- Use lowercase with underscores: `my_mission`, `npc_merchant_1`
-- Prefix IDs by type: `npc_`, `ship_`, `quest_`, `dialogue_`
-- Keep IDs short but descriptive
-
-### File Organization
-- One content item per file
-- Use meaningful filenames
-- Group related content in subdirectories if needed
-
-### Testing
-1. Copy template file
-2. Edit with your content
-3. Load in game and test all paths
-4. Check for typos in IDs and references
-
-### Common Mistakes
-- Forgetting to update `startNodeId` in dialogues
-- Using duplicate IDs across content types
-- Missing required fields (check templates!)
-- Using wrong condition/action syntax
-
----
-
-## Validation
-
-Before testing, verify:
-- [ ] All IDs are unique
-- [ ] All referenced IDs exist (e.g., mission IDs in dialogues)
-- [ ] JSON is valid (use JSON validator)
-- [ ] .qm file has no syntax errors
-- [ ] Coordinates are numbers, not strings
-- [ ] Boolean values are `true`/`false`, not strings
-
----
-
-## Support
-
-For questions or issues:
-1. Check `PROJECT_DOCS.md` for architecture details
-2. Review existing content files for examples
-3. Check template files for field descriptions
-
----
-
-*Last updated: 2025-09-18*  
-*Templates version: 1.0*
+`docs/modding/examples/quest_template.qm` и `docs/modding/examples/mission_template.json` — исторические файлы для удалённых систем. Не копируйте их в новый контент. Остальные старые examples также нужно сверять с текущими моделями перед использованием; рабочим эталоном служат файлы из соответствующих каталогов `content/`.

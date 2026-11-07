@@ -11,6 +11,7 @@ data class Success(
     ) : BuyResult
     data object NotFound : BuyResult
     data object NotEnoughCredits : BuyResult
+    data object NotEnoughStock : BuyResult
     data object Locked : BuyResult
     data object InvalidQty : BuyResult
 

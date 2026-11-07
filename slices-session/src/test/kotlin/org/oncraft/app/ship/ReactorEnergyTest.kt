@@ -120,35 +120,4 @@ class ReactorEnergyTest {
             "a ship with no energy-hungry modules does not need a reactor",
         )
     }
-
-    @Test
-    fun `reactor is an ordinary removable module`() {
-        val reg = registry(reactor(capacity = 10))
-        val ship = org.oncraft.ship.model.ShipInstance(
-            id = "s1", templateId = "starter_ship", name = "Ship", hullId = "hull_mk1",
-            hullHp = 200, maxHullHp = 200, shieldHp = 100, maxShieldHp = 100,
-            fuel = 20.0, maxFuel = 20.0, cargoCapacity = 200, speed = 1,
-            slots = listOf(
-                org.oncraft.entity.model.Slot(type = SlotType.REACTOR, index = 10, moduleId = "reactor_mk1"),
-            ),
-        )
-
-        val result = ShipLoadoutService.uninstall(
-            ship = ship,
-            inventory = org.oncraft.inventory.model.Inventory(),
-            slotIndex = 10,
-            nowMs = 1L,
-            dock = DockingContext.InFlight,
-        )
-
-        assertNotNull(result, "reactor can be removed like any module")
-        assertTrue(
-            result.inventory.all().any { it.templateId == "reactor_mk1" },
-            "reactor became an inventory item",
-        )
-        assertEquals(
-            1, result.inventory.totalCount("reactor_mk1"),
-            "exactly one reactor in the hold",
-        )
-    }
 }

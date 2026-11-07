@@ -1,6 +1,7 @@
 rootProject.name = "oncraft"
 
 include(":core")
+include(":physics")
 include(":entity-model")
 include(":template-model")
 include(":item-model")
@@ -80,5 +81,7 @@ include(":minigame-model")
 
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
+include(":render-client")
+include(":demo-bot")
 include(":render-bridge")
 include(":render-lwjgl")
