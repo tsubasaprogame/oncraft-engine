@@ -69,16 +69,43 @@ void testCommandIdsAreUuidShapedAndUnique() {
     expect(first != second, "UUIDs must be unique");
 }
 
+void testExtendedCommands() {
+    const auto weapon = weaponTargetCommand("weapon-1", "SET_WEAPON_TARGET", 2, "pirate");
+    const auto weaponJson = nlohmann::json::parse(encodeCommand(weapon));
+    expect(weaponJson.at("slotIndex") == 2, "weapon slot index");
+    expect(weaponJson.at("targetId") == "pirate", "weapon target");
+    expect(!weaponJson.contains("sessionId") && !weaponJson.contains("choiceId"),
+           "weapon command omits interaction fields");
+
+    const auto dialogue = dialogueChoiceCommand("dialogue-1", "session-1", "choice-1");
+    const auto dialogueJson = nlohmann::json::parse(encodeCommand(dialogue));
+    expect(dialogueJson.at("kind") == "CHOOSE_DIALOGUE", "dialogue command kind");
+    expect(dialogueJson.at("sessionId") == "session-1", "dialogue session");
+    expect(dialogueJson.at("choiceId") == "choice-1", "dialogue choice");
+    expect(!dialogueJson.contains("targetId"), "dialogue command omits activity target");
+
+    const auto activity = activityChoiceCommand("activity-1", "delivery", "choice-2");
+    const auto activityJson = nlohmann::json::parse(encodeCommand(activity));
+    expect(activityJson.at("kind") == "CHOOSE_ACTIVITY", "activity command kind");
+    expect(activityJson.at("targetId") == "delivery", "activity target");
+    expect(activityJson.at("choiceId") == "choice-2", "activity choice");
+
+    const auto accept = targetCommand("accept-1", "ACCEPT_ACTIVITY", "delivery");
+    expect(nlohmann::json::parse(encodeCommand(accept)).at("kind") == "ACCEPT_ACTIVITY",
+           "accept activity command");
+}
+
 } // namespace
 
 int main() {
     try {
         testStartTurnJson();
         testAutopilotJson();
+        testExtendedCommands();
         testAckDecode();
         testAckDecodeNullOptionals();
         testCommandIdsAreUuidShapedAndUnique();
-        std::cout << "protocol_tests: 5 passed\n";
+        std::cout << "protocol_tests: 6 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "protocol_tests: FAIL: " << error.what() << '\n';

@@ -6,11 +6,50 @@
 #include <rpc.h>
 
 RenderCommand startTurnCommand(const std::string& commandId) {
-    return {commandId, "START_TURN", std::nullopt, std::nullopt};
+    return {commandId, "START_TURN"};
 }
 
 RenderCommand setAutopilotCommand(const std::string& commandId, int x, int y) {
-    return {commandId, "SET_AUTOPILOT", x, y};
+    RenderCommand command{commandId, "SET_AUTOPILOT"};
+    command.x = x;
+    command.y = y;
+    return command;
+}
+
+RenderCommand simpleCommand(const std::string& commandId, const std::string& kind) {
+    return {commandId, kind};
+}
+
+RenderCommand targetCommand(
+    const std::string& commandId, const std::string& kind, const std::string& targetId) {
+    RenderCommand command{commandId, kind};
+    command.targetId = targetId;
+    return command;
+}
+
+RenderCommand weaponTargetCommand(
+    const std::string& commandId,
+    const std::string& kind,
+    int slotIndex,
+    const std::string& targetId) {
+    RenderCommand command = targetCommand(commandId, kind, targetId);
+    command.slotIndex = slotIndex;
+    return command;
+}
+
+RenderCommand dialogueChoiceCommand(
+    const std::string& commandId, const std::string& sessionId, const std::string& choiceId) {
+    RenderCommand command{commandId, "CHOOSE_DIALOGUE"};
+    command.sessionId = sessionId;
+    command.choiceId = choiceId;
+    return command;
+}
+
+RenderCommand activityChoiceCommand(
+    const std::string& commandId, const std::string& targetId, const std::string& choiceId) {
+    RenderCommand command = targetCommand(commandId, "CHOOSE_ACTIVITY", targetId);
+    command.choiceId = choiceId;
+    return command;
 }
 
 std::string encodeCommand(const RenderCommand& command) {
@@ -22,6 +61,10 @@ std::string encodeCommand(const RenderCommand& command) {
     };
     if (command.x) json["x"] = *command.x;
     if (command.y) json["y"] = *command.y;
+    if (command.slotIndex) json["slotIndex"] = *command.slotIndex;
+    if (command.targetId) json["targetId"] = *command.targetId;
+    if (command.sessionId) json["sessionId"] = *command.sessionId;
+    if (command.choiceId) json["choiceId"] = *command.choiceId;
     return json.dump();
 }
 

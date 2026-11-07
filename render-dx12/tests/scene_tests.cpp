@@ -153,6 +153,51 @@ void testCameraMatchesOpenGlHandedness() {
            "OpenGL right-handed camera places +X on the right");
 }
 
+void testFullSnapshotJson() {
+    const auto snapshot = nlohmann::json::parse(R"json({
+        "sequence": 8,
+        "tick": 240,
+        "systemId": "sol",
+        "worldPhase": "RESOLVING",
+        "ships": [{
+            "id": "player", "player": true, "modelId": "scout",
+            "position": {"x": 1, "y": 2}, "heading": 90, "speed": 3,
+            "hullHp": 180, "maxHullHp": 200, "shieldHp": 20, "maxShieldHp": 30,
+            "shieldReductionPercent": 25,
+            "modules": [{"slotIndex": 2, "moduleId": "laser_mk1", "enabled": true, "energyAllocation": 100, "broken": true}],
+            "weapons": [{"slotIndex": 2, "moduleId": "laser_mk1", "damage": 8, "range": 200, "initiative": 4, "damageType": "ENERGY"}]
+        }],
+        "bodies": [],
+        "combat": {
+            "turnNumber": 3, "resolutionTicksTotal": 60, "tickRemaining": 12,
+            "sharedTargetId": null,
+            "weaponTargets": [{"slotIndex": 2, "targetId": "pirate"}],
+            "lastShots": [{"shooterId": "player", "targetId": "pirate", "from": {"x": 1, "y": 2}, "to": {"x": 8, "y": 9}, "damage": 8, "moduleId": "laser_mk1", "slotIndex": 2, "damageType": "ENERGY", "volleyIndex": 4, "delayTicks": 2}]
+        },
+        "location": {
+            "kind": "PLANET", "systemId": "sol", "planetId": "earth", "facilityId": null,
+            "facilities": [{"id": "port", "name": "Earth Spaceport", "kind": "SPACEPORT", "hubDialogueId": "hub", "hubNpcId": null}],
+            "landableTargetIds": ["earth"],
+            "pendingLanding": {"targetId": "earth", "requestTick": 150}
+        },
+        "interaction": {
+            "credits": 1250,
+            "dialogue": {"sessionId": "session", "dialogueId": "hub", "npcId": "dispatcher", "title": "Диспетчер", "speaker": "Анна", "body": "Привет", "imageId": null, "choices": [{"id": "yes", "text": "Да", "enabled": true}], "terminal": false},
+            "activities": [{"activityId": "delivery", "title": "Доставка", "body": "Текст", "objective": "Цель", "status": "ACTIVE", "readyToTurnIn": false, "canAccept": false, "canTurnIn": true, "currentStepId": "step", "progress": 50, "imageId": null, "choices": [], "reward": {"credits": 500, "items": [{"itemId": "ore", "count": 2}], "reputation": {"earth": 3}, "unlocks": ["next"], "nextActivityIds": ["next"]}}]
+        }
+    })json").get<Snapshot>();
+    expect(snapshot.combat.has_value(), "combat must be decoded");
+    expect(snapshot.combat->lastShots[0].volleyIndex == 4, "combat shot must be decoded");
+    expect(snapshot.ships[0].modules[0].broken, "module state must be decoded");
+    expect(snapshot.ships[0].weapons[0].range == 200, "weapon must be decoded");
+    expect(snapshot.location.facilities[0].name == "Earth Spaceport", "facility must be decoded");
+    expect(snapshot.location.pendingLanding.has_value(), "pending landing must be decoded");
+    expect(snapshot.interaction.has_value(), "interaction must be decoded");
+    expect(snapshot.interaction->dialogue->choices[0].text == "Да", "dialogue choices must be decoded");
+    expect(snapshot.interaction->activities[0].reward.reputation.at("earth") == 3,
+           "activity reward must be decoded");
+}
+
 } // namespace
 
 int main() {
@@ -160,9 +205,10 @@ int main() {
         testMeshFactoryPortsKotlinGeometry();
         testInterpolatorMatchesKotlinRules();
         testSnapshotLocationJson();
+        testFullSnapshotJson();
         testCameraRoundTripAndZoomLimits();
         testCameraMatchesOpenGlHandedness();
-        std::cout << "scene_tests: 5 passed\n";
+        std::cout << "scene_tests: 6 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "scene_tests: FAIL: " << error.what() << '\n';
