@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 
+#include "dx/SkyRenderer.h"
 #include "scene/OrbitCamera.h"
 #include "scene/Snapshot.h"
 
@@ -19,7 +20,7 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    void initialize(HWND window, int width, int height);
+    void initialize(HWND window, int width, int height, const SkyOptions& skyOptions = {});
     void resize(int width, int height);
     std::uint32_t render(
         const Snapshot* snapshot,

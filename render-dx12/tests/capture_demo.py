@@ -5,6 +5,7 @@ import ctypes
 from ctypes import wintypes
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 from PIL import Image
@@ -92,6 +93,8 @@ def capture_window(hwnd: wintypes.HWND) -> Image.Image:
         user32.ReleaseDC(hwnd, window_dc)
 
 
+FEATURES = ROOT / "render-dx12" / "build" / "render-features.txt"
+FEATURES.unlink(missing_ok=True)
 process = subprocess.Popen([str(EXE), "--demo"], cwd=ROOT)
 try:
     hwnd = None
@@ -105,6 +108,11 @@ try:
     if not hwnd:
         raise RuntimeError("demo window was not created")
     time.sleep(1.0)
+    if "--require-sky" in sys.argv:
+        feature_text = FEATURES.read_text(encoding="utf-8") if FEATURES.exists() else ""
+        if "SKY OK textures=3" not in feature_text or "STARS OK count=49454" not in feature_text:
+            raise AssertionError(f"sky/star features unavailable: {feature_text}")
+        print("capture_demo: SKY OK / STARS OK")
     image = capture_window(hwnd)
     image.save(OUTPUT, optimize=True)
     client = image.crop((30, 60, image.width - 30, image.height - 30))

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <d3d12.h>
 #include <d3dcompiler.h>
@@ -207,6 +208,7 @@ struct Renderer::Impl {
     ComPtr<ID3D12Resource> shipInstanceBuffers[kFrameCount];
     GpuMesh sphere;
     GpuMesh ship;
+    SkyRenderer sky;
 
     void waitForGpu() {
         if (!queue || !fence || !fenceEvent) return;
@@ -309,7 +311,7 @@ struct Renderer::Impl {
               "Create graphics pipeline");
     }
 
-    void initialize(HWND hwnd, int initialWidth, int initialHeight) {
+    void initialize(HWND hwnd, int initialWidth, int initialHeight, const SkyOptions& skyOptions) {
         window = hwnd;
         width = std::max(initialWidth, 1);
         height = std::max(initialHeight, 1);
@@ -377,6 +379,23 @@ struct Renderer::Impl {
         initializePipeline();
         sphere = uploadMesh(device.Get(), MeshFactory::createSphere());
         ship = uploadMesh(device.Get(), MeshFactory::createShip());
+        sky.initialize(device.Get(), queue.Get(), "render-dx12/assets/render", skyOptions);
+        std::filesystem::create_directories("render-dx12/build");
+        FILE* features = nullptr;
+        fopen_s(&features, "render-dx12/build/render-features.txt", "w");
+        if (features) {
+            if (skyOptions.skyEnabled && sky.skyTextureCount() == 3) {
+                fprintf(features, "SKY OK textures=3\n");
+            } else {
+                fprintf(features, "SKY DISABLED textures=%d\n", sky.skyTextureCount());
+            }
+            if (skyOptions.starsEnabled && sky.starCount() > 0) {
+                fprintf(features, "STARS OK count=%zu\n", sky.starCount());
+            } else {
+                fprintf(features, "STARS DISABLED count=%zu\n", sky.starCount());
+            }
+            fclose(features);
+        }
     }
 
     void resize(int newWidth, int newHeight) {
@@ -453,6 +472,15 @@ struct Renderer::Impl {
             : kClearColor;
         commandList->ClearRenderTargetView(rtv, clear, 0, nullptr);
         commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        if (snapshot && snapshot->location.kind != "FACILITY") {
+            sky.drawSky(
+                commandList.Get(), frameIndex, camera, target,
+                static_cast<float>(width) / static_cast<float>(height), snapshot->tick);
+        }
+        commandList->SetPipelineState(pipeline.Get());
+        commandList->SetGraphicsRootSignature(rootSignature.Get());
+        commandList->SetGraphicsRootConstantBufferView(
+            0, constantBuffers[frameIndex]->GetGPUVirtualAddress());
 
         std::uint32_t instanceCount = 0;
         if (snapshot && snapshot->location.kind != "FACILITY") {
@@ -491,6 +519,9 @@ struct Renderer::Impl {
             drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
             drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
             instanceCount = static_cast<std::uint32_t>(bodies.size() + ships.size());
+            sky.drawStars(
+                commandList.Get(), frameIndex, camera, target,
+                static_cast<float>(width) / static_cast<float>(height), width, height);
         }
 
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -516,7 +547,9 @@ struct Renderer::Impl {
 
 Renderer::Renderer() : impl_(std::make_unique<Impl>()) {}
 Renderer::~Renderer() = default;
-void Renderer::initialize(HWND window, int width, int height) { impl_->initialize(window, width, height); }
+void Renderer::initialize(HWND window, int width, int height, const SkyOptions& skyOptions) {
+    impl_->initialize(window, width, height, skyOptions);
+}
 void Renderer::resize(int width, int height) { impl_->resize(width, height); }
 std::uint32_t Renderer::render(
     const Snapshot* snapshot,

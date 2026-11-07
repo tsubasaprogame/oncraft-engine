@@ -22,9 +22,12 @@ add_executable(oncraft-render-dx12 WIN32
     src/net/BridgeClient.cpp
     src/net/RenderCommand.cpp
     src/dx/Renderer.cpp
+    src/dx/TextureLoader.cpp
+    src/dx/SkyRenderer.cpp
     src/scene/MeshFactory.cpp
     src/scene/OrbitCamera.cpp
     src/scene/SnapshotInterpolator.cpp
+    src/scene/StarCatalog.cpp
 )
 
 # Link libraries
@@ -33,6 +36,8 @@ target_link_libraries(oncraft-render-dx12 PRIVATE
     dxgi
     dxguid
     d3dcompiler
+    windowscodecs
+    ole32
     user32
     gdi32
     ws2_32
@@ -77,4 +82,11 @@ if(BUILD_TESTING)
     )
     target_link_libraries(oncraft-dx12-presentation-tests PRIVATE rpcrt4)
     add_test(NAME oncraft-dx12-presentation-tests COMMAND oncraft-dx12-presentation-tests)
+    add_executable(oncraft-dx12-star-catalog-tests
+        tests/star_catalog_tests.cpp
+        src/scene/StarCatalog.cpp
+    )
+    add_test(NAME oncraft-dx12-star-catalog-tests COMMAND oncraft-dx12-star-catalog-tests)
+    set_tests_properties(oncraft-dx12-star-catalog-tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
 endif()
