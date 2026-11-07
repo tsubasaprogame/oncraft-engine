@@ -1,15 +1,19 @@
 // OnCraft DX12 Render Client — окно, TCP-снапшоты и инстансированная 3D-сцена.
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 #include "dx/Renderer.h"
 #include "net/BridgeClient.h"
@@ -18,16 +22,111 @@
 
 namespace {
 
-Renderer* g_renderer = nullptr;
+struct WindowState {
+    Renderer* renderer = nullptr;
+    BridgeClient* client = nullptr;
+    OrbitCamera* camera = nullptr;
+    Snapshot snapshot;
+    bool hasSnapshot = false;
+    bool rightMouseDown = false;
+    int lastMouseX = 0;
+    std::deque<RenderCommand> pendingCommands;
+};
+
+WindowState* g_state = nullptr;
+
+DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot);
+
+std::wstring widen(const std::string& text) {
+    if (text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (size <= 0) return std::wstring(text.begin(), text.end());
+    std::wstring result(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
+    return result;
+}
+
+void setWindowTitle(HWND window, const std::string& text) {
+    const std::wstring wide = widen(text);
+    SetWindowTextW(window, wide.c_str());
+}
+
+void dispatchCommand(HWND window, WindowState& state, const RenderCommand& command) {
+    if (!state.client) return;
+    if (!state.client->sendCommand(command)) {
+        setWindowTitle(window, "OnCraft - SEND FAILED " + command.kind);
+        return;
+    }
+    state.pendingCommands.push_back(command);
+    setWindowTitle(window, "OnCraft - WAIT " + command.kind);
+}
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_SIZE && g_renderer) {
-        g_renderer->resize(static_cast<int>(LOWORD(lParam)), static_cast<int>(HIWORD(lParam)));
+    WindowState* state = g_state;
+    if (msg == WM_SIZE && state && state->renderer) {
+        state->renderer->resize(static_cast<int>(LOWORD(lParam)), static_cast<int>(HIWORD(lParam)));
         return 0;
     }
     if (msg == WM_DESTROY) {
         PostQuitMessage(0);
         return 0;
+    }
+    if (!state) return DefWindowProcW(hwnd, msg, wParam, lParam);
+
+    switch (msg) {
+    case WM_KEYDOWN:
+        if (wParam == VK_SPACE && (lParam & (1LL << 30)) == 0 &&
+            state->client && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
+            dispatchCommand(hwnd, *state, startTurnCommand(makeCommandId()));
+            return 0;
+        }
+        break;
+    case WM_LBUTTONDOWN:
+        if (state->client && state->camera && state->hasSnapshot && state->snapshot.location.kind == "SPACE") {
+            RECT clientRect = {};
+            GetClientRect(hwnd, &clientRect);
+            DirectX::XMFLOAT3 ground = {};
+            const int x = GET_X_LPARAM(lParam);
+            const int y = GET_Y_LPARAM(lParam);
+            if (state->camera->screenToGround(
+                    x, y, clientRect.right - clientRect.left, clientRect.bottom - clientRect.top,
+                    cameraTarget(&state->snapshot), ground)) {
+                dispatchCommand(hwnd, *state, setAutopilotCommand(
+                    makeCommandId(),
+                    static_cast<int>(std::lround(ground.x * 10.0f)),
+                    static_cast<int>(std::lround(-ground.z * 10.0f))));
+            }
+            return 0;
+        }
+        break;
+    case WM_RBUTTONDOWN:
+        state->rightMouseDown = true;
+        state->lastMouseX = GET_X_LPARAM(lParam);
+        SetCapture(hwnd);
+        return 0;
+    case WM_MOUSEMOVE: {
+        const int x = GET_X_LPARAM(lParam);
+        if (state->rightMouseDown && state->camera) {
+            state->camera->rotate(static_cast<float>(x - state->lastMouseX) * 0.01f);
+        }
+        state->lastMouseX = x;
+        return 0;
+    }
+    case WM_RBUTTONUP:
+        state->rightMouseDown = false;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        state->rightMouseDown = false;
+        return 0;
+    case WM_MOUSEWHEEL:
+        if (state->camera) {
+            const float steps = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+            state->camera->zoom(-steps * 5.0f);
+        }
+        return 0;
+    default:
+        break;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -190,9 +289,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
 
     Renderer renderer;
     std::unique_ptr<BridgeClient> client;
+    WindowState state;
+    state.renderer = &renderer;
     try {
         renderer.initialize(window, 1280, 720);
-        g_renderer = &renderer;
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -201,6 +301,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         SnapshotInterpolator interpolator;
         OrbitCamera camera;
         if (demo) camera.distance = 25.0f;
+        state.client = client.get();
+        state.camera = &camera;
+        g_state = &state;
         const Snapshot demoSnapshot = demo ? makeDemoSnapshot() : Snapshot{};
         Snapshot lastOffered;
         bool hasLastOffered = false;
@@ -217,11 +320,32 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             if (!running) break;
 
             if (client) {
+                auto pending = state.pendingCommands.begin();
+                while (pending != state.pendingCommands.end()) {
+                    const auto ack = client->ackFor(pending->commandId);
+                    if (!ack) {
+                        ++pending;
+                        continue;
+                    }
+                    std::string title = "OnCraft - ACK " + pending->kind;
+                    if (ack->accepted) {
+                        title += ": ACCEPTED";
+                    } else {
+                        title += ": REJECTED";
+                        if (!ack->code.empty()) title += " " + ack->code;
+                        if (!ack->message.empty()) title += " " + ack->message;
+                    }
+                    setWindowTitle(window, title);
+                    pending = state.pendingCommands.erase(pending);
+                }
+
                 const Snapshot latest = client->latest();
-                if (!hasLastOffered || isNewer(latest, lastOffered)) {
+                if (client->snapshotsReceived() > 0 && (!hasLastOffered || isNewer(latest, lastOffered))) {
                     interpolator.offer(latest, nowNanos());
                     lastOffered = latest;
                     hasLastOffered = true;
+                    state.snapshot = latest;
+                    state.hasSnapshot = true;
                 }
             }
             std::optional<Snapshot> sampled = demo
@@ -243,15 +367,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             }
         }
     } catch (const std::exception& error) {
+        g_state = nullptr;
         if (client) client->disconnect();
         renderer.shutdown();
-        g_renderer = nullptr;
         MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
         return 2;
     }
 
+    g_state = nullptr;
     if (client) client->disconnect();
     renderer.shutdown();
-    g_renderer = nullptr;
     return 0;
 }

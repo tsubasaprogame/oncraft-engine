@@ -1,9 +1,13 @@
 #pragma once
 
-#include <string>
-#include <thread>
 #include <atomic>
 #include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <unordered_map>
+
+#include "net/RenderCommand.h"
 #include "scene/Snapshot.h"
 
 class BridgeClient {
@@ -13,6 +17,8 @@ public:
     bool connect();
     void disconnect();
     bool isConnected() const;
+    bool sendCommand(const RenderCommand& command);
+    std::optional<CommandAck> ackFor(const std::string& commandId) const;
     Snapshot latest() const;
     unsigned long long snapshotsReceived() const;
 
@@ -26,6 +32,8 @@ private:
     mutable std::mutex mutex_;
     Snapshot latest_;
     unsigned long long received_ = 0;
+    std::unordered_map<std::string, CommandAck> acknowledgements_;
+    mutable std::mutex socketMutex_;
 #ifdef _WIN32
     void* sock_ = nullptr;  // SOCKET (void* чтобы не тащить winsock2.h в заголовок)
 #endif

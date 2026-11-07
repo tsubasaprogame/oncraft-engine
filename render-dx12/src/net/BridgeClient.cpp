@@ -53,10 +53,13 @@ bool BridgeClient::connect() {
         return false;
     }
 
-    sock_ = reinterpret_cast<void*>(sock);
+    {
+        std::lock_guard<std::mutex> lock(socketMutex_);
+        sock_ = reinterpret_cast<void*>(sock);
+    }
     running_ = true;
-    reader_ = std::thread(&BridgeClient::readerLoop, this);
     connected_ = true;
+    reader_ = std::thread(&BridgeClient::readerLoop, this);
     return true;
 }
 
@@ -64,11 +67,14 @@ void BridgeClient::disconnect() {
     running_ = false;
     connected_ = false;
 
-    // Разблокируем recv в reader-треде, иначе join повиснет навечно
-    if (sock_) {
-        shutdown(static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_)), SD_BOTH);
-        closesocket(static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_)));
-        sock_ = nullptr;
+    // Разблокируем recv в reader-треде, иначе join повиснет навечно.
+    {
+        std::lock_guard<std::mutex> lock(socketMutex_);
+        if (sock_) {
+            shutdown(static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_)), SD_BOTH);
+            closesocket(static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_)));
+            sock_ = nullptr;
+        }
     }
 
     if (reader_.joinable()) {
@@ -82,6 +88,31 @@ bool BridgeClient::isConnected() const {
     return connected_.load();
 }
 
+bool BridgeClient::sendCommand(const RenderCommand& command) {
+    const std::string line = encodeCommand(command) + '\n';
+    std::lock_guard<std::mutex> lock(socketMutex_);
+    if (!connected_ || !sock_) return false;
+
+    const SOCKET sock = static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_));
+    size_t offset = 0;
+    while (offset < line.size()) {
+        const int sent = send(sock, line.data() + offset, static_cast<int>(line.size() - offset), 0);
+        if (sent <= 0) {
+            connected_ = false;
+            return false;
+        }
+        offset += static_cast<size_t>(sent);
+    }
+    return true;
+}
+
+std::optional<CommandAck> BridgeClient::ackFor(const std::string& commandId) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = acknowledgements_.find(commandId);
+    if (found == acknowledgements_.end()) return std::nullopt;
+    return found->second;
+}
+
 Snapshot BridgeClient::latest() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return latest_;
@@ -93,11 +124,15 @@ unsigned long long BridgeClient::snapshotsReceived() const {
 }
 
 void BridgeClient::readerLoop() {
-    if (!sock_) {
+    SOCKET sock = INVALID_SOCKET;
+    {
+        std::lock_guard<std::mutex> lock(socketMutex_);
+        if (sock_) sock = static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_));
+    }
+    if (sock == INVALID_SOCKET) {
         connected_ = false;
         return;
     }
-    SOCKET sock = static_cast<SOCKET>(reinterpret_cast<uintptr_t>(sock_));
 
     // Таймаут recv: чтобы цикл мог заметить running_=false даже без disconnect
     DWORD timeoutMs = 500;
@@ -134,7 +169,10 @@ void BridgeClient::readerLoop() {
             try {
                 nlohmann::json j = nlohmann::json::parse(line);
 
-                if (j.contains("ships") || j.contains("sequence")) {
+                if (const auto ack = decodeCommandAck(j)) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    acknowledgements_[ack->commandId] = *ack;
+                } else if (j.contains("ships") || j.contains("sequence")) {
                     Snapshot snap = j.get<Snapshot>();
 
                     std::lock_guard<std::mutex> lock(mutex_);
