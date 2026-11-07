@@ -18,6 +18,18 @@ function routeTo(targetId: TargetId, daysRemaining: number, awaitingJump = false
 }
 
 describe('SpaceScreen', () => {
+  it('leaves the configurable space HUD to its commands without duplicate ship status', () => {
+    const { container } = render(
+      <SpaceScreen state={{ ...initialGameState, runtime: 'live', shipName: 'Starter Ship' }} dispatch={vi.fn()} variant="hud" />,
+    )
+
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByText('Starter Ship')).not.toBeInTheDocument()
+    expect(screen.queryByText('Свободный полёт')).not.toBeInTheDocument()
+    expect(screen.queryByText('Скорость')).not.toBeInTheDocument()
+    expect(screen.queryByRole('meter', { name: 'Корпус' })).not.toBeInTheDocument()
+  })
+
   it('selects a pilot and exposes communication and scanning', async () => {
     const user = userEvent.setup()
     const dispatch = vi.fn()

@@ -35,6 +35,8 @@
 | [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | Развитие Activity и narrative-инструментов |
 | [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | LOD, агрегатная симуляция и события мира |
 | [3D-ROADMAP.md](3D-ROADMAP.md) | Визуальные эффекты и развитие рендера |
+| [PROCEDURAL-SCENES.md](PROCEDURAL-SCENES.md) | Контракт взаимозаменяемых планет, интерьеров, NPC и seed-композиций |
+| [PROCEDURAL-SCENES-ROADMAP.md](PROCEDURAL-SCENES-ROADMAP.md) | Дорожная карта процедурных сцен; первый вертикальный срез — Земля |
 | [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |
 | [AI-QA-RESEARCH.md](AI-QA-RESEARCH.md) | Исследование автоматического QA |
 | [WORLD-BIBLE.md](WORLD-BIBLE.md) | Канон мира, расы, тон и ограничения сценариев |

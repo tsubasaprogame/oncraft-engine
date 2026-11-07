@@ -42,6 +42,7 @@ ui-web/playwright-report/
 # Служебные папки инструментов (не часть проекта)
 .veai/
 .gigacode_vsc/
+.superpowers/
 
 # Скриншоты отладки
 screenshot*.png
