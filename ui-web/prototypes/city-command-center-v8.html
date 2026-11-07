@@ -203,9 +203,10 @@ body{background:var(--bg);color:var(--ink)}
 .palette-choice img,.palette-auto-icon{width:18px;height:18px;object-fit:contain}.palette-swatch{width:10px;height:10px;border-radius:50%}
 </style>
 <style>
-.social-npc-sprite{position:absolute;z-index:1;object-fit:contain;object-position:center bottom;pointer-events:none;user-select:none}
-.social-hotspot{z-index:2}
-.social-stage-shade{z-index:0}
+.social-npc-sprite,.social-scene-layer{position:absolute;object-fit:contain;object-position:center bottom;pointer-events:none;user-select:none}
+.social-scene-layer{inset:0;width:100%;height:100%;object-fit:cover;object-position:center 48%}
+.social-hotspot{z-index:60}
+.social-stage-shade{z-index:0;pointer-events:none}
 </style>
 </head>
 <body>
@@ -760,21 +761,34 @@ const socialScenes={
   image:'assets/procedural/venues/human/government/earth-capital-v1.png',
   alt:'Правительство Земли · кабинет Домов в высотке',
   npcs:[
-   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',sprite:'assets/procedural/npc/human/iria-veres.png',quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',x:16,y:22,w:20,h:68,actions:[{id:'deliver-package',label:'Передать пакет →'}]},
-   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',sprite:'assets/procedural/npc/human/mark-sollen.png',quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',x:67,y:23,w:20,h:68,actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
+   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',sprite:'assets/procedural/npc/human/iria-veres.png',depth:20,pose:'standing',quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',x:16,y:22,w:20,h:68,actions:[{id:'deliver-package',label:'Передать пакет →'}]},
+   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',sprite:'assets/procedural/npc/human/mark-sollen.png',depth:20,pose:'standing',quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',x:67,y:23,w:20,h:68,actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
   ]
  },
  bar:{image:'assets/procedural/venues/human/bar/earth-capital-v1.png',alt:'Бар «Дальний причал» · синее освещение Земли',npcs:[
-  {id:'tirk',name:'Тирк',role:'Кси · торговец обязательствами',glyph:'Т',sprite:'assets/procedural/npc/ksi/tirk.png',quote:'«Тебе это нужно? Что дашь?»',x:13,y:25,w:23,h:56,actions:[{id:'ksi-terms',label:'Предложить сделку',reply:'«Ты меня оскорбляешь. Ты даже не попробовал»'}]},
-  {id:'barkeeper',name:'Barkeeper',role:'Бар «Дальний причал»',glyph:'B',sprite:'assets/procedural/npc/human/barkeeper.png',quote:'«Привет, пилот. Что будешь?»',x:43,y:21,w:16,h:34,actions:[{id:'hear-vega',label:'Спросить о Веге'},{id:'accept-work',label:'Взять сопровождение до Веги →'},{id:'greeting',label:'Просто поздороваться',reply:'«Ну, заходи ещё. Всегда рад.»'}]},
-  {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors.png',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:66,y:19,w:26,h:65,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
+  {id:'tirk',name:'Тирк',role:'Кси · торговец обязательствами',glyph:'Т',sprite:'assets/procedural/npc/ksi/tirk.png',depth:40,pose:'standing',quote:'«Тебе это нужно? Что дашь?»',x:13,y:25,w:23,h:56,actions:[{id:'ksi-terms',label:'Предложить сделку',reply:'«Ты меня оскорбляешь. Ты даже не попробовал»'}]},
+  {id:'barkeeper',name:'Barkeeper',role:'Бар «Дальний причал»',glyph:'B',sprite:'assets/procedural/npc/human/barkeeper.png',depth:20,pose:'standing',quote:'«Привет, пилот. Что будешь?»',x:43,y:21,w:16,h:34,actions:[{id:'hear-vega',label:'Спросить о Веге'},{id:'accept-work',label:'Взять сопровождение до Веги →'},{id:'greeting',label:'Просто поздороваться',reply:'«Ну, заходи ещё. Всегда рад.»'}]},
+  {id:'dors',name:'Клерк Дорс',role:'Реглан · посетитель бара',glyph:'Д',sprite:'assets/procedural/npc/reglane/dors.png',depth:40,pose:'standing',quote:'«Я не нарушаю регламент. Я оформляю его позже. Это разные вещи (форма 4-В, п. 2)»',x:66,y:19,w:26,h:65,actions:[{id:'forms',label:'Спросить о формах',reply:'«В Архив пускают по пропуску. Пропуск выдаёт Архив»'}]}
  ]}
 };
 const socialState={archive:{selected:'iria-veres',quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
 function selectSocialNpc(sceneId,npcId){const scene=socialScenes[sceneId];if(!scene||!scene.npcs.some(npc=>npc.id===npcId))return;socialState[sceneId]={selected:npcId,quote:'',notice:''};openBuilding(sceneId);}
 function deliverArchivePackage(){const item=shipInventory.find(candidate=>candidate.id==='data-package'),state=socialState.archive;state.quote='';if(!item){state.notice='Пакет данных не найден в трюме · задание не изменено';openBuilding('archive');return;}item.count-=1;if(!item.count)shipInventory.splice(shipInventory.indexOf(item),1);completeJournalQuest('quiet-channel');journalState.selected='quiet-channel';state.notice='Пакет данных передан · задание «Тихий канал» завершено';openBuilding('archive');showToast('Тихий канал · задание завершено');}
 function socialAction(sceneId,actionId){const scene=socialScenes[sceneId],state=socialState[sceneId];if(!scene||!state)return;const npc=scene.npcs.find(item=>item.id===state.selected),action=npc?.actions.find(item=>item.id===actionId);if(!action)return;if(sceneId==='archive'&&actionId==='deliver-package'){deliverArchivePackage();return;}state.quote=action.reply||'';state.notice='';if(actionId==='accept-work'){activateJournalQuest('escort-vega');journalState.selected='escort-vega';state.notice='Сопровождение до Веги · контракт активен в журнале · повторный приём не создаёт дубликат';}if(actionId==='hear-vega'){activateJournalQuest('vega-signal');journalState.selected='vega-signal';state.notice='Сигнал над Вегой · ветка отмечена в журнале';}openBuilding(sceneId);}
-function socialScenePanel(sceneId){const scene=socialScenes[sceneId],state=socialState[sceneId],npc=scene.npcs.find(item=>item.id===state.selected)||scene.npcs[0],quote=state.quote||npc.quote;return `<div class="social-scene" data-scene="${sceneId}"><div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${scene.npcs.filter(item=>item.sprite).map(item=>`<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%">`).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"><span>${item.name}</span></button>`).join('')}</div><div class="social-dialogue"><div class="social-person"><span class="social-portrait">${npc.glyph}</span><div><div class="eyebrow">${npc.role}</div><h3 class="social-speaker">${npc.name}</h3></div></div><div class="social-conversation"><blockquote class="quote social-quote">${quote}</blockquote>${state.notice?`<p class="social-notice">${state.notice}</p>`:''}</div><div class="dialogue-choices social-actions">${npc.actions.map(action=>`<button data-social-action="${action.id}" onclick="socialAction('${sceneId}','${action.id}')">${action.label}</button>`).join('')}</div></div></div>`;}
+function socialRect(item){return `left:${item.x??0}%;top:${item.y??0}%;width:${item.w??100}%;height:${item.h??100}%;z-index:${item.depth??20}`;}
+function renderSocialVisual(item){
+ const style=socialRect(item);
+ if(item.kind==='npc')return `<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" data-npc-id="${item.id}" data-pose="${item.pose||'standing'}" style="${style}" onerror="this.hidden=true">`;
+ return `<img class="social-scene-layer" src="${item.image}" alt="" draggable="false" data-layer-id="${item.id}" style="${style}" onerror="this.hidden=true">`;
+}
+function socialScenePanel(sceneId){
+ const scene=socialScenes[sceneId],state=socialState[sceneId],npc=scene.npcs.find(item=>item.id===state.selected)||scene.npcs[0],quote=state.quote||npc.quote;
+ const visuals=[
+  ...(scene.layers||[]).map((layer,index)=>({...layer,kind:'layer',index})),
+  ...scene.npcs.filter(item=>item.sprite).map((item,index)=>({...item,kind:'npc',depth:item.depth??20,index:(scene.layers||[]).length+index}))
+ ].sort((a,b)=>(a.depth??20)-(b.depth??20)||a.index-b.index);
+ return `<div class="social-scene" data-scene="${sceneId}"><div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"><span>${item.name}</span></button>`).join('')}</div><div class="social-dialogue"><div class="social-person"><span class="social-portrait">${npc.glyph}</span><div><div class="eyebrow">${npc.role}</div><h3 class="social-speaker">${npc.name}</h3></div></div><div class="social-conversation"><blockquote class="quote social-quote">${quote}</blockquote>${state.notice?`<p class="social-notice">${state.notice}</p>`:''}</div><div class="dialogue-choices social-actions">${npc.actions.map(action=>`<button data-social-action="${action.id}" onclick="socialAction('${sceneId}','${action.id}')">${action.label}</button>`).join('')}</div></div></div>`;
+}
 const sectionNotices=new Map([
  ['news','Новая сводка Содружества'],
  ['ship','Корабль: повреждение двигателя'],
