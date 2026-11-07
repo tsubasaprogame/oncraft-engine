@@ -17,7 +17,11 @@ import java.net.SocketException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicReference
 
-/** Single-client loopback transport. Socket I/O never runs on the game thread. */
+/**
+ * Single-client loopback transport. Socket I/O never runs on the game thread.
+ * Each client retains only the newest snapshot not yet sent; on reconnect, the client receives
+ * the latest snapshot.
+ */
 class RenderTcpServer(
     private val port: Int,
     private val onCommand: (RenderCommand) -> CommandAck?,
