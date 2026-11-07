@@ -15,12 +15,12 @@ class SkyDomeRendererTest {
     fun `panorama is identical from different camera translations`() = withGl {
         SkyDomeRenderer.forTesting(rgba(), rgba(), rgba()).use { sky ->
             val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
-            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 120L)
+            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 120L)
             val first = readPixels()
             assertTrue(first.any { it.toInt() != 0 })
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
             val moved = Matrix4f().lookAt(100f, 50f, -75f, 100f, 50f, -76f, 0f, 1f, 0f)
-            sky.draw(moved, projection, StarfieldOptions(), tick = 120L)
+            sky.draw(moved, projection, SkyOptions(), tick = 120L)
             assertContentEquals(first, readPixels())
             assertTrue(glIsEnabled(GL_DEPTH_TEST))
             val vao = sky.vao
@@ -42,14 +42,14 @@ class SkyDomeRendererTest {
     fun `nebula animation is deterministic and follows game ticks`() = withGl {
         SkyDomeRenderer.forTesting(rgba(), rgba(), rgba()).use { sky ->
             val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
-            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 0L)
+            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 0L)
             val initial = readPixels()
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 3600L)
+            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 3600L)
             val animated = readPixels()
             assertFalse(initial.contentEquals(animated))
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-            sky.draw(Matrix4f(), projection, StarfieldOptions(), tick = 3600L)
+            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 3600L)
             assertContentEquals(animated, readPixels())
             assertEquals(GL_NO_ERROR, glGetError())
         }
@@ -58,8 +58,8 @@ class SkyDomeRendererTest {
     @Test
     fun `missing panorama and disabled sky are safe no ops`() = withGl {
         SkyDomeRenderer.forTesting(null).use { sky ->
-            sky.draw(Matrix4f(), Matrix4f(), StarfieldOptions())
-            sky.draw(Matrix4f(), Matrix4f(), StarfieldOptions(skyEnabled = false))
+            sky.draw(Matrix4f(), Matrix4f(), SkyOptions())
+            sky.draw(Matrix4f(), Matrix4f(), SkyOptions(skyEnabled = false))
             assertTrue(readPixels().all { it.toInt() == 0 })
             assertEquals(GL_NO_ERROR, glGetError())
         }

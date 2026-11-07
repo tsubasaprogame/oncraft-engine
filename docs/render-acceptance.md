@@ -372,14 +372,14 @@ TC-PERF-002 на 30 кораблях пройден. Замеры без VSync �
 Сборка: `cmake --build render-dx12/build --config Debug`, бинарь
 `render-dx12/build/Debug/oncraft-render-dx12.exe`.
 
-В текущий срез входят панорама галактики, звёздный каталог, тела и корабли, камера,
+В текущий срез входят панорама галактики, тела и корабли, камера,
 текстовые/боевые overlays, режимы SPACE/PLANET/FACILITY, посадка и взлёт, вооружение,
 назначение целей, залпы и разрушения, диалоги, задания, навигация/прокрутка, две темы
 и боевой XAudio2-звук. JVM-ядро и `render-bridge` остаются источником игрового состояния.
 
 | Проверка | Результат | Факт |
 |---|---|---|
-| Нативные unit/integration tests | **PASS** | CTest **6/6**: scene, protocol, bridge, presentation, star-catalog, audio |
+| Нативные unit/integration tests | **PASS** | CTest **5/5**: scene, protocol, bridge, presentation, audio |
 | `render_smoke.py` | **PASS** | 60 demo-кадров, 4 инстанса; `avg_ms=8.097`, `p95_ms=12.996`; отдельный `--no-audio` прогон успешен |
 | `capture_demo.py` | **PASS** | Непустой кадр, ПКМ+drag, колесо, resize и DPI-края |
 | `capture_locations.py` | **PASS** | planet `bright=536750`, facility `bright=399` |

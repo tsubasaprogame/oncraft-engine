@@ -34,7 +34,6 @@ add_executable(oncraft-render-dx12 WIN32
     src/scene/MeshFactory.cpp
     src/scene/OrbitCamera.cpp
     src/scene/SnapshotInterpolator.cpp
-    src/scene/StarCatalog.cpp
 )
 
 target_compile_definitions(oncraft-render-dx12 PRIVATE NOMINMAX)
@@ -94,13 +93,6 @@ if(BUILD_TESTING)
     )
     target_link_libraries(oncraft-dx12-presentation-tests PRIVATE rpcrt4)
     add_test(NAME oncraft-dx12-presentation-tests COMMAND oncraft-dx12-presentation-tests)
-    add_executable(oncraft-dx12-star-catalog-tests
-        tests/star_catalog_tests.cpp
-        src/scene/StarCatalog.cpp
-    )
-    add_test(NAME oncraft-dx12-star-catalog-tests COMMAND oncraft-dx12-star-catalog-tests)
-    set_tests_properties(oncraft-dx12-star-catalog-tests PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_executable(oncraft-dx12-audio-tests
         tests/audio_tests.cpp
         src/audio/AudioEngine.cpp

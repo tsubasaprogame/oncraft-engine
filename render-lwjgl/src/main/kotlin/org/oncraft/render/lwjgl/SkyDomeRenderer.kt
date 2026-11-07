@@ -50,7 +50,7 @@ class SkyDomeRenderer private constructor(
         } catch (failure: Throwable) { close(); throw failure }
     }
 
-    fun draw(view: Matrix4f, projection: Matrix4f, options: StarfieldOptions, tick: Long = 0L) {
+    fun draw(view: Matrix4f, projection: Matrix4f, options: SkyOptions, tick: Long = 0L) {
         if (closed || texture == 0 || !options.skyEnabled) return
         rotationView.set(view).setTranslation(0f, 0f, 0f)
         inverse.set(projection).mul(rotationView).invert()

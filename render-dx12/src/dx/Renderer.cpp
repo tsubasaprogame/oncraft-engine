@@ -390,14 +390,9 @@ struct Renderer::Impl {
         fopen_s(&features, "render-dx12/build/render-features.txt", "w");
         if (features) {
             if (skyOptions.skyEnabled && sky.skyTextureCount() == 3) {
-                fprintf(features, "SKY OK textures=3\n");
+                fprintf(features, "BACKGROUND OK textures=3\n");
             } else {
-                fprintf(features, "SKY DISABLED textures=%d\n", sky.skyTextureCount());
-            }
-            if (skyOptions.starsEnabled && sky.starCount() > 0) {
-                fprintf(features, "STARS OK count=%zu\n", sky.starCount());
-            } else {
-                fprintf(features, "STARS DISABLED count=%zu\n", sky.starCount());
+                fprintf(features, "BACKGROUND DISABLED textures=%d\n", sky.skyTextureCount());
             }
             fprintf(features, overlay.ready() ? "OVERLAY OK\n" : "OVERLAY DISABLED\n");
             fclose(features);
@@ -529,9 +524,6 @@ struct Renderer::Impl {
             drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
             drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
             instanceCount = static_cast<std::uint32_t>(bodies.size() + ships.size());
-            sky.drawStars(
-                commandList.Get(), frameIndex, camera, target,
-                static_cast<float>(width) / static_cast<float>(height), width, height);
         }
         if (snapshot) {
             overlay.draw(commandList.Get(), presentLocation(*snapshot), combat, interaction,

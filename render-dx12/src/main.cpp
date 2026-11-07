@@ -484,16 +484,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             audioEnabled = false;
         } else if (wcscmp(argv[index], L"--no-sky") == 0) {
             skyOptions.skyEnabled = false;
-        } else if (wcscmp(argv[index], L"--no-stars") == 0) {
-            skyOptions.starsEnabled = false;
-        } else if (wcscmp(argv[index], L"--star-brightness") == 0 && index + 1 < argc) {
-            skyOptions.brightness = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 3.0f);
-        } else if (wcscmp(argv[index], L"--star-saturation") == 0 && index + 1 < argc) {
-            skyOptions.saturation = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 2.0f);
-        } else if (wcscmp(argv[index], L"--star-glow") == 0 && index + 1 < argc) {
-            skyOptions.glow = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 1.0f);
-        } else if (wcscmp(argv[index], L"--star-parallax") == 0 && index + 1 < argc) {
-            skyOptions.parallaxGain = std::clamp(static_cast<float>(wcstod(argv[++index], nullptr)), 0.0f, 100.0f);
         }
     }
     if (argv) LocalFree(argv);
