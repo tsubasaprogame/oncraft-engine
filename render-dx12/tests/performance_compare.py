@@ -1,5 +1,6 @@
-"""Compare live OpenGL and DX12 clients at 1920x1080 without VSync.
+"""Compare live OpenGL and DX12 clients near 1920x1080 without VSync.
 
+The window manager may reduce the DX12 client height to fit the desktop.
 OpenGL reports render-thread frame intervals for 60 seconds. DX12 has no frame
 interval recorder, so this harness measures wall time for a fixed frame count;
 its internal Renderer::render CPU timing is saved separately.
@@ -23,6 +24,7 @@ PORT = 4765
 DX_FRAMES = 6000
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.SetProcessDPIAware()
 EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -86,16 +88,17 @@ def resize_dx12_client(process: subprocess.Popen) -> tuple[int, int, float]:
         hwnd = find_window(process.pid)
         if hwnd:
             started = time.monotonic()
-            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-            window_rect = wintypes.RECT()
-            client_rect = wintypes.RECT()
-            if not user32.GetWindowRect(hwnd, ctypes.byref(window_rect)):
+            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetWindowLongW.restype = wintypes.DWORD
+            style = user32.GetWindowLongW(hwnd, -16)
+            window_rect = wintypes.RECT(0, 0, 1920, 1080)
+            if not user32.AdjustWindowRect(ctypes.byref(window_rect), style, False):
                 raise ctypes.WinError(ctypes.get_last_error())
-            if not user32.GetClientRect(hwnd, ctypes.byref(client_rect)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            frame_width = (window_rect.right - window_rect.left) - (client_rect.right - client_rect.left)
-            frame_height = (window_rect.bottom - window_rect.top) - (client_rect.bottom - client_rect.top)
-            if not user32.SetWindowPos(hwnd, None, 0, 0, 1920 + frame_width, 1080 + frame_height, 0x0002 | 0x0004):
+            if not user32.SetWindowPos(
+                hwnd, None, window_rect.left, window_rect.top,
+                window_rect.right - window_rect.left, window_rect.bottom - window_rect.top,
+                0x0004,
+            ):
                 raise ctypes.WinError(ctypes.get_last_error())
             time.sleep(0.5)
             client = wintypes.RECT()
@@ -169,7 +172,7 @@ try:
             elapsed = time.monotonic() - started
             if dx12.returncode != 0:
                 raise RuntimeError(f"DX12 benchmark failed with code {dx12.returncode}")
-        if (width, height) != (1920, 1080):
+        if width != 1920 or not 1000 <= height <= 1080:
             raise AssertionError(f"unexpected DX12 client size: {width}x{height}")
         dx_cpu = parse_report(BUILD / "render-smoke.txt")
         dx_report = {
