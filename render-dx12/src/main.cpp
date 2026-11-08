@@ -212,7 +212,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool createWindowInstance(HINSTANCE instance, int showCommand, HWND& output) {
+bool createWindowInstance(HINSTANCE instance, int showCommand, int width, int height, HWND& output) {
     WNDCLASSEXW windowClass = {};
     windowClass.cbSize = sizeof(windowClass);
     windowClass.style = CS_HREDRAW | CS_VREDRAW;
@@ -223,7 +223,7 @@ bool createWindowInstance(HINSTANCE instance, int showCommand, HWND& output) {
     windowClass.lpszClassName = L"OnCraftDx12Window";
     if (!RegisterClassExW(&windowClass)) return false;
 
-    RECT rectangle = {0, 0, 1280, 720};
+    RECT rectangle = {0, 0, width, height};
     AdjustWindowRect(&rectangle, WS_OVERLAPPEDWINDOW, FALSE);
     output = CreateWindowExW(
         0,
@@ -265,6 +265,27 @@ Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCo
     if (scene == "sky") return snapshot;
     if (scene == "stress") {
         appendStressObjects(snapshot, stressCount);
+        return snapshot;
+    }
+    if (scene == "occlusion" || scene == "disocclusion") {
+        const float forwardX = -std::sin(0.6f);
+        const float forwardZ = -std::cos(0.6f);
+        const float rightX = std::cos(0.6f);
+        const float rightZ = -std::sin(0.6f);
+        auto appendBody = [&](const char* id, float distance, float side, float radius) {
+            Body body;
+            body.id = id;
+            body.kind = "PLANET";
+            const float worldX = forwardX * distance + rightX * side;
+            const float worldZ = forwardZ * distance + rightZ * side;
+            body.position = {worldX * 10.0, -worldZ * 10.0};
+            body.radius = radius * 10.0;
+            snapshot.bodies.push_back(body);
+        };
+        appendBody("occluder", 8.0f, 0.0f, 3.0f);
+        appendBody("hidden", 9.0f, 0.0f, 1.0f);
+        appendBody("partial", 12.0f, 3.2f, 1.5f);
+        appendBody("foreground", 4.0f, 0.0f, 1.0f);
         return snapshot;
     }
 
@@ -447,6 +468,8 @@ int runProbe(int seconds, int port) {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int maxFrames = -1;
+    int windowWidth = 1280;
+    int windowHeight = 720;
     int probeSeconds = 0;
     int port = 4747;
     bool vsync = true;
@@ -470,6 +493,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     for (int index = 1; index < argc; ++index) {
         if (wcscmp(argv[index], L"--frames") == 0 && index + 1 < argc) {
             maxFrames = static_cast<int>(wcstol(argv[++index], nullptr, 10));
+        } else if (wcscmp(argv[index], L"--width") == 0 && index + 1 < argc) {
+            windowWidth = std::max(1, static_cast<int>(wcstol(argv[++index], nullptr, 10)));
+        } else if (wcscmp(argv[index], L"--height") == 0 && index + 1 < argc) {
+            windowHeight = std::max(1, static_cast<int>(wcstol(argv[++index], nullptr, 10)));
         } else if (wcscmp(argv[index], L"--probe") == 0 && index + 1 < argc) {
             probeSeconds = static_cast<int>(wcstol(argv[++index], nullptr, 10));
         } else if (wcscmp(argv[index], L"--port") == 0 && index + 1 < argc) {
@@ -487,6 +514,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"dialogue" ? "dialogue"
                 : value == L"activities" ? "activities"
                 : value == L"stress" ? "stress"
+                : value == L"occlusion" ? "occlusion"
+                : value == L"disocclusion" ? "disocclusion"
                 : value == L"sky" ? "sky" : "space";
         } else if (wcscmp(argv[index], L"--stress-count") == 0 && index + 1 < argc) {
             stressCount = static_cast<int>(wcstol(argv[++index], nullptr, 10));
@@ -558,7 +587,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return 1;
     const bool uninitializeCom = SUCCEEDED(comResult);
     HWND window = nullptr;
-    if (!createWindowInstance(instance, showCommand, window)) {
+    if (!createWindowInstance(instance, showCommand, windowWidth, windowHeight, window)) {
         if (uninitializeCom) CoUninitialize();
         return 1;
     }
@@ -569,7 +598,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     WindowState state;
     state.renderer = &renderer;
     try {
-        renderer.initialize(window, 1280, 720, skyOptions, requestedPipeline, gpuOcclusion);
+        renderer.initialize(window, windowWidth, windowHeight, skyOptions, requestedPipeline, gpuOcclusion);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -588,7 +617,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         state.camera = &camera;
         state.input = &gameInput;
         g_state = &state;
-        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick, stressCount) : Snapshot{};
+        Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick, stressCount) : Snapshot{};
         gameInput.interactionState().lightTheme = lightTheme;
         gameInput.interactionState().activitiesOpen = demoScene == "activities";
         if (demoScene == "dialogue" || demoScene == "activities") {
@@ -611,6 +640,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         bool hasLastOffered = false;
         int framesRendered = 0;
         RenderFrameStats lastFrameStats;
+        std::uint32_t peakLateRestored = 0;
         std::deque<double> frameTimesMs;
         bool running = true;
         while (running) {
@@ -657,6 +687,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     dispatchCommands(window, state, gameInput.completeLanding(latest));
                 }
             }
+            if (demoScene == "disocclusion" && framesRendered == 30) {
+                demoSnapshot.bodies[0].position.x += 200.0;
+            }
             const auto frameNow = nowNanos();
             audio.sampleCombat(frameNow);
             std::optional<Snapshot> sampled = demo
@@ -682,6 +715,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             lastFrameStats = renderer.render(
                 snapshot, cameraTarget(snapshot), camera, vsync, combat,
                 interactionModel ? &*interactionModel : nullptr, &interactionLayout);
+            peakLateRestored = std::max(peakLateRestored, lastFrameStats.lateRestored);
             state.interactionLayout = interactionLayout;
             gameInput.interactionState().maxBodyScroll = interactionLayout.maxBodyScroll;
             gameInput.interactionState().maxChoicesScroll = interactionLayout.maxChoicesScroll;
@@ -769,6 +803,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.occlusionCulled, lastFrameStats.lateRestored,
                     lastFrameStats.overflow, lastFrameStats.indirectCommands,
                     lastFrameStats.readbackAge);
+                if (lastFrameStats.hiZMipCount > 0) {
+                    fprintf(report, "HIZ width=%u height=%u mips=%u reduction=MIN odd_edges=1 late_dispatch=INDIRECT\n",
+                        lastFrameStats.hiZWidth, lastFrameStats.hiZHeight, lastFrameStats.hiZMipCount);
+                }
                 if (audio.ready()) {
                     fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",
                         audio.activeLoops(), static_cast<unsigned long long>(audio.oneShotsPlayed()));
@@ -790,6 +828,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"frames\": %d,\n"
                     "  \"average_frame_ms\": %.6f,\n"
                     "  \"p95_ms\": %.6f,\n"
+                    "  \"camera_yaw\": %.6f,\n"
                     "  \"candidates\": %u,\n"
                     "  \"drawn_instances\": %u,\n"
                     "  \"drawn_triangles\": %llu,\n"
@@ -798,17 +837,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"distance_culled\": %u,\n"
                     "  \"occlusion_culled\": %u,\n"
                     "  \"late_restored\": %u,\n"
+                    "  \"peak_late_restored\": %u,\n"
                     "  \"overflow\": %u,\n"
                     "  \"indirect_commands\": %u,\n"
                     "  \"readback_age\": %u,\n"
                     "  \"synchronous_readback\": false\n"
                     "}\n",
-                    pipelineName, framesRendered, averageMs, p95Ms,
+                    pipelineName, framesRendered, averageMs, p95Ms, camera.yaw,
                     lastFrameStats.candidates, lastFrameStats.drawnInstances,
                     static_cast<unsigned long long>(lastFrameStats.drawnTriangles),
                     lastFrameStats.drawSubmissions, lastFrameStats.frustumCulled,
                     lastFrameStats.distanceCulled, lastFrameStats.occlusionCulled,
-                    lastFrameStats.lateRestored, lastFrameStats.overflow,
+                    lastFrameStats.lateRestored, peakLateRestored, lastFrameStats.overflow,
                     lastFrameStats.indirectCommands, lastFrameStats.readbackAge);
                 fclose(benchmark);
             }
@@ -818,7 +858,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         if (client) client->disconnect();
         audio.shutdown();
         renderer.shutdown();
-        MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
+        std::filesystem::create_directories("render-dx12/build");
+        FILE* errorReport = nullptr;
+        fopen_s(&errorReport, "render-dx12/build/render-error.txt", "w");
+        if (errorReport) {
+            fprintf(errorReport, "%s\n", error.what());
+            fclose(errorReport);
+        }
+        if (maxFrames <= 0) MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
         if (uninitializeCom) CoUninitialize();
         return 2;
     }

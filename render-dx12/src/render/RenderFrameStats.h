@@ -21,4 +21,7 @@ struct RenderFrameStats {
     std::uint32_t overflow = 0;
     std::uint32_t indirectCommands = 0;
     std::uint32_t readbackAge = 0;
+    std::uint32_t hiZMipCount = 0;
+    std::uint32_t hiZWidth = 0;
+    std::uint32_t hiZHeight = 0;
 };

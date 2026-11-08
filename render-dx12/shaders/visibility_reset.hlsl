@@ -4,6 +4,8 @@ cbuffer VisibilityConstants : register(b0)
     float4 frustumPlanes[6];
     float3 eye;
     float maximumDistance;
+    float3 forward;
+    float projectionScaleY;
     uint objectCount;
     uint capacity;
     uint commandOffset;
@@ -12,33 +14,44 @@ cbuffer VisibilityConstants : register(b0)
     uint shipCount;
     uint bodyIndexCount;
     uint shipIndexCount;
-    uint4 padding[3];
+    uint width;
+    uint height;
+    uint occlusionEnabled;
+    uint latePass;
+    uint rejectedCountOffset;
+    uint earlyCountOffset;
+    uint hiZMipCount;
+    uint padding;
 };
 
 RWByteAddressBuffer commands : register(u1);
+RWByteAddressBuffer lateDispatch : register(u3);
+
+void resetDraw(uint offset, uint indices)
+{
+    commands.Store(offset, indices);
+    commands.Store(offset + 4, 0);
+    commands.Store(offset + 8, 0);
+    commands.Store(offset + 12, 0);
+    commands.Store(offset + 16, 0);
+    commands.Store(offset + 20, 0);
+    commands.Store(offset + 24, 0);
+    commands.Store(offset + 28, 0);
+}
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 dispatchId : SV_DispatchThreadID)
 {
     if (dispatchId.x != 0) return;
-    commands.Store(0, bodyIndexCount);
-    commands.Store(4, 0);
-    commands.Store(8, 0);
-    commands.Store(12, 0);
-    commands.Store(16, 0);
-    commands.Store(20, 0);
-    commands.Store(24, 0);
-    commands.Store(28, 0);
-    commands.Store(32, shipIndexCount);
-    commands.Store(36, 0);
-    commands.Store(40, 0);
-    commands.Store(44, 0);
-    commands.Store(48, 0);
-    commands.Store(52, 0);
-    commands.Store(56, 0);
-    commands.Store(60, 0);
-    for (uint offset = 256; offset < 512; offset += 4)
-    {
-        commands.Store(offset, 0);
-    }
+    resetDraw(0, bodyIndexCount);
+    resetDraw(32, shipIndexCount);
+    resetDraw(128, bodyIndexCount);
+    resetDraw(160, shipIndexCount);
+    lateDispatch.Store(0, 0);
+    lateDispatch.Store(4, 1);
+    lateDispatch.Store(8, 1);
+    lateDispatch.Store(32, 0);
+    lateDispatch.Store(36, 1);
+    lateDispatch.Store(40, 1);
+    for (uint offset = 256; offset < 512; offset += 4) commands.Store(offset, 0);
 }

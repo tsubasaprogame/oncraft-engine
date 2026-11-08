@@ -236,6 +236,9 @@ struct Renderer::Impl {
     std::vector<BoundingSphere> bodyBounds;
     std::vector<BoundingSphere> shipBounds;
     PipelineMode currentPipeline = PipelineMode::Legacy;
+    bool hasCameraHistory = false;
+    XMFLOAT3 previousEye = {};
+    std::string previousSystemId;
 
     void waitForGpu() {
         if (!queue || !fence || !fenceEvent) return;
@@ -274,7 +277,7 @@ struct Renderer::Impl {
         depth.Height = static_cast<UINT>(height);
         depth.DepthOrArraySize = 1;
         depth.MipLevels = 1;
-        depth.Format = DXGI_FORMAT_D32_FLOAT;
+        depth.Format = DXGI_FORMAT_R32_TYPELESS;
         depth.SampleDesc.Count = 1;
         depth.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
         D3D12_CLEAR_VALUE clear = {};
@@ -289,7 +292,10 @@ struct Renderer::Impl {
                   &clear,
                   IID_PPV_ARGS(&depthBuffer)),
               "Create depth buffer");
-        device->CreateDepthStencilView(depthBuffer.Get(), nullptr, dsvHeap->GetCPUDescriptorHandleForHeapStart());
+        D3D12_DEPTH_STENCIL_VIEW_DESC depthView = {};
+        depthView.Format = DXGI_FORMAT_D32_FLOAT;
+        depthView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        device->CreateDepthStencilView(depthBuffer.Get(), &depthView, dsvHeap->GetCPUDescriptorHandleForHeapStart());
     }
 
     void initializePipeline() {
@@ -367,9 +373,6 @@ struct Renderer::Impl {
         height = std::max(initialHeight, 1);
         requestedPipeline = pipelineMode;
         gpuOcclusionRequested = gpuOcclusion;
-        if (gpuOcclusionRequested && !capabilities.gpuOcclusionDriven()) {
-            throw std::invalid_argument("GPU occlusion requires a depth pyramid; use --gpu-occlusion off");
-        }
 #ifdef _DEBUG
         ComPtr<ID3D12Debug> debug;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
@@ -443,6 +446,8 @@ struct Renderer::Impl {
 
         initializePipeline();
         visibility.initialize(device.Get(), kMaxInstances);
+        visibility.initializeDepth(device.Get(), depthBuffer.Get(), static_cast<UINT>(width), static_cast<UINT>(height));
+        capabilities.depthPyramid = visibility.hiZMipCount() > 0;
         bodies.reserve(kMaxInstances);
         ships.reserve(kMaxInstances);
         gpuBodies.reserve(kMaxInstances);
@@ -495,6 +500,7 @@ struct Renderer::Impl {
                   DXGI_FORMAT_R8G8B8A8_UNORM, swapChainFlags),
               "Resize swap chain");
         createRenderTargets();
+        visibility.initializeDepth(device.Get(), depthBuffer.Get(), static_cast<UINT>(width), static_cast<UINT>(height));
         overlay.resize(width, height);
         frameIndex = swapChain->GetCurrentBackBufferIndex();
     }
@@ -542,15 +548,35 @@ struct Renderer::Impl {
         if (activePipeline != currentPipeline) {
             completedVisibility = {};
             currentPipeline = activePipeline;
+            visibility.invalidateHistory();
         }
         stats.pipeline = activePipeline;
         stats.gpuOcclusion = activePipeline == PipelineMode::Gpu && gpuOcclusionRequested;
         stats.computeCulling = activePipeline == PipelineMode::Gpu;
         stats.indexedIndirect = activePipeline == PipelineMode::Gpu;
         const bool useGpu = activePipeline == PipelineMode::Gpu;
+        if (useGpu && stats.gpuOcclusion) {
+            stats.hiZMipCount = visibility.hiZMipCount();
+            stats.hiZWidth = static_cast<std::uint32_t>(width);
+            stats.hiZHeight = static_cast<std::uint32_t>(height);
+        }
         const XMMATRIX viewProjection = camera.viewProjection(
             static_cast<float>(width) / static_cast<float>(height), target, useGpu);
         const XMFLOAT3 eye = camera.position(target);
+        const DirectX::XMVECTOR forwardVector = DirectX::XMVector3Normalize(DirectX::XMVectorSubtract(
+            DirectX::XMLoadFloat3(&target), DirectX::XMLoadFloat3(&eye)));
+        XMFLOAT3 forward;
+        DirectX::XMStoreFloat3(&forward, forwardVector);
+        const float eyeDeltaX = eye.x - previousEye.x;
+        const float eyeDeltaY = eye.y - previousEye.y;
+        const float eyeDeltaZ = eye.z - previousEye.z;
+        const bool cameraContinuous = hasCameraHistory &&
+            eyeDeltaX * eyeDeltaX + eyeDeltaY * eyeDeltaY + eyeDeltaZ * eyeDeltaZ < 100.0f;
+        const bool sameSystem = snapshot && previousSystemId == snapshot->systemId;
+        const bool allowPreviousDepth = cameraContinuous && sameSystem;
+        previousEye = eye;
+        previousSystemId = snapshot ? snapshot->systemId : std::string{};
+        hasCameraHistory = snapshot != nullptr;
 
         waitForFrameSlot(frameIndex);
         if (useGpu) {
@@ -698,13 +724,18 @@ struct Renderer::Impl {
                 visibilityFrame.slot = frameIndex;
                 visibilityFrame.viewProjection = viewProjection;
                 visibilityFrame.eye = eye;
+                visibilityFrame.forward = forward;
+                visibilityFrame.width = static_cast<UINT>(width);
+                visibilityFrame.height = static_cast<UINT>(height);
+                visibilityFrame.occlusionEnabled = stats.gpuOcclusion && allowPreviousDepth;
                 visibilityFrame.batches[0] = {
                     static_cast<UINT>(gpuBodies.size()), sphere.indexCount, 0};
                 visibilityFrame.batches[1] = {
                     static_cast<UINT>(gpuShips.size()), ship.indexCount, 32};
                 visibility.record(commandList.Get(), visibilityFrame);
+                commandList->SetPipelineState(gpuPipeline.Get());
 
-                auto drawIndirect = [&](const GpuMesh& mesh, UINT batch, bool submitted) {
+                auto drawIndirect = [&](const GpuMesh& mesh, UINT batch, bool submitted, bool late = false) {
                     if (!submitted) return;
                     D3D12_VERTEX_BUFFER_VIEW views[2] = {};
                     views[0] = mesh.vertexView;
@@ -713,16 +744,27 @@ struct Renderer::Impl {
                     views[1].StrideInBytes = sizeof(InstanceData);
                     commandList->IASetVertexBuffers(0, 2, views);
                     commandList->IASetIndexBuffer(&mesh.indexView);
-                    visibility.draw(commandList.Get(), frameIndex, batch);
+                    visibility.draw(commandList.Get(), frameIndex, batch, late);
                     ++stats.indirectCommands;
                 };
                 drawIndirect(sphere, 0, !gpuBodies.empty());
                 drawIndirect(ship, 1, !gpuShips.empty());
+                if (stats.gpuOcclusion) {
+                    visibility.recordBuildHiZ(commandList.Get(), frameIndex);
+                    visibility.recordLate(commandList.Get(), visibilityFrame);
+                    commandList->SetPipelineState(gpuPipeline.Get());
+                    drawIndirect(sphere, 0, !gpuBodies.empty(), true);
+                    drawIndirect(ship, 1, !gpuShips.empty(), true);
+                    visibility.recordBuildHiZ(commandList.Get(), frameIndex);
+                }
+                visibility.copyCompleted(commandList.Get(), frameIndex, stats.gpuOcclusion);
                 stats.drawSubmissions = stats.indirectCommands;
                 stats.drawnInstances = completedVisibility.drawnInstances;
                 stats.drawnTriangles = completedVisibility.drawnTriangles;
                 stats.frustumCulled = completedVisibility.frustumCulled;
                 stats.distanceCulled = completedVisibility.distanceCulled;
+                stats.occlusionCulled = completedVisibility.occlusionCulled;
+                stats.lateRestored = completedVisibility.lateRestored;
                 stats.readbackAge = completedVisibility.readbackAge;
             } else {
                 const auto bodyStats = drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
@@ -740,7 +782,25 @@ struct Renderer::Impl {
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
         commandList->ResourceBarrier(1, &barrier);
-        check(commandList->Close(), "Close command list");
+        const HRESULT closeResult = commandList->Close();
+        if (FAILED(closeResult)) {
+            std::string details = "Close command list failed";
+            ComPtr<ID3D12InfoQueue> infoQueue;
+            if (SUCCEEDED(device.As(&infoQueue))) {
+                const UINT64 count = infoQueue->GetNumStoredMessages();
+                for (UINT64 index = 0; index < count; ++index) {
+                    SIZE_T size = 0;
+                    infoQueue->GetMessage(index, nullptr, &size);
+                    std::vector<std::byte> storage(size);
+                    auto* message = reinterpret_cast<D3D12_MESSAGE*>(storage.data());
+                    if (SUCCEEDED(infoQueue->GetMessage(index, message, &size))) {
+                        details += "\n" + std::string(message->pDescription);
+                    }
+                }
+                infoQueue->ClearStoredMessages();
+            }
+            throw std::runtime_error(details);
+        }
         ID3D12CommandList* lists[] = {commandList.Get()};
         queue->ExecuteCommandLists(1, lists);
         const UINT presentFlags = !vsync && allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
