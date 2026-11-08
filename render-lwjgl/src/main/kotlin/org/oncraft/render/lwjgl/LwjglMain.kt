@@ -48,8 +48,18 @@ fun main() = org.oncraft.audio.AudioLifecycle.run(
 private fun runLwjglApplication() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
     val benchmark = System.getProperty("oncraft.render.benchmark").toBoolean()
+    val stressSnapshot = System.getProperty("oncraft.render.stress")?.toInt()?.let(StressScene::snapshot)
     val snapshotRuntime = ClientSnapshotRuntime()
-    val client = RenderClient(port, snapshotSink = snapshotRuntime::accept)
+    val client = if (stressSnapshot == null) {
+        RenderClient(port, snapshotSink = snapshotRuntime::accept)
+    } else {
+        null
+    }
+    val commandTransport = client?.let(::RenderClientCommandTransport) ?: object : ClientCommandTransport {
+        override fun send(command: RenderCommand) = Unit
+        override fun ackFor(commandId: String) = null
+        override fun protocolError() = null
+    }
     val earthPreview = RenderOptions.earth(System::getProperty).preview
     val renderer = if (RenderOptions.fullHd(benchmark, earthPreview)) {
         GlRenderer(1920, 1080)
@@ -68,7 +78,7 @@ private fun runLwjglApplication() {
         },
     )
     val commandRuntime = ClientCommandRuntime(
-        transport = RenderClientCommandTransport(client),
+        transport = commandTransport,
         acknowledgeInteraction = interactionInput::acknowledge,
     )
     var lastMouseX = 0.0
@@ -208,7 +218,7 @@ private fun runLwjglApplication() {
             val now = System.nanoTime()
             val frame = snapshotRuntime.advance(now)
             combatInput.dispatchInput(frame.snapshot, renderer::pollEvents)
-            val frameSnapshot = combatInput.snapshot
+            val frameSnapshot = stressSnapshot ?: combatInput.snapshot
             val combatModel = frameSnapshot?.let {
                 combatPresentationForLocation(
                     it,
@@ -232,7 +242,7 @@ private fun runLwjglApplication() {
         }
     } finally {
         renderer.close()
-        client.close()
+        client?.close()
         org.oncraft.audio.AudioEngine.close()
     }
 }

@@ -34,6 +34,7 @@ add_executable(oncraft-render-dx12 WIN32
     src/presentation/LocationPresentation.cpp
     src/timeline/CombatTimelines.cpp
     src/scene/MeshFactory.cpp
+    src/scene/StressScene.cpp
     src/scene/OrbitCamera.cpp
     src/scene/SnapshotInterpolator.cpp
 )
@@ -69,6 +70,11 @@ if(BUILD_TESTING)
         src/render/RenderPipeline.cpp
     )
     add_test(NAME oncraft-dx12-render-pipeline-tests COMMAND oncraft-dx12-render-pipeline-tests)
+    add_executable(oncraft-dx12-stress-scene-tests
+        tests/stress_scene_tests.cpp
+        src/scene/StressScene.cpp
+    )
+    add_test(NAME oncraft-dx12-stress-scene-tests COMMAND oncraft-dx12-stress-scene-tests)
     add_executable(oncraft-dx12-scene-tests
         tests/scene_tests.cpp
         src/scene/MeshFactory.cpp

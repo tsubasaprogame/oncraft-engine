@@ -23,6 +23,7 @@
 #include "presentation/CombatPresentation.h"
 #include "scene/OrbitCamera.h"
 #include "scene/SnapshotInterpolator.h"
+#include "scene/StressScene.h"
 #include "timeline/CombatTimelines.h"
 
 namespace {
@@ -260,7 +261,7 @@ DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
     return {0.0f, 0.0f, 0.0f};
 }
 
-Snapshot makeDemoSnapshot(const std::string& scene, long long tick) {
+Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCount) {
     Snapshot snapshot;
     snapshot.systemId = "demo";
     snapshot.sequence = 1;
@@ -268,6 +269,10 @@ Snapshot makeDemoSnapshot(const std::string& scene, long long tick) {
     snapshot.worldPhase = "PLANNING";
     snapshot.location.kind = "SPACE";
     if (scene == "sky") return snapshot;
+    if (scene == "stress") {
+        appendStressObjects(snapshot, stressCount);
+        return snapshot;
+    }
 
     Body planet;
     planet.id = "demo-planet";
@@ -457,6 +462,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool lightTheme = false;
     std::string demoScene = "space";
     long long demoTick = 30;
+    int stressCount = 2000;
     float cameraYaw = 0.6f;
     float cameraHeightFactor = 0.7f;
     float cameraDistance = 0.0f;
@@ -483,7 +489,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"combat" ? "combat"
                 : value == L"dialogue" ? "dialogue"
                 : value == L"activities" ? "activities"
+                : value == L"stress" ? "stress"
                 : value == L"sky" ? "sky" : "space";
+        } else if (wcscmp(argv[index], L"--stress-count") == 0 && index + 1 < argc) {
+            stressCount = static_cast<int>(wcstol(argv[++index], nullptr, 10));
         } else if (wcscmp(argv[index], L"--demo-tick") == 0 && index + 1 < argc) {
             demoTick = _wcstoi64(argv[++index], nullptr, 10);
         } else if (wcscmp(argv[index], L"--camera-yaw") == 0 && index + 1 < argc) {
@@ -561,7 +570,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         state.camera = &camera;
         state.input = &gameInput;
         g_state = &state;
-        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick) : Snapshot{};
+        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick, stressCount) : Snapshot{};
         gameInput.interactionState().lightTheme = lightTheme;
         gameInput.interactionState().activitiesOpen = demoScene == "activities";
         if (demoScene == "dialogue" || demoScene == "activities") {
@@ -583,7 +592,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         Snapshot lastOffered;
         bool hasLastOffered = false;
         int framesRendered = 0;
-        std::uint32_t lastInstanceCount = 0;
+        RenderFrameStats lastFrameStats;
         std::deque<double> frameTimesMs;
         bool running = true;
         while (running) {
@@ -652,7 +661,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             state.modalOpen = interactionModel.has_value();
             InteractionLayout interactionLayout;
             const auto frameStarted = std::chrono::steady_clock::now();
-            lastInstanceCount = renderer.render(
+            lastFrameStats = renderer.render(
                 snapshot, cameraTarget(snapshot), camera, vsync, combat,
                 interactionModel ? &*interactionModel : nullptr, &interactionLayout);
             state.interactionLayout = interactionLayout;
@@ -716,7 +725,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             FILE* report = nullptr;
             fopen_s(&report, "render-dx12/build/render-smoke.txt", "w");
             if (report) {
-                fprintf(report, "RENDER OK frames=%d instances=%u\n", framesRendered, lastInstanceCount);
+                fprintf(report,
+                    "RENDER OK frames=%d instances=%u candidates=%u triangles=%llu draws=%u\n",
+                    framesRendered, lastFrameStats.drawnInstances, lastFrameStats.candidates,
+                    static_cast<unsigned long long>(lastFrameStats.drawnTriangles),
+                    lastFrameStats.drawSubmissions);
                 fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f\n", averageMs, p95Ms);
                 if (audio.ready()) {
                     fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",

@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include "dx/SkyRenderer.h"
+#include "render/RenderFrameStats.h"
 #include "scene/OrbitCamera.h"
 #include "scene/Snapshot.h"
 
@@ -26,7 +27,7 @@ public:
 
     void initialize(HWND window, int width, int height, const SkyOptions& skyOptions = {});
     void resize(int width, int height);
-    std::uint32_t render(
+    RenderFrameStats render(
         const Snapshot* snapshot,
         const DirectX::XMFLOAT3& target,
         const OrbitCamera& camera,

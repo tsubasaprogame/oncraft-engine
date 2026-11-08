@@ -33,6 +33,12 @@ lines = text.strip().splitlines()
 if len(lines) < 2 or not lines[1].startswith("FRAME TIME avg_ms=") or " p95_ms=" not in lines[1]:
     print(f"render_smoke: FAIL: missing frame metrics: {text}")
     sys.exit(1)
+stress_text = run(["--demo-scene", "stress", "--stress-count", "2000", "--frames", "60", "--no-audio"])
+if ("instances=2000" not in stress_text or "candidates=2000" not in stress_text
+        or "draws=2" not in stress_text or "triangles=0" in stress_text
+        or "triangles=" not in stress_text):
+    print(f"render_smoke: FAIL: invalid stress metrics: {stress_text}")
+    sys.exit(1)
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
 if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
     print(f"render_smoke: FAIL: default layered background unavailable: {feature_text}")

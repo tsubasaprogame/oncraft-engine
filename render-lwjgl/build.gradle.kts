@@ -66,6 +66,7 @@ tasks.named<JavaExec>("run") {
     listOf(
         "oncraft.render.port",
         "oncraft.render.benchmark",
+        "oncraft.render.stress",
         "oncraft.render.vsync",
         "oncraft.render.maxP95Ms",
         "oncraft.render.theme",

@@ -116,6 +116,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         null
     }
     private val gpuFrameTimer = frameBenchmark?.let { GpuFrameTimer(LwjglGpuTimerQueries()) }
+    private var lastFrameStats = RenderFrameStats()
     private var closed = false
 
     init {
@@ -181,6 +182,16 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         palette: UiPalette = UiPalette.DARK,
     ): InteractionLayout? {
         var interactionLayout: InteractionLayout? = null
+        var frameStats = RenderFrameStats(
+            candidates = snapshot?.let { it.ships.size + it.bodies.size } ?: 0,
+        )
+        fun record(stats: RenderFrameStats) {
+            frameStats = frameStats.copy(
+                drawnInstances = frameStats.drawnInstances + stats.drawnInstances,
+                drawnTriangles = frameStats.drawnTriangles + stats.drawnTriangles,
+                drawSubmissions = frameStats.drawSubmissions + stats.drawSubmissions,
+            )
+        }
         val width = IntArray(1)
         val height = IntArray(1)
         val windowWidth = IntArray(1)
@@ -245,15 +256,22 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                                 height[0],
                             )
                         }
-                        if (!imported) {
+                        if (imported) {
+                            texturedModels?.lastDrawStats?.let(::record)
+                        } else {
                             glUseProgram(program)
                             drawMesh(sphere, transform, viewProjection, color)
+                            record(RenderFrameStats(
+                                drawnInstances = 1,
+                                drawnTriangles = sphere.triangleCount.toLong(),
+                                drawSubmissions = 1,
+                            ))
                         }
                     }
                     glUseProgram(shipProgram)
                     setMatrix(shipViewProjectionLocation, viewProjection)
                     glUniform3f(shipLightDirectionLocation, -0.45f, -1f, -0.3f)
-                    instancedCube.draw(ShipInstanceBatch.build(snapshot.ships))
+                    record(instancedCube.draw(ShipInstanceBatch.build(snapshot.ships)))
                     combatModel?.let { combatOverlay.draw(it, camera, target, width[0], height[0]) }
                 }
                 RenderLocationKind.PLANET -> {
@@ -291,9 +309,16 @@ class GlRenderer(width: Int, height: Int) : Closeable {
                                 height[0],
                             )
                         }
-                        if (!imported) {
+                        if (imported) {
+                            texturedModels?.lastDrawStats?.let(::record)
+                        } else {
                             glUseProgram(program)
                             drawMesh(sphere, transform, viewProjection, color)
+                            record(RenderFrameStats(
+                                drawnInstances = 1,
+                                drawnTriangles = sphere.triangleCount.toLong(),
+                                drawSubmissions = 1,
+                            ))
                         }
                     }
                 }
@@ -321,11 +346,13 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             timer.poll()
         }.orEmpty()
         glfwSwapBuffers(window)
+        lastFrameStats = frameStats
         frameBenchmark?.record(
             System.nanoTime(),
             ships = snapshot?.ships?.size ?: 0,
             bodies = snapshot?.bodies?.size ?: 0,
             gpuTimesNanos = gpuTimesNanos,
+            stats = lastFrameStats,
         )
         return interactionLayout
     }
@@ -475,6 +502,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
         private val vbo = glGenBuffers()
         private val ebo = glGenBuffers()
         private val indexCount = mesh.indices.size
+        val triangleCount: Int = indexCount / 3
 
         init {
             glBindVertexArray(vao)

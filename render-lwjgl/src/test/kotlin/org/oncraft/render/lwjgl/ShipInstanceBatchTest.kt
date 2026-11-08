@@ -36,6 +36,20 @@ class ShipInstanceBatchTest {
         assertEquals(0.6f, packed[27], 0.0001f)
     }
 
+    @Test
+    fun `packs into reusable storage without changing the layout`() {
+        val instance = MeshInstance(Matrix4f(), Matrix3f(), Vector3f(0.2f, 0.4f, 0.6f))
+        val storage = FloatArray(56)
+
+        val packed = InstancePacker.packInto(listOf(instance), storage)
+
+        assertEquals(56, packed.size)
+        assertEquals(0.2f, packed[25], 0.0001f)
+        assertEquals(0.4f, packed[26], 0.0001f)
+        assertEquals(0.6f, packed[27], 0.0001f)
+        assertEquals(56, storage.size)
+    }
+
     private fun ship(id: String, player: Boolean, x: Float, y: Float) = RenderShip(
         id = id,
         player = player,

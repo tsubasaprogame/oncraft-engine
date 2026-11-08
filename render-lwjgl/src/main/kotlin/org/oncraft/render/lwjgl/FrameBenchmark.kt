@@ -30,6 +30,7 @@ class FrameBenchmark(
         ships: Int,
         bodies: Int,
         gpuTimesNanos: List<Long> = emptyList(),
+        stats: RenderFrameStats = RenderFrameStats(),
     ) {
         if (written) return
         gpuTimes += gpuTimesNanos
@@ -44,24 +45,37 @@ class FrameBenchmark(
         previousFrameAt = nowNanos
         val elapsed = nowNanos - first
         if (elapsed >= durationNanos) {
-            writeReport(elapsed, ships, bodies, "DURATION")
+            writeReport(elapsed, ships, bodies, "DURATION", stats)
             return
         }
         if (p95LimitNanos == Long.MAX_VALUE || elapsed < safetyGraceNanos) return
-        checkSafetyWindow(nowNanos, interval, elapsed, ships, bodies)
+        checkSafetyWindow(nowNanos, interval, elapsed, ships, bodies, stats)
     }
 
-    private fun checkSafetyWindow(nowNanos: Long, interval: Long, elapsed: Long, ships: Int, bodies: Int) {
+    private fun checkSafetyWindow(
+        nowNanos: Long,
+        interval: Long,
+        elapsed: Long,
+        ships: Int,
+        bodies: Int,
+        stats: RenderFrameStats,
+    ) {
         val windowStartedAt = safetyWindowStartedAt ?: nowNanos.also { safetyWindowStartedAt = it }
         safetyFrameTimes += interval
         if (nowNanos - windowStartedAt < safetyWindowNanos) return
         p95Breaches = if (p95(safetyFrameTimes) > p95LimitNanos) p95Breaches + 1 else 0
         safetyFrameTimes.clear()
         safetyWindowStartedAt = nowNanos
-        if (p95Breaches >= 2) writeReport(elapsed, ships, bodies, "P95_LIMIT")
+        if (p95Breaches >= 2) writeReport(elapsed, ships, bodies, "P95_LIMIT", stats)
     }
 
-    private fun writeReport(elapsedNanos: Long, ships: Int, bodies: Int, stopReason: String) {
+    private fun writeReport(
+        elapsedNanos: Long,
+        ships: Int,
+        bodies: Int,
+        stopReason: String,
+        stats: RenderFrameStats,
+    ) {
         val averageFps = frameTimes.size * 1_000_000_000.0 / elapsedNanos
         Files.createDirectories(reportPath.parent)
         Files.writeString(
@@ -77,6 +91,10 @@ class FrameBenchmark(
                 appendLine("frames=${frameTimes.size}")
                 appendLine("ships=$ships")
                 appendLine("bodies=$bodies")
+                appendLine("candidates=${stats.candidates}")
+                appendLine("drawnInstances=${stats.drawnInstances}")
+                appendLine("drawnTriangles=${stats.drawnTriangles}")
+                appendLine("drawSubmissions=${stats.drawSubmissions}")
                 appendLine("durationMs=${format(elapsedNanos / 1_000_000.0)}")
                 appendLine("jdk=${System.getProperty("java.version")}")
                 appendLine("os=${System.getProperty("os.name")} ${System.getProperty("os.version")}")

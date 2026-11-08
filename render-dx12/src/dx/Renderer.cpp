@@ -433,11 +433,11 @@ struct Renderer::Impl {
         frameIndex = swapChain->GetCurrentBackBufferIndex();
     }
 
-    void drawMesh(
+    RenderFrameStats drawMesh(
         const GpuMesh& mesh,
         ID3D12Resource* instanceBuffer,
         const std::vector<InstanceData>& instances) {
-        if (instances.empty()) return;
+        if (instances.empty()) return {};
         const UINT bytes = static_cast<UINT>(instances.size() * sizeof(InstanceData));
         writeBuffer(instanceBuffer, instances.data(), bytes);
         D3D12_VERTEX_BUFFER_VIEW views[2] = {};
@@ -448,9 +448,15 @@ struct Renderer::Impl {
         commandList->IASetVertexBuffers(0, 2, views);
         commandList->IASetIndexBuffer(&mesh.indexView);
         commandList->DrawIndexedInstanced(mesh.indexCount, static_cast<UINT>(instances.size()), 0, 0, 0);
+        return {
+            0,
+            static_cast<std::uint32_t>(instances.size()),
+            static_cast<std::uint64_t>(mesh.indexCount / 3) * instances.size(),
+            1,
+        };
     }
 
-    std::uint32_t render(
+    RenderFrameStats render(
         const Snapshot* snapshot,
         const XMFLOAT3& target,
         const OrbitCamera& camera,
@@ -504,10 +510,15 @@ struct Renderer::Impl {
         commandList->SetGraphicsRootConstantBufferView(
             0, constantBuffers[frameIndex]->GetGPUVirtualAddress());
 
-        std::uint32_t instanceCount = 0;
+        RenderFrameStats stats;
+        if (snapshot) {
+            stats.candidates = static_cast<std::uint32_t>(snapshot->ships.size() + snapshot->bodies.size());
+        }
         if (snapshot && snapshot->location.kind != "FACILITY") {
             std::vector<InstanceData> bodies;
             std::vector<InstanceData> ships;
+            bodies.reserve(snapshot->bodies.size());
+            ships.reserve(snapshot->ships.size());
             for (const Body& body : snapshot->bodies) {
                 if (snapshot->location.kind == "PLANET" && body.id != snapshot->location.planetId) continue;
                 float radius = static_cast<float>(std::max(body.radius / 10.0, 0.15));
@@ -538,9 +549,11 @@ struct Renderer::Impl {
                 bodies.resize(std::min(bodies.size(), static_cast<size_t>(kMaxInstances)));
                 ships.clear();
             }
-            drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
-            drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
-            instanceCount = static_cast<std::uint32_t>(bodies.size() + ships.size());
+            const auto bodyStats = drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
+            const auto shipStats = drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
+            stats.drawnInstances = bodyStats.drawnInstances + shipStats.drawnInstances;
+            stats.drawnTriangles = bodyStats.drawnTriangles + shipStats.drawnTriangles;
+            stats.drawSubmissions = bodyStats.drawSubmissions + shipStats.drawSubmissions;
         }
         if (snapshot) {
             overlay.draw(commandList.Get(), presentLocation(*snapshot), combat, interaction,
@@ -557,7 +570,7 @@ struct Renderer::Impl {
         check(swapChain->Present(vsync ? 1 : 0, presentFlags), "Present");
         waitForGpu();
         frameIndex = swapChain->GetCurrentBackBufferIndex();
-        return instanceCount;
+        return stats;
     }
 
     void shutdown() {
@@ -575,7 +588,7 @@ void Renderer::initialize(HWND window, int width, int height, const SkyOptions& 
     impl_->initialize(window, width, height, skyOptions);
 }
 void Renderer::resize(int width, int height) { impl_->resize(width, height); }
-std::uint32_t Renderer::render(
+RenderFrameStats Renderer::render(
     const Snapshot* snapshot,
     const DirectX::XMFLOAT3& target,
     const OrbitCamera& camera,
