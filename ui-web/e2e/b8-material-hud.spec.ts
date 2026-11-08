@@ -20,6 +20,7 @@ test('three existing dock groups have non-interactive material frames', async ({
 })
 
 test('dock controls share one aligned slot grid in city and space', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto(prototype)
   for (const mode of ['city', 'space']) {
     if (mode === 'space') await page.evaluate(() => (window as any).enterSpace())
@@ -38,6 +39,18 @@ test('dock controls share one aligned slot grid in city and space', async ({ pag
     }
     const controls = await page.locator('.menu-launcher, #context-action, #turn-action').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height))
     expect(controls).toEqual([34, 34, 34])
+  }
+})
+
+test('unread markers do not change the shared slot material', async ({ page }) => {
+  await page.goto(prototype)
+  for (const mode of ['city', 'space']) {
+    if (mode === 'space') await page.evaluate(() => (window as any).enterSpace())
+    const styles = await page.locator('.utilities > .utility.icon-button:visible').evaluateAll(nodes => nodes.map(node => {
+      const style = getComputedStyle(node)
+      return { border: style.borderColor, background: style.backgroundColor, radius: style.borderRadius }
+    }))
+    expect(new Set(styles.map(style => `${style.border}|${style.background}|${style.radius}`)).size).toBe(1)
   }
 })
 

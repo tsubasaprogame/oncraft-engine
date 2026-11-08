@@ -49,7 +49,7 @@ test('dock drop shifts siblings and free icon can return without firing its acti
   await page.mouse.up()
   const order = await page.locator('.utilities [data-utility]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-utility')))
   expect(order.indexOf('news')).toBeGreaterThan(order.indexOf('ship'))
-  expect(order.indexOf('news')).toBeLessThanOrEqual(order.indexOf('pilots'))
+  expect(order.indexOf('news')).toBeGreaterThan(order.indexOf('pilots'))
   await expect(page.locator('#popover')).toBeHidden()
   expect(new Set(order).size).toBe(order.length)
 
@@ -100,4 +100,59 @@ test('pointer cancel restores the saved layout and resize keeps free icons reach
   expect(iconBox.y).toBeGreaterThanOrEqual(resizedFrame.y)
   expect(iconBox.x + iconBox.width).toBeLessThanOrEqual(resizedFrame.x + resizedFrame.width)
   expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(resizedFrame.y + resizedFrame.height)
+})
+
+test('dock insertion follows the target half instead of jumping to the nearest icon', async ({ page }) => {
+  for (const side of ['left', 'right']) {
+    await page.goto(prototype)
+    await editor(page)
+    const from = await center(page, '[data-utility="news"]'), to = await center(page, '[data-utility="pilots"]')
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x + (side === 'right' ? 12 : -12), to.y, { steps: 8 })
+    await expect(page.locator('#hud-drop-grid')).toBeVisible()
+    await page.mouse.up()
+    const order = await page.locator('.utilities [data-utility]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-utility')))
+    expect(order.indexOf('news') < order.indexOf('pilots')).toBe(side === 'left')
+  }
+})
+
+test('free drag shows a translucent grid, suppresses native navigation and snaps to the highlighted cell', async ({ page }) => {
+  await page.goto(prototype)
+  await editor(page)
+  const search = page.locator('[data-utility="search"]')
+  const nativeDefaults = await search.evaluate(node => {
+    const drag = new DragEvent('dragstart', { bubbles: true, cancelable: true })
+    const back = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 4 })
+    node.dispatchEvent(drag)
+    node.dispatchEvent(back)
+    return { drag: drag.defaultPrevented, back: back.defaultPrevented }
+  })
+  expect(nativeDefaults).toEqual({ drag: true, back: true })
+
+  const from = await center(page, '[data-utility="search"]'), frame = (await page.locator('.frame').boundingBox())!
+  const target = { x: frame.x + frame.width * 0.46, y: frame.y + frame.height * 0.38 }
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(target.x, target.y, { steps: 8 })
+  const grid = page.locator('#hud-drop-grid')
+  await expect(grid).toBeVisible()
+  await expect(grid).toHaveAttribute('data-target', 'free')
+  const ghost = page.locator('.hud-drag-ghost')
+  await expect(ghost).toHaveCSS('opacity', '0.72')
+  expect(await ghost.evaluate(node => getComputedStyle(node).transform)).toBe('matrix(1, 0, 0, 1, -17, -17)')
+  const ghostBox = (await ghost.boundingBox())!
+  expect(ghostBox.x + ghostBox.width / 2).toBeCloseTo(target.x, 1)
+  expect(ghostBox.y + ghostBox.height / 2).toBeCloseTo(target.y, 1)
+  await page.screenshot({ path: 'test-results/visual/b8-hud-layout-drag-grid.png', animations: 'disabled' })
+  await page.mouse.up()
+  await expect(grid).toBeHidden()
+  const expected = await page.evaluate(({ x, y }) => {
+    const frame = document.querySelector('.frame')!.getBoundingClientRect(), step = 40
+    const snap = (value: number, size: number) => Math.max(step / 2, Math.min(size - step / 2, Math.round((value - step / 2) / step) * step + step / 2))
+    return { x: frame.left + snap(x - frame.left, frame.width), y: frame.top + snap(y - frame.top, frame.height) }
+  }, target)
+  const box = (await search.boundingBox())!
+  expect(box.x + box.width / 2).toBeCloseTo(expected.x, 0)
+  expect(box.y + box.height / 2).toBeCloseTo(expected.y, 0)
 })

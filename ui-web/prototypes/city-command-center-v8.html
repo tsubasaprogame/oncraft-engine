@@ -162,11 +162,16 @@ refreshB8Palette('city')
   .icon-button:after{display:none}
 }
 .hud-free-layer{position:absolute;z-index:7;inset:0;pointer-events:none}
-.hud-free-icon{position:absolute;margin:0;transform:translate(-50%,-50%);pointer-events:auto}
-[data-editor-mode="true"] .utility.icon-button{cursor:grab;touch-action:none}
+.utility.icon-button.hud-free-icon{position:absolute;margin:0;transform:translate(-50%,-50%);pointer-events:auto}
+.utility.icon-button.hud-free-icon:active{transform:translate(-50%,-50%)}
+.frame{overscroll-behavior:none}
+[data-editor-mode="true"] .utility.icon-button{cursor:grab;touch-action:none;user-select:none;-webkit-user-drag:none}
 [data-editor-mode="true"] .utility.icon-button.hud-selected{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 2px rgb(var(--accent-rgb)/.12)}
-.utility.icon-button.hud-drag-source{opacity:.35}
-.hud-drag-ghost{position:fixed;z-index:100;margin:0;pointer-events:none;opacity:.9;transform:translate(-50%,-50%)}
+.utility.icon-button.hud-drag-source{opacity:.28}
+.utility.icon-button.hud-drag-ghost{position:fixed;z-index:100;margin:0;border-color:var(--accent)!important;background:var(--panel)!important;box-shadow:0 12px 30px rgb(0 0 0/.46),0 0 18px rgb(var(--accent-rgb)/.2);pointer-events:none;opacity:.72;transform:translate(-50%,-50%)!important}
+.hud-drop-grid{position:absolute;z-index:21;inset:0;background-image:linear-gradient(rgb(var(--accent-rgb)/.075) 1px,transparent 1px),linear-gradient(90deg,rgb(var(--accent-rgb)/.075) 1px,transparent 1px);background-size:40px 40px;mask-image:linear-gradient(180deg,transparent,#000 9%,#000 91%,transparent);pointer-events:none}
+#hud-drop-preview{position:absolute;width:34px;height:34px;border:1px solid var(--accent);border-radius:3px;background:rgb(var(--accent-rgb)/.18);box-shadow:0 0 20px rgb(var(--accent-rgb)/.24),inset 0 0 0 2px rgb(var(--accent-rgb)/.08);transform:translate(-50%,-50%)}
+.hud-drop-grid[data-target="dock"]{background-image:none;mask-image:none}
 .city-bottom.hud-drop-target{border-top-color:var(--accent);box-shadow:inset 0 1px 18px rgb(var(--accent-rgb)/.08)}
 @media(prefers-reduced-motion:reduce){.space-scene{animation:none}.player-flight-ship .flight-trail{animation:none}.space-object .target-brackets,.target-health i,.weapon-tray,.weapon-choice,.weapon-choice canvas,.weapon-tooltip,.weapon-range,.weapon-range-label{transition:none}.weapon-fire-beam{animation:none}}
 </style>
@@ -356,6 +361,8 @@ body{background:var(--bg);color:var(--ink)}
 .city-bottom>[data-hud-module]::before{position:absolute;inset:3px;border-top:1px solid var(--hud-inset);border-bottom:1px solid rgb(0 0 0/.32);border-radius:2px;background:radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) left 2px top 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) right 2px top 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) left 2px bottom 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) right 2px bottom 2px/6px 6px no-repeat;content:"";pointer-events:none}
 .city-bottom>.location-status{padding:4px}.city-bottom>.utilities{padding:4px 8px}.city-bottom>.flight-actions{padding:4px 6px}
 .city-bottom .menu-launcher,.city-bottom .skip-turn,.city-bottom .takeoff{height:34px}
+.city-bottom .utility.icon-button{flex:0 0 34px;border-color:var(--hud-edge-dark);background-color:rgb(var(--accent-rgb)/.025);background-image:none;box-shadow:inset 0 1px 0 var(--hud-inset)}
+.city-bottom .utility.icon-button:hover,.city-bottom .utility.icon-button.active,.city-bottom .utility.icon-button.hud-selected{border-color:var(--accent);background-color:rgb(var(--accent-rgb)/.12)}
 .popover{border-color:var(--hud-edge-mid);background-color:var(--panel);background-image:var(--hud-surface);box-shadow:0 24px 72px rgb(0 0 0/.64),inset 0 1px 0 var(--hud-inset),inset 0 0 0 2px var(--hud-edge-dark)}
 .popover::before{width:64px;height:2px;background:var(--hud-edge-light);box-shadow:0 0 12px rgb(var(--accent-rgb)/.28);pointer-events:none}
 @media(max-width:760px){.city-bottom{gap:6px;padding-right:6px;padding-left:6px}.city-bottom>.utilities{padding-right:4px;padding-left:4px}}
@@ -457,6 +464,7 @@ body{background:var(--bg);color:var(--ink)}
     <div class="space-hint"><b>ЛКМ</b> курс · <b>1 / 2</b> орудия · <b>A</b> все<br><b>X</b> снять цели · <b>Space</b> огонь и конец хода</div>
   </div>
   <div id="hud-free-layer" class="hud-free-layer" aria-label="Свободные разделы"></div>
+  <div id="hud-drop-grid" class="hud-drop-grid hidden" data-target="free" aria-hidden="true"><div id="hud-drop-preview"></div></div>
   <div id="modal-shade" class="modal-shade hidden" onclick="closeBuilding()"></div><section id="popover" class="popover hidden" aria-modal="true" role="dialog"></section>
   <div id="radial-menu" class="radial-menu hidden" role="dialog" aria-modal="true" aria-label="Меню игры"><div class="radial-shell"><div class="radial-core">OC</div><button class="radial-action" data-radial-action="continue" style="--x:0px;--y:-130px" onclick="closeRadialMenu()">Продолжить<small>Esc</small></button><button class="radial-action" data-radial-action="save" style="--x:124px;--y:-40px" onclick="radialStub('Макет сохранения игры')">Сохранить<small>текущий ход 128</small></button><button class="radial-action" data-radial-action="load" style="--x:76px;--y:105px" onclick="radialStub('Макет загрузки игры')">Загрузить<small>слоты сохранений</small></button><button class="radial-action" data-radial-action="settings" style="--x:-76px;--y:105px" onclick="openSettingsFromRadial()">Настройки<small>интерфейс · графика · звук</small></button><button class="radial-action" data-radial-action="exit" style="--x:-124px;--y:-40px" onclick="radialStub('Макет выхода в главное меню')">Выйти<small>в главное меню</small></button></div><div class="radial-caption">МЕНЮ ИГРЫ · ESC — ЗАКРЫТЬ</div></div>
   <div id="editor-mode-bar" class="editor-mode-bar hidden" role="region" aria-label="Режим редактора"><span><b>Режим редактора</b><small>ЛКМ — перетаскивание иконок · ПКМ — здания и персонажи</small></span><button id="editor-reset-building" class="hidden" type="button" onclick="resetSelectedCityAnchor()">Сбросить точку</button><button id="editor-reset-npc" class="hidden" type="button" onclick="resetSelectedSocialPosition()">Сбросить NPC</button><button id="editor-reset-utility" class="hidden" type="button" onclick="resetSelectedHudUtility()">Сбросить иконку</button><button type="button" onclick="setB8EditorMode(false)">Завершить</button></div>
@@ -953,44 +961,59 @@ function renderHudLayout(){
  }
  document.querySelectorAll('.utility.icon-button').forEach(button=>button.classList.toggle('hud-selected',b8EditorMode&&button.dataset.utility===selectedHudUtility));
 }
-function hudDockIndex(clientX,draggedId){
+function hudDockTarget(clientX,draggedId){
  const docked=hudLayout.docked.filter(id=>id!==draggedId),visible=[];
  for(let i=0;i<docked.length;i++){
   const button=document.querySelector(`.city-bottom .utility.icon-button[data-utility="${docked[i]}"]`);if(!button||button.classList.contains('hidden'))continue;
   visible.push({index:i,rect:button.getBoundingClientRect()});
  }
- if(!visible.length)return docked.length;
- const last=visible[visible.length-1];if(clientX>=last.rect.right)return Math.min(docked.length,last.index+1);
- let nearest=visible[0],distance=Infinity;
- for(const item of visible){const next=Math.abs(clientX-(item.rect.left+item.rect.width/2));if(next<distance){nearest=item;distance=next;}}
- return nearest.index;
+ for(const item of visible){
+  const center=item.rect.left+item.rect.width/2;
+  if(clientX<center)return{type:'dock',index:item.index,clientX:center,clientY:item.rect.top+item.rect.height/2};
+ }
+ const last=visible[visible.length-1];
+ if(last)return{type:'dock',index:Math.min(docked.length,last.index+1),clientX:last.rect.right+23,clientY:last.rect.top+last.rect.height/2};
+ const dock=document.querySelector('.city-bottom .utilities').getBoundingClientRect();
+ return{type:'dock',index:docked.length,clientX:dock.left+dock.width/2,clientY:dock.top+dock.height/2};
+}
+function hudFreeTarget(clientX,clientY,frame){
+ const step=40,snap=(value,size)=>Math.max(step/2,Math.min(size-step/2,Math.round((value-step/2)/step)*step+step/2));
+ return{type:'free',x:snap(clientX-frame.left,frame.width),y:snap(clientY-frame.top,frame.height)};
+}
+function updateHudDropTarget(drag,clientX,clientY){
+ const frame=document.querySelector('.frame').getBoundingClientRect(),bottom=document.querySelector('.city-bottom').getBoundingClientRect(),inside=clientY>=bottom.top&&clientY<=bottom.bottom&&clientX>=bottom.left&&clientX<=bottom.right;
+ const target=inside?hudDockTarget(clientX,drag.id):hudFreeTarget(clientX,clientY,frame);drag.target=target;
+ const clientTargetX=target.type==='dock'?target.clientX:frame.left+target.x,clientTargetY=target.type==='dock'?target.clientY:frame.top+target.y;
+ const grid=document.getElementById('hud-drop-grid'),preview=document.getElementById('hud-drop-preview');grid.dataset.target=target.type;preview.style.left=`${clientTargetX-frame.left}px`;preview.style.top=`${clientTargetY-frame.top}px`;
+ document.querySelector('.city-bottom').classList.toggle('hud-drop-target',inside);
 }
 function cancelHudUtilityDrag(){
  const drag=hudUtilityDrag;if(!drag)return;
  drag.button.classList.remove('hud-drag-source');drag.button.removeEventListener('pointermove',drag.move);drag.button.removeEventListener('pointerup',drag.finish);drag.button.removeEventListener('pointercancel',drag.cancel);
  if(drag.button.hasPointerCapture(drag.pointerId))drag.button.releasePointerCapture(drag.pointerId);
- drag.ghost?.remove();document.querySelector('.city-bottom').classList.remove('hud-drop-target');hudUtilityDrag=null;renderHudLayout();
+ drag.ghost?.remove();document.querySelector('.city-bottom').classList.remove('hud-drop-target');document.getElementById('hud-drop-grid').classList.add('hidden');hudUtilityDrag=null;renderHudLayout();
 }
 function startHudUtilityDrag(event,id){
  if(!b8EditorMode||event.button!==0||hudUtilityDrag)return;
  event.preventDefault();selectHudUtility(id);
- const button=event.currentTarget,startRect=button.getBoundingClientRect(),drag={button,id,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,moved:false,ghost:null,move:null,finish:null,cancel:null};
+ const button=event.currentTarget,startRect=button.getBoundingClientRect(),drag={button,id,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,moved:false,ghost:null,target:null,move:null,finish:null,cancel:null};
  hudUtilityDrag=drag;button.setPointerCapture(event.pointerId);
  drag.move=moveEvent=>{
   if(moveEvent.pointerId!==drag.pointerId)return;
   if(!drag.moved&&Math.hypot(moveEvent.clientX-drag.startX,moveEvent.clientY-drag.startY)<4)return;
+  moveEvent.preventDefault();
   if(!drag.moved){
-   drag.moved=true;drag.ghost=button.cloneNode(true);drag.ghost.removeAttribute('id');drag.ghost.removeAttribute('onclick');drag.ghost.removeAttribute('onpointerdown');drag.ghost.removeAttribute('data-utility');drag.ghost.setAttribute('aria-hidden','true');drag.ghost.classList.remove('hud-free-icon','hud-selected');drag.ghost.classList.add('hud-drag-ghost');document.body.append(drag.ghost);button.classList.add('hud-drag-source');
+   drag.moved=true;drag.ghost=button.cloneNode(true);drag.ghost.removeAttribute('id');drag.ghost.removeAttribute('onclick');drag.ghost.removeAttribute('onpointerdown');drag.ghost.removeAttribute('data-utility');drag.ghost.setAttribute('aria-hidden','true');drag.ghost.classList.remove('hud-free-icon','hud-selected');drag.ghost.classList.add('hud-drag-ghost');document.body.append(drag.ghost);button.classList.add('hud-drag-source');document.getElementById('hud-drop-grid').classList.remove('hidden');
   }
   const x=moveEvent.clientX-(drag.startX-(startRect.left+startRect.width/2)),y=moveEvent.clientY-(drag.startY-(startRect.top+startRect.height/2));drag.ghost.style.left=`${x}px`;drag.ghost.style.top=`${y}px`;
-  const bottom=document.querySelector('.city-bottom').getBoundingClientRect();document.querySelector('.city-bottom').classList.toggle('hud-drop-target',moveEvent.clientY>=bottom.top&&moveEvent.clientY<=bottom.bottom&&moveEvent.clientX>=bottom.left&&moveEvent.clientX<=bottom.right);
+  updateHudDropTarget(drag,moveEvent.clientX,moveEvent.clientY);
  };
  drag.finish=upEvent=>{
   if(upEvent.pointerId!==drag.pointerId)return;
-  const moved=drag.moved,x=upEvent.clientX,y=upEvent.clientY,bottom=document.querySelector('.city-bottom').getBoundingClientRect(),inside=y>=bottom.top&&y<=bottom.bottom&&x>=bottom.left&&x<=bottom.right;
-  cancelHudUtilityDrag();if(!moved)return;
-  if(inside)hudLayout=hudLayoutStore.update({type:'dock',id,index:hudDockIndex(x,id)});
-  else{const frame=document.querySelector('.frame').getBoundingClientRect();hudLayout=hudLayoutStore.update({type:'free',id,x:(x-frame.left)/frame.width,y:(y-frame.top)/frame.height});}
+  const moved=drag.moved;if(moved)updateHudDropTarget(drag,upEvent.clientX,upEvent.clientY);
+  const target=drag.target;cancelHudUtilityDrag();if(!moved||!target)return;
+  if(target.type==='dock')hudLayout=hudLayoutStore.update({type:'dock',id,index:target.index});
+  else{const frame=document.querySelector('.frame').getBoundingClientRect();hudLayout=hudLayoutStore.update({type:'free',id,x:target.x/frame.width,y:target.y/frame.height});}
   renderHudLayout();selectHudUtility(id);
  };
  drag.cancel=()=>cancelHudUtilityDrag();
@@ -1001,7 +1024,10 @@ function resetSelectedHudUtility(){
  hudLayout=hudLayoutStore.update({type:'reset',id:selectedHudUtility});renderHudLayout();selectHudUtility(selectedHudUtility);showToast('Иконка возвращена в нижнюю панель');
 }
 for(const button of document.querySelectorAll('.utility.icon-button[data-utility]')){
- button.addEventListener('pointerdown',event=>startHudUtilityDrag(event,button.dataset.utility));
+ button.draggable=false;
+ button.addEventListener('pointerdown',event=>{if(b8EditorMode&&event.button!==0){event.preventDefault();event.stopPropagation();return;}startHudUtilityDrag(event,button.dataset.utility);});
+ button.addEventListener('dragstart',event=>{if(b8EditorMode)event.preventDefault();});
+ button.addEventListener('auxclick',event=>{if(b8EditorMode&&event.button!==0){event.preventDefault();event.stopPropagation();}});
  button.addEventListener('click',event=>{if(!b8EditorMode)return;event.preventDefault();event.stopImmediatePropagation();selectHudUtility(button.dataset.utility);},true);
 }
 function setB8EditorMode(enabled){
