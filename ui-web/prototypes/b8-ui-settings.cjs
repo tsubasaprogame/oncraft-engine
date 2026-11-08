@@ -94,13 +94,20 @@
     }
   }
 
+  function validateAppearance(config) {
+    const { frame, motion } = config.appearance
+    if (!['auto', ...Object.keys(config.hudMaterials)].includes(frame)) throw new Error(`unknown appearance.frame ${frame}`)
+    if (!['auto', ...Object.keys(config.motionPresets)].includes(motion)) throw new Error(`unknown appearance.motion ${motion}`)
+  }
+
   function effective(config, overrides) {
-    const base = { modes: config.modes, text: config.text, content: config.content }
+    const base = { modes: config.modes, text: config.text, content: config.content, appearance: config.appearance }
     const merged = mergeKnown(base, overrides)
     const modes = Object.fromEntries(Object.entries(merged.modes).map(([id, mode]) => [id, { ...clone(config.defaults), ...mode }]))
     const result = { ...clone(config), ...merged, modes }
     validateObjects(result.content.spaceObjects, result.text)
     validateRanges(result)
+    validateAppearance(result)
     return result
   }
 
@@ -151,7 +158,7 @@
     function apply(patch) {
       assertSafe(patch, 'patch')
       const { paletteSettings, ...uiPatch } = patch
-      const schema = { modes: config.modes, text: config.text, content: config.content }
+      const schema = { modes: config.modes, text: config.text, content: config.content, appearance: config.appearance }
       const merged = mergeOverrides(schema, overrides, uiPatch)
       return commit(merged, paletteSettings === undefined ? paletteStore.load() : paletteSettings)
     }

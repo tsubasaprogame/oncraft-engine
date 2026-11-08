@@ -74,3 +74,16 @@ test('malformed and denied storage falls back without breaking settings', () => 
   assert.doesNotThrow(() => denied.settings.apply({ modes: { city: { dockGap: 8 } } }))
   assert.equal(denied.settings.get().config.modes.city.dockGap, 8)
 })
+
+test('appearance survives round trip and invalid presets are atomic', () => {
+  const { settings } = fixture()
+  settings.apply({ appearance: { frame: 'ksi', motion: 'kovanye', reducedMotion: true } })
+  assert.deepEqual(settings.get().config.appearance, { frame: 'ksi', motion: 'kovanye', reducedMotion: true })
+  const before = settings.exportSettings()
+  assert.throws(() => settings.apply({ appearance: { frame: 'unknown' } }), /appearance.frame/)
+  assert.throws(() => settings.apply({ appearance: { motion: 'unknown' } }), /appearance.motion/)
+  assert.equal(settings.exportSettings(), before)
+  const target = fixture()
+  target.settings.importSettings(before)
+  assert.deepEqual(target.settings.get().config.appearance, { frame: 'ksi', motion: 'kovanye', reducedMotion: true })
+})

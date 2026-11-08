@@ -68,3 +68,22 @@ test('each race has a distinct central HUD material without changing shared geom
   }
   assert.equal(signatures.size, Object.keys(config.palettes).length)
 })
+
+test('appearance presets are complete distinct and independently selectable', () => {
+  assert.deepEqual(config.appearance, { frame: 'auto', motion: 'auto', reducedMotion: false })
+  const requiredFrame = ['--hud-bevel', '--hud-ornament', '--hud-inner-rim']
+  const requiredMotion = [
+    '--b8-motion-press', '--b8-motion-hover', '--b8-motion-panel', '--b8-motion-stagger',
+    '--hud-motion-ease', '--hud-enter-x', '--hud-enter-y', '--hud-enter-scale',
+    '--hud-exit-x', '--hud-exit-y', '--hud-exit-scale', '--hud-control-y', '--hud-context-scale',
+  ]
+  const signatures = new Set()
+  for (const id of Object.keys(config.palettes)) {
+    for (const token of requiredFrame) assert.equal(typeof config.hudMaterials[id][token], 'string', `${id}:${token}`)
+    assert.equal(typeof config.motionPresets[id].label, 'string')
+    for (const token of requiredMotion) assert.equal(typeof config.motionPresets[id].tokens[token], 'string', `${id}:${token}`)
+    signatures.add(JSON.stringify(config.motionPresets[id].tokens))
+  }
+  assert.equal(signatures.size, Object.keys(config.palettes).length)
+  for (const token of requiredMotion) assert.equal(typeof config.motionPresets.off.tokens[token], 'string', `off:${token}`)
+})
