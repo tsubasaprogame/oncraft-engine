@@ -372,33 +372,30 @@ float4 sampleLayeredGalaxy(float3 direction)
     return layeredSample(galaxySprite, uv, galaxyC.w, true);
 }
 
-float3 spatialStarLayer(int index, float3 direction, float emissionAlpha)
+float3 spatialStarCell(
+    float3 cell,
+    float3 samplePoint,
+    float4 a,
+    float4 b,
+    float cells,
+    float radius,
+    float nebulaPresence)
 {
-    float4 a = starA[index];
-    float4 b = starB[index];
-    if (b.w < 0.5 || a.x <= 0.0 || a.z <= 0.0) return float3(0, 0, 0);
-    float3 samplePoint = spatialDirection(direction, a.w, b.y, starC[index].xyz);
-    float cells = 19.0 + 15.0 / max(a.y, 0.25);
-    samplePoint *= cells;
-    float3 cell = floor(samplePoint);
     float3 offset = float3(b.z * 0.071, b.z * 0.113, b.z * 0.137);
     float presence = hash31(cell + offset);
-    float nebulaPresence = smoothstep(0.025, 0.32, emissionAlpha);
-    if (presence > a.x * 0.17 * lerp(0.025, 1.0, nebulaPresence)) return float3(0, 0, 0);
     float3 starPosition = float3(0.25, 0.25, 0.25) + 0.5 * float3(
         hash31(cell + offset + 11.3),
         hash31(cell + offset + 37.7),
         hash31(cell + offset + 73.1));
+    float3 localDelta = (samplePoint - cell - starPosition) / cells;
+    float distanceToStar = length(localDelta);
+    float antialias = max(length(fwidth(samplePoint)) / cells, 0.00001);
+    if (presence > a.x * 0.17 * lerp(0.025, 1.0, nebulaPresence)) return float3(0, 0, 0);
     float3 starDirection = normalize(cell + starPosition);
-    float3 sampleDirection = normalize(samplePoint);
     float3 referenceUp = abs(starDirection.y) > 0.95 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
     float3 starRight = normalize(cross(referenceUp, starDirection));
     float3 starUp = normalize(cross(starDirection, starRight));
-    float3 directionDelta = sampleDirection - starDirection;
-    float2 delta = float2(dot(directionDelta, starRight), dot(directionDelta, starUp));
-    float distanceToStar = length(directionDelta);
-    float radius = lerp(0.018, 0.075, clamp(a.y / 3.0, 0.0, 1.0)) / cells;
-    float antialias = max(fwidth(distanceToStar), 0.00001);
+    float2 delta = float2(dot(localDelta, starRight), dot(localDelta, starUp));
     float filteredRadius = max(radius, antialias * 0.75);
     float energy = clamp(radius * radius / max(filteredRadius * filteredRadius, 0.0000000001), 0.0, 1.0);
     float core = (1.0 - smoothstep(filteredRadius * 0.30, filteredRadius + antialias, distanceToStar)) * energy;
@@ -417,6 +414,32 @@ float3 spatialStarLayer(int index, float3 direction, float emissionAlpha)
     }
     float3 temperature = lerp(palette[5].rgb, palette[6].rgb, hash31(cell + offset + 101.9));
     return temperature * (core + glow + rays) * a.z * starIntensity;
+}
+
+float3 spatialStarLayer(int index, float3 direction, float emissionAlpha)
+{
+    float4 a = starA[index];
+    float4 b = starB[index];
+    if (b.w < 0.5 || a.x <= 0.0 || a.z <= 0.0) return float3(0, 0, 0);
+    float3 samplePoint = spatialDirection(direction, a.w, b.y, starC[index].xyz);
+    float cells = 19.0 + 15.0 / max(a.y, 0.25);
+    samplePoint *= cells;
+    float3 baseCell = floor(samplePoint) + step(float3(0.5, 0.5, 0.5), frac(samplePoint)) - 1.0;
+    float radius = lerp(0.018, 0.075, clamp(a.y / 3.0, 0.0, 1.0)) / cells;
+    float nebulaPresence = smoothstep(0.025, 0.32, emissionAlpha);
+    float3 color = float3(0, 0, 0);
+    [unroll] for (int z = 0; z <= 1; ++z)
+    {
+        [unroll] for (int y = 0; y <= 1; ++y)
+        {
+            [unroll] for (int x = 0; x <= 1; ++x)
+            {
+                float3 cell = baseCell + float3(x, y, z);
+                color += spatialStarCell(cell, samplePoint, a, b, cells, radius, nebulaPresence);
+            }
+        }
+    }
+    return color;
 }
 
 float3 layeredColor(float3 direction)

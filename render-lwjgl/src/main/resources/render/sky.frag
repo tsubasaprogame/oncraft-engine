@@ -303,33 +303,31 @@ vec4 sampleLayeredGalaxy(vec3 direction) {
     return layeredSample(uGalaxyTexture, uv, uGalaxyC.w, true);
 }
 
-vec3 spatialStarLayer(int index, vec3 direction, float emissionAlpha) {
-    vec4 a = uStarA[index];
-    vec4 b = uStarB[index];
-    if (b.w < 0.5 || a.x <= 0.0 || a.z <= 0.0) return vec3(0.0);
-    vec3 point = spatialDirection(direction, a.w, b.y, uStarC[index].xyz);
-    float cells = 19.0 + 15.0 / max(a.y, 0.25);
-    point *= cells;
-    vec3 cell = floor(point);
+vec3 spatialStarCell(
+    vec3 cell,
+    vec3 point,
+    vec4 a,
+    vec4 b,
+    float cells,
+    float radius,
+    float nebulaPresence
+) {
     vec3 offset = vec3(b.z * 0.071, b.z * 0.113, b.z * 0.137);
     float presence = hash31(cell + offset);
-    float nebulaPresence = smoothstep(0.025, 0.32, emissionAlpha);
-    if (presence > a.x * 0.17 * mix(0.025, 1.0, nebulaPresence)) return vec3(0.0);
     vec3 starPosition = vec3(0.25) + 0.5 * vec3(
         hash31(cell + offset + 11.3),
         hash31(cell + offset + 37.7),
         hash31(cell + offset + 73.1)
     );
+    vec3 localDelta = (point - cell - starPosition) / cells;
+    float distanceToStar = length(localDelta);
+    float antialias = max(length(fwidth(point)) / cells, 0.00001);
+    if (presence > a.x * 0.17 * mix(0.025, 1.0, nebulaPresence)) return vec3(0.0);
     vec3 starDirection = normalize(cell + starPosition);
-    vec3 sampleDirection = normalize(point);
     vec3 referenceUp = abs(starDirection.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
     vec3 starRight = normalize(cross(referenceUp, starDirection));
     vec3 starUp = normalize(cross(starDirection, starRight));
-    vec3 directionDelta = sampleDirection - starDirection;
-    vec2 delta = vec2(dot(directionDelta, starRight), dot(directionDelta, starUp));
-    float distanceToStar = length(directionDelta);
-    float radius = mix(0.018, 0.075, clamp(a.y / 3.0, 0.0, 1.0)) / cells;
-    float antialias = max(fwidth(distanceToStar), 0.00001);
+    vec2 delta = vec2(dot(localDelta, starRight), dot(localDelta, starUp));
     float filteredRadius = max(radius, antialias * 0.75);
     float energy = clamp(radius * radius / max(filteredRadius * filteredRadius, 0.0000000001), 0.0, 1.0);
     float core = (1.0 - smoothstep(filteredRadius * 0.30, filteredRadius + antialias, distanceToStar)) * energy;
@@ -347,6 +345,28 @@ vec3 spatialStarLayer(int index, vec3 direction, float emissionAlpha) {
     }
     vec3 temperature = mix(uPalette[5], uPalette[6], hash31(cell + offset + 101.9));
     return temperature * (core + glow + rays) * a.z * uStarIntensity;
+}
+
+vec3 spatialStarLayer(int index, vec3 direction, float emissionAlpha) {
+    vec4 a = uStarA[index];
+    vec4 b = uStarB[index];
+    if (b.w < 0.5 || a.x <= 0.0 || a.z <= 0.0) return vec3(0.0);
+    vec3 point = spatialDirection(direction, a.w, b.y, uStarC[index].xyz);
+    float cells = 19.0 + 15.0 / max(a.y, 0.25);
+    point *= cells;
+    vec3 baseCell = floor(point) + step(vec3(0.5), fract(point)) - 1.0;
+    float radius = mix(0.018, 0.075, clamp(a.y / 3.0, 0.0, 1.0)) / cells;
+    float nebulaPresence = smoothstep(0.025, 0.32, emissionAlpha);
+    vec3 color = vec3(0.0);
+    for (int z = 0; z <= 1; ++z) {
+        for (int y = 0; y <= 1; ++y) {
+            for (int x = 0; x <= 1; ++x) {
+                vec3 cell = baseCell + vec3(float(x), float(y), float(z));
+                color += spatialStarCell(cell, point, a, b, cells, radius, nebulaPresence);
+            }
+        }
+    }
+    return color;
 }
 
 vec3 layeredColor(vec3 direction) {
