@@ -402,8 +402,11 @@ struct Renderer::Impl {
         FILE* features = nullptr;
         fopen_s(&features, "render-dx12/build/render-features.txt", "w");
         if (features) {
-            if (skyOptions.skyEnabled && sky.skyTextureCount() == 3) {
-                fprintf(features, "BACKGROUND OK textures=3\n");
+            const bool proceduralReady = skyOptions.mode == SkyMode::Procedural && sky.skyTextureCount() == 0;
+            const bool textureReady = skyOptions.mode == SkyMode::Texture && sky.skyTextureCount() == 3;
+            if (skyOptions.skyEnabled && (proceduralReady || textureReady)) {
+                fprintf(features, "BACKGROUND OK mode=%s textures=%d\n",
+                    skyOptions.mode == SkyMode::Procedural ? "PROCEDURAL" : "TEXTURE", sky.skyTextureCount());
             } else {
                 fprintf(features, "BACKGROUND DISABLED textures=%d\n", sky.skyTextureCount());
             }

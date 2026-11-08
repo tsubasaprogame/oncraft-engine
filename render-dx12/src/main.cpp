@@ -484,6 +484,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             audioEnabled = false;
         } else if (wcscmp(argv[index], L"--no-sky") == 0) {
             skyOptions.skyEnabled = false;
+        } else if (wcscmp(argv[index], L"--sky-mode") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"procedural") skyOptions.mode = SkyMode::Procedural;
+            else if (value == L"texture") skyOptions.mode = SkyMode::Texture;
+            else {
+                fprintf(stderr, "Unknown --sky-mode; expected procedural or texture\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
+        } else if (wcscmp(argv[index], L"--sky-quality") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"high") skyOptions.quality = SkyQuality::High;
+            else if (value == L"lite") skyOptions.quality = SkyQuality::Lite;
+            else {
+                fprintf(stderr, "Unknown --sky-quality; expected high or lite\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
+        } else if (wcscmp(argv[index], L"--sky-profile") == 0 && index + 1 < argc) {
+            skyOptions.profilePath = std::filesystem::path(argv[++index]);
+        } else if (wcscmp(argv[index], L"--sky-watch") == 0) {
+            skyOptions.watchProfile = true;
         }
     }
     if (argv) LocalFree(argv);

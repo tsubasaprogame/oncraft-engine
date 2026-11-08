@@ -25,6 +25,8 @@ add_executable(oncraft-render-dx12 WIN32
     src/dx/Renderer.cpp
     src/dx/TextureLoader.cpp
     src/dx/SkyRenderer.cpp
+    src/sky/SkyProfile.cpp
+    src/sky/SkyProfileStore.cpp
     src/dx/OverlayRenderer.cpp
     src/input/GameInput.cpp
     src/presentation/CombatPresentation.cpp
