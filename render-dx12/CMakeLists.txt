@@ -64,6 +64,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(oncraft-dx12-render-pipeline-tests
+        tests/render_pipeline_tests.cpp
+        src/render/RenderPipeline.cpp
+    )
+    add_test(NAME oncraft-dx12-render-pipeline-tests COMMAND oncraft-dx12-render-pipeline-tests)
     add_executable(oncraft-dx12-scene-tests
         tests/scene_tests.cpp
         src/scene/MeshFactory.cpp

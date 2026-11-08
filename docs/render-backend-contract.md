@@ -1,0 +1,22 @@
+# Backend-neutral render contract
+
+## Pipeline selection
+
+The native DX12 and Kotlin OpenGL clients expose the same logical modes: `auto`, `gpu`, and `legacy`.
+
+- `legacy` always retains the existing renderer.
+- `auto` selects GPU-driven rendering only when the backend supports compute dispatch, indexed indirect drawing, and a depth pyramid, and the scene contains at least 256 candidates.
+- `gpu` requires those same capabilities and reports an error when any is unavailable. Mesh shaders are optional and never gate indexed indirect rendering.
+
+Capability records describe support, not API objects. They must not contain shader source, descriptor heaps, SSBOs, fences, or graphics API enums.
+
+## Future backend boundaries
+
+The same scene, origin, batch, LOD, impostor, and counter records can be implemented without changing their semantics:
+
+- **DX11:** CPU visibility with instanced rendering; a later compute path is optional.
+- **Vulkan:** full compute visibility, multi-draw indirect, and optional mesh shaders.
+- **WebGL:** instanced rendering and LOD without assuming compute, Hi-Z, or indirect support.
+- **DX12/OpenGL:** the implementations developed by the current GPU-driven plans.
+
+These are extension points, not placeholder backends. Only capabilities needed by a working implementation are added.
