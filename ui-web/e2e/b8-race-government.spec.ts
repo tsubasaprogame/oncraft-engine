@@ -93,3 +93,43 @@ test('government mirrors both poses and a missing sprite does not block dialogue
   await page.locator('[data-social-action]').first().click()
   await expect(page.locator('.social-quote')).toContainText('документ')
 })
+
+test('all 24 government sprites exist as full-size transparent PNG files', async ({ page }) => {
+  await page.goto(prototype)
+  const packs = await readGovernmentPacks(page)
+  const sprites = races.flatMap(race => packs[race].flatMap(actor => [actor.standingSprite, actor.seatedSprite]))
+  expect(new Set(sprites).size).toBe(24)
+  for (const sprite of sprites) {
+    const response = await page.request.get(`/prototypes/${sprite}`)
+    expect(response.ok(), sprite).toBe(true)
+    expect(response.headers()['content-type'], sprite).toContain('image/png')
+  }
+  const checks = await page.evaluate(async paths => {
+    const results: Array<{ path: string; width: number; height: number; transparent: boolean; opaque: boolean }> = []
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 96
+    const context = canvas.getContext('2d', { willReadFrequently: true })!
+    for (const path of paths) {
+      const image = new Image()
+      image.src = `/prototypes/${path}`
+      await image.decode()
+      context.clearRect(0, 0, 64, 96)
+      context.drawImage(image, 0, 0, 64, 96)
+      const pixels = context.getImageData(0, 0, 64, 96).data
+      let transparent = false
+      let opaque = false
+      for (let index = 3; index < pixels.length; index += 4) {
+        if (pixels[index] === 0) transparent = true
+        if (pixels[index] > 240) opaque = true
+      }
+      results.push({ path, width: image.naturalWidth, height: image.naturalHeight, transparent, opaque })
+    }
+    return results
+  }, sprites)
+  for (const check of checks) {
+    expect([check.width, check.height], check.path).toEqual([1024, 1536])
+    expect(check.transparent, check.path).toBe(true)
+    expect(check.opaque, check.path).toBe(true)
+  }
+})
