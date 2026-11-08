@@ -159,3 +159,25 @@ test('race materials reach large modules without intercepting controls', async (
   await page.evaluate(() => (window as any).closeBuilding())
   await expect(page.locator('[data-hud-module="context"]')).not.toHaveClass(/hud-module-active/)
 })
+
+test('large frames expose race ornaments and token-driven motion without intercepting input', async ({ page }) => {
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { frame: 'ksi', motion: 'ksi' } }))
+  await page.evaluate(() => (window as any).openBuilding('journal'))
+  const popover = page.locator('#popover')
+  const decoration = await popover.evaluate(element => ({
+    events: getComputedStyle(element, '::after').pointerEvents,
+    image: getComputedStyle(element, '::after').backgroundImage,
+    timing: getComputedStyle(element).animationTimingFunction,
+    duration: getComputedStyle(element).animationDuration,
+  }))
+  expect(decoration.events).toBe('none')
+  expect(decoration.image).toContain('radial-gradient')
+  expect(decoration.duration).toMatch(/^(320ms|0\.32s)$/)
+  expect(decoration.timing).toBe('cubic-bezier(0.16, 0.84, 0.3, 1)')
+  await expect(page.locator('[data-hud-module="context"]')).toHaveCSS('animation-name', 'b8-module-activate')
+  await page.screenshot({ path: 'test-results/visual/b8-final-frame-ksi.png', fullPage: true, animations: 'disabled' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { motion: 'off' } }))
+  await expect(popover).toHaveCSS('animation-name', 'none')
+})
