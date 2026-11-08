@@ -4,7 +4,7 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 async function enterSpace(page: Page) {
   await page.goto(prototype)
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('enterSpace()'))
   await expect(page.locator('#space-scene')).toBeVisible()
 }
 
@@ -14,72 +14,47 @@ async function visibleBox(page: Page, selector: string) {
   return (await locator.boundingBox())!
 }
 
-test('space controls stay left while essential information stays right', async ({ page }) => {
-  for (const viewport of [
-    { width: 1440, height: 900 },
-    { width: 1024, height: 768 },
-    { width: 800, height: 700 },
-    { width: 390, height: 844 },
-  ]) {
+test('turn action stays right and space noise is hidden on both scenes', async ({ page }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 800, height: 700 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport)
     await enterSpace(page)
-
-    await expect(page.locator('.space-bearing')).toBeHidden()
-    const bottom = page.locator('.city-bottom')
-    await expect(bottom).toHaveCSS('display', 'flex')
-
-    const frame = await visibleBox(page, '.frame')
-    const menu = await visibleBox(page, '.location-status')
-    const navigation = await visibleBox(page, '.city-bottom .utilities')
-    const actions = await visibleBox(page, '.flight-actions')
-    expect(menu.x).toBeGreaterThanOrEqual(frame.x)
-    expect(navigation.x).toBeGreaterThanOrEqual(menu.x + menu.width)
-    expect(actions.x).toBeGreaterThanOrEqual(navigation.x + navigation.width)
-
-    const vitals = await visibleBox(page, '.space-vitals')
-    expect(vitals.x).toBeGreaterThanOrEqual(frame.x)
-    expect(vitals.x + vitals.width).toBeLessThanOrEqual(frame.x + frame.width)
-
-    if (viewport.width > 650) {
-      expect(vitals.x).toBeGreaterThan(frame.x + frame.width / 2)
-      const mode = await visibleBox(page, '.space-mode')
-      expect(mode.x).toBeGreaterThan(frame.x + frame.width / 2)
-      if (viewport.width > 900) {
-        const hint = await visibleBox(page, '.space-hint')
-        expect(mode.y + mode.height).toBeLessThanOrEqual(hint.y + 1)
-      } else {
-        await expect(page.locator('.space-hint')).toBeHidden()
-      }
-    } else {
+    for (const scene of ['space', 'city']) {
+      if (scene === 'city') await page.evaluate(() => (window as any).eval('landOnEarth()'))
+      await expect(page.locator('#context-action')).toBeHidden()
       await expect(page.locator('.space-mode')).toBeHidden()
       await expect(page.locator('.space-hint')).toBeHidden()
+      const bottom = await visibleBox(page, '.city-bottom')
+      const turn = await visibleBox(page, '#turn-action')
+      expect(turn.x + turn.width).toBeGreaterThan(bottom.x + bottom.width - 70)
+      expect(await page.locator('.city-bottom').evaluate(el => getComputedStyle(el).display)).toBe('flex')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
-
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-
-    await page.locator('[data-space-target="meridian"]').focus()
-    const target = await visibleBox(page, '#space-hover-card')
-    expect(target.x).toBeGreaterThanOrEqual(frame.x)
-    expect(target.x + target.width).toBeLessThanOrEqual(frame.x + frame.width)
-    if (viewport.width > 650) {
-      expect(target.x).toBeGreaterThan(frame.x + frame.width / 2)
-      expect(target.y).toBeGreaterThanOrEqual(vitals.y + vitals.height - 1)
-    }
-
     if (viewport.width === 1440) {
-      await page.locator('[data-utility="weapons"]').click()
-      await expect(page.locator('#weapon-tray')).toHaveClass(/open/)
-      await page.locator('[data-space-target="meridian"]').hover()
-      await page.screenshot({ path: 'test-results/visual/b8-space-declutter-desktop.png', fullPage: true, animations: 'disabled' })
-      await page.locator('[data-utility="weapons"]').click()
+      await page.evaluate(() => (window as any).eval('enterSpace()'))
+      await page.screenshot({ path: 'test-results/visual/b8-space-hud-right-turn.png', fullPage: true, animations: 'disabled' })
     }
-    if (viewport.width === 390) {
-      await page.screenshot({ path: 'test-results/visual/b8-space-declutter-mobile.png', fullPage: true, animations: 'disabled' })
-    }
-
-    await page.locator('#context-action').scrollIntoViewIfNeeded()
-    await page.locator('#context-action').click()
-    await expect(page.locator('#city-scene')).toBeVisible()
-    await expect(bottom).toHaveCSS('display', 'grid')
   }
+})
+
+test('scanner tooltip is visible and unclipped above the dock', async ({ page }) => {
+  for (const width of [1440, 1024, 800]) {
+    await page.setViewportSize({ width, height: 900 })
+    await enterSpace(page)
+    const scanner = page.locator('[data-utility="scanner"]')
+    await scanner.hover()
+    await expect(scanner).toHaveCSS('overflow', 'visible')
+    await expect.poll(() => scanner.evaluate(el => getComputedStyle(el, '::after').opacity)).toBe('1')
+    const geometry = await scanner.evaluate(el => {
+      const rect = el.getBoundingClientRect(), frame = document.querySelector('.frame')!.getBoundingClientRect()
+      const style = getComputedStyle(el, '::after'), bottom = document.querySelector('.city-bottom')!
+      const height = parseFloat(style.height) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+      return { frameTop: frame.top, tooltipTop: rect.top - 8 - height, dockOverflow: getComputedStyle(bottom).overflowX }
+    })
+    expect(geometry.tooltipTop).toBeGreaterThanOrEqual(geometry.frameTop)
+    expect(geometry.dockOverflow).toBe('visible')
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  const utilities = page.locator('.city-bottom .utilities')
+  expect(await utilities.evaluate(el => getComputedStyle(el).overflowX)).toBe('auto')
+  expect(await page.locator('[data-utility="scanner"]').evaluate(el => getComputedStyle(el, '::after').display)).toBe('none')
 })

@@ -4,7 +4,7 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 test('catalog keeps existing course, scan, weapons and landing behavior', async ({ page }) => {
   await page.goto(prototype)
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('enterSpace()'))
   await expect(page.locator('[data-space-target]')).toHaveCount(3)
   await page.locator('[data-space-target="meridian"]').click()
   await expect(page.locator('#space-autopilot')).toHaveText('Курс → «Меридиан»')
@@ -16,13 +16,13 @@ test('catalog keeps existing course, scan, weapons and landing behavior', async 
   await expect(page.locator('#target-weapons-warden')).toHaveText('1')
   await page.locator('#turn-action').click()
   await expect(page.locator('#toast')).toContainText('ИЛ → Страж-7')
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('landOnEarth()'))
   await expect(page.locator('#city-scene')).toBeVisible()
 })
 
 test('a trader can be added and moved only through the content catalog', async ({ page }) => {
   await page.goto(prototype)
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('enterSpace()'))
   const result = await page.evaluate(() => {
     const objects = structuredClone((window as any).B8UI.get().config.content.spaceObjects)
     objects.push({ id: 'meridian-2', type: 'trader', labelKey: 'space.meridian', kindKey: 'space.meridianKind', distanceKm: 9000, position: { x: 470, y: 310 }, action: 'select-space-target', hull: 64, maxHull: 80 })

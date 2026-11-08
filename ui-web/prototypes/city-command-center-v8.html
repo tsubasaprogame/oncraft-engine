@@ -144,6 +144,19 @@ refreshB8Palette('city')
 .frame.space-active .city-bottom .flight-actions{margin:0}
 @media(max-width:900px){.space-vitals{right:15px}.space-hover-card{top:108px}.space-mode{right:15px;left:auto}}
 @media(max-width:650px){.space-vitals{right:12px}.space-hover-card{top:auto}.frame.space-active .city-bottom{gap:8px}}
+/* B8 · единый нижний HUD и видимые подсказки. */
+.city-bottom,.frame.space-active .city-bottom{display:flex;align-items:center;gap:14px;overflow:visible;scrollbar-width:none}
+.city-bottom .location-status,.city-bottom .utilities,.city-bottom .flight-actions,
+.frame.space-active .city-bottom .location-status,.frame.space-active .city-bottom .utilities,.frame.space-active .city-bottom .flight-actions{flex:0 0 auto;justify-self:auto}
+.city-bottom .utilities,.frame.space-active .city-bottom .utilities{min-width:max-content;overflow:visible;padding:0}
+.city-bottom .flight-actions,.frame.space-active .city-bottom .flight-actions{margin-left:auto}
+#context-action,.space-mode,.space-hint{display:none!important}
+@media(max-width:760px){
+  .city-bottom,.frame.space-active .city-bottom{gap:8px;overflow:visible}
+  .city-bottom .utilities,.frame.space-active .city-bottom .utilities{min-width:0;flex:1 1 auto;overflow-x:auto;overflow-y:hidden;padding:0 6px;scrollbar-width:none}
+  .city-bottom .utilities::-webkit-scrollbar{display:none}
+  .icon-button:after{display:none}
+}
 @media(prefers-reduced-motion:reduce){.space-scene{animation:none}.player-flight-ship .flight-trail{animation:none}.space-object .target-brackets,.target-health i,.weapon-tray,.weapon-choice,.weapon-choice canvas,.weapon-tooltip,.weapon-range,.weapon-range-label{transition:none}.weapon-fire-beam{animation:none}}
 </style>
 <style>

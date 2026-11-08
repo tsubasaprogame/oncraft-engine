@@ -4,7 +4,7 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 test('hot apply updates text and mode settings without closing settings or changing mode', async ({ page }) => {
   await page.goto(prototype)
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('enterSpace()'))
   await page.locator('[data-menu-launcher]').click()
   await page.locator('[data-radial-action="settings"]').click()
   const state = await page.evaluate(() => {
@@ -16,7 +16,8 @@ test('hot apply updates text and mode settings without closing settings or chang
     return { before, after: (window as any).eval('viewMode'), inherited: result.config.modes.bar.socialDialogueHeight }
   })
   expect(state).toEqual({ before: 'space', after: 'space', inherited: 190 })
-  await expect(page.locator('[data-ui-text="space.courseHint"]')).toHaveText('Новый порядок управления')
+  expect(await page.evaluate(() => (window as any).B8UI.get().config.text.space.courseHint)).toBe('Новый порядок управления')
+  await expect(page.locator('.space-hint')).toBeHidden()
   await expect(page.locator('#popover')).toHaveAttribute('data-panel-id', 'settings')
   await expect(page.locator('#popover')).toBeVisible()
   const tokens = await page.evaluate(() => ({
@@ -28,7 +29,7 @@ test('hot apply updates text and mode settings without closing settings or chang
 
 test('JSON round trip persists and invalid import leaves the open scene unchanged', async ({ page }) => {
   await page.goto(prototype)
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('enterSpace()'))
   const exported = await page.evaluate(() => {
     ;(window as any).B8UI.apply({ text: { space: { courseHint: 'Переносимый текст' } }, paletteSettings: { space: 'morn', planet: 'ksi' } })
     return (window as any).B8UI.exportSettings()
@@ -48,7 +49,7 @@ test('JSON round trip persists and invalid import leaves the open scene unchange
   await page.evaluate(json => (window as any).B8UI.importSettings(json), exported)
   await expect(page.locator('[data-ui-text="space.courseHint"]')).toHaveText('Переносимый текст')
   await page.reload()
-  await page.locator('#context-action').click()
+  await page.evaluate(() => (window as any).eval('enterSpace()'))
   await expect(page.locator('[data-ui-text="space.courseHint"]')).toHaveText('Переносимый текст')
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'morn')
 })

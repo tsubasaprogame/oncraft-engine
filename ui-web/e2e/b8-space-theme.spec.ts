@@ -24,7 +24,7 @@ test('selected palette recolors real space SVG but preserves Earth and stars', a
       localStorage.setItem('oncraft.b8.palette.v1', JSON.stringify({ space: paletteId, planet: 'auto' }))
     }, id)
     await page.reload()
-    await page.locator('#context-action').click()
+    await page.evaluate(() => (window as any).eval('enterSpace()'))
     await expect(page.locator('html')).toHaveAttribute('data-palette', id)
     samples.push(await colors(page))
     await page.screenshot({ path: `test-results/visual/b8-space-${id}.png`, fullPage: true, animations: 'disabled' })
