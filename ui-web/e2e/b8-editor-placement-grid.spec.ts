@@ -59,6 +59,7 @@ test('NPC right drag keeps a translucent ghost under the pointer and saves the p
   const stage = page.locator('.social-stage')
   const box = (await hotspot.boundingBox())!
   const bounds = (await stage.boundingBox())!
+  const initial = await hotspot.evaluate(element => ({ x: parseFloat((element as HTMLElement).style.left), y: parseFloat((element as HTMLElement).style.top) }))
   const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   const target = { x: start.x + 63, y: start.y + 34 }
   await page.mouse.move(start.x, start.y)
@@ -66,6 +67,7 @@ test('NPC right drag keeps a translucent ghost under the pointer and saves the p
   await page.mouse.move(target.x, target.y, { steps: 5 })
   const grid = stage.locator('.editor-placement-grid')
   await expect(grid).toBeVisible()
+  await expect(grid).toHaveCSS('background-size', '10px 10px, 10px 10px')
   const ghost = stage.locator('.editor-placement-ghost')
   await expect(ghost).toBeVisible()
   await expect(ghost).toHaveCSS('opacity', '0.72')
@@ -80,4 +82,6 @@ test('NPC right drag keeps a translucent ghost under the pointer and saves the p
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('b8:bar-npc-overrides:v1') || '{}').tirk)
   expect(saved.x * bounds.width / 100).toBeCloseTo(previewBox.x - bounds.x, 0)
   expect(saved.y * bounds.height / 100).toBeCloseTo(previewBox.y - bounds.y, 0)
+  expect(saved.x).toBeCloseTo(Math.round((initial.x * bounds.width / 100 + 63) / 10) * 10 / bounds.width * 100, 5)
+  expect(saved.y).toBeCloseTo(Math.round((initial.y * bounds.height / 100 + 34) / 10) * 10 / bounds.height * 100, 5)
 })
