@@ -361,3 +361,125 @@ git diff --check && git status --short && git log -4 --oneline
 ```
 
 Expected: no diff-check errors and no uncommitted source files. If visual review finds a defect, fix it in B8, repeat focused and full checks, and commit only that fix.
+
+### Task 4: Contextual Reset Without Changing the Player View
+
+**Files:**
+- Modify: `ui-web/prototypes/city-command-center-v8.html` — contextual editor buttons and reset functions.
+- Modify: `ui-web/e2e/b8-editor-mode.spec.ts` — reset and ordinary-view regression coverage.
+
+**Interfaces:**
+- Consumes: `b8EditorMode`, `cityBindingBuilding`, `socialState`, existing override keys and default positions.
+- Produces: `resetSelectedCityAnchor(): void`, `resetSelectedSocialPosition(): void`, `refreshB8EditorControls(): void` and two editor-only buttons.
+
+- [ ] **Step 1: Write failing reset tests**
+
+Add helpers that bind a building and right-drag an NPC through the real UI, then add these tests:
+
+```ts
+async function bindBuilding(page: Page, id: string, x: number, y: number) {
+  await page.locator(`.city-dock [data-building="${id}"]`).click({ button: 'right' })
+  await page.locator('#city-scene').click({ button: 'right', position: { x, y } })
+}
+
+async function dragNpc(page: Page, id: string, dx: number, dy: number) {
+  const hotspot = page.locator(`[data-social-npc="${id}"]`)
+  const box = (await hotspot.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+}
+
+test('city reset restores one building and preserves other anchors', async ({ page }) => {
+  await page.goto(prototype)
+  await enableEditor(page)
+  const hotspot = page.locator('.city-hotspot[data-hotspot="market"]')
+  const original = await hotspot.evaluate(element => ({ left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top, transform: (element as HTMLElement).style.transform }))
+  await bindBuilding(page, 'market', 300, 180)
+  await bindBuilding(page, 'residents', 520, 240)
+  await page.locator('.city-dock [data-building="market"]').click({ button: 'right' })
+  await expect(page.locator('#editor-reset-building')).toBeVisible()
+  await page.locator('#editor-reset-building').click()
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('b8:city-building-anchors:human:v1') || '{}'))
+  expect(saved.market).toBeUndefined()
+  expect(saved.residents).toBeDefined()
+  expect(await hotspot.evaluate(element => ({ left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top, transform: (element as HTMLElement).style.transform }))).toEqual(original)
+})
+
+test('bar reset restores the selected NPC and preserves other positions', async ({ page }) => {
+  await page.goto(prototype)
+  await enableEditor(page)
+  await page.locator('[data-building="bar"]').click()
+  const sprite = page.locator('.social-npc-sprite[data-npc-id="tirk"]')
+  const original = await sprite.evaluate(element => ({ left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top }))
+  await dragNpc(page, 'tirk', 40, 20)
+  await dragNpc(page, 'dors', 25, 15)
+  await page.locator('[data-social-npc="tirk"]').click()
+  await page.locator('#editor-reset-npc').click()
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('b8:bar-npc-overrides:v1') || '{}'))
+  expect(saved.tirk).toBeUndefined()
+  expect(saved.dors).toBeDefined()
+  expect(await sprite.evaluate(element => ({ left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top }))).toEqual(original)
+})
+
+test('government reset preserves actor placement pose and mirroring', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0.999999 })
+  await page.goto(prototype)
+  await enableEditor(page)
+  await page.locator('[data-building="archive"]').click()
+  const sprite = page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')
+  const original = await sprite.evaluate(element => ({ left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top, placement: (element as HTMLElement).dataset.placement, pose: (element as HTMLElement).dataset.pose, mirrored: (element as HTMLElement).dataset.mirrored }))
+  await dragNpc(page, 'iria-veres', 60, 30)
+  await page.locator('[data-social-npc="iria-veres"]').click()
+  await page.locator('#editor-reset-npc').click()
+  expect(await sprite.evaluate(element => ({ left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top, placement: (element as HTMLElement).dataset.placement, pose: (element as HTMLElement).dataset.pose, mirrored: (element as HTMLElement).dataset.mirrored }))).toEqual(original)
+})
+```
+
+Also assert in the existing lifecycle test that the editor bar is hidden before opening settings, proving that ordinary player view has no editor controls.
+
+- [ ] **Step 2: Run reset tests before implementation**
+
+Run from `ui-web`:
+
+```bash
+npx playwright test e2e/b8-editor-mode.spec.ts -g "reset|ordinary player"
+```
+
+Expected: FAIL because the reset buttons and functions do not exist.
+
+- [ ] **Step 3: Implement contextual reset**
+
+Add hidden buttons `#editor-reset-building` and `#editor-reset-npc` to `#editor-mode-bar`. Show the building reset only for an active binding and the NPC reset only for an open bar/archive panel while `b8EditorMode` is true.
+
+`resetSelectedCityAnchor()` deletes only `cityBindingBuilding` from the raw stored override, restores the hotspot's captured inline `left/top`, then applies the race default when one exists. Archive restoration recalculates its responsive default geometry first.
+
+Capture bar defaults before applying stored overrides:
+
+```js
+const barDefaultPositions=Object.fromEntries(socialScenes.bar.npcs.map(npc=>[npc.id,{x:npc.x,y:npc.y}]));
+```
+
+`resetSelectedSocialPosition()` resolves the selected NPC, removes only its `npc.id` or `npc.placement` override, restores `x/y` from `barDefaultPositions` or `governmentPlaces`, and calls `updateSocialNpcPosition(npc)`. It does not change placement, sprite, pose or mirroring.
+
+Call `refreshB8EditorControls()` after mode changes, binding cancellation/start, panel open and panel close. The controls stay hidden in ordinary mode.
+
+- [ ] **Step 4: Run focused tests and commit**
+
+```bash
+npx playwright test e2e/b8-editor-mode.spec.ts e2e/b8-building-toggle.spec.ts e2e/b8-layered-social-scenes.spec.ts
+git add ui-web/prototypes/city-command-center-v8.html ui-web/e2e/b8-editor-mode.spec.ts
+git commit -m "Add contextual resets to B8 editor"
+```
+
+Expected: all focused tests PASS.
+
+- [ ] **Step 5: Run full verification**
+
+```bash
+node --test prototypes/tests/*.test.cjs && npm run test:e2e
+git diff --check && git status --short
+```
+
+Expected: all tests pass and the source tree is clean. Review fresh editor screenshots below 3 MB and confirm the ordinary player view has no editor controls.
