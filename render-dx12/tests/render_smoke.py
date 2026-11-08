@@ -46,7 +46,7 @@ if "BACKGROUND OK mode=TEXTURE textures=3" not in feature_text:
 
 run(["--demo", "--frames", "2", "--sky-mode", "layered", "--no-audio"])
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
-if "BACKGROUND OK mode=LAYERED textures=2" not in feature_text:
+if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
     print(f"render_smoke: FAIL: layered background unavailable: {feature_text}")
     sys.exit(1)
 

@@ -131,8 +131,11 @@ struct SkyConstants {
     XMFLOAT4 galaxyE = {};
     XMFLOAT3 cameraPosition = {0, 0, 0};
     float layeredPadding = 0;
+    XMFLOAT4 layeredA[kMaxNebulaLayers] = {};
+    XMFLOAT4 layeredB[kMaxNebulaLayers] = {};
+    DirectX::XMINT4 layeredOrder[2] = {};
 };
-static_assert(sizeof(SkyConstants) == 736, "Sky constant buffer must match HLSL packing");
+static_assert(sizeof(SkyConstants) == 896, "Sky constant buffer must match HLSL packing");
 }
 
 struct SkyRenderer::Impl {
@@ -142,6 +145,8 @@ struct SkyRenderer::Impl {
     bool backgroundLoaded = false;
     bool nebula0Loaded = false;
     bool nebula1Loaded = false;
+    bool nebula2Loaded = false;
+    bool galaxyLoaded = false;
     std::ofstream warnings;
     std::unique_ptr<SkyProfileStore> profileStore;
 
@@ -154,6 +159,8 @@ struct SkyRenderer::Impl {
     GpuTexture background;
     GpuTexture nebula0;
     GpuTexture nebula1;
+    GpuTexture nebula2;
+    GpuTexture galaxyTexture;
 
     DecodedImage loadImage(const std::filesystem::path& path, bool& loaded, bool transparentFallback) {
         try {
@@ -171,7 +178,7 @@ struct SkyRenderer::Impl {
     void initializeSkyRoot() {
         D3D12_DESCRIPTOR_RANGE range = {};
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        range.NumDescriptors = 3;
+        range.NumDescriptors = 5;
         range.BaseShaderRegister = 0;
         range.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
         D3D12_ROOT_PARAMETER parameters[2] = {};
@@ -254,10 +261,15 @@ struct SkyRenderer::Impl {
             IID_PPV_ARGS(&list)), "Create texture command list");
         if (options.mode == SkyMode::Layered) {
             background = uploadWicTexture(device, list.Get(), loadImage(
-                root / "layered" / "layered-color.png", backgroundLoaded, false));
+                root / "layered" / "far-haze.png", backgroundLoaded, false));
             nebula0 = uploadWicTexture(device, list.Get(), loadImage(
-                root / "layered" / "layered-depth.png", nebula0Loaded, false));
-            nebula1 = uploadWicTexture(device, list.Get(), solidImage(0, 0, 0, 0));
+                root / "layered" / "main-emission.png", nebula0Loaded, false));
+            nebula1 = uploadWicTexture(device, list.Get(), loadImage(
+                root / "layered" / "dust.png", nebula1Loaded, false));
+            nebula2 = uploadWicTexture(device, list.Get(), loadImage(
+                root / "layered" / "near-filaments.png", nebula2Loaded, false));
+            galaxyTexture = uploadWicTexture(device, list.Get(), loadImage(
+                root / "layered" / "galaxy.png", galaxyLoaded, true));
         } else {
             background = uploadWicTexture(
                 device, list.Get(), loadImage(root / "space-panorama.png", backgroundLoaded, false));
@@ -265,6 +277,8 @@ struct SkyRenderer::Impl {
                 device, list.Get(), loadImage(root / "nebula-cyan.png", nebula0Loaded, true));
             nebula1 = uploadWicTexture(
                 device, list.Get(), loadImage(root / "nebula-violet.png", nebula1Loaded, true));
+            nebula2 = uploadWicTexture(device, list.Get(), solidImage(0, 0, 0, 0));
+            galaxyTexture = uploadWicTexture(device, list.Get(), solidImage(0, 0, 0, 0));
         }
         check(list->Close(), "Close texture command list");
         ID3D12CommandList* lists[] = {list.Get()};
@@ -282,17 +296,22 @@ struct SkyRenderer::Impl {
         background.upload.Reset();
         nebula0.upload.Reset();
         nebula1.upload.Reset();
+        nebula2.upload.Reset();
+        galaxyTexture.upload.Reset();
     }
 
     void initializeTextureDescriptors() {
         D3D12_DESCRIPTOR_HEAP_DESC heap = {};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        heap.NumDescriptors = 3;
+        heap.NumDescriptors = 5;
         heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         check(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&skyDescriptors)), "Create sky SRV heap");
         const UINT stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         auto handle = skyDescriptors->GetCPUDescriptorHandleForHeapStart();
-        ID3D12Resource* textures[] = {background.resource.Get(), nebula0.resource.Get(), nebula1.resource.Get()};
+        ID3D12Resource* textures[] = {
+            background.resource.Get(), nebula0.resource.Get(), nebula1.resource.Get(),
+            nebula2.resource.Get(), galaxyTexture.resource.Get(),
+        };
         for (ID3D12Resource* texture : textures) {
             D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
             view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -353,26 +372,53 @@ struct SkyRenderer::Impl {
         constants.palette[6] = paletteColor(profile.palette.starCool);
         constants.nebulaCount = static_cast<int>(std::min(
             profile.nebulaLayers.size(), options.quality == SkyQuality::Lite ? size_t{2} : kMaxNebulaLayers));
-        for (size_t index = 0; index < profile.nebulaLayers.size() && index < kMaxNebulaLayers; ++index) {
-            const auto& layer = profile.nebulaLayers[index];
-            constants.nebulaA[index] = {layer.depth, layer.parallax, layer.scale, layer.density};
-            constants.nebulaB[index] = {layer.opacity, layer.warp, static_cast<float>(layer.detail), layer.rotationDegreesPerSecond};
-            constants.nebulaC[index] = {layer.driftPerSecond[0], layer.driftPerSecond[1], layer.driftPerSecond[2], layer.evolutionSpeed};
-            constants.nebulaD[index] = {layer.colorWeights[0], layer.colorWeights[1], layer.colorWeights[2], layer.enabled ? 1.0f : 0.0f};
+        for (size_t index = 0; index < kMaxNebulaLayers; ++index) {
+            if (index < profile.nebulaLayers.size()) {
+                const auto& layer = profile.nebulaLayers[index];
+                constants.nebulaA[index] = {layer.depth, layer.parallax, layer.scale, layer.density};
+                constants.nebulaB[index] = {layer.opacity, layer.warp, static_cast<float>(layer.detail), layer.rotationDegreesPerSecond};
+                constants.nebulaC[index] = {layer.driftPerSecond[0], layer.driftPerSecond[1], layer.driftPerSecond[2], layer.evolutionSpeed};
+                constants.nebulaD[index] = {layer.colorWeights[0], layer.colorWeights[1], layer.colorWeights[2], layer.enabled ? 1.0f : 0.0f};
+            }
+            if (index < profile.layeredSky.layers.size()) {
+                const auto& layer = profile.layeredSky.layers[index];
+                constants.layeredA[index] = {
+                    layer.depth, layer.opacity, layer.rotationDegreesPerSecond, layer.enabled ? 1.0f : 0.0f,
+                };
+                constants.layeredB[index] = {
+                    layer.driftPerSecond[0], layer.driftPerSecond[1], layer.driftPerSecond[2],
+                    layer.blend == LayeredBlend::Additive ? 1.0f : 0.0f,
+                };
+            }
         }
-        constants.starCount = static_cast<int>(std::min(profile.starLayers.size(), kMaxStarLayers));
-        for (size_t index = 0; index < profile.starLayers.size() && index < kMaxStarLayers; ++index) {
-            const auto& layer = profile.starLayers[index];
+        const auto order = layeredCompositionOrder(profile.layeredSky);
+        for (size_t index = 0; index < order.size(); ++index) {
+            (&constants.layeredOrder[index / 4].x)[index % 4] = order[index];
+        }
+
+        const auto& stars = options.mode == SkyMode::Layered ? profile.layeredSky.stars : profile.starLayers;
+        constants.starCount = static_cast<int>(std::min(stars.size(), kMaxStarLayers));
+        for (size_t index = 0; index < stars.size() && index < kMaxStarLayers; ++index) {
+            const auto& layer = stars[index];
             constants.starA[index] = {layer.density, layer.size, layer.brightness, layer.depth};
             constants.starB[index] = {layer.parallax, layer.rotationDegreesPerSecond, static_cast<float>(layer.seedOffset), layer.enabled ? 1.0f : 0.0f};
             constants.starC[index] = {layer.driftPerSecond[0], layer.driftPerSecond[1], layer.driftPerSecond[2], 0.0f};
         }
-        const auto& galaxy = profile.galaxy;
-        constants.galaxyA = {galaxy.center[0], galaxy.center[1], galaxy.center[2], galaxy.enabled ? 1.0f : 0.0f};
-        constants.galaxyB = {galaxy.depth, galaxy.parallax, galaxy.angularSizeDegrees, galaxy.tiltDegrees};
-        constants.galaxyC = {galaxy.rollDegrees, static_cast<float>(galaxy.arms), galaxy.twist, galaxy.core};
-        constants.galaxyD = {galaxy.disk, galaxy.dust, galaxy.rotationDegreesPerSecond, static_cast<float>(galaxy.seedOffset)};
-        constants.galaxyE = {galaxy.driftPerSecond[0], galaxy.driftPerSecond[1], galaxy.driftPerSecond[2], 0.0f};
+        if (options.mode == SkyMode::Layered) {
+            const auto& galaxy = profile.layeredSky.galaxy;
+            constants.galaxyA = {galaxy.center[0], galaxy.center[1], galaxy.center[2], galaxy.enabled ? 1.0f : 0.0f};
+            constants.galaxyB = {galaxy.depth, 0.0f, galaxy.angularSizeDegrees, galaxy.tiltDegrees};
+            constants.galaxyC = {galaxy.rollDegrees, 0.0f, 0.0f, galaxy.opacity};
+            constants.galaxyD = {0.0f, 0.0f, galaxy.rotationDegreesPerSecond, 0.0f};
+            constants.galaxyE = {galaxy.driftPerSecond[0], galaxy.driftPerSecond[1], galaxy.driftPerSecond[2], 0.0f};
+        } else {
+            const auto& galaxy = profile.galaxy;
+            constants.galaxyA = {galaxy.center[0], galaxy.center[1], galaxy.center[2], galaxy.enabled ? 1.0f : 0.0f};
+            constants.galaxyB = {galaxy.depth, galaxy.parallax, galaxy.angularSizeDegrees, galaxy.tiltDegrees};
+            constants.galaxyC = {galaxy.rollDegrees, static_cast<float>(galaxy.arms), galaxy.twist, galaxy.core};
+            constants.galaxyD = {galaxy.disk, galaxy.dust, galaxy.rotationDegreesPerSecond, static_cast<float>(galaxy.seedOffset)};
+            constants.galaxyE = {galaxy.driftPerSecond[0], galaxy.driftPerSecond[1], galaxy.driftPerSecond[2], 0.0f};
+        }
     }
 
     void drawSky(
@@ -384,9 +430,11 @@ struct SkyRenderer::Impl {
         long long tick) {
         const bool procedural = options.mode == SkyMode::Procedural;
         const bool layered = options.mode == SkyMode::Layered;
-        if (!options.skyEnabled || (!procedural && !backgroundLoaded) || (layered && !nebula0Loaded) ||
-            (procedural ? !proceduralPipeline : !skyPipeline)) return;
         const auto& profile = profileStore->current();
+        const bool missingLayer = layered && (!nebula0Loaded || !nebula1Loaded || !nebula2Loaded ||
+            (profile.layeredSky.galaxy.enabled && !galaxyLoaded));
+        if (!options.skyEnabled || (!procedural && !backgroundLoaded) || missingLayer ||
+            (procedural ? !proceduralPipeline : !skyPipeline)) return;
         DirectX::XMMATRIX view = camera.view(target);
         SkyConstants constants = {};
         const XMMATRIX cameraInverse = DirectX::XMMatrixInverse(nullptr, view);

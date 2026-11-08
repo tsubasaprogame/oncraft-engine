@@ -15,8 +15,11 @@ MAX_BRIGHT_PIXEL_RANGE = 0.06
 def main() -> None:
     source = ROOT / "render-dx12" / "assets" / "render" / "sky-profile.json"
     profile = json.loads(source.read_text(encoding="utf-8"))
-    profile["nebulaLayers"] = []
-    profile["galaxy"]["enabled"] = False
+    profile["layeredSky"]["galaxy"]["enabled"] = False
+    profile["layeredSky"]["layers"] = [
+        {"enabled": False, "depth": depth}
+        for depth in (12.0, 7.0, 4.0, 2.0)
+    ]
     profile_path = BUILD / "sky-stars-motion.json"
     profile_path.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
 
@@ -25,7 +28,7 @@ def main() -> None:
     for index in range(9):
         yaw = 0.600 + index * 0.002
         output = BUILD / f"star-motion-{index}.png"
-        image = capture_dx12("procedural", "high", profile_path, 30, yaw, 0.7, output)
+        image = capture_dx12("layered", "high", profile_path, 30, yaw, 0.7, output)
         frames.append(image)
         report: dict[str, object] = {"index": index, "yaw": yaw, **metrics(image)}
         if index:
