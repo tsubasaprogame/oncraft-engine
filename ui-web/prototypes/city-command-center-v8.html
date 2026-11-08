@@ -41,6 +41,9 @@ window.applyB8ModeTokens = function () {
   style.setProperty('--b8-city-dock-gap', modes.city.dockGap + 'px')
   style.setProperty('--b8-bar-dialogue-height', modes.bar.socialDialogueHeight + 'px')
   style.setProperty('--b8-government-dialogue-height', modes.government.socialDialogueHeight + 'px')
+  for (const [name, value] of Object.entries(b8UiConfig().motion)) {
+    style.setProperty('--b8-motion-' + name.replace(/Ms$/, ''), value + 'ms')
+  }
 }
 window.refreshB8UI = function () {
   refreshB8Palette(viewMode === 'space' ? 'space' : 'city')
@@ -348,13 +351,26 @@ body{background:var(--bg);color:var(--ink)}
 <style>
 /* B8 material HUD: decor only; interaction remains with existing controls. */
 .city-bottom{height:64px;gap:10px;padding:6px 10px;border-top-color:var(--hud-edge-dark);background:color-mix(in srgb,var(--bg) 96%,var(--accent))}
-.city-scene,.space-scene{inset:0 0 64px}.modal-shade,.radial-menu{bottom:64px}
+.city-scene,.space-scene{inset:0 0 58px}.modal-shade,.radial-menu{bottom:58px}
 .city-bottom>[data-hud-module]{position:relative;min-height:46px;border:1px solid var(--hud-edge-mid);border-radius:4px;background-color:var(--panel);background-image:var(--hud-surface);box-shadow:var(--hud-shadow),inset 0 1px 0 var(--hud-inset),inset 0 0 0 1px var(--hud-edge-dark)}
 .city-bottom>[data-hud-module]::before{position:absolute;inset:3px;border-top:1px solid var(--hud-inset);border-radius:2px;content:"";pointer-events:none}
 .city-bottom>.location-status{padding:4px}.city-bottom>.utilities{padding:4px 8px}.city-bottom>.flight-actions{padding:4px 6px}
 .popover{border-color:var(--hud-edge-mid);background-color:var(--panel);background-image:var(--hud-surface);box-shadow:0 24px 72px rgb(0 0 0/.64),inset 0 1px 0 var(--hud-inset),inset 0 0 0 2px var(--hud-edge-dark)}
 .popover::before{width:64px;height:2px;background:var(--hud-edge-light);box-shadow:0 0 12px rgb(var(--accent-rgb)/.28);pointer-events:none}
 @media(max-width:760px){.city-bottom{gap:6px;padding-right:6px;padding-left:6px}.city-bottom>.utilities{padding-right:4px;padding-left:4px}}
+.popover{animation:b8-panel-enter var(--b8-motion-panel) cubic-bezier(.2,.75,.25,1)}
+.popover.hud-closing{pointer-events:none;animation:b8-panel-exit var(--b8-motion-panel) ease-in forwards}
+.utility.icon-button,.skip-turn,.takeoff,.menu-launcher{transition:color var(--b8-motion-hover),border-color var(--b8-motion-hover),background var(--b8-motion-hover),box-shadow var(--b8-motion-hover),transform var(--b8-motion-press)}
+.utility.icon-button:active,.skip-turn:active,.takeoff:active,.menu-launcher:active{transform:translateY(1px)}
+.utilities>.utility{animation:b8-control-enter var(--b8-motion-panel) backwards}
+.utilities>.utility:nth-child(2){animation-delay:calc(var(--b8-motion-stagger)*1)}
+.utilities>.utility:nth-child(3){animation-delay:calc(var(--b8-motion-stagger)*2)}
+.utilities>.utility:nth-child(4){animation-delay:calc(var(--b8-motion-stagger)*3)}
+.utilities>.utility:nth-child(n+5){animation-delay:calc(var(--b8-motion-stagger)*4)}
+@keyframes b8-panel-enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes b8-panel-exit{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(4px)}}
+@keyframes b8-control-enter{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.popover,.popover.hud-closing,.utilities>.utility{animation:none}.utility.icon-button,.skip-turn,.takeoff,.menu-launcher{transition:none}}
 </style>
 </head>
 <body>
@@ -1248,7 +1264,16 @@ const configs={
 };
 if(selectedRaceId==='ksi'){configs.bar.title='Бар «Малое Одолжение»';configs.bar.eyebrow='Кси · выпивка за маленькое одолжение';configs.archive.title='Долговая книга';configs.archive.eyebrow='Кси · долг и обязательства';}
 const compactPanelIds=new Set(['spaceport','equipment','market','bar','archive','residents','news','search','favorites','ship','pilots','inventory','journal','galaxy','settings']);
+let panelCloseTimer=0;
+function cancelPanelClose(){clearTimeout(panelCloseTimer);panelCloseTimer=0;panel.classList.remove('hud-closing');}
+function closePanelVisual(){
+ cancelPanelClose();
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches){panel.classList.add('hidden');return;}
+ panel.classList.add('hud-closing');
+ panelCloseTimer=setTimeout(()=>{panel.classList.add('hidden');panel.classList.remove('hud-closing');panelCloseTimer=0;},b8UiConfig().motion.panelMs);
+}
 function openBuilding(id){
+ cancelPanelClose();
  const isCompact=compactPanelIds.has(id);
  if(id==='archive'&&(panel.classList.contains('hidden')||!panel.classList.contains('archive-pos')))socialScenes.archive.npcs=randomizeGovernmentNpcs(socialScenes.archive.npcs);
  markSectionRead(id);clearCityActive();closeWeaponPanel();closeRadialMenu();stopShipScene();stopGalaxyScene();stopEquipmentScene();hidePortTooltip();syncInventoryResource();
@@ -1263,7 +1288,7 @@ function openBuilding(id){
 }
 function togglePanel(id){if(!panel.classList.contains('hidden')&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);}
 function toggleBuilding(id){citySuppressedBuilding='';if(!panel.classList.contains('hidden')&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);const connector=document.getElementById('city-connector');connector.dataset.pinned=id;setCityActive(id);}
-function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();hideGalaxySystemTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));refreshB8EditorControls();}
+function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();hideGalaxySystemTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();closePanelVisual();delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));refreshB8EditorControls();}
 function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.classList.remove('hidden');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>t.classList.add('hidden'),4200);}
 function diagnostics(){document.getElementById('panel-notice').textContent='Диагностика завершена · повреждений модулей нет';}
 function comparison(){const m=modules[selectedModule];return `<div class="compare"><div class="compare-row"><span></span><span class="old">Сейчас</span><span class="new">Новый</span></div><div class="compare-row"><span>${m[4]}</span><b class="old">${m[5]}</b><b class="new">${m[6]}</b></div></div>`;}

@@ -30,3 +30,34 @@ test('popover uses the shared material surface in city and space palettes', asyn
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'morn')
   await expect(page.locator('#popover')).toBeVisible()
 })
+
+
+test('panel exit is cancelable by immediate reopen and motion tokens are applied', async ({ page }) => {
+  await page.goto(prototype)
+  const tokens = await page.evaluate(() => ({
+    press: document.documentElement.style.getPropertyValue('--b8-motion-press'),
+    hover: document.documentElement.style.getPropertyValue('--b8-motion-hover'),
+    panel: document.documentElement.style.getPropertyValue('--b8-motion-panel'),
+    stagger: document.documentElement.style.getPropertyValue('--b8-motion-stagger'),
+  }))
+  expect(tokens).toEqual({ press: '100ms', hover: '140ms', panel: '200ms', stagger: '28ms' })
+  await page.evaluate(() => (window as any).openBuilding('news'))
+  await page.locator('#popover .close').click()
+  await expect(page.locator('#popover')).toHaveClass(/hud-closing/)
+  await page.evaluate(() => (window as any).openBuilding('journal'))
+  await expect(page.locator('#popover')).toHaveAttribute('data-panel-id', 'journal')
+  await expect(page.locator('#popover')).not.toHaveClass(/hud-closing/)
+  await page.waitForTimeout(260)
+  await expect(page.locator('#popover')).toBeVisible()
+})
+
+test('reduced motion removes decorative transitions and hides immediately', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).openBuilding('news'))
+  await expect(page.locator('#popover')).toHaveCSS('animation-name', 'none')
+  await page.locator('#popover .close').click()
+  await expect(page.locator('#popover')).toBeHidden()
+  await page.evaluate(() => (window as any).enterSpace())
+  await expect(page.locator('#space-scene')).toHaveCSS('animation-name', 'none')
+})
