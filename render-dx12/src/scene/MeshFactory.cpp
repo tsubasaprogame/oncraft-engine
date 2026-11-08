@@ -105,6 +105,47 @@ Mesh MeshFactory::createShip() {
     return mesh;
 }
 
+Mesh MeshFactory::createShipLod() {
+    Mesh mesh;
+    const XMFLOAT3 nose = point(0, 0, 0.85f);
+    const XMFLOAT3 spine = point(0, 0.22f, -0.25f);
+    const XMFLOAT3 keel = point(0, -0.16f, -0.30f);
+    const XMFLOAT3 left = point(-0.23f, 0.04f, 0.15f);
+    const XMFLOAT3 right = point(0.23f, 0.04f, 0.15f);
+    const XMFLOAT3 rearLeft = point(-0.22f, 0.02f, -0.65f);
+    const XMFLOAT3 rearRight = point(0.22f, 0.02f, -0.65f);
+    addTriangle(mesh, nose, right, spine);
+    addTriangle(mesh, nose, spine, left);
+    addTriangle(mesh, spine, right, rearRight);
+    addTriangle(mesh, spine, rearLeft, left);
+    addTriangle(mesh, spine, rearRight, rearLeft);
+    addTriangle(mesh, nose, keel, right);
+    addTriangle(mesh, nose, left, keel);
+    addTriangle(mesh, keel, rearRight, right);
+    addTriangle(mesh, keel, left, rearLeft);
+    addTriangle(mesh, keel, rearLeft, rearRight);
+    for (float side : {-1.0f, 1.0f}) {
+        const XMFLOAT3 front = point(side * 0.20f, 0.02f, 0.12f);
+        const XMFLOAT3 tip = point(side * 0.85f, -0.01f, -0.42f);
+        const XMFLOAT3 back = point(side * 0.22f, 0.02f, -0.63f);
+        if (side > 0.0f) addTriangle(mesh, front, tip, back);
+        else addTriangle(mesh, front, back, tip);
+    }
+    return mesh;
+}
+
+Mesh MeshFactory::createQuad() {
+    Mesh mesh;
+    mesh.vertices = {
+        {{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+        {{0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+        {{0.5f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+        {{-0.5f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}},
+    };
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    return mesh;
+}
+
 Mesh MeshFactory::createSphere(int segments, int rings) {
     if (segments < 3) throw std::invalid_argument("Sphere needs at least three segments");
     if (rings < 2) throw std::invalid_argument("Sphere needs at least two rings");

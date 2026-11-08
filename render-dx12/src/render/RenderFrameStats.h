@@ -11,9 +11,13 @@ struct RenderFrameStats {
     std::uint32_t drawSubmissions = 0;
     PipelineMode pipeline = PipelineMode::Legacy;
     bool gpuOcclusion = false;
+    bool gpuLod = false;
     bool computeCulling = false;
     bool indexedIndirect = false;
     bool synchronousReadback = false;
+    std::uint32_t lod0Instances = 0;
+    std::uint32_t lod1Instances = 0;
+    std::uint32_t impostorInstances = 0;
     std::uint32_t frustumCulled = 0;
     std::uint32_t distanceCulled = 0;
     std::uint32_t occlusionCulled = 0;

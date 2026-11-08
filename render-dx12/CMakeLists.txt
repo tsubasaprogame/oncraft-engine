@@ -80,6 +80,11 @@ if(BUILD_TESTING)
         src/scene/OrbitCamera.cpp
     )
     add_test(NAME oncraft-dx12-visibility-tests COMMAND oncraft-dx12-visibility-tests)
+    add_executable(oncraft-dx12-lod-tests
+        tests/lod_tests.cpp
+        src/render/LodSelection.cpp
+    )
+    add_test(NAME oncraft-dx12-lod-tests COMMAND oncraft-dx12-lod-tests)
     add_executable(oncraft-dx12-stress-scene-tests
         tests/stress_scene_tests.cpp
         src/scene/StressScene.cpp

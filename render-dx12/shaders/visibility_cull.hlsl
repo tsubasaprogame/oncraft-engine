@@ -9,19 +9,19 @@ cbuffer VisibilityConstants : register(b0)
     uint objectCount;
     uint capacity;
     uint commandOffset;
-    uint indexCount;
-    uint bodyCount;
-    uint shipCount;
     uint bodyIndexCount;
+    uint bodyLod1IndexCount;
+    uint bodyImpostorIndexCount;
     uint shipIndexCount;
+    uint shipLod1IndexCount;
+    uint shipImpostorIndexCount;
     uint width;
     uint height;
     uint occlusionEnabled;
     uint latePass;
     uint rejectedCountOffset;
-    uint earlyCountOffset;
     uint hiZMipCount;
-    uint padding;
+    uint lodEnabled;
 };
 
 struct InstanceData
@@ -47,10 +47,32 @@ struct GpuObject
 StructuredBuffer<GpuObject> objects : register(t0);
 Texture2D<float> hiZ : register(t1);
 SamplerState hiZSampler : register(s0);
-RWStructuredBuffer<InstanceData> visible : register(u0);
+RWStructuredBuffer<InstanceData> visibleLod0 : register(u0);
 RWByteAddressBuffer commands : register(u1);
 RWStructuredBuffer<GpuObject> rejected : register(u2);
 RWByteAddressBuffer lateDispatch : register(u3);
+RWStructuredBuffer<InstanceData> visibleLod1 : register(u4);
+RWStructuredBuffer<InstanceData> visibleImpostor : register(u5);
+RWStructuredBuffer<uint> lodHistory : register(u6);
+
+uint selectRepresentation(float pixels, uint previous)
+{
+    if (previous == 0)
+    {
+        if (pixels < 32.0) return 2;
+        if (pixels < 160.0) return 1;
+        return 0;
+    }
+    if (previous == 1)
+    {
+        if (pixels > 180.0) return 0;
+        if (pixels < 32.0) return 2;
+        return 1;
+    }
+    if (pixels > 180.0) return 0;
+    if (pixels > 40.0) return 1;
+    return 2;
+}
 
 bool occludedByHiZ(float3 center, float radius)
 {
@@ -85,12 +107,12 @@ bool occludedByHiZ(float3 center, float radius)
 void CSMain(uint3 dispatchId : SV_DispatchThreadID)
 {
     const uint index = dispatchId.x;
-    const uint batchIndex = commandOffset == 0 || commandOffset == 128 ? 0 : 1;
+    const uint batchIndex = rejectedCountOffset == 496 ? 0 : 1;
     const uint rejectedCount = commands.Load(rejectedCountOffset);
     if (latePass != 0 && index >= rejectedCount) return;
     if (latePass == 0 && index >= objectCount) return;
 
-    if (latePass == 0) commands.InterlockedAdd(256 + batchIndex * 4, 1);
+    if (latePass == 0) commands.InterlockedAdd(480 + batchIndex * 4, 1);
     GpuObject object;
     if (latePass != 0) object = rejected[index];
     else object = objects[index];
@@ -99,16 +121,33 @@ void CSMain(uint3 dispatchId : SV_DispatchThreadID)
     const float nearestDistance = max(length(eye - center) - radius, 0.0);
     if (nearestDistance > maximumDistance)
     {
-        if (latePass == 0) commands.InterlockedAdd(272 + batchIndex * 4, 1);
+        if (latePass == 0) commands.InterlockedAdd(392 + batchIndex * 4, 1);
         return;
     }
     for (uint planeIndex = 0; planeIndex < 6; ++planeIndex)
     {
         if (dot(frustumPlanes[planeIndex].xyz, center) + frustumPlanes[planeIndex].w < -radius)
         {
-            if (latePass == 0) commands.InterlockedAdd(264 + batchIndex * 4, 1);
+            if (latePass == 0) commands.InterlockedAdd(384 + batchIndex * 4, 1);
             return;
         }
+    }
+
+    uint representation = object.metadata.z;
+    if (latePass == 0)
+    {
+        representation = 0;
+        if (lodEnabled != 0)
+        {
+            const float4 clip = mul(float4(center, 1.0), viewProjection);
+            const float pixels = 2.0 * radius * projectionScaleY * height
+                / (2.0 * max(clip.w, 0.001));
+            const uint historyIndex = object.metadata.y % capacity;
+            const uint previous = lodEnabled == 2 ? lodHistory[historyIndex] : 0;
+            representation = selectRepresentation(pixels, previous);
+            lodHistory[historyIndex] = representation;
+        }
+        object.metadata.z = representation;
     }
 
     if (occludedByHiZ(center, radius))
@@ -122,16 +161,19 @@ void CSMain(uint3 dispatchId : SV_DispatchThreadID)
                 rejected[rejectedIndex] = object;
                 if (rejectedIndex % 64 == 0) lateDispatch.InterlockedAdd(batchIndex * 32, 1);
             }
-            commands.InterlockedAdd(288 + batchIndex * 4, 1);
+            commands.InterlockedAdd(400 + batchIndex * 4, 1);
         }
         return;
     }
 
     uint outputIndex;
-    commands.InterlockedAdd(commandOffset + 4, 1, outputIndex);
+    const uint outputCommand = commandOffset + representation * 32;
+    commands.InterlockedAdd(outputCommand + 4, 1, outputIndex);
     if (outputIndex < capacity)
     {
-        visible[outputIndex] = object.instance;
-        if (latePass != 0) commands.InterlockedAdd(296 + batchIndex * 4, 1);
+        if (representation == 0) visibleLod0[outputIndex] = object.instance;
+        else if (representation == 1) visibleLod1[outputIndex] = object.instance;
+        else visibleImpostor[outputIndex] = object.instance;
+        if (latePass != 0) commands.InterlockedAdd(408 + batchIndex * 4, 1);
     }
 }

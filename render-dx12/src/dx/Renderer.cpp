@@ -102,6 +102,10 @@ struct SceneConstants {
     XMFLOAT4X4 viewProjection;
     XMFLOAT3 lightDirection;
     float padding = 0;
+    XMFLOAT3 cameraRight;
+    float cameraRightPadding = 0;
+    XMFLOAT3 cameraUp;
+    float cameraUpPadding = 0;
 };
 
 struct GpuMesh {
@@ -154,9 +158,10 @@ GpuMesh uploadMesh(
     return gpu;
 }
 
-ComPtr<ID3DBlob> compileShader(const char* entry, const char* target) {
+ComPtr<ID3DBlob> compileShader(
+    const char* entry, const char* target, const char* sourceName = "instanced.hlsl") {
     namespace fs = std::filesystem;
-    const fs::path source = fs::path("render-dx12/shaders/instanced.hlsl");
+    const fs::path source = fs::path("render-dx12/shaders") / sourceName;
     const fs::path outputDirectory = fs::path("render-dx12/build/shaders");
     fs::create_directories(outputDirectory);
     const fs::path cached = outputDirectory / (std::string(entry) + ".cso");
@@ -214,11 +219,15 @@ struct Renderer::Impl {
     ComPtr<ID3D12RootSignature> rootSignature;
     ComPtr<ID3D12PipelineState> pipeline;
     ComPtr<ID3D12PipelineState> gpuPipeline;
+    ComPtr<ID3D12PipelineState> impostorPipeline;
     ComPtr<ID3D12Resource> constantBuffers[kFrameCount];
     ComPtr<ID3D12Resource> bodyInstanceBuffers[kFrameCount];
     ComPtr<ID3D12Resource> shipInstanceBuffers[kFrameCount];
     GpuMesh sphere;
+    GpuMesh sphereLod;
     GpuMesh ship;
+    GpuMesh shipLod;
+    GpuMesh impostorQuad;
     SkyRenderer sky;
     OverlayRenderer overlay;
     GpuVisibility visibility;
@@ -227,6 +236,7 @@ struct Renderer::Impl {
     RenderCapabilities capabilities{true, true, false, false};
     PipelineMode requestedPipeline = PipelineMode::Auto;
     bool gpuOcclusionRequested = false;
+    bool gpuLodRequested = false;
     CompletedVisibility completedVisibility;
     std::vector<InstanceData> bodies;
     std::vector<InstanceData> ships;
@@ -362,6 +372,13 @@ struct Renderer::Impl {
         description.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
         check(device->CreateGraphicsPipelineState(&description, IID_PPV_ARGS(&gpuPipeline)),
               "Create reversed-Z graphics pipeline");
+        const ComPtr<ID3DBlob> impostorVertex = compileShader("VSImpostor", "vs_5_0", "impostor.hlsl");
+        const ComPtr<ID3DBlob> impostorPixel = compileShader("PSImpostor", "ps_5_0", "impostor.hlsl");
+        description.VS = {impostorVertex->GetBufferPointer(), impostorVertex->GetBufferSize()};
+        description.PS = {impostorPixel->GetBufferPointer(), impostorPixel->GetBufferSize()};
+        description.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        check(device->CreateGraphicsPipelineState(&description, IID_PPV_ARGS(&impostorPipeline)),
+              "Create reversed-Z impostor pipeline");
     }
 
     void initialize(
@@ -370,12 +387,14 @@ struct Renderer::Impl {
         int initialHeight,
         const SkyOptions& skyOptions,
         PipelineMode pipelineMode,
-        bool gpuOcclusion) {
+        bool gpuOcclusion,
+        bool gpuLod) {
         window = hwnd;
         width = std::max(initialWidth, 1);
         height = std::max(initialHeight, 1);
         requestedPipeline = pipelineMode;
         gpuOcclusionRequested = gpuOcclusion;
+        gpuLodRequested = gpuLod;
 #ifdef _DEBUG
         ComPtr<ID3D12Debug> debug;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
@@ -462,7 +481,10 @@ struct Renderer::Impl {
         check(allocators[0]->Reset(), "Reset mesh upload allocator");
         check(commandList->Reset(allocators[0].Get(), nullptr), "Reset mesh upload command list");
         sphere = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createSphere(), meshStaging);
+        sphereLod = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createSphere(12, 6), meshStaging);
         ship = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createShip(), meshStaging);
+        shipLod = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createShipLod(), meshStaging);
+        impostorQuad = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createQuad(), meshStaging);
         check(commandList->Close(), "Close mesh upload command list");
         ID3D12CommandList* uploadLists[] = {commandList.Get()};
         queue->ExecuteCommandLists(1, uploadLists);
@@ -560,6 +582,7 @@ struct Renderer::Impl {
         stats.computeCulling = activePipeline == PipelineMode::Gpu;
         stats.indexedIndirect = activePipeline == PipelineMode::Gpu;
         const bool useGpu = activePipeline == PipelineMode::Gpu;
+        stats.gpuLod = useGpu && requestedPipeline == PipelineMode::Gpu && gpuLodRequested;
         if (useGpu && stats.gpuOcclusion) {
             stats.hiZMipCount = visibility.hiZMipCount();
             stats.hiZWidth = static_cast<std::uint32_t>(width);
@@ -605,6 +628,15 @@ struct Renderer::Impl {
         SceneConstants constants = {};
         DirectX::XMStoreFloat4x4(&constants.viewProjection, viewProjection);
         constants.lightDirection = {-0.45f, -1.0f, -0.3f};
+        const XMMATRIX view = camera.view(target);
+        const DirectX::XMVECTOR rightVector = DirectX::XMVector3Normalize(DirectX::XMVectorSet(
+            DirectX::XMVectorGetX(view.r[0]), DirectX::XMVectorGetX(view.r[1]),
+            DirectX::XMVectorGetX(view.r[2]), 0.0f));
+        const DirectX::XMVECTOR upVector = DirectX::XMVector3Normalize(DirectX::XMVectorSet(
+            DirectX::XMVectorGetY(view.r[0]), DirectX::XMVectorGetY(view.r[1]),
+            DirectX::XMVectorGetY(view.r[2]), 0.0f));
+        DirectX::XMStoreFloat3(&constants.cameraRight, rightVector);
+        DirectX::XMStoreFloat3(&constants.cameraUp, upVector);
         writeBuffer(constantBuffers[frameIndex].Get(), &constants, sizeof(constants));
         commandList->SetGraphicsRootConstantBufferView(
             0, constantBuffers[frameIndex]->GetGPUVirtualAddress());
@@ -748,30 +780,47 @@ struct Renderer::Impl {
                 visibilityFrame.width = static_cast<UINT>(width);
                 visibilityFrame.height = static_cast<UINT>(height);
                 visibilityFrame.occlusionEnabled = stats.gpuOcclusion && allowPreviousDepth;
+                visibilityFrame.lodEnabled = stats.gpuLod;
                 visibilityFrame.batches[0] = {
-                    static_cast<UINT>(gpuBodies.size()), sphere.indexCount, 0};
+                    static_cast<UINT>(gpuBodies.size()), sphere.indexCount, 0,
+                    sphereLod.indexCount, impostorQuad.indexCount};
                 visibilityFrame.batches[1] = {
-                    static_cast<UINT>(gpuShips.size()), ship.indexCount, 32};
+                    static_cast<UINT>(gpuShips.size()), ship.indexCount, 96,
+                    shipLod.indexCount, impostorQuad.indexCount};
                 profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                 visibility.record(commandList.Get(), visibilityFrame);
                 profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                 commandList->SetPipelineState(gpuPipeline.Get());
 
-                auto drawIndirect = [&](const GpuMesh& mesh, UINT batch, bool submitted, bool late = false) {
+                auto drawIndirect = [&](const GpuMesh& mesh, UINT batch, bool submitted,
+                                        bool late, UINT representation) {
                     if (!submitted) return;
+                    commandList->SetPipelineState(
+                        representation == 2 ? impostorPipeline.Get() : gpuPipeline.Get());
                     D3D12_VERTEX_BUFFER_VIEW views[2] = {};
                     views[0] = mesh.vertexView;
-                    views[1].BufferLocation = visibility.visibleBuffer(frameIndex, batch)->GetGPUVirtualAddress();
+                    views[1].BufferLocation = visibility.visibleBuffer(
+                        frameIndex, batch, representation)->GetGPUVirtualAddress();
                     views[1].SizeInBytes = kMaxInstances * sizeof(InstanceData);
                     views[1].StrideInBytes = sizeof(InstanceData);
                     commandList->IASetVertexBuffers(0, 2, views);
                     commandList->IASetIndexBuffer(&mesh.indexView);
-                    visibility.draw(commandList.Get(), frameIndex, batch, late);
+                    visibility.draw(commandList.Get(), frameIndex, batch, late, representation);
                     ++stats.indirectCommands;
                 };
+                auto drawRepresentations = [&](UINT batch, bool late) {
+                    const bool submitted = batch == 0 ? !gpuBodies.empty() : !gpuShips.empty();
+                    const std::array<const GpuMesh*, 3> meshes = batch == 0
+                        ? std::array<const GpuMesh*, 3>{&sphere, &sphereLod, &impostorQuad}
+                        : std::array<const GpuMesh*, 3>{&ship, &shipLod, &impostorQuad};
+                    const UINT representationCount = stats.gpuLod ? kRenderRepresentationCount : 1u;
+                    for (UINT representation = 0; representation < representationCount; ++representation) {
+                        drawIndirect(*meshes[representation], batch, submitted, late, representation);
+                    }
+                };
                 profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
-                drawIndirect(sphere, 0, !gpuBodies.empty());
-                drawIndirect(ship, 1, !gpuShips.empty());
+                drawRepresentations(0, false);
+                drawRepresentations(1, false);
                 profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
                 if (stats.gpuOcclusion) {
                     profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::HiZEarly);
@@ -782,8 +831,8 @@ struct Renderer::Impl {
                     profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::LateCull);
                     commandList->SetPipelineState(gpuPipeline.Get());
                     profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::LateDraw);
-                    drawIndirect(sphere, 0, !gpuBodies.empty(), true);
-                    drawIndirect(ship, 1, !gpuShips.empty(), true);
+                    drawRepresentations(0, true);
+                    drawRepresentations(1, true);
                     profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::LateDraw);
                     profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::HiZLate);
                     visibility.recordBuildHiZ(commandList.Get(), frameIndex);
@@ -799,6 +848,9 @@ struct Renderer::Impl {
                 stats.drawSubmissions = stats.indirectCommands;
                 stats.drawnInstances = completedVisibility.drawnInstances;
                 stats.drawnTriangles = completedVisibility.drawnTriangles;
+                stats.lod0Instances = completedVisibility.lod0Instances;
+                stats.lod1Instances = completedVisibility.lod1Instances;
+                stats.impostorInstances = completedVisibility.impostorInstances;
                 stats.frustumCulled = completedVisibility.frustumCulled;
                 stats.distanceCulled = completedVisibility.distanceCulled;
                 stats.occlusionCulled = completedVisibility.occlusionCulled;
@@ -887,8 +939,9 @@ void Renderer::initialize(
     int height,
     const SkyOptions& skyOptions,
     PipelineMode requestedPipeline,
-    bool gpuOcclusion) {
-    impl_->initialize(window, width, height, skyOptions, requestedPipeline, gpuOcclusion);
+    bool gpuOcclusion,
+    bool gpuLod) {
+    impl_->initialize(window, width, height, skyOptions, requestedPipeline, gpuOcclusion, gpuLod);
 }
 void Renderer::resize(int width, int height) { impl_->resize(width, height); }
 RenderFrameStats Renderer::render(

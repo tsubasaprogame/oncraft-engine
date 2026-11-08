@@ -8,6 +8,7 @@
 #include <wrl.h>
 
 #include "render/InstanceData.h"
+#include "render/LodSelection.h"
 #include "render/Visibility.h"
 
 constexpr UINT kVisibilityFrameCount = 2;
@@ -27,6 +28,8 @@ struct GpuBatch {
     UINT objectCount = 0;
     UINT indexCount = 0;
     UINT commandOffset = 0;
+    UINT lod1IndexCount = 0;
+    UINT impostorIndexCount = 0;
 };
 
 struct GpuVisibilityFrame {
@@ -39,6 +42,7 @@ struct GpuVisibilityFrame {
     UINT width = 1;
     UINT height = 1;
     bool occlusionEnabled = false;
+    bool lodEnabled = false;
     std::array<GpuBatch, kVisibilityBatchCount> batches = {};
 };
 
@@ -52,6 +56,9 @@ struct CompletedVisibility {
     std::uint32_t lateRestored = 0;
     std::uint32_t overflow = 0;
     std::uint32_t readbackAge = 0;
+    std::uint32_t lod0Instances = 0;
+    std::uint32_t lod1Instances = 0;
+    std::uint32_t impostorInstances = 0;
 };
 
 class GpuVisibility {
@@ -61,13 +68,16 @@ public:
     void invalidateHistory();
     void upload(UINT slot, UINT batch, const GpuObject* objects, UINT count, std::uint32_t overflow);
     void record(ID3D12GraphicsCommandList* commandList, const GpuVisibilityFrame& frame);
-    void draw(ID3D12GraphicsCommandList* commandList, UINT slot, UINT batch, bool late = false) const;
+    void draw(ID3D12GraphicsCommandList* commandList, UINT slot, UINT batch,
+        bool late = false, UINT representation = 0) const;
     void recordBuildHiZ(ID3D12GraphicsCommandList* commandList, UINT slot);
     void recordLate(ID3D12GraphicsCommandList* commandList, const GpuVisibilityFrame& frame);
     void copyCompleted(ID3D12GraphicsCommandList* commandList, UINT slot, bool occlusionActive);
     CompletedVisibility readCompleted(UINT slot);
 
-    ID3D12Resource* visibleBuffer(UINT slot, UINT batch) const { return visible_[slot][batch].Get(); }
+    ID3D12Resource* visibleBuffer(UINT slot, UINT batch, UINT representation = 0) const {
+        return visible_[slot][batch][representation].Get();
+    }
     UINT capacity() const { return capacity_; }
     UINT hiZMipCount() const { return hiZMipCount_; }
 
@@ -82,19 +92,19 @@ private:
         UINT objectCount;
         UINT capacity;
         UINT commandOffset;
-        UINT indexCount;
-        UINT bodyCount;
-        UINT shipCount;
         UINT bodyIndexCount;
+        UINT bodyLod1IndexCount;
+        UINT bodyImpostorIndexCount;
         UINT shipIndexCount;
+        UINT shipLod1IndexCount;
+        UINT shipImpostorIndexCount;
         UINT width;
         UINT height;
         UINT occlusionEnabled;
         UINT latePass;
         UINT rejectedCountOffset;
-        UINT earlyCountOffset;
         UINT hiZMipCount;
-        UINT padding;
+        UINT lodEnabled;
     };
     static_assert(sizeof(VisibilityConstants) == 256, "Visibility constants must be 256 bytes");
 
@@ -113,6 +123,7 @@ private:
     std::array<std::uint64_t, kVisibilityFrameCount> slotSerials_ = {};
     std::array<std::uint32_t, kVisibilityFrameCount> slotOverflow_ = {};
     std::array<bool, kVisibilityFrameCount> slotSubmitted_ = {};
+    bool lodHistoryValid_[kVisibilityFrameCount][kVisibilityBatchCount] = {};
     Microsoft::WRL::ComPtr<ID3D12RootSignature> rootSignature_;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> hiZCopyRootSignature_;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> hiZReduceRootSignature_;
@@ -127,7 +138,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> hiZ_;
     Microsoft::WRL::ComPtr<ID3D12Resource> objects_[kVisibilityFrameCount][kVisibilityBatchCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> rejected_[kVisibilityFrameCount][kVisibilityBatchCount];
-    Microsoft::WRL::ComPtr<ID3D12Resource> visible_[kVisibilityFrameCount][kVisibilityBatchCount];
+    Microsoft::WRL::ComPtr<ID3D12Resource> visible_[kVisibilityFrameCount][kVisibilityBatchCount][kRenderRepresentationCount];
+    Microsoft::WRL::ComPtr<ID3D12Resource> lodHistory_[kVisibilityFrameCount][kVisibilityBatchCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> commands_[kVisibilityFrameCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> dispatchCommands_[kVisibilityFrameCount];
     Microsoft::WRL::ComPtr<ID3D12Resource> readback_[kVisibilityFrameCount];

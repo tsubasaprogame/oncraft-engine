@@ -487,6 +487,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     float cameraDistance = 0.0f;
     PipelineMode requestedPipeline = PipelineMode::Auto;
     bool gpuOcclusion = false;
+    bool gpuLod = false;
     std::filesystem::path benchmarkOutput;
     SkyOptions skyOptions;
 
@@ -545,6 +546,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             else if (value == L"off") gpuOcclusion = false;
             else {
                 fprintf(stderr, "Unknown --gpu-occlusion; expected on or off\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
+        } else if (wcscmp(argv[index], L"--gpu-lod") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"on") gpuLod = true;
+            else if (value == L"off") gpuLod = false;
+            else {
+                fprintf(stderr, "Unknown --gpu-lod; expected on or off\n");
                 if (argv) LocalFree(argv);
                 return 2;
             }
@@ -610,7 +620,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     WindowState state;
     state.renderer = &renderer;
     try {
-        renderer.initialize(window, windowWidth, windowHeight, skyOptions, requestedPipeline, gpuOcclusion);
+        renderer.initialize(
+            window, windowWidth, windowHeight, skyOptions, requestedPipeline, gpuOcclusion, gpuLod);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -891,6 +902,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.occlusionCulled, lastFrameStats.lateRestored,
                     lastFrameStats.overflow, lastFrameStats.indirectCommands,
                     lastFrameStats.readbackAge);
+                fprintf(report, "LOD enabled=%d lod0=%u lod1=%u impostor=%u\n",
+                    lastFrameStats.gpuLod ? 1 : 0, lastFrameStats.lod0Instances,
+                    lastFrameStats.lod1Instances, lastFrameStats.impostorInstances);
                 if (lastFrameStats.hiZMipCount > 0) {
                     fprintf(report, "HIZ width=%u height=%u mips=%u reduction=MIN odd_edges=1 late_dispatch=INDIRECT\n",
                         lastFrameStats.hiZWidth, lastFrameStats.hiZHeight, lastFrameStats.hiZMipCount);
@@ -950,6 +964,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"readback_age\": %u,\n"
                     "  \"uploaded_instances\": %u,\n"
                     "  \"instance_capacity\": %u,\n"
+                    "  \"gpu_lod\": %s,\n"
+                    "  \"lod0_instances\": %u,\n"
+                    "  \"lod1_instances\": %u,\n"
+                    "  \"impostor_instances\": %u,\n"
                     "  \"synchronous_readback\": false\n"
                     "}\n",
                     pipelineName, reportedFrames, framesRendered, warmupSeconds, benchmarkSeconds,
@@ -963,7 +981,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.distanceCulled, lastFrameStats.occlusionCulled,
                     lastFrameStats.lateRestored, peakLateRestored, lastFrameStats.overflow,
                     lastFrameStats.indirectCommands, lastFrameStats.readbackAge,
-                    lastFrameStats.uploadedInstances, lastFrameStats.instanceCapacity);
+                    lastFrameStats.uploadedInstances, lastFrameStats.instanceCapacity,
+                    lastFrameStats.gpuLod ? "true" : "false", lastFrameStats.lod0Instances,
+                    lastFrameStats.lod1Instances, lastFrameStats.impostorInstances);
                 fclose(benchmark);
             }
         }

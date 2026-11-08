@@ -32,7 +32,8 @@ public:
         int height,
         const SkyOptions& skyOptions = {},
         PipelineMode requestedPipeline = PipelineMode::Auto,
-        bool gpuOcclusion = false);
+        bool gpuOcclusion = false,
+        bool gpuLod = false);
     void resize(int width, int height);
     RenderFrameStats render(
         const Snapshot* snapshot,

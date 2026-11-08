@@ -9,19 +9,19 @@ cbuffer VisibilityConstants : register(b0)
     uint objectCount;
     uint capacity;
     uint commandOffset;
-    uint indexCount;
-    uint bodyCount;
-    uint shipCount;
     uint bodyIndexCount;
+    uint bodyLod1IndexCount;
+    uint bodyImpostorIndexCount;
     uint shipIndexCount;
+    uint shipLod1IndexCount;
+    uint shipImpostorIndexCount;
     uint width;
     uint height;
     uint occlusionEnabled;
     uint latePass;
     uint rejectedCountOffset;
-    uint earlyCountOffset;
     uint hiZMipCount;
-    uint padding;
+    uint lodEnabled;
 };
 
 RWByteAddressBuffer commands : register(u1);
@@ -44,14 +44,22 @@ void CSMain(uint3 dispatchId : SV_DispatchThreadID)
 {
     if (dispatchId.x != 0) return;
     resetDraw(0, bodyIndexCount);
-    resetDraw(32, shipIndexCount);
-    resetDraw(128, bodyIndexCount);
-    resetDraw(160, shipIndexCount);
+    resetDraw(32, bodyLod1IndexCount);
+    resetDraw(64, bodyImpostorIndexCount);
+    resetDraw(96, shipIndexCount);
+    resetDraw(128, shipLod1IndexCount);
+    resetDraw(160, shipImpostorIndexCount);
+    resetDraw(192, bodyIndexCount);
+    resetDraw(224, bodyLod1IndexCount);
+    resetDraw(256, bodyImpostorIndexCount);
+    resetDraw(288, shipIndexCount);
+    resetDraw(320, shipLod1IndexCount);
+    resetDraw(352, shipImpostorIndexCount);
     lateDispatch.Store(0, 0);
     lateDispatch.Store(4, 1);
     lateDispatch.Store(8, 1);
     lateDispatch.Store(32, 0);
     lateDispatch.Store(36, 1);
     lateDispatch.Store(40, 1);
-    for (uint offset = 256; offset < 512; offset += 4) commands.Store(offset, 0);
+    for (uint offset = 384; offset < 512; offset += 4) commands.Store(offset, 0);
 }

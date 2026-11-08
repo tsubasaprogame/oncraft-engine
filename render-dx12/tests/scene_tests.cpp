@@ -62,6 +62,32 @@ void testMeshFactoryPortsKotlinGeometry() {
     expect(rejected, "sphere must reject fewer than three segments");
 }
 
+void testReducedMeshesAndImpostorQuad() {
+    const Mesh fullShip = MeshFactory::createShip();
+    const Mesh reducedShip = MeshFactory::createShipLod();
+    expect(!reducedShip.vertices.empty(), "reduced ship must contain vertices");
+    expect(reducedShip.indices.size() < fullShip.indices.size(), "reduced ship must use fewer indices");
+    expect(reducedShip.indices.size() % 3 == 0, "reduced ship must contain triangles");
+    for (const MeshVertex& vertex : reducedShip.vertices) {
+        const float length = std::sqrt(
+            vertex.normal.x * vertex.normal.x + vertex.normal.y * vertex.normal.y +
+            vertex.normal.z * vertex.normal.z);
+        expectNear(length, 1.0, 1e-5, "reduced ship normals must be unit length");
+    }
+    for (const std::uint32_t index : reducedShip.indices) {
+        expect(index < reducedShip.vertices.size(), "reduced ship index must be valid");
+    }
+
+    const Mesh quad = MeshFactory::createQuad();
+    expect(quad.vertices.size() == 4, "impostor quad must have four vertices");
+    expect(quad.indices.size() == 6, "impostor quad must have two triangles");
+    for (const MeshVertex& vertex : quad.vertices) {
+        expect(std::abs(vertex.position.x) == 0.5f && std::abs(vertex.position.y) == 0.5f,
+               "impostor quad must span XY -0.5 to 0.5");
+        expectNear(vertex.position.z, 0.0, 0.0, "impostor quad must be flat");
+    }
+}
+
 Snapshot makeSnapshot(const char* system, long long sequence, double x, double heading) {
     Snapshot snapshot;
     snapshot.systemId = system;
@@ -256,6 +282,7 @@ void testReversedDepthAndSnapshotOrigin() {
 int main() {
     try {
         testMeshFactoryPortsKotlinGeometry();
+        testReducedMeshesAndImpostorQuad();
         testInterpolatorMatchesKotlinRules();
         testSnapshotLocationJson();
         testFullSnapshotJson();
@@ -263,7 +290,7 @@ int main() {
         testCameraMatchesOpenGlHandedness();
         testRenderOriginRetainsPrecision();
         testReversedDepthAndSnapshotOrigin();
-        std::cout << "scene_tests: 8 passed\n";
+        std::cout << "scene_tests: 9 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "scene_tests: FAIL: " << error.what() << '\n';

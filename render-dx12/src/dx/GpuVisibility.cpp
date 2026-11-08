@@ -149,7 +149,7 @@ ComPtr<ID3D12RootSignature> createRootSignature(ID3D12Device* device, D3D12_ROOT
 void GpuVisibility::initialize(ID3D12Device* device, UINT capacity) {
     capacity_ = capacity;
     descriptorSize_ = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    D3D12_ROOT_PARAMETER parameters[7] = {};
+    D3D12_ROOT_PARAMETER parameters[10] = {};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     parameters[0].Descriptor.ShaderRegister = 0;
     parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -170,6 +170,11 @@ void GpuVisibility::initialize(ID3D12Device* device, UINT capacity) {
     parameters[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     const auto hiZRange = descriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1);
     descriptorTable(parameters[6], hiZRange);
+    for (UINT index = 7; index < 10; ++index) {
+        parameters[index].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+        parameters[index].Descriptor.ShaderRegister = index - 3;
+        parameters[index].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
     D3D12_STATIC_SAMPLER_DESC sampler = {};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
     sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -178,7 +183,7 @@ void GpuVisibility::initialize(ID3D12Device* device, UINT capacity) {
     sampler.ShaderRegister = 0;
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     D3D12_ROOT_SIGNATURE_DESC rootDescription = {};
-    rootDescription.NumParameters = 7;
+    rootDescription.NumParameters = 10;
     rootDescription.pParameters = parameters;
     rootDescription.NumStaticSamplers = 1;
     rootDescription.pStaticSamplers = &sampler;
@@ -246,8 +251,13 @@ void GpuVisibility::initialize(ID3D12Device* device, UINT capacity) {
             rejected_[slot][batch] = createBuffer(
                 device, D3D12_HEAP_TYPE_DEFAULT, sizeof(GpuObject) * capacity_,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            visible_[slot][batch] = createBuffer(
-                device, D3D12_HEAP_TYPE_DEFAULT, sizeof(InstanceData) * capacity_,
+            for (UINT representation = 0; representation < kRenderRepresentationCount; ++representation) {
+                visible_[slot][batch][representation] = createBuffer(
+                    device, D3D12_HEAP_TYPE_DEFAULT, sizeof(InstanceData) * capacity_,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            }
+            lodHistory_[slot][batch] = createBuffer(
+                device, D3D12_HEAP_TYPE_DEFAULT, sizeof(std::uint32_t) * capacity_,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         }
         commands_[slot] = createBuffer(
@@ -340,11 +350,14 @@ void GpuVisibility::setBatchRoots(
     commandList->SetComputeRootConstantBufferView(
         0, constants_[slot]->GetGPUVirtualAddress() + constantIndex * 256);
     commandList->SetComputeRootShaderResourceView(1, objects_[slot][batch]->GetGPUVirtualAddress());
-    commandList->SetComputeRootUnorderedAccessView(2, visible_[slot][batch]->GetGPUVirtualAddress());
+    commandList->SetComputeRootUnorderedAccessView(2, visible_[slot][batch][0]->GetGPUVirtualAddress());
     commandList->SetComputeRootUnorderedAccessView(3, commands_[slot]->GetGPUVirtualAddress());
     commandList->SetComputeRootUnorderedAccessView(4, rejected_[slot][batch]->GetGPUVirtualAddress());
     commandList->SetComputeRootUnorderedAccessView(5, dispatchCommands_[slot]->GetGPUVirtualAddress());
     commandList->SetComputeRootDescriptorTable(6, gpuDescriptor(1));
+    commandList->SetComputeRootUnorderedAccessView(7, visible_[slot][batch][1]->GetGPUVirtualAddress());
+    commandList->SetComputeRootUnorderedAccessView(8, visible_[slot][batch][2]->GetGPUVirtualAddress());
+    commandList->SetComputeRootUnorderedAccessView(9, lodHistory_[slot][batch]->GetGPUVirtualAddress());
 }
 
 void GpuVisibility::record(ID3D12GraphicsCommandList* commandList, const GpuVisibilityFrame& frame) {
@@ -357,8 +370,10 @@ void GpuVisibility::record(ID3D12GraphicsCommandList* commandList, const GpuVisi
         transition(commandList, dispatchCommands_[slot].Get(),
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         for (UINT batch = 0; batch < kVisibilityBatchCount; ++batch) {
-            transition(commandList, visible_[slot][batch].Get(),
-                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            for (UINT representation = 0; representation < kRenderRepresentationCount; ++representation) {
+                transition(commandList, visible_[slot][batch][representation].Get(),
+                    D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
         }
     }
 
@@ -371,10 +386,12 @@ void GpuVisibility::record(ID3D12GraphicsCommandList* commandList, const GpuVisi
     constants.forward = frame.forward;
     constants.projectionScaleY = frame.projectionScaleY;
     constants.capacity = capacity_;
-    constants.bodyCount = frame.batches[0].objectCount;
-    constants.shipCount = frame.batches[1].objectCount;
     constants.bodyIndexCount = frame.batches[0].indexCount;
+    constants.bodyLod1IndexCount = frame.batches[0].lod1IndexCount;
+    constants.bodyImpostorIndexCount = frame.batches[0].impostorIndexCount;
     constants.shipIndexCount = frame.batches[1].indexCount;
+    constants.shipLod1IndexCount = frame.batches[1].lod1IndexCount;
+    constants.shipImpostorIndexCount = frame.batches[1].impostorIndexCount;
     constants.width = frame.width;
     constants.height = frame.height;
     constants.occlusionEnabled = frame.occlusionEnabled && historyValid_ ? 1u : 0u;
@@ -394,12 +411,15 @@ void GpuVisibility::record(ID3D12GraphicsCommandList* commandList, const GpuVisi
         const auto& source = frame.batches[batch];
         constants.objectCount = source.objectCount;
         constants.commandOffset = source.commandOffset;
-        constants.indexCount = source.indexCount;
-        constants.rejectedCountOffset = 304 + batch * 4;
+        constants.rejectedCountOffset = 496 + batch * 4;
+        constants.lodEnabled = frame.lodEnabled ? (lodHistoryValid_[slot][batch] ? 2u : 1u) : 0u;
         writeConstants(slot, batch + 1, constants);
         setBatchRoots(commandList, slot, batch, batch + 1, false);
         commandList->SetPipelineState(cullPipeline_.Get());
-        if (source.objectCount > 0) commandList->Dispatch((source.objectCount + 63) / 64, 1, 1);
+        if (source.objectCount > 0) {
+            commandList->Dispatch((source.objectCount + 63) / 64, 1, 1);
+            if (frame.lodEnabled) lodHistoryValid_[slot][batch] = true;
+        }
     }
     uavBarrier(commandList, commands_[slot].Get());
     uavBarrier(commandList, dispatchCommands_[slot].Get());
@@ -409,17 +429,20 @@ void GpuVisibility::record(ID3D12GraphicsCommandList* commandList, const GpuVisi
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     for (UINT batch = 0; batch < kVisibilityBatchCount; ++batch) {
         uavBarrier(commandList, rejected_[slot][batch].Get());
-        transition(commandList, visible_[slot][batch].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        for (UINT representation = 0; representation < kRenderRepresentationCount; ++representation) {
+            transition(commandList, visible_[slot][batch][representation].Get(),
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        }
     }
     slotSubmitted_[slot] = true;
 }
 
 void GpuVisibility::draw(
-    ID3D12GraphicsCommandList* commandList, UINT slot, UINT batch, bool late) const {
-    if (slot >= kVisibilityFrameCount || batch >= kVisibilityBatchCount) return;
-    commandList->ExecuteIndirect(
-        commandSignature_.Get(), 1, commands_[slot].Get(), (late ? 128 : 0) + batch * 32, nullptr, 0);
+    ID3D12GraphicsCommandList* commandList, UINT slot, UINT batch, bool late, UINT representation) const {
+    if (slot >= kVisibilityFrameCount || batch >= kVisibilityBatchCount ||
+        representation >= kRenderRepresentationCount) return;
+    const UINT offset = (late ? 192u : 0u) + batch * 96u + representation * 32u;
+    commandList->ExecuteIndirect(commandSignature_.Get(), 1, commands_[slot].Get(), offset, nullptr, 0);
 }
 
 void GpuVisibility::recordBuildHiZ(ID3D12GraphicsCommandList* commandList, UINT slot) {
@@ -497,14 +520,15 @@ void GpuVisibility::recordLate(ID3D12GraphicsCommandList* commandList, const Gpu
     transition(commandList, commands_[slot].Get(),
         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     for (UINT batch = 0; batch < kVisibilityBatchCount; ++batch) {
-        transition(commandList, visible_[slot][batch].Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        for (UINT representation = 0; representation < kRenderRepresentationCount; ++representation) {
+            transition(commandList, visible_[slot][batch][representation].Get(),
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
     }
     for (UINT batch = 0; batch < kVisibilityBatchCount; ++batch) {
         constants.objectCount = capacity_;
-        constants.commandOffset = 128 + batch * 32;
-        constants.rejectedCountOffset = 304 + batch * 4;
-        constants.earlyCountOffset = batch * 32 + 4;
+        constants.commandOffset = 192 + batch * 96;
+        constants.rejectedCountOffset = 496 + batch * 4;
         const UINT constantIndex = 20 + batch;
         writeConstants(slot, constantIndex, constants);
         setBatchRoots(commandList, slot, batch, constantIndex, true);
@@ -517,8 +541,10 @@ void GpuVisibility::recordLate(ID3D12GraphicsCommandList* commandList, const Gpu
     transition(commandList, commands_[slot].Get(),
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     for (UINT batch = 0; batch < kVisibilityBatchCount; ++batch) {
-        transition(commandList, visible_[slot][batch].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        for (UINT representation = 0; representation < kRenderRepresentationCount; ++representation) {
+            transition(commandList, visible_[slot][batch][representation].Get(),
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        }
     }
 }
 
@@ -545,15 +571,23 @@ CompletedVisibility GpuVisibility::readCompleted(UINT slot) {
         std::memcpy(&value, bytes + offset, sizeof(value));
         return value;
     };
-    const UINT bodyCount = readUint(4) + readUint(132);
-    const UINT shipCount = readUint(36) + readUint(164);
-    result.drawnInstances = bodyCount + shipCount;
-    result.drawnTriangles = static_cast<std::uint64_t>(bodyCount) * readUint(0) / 3 +
-        static_cast<std::uint64_t>(shipCount) * readUint(32) / 3;
-    result.frustumCulled = readUint(264) + readUint(268);
-    result.distanceCulled = readUint(272) + readUint(276);
-    result.lateRestored = readUint(296) + readUint(300);
-    const UINT rejected = readUint(304) + readUint(308);
+    for (UINT late = 0; late < 2; ++late) {
+        for (UINT batch = 0; batch < kVisibilityBatchCount; ++batch) {
+            for (UINT representation = 0; representation < kRenderRepresentationCount; ++representation) {
+                const UINT offset = late * 192 + batch * 96 + representation * 32;
+                const UINT count = readUint(offset + 4);
+                result.drawnInstances += count;
+                result.drawnTriangles += static_cast<std::uint64_t>(count) * readUint(offset) / 3;
+                if (representation == 0) result.lod0Instances += count;
+                else if (representation == 1) result.lod1Instances += count;
+                else result.impostorInstances += count;
+            }
+        }
+    }
+    result.frustumCulled = readUint(384) + readUint(388);
+    result.distanceCulled = readUint(392) + readUint(396);
+    result.lateRestored = readUint(408) + readUint(412);
+    const UINT rejected = readUint(496) + readUint(500);
     result.occlusionCulled = rejected > result.lateRestored ? rejected - result.lateRestored : 0;
     result.overflow = slotOverflow_[slot];
     result.readbackAge = static_cast<std::uint32_t>(submittedSerial_ - completedSerial);
