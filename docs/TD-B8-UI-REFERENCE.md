@@ -29,6 +29,8 @@
 
 ## Открытие
 
-Эталон доступен по адресу:
+В dev-режиме эталон доступен по корневому адресу:
 
-`http://localhost:3000/city-command-center-v8.html`
+`http://localhost:7100/`
+
+Прямой путь `/prototypes/city-command-center-v8.html` сохраняется. Прежний React demo открывается через `/?hud=react`, живой клиент игрового моста — через `/?runtime=live` или production-лаунчер.
