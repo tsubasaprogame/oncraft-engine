@@ -459,6 +459,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     long long demoTick = 30;
     float cameraYaw = 0.6f;
     float cameraHeightFactor = 0.7f;
+    float cameraDistance = 0.0f;
     SkyOptions skyOptions;
 
     int argc = 0;
@@ -489,6 +490,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             cameraYaw = static_cast<float>(wcstod(argv[++index], nullptr));
         } else if (wcscmp(argv[index], L"--camera-height-factor") == 0 && index + 1 < argc) {
             cameraHeightFactor = static_cast<float>(wcstod(argv[++index], nullptr));
+        } else if (wcscmp(argv[index], L"--camera-distance") == 0 && index + 1 < argc) {
+            cameraDistance = static_cast<float>(wcstod(argv[++index], nullptr));
         } else if (wcscmp(argv[index], L"--light-theme") == 0) {
             lightTheme = true;
         } else if (wcscmp(argv[index], L"--no-audio") == 0) {
@@ -552,6 +555,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         VolleyTimeline volleyTimeline;
         CombatDestructionTimeline destructionTimeline;
         if (demo) camera.distance = demoScene == "combat" ? 90.0f : 25.0f;
+        if (cameraDistance > 0.0f) camera.distance = cameraDistance;
         camera.yaw = cameraYaw;
         camera.heightFactor = cameraHeightFactor;
         state.client = client.get();

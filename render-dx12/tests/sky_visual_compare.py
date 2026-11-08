@@ -40,12 +40,14 @@ def capture_dx12(
     yaw: float,
     height_factor: float,
     output: Path,
+    distance: float = 25.0,
 ) -> Image.Image:
     command = [
         str(EXE), "--demo-scene", "sky", "--no-audio",
         "--sky-mode", mode, "--sky-quality", quality,
         "--demo-tick", str(tick), "--camera-yaw", str(yaw),
         "--camera-height-factor", str(height_factor),
+        "--camera-distance", str(distance),
     ]
     if profile:
         command += ["--sky-profile", str(profile.resolve())]

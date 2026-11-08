@@ -1,28 +1,64 @@
-# LAYERED: RGB + depth-небо
+# LAYERED: пространственное многослойное небо
 
-`LAYERED` — экспериментальный opt-in режим фона. Он дополняет существующие режимы, не заменяя их:
+`LAYERED` — opt-in режим фона с четырьмя независимыми слоями туманности, пространственными звёздами и отдельной галактикой. Существующие режимы сохранены:
 
-- `PROCEDURAL` — текущий шейдерный вариант без внешней панорамы;
+- `PROCEDURAL` — прежний шейдерный вариант без внешних текстур, включая его старые `nebulaLayers`, `starLayers` и `galaxy`;
 - `TEXTURE` — минимальная графика с исходной панорамой;
-- `LAYERED` — бесшовная RGB-панорама, карта глубины, стабильные звёзды и галактика.
+- `LAYERED` — пять текстур, независимые глубина/движение слоёв, звёзды внутри эмиссии туманности и галактика с прозрачным краем.
 
-Это первый одиночный RGB+depth-прототип, а не финальная многослойная композиция.
+Старые `starLayer(...)` и аналитическая `spiralGalaxy(...)` из `LAYERED` удалены, а не скрыты настройкой. Они по-прежнему используются только в `PROCEDURAL`.
 
-## Ресурсы
+## Ресурсы и генерация
 
-Оригинальные ресурсы генерируются локально без нейросети и стороннего кода:
+Оригинальные ресурсы генерируются локально без нейросети и стороннего шейдерного кода:
 
 ```bash
-python tools/skyforge.py --output render-lwjgl/src/main/resources/render/layered --width 2048 --height 1024 --seed 1337
+python tools/skyforge.py --output render-lwjgl/src/main/resources/render/layered --width 2048 --height 1024 --seed 1337 --galaxy-size 1024
 ```
 
-Генератор создаёт:
+Затем все PNG и `manifest.json` копируются без изменений в `render-dx12/assets/render/layered/`.
 
-- `layered-color.png` — 8-bit RGB equirectangular-панораму;
-- `layered-depth.png` — 8-bit grayscale карту относительной глубины;
-- `manifest.json` — размеры, seed и SHA-256 обоих PNG.
+Runtime загружает пять обязательных ресурсов в фиксированные texture units / SRV slots:
 
-Те же три файла без изменений находятся в `render-dx12/assets/render/layered/`. Звёзды в панораму не запекаются. Python, NumPy и Pillow нужны только для повторной генерации, а не для запуска игры.
+| Unit / slot | Файл | Назначение | Смешивание по умолчанию |
+|---|---|---|---|
+| `0 / t0` | `far-haze.png` | дальняя дымка | alpha |
+| `1 / t1` | `main-emission.png` | основная эмиссия и распределение звёзд | additive |
+| `2 / t2` | `dust.png` | пыль | alpha |
+| `3 / t3` | `near-filaments.png` | ближние волокна | additive |
+| `4 / t4` | `galaxy.png` | отдельная RGBA-галактика | additive |
+
+Все четыре панорамы имеют размер `2048 × 1024`, галактика — `1024 × 1024`. PNG содержат straight alpha; premultiply выполняется в шейдере. Галактика обязательна, только если её объект включён. Отсутствие обязательного ресурса выводит диагностику и отключает неполный кадр, без скрытой подмены.
+
+`layered-color.png` и `layered-depth.png` сохранены как артефакты первого прототипа только для сравнения; текущий runtime их не использует. `manifest.json` содержит размеры, seed и SHA-256 всех семи PNG.
+
+Python, NumPy и Pillow нужны только для повторной генерации, не для запуска игры.
+
+## Настройка `layeredSky`
+
+Оба `render/sky-profile.json` содержат одинаковую независимую секцию `layeredSky`. Она не изменяет настройки `PROCEDURAL`.
+
+Для каждого из четырёх элементов `layers` задаются:
+
+- `enabled`, `depth`, `opacity`;
+- `rotationDegreesPerSecond` и трёхкомпонентный `driftPerSecond`;
+- `blend`: `alpha` или `additive`.
+
+Для трёх элементов `stars` задаются `density`, `size`, `brightness`, `depth`, собственные вращение/дрейф и `seedOffset`. Звёзды используют мировое направление и смещение позиции камеры, делённое на глубину; углы камеры и `viewForward` не смещают их пространственную решётку. `fwidth` и energy preservation уменьшают мерцание. Плотность возрастает вместе с alpha основной эмиссии.
+
+У `galaxy` настраиваются unit-вектор `center`, `depth`, `angularSizeDegrees`, `tiltDegrees`, `rollDegrees`, `opacity`, вращение и дрейф.
+
+Порядок вычисляется от дальнего к ближнему по уникальным глубинам включённых объектов:
+
+| ID | Объект | Глубина по умолчанию |
+|---|---|---|
+| `0` | галактика | `24` |
+| `1…3` | дальние / средние / ближние звёзды | `20 / 9 / 3` |
+| `4…7` | дымка / эмиссия / пыль / волокна | `12 / 7 / 4 / 2` |
+
+Порядок по умолчанию: `[0, 1, 4, 2, 5, 6, 3, 7]`. Одинаковые глубины включённых объектов, нечисловые значения, неизвестный blend и ненормированный центр галактики отклоняются с ошибкой `layeredSky`.
+
+`animationSpeed = 0` останавливает внутреннее движение всех объектов. `parallaxStrength = 0` полностью отключает смещение от перемещения камеры. Вращение камеры на месте продолжает обычным образом менять видимое направление.
 
 ## Запуск
 
@@ -32,19 +68,18 @@ DX12:
 render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene sky --sky-mode layered --no-audio
 ```
 
-OpenGL принимает системное свойство `oncraft.render.skyMode=layered`. Обычное значение по умолчанию остаётся `procedural`.
-
-Профиль `sky-profile.json` управляет палитрой звёзд и галактики, интенсивностью, `parallaxStrength` и `animationSpeed`. Нулевой `parallaxStrength` отключает смещение по карте глубины; нулевой `animationSpeed` останавливает дрейф. Вращение камеры без изменения её положения не создаёт depth-параллакс.
+OpenGL принимает системное свойство `oncraft.render.skyMode=layered`. Значение по умолчанию остаётся `procedural`.
 
 ## Проверка
 
 ```bash
 python -m unittest tools.test_skyforge -v
-./gradlew.bat :render-lwjgl:test --tests "org.oncraft.render.lwjgl.RenderOptionsTest" --tests "org.oncraft.render.lwjgl.SkyDomeRendererTest" --console=plain
+./gradlew.bat check --console=plain
+ctest --test-dir render-dx12/build -C Debug --output-on-failure
 python render-dx12/tests/render_smoke.py
-python render-dx12/tests/sky_visual_compare.py --mode layered --label layered-first
+python render-dx12/tests/star_motion_stability.py
+python render-dx12/tests/layered_motion_invariants.py
+python render-dx12/tests/sky_visual_compare.py --mode layered --label layered-spatial
 ```
 
-Последняя команда записывает отдельные кадры OpenGL/DX12, общее сравнение и JSON с RGB-метриками в `render-dx12/build/`. Любая визуальная приёмка выполняется по этим живым кадрам, а не только по успешной компиляции.
-
-Следующий этап после визуального одобрения — разделить дальнюю дымку, основную эмиссию, пыль и ближние волокна на независимые слои с собственными скоростями и глубиной.
+Последняя команда записывает кадры OpenGL/DX12 `1280 × 720`, общее сравнение и JSON с RGB-метриками в `render-dx12/build/`. Проверка движения создаёт девять кадров с малыми изменениями yaw. Проверка инвариантов отдельно подтверждает побайтовую неподвижность при нулевой анимации/параллаксе и большее смещение ближних волокон относительно дальней дымки. Визуальная приёмка выполняется по реальным кадрам, а не только по успешной компиляции.
