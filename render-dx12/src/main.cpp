@@ -263,7 +263,7 @@ Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCo
     snapshot.worldPhase = "PLANNING";
     snapshot.location.kind = "SPACE";
     if (scene == "sky") return snapshot;
-    if (scene == "stress") {
+    if (scene == "stress" || scene == "lod-motion") {
         appendStressObjects(snapshot, stressCount);
         return snapshot;
     }
@@ -517,6 +517,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"dialogue" ? "dialogue"
                 : value == L"activities" ? "activities"
                 : value == L"stress" ? "stress"
+                : value == L"lod-motion" ? "lod-motion"
                 : value == L"occlusion" ? "occlusion"
                 : value == L"disocclusion" ? "disocclusion"
                 : value == L"sky" ? "sky" : "space";
@@ -671,6 +672,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         bool hasPreviousMeasuredFrame = false;
         RenderFrameStats lastFrameStats;
         std::uint32_t peakLateRestored = 0;
+        std::uint32_t lodInvariantFailures = 0;
+        std::uint32_t lodReadbackFailures = 0;
+        std::uint32_t lodRepresentationMask = 0;
         std::deque<double> frameTimesMs;
         std::deque<double> cpuPrepareTimesMs;
         std::deque<double> cpuSubmitTimesMs;
@@ -730,6 +734,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             if (demoScene == "disocclusion" && framesRendered == 30) {
                 demoSnapshot.bodies[0].position.x += 200.0;
             }
+            if (demoScene == "lod-motion") {
+                constexpr float pi = 3.14159265358979323846f;
+                camera.distance = 130.0f + 120.0f * std::cos(framesRendered * 2.0f * pi / 60.0f);
+            }
             const auto frameNow = nowNanos();
             audio.sampleCombat(frameNow);
             std::optional<Snapshot> sampled = demo
@@ -755,6 +763,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 snapshot, cameraTarget(snapshot), camera, vsync, combat,
                 interactionModel ? &*interactionModel : nullptr, &interactionLayout);
             peakLateRestored = std::max(peakLateRestored, lastFrameStats.lateRestored);
+            if (lastFrameStats.gpuLod) {
+                const std::uint32_t represented = lastFrameStats.lod0Instances +
+                    lastFrameStats.lod1Instances + lastFrameStats.impostorInstances;
+                if (represented != lastFrameStats.drawnInstances) ++lodInvariantFailures;
+                if (lastFrameStats.readbackAge > 2) ++lodReadbackFailures;
+                if (lastFrameStats.lod0Instances > 0) lodRepresentationMask |= 1;
+                if (lastFrameStats.lod1Instances > 0) lodRepresentationMask |= 2;
+                if (lastFrameStats.impostorInstances > 0) lodRepresentationMask |= 4;
+            }
             state.interactionLayout = interactionLayout;
             gameInput.interactionState().maxBodyScroll = interactionLayout.maxBodyScroll;
             gameInput.interactionState().maxChoicesScroll = interactionLayout.maxChoicesScroll;
@@ -968,6 +985,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"lod0_instances\": %u,\n"
                     "  \"lod1_instances\": %u,\n"
                     "  \"impostor_instances\": %u,\n"
+                    "  \"lod_invariant_failures\": %u,\n"
+                    "  \"lod_readback_failures\": %u,\n"
+                    "  \"lod_representation_mask\": %u,\n"
                     "  \"synchronous_readback\": false\n"
                     "}\n",
                     pipelineName, reportedFrames, framesRendered, warmupSeconds, benchmarkSeconds,
@@ -983,7 +1003,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.indirectCommands, lastFrameStats.readbackAge,
                     lastFrameStats.uploadedInstances, lastFrameStats.instanceCapacity,
                     lastFrameStats.gpuLod ? "true" : "false", lastFrameStats.lod0Instances,
-                    lastFrameStats.lod1Instances, lastFrameStats.impostorInstances);
+                    lastFrameStats.lod1Instances, lastFrameStats.impostorInstances,
+                    lodInvariantFailures, lodReadbackFailures, lodRepresentationMask);
                 fclose(benchmark);
             }
         }

@@ -55,6 +55,26 @@ The full GPU path records the following median pass times:
 
 The compute path reduces submitted triangles by about 47% in this camera view, and full Hi-Z removes another 1152 triangles. It does **not** improve wall-clock FPS in this particular scene: the legacy median remains higher, while CPU-side work outside the GPU passes dominates the frame interval. Full Hi-Z adds about 0.125 ms of GPU time over the no-Hi-Z GPU path. These measurements therefore establish correctness and a repeatable baseline, not a claim that GPU culling is already faster for every scene.
 
+## GPU LOD and impostor single run
+
+The explicit `--pipeline gpu --gpu-lod on` path was measured once on 2026-11-09 using the same RX 9070 XT, Debug build, 1920 × 1080, 2000-object scene, disabled VSync and 10-second warmup + 60-second measured interval. This is a **single run, not a median**, and must not be presented as a statistically controlled comparison with the three-run table above.
+
+```bash
+render-dx12/build/Debug/oncraft-render-dx12.exe \
+  --demo-scene stress --stress-count 2000 --width 1920 --height 1080 \
+  --pipeline gpu --gpu-occlusion on --gpu-lod on \
+  --warmup-seconds 10 --benchmark-seconds 60 \
+  --benchmark-output render-dx12/build/benchmarks/gpu-hiz-lod-run-1.json --no-audio
+```
+
+| Frames | Average FPS | Average frame, ms | p95, ms | p99, ms | CPU prepare, ms | CPU submit, ms | GPU total, ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10610 | 176.820 | 5.655 | 6.035 | 6.983 | 1.361 | 0.278 | 0.837 |
+
+The final completed visibility sample contained 49 LOD0, 631 LOD1 and 396 impostor instances: 1076 visible objects and 26994 submitted triangles. Against the 318900 triangles in the full-Hi-Z LOD-off sample, this is about 91.5% fewer submitted triangles. The mode uses 12 indirect commands (three representations per batch in early and late passes), overflow 0 and readback age 1. GPU selection uses projected-diameter thresholds with 160/180-pixel and 32/40-pixel hysteresis bands; reduced representations are disabled unless both explicit GPU and `--gpu-lod on` are requested.
+
+`python render-dx12/tests/gpu_lod_stress.py` checks LOD-off compatibility, representation accounting, triangle reduction and a 240-frame camera-distance soak across both hysteresis bands. The soak observed all three representations with zero per-frame accounting/readback failures. Near and far inspection captures are saved as `render-dx12/build/lod-motion-near.png` and `render-dx12/build/lod-motion-far.png`.
+
 ## Earlier foundation baselines
 
 The following 1280 × 720, 600-frame runs predate GPU timestamps, p99 and warmup exclusion. They are retained only as frame-scheduling history and must not be compared directly with the table above.
@@ -73,6 +93,7 @@ The older OpenGL legacy run used a 1920 × 1080 window, disabled VSync and a 60-
 "/c/Program Files/CMake/bin/ctest.exe" --test-dir render-dx12/build -C Debug --output-on-failure
 python render-dx12/tests/render_smoke.py
 python render-dx12/tests/gpu_occlusion_stress.py
+python render-dx12/tests/gpu_lod_stress.py
 python render-dx12/tests/star_motion_stability.py
 python render-dx12/tests/sky_visual_compare.py --mode layered --pipeline gpu --label gpu-profiler
 render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene stress --stress-count 2000 --frames 1200 --pipeline gpu --gpu-occlusion on --benchmark-output render-dx12/build/gpu-profiler-dense-1200.json --no-audio
@@ -80,4 +101,4 @@ render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene stress --stress-cou
 
 ## Next performance work
 
-The next implementation can add projected-size LOD with hysteresis, impostors, a 12-layer texture-array sky and meshlets without changing the snapshot or visibility contracts. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.
+The next implementation can add a 12-layer texture-array sky and meshlets without changing the snapshot or visibility contracts. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.
