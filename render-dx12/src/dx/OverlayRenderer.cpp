@@ -76,6 +76,7 @@ struct OverlayRenderer::Impl {
     ID3D12Device* device = nullptr;
     int width = 0;
     int height = 0;
+    RenderOrigin origin;
     UINT uploadRowPitch = 0;
     bool isReady = false;
 
@@ -263,9 +264,8 @@ struct OverlayRenderer::Impl {
         const DirectX::XMFLOAT3& target,
         float height = 0.65f) const {
         DirectX::XMFLOAT2 output;
-        if (!camera.worldToScreen(
-                {static_cast<float>(point.x / 10.0), height, static_cast<float>(-point.y / 10.0)},
-                width, this->height, target, output)) {
+        const auto relative = origin.relative(point.x, point.y, height);
+        if (!camera.worldToScreen(relative, width, this->height, target, output)) {
             return std::nullopt;
         }
         return output;
@@ -615,7 +615,9 @@ struct OverlayRenderer::Impl {
         const InteractionModel* interaction,
         const OrbitCamera& camera,
         const DirectX::XMFLOAT3& target,
+        const RenderOrigin& renderOrigin,
         InteractionLayout* interactionLayout) {
+        origin = renderOrigin;
         if (!isReady || !renderTarget || !texture || !upload) return;
         if (interactionLayout) *interactionLayout = {};
         if (!hasOverlayContent(location, combat, interaction)) return;
@@ -705,10 +707,11 @@ void OverlayRenderer::draw(
     const InteractionModel* interaction,
     const OrbitCamera& camera,
     const DirectX::XMFLOAT3& cameraTarget,
+    const RenderOrigin& origin,
     int width,
     int height,
     InteractionLayout* interactionLayout) {
     if (impl_->width != width || impl_->height != height) impl_->resize(width, height);
-    impl_->draw(list, location, combat, interaction, camera, cameraTarget, interactionLayout);
+    impl_->draw(list, location, combat, interaction, camera, cameraTarget, origin, interactionLayout);
 }
 bool OverlayRenderer::ready() const { return impl_->isReady; }

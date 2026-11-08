@@ -17,6 +17,7 @@
 #include "dx/OverlayRenderer.h"
 #include "presentation/LocationPresentation.h"
 #include "scene/MeshFactory.h"
+#include "scene/SceneOrigin.h"
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -512,6 +513,9 @@ struct Renderer::Impl {
         const CombatModel* combat,
         const InteractionModel* interaction,
         InteractionLayout* interactionLayout) {
+        const RenderOrigin origin = snapshot
+            ? SceneOrigin::fromSnapshot(*snapshot)
+            : RenderOrigin::at(0.0, 0.0);
         waitForFrameSlot(frameIndex);
         allocators[frameIndex]->Reset();
         commandList->Reset(allocators[frameIndex].Get(), pipeline.Get());
@@ -575,10 +579,9 @@ struct Renderer::Impl {
                 XMFLOAT3 color = {0.35f, 0.58f, 0.85f};
                 if (body.kind == "MOON") color = {0.55f, 0.55f, 0.62f};
                 if (body.kind == "STATION") color = {0.65f, 0.68f, 0.72f};
+                const auto relative = origin.relative(body.position.x, body.position.y);
                 const XMMATRIX world = DirectX::XMMatrixScaling(radius, radius, radius) *
-                    DirectX::XMMatrixTranslation(
-                        static_cast<float>(body.position.x / 10.0), 0.0f,
-                        static_cast<float>(-body.position.y / 10.0));
+                    DirectX::XMMatrixTranslation(relative.x, relative.y, relative.z);
                 bodies.push_back(makeInstance(world, color));
             }
             if (snapshot->location.kind == "SPACE") {
@@ -586,11 +589,10 @@ struct Renderer::Impl {
                     const XMFLOAT3 color = shipData.player
                         ? XMFLOAT3{0.15f, 0.85f, 1.0f}
                         : XMFLOAT3{1.0f, 0.48f, 0.12f};
+                    const auto relative = origin.relative(shipData.position.x, shipData.position.y, 0.65f);
                     const XMMATRIX world = DirectX::XMMatrixScaling(1.2f, 0.5f, 2.0f) *
                         DirectX::XMMatrixRotationY(DirectX::XMConvertToRadians(static_cast<float>(shipData.heading))) *
-                        DirectX::XMMatrixTranslation(
-                            static_cast<float>(shipData.position.x / 10.0), 0.65f,
-                            static_cast<float>(-shipData.position.y / 10.0));
+                        DirectX::XMMatrixTranslation(relative.x, relative.y, relative.z);
                     ships.push_back(makeInstance(world, color));
                 }
             }
@@ -606,7 +608,7 @@ struct Renderer::Impl {
         }
         if (snapshot) {
             overlay.draw(commandList.Get(), presentLocation(*snapshot), combat, interaction,
-                         camera, target, width, height, interactionLayout);
+                         camera, target, origin, width, height, interactionLayout);
         }
 
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;

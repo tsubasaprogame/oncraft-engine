@@ -22,6 +22,7 @@
 #include "net/BridgeClient.h"
 #include "presentation/CombatPresentation.h"
 #include "scene/OrbitCamera.h"
+#include "scene/SceneOrigin.h"
 #include "scene/SnapshotInterpolator.h"
 #include "scene/StressScene.h"
 #include "timeline/CombatTimelines.h"
@@ -136,15 +137,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             GetClientRect(hwnd, &clientRect);
             const int width = clientRect.right - clientRect.left;
             const int height = clientRect.bottom - clientRect.top;
-            const auto target = cameraTarget(&state->snapshot);
+            const auto origin = SceneOrigin::fromSnapshot(state->snapshot);
+            const auto target = SceneOrigin::target(state->snapshot, origin);
             std::optional<std::string> targetId;
             float nearest = 26.0f;
             for (const auto& ship : state->snapshot.ships) {
                 if (ship.player) continue;
                 DirectX::XMFLOAT2 screen;
-                if (!state->camera->worldToScreen(
-                        {static_cast<float>(ship.position.x / 10.0), 0.65f,
-                         static_cast<float>(-ship.position.y / 10.0)}, width, height, target, screen)) {
+                const auto relative = origin.relative(ship.position.x, ship.position.y, 0.65f);
+                if (!state->camera->worldToScreen(relative, width, height, target, screen)) {
                     continue;
                 }
                 const float distance = std::hypot(screen.x - x, screen.y - y);
@@ -156,7 +157,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             std::optional<Point> groundPoint;
             DirectX::XMFLOAT3 ground = {};
             if (state->camera->screenToGround(x, y, width, height, target, ground)) {
-                groundPoint = Point{ground.x * 10.0, -ground.z * 10.0};
+                groundPoint = Point{
+                    origin.x + static_cast<double>(ground.x) * 10.0,
+                    origin.y - static_cast<double>(ground.z) * 10.0};
             }
             dispatchCommands(hwnd, *state, state->input->onPrimaryClick(
                 state->snapshot, targetId, groundPoint));
@@ -247,18 +250,9 @@ std::int64_t nowNanos() {
 }
 
 DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
-    if (snapshot) {
-        for (const Ship& ship : snapshot->ships) {
-            if (ship.player) {
-                return {
-                    static_cast<float>(ship.position.x / 10.0),
-                    0.0f,
-                    static_cast<float>(-ship.position.y / 10.0),
-                };
-            }
-        }
-    }
-    return {0.0f, 0.0f, 0.0f};
+    if (!snapshot) return {0.0f, 0.0f, 0.0f};
+    const auto origin = SceneOrigin::fromSnapshot(*snapshot);
+    return SceneOrigin::target(*snapshot, origin);
 }
 
 Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCount) {

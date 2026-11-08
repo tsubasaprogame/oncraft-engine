@@ -7,6 +7,7 @@
 #include "scene/MeshFactory.h"
 #include "scene/OrbitCamera.h"
 #include "scene/RenderOrigin.h"
+#include "scene/SceneOrigin.h"
 #include "scene/SnapshotInterpolator.h"
 
 namespace {
@@ -223,6 +224,33 @@ void testRenderOriginRetainsPrecision() {
     expectNear(origin.relative(origin.x, origin.y).x, 0.0f, 0.0f, "origin x");
 }
 
+void testReversedDepthAndSnapshotOrigin() {
+    OrbitCamera camera;
+    const auto conventional = camera.projection(16.0f / 9.0f, false);
+    const auto reversed = camera.projection(16.0f / 9.0f, true);
+    auto depthAt = [](const DirectX::XMMATRIX& matrix, float viewZ) {
+        const DirectX::XMVECTOR clip = DirectX::XMVector4Transform(
+            DirectX::XMVectorSet(0, 0, viewZ, 1), matrix);
+        return DirectX::XMVectorGetZ(clip) / DirectX::XMVectorGetW(clip);
+    };
+    expectNear(depthAt(conventional, -0.1f), 0.0, 1e-6, "conventional near");
+    expectNear(depthAt(conventional, -2000.0f), 1.0, 1e-6, "conventional far");
+    expectNear(depthAt(reversed, -0.1f), 1.0, 1e-6, "reversed near");
+    expectNear(depthAt(reversed, -2000.0f), 0.0, 1e-6, "reversed far");
+
+    Snapshot snapshot;
+    Ship player;
+    player.player = true;
+    player.position = {1'000'000'000.0, -2'000'000'000.0};
+    snapshot.ships.push_back(player);
+    const auto origin = SceneOrigin::fromSnapshot(snapshot);
+    const auto target = SceneOrigin::target(snapshot, origin);
+    expectNear(target.x, 0.0, 0.0, "origin target x");
+    expectNear(target.y, 0.0, 0.0, "origin target height preserves legacy camera");
+    expectNear(origin.relative(player.position.x + 25, player.position.y - 40).z, 4.0, 1e-6,
+               "origin relative z");
+}
+
 } // namespace
 
 int main() {
@@ -234,7 +262,8 @@ int main() {
         testCameraRoundTripAndZoomLimits();
         testCameraMatchesOpenGlHandedness();
         testRenderOriginRetainsPrecision();
-        std::cout << "scene_tests: 7 passed\n";
+        testReversedDepthAndSnapshotOrigin();
+        std::cout << "scene_tests: 8 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "scene_tests: FAIL: " << error.what() << '\n';

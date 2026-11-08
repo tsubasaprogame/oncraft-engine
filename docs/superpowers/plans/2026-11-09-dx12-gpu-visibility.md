@@ -36,7 +36,7 @@
 - `XMMATRIX OrbitCamera::projection(float aspect, bool reversedZ = false) const`.
 - `XMMATRIX OrbitCamera::viewProjection(float aspect, const XMFLOAT3& target, bool reversedZ = false) const`.
 - `RenderOrigin SceneOrigin::fromSnapshot(const Snapshot&)`, selecting the player's absolute double position or zero.
-- `XMFLOAT3 SceneOrigin::target(const Snapshot&, const RenderOrigin&)`, with height `0.65` for a player.
+- `XMFLOAT3 SceneOrigin::target(const Snapshot&, const RenderOrigin&)`, preserving the legacy ground target height `0.0` for a player.
 
 - [ ] **Step 1: Write failing depth/origin tests**
 
@@ -60,7 +60,7 @@ snapshot.ships.push_back(player);
 const auto origin = SceneOrigin::fromSnapshot(snapshot);
 const auto target = SceneOrigin::target(snapshot, origin);
 expectNear(target.x, 0.0, 0.0, "origin target x");
-expectNear(target.y, 0.65, 1e-6, "origin target height");
+expectNear(target.y, 0.0, 0.0, "origin target height preserves legacy camera");
 expectNear(origin.relative(player.position.x + 25, player.position.y - 40).z, 4.0, 1e-6, "origin relative z");
 ```
 
