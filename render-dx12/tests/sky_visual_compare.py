@@ -1,4 +1,4 @@
-"""Capture the same procedural or textured sky in OpenGL and DX12."""
+"""Capture the same layered or textured sky in OpenGL and DX12."""
 from __future__ import annotations
 
 import argparse
@@ -138,7 +138,7 @@ def metrics(image: Image.Image) -> dict[str, float]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("procedural", "layered", "texture"), default="procedural")
+    parser.add_argument("--mode", choices=("layered", "texture"), default="layered")
     parser.add_argument("--quality", choices=("high", "lite"), default="high")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--label", default="")

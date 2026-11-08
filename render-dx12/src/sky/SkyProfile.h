@@ -25,21 +25,6 @@ struct SkyPalette {
     unsigned starCool = 0xB9D8FF;
 };
 
-struct NebulaLayer {
-    bool enabled = true;
-    float depth = 1.0f;
-    float parallax = 1.0f;
-    float scale = 2.0f;
-    float density = 1.0f;
-    float opacity = 1.0f;
-    float warp = 0.6f;
-    int detail = 4;
-    float rotationDegreesPerSecond = 0.0f;
-    std::array<float, 3> driftPerSecond{0.0f, 0.0f, 0.0f};
-    float evolutionSpeed = 0.0f;
-    std::array<float, 3> colorWeights{1.0f, 1.0f, 1.0f};
-};
-
 struct StarLayer {
     bool enabled = true;
     float density = 1.0f;
@@ -48,24 +33,6 @@ struct StarLayer {
     float depth = 1.0f;
     float parallax = 1.0f;
     float rotationDegreesPerSecond = 0.0f;
-    std::array<float, 3> driftPerSecond{0.0f, 0.0f, 0.0f};
-    int seedOffset = 0;
-};
-
-struct GalaxySettings {
-    bool enabled = true;
-    std::array<float, 3> center{0.62f, 0.22f, -0.75f};
-    float depth = 3.0f;
-    float parallax = 0.4f;
-    float angularSizeDegrees = 48.0f;
-    float tiltDegrees = 62.0f;
-    float rollDegrees = -24.0f;
-    int arms = 4;
-    float twist = 5.5f;
-    float core = 1.2f;
-    float disk = 0.7f;
-    float dust = 0.8f;
-    float rotationDegreesPerSecond = 0.001f;
     std::array<float, 3> driftPerSecond{0.0f, 0.0f, 0.0f};
     int seedOffset = 0;
 };
@@ -112,9 +79,6 @@ struct SkyProfile {
     float animationSpeed = 1.0f;
     float parallaxStrength = 1.0f;
     SkyPalette palette;
-    std::vector<NebulaLayer> nebulaLayers;
-    std::vector<StarLayer> starLayers;
-    GalaxySettings galaxy;
     LayeredSkySettings layeredSky;
 };
 

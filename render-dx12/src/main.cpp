@@ -500,11 +500,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             skyOptions.skyEnabled = false;
         } else if (wcscmp(argv[index], L"--sky-mode") == 0 && index + 1 < argc) {
             const std::wstring value = argv[++index];
-            if (value == L"procedural") skyOptions.mode = SkyMode::Procedural;
-            else if (value == L"layered") skyOptions.mode = SkyMode::Layered;
+            if (value == L"layered") skyOptions.mode = SkyMode::Layered;
             else if (value == L"texture") skyOptions.mode = SkyMode::Texture;
             else {
-                fprintf(stderr, "Unknown --sky-mode; expected procedural, layered or texture\n");
+                fprintf(stderr, "Unknown --sky-mode; expected layered or texture\n");
                 if (argv) LocalFree(argv);
                 return 2;
             }

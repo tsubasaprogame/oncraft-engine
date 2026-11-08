@@ -1,12 +1,12 @@
 package org.oncraft.render.lwjgl
 
-enum class SkyMode { PROCEDURAL, LAYERED, TEXTURE }
+enum class SkyMode { LAYERED, TEXTURE }
 
 data class SkyOptions(
     val skyEnabled: Boolean = true,
     val brightness: Float = 1f,
     val saturation: Float = 1f,
-    val mode: SkyMode = SkyMode.PROCEDURAL,
+    val mode: SkyMode = SkyMode.LAYERED,
     val quality: SkyQuality = SkyQuality.HIGH,
     val profilePath: String? = null,
     val watchProfile: Boolean = false,
@@ -38,7 +38,7 @@ object RenderOptions {
         skyEnabled = vsyncEnabled(property("oncraft.render.sky")),
         brightness = floatOption(property, "oncraft.render.skyBrightness", 1f, 0f..3f),
         saturation = floatOption(property, "oncraft.render.skySaturation", 1f, 0f..2f),
-        mode = enumOption<SkyMode>(property("oncraft.render.skyMode"), SkyMode.PROCEDURAL),
+        mode = enumOption<SkyMode>(property("oncraft.render.skyMode"), SkyMode.LAYERED),
         quality = enumOption<SkyQuality>(property("oncraft.render.skyQuality"), SkyQuality.HIGH),
         profilePath = property("oncraft.render.skyProfile")?.takeIf { it.isNotBlank() },
         watchProfile = property("oncraft.render.skyWatch")?.toBooleanStrict() ?: false,

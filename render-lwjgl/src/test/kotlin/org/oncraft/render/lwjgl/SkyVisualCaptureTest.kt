@@ -36,7 +36,7 @@ class SkyVisualCaptureTest {
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
             val options = SkyOptions(
                 mode = System.getenv("ONCRAFT_SKY_MODE")?.uppercase()
-                    ?.let(SkyMode::valueOf) ?: SkyMode.PROCEDURAL,
+                    ?.let(SkyMode::valueOf) ?: SkyMode.LAYERED,
                 quality = System.getenv("ONCRAFT_SKY_QUALITY")?.uppercase()
                     ?.let(SkyQuality::valueOf) ?: SkyQuality.HIGH,
                 profilePath = System.getenv("ONCRAFT_SKY_PROFILE"),

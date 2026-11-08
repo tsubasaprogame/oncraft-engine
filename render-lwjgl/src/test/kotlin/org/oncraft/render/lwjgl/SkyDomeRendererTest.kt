@@ -12,40 +12,17 @@ import kotlin.test.*
 
 class SkyDomeRendererTest {
     @Test
-    fun `view forward points from eye to target`() {
-        val eye = org.joml.Vector3f(14.112f, 17.5f, 20.630f)
-        val view = Matrix4f().lookAt(eye, org.joml.Vector3f(0f), org.joml.Vector3f(0f, 1f, 0f))
-        val expected = eye.negate(org.joml.Vector3f()).normalize()
-        val actual = SkyDomeRenderer.viewForward(view)
-        assertEquals(expected.x, actual.x, 0.0001f)
-        assertEquals(expected.y, actual.y, 0.0001f)
-        assertEquals(expected.z, actual.z, 0.0001f)
-    }
-
-    @Test
-    fun `procedural sky works without textures and follows tick`() = withGl {
-        SkyDomeRenderer.forTesting(null).use { sky ->
+    fun `default layered sky works with generated textures and follows tick`() = withGl {
+        SkyDomeRenderer.forTesting(rgba(), rgba(), rgba(), rgba(), rgba()).use { sky ->
+            val options = SkyOptions()
+            assertEquals(SkyMode.LAYERED, options.mode)
             val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
-            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 0)
+            sky.draw(Matrix4f(), projection, options, tick = 0)
             val initial = readPixels()
             assertTrue(initial.any { it.toInt() != 0 })
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 3600)
+            sky.draw(Matrix4f(), projection, options, tick = 3600)
             assertFalse(initial.contentEquals(readPixels()))
-            assertEquals(GL_NO_ERROR, glGetError())
-        }
-    }
-
-    @Test
-    fun `zero animation speed freezes every procedural layer`() = withGl {
-        val frozen = SkyProfileLoader.default().copy(animationSpeed = 0f)
-        SkyDomeRenderer.forTesting(null, profile = frozen).use { sky ->
-            val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
-            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 0)
-            val initial = readPixels()
-            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
-            sky.draw(Matrix4f(), projection, SkyOptions(), tick = 3600)
-            assertContentEquals(initial, readPixels())
             assertEquals(GL_NO_ERROR, glGetError())
         }
     }

@@ -37,9 +37,9 @@ int main() {
         const auto defaults = parseSkyProfile(R"({"version":1})");
         expect(defaults.version == 1, "default version");
         expect(defaults.seed == 1337, "default seed");
-        expect(defaults.nebulaLayers.size() == 3, "default nebula layers");
-        expect(defaults.starLayers.size() == 3, "default star layers");
-        expect(defaults.galaxy.enabled, "default galaxy");
+        expect(defaults.layeredSky.layers.size() == 4, "default layered panoramas");
+        expect(defaults.layeredSky.stars.size() == 3, "default layered stars");
+        expect(defaults.layeredSky.galaxy.enabled, "default layered galaxy");
         const auto order = layeredCompositionOrder(defaults.layeredSky);
         expect((order == std::array<int, 8>{0, 1, 4, 2, 5, 6, 3, 7}), "layered composition order");
         expect(defaults.layeredSky.layers.size() == 4, "default layered panoramas");
@@ -52,11 +52,11 @@ int main() {
         expectThrows([] { parseSkyProfile(R"({"version":1,"layeredSky":{"layers":[{"opacity":"bright"}]}})"); }, "nonnumeric layered opacity");
 
         const auto parsed = parseSkyProfile(
-            R"({"version":1,"seed":9,"palette":{"colors":{"core":"#ff0080"}},"nebulaLayers":[{"depth":9,"parallax":8,"rotationDegreesPerSecond":2.5}]})");
+            R"({"version":1,"seed":9,"palette":{"colors":{"core":"#ff0080"}},"layeredSky":{"layers":[{"depth":10,"rotationDegreesPerSecond":2.5}]},"nebulaLayers":[],"starLayers":[],"galaxy":{"enabled":false}})");
         expect(parsed.seed == 9, "seed");
-        expect(parsed.nebulaLayers[0].depth == 8.0f, "depth clamp");
-        expect(parsed.nebulaLayers[0].parallax == 4.0f, "parallax clamp");
-        expect(parsed.nebulaLayers[0].rotationDegreesPerSecond == 2.5f, "rotation");
+        expect(parsed.layeredSky.layers[0].depth == 10.0f, "layered depth");
+        expect(parsed.layeredSky.layers[0].rotationDegreesPerSecond == 2.5f, "rotation");
+        expect(parsed.layeredSky.galaxy.enabled, "legacy galaxy is ignored");
         expect(parsed.palette.core == 0xFF0080, "custom color");
         expectThrows([] { parseSkyProfile(R"({"version":2})"); }, "unsupported version");
         expectThrows([] { parseSkyProfile(R"({"version":1,"palette":{"colors":{"core":"red"}}})"); }, "invalid color");

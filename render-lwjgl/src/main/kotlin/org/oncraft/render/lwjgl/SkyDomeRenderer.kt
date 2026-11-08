@@ -32,7 +32,6 @@ class SkyDomeRenderer private constructor(
     private val rotationView = Matrix4f()
     private val inverse = Matrix4f()
     private val cameraInverse = Matrix4f()
-    private val cameraForward = Vector3f()
     private val cameraPosition = Vector3f()
     private val matrix = MemoryUtil.memAllocFloat(16)
 
@@ -64,31 +63,24 @@ class SkyDomeRenderer private constructor(
     fun draw(view: Matrix4f, projection: Matrix4f, options: SkyOptions, tick: Long = 0L) {
         if (closed || !options.skyEnabled) return
         val profile = profileStore.current()
-        val missingBackground = options.mode != SkyMode.PROCEDURAL && texture == 0
         val missingLayer = options.mode == SkyMode.LAYERED &&
             (nebulaTexture0 == 0 || nebulaTexture1 == 0 || nebulaTexture2 == 0 ||
                 (profile.layeredSky.galaxy.enabled && galaxyTexture == 0))
-        if (missingBackground || missingLayer) return
+        if (texture == 0 || missingLayer) return
         val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
         cameraInverse.set(view).invert()
         cameraPosition.set(cameraInverse.m30(), cameraInverse.m31(), cameraInverse.m32())
         rotationView.set(view).setTranslation(0f, 0f, 0f)
         inverse.set(projection).mul(rotationView).invert()
-        cameraForward.set(viewForward(view))
         glUseProgram(program); matrix.clear()
         glUniformMatrix4fv(uniform("uInverseViewProjection"), false, inverse.get(matrix))
         glUniform1f(uniform("uBrightness"), options.brightness)
         glUniform1f(uniform("uSaturation"), options.saturation)
         glUniform1f(uniform("uTimeSeconds"), tick / 30f * profile.animationSpeed)
-        glUniform1i(uniform("uMode"), when (options.mode) {
-            SkyMode.PROCEDURAL -> 1
-            SkyMode.LAYERED -> 2
-            SkyMode.TEXTURE -> 0
-        })
+        glUniform1i(uniform("uMode"), if (options.mode == SkyMode.LAYERED) 2 else 0)
         glUniform1i(uniform("uQuality"), if (options.quality == SkyQuality.LITE) 1 else 0)
-        glUniform3f(uniform("uViewForward"), cameraForward.x, cameraForward.y, cameraForward.z)
         glUniform3f(uniform("uCameraPosition"), cameraPosition.x, cameraPosition.y, cameraPosition.z)
-        if (options.mode != SkyMode.TEXTURE) uploadProfile(profile, options.quality, options.mode)
+        if (options.mode == SkyMode.LAYERED) uploadProfile(profile)
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, texture)
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, nebulaTexture0)
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, nebulaTexture1)
@@ -103,9 +95,8 @@ class SkyDomeRenderer private constructor(
         glUseProgram(previousProgram)
     }
 
-    private fun uploadProfile(profile: SkyProfile, quality: SkyQuality, mode: SkyMode) {
+    private fun uploadProfile(profile: SkyProfile) {
         glUniform1f(uniform("uSkySeed"), profile.seed.toFloat())
-        glUniform1f(uniform("uNebulaIntensity"), profile.nebulaIntensity)
         glUniform1f(uniform("uStarIntensity"), profile.starIntensity)
         glUniform1f(uniform("uParallaxStrength"), profile.parallaxStrength)
         val palette = profile.palette
@@ -116,26 +107,7 @@ class SkyDomeRenderer private constructor(
             glUniform3f(uniform("uPalette[$index]"), color.red(), color.green(), color.blue())
         }
 
-        val nebulaCount = min(profile.nebulaLayers.size, if (quality == SkyQuality.LITE) 2 else MAX_NEBULA_LAYERS)
-        glUniform1i(uniform("uNebulaCount"), nebulaCount)
         for (index in 0 until MAX_NEBULA_LAYERS) {
-            val layer = profile.nebulaLayers.getOrNull(index)
-            glUniform4f(uniform("uNebulaA[$index]"),
-                layer?.depth ?: 1f, layer?.parallax ?: 0f, layer?.scale ?: 1f, layer?.density ?: 0f)
-            glUniform4f(uniform("uNebulaB[$index]"),
-                layer?.opacity ?: 0f, layer?.warp ?: 0f, layer?.detail?.toFloat() ?: 1f,
-                layer?.rotationDegreesPerSecond ?: 0f)
-            glUniform4f(uniform("uNebulaC[$index]"),
-                layer?.driftPerSecond?.component(0) ?: 0f,
-                layer?.driftPerSecond?.component(1) ?: 0f,
-                layer?.driftPerSecond?.component(2) ?: 0f,
-                layer?.evolutionSpeed ?: 0f)
-            glUniform4f(uniform("uNebulaD[$index]"),
-                layer?.colorWeights?.component(0) ?: 0f,
-                layer?.colorWeights?.component(1) ?: 0f,
-                layer?.colorWeights?.component(2) ?: 0f,
-                if (layer?.enabled == true) 1f else 0f)
-
             val layered = profile.layeredSky.layers.getOrNull(index)
             glUniform4f(uniform("uLayeredA[$index]"), layered?.depth ?: 1f, layered?.opacity ?: 0f,
                 layered?.rotationDegreesPerSecond ?: 0f, if (layered?.enabled == true) 1f else 0f)
@@ -145,8 +117,7 @@ class SkyDomeRenderer private constructor(
         }
         glUniform1iv(uniform("uLayeredOrder"), layeredCompositionOrder(profile.layeredSky).toIntArray())
 
-        val stars = if (mode == SkyMode.LAYERED) profile.layeredSky.stars else profile.starLayers
-        glUniform1i(uniform("uStarCount"), min(stars.size, MAX_STAR_LAYERS))
+        val stars = profile.layeredSky.stars
         for (index in 0 until MAX_STAR_LAYERS) {
             val layer = stars.getOrNull(index)
             glUniform4f(uniform("uStarA[$index]"),
@@ -160,26 +131,14 @@ class SkyDomeRenderer private constructor(
                 layer?.driftPerSecond?.component(2) ?: 0f, 0f)
         }
 
-        if (mode == SkyMode.LAYERED) {
-            val galaxy = profile.layeredSky.galaxy
-            glUniform4f(uniform("uGalaxyA"), galaxy.center.component(0), galaxy.center.component(1),
-                galaxy.center.component(2), if (galaxy.enabled) 1f else 0f)
-            glUniform4f(uniform("uGalaxyB"), galaxy.depth, 0f, galaxy.angularSizeDegrees, galaxy.tiltDegrees)
-            glUniform4f(uniform("uGalaxyC"), galaxy.rollDegrees, 0f, 0f, galaxy.opacity)
-            glUniform4f(uniform("uGalaxyD"), 0f, 0f, galaxy.rotationDegreesPerSecond, 0f)
-            glUniform4f(uniform("uGalaxyE"), galaxy.driftPerSecond.component(0),
-                galaxy.driftPerSecond.component(1), galaxy.driftPerSecond.component(2), 0f)
-        } else {
-            val galaxy = profile.galaxy
-            glUniform4f(uniform("uGalaxyA"), galaxy.center[0], galaxy.center[1], galaxy.center[2],
-                if (galaxy.enabled) 1f else 0f)
-            glUniform4f(uniform("uGalaxyB"), galaxy.depth, galaxy.parallax,
-                galaxy.angularSizeDegrees, galaxy.tiltDegrees)
-            glUniform4f(uniform("uGalaxyC"), galaxy.rollDegrees, galaxy.arms.toFloat(), galaxy.twist, galaxy.core)
-            glUniform4f(uniform("uGalaxyD"), galaxy.disk, galaxy.dust,
-                galaxy.rotationDegreesPerSecond, galaxy.seedOffset.toFloat())
-            glUniform4f(uniform("uGalaxyE"), galaxy.driftPerSecond[0], galaxy.driftPerSecond[1], galaxy.driftPerSecond[2], 0f)
-        }
+        val galaxy = profile.layeredSky.galaxy
+        glUniform4f(uniform("uGalaxyA"), galaxy.center.component(0), galaxy.center.component(1),
+            galaxy.center.component(2), if (galaxy.enabled) 1f else 0f)
+        glUniform4f(uniform("uGalaxyB"), galaxy.depth, 0f, galaxy.angularSizeDegrees, galaxy.tiltDegrees)
+        glUniform4f(uniform("uGalaxyC"), galaxy.rollDegrees, 0f, 0f, galaxy.opacity)
+        glUniform4f(uniform("uGalaxyD"), 0f, 0f, galaxy.rotationDegreesPerSecond, 0f)
+        glUniform4f(uniform("uGalaxyE"), galaxy.driftPerSecond.component(0),
+            galaxy.driftPerSecond.component(1), galaxy.driftPerSecond.component(2), 0f)
     }
 
     private fun List<Float>.component(index: Int): Float = getOrElse(index) { 0f }
@@ -232,15 +191,10 @@ class SkyDomeRenderer private constructor(
     private data class DecodedImage(val pixels: ByteBuffer, val width: Int, val height: Int)
 
     companion object {
-        internal fun viewForward(view: Matrix4f): Vector3f = Vector3f(
-            -view.m02(), -view.m12(), -view.m22(),
-        ).normalize()
-
         fun fromResources(options: SkyOptions = SkyOptions()): SkyDomeRenderer {
             val store = SkyProfileStore(
                 SkyProfileLoader.default(), options.profilePath?.let(Path::of), options.watchProfile,
             )
-            if (options.mode == SkyMode.PROCEDURAL) return SkyDomeRenderer(null, null, null, null, null, store)
             if (options.mode == SkyMode.LAYERED) {
                 val images = listOf(
                     decode("/render/layered/far-haze.png"),

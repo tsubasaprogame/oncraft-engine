@@ -39,7 +39,7 @@ class SkyProfileStoreTest {
             Files.writeString(path, """{"version":1,"seed":22}""")
             val store = SkyProfileStore(SkyProfileLoader.default(), path, watch = false) { 0L }
             assertEquals(22, store.current().seed)
-            assertTrue(store.current().galaxy.enabled)
+            assertTrue(store.current().layeredSky.galaxy.enabled)
         } finally {
             Files.deleteIfExists(path)
         }

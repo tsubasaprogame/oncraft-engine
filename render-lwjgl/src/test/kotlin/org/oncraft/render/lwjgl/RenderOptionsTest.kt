@@ -45,9 +45,9 @@ class RenderOptionsTest {
     }
 
     @Test
-    fun `procedural sky is the default and texture mode is the minimum preset`() {
+    fun `layered sky is the default and texture mode is the minimum preset`() {
         val defaults = RenderOptions.sky { null }
-        assertEquals(SkyMode.PROCEDURAL, defaults.mode)
+        assertEquals(SkyMode.LAYERED, defaults.mode)
         assertEquals(SkyQuality.HIGH, defaults.quality)
         assertEquals(null, defaults.profilePath)
         assertFalse(defaults.watchProfile)
@@ -63,6 +63,9 @@ class RenderOptionsTest {
         assertEquals(SkyQuality.LITE, custom.quality)
         assertEquals("C:/tmp/sky.json", custom.profilePath)
         assertTrue(custom.watchProfile)
+        assertFailsWith<IllegalArgumentException> {
+            RenderOptions.sky { if (it == "oncraft.render.skyMode") "procedural" else null }
+        }
         assertFailsWith<IllegalArgumentException> {
             RenderOptions.sky { if (it == "oncraft.render.skyMode") "cubic" else null }
         }

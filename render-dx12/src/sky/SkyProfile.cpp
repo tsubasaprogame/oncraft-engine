@@ -85,73 +85,6 @@ SkyPalette parsePalette(const Json& json) {
     return palette;
 }
 
-std::vector<NebulaLayer> defaultNebula() {
-    return {
-        {true, 5.0f, 0.2f, 1.0f, 0.7f, 0.32f, 1.2f, 4, 0.001f, {0.0005f, 0.0f, 0.0002f}, 0.002f, {0.4f, 0.25f, 0.7f}},
-        {true, 1.8f, 0.7f, 2.2f, 1.1f, 0.75f, 1.8f, 5, -0.002f, {-0.001f, 0.0003f, 0.0f}, 0.004f, {1.0f, 1.0f, 0.6f}},
-        {true, 0.7f, 1.4f, 4.2f, 0.8f, 0.32f, 2.4f, 4, 0.004f, {0.002f, -0.0005f, 0.001f}, -0.003f, {0.6f, 1.2f, 1.0f}},
-    };
-}
-
-std::vector<StarLayer> defaultStars() {
-    return {
-        {true, 0.8f, 1.0f, 0.8f, 5.0f, 0.2f, 0.0005f, {0.0f, 0.0f, 0.0f}, 11},
-        {true, 0.35f, 1.8f, 1.2f, 2.0f, 0.65f, -0.001f, {0.0f, 0.0f, 0.0f}, 29},
-        {true, 0.08f, 3.0f, 2.0f, 0.8f, 1.2f, 0.002f, {0.0f, 0.0f, 0.0f}, 47},
-    };
-}
-
-NebulaLayer parseNebula(const Json& json, const NebulaLayer& base) {
-    auto layer = base;
-    layer.enabled = boolean(json, "enabled", base.enabled);
-    layer.depth = number(json, "depth", base.depth, 0.25f, 8.0f);
-    layer.parallax = number(json, "parallax", base.parallax, 0.0f, 4.0f);
-    layer.scale = number(json, "scale", base.scale, 0.1f, 12.0f);
-    layer.density = number(json, "density", base.density, 0.0f, 2.0f);
-    layer.opacity = number(json, "opacity", base.opacity, 0.0f, 2.0f);
-    layer.warp = number(json, "warp", base.warp, 0.0f, 3.0f);
-    layer.detail = integer(json, "detail", base.detail, 1, 6);
-    layer.rotationDegreesPerSecond = number(json, "rotationDegreesPerSecond", base.rotationDegreesPerSecond, -30.0f, 30.0f);
-    layer.driftPerSecond = vector3(json, "driftPerSecond", base.driftPerSecond, -1.0f, 1.0f);
-    layer.evolutionSpeed = number(json, "evolutionSpeed", base.evolutionSpeed, -2.0f, 2.0f);
-    layer.colorWeights = vector3(json, "colorWeights", base.colorWeights, 0.0f, 4.0f);
-    return layer;
-}
-
-StarLayer parseStar(const Json& json, const StarLayer& base) {
-    auto layer = base;
-    layer.enabled = boolean(json, "enabled", base.enabled);
-    layer.density = number(json, "density", base.density, 0.0f, 2.0f);
-    layer.size = number(json, "size", base.size, 0.1f, 8.0f);
-    layer.brightness = number(json, "brightness", base.brightness, 0.0f, 4.0f);
-    layer.depth = number(json, "depth", base.depth, 0.25f, 8.0f);
-    layer.parallax = number(json, "parallax", base.parallax, 0.0f, 4.0f);
-    layer.rotationDegreesPerSecond = number(json, "rotationDegreesPerSecond", base.rotationDegreesPerSecond, -30.0f, 30.0f);
-    layer.driftPerSecond = vector3(json, "driftPerSecond", base.driftPerSecond, -1.0f, 1.0f);
-    layer.seedOffset = integer(json, "seedOffset", base.seedOffset, INT32_MIN, INT32_MAX);
-    return layer;
-}
-
-GalaxySettings parseGalaxy(const Json& json) {
-    GalaxySettings galaxy;
-    galaxy.enabled = boolean(json, "enabled", galaxy.enabled);
-    galaxy.center = vector3(json, "center", galaxy.center, -1.0f, 1.0f);
-    galaxy.depth = number(json, "depth", galaxy.depth, 0.25f, 8.0f);
-    galaxy.parallax = number(json, "parallax", galaxy.parallax, 0.0f, 4.0f);
-    galaxy.angularSizeDegrees = number(json, "angularSizeDegrees", galaxy.angularSizeDegrees, 1.0f, 120.0f);
-    galaxy.tiltDegrees = number(json, "tiltDegrees", galaxy.tiltDegrees, -85.0f, 85.0f);
-    galaxy.rollDegrees = number(json, "rollDegrees", galaxy.rollDegrees, -180.0f, 180.0f);
-    galaxy.arms = integer(json, "arms", galaxy.arms, 2, 6);
-    galaxy.twist = number(json, "twist", galaxy.twist, 0.0f, 12.0f);
-    galaxy.core = number(json, "core", galaxy.core, 0.0f, 3.0f);
-    galaxy.disk = number(json, "disk", galaxy.disk, 0.0f, 3.0f);
-    galaxy.dust = number(json, "dust", galaxy.dust, 0.0f, 2.0f);
-    galaxy.rotationDegreesPerSecond = number(json, "rotationDegreesPerSecond", galaxy.rotationDegreesPerSecond, -30.0f, 30.0f);
-    galaxy.driftPerSecond = vector3(json, "driftPerSecond", galaxy.driftPerSecond, -1.0f, 1.0f);
-    galaxy.seedOffset = integer(json, "seedOffset", galaxy.seedOffset, INT32_MIN, INT32_MAX);
-    return galaxy;
-}
-
 float strictNumber(const Json& json, const char* key, float fallback, float minimum, float maximum) {
     const auto it = json.find(key);
     if (it == json.end()) return fallback;
@@ -353,29 +286,6 @@ SkyProfile parseSkyProfile(std::string_view text) {
     profile.parallaxStrength = number(json, "parallaxStrength", 1.0f, 0.0f, 4.0f);
     profile.palette = parsePalette(json.contains("palette") && json["palette"].is_object() ? json["palette"] : Json::object());
 
-    const auto nebulaDefaults = defaultNebula();
-    const auto starDefaults = defaultStars();
-    if (json.contains("nebulaLayers") && json["nebulaLayers"].is_array()) {
-        size_t index = 0;
-        for (const auto& layer : json["nebulaLayers"]) {
-            if (index == kMaxNebulaLayers) break;
-            profile.nebulaLayers.push_back(parseNebula(layer, index < nebulaDefaults.size() ? nebulaDefaults[index] : NebulaLayer{}));
-            ++index;
-        }
-    } else {
-        profile.nebulaLayers = nebulaDefaults;
-    }
-    if (json.contains("starLayers") && json["starLayers"].is_array()) {
-        size_t index = 0;
-        for (const auto& layer : json["starLayers"]) {
-            if (index == kMaxStarLayers) break;
-            profile.starLayers.push_back(parseStar(layer, index < starDefaults.size() ? starDefaults[index] : StarLayer{}));
-            ++index;
-        }
-    } else {
-        profile.starLayers = starDefaults;
-    }
-    profile.galaxy = parseGalaxy(json.contains("galaxy") && json["galaxy"].is_object() ? json["galaxy"] : Json::object());
     profile.layeredSky = parseLayeredSky(json);
     return profile;
 }
