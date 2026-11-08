@@ -2,24 +2,61 @@ import { expect, test } from '@playwright/test'
 
 const prototype = '/prototypes/city-command-center-v8.html'
 
-test('Ksi city art preserves the shared building hotspot geometry', async ({ page }) => {
+test('Ksi city uses the unique Ksa-Mor panorama and keeps building controls working', async ({ page }) => {
   await page.goto(prototype)
   await expect(page.locator('.city-art-generated')).toHaveAttribute('src', 'assets/b8-city-isometric.jpg')
-  const humanHotspots = await page.locator('.city-hotspot').evaluateAll(elements => elements.map(element => {
-    const rect = element.getBoundingClientRect()
-    return { id: element.getAttribute('data-hotspot'), x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-  }))
 
   await page.goto(`${prototype}?layout=8V&race=ksi`)
-  await expect(page.locator('.city-art-generated')).toHaveAttribute('src', 'assets/procedural/planets/habitable/earth-capital-v1/ksi.png')
-  const ksiHotspots = await page.locator('.city-hotspot').evaluateAll(elements => elements.map(element => {
-    const rect = element.getBoundingClientRect()
-    return { id: element.getAttribute('data-hotspot'), x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-  }))
-  expect(ksiHotspots).toEqual(humanHotspots)
+  await expect(page.locator('.city-art-generated')).toHaveAttribute('src', 'assets/procedural/planets/habitable/ksi-ksamor-v1/ksi.png')
+  await expect.poll(() => page.locator('.city-art-generated').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await expect(page.locator('.top .system strong')).toHaveText('Кса-Мор')
+  await expect(page.locator('.city-dock [data-building="bar"]')).toContainText('Малое Одолжение')
 
   await page.locator('.building[data-building="market"]').hover()
   await expect(page.locator('.city-connector')).toBeVisible()
+  await page.locator('.building[data-building="market"]').click()
+  await expect(page.locator('#popover h2')).toHaveText('Товарный рынок')
+})
+
+test('Ksi city falls back to the previous panorama when Ksa-Mor cannot load', async ({ page }) => {
+  await page.route('**/assets/procedural/planets/habitable/ksi-ksamor-v1/ksi.png', route => route.abort())
+  await page.goto(`${prototype}?layout=8V&race=ksi`)
+
+  await expect(page.locator('.city-art-generated')).toHaveAttribute('src', 'assets/procedural/planets/habitable/earth-capital-v1/ksi.png')
+  await expect.poll(() => page.locator('.city-art-generated').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await page.locator('.building[data-building="market"]').click()
+  await expect(page.locator('#popover h2')).toHaveText('Товарный рынок')
+})
+
+test('Ksa-Mor ships with owner-approved building anchors and full hitboxes', async ({ page }) => {
+  await page.goto(`${prototype}?layout=8V&race=ksi`)
+  expect(await page.evaluate(() => localStorage.getItem('b8:city-building-anchors:ksi:v1'))).toBeNull()
+
+  const readAnchors = () => page.locator('.city-hotspot').evaluateAll(elements => Object.fromEntries(elements.map(element => [
+    element.getAttribute('data-hotspot'),
+    { x: Number(element.getAttribute('data-anchor-x')), y: Number(element.getAttribute('data-anchor-y')) }
+  ])))
+  const anchors = await readAnchors()
+  expect(anchors).toEqual({
+    spaceport: { x: 0.17016622888760305, y: 0.2581622297179803 },
+    equipment: { x: 0.1709536304624062, y: 0.4626388348205953 },
+    market: { x: 0.20402449660413846, y: 0.7261864591750768 },
+    bar: { x: 0.61189851235217, y: 0.47627060849410296 },
+    archive: { x: 0.8536307958167368, y: 0.5959272885171147 },
+    residents: { x: 0.8095363076277605, y: 0.283911135545717 }
+  })
+
+  const sizes = await page.locator('.city-hotspot').evaluateAll(elements => elements.map(element => ({
+    width: element.getBoundingClientRect().width,
+    height: element.getBoundingClientRect().height
+  })))
+  for (const size of sizes) {
+    expect(size.width).toBeGreaterThan(46)
+    expect(size.height).toBeGreaterThan(46)
+  }
+
+  await page.reload()
+  expect(await readAnchors()).toEqual(anchors)
 })
 
 test('Ksi venues use separate interiors and actors while dialogue actions remain available', async ({ page }) => {

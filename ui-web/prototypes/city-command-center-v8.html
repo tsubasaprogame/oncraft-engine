@@ -852,8 +852,14 @@ function radialStub(message){closeRadialMenu();showToast(message);}
 function openSettingsFromRadial(){closeRadialMenu();openBuilding('settings');}
 const raceQuery=new URLSearchParams(location.search),requestedRaceId=raceQuery.get('race')||'human',selectedRaceId=['human','ksi','reglane','morn','tikhie','kovanye'].includes(requestedRaceId)?requestedRaceId:'human',selectedLayoutCode=raceQuery.get('layout')||'8V',selectedNpcSeed=raceQuery.get('npcSeed')||'';
 document.documentElement.dataset.raceId=selectedRaceId;document.documentElement.dataset.layoutCode=selectedLayoutCode;
-const raceCityImages={human:'assets/b8-city-isometric.jpg',ksi:'assets/procedural/planets/habitable/earth-capital-v1/ksi.png'};
-document.querySelector('.city-art-generated').src=raceCityImages[selectedRaceId]||raceCityImages.human;
+const raceCityImages={human:'assets/b8-city-isometric.jpg',ksi:'assets/procedural/planets/habitable/ksi-ksamor-v1/ksi.png'};
+const raceCityFallbacks={human:'assets/b8-city-isometric.jpg',ksi:'assets/procedural/planets/habitable/earth-capital-v1/ksi.png'};
+const cityArtImage=document.querySelector('.city-art-generated');
+cityArtImage.addEventListener('error',()=>{
+ const fallback=raceCityFallbacks[selectedRaceId]||raceCityFallbacks.human;
+ if(cityArtImage.getAttribute('src')!==fallback)cityArtImage.src=fallback;
+});
+cityArtImage.src=raceCityImages[selectedRaceId]||raceCityImages.human;
 function racePositionKey(key){return selectedRaceId==='human'?key:`${key}:${selectedRaceId}`;}
 const governmentPlaces=[
  {placement:'standing-left',pose:'standing',x:10,y:12,w:17,h:65},
@@ -965,6 +971,10 @@ const ksiRacePack={
 if(selectedRaceId==='ksi'){
  socialScenes.archive={...socialScenes.archive,...ksiRacePack.archive,npcs:randomizeGovernmentNpcs(ksiRacePack.archive.npcs)};
  socialScenes.bar={...socialScenes.bar,...ksiRacePack.bar,npcs:socialScenes.bar.npcs};
+ document.querySelector('.top .system strong').textContent='Кса-Мор';
+ document.querySelector('.top .system > span:not(#system-place)').textContent='/ столичный улей';
+ const barDock=document.querySelector('.city-dock [data-building="bar"]');barDock.innerHTML='Малое Одолжение <small>выпивка за одолжение</small>';
+ document.querySelector('.city-hotspot[data-hotspot="bar"]').setAttribute('aria-label','Открыть бар «Малое Одолжение» — здание на панораме');
  const archiveDock=document.querySelector('.city-dock [data-building="archive"]');archiveDock.innerHTML='Долговая книга <small>долг и обязательства</small>';
  document.querySelector('.city-hotspot[data-hotspot="archive"]').setAttribute('aria-label','Открыть долговую книгу — здание на панораме');
 }
@@ -1037,7 +1047,7 @@ const configs={
  galaxy:{title:'Галактическая карта',pos:'galaxy-pos',eyebrow:'Ближние системы · текущий маршрут',body:()=>galaxyPanel(),footer:'5 известных систем · ПКМ — вращение · ⌖ — миссии'},
  settings:{title:'Настройки',pos:'settings-pos',eyebrow:'Интерфейс · выбор палитры сохраняется',body:()=>settingsPanel(),footer:'Космос и планеты настраиваются независимо'}
 };
-if(selectedRaceId==='ksi'){configs.archive.title='Долговая книга';configs.archive.eyebrow='Кси · долг и обязательства';}
+if(selectedRaceId==='ksi'){configs.bar.title='Бар «Малое Одолжение»';configs.bar.eyebrow='Кси · выпивка за маленькое одолжение';configs.archive.title='Долговая книга';configs.archive.eyebrow='Кси · долг и обязательства';}
 const compactPanelIds=new Set(['spaceport','equipment','market','bar','archive','residents','news','search','favorites','ship','pilots','inventory','journal','galaxy','settings']);
 function openBuilding(id){
  const isCompact=compactPanelIds.has(id);
@@ -1082,12 +1092,20 @@ function selectSystem(id){
  if(galaxyView==='3d')drawGalaxy3d();else renderGalaxyMissionMarker();flyGalaxyCameraTo(id);
 }
 let cityActiveBuilding='',citySuppressedBuilding='',cityConnectorFrame=0,cityBindingBuilding='';
+const raceCityDefaultAnchors={ksi:{
+ spaceport:{x:0.17016622888760305,y:0.2581622297179803},
+ equipment:{x:0.1709536304624062,y:0.4626388348205953},
+ market:{x:0.20402449660413846,y:0.7261864591750768},
+ bar:{x:0.61189851235217,y:0.47627060849410296},
+ archive:{x:0.8536307958167368,y:0.5959272885171147},
+ residents:{x:0.8095363076277605,y:0.283911135545717}
+}};
 const cityAnchorKey=`b8:city-building-anchors:${selectedRaceId}:v1`;
-function cityAnchors(){try{return JSON.parse(localStorage.getItem(cityAnchorKey)||'{}');}catch{return {};}}
+function cityAnchors(){const defaults=raceCityDefaultAnchors[selectedRaceId]||{};try{return {...defaults,...JSON.parse(localStorage.getItem(cityAnchorKey)||'{}')};}catch{return {...defaults};}}
 function applyCityAnchor(id,anchor){
  const hotspot=document.querySelector(`.city-hotspot[data-hotspot="${id}"]`);if(!hotspot)return;
  if(!anchor){delete hotspot.dataset.customAnchor;delete hotspot.dataset.anchorX;delete hotspot.dataset.anchorY;hotspot.style.transform='';return;}
- hotspot.style.left=`${anchor.x*100}%`;hotspot.style.top=`${anchor.y*100}%`;hotspot.style.width='46px';hotspot.style.height='46px';hotspot.style.transform='translate(-50%,-50%)';
+ hotspot.style.left=`${anchor.x*100}%`;hotspot.style.top=`${anchor.y*100}%`;hotspot.style.transform='translate(-50%,-50%)';
  hotspot.dataset.customAnchor='true';hotspot.dataset.anchorX=String(anchor.x);hotspot.dataset.anchorY=String(anchor.y);
 }
 function applyCityAnchors(){const anchors=cityAnchors();document.querySelectorAll('.city-hotspot[data-hotspot]').forEach(hotspot=>applyCityAnchor(hotspot.dataset.hotspot,anchors[hotspot.dataset.hotspot]));}
