@@ -68,6 +68,42 @@ benchmark_data = json.loads(benchmark.read_text(encoding="utf-8"))
 if benchmark_data.get("candidates") != 2000 or benchmark_data.get("pipeline") != "GPU":
     print(f"render_smoke: FAIL: invalid benchmark JSON: {benchmark_data}")
     sys.exit(1)
+timing_fields = [
+    "p99_ms", "cpu_prepare_ms", "cpu_submit_ms", "gpu_total_ms",
+    "gpu_early_cull_ms", "gpu_early_draw_ms", "gpu_hiz_ms",
+    "gpu_late_cull_ms", "gpu_late_draw_ms", "gpu_sky_ms",
+]
+if any(field not in benchmark_data for field in timing_fields):
+    print(f"render_smoke: FAIL: missing timing fields: {benchmark_data}")
+    sys.exit(1)
+if benchmark_data["p99_ms"] <= 0 or benchmark_data["gpu_total_ms"] <= 0:
+    print(f"render_smoke: FAIL: timing data was not collected: {benchmark_data}")
+    sys.exit(1)
+if benchmark_data.get("synchronous_readback") is not False:
+    print(f"render_smoke: FAIL: synchronous timestamp readback: {benchmark_data}")
+    sys.exit(1)
+
+timed_benchmark = root / "render-dx12" / "build" / "gpu-timed-smoke.json"
+timed_benchmark.unlink(missing_ok=True)
+run([
+    "--demo-scene", "stress", "--stress-count", "2000", "--frames", "60",
+    "--pipeline", "gpu", "--gpu-occlusion", "on", "--warmup-seconds", "1",
+    "--benchmark-seconds", "2", "--benchmark-output", str(timed_benchmark), "--no-audio",
+])
+timed_data = json.loads(timed_benchmark.read_text(encoding="utf-8"))
+if (timed_data.get("frames", 0) <= 0
+        or timed_data.get("total_frames", 0) < timed_data.get("frames", 0)
+        or timed_data.get("warmup_seconds") != 1
+        or timed_data.get("benchmark_seconds") != 2
+        or timed_data.get("measured_seconds", 0) < 1.8
+        or timed_data.get("average_fps", 0) <= 0
+        or timed_data.get("vsync") is not False):
+    print(f"render_smoke: FAIL: invalid timed benchmark: {timed_data}")
+    sys.exit(1)
+wall_frame_ms = 1000.0 / timed_data["average_fps"]
+if abs(timed_data["average_frame_ms"] - wall_frame_ms) / wall_frame_ms > 0.05:
+    print(f"render_smoke: FAIL: frame time excludes work outside Renderer: {timed_data}")
+    sys.exit(1)
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
 if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
     print(f"render_smoke: FAIL: default layered background unavailable: {feature_text}")

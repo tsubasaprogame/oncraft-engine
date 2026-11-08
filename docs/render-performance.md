@@ -1,49 +1,83 @@
 # Render performance measurements
 
-## Environment and method
+## Current DX12 GPU-visibility benchmark
 
-Measurements were taken locally on 2026-11-09 with an AMD Radeon RX 9070 XT, Windows driver `32.0.32015.7029`. The deterministic stress scene contains exactly 1000 ships and 1000 bodies (2000 candidates, 606000 submitted triangles before visibility culling).
+Measurements were taken locally on 2026-11-09 with an AMD Radeon RX 9070 XT, Windows driver `32.0.32015.7029`. The executable was the Debug build. The deterministic stress scene contains exactly 1000 ships and 1000 bodies: 2000 candidates and 606000 triangles before visibility culling.
 
-The DX12 runs use a 1280 × 720 window. Passing `--frames` disables VSync. There is no warmup exclusion: every rendered frame is included in the native average and p95. The average FPS values below are calculated as `1000 / averageFrameMs`; they are not independent GPU measurements. Native GPU timestamps and p99 are not instrumented yet.
+Every mode was measured three times at 1920 × 1080 with VSync disabled. Each process ran for a 10-second warmup followed by a 60-second measured interval. The table reports the median of the three runs, not the best run. Frame times are intervals between the starts of adjacent frames, so they include snapshot preparation/copies, renderer work, window messages and object destruction. FPS is calculated from those measured intervals. CPU preparation/submission and GPU timestamps are separate asynchronous measurements; GPU samples are read only after their frame-slot fence, normally one frame later.
+
+Exact reproduction commands:
 
 ```bash
-render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene stress --stress-count 2000 --frames 600 --no-audio
+"/c/Program Files/CMake/bin/cmake.exe" --build render-dx12/build --config Debug --target oncraft-render-dx12
+python render-dx12/tests/visibility_benchmark.py --mode legacy
+python render-dx12/tests/visibility_benchmark.py --mode gpu
+python render-dx12/tests/visibility_benchmark.py --mode gpu-hiz
 ```
 
-| DX12 foundation stage | Frames | Average frame, ms | Approx. FPS | p95, ms | Instances | Triangles | Draw submissions |
+Each individual report and median summary is saved under `render-dx12/build/benchmarks/`. The runner executes the equivalent of:
+
+```bash
+render-dx12/build/Debug/oncraft-render-dx12.exe \
+  --demo-scene stress --stress-count 2000 --width 1920 --height 1080 \
+  --pipeline gpu --gpu-occlusion on \
+  --warmup-seconds 10 --benchmark-seconds 60 \
+  --benchmark-output render-dx12/build/benchmarks/gpu-hiz-run-1.json --no-audio
+```
+
+### Frame and CPU/GPU timings
+
+| Mode | Measured frames | Average FPS | Average frame, ms | p95 frame, ms | p99 frame, ms | CPU prepare, ms | CPU submit, ms | GPU total, ms | GPU p95, ms | GPU p99, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy | 11621 | 193.678 | 5.163 | 5.427 | 5.990 | 1.118 | 0.260 | 0.724 | 0.773 | 0.806 |
+| GPU compute/indirect, Hi-Z off | 11373 | 189.546 | 5.276 | 5.547 | 6.121 | 1.211 | 0.265 | 0.731 | 0.762 | 0.842 |
+| GPU compute/indirect, full Hi-Z | 11277 | 187.945 | 5.321 | 5.600 | 6.147 | 1.221 | 0.278 | 0.856 | 0.898 | 0.950 |
+
+The full GPU path records the following median pass times:
+
+| GPU pass | Time, ms |
+|---|---:|
+| Layered sky | 0.645 |
+| Early frustum/distance/previous-Hi-Z cull | 0.030 |
+| Early indexed indirect draw | 0.041 |
+| Early + final Hi-Z pyramid builds | 0.116 |
+| Late indirect-dispatch cull | 0.009 |
+| Late indexed indirect draw | 0.001 |
+| Total command-list GPU interval | 0.856 |
+
+### Visibility and submission counters
+
+| Mode | Uploaded instances | Drawn instances | Drawn triangles | Frustum culled | Occlusion culled | Draw submissions | Indirect commands | Overflow | Readback age |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy | 2000 | 2000 | 606000 | 0 | 0 | 2 | 0 | 0 | 0 |
+| GPU, Hi-Z off | 2000 | 1077 | 320052 | 923 | 0 | 2 | 2 | 0 | 1 frame |
+| GPU, full Hi-Z | 2000 | 1075 | 318900 | 923 | 2 | 4 | 4 | 0 | 1 frame |
+
+The compute path reduces submitted triangles by about 47% in this camera view, and full Hi-Z removes another 1152 triangles. It does **not** improve wall-clock FPS in this particular scene: the legacy median remains higher, while CPU-side work outside the GPU passes dominates the frame interval. Full Hi-Z adds about 0.125 ms of GPU time over the no-Hi-Z GPU path. These measurements therefore establish correctness and a repeatable baseline, not a claim that GPU culling is already faster for every scene.
+
+## Earlier foundation baselines
+
+The following 1280 × 720, 600-frame runs predate GPU timestamps, p99 and warmup exclusion. They are retained only as frame-scheduling history and must not be compared directly with the table above.
+
+| DX12 foundation stage | Frames | Average renderer interval, ms | Approx. FPS | p95, ms | Instances | Triangles | Draw submissions |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Full GPU wait after Present; upload-heap meshes | 600 | 1.723 | 580.5 | 1.984 | 2000 | 606000 | 2 |
 | Two frame slots; default-heap meshes | 600 | 1.479 | 676.1 | 1.816 | 2000 | 606000 | 2 |
 
-A separate 1200-frame stability run after frame-slot scheduling completed without device removal or render corruption: average 1.428 ms, p95 1.796 ms, 2000 instances, 606000 triangles and 2 draws.
-
-The OpenGL legacy run uses a 1920 × 1080 window, disabled VSync and a 60-second measurement window. It has no excluded warmup interval. GPU times come only from completed asynchronous timer queries.
-
-```bash
-JAVA_HOME="C:\Users\User\.jdks\ms-21.0.12.1" ./gradlew.bat \
-  -Doncraft.render.stress=2000 \
-  -Doncraft.render.benchmark=true \
-  -Doncraft.render.vsync=false \
-  :render-lwjgl:run --console=plain
-```
-
-| Backend | Resolution | Frames | Average FPS | p95 frame, ms | Average GPU, ms | p95 GPU, ms | Instances | Triangles | Draw submissions |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| OpenGL 3.3 legacy | 1920 × 1080 | 98248 | 1637.459 | 0.870 | 0.439 | 0.475 | 2000 | 606000 | 1001 |
-
-The OpenGL and DX12 rows are not a like-for-like backend comparison: their resolutions and timing methods differ. These are foundation baselines, not GPU-driven visibility results.
+The older OpenGL legacy run used a 1920 × 1080 window, disabled VSync and a 60-second measurement window without an excluded warmup. It reported 98248 frames, 1637.459 average FPS, 0.870 ms p95 frame time, 0.439 ms average GPU time, 2000 instances, 606000 triangles and 1001 draw submissions. Its workload, renderer and timing methodology differ from the current DX12 benchmark, so it is not a like-for-like OpenGL-versus-DX12 comparison.
 
 ## Verification commands
 
 ```bash
-JAVA_HOME="C:\Users\User\.jdks\ms-21.0.12.1" ./gradlew.bat :render-lwjgl:test --console=plain
 "/c/Program Files/CMake/bin/cmake.exe" --build render-dx12/build --config Debug
 "/c/Program Files/CMake/bin/ctest.exe" --test-dir render-dx12/build -C Debug --output-on-failure
 python render-dx12/tests/render_smoke.py
+python render-dx12/tests/gpu_occlusion_stress.py
 python render-dx12/tests/star_motion_stability.py
-python render-dx12/tests/sky_visual_compare.py --mode layered --label gpu-foundation
+python render-dx12/tests/sky_visual_compare.py --mode layered --pipeline gpu --label gpu-profiler
+render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene stress --stress-count 2000 --frames 1200 --pipeline gpu --gpu-occlusion on --benchmark-output render-dx12/build/gpu-profiler-dense-1200.json --no-audio
 ```
 
 ## Next performance work
 
-The next implementation adds DX12 compute visibility, indexed indirect draws, reversed-Z and two-phase Hi-Z occlusion. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.
+The next implementation can add projected-size LOD with hysteresis, impostors, a 12-layer texture-array sky and meshlets without changing the snapshot or visibility contracts. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.

@@ -24,4 +24,15 @@ struct RenderFrameStats {
     std::uint32_t hiZMipCount = 0;
     std::uint32_t hiZWidth = 0;
     std::uint32_t hiZHeight = 0;
+    std::uint32_t uploadedInstances = 0;
+    std::uint32_t instanceCapacity = 0;
+    double cpuPrepareMs = 0.0;
+    double cpuSubmitMs = 0.0;
+    double gpuTotalMs = 0.0;
+    double gpuSkyMs = 0.0;
+    double gpuEarlyCullMs = 0.0;
+    double gpuEarlyDrawMs = 0.0;
+    double gpuHiZMs = 0.0;
+    double gpuLateCullMs = 0.0;
+    double gpuLateDrawMs = 0.0;
 };

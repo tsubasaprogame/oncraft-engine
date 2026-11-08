@@ -24,6 +24,7 @@ add_executable(oncraft-render-dx12 WIN32
     src/net/RenderCommand.cpp
     src/dx/Renderer.cpp
     src/dx/GpuVisibility.cpp
+    src/dx/GpuProfiler.cpp
     src/render/RenderPipeline.cpp
     src/render/Visibility.cpp
     src/dx/TextureLoader.cpp

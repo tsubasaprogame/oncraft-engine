@@ -468,6 +468,8 @@ int runProbe(int seconds, int port) {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int maxFrames = -1;
+    double warmupSeconds = 0.0;
+    double benchmarkSeconds = 0.0;
     int windowWidth = 1280;
     int windowHeight = 720;
     int probeSeconds = 0;
@@ -546,6 +548,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 if (argv) LocalFree(argv);
                 return 2;
             }
+        } else if (wcscmp(argv[index], L"--warmup-seconds") == 0 && index + 1 < argc) {
+            warmupSeconds = wcstod(argv[++index], nullptr);
+        } else if (wcscmp(argv[index], L"--benchmark-seconds") == 0 && index + 1 < argc) {
+            benchmarkSeconds = wcstod(argv[++index], nullptr);
         } else if (wcscmp(argv[index], L"--benchmark-output") == 0 && index + 1 < argc) {
             benchmarkOutput = std::filesystem::path(argv[++index]);
         } else if (wcscmp(argv[index], L"--light-theme") == 0) {
@@ -579,7 +585,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         }
     }
     if (argv) LocalFree(argv);
-    if (hidden || maxFrames > 0) vsync = false;
+    if (warmupSeconds < 0.0 || benchmarkSeconds < 0.0) {
+        fprintf(stderr, "Benchmark durations must be non-negative\n");
+        return 2;
+    }
+    const bool timedBenchmark = benchmarkSeconds > 0.0;
+    const bool benchmarkEnabled = maxFrames > 0 || timedBenchmark;
+    if (hidden || benchmarkEnabled) vsync = false;
     if (probeSeconds > 0) return runProbe(probeSeconds, port);
     if (hidden) showCommand = SW_HIDE;
 
@@ -639,11 +651,28 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         Snapshot lastOffered;
         bool hasLastOffered = false;
         int framesRendered = 0;
+        int measuredFrames = 0;
+        bool measuring = !timedBenchmark;
+        const auto runStarted = std::chrono::steady_clock::now();
+        auto measurementStarted = runStarted;
+        auto measurementEnded = runStarted;
+        auto previousMeasuredFrameStarted = runStarted;
+        bool hasPreviousMeasuredFrame = false;
         RenderFrameStats lastFrameStats;
         std::uint32_t peakLateRestored = 0;
         std::deque<double> frameTimesMs;
+        std::deque<double> cpuPrepareTimesMs;
+        std::deque<double> cpuSubmitTimesMs;
+        std::deque<double> gpuTotalTimesMs;
+        std::deque<double> gpuSkyTimesMs;
+        std::deque<double> gpuEarlyCullTimesMs;
+        std::deque<double> gpuEarlyDrawTimesMs;
+        std::deque<double> gpuHiZTimesMs;
+        std::deque<double> gpuLateCullTimesMs;
+        std::deque<double> gpuLateDrawTimesMs;
         bool running = true;
         while (running) {
+            const auto frameStarted = std::chrono::steady_clock::now();
             MSG message;
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 if (message.message == WM_QUIT) running = false;
@@ -711,7 +740,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 ? presentInteraction(*snapshot, gameInput.interactionState()) : std::optional<InteractionModel>{};
             state.modalOpen = interactionModel.has_value();
             InteractionLayout interactionLayout;
-            const auto frameStarted = std::chrono::steady_clock::now();
             lastFrameStats = renderer.render(
                 snapshot, cameraTarget(snapshot), camera, vsync, combat,
                 interactionModel ? &*interactionModel : nullptr, &interactionLayout);
@@ -756,22 +784,75 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     fclose(report);
                 }
             }
-            if (maxFrames > 0) {
-                frameTimesMs.push_back(std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - frameStarted).count());
+            const auto frameEnded = std::chrono::steady_clock::now();
+            if (timedBenchmark && !measuring
+                    && std::chrono::duration<double>(frameStarted - runStarted).count() >= warmupSeconds) {
+                measuring = true;
+                measurementStarted = frameStarted;
+                peakLateRestored = 0;
+            }
+            if (benchmarkEnabled && measuring) {
+                if (hasPreviousMeasuredFrame) {
+                    frameTimesMs.push_back(std::chrono::duration<double, std::milli>(
+                        frameStarted - previousMeasuredFrameStarted).count());
+                }
+                previousMeasuredFrameStarted = frameStarted;
+                hasPreviousMeasuredFrame = true;
+                cpuPrepareTimesMs.push_back(lastFrameStats.cpuPrepareMs);
+                cpuSubmitTimesMs.push_back(lastFrameStats.cpuSubmitMs);
+                if (lastFrameStats.gpuTotalMs > 0.0) {
+                    gpuTotalTimesMs.push_back(lastFrameStats.gpuTotalMs);
+                    gpuSkyTimesMs.push_back(lastFrameStats.gpuSkyMs);
+                    gpuEarlyCullTimesMs.push_back(lastFrameStats.gpuEarlyCullMs);
+                    gpuEarlyDrawTimesMs.push_back(lastFrameStats.gpuEarlyDrawMs);
+                    gpuHiZTimesMs.push_back(lastFrameStats.gpuHiZMs);
+                    gpuLateCullTimesMs.push_back(lastFrameStats.gpuLateCullMs);
+                    gpuLateDrawTimesMs.push_back(lastFrameStats.gpuLateDrawMs);
+                }
+                ++measuredFrames;
+                measurementEnded = frameStarted;
             }
             ++framesRendered;
-            if (maxFrames > 0 && framesRendered >= maxFrames) running = false;
+            if (timedBenchmark && measuring
+                    && std::chrono::duration<double>(frameEnded - measurementStarted).count() >= benchmarkSeconds) {
+                running = false;
+            } else if (!timedBenchmark && maxFrames > 0 && framesRendered >= maxFrames) {
+                running = false;
+            }
         }
 
-        if (maxFrames > 0) {
-            double averageMs = 0.0;
-            for (const double frameMs : frameTimesMs) averageMs += frameMs;
-            if (!frameTimesMs.empty()) averageMs /= static_cast<double>(frameTimesMs.size());
-            std::deque<double> sortedTimes = frameTimesMs;
-            std::sort(sortedTimes.begin(), sortedTimes.end());
-            const double p95Ms = sortedTimes.empty() ? 0.0 : sortedTimes[
-                static_cast<size_t>(std::ceil(static_cast<double>(sortedTimes.size()) * 0.95)) - 1];
+        if (benchmarkEnabled) {
+            const auto average = [](const std::deque<double>& values) {
+                double result = 0.0;
+                for (const double value : values) result += value;
+                return values.empty() ? 0.0 : result / static_cast<double>(values.size());
+            };
+            const auto percentile = [](std::deque<double> values, double quantile) {
+                if (values.empty()) return 0.0;
+                std::sort(values.begin(), values.end());
+                const auto index = static_cast<std::size_t>(std::max(1.0,
+                    std::ceil(static_cast<double>(values.size()) * quantile))) - 1;
+                return values[std::min(index, values.size() - 1)];
+            };
+            const double averageMs = average(frameTimesMs);
+            const double p95Ms = percentile(frameTimesMs, 0.95);
+            const double p99Ms = percentile(frameTimesMs, 0.99);
+            const double cpuPrepareMs = average(cpuPrepareTimesMs);
+            const double cpuSubmitMs = average(cpuSubmitTimesMs);
+            const double gpuTotalMs = average(gpuTotalTimesMs);
+            const double gpuSkyMs = average(gpuSkyTimesMs);
+            const double gpuEarlyCullMs = average(gpuEarlyCullTimesMs);
+            const double gpuEarlyDrawMs = average(gpuEarlyDrawTimesMs);
+            const double gpuHiZMs = average(gpuHiZTimesMs);
+            const double gpuLateCullMs = average(gpuLateCullTimesMs);
+            const double gpuLateDrawMs = average(gpuLateDrawTimesMs);
+            const double gpuTotalP95Ms = percentile(gpuTotalTimesMs, 0.95);
+            const double gpuTotalP99Ms = percentile(gpuTotalTimesMs, 0.99);
+            const int reportedFrames = timedBenchmark ? measuredFrames : framesRendered;
+            const double measuredSeconds = std::chrono::duration<double>(
+                measurementEnded - measurementStarted).count();
+            const double averageFps = measuredSeconds > 0.0
+                ? static_cast<double>(frameTimesMs.size()) / measuredSeconds : 0.0;
 
             const char* pipelineName = lastFrameStats.pipeline == PipelineMode::Gpu ? "GPU" : "LEGACY";
             const char* pipelineReason = requestedPipeline == PipelineMode::Legacy ? "requested"
@@ -783,10 +864,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             if (report) {
                 fprintf(report,
                     "RENDER OK frames=%d instances=%u candidates=%u triangles=%llu draws=%u\n",
-                    framesRendered, lastFrameStats.drawnInstances, lastFrameStats.candidates,
+                    reportedFrames, lastFrameStats.drawnInstances, lastFrameStats.candidates,
                     static_cast<unsigned long long>(lastFrameStats.drawnTriangles),
                     lastFrameStats.drawSubmissions);
-                fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f\n", averageMs, p95Ms);
+                fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f p99_ms=%.3f\n",
+                    averageMs, p95Ms, p99Ms);
+                fprintf(report,
+                    "BENCHMARK total_frames=%d warmup_seconds=%.3f benchmark_seconds=%.3f measured_seconds=%.3f average_fps=%.3f vsync=%d\n",
+                    framesRendered, warmupSeconds, benchmarkSeconds, measuredSeconds, averageFps, vsync ? 1 : 0);
+                fprintf(report,
+                    "TIMINGS cpu_prepare_ms=%.3f cpu_submit_ms=%.3f gpu_total_ms=%.3f gpu_samples=%zu\n",
+                    cpuPrepareMs, cpuSubmitMs, gpuTotalMs, gpuTotalTimesMs.size());
                 if (lastFrameStats.pipeline == PipelineMode::Gpu) {
                     fprintf(report,
                         "PIPELINE mode=GPU indirect=INDEXED compute=1 reason=%s occlusion=%d synchronous_readback=%d\n",
@@ -826,8 +914,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "{\n"
                     "  \"pipeline\": \"%s\",\n"
                     "  \"frames\": %d,\n"
+                    "  \"total_frames\": %d,\n"
+                    "  \"warmup_seconds\": %.6f,\n"
+                    "  \"benchmark_seconds\": %.6f,\n"
+                    "  \"measured_seconds\": %.6f,\n"
+                    "  \"average_fps\": %.6f,\n"
+                    "  \"vsync\": %s,\n"
                     "  \"average_frame_ms\": %.6f,\n"
                     "  \"p95_ms\": %.6f,\n"
+                    "  \"p99_ms\": %.6f,\n"
+                    "  \"cpu_prepare_ms\": %.6f,\n"
+                    "  \"cpu_submit_ms\": %.6f,\n"
+                    "  \"gpu_total_ms\": %.6f,\n"
+                    "  \"gpu_total_p95_ms\": %.6f,\n"
+                    "  \"gpu_total_p99_ms\": %.6f,\n"
+                    "  \"gpu_sky_ms\": %.6f,\n"
+                    "  \"gpu_early_cull_ms\": %.6f,\n"
+                    "  \"gpu_early_draw_ms\": %.6f,\n"
+                    "  \"gpu_hiz_ms\": %.6f,\n"
+                    "  \"gpu_late_cull_ms\": %.6f,\n"
+                    "  \"gpu_late_draw_ms\": %.6f,\n"
+                    "  \"gpu_samples\": %zu,\n"
                     "  \"camera_yaw\": %.6f,\n"
                     "  \"candidates\": %u,\n"
                     "  \"drawn_instances\": %u,\n"
@@ -841,15 +948,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"overflow\": %u,\n"
                     "  \"indirect_commands\": %u,\n"
                     "  \"readback_age\": %u,\n"
+                    "  \"uploaded_instances\": %u,\n"
+                    "  \"instance_capacity\": %u,\n"
                     "  \"synchronous_readback\": false\n"
                     "}\n",
-                    pipelineName, framesRendered, averageMs, p95Ms, camera.yaw,
+                    pipelineName, reportedFrames, framesRendered, warmupSeconds, benchmarkSeconds,
+                    measuredSeconds, averageFps, vsync ? "true" : "false", averageMs, p95Ms, p99Ms,
+                    cpuPrepareMs, cpuSubmitMs, gpuTotalMs, gpuTotalP95Ms, gpuTotalP99Ms,
+                    gpuSkyMs, gpuEarlyCullMs, gpuEarlyDrawMs, gpuHiZMs,
+                    gpuLateCullMs, gpuLateDrawMs, gpuTotalTimesMs.size(), camera.yaw,
                     lastFrameStats.candidates, lastFrameStats.drawnInstances,
                     static_cast<unsigned long long>(lastFrameStats.drawnTriangles),
                     lastFrameStats.drawSubmissions, lastFrameStats.frustumCulled,
                     lastFrameStats.distanceCulled, lastFrameStats.occlusionCulled,
                     lastFrameStats.lateRestored, peakLateRestored, lastFrameStats.overflow,
-                    lastFrameStats.indirectCommands, lastFrameStats.readbackAge);
+                    lastFrameStats.indirectCommands, lastFrameStats.readbackAge,
+                    lastFrameStats.uploadedInstances, lastFrameStats.instanceCapacity);
                 fclose(benchmark);
             }
         }
@@ -865,7 +979,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             fprintf(errorReport, "%s\n", error.what());
             fclose(errorReport);
         }
-        if (maxFrames <= 0) MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
+        if (!benchmarkEnabled) MessageBoxA(window, error.what(), "OnCraft DX12 error", MB_OK | MB_ICONERROR);
         if (uninitializeCom) CoUninitialize();
         return 2;
     }

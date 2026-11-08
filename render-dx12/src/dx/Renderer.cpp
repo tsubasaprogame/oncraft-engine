@@ -14,6 +14,7 @@
 #include <vector>
 #include <wrl.h>
 
+#include "dx/GpuProfiler.h"
 #include "dx/GpuVisibility.h"
 #include "dx/OverlayRenderer.h"
 #include "presentation/LocationPresentation.h"
@@ -221,6 +222,8 @@ struct Renderer::Impl {
     SkyRenderer sky;
     OverlayRenderer overlay;
     GpuVisibility visibility;
+    GpuProfiler profiler;
+    GpuProfileSample completedProfile;
     RenderCapabilities capabilities{true, true, false, false};
     PipelineMode requestedPipeline = PipelineMode::Auto;
     bool gpuOcclusionRequested = false;
@@ -446,6 +449,7 @@ struct Renderer::Impl {
 
         initializePipeline();
         visibility.initialize(device.Get(), kMaxInstances);
+        profiler.initialize(device.Get(), queue.Get());
         visibility.initializeDepth(device.Get(), depthBuffer.Get(), static_cast<UINT>(width), static_cast<UINT>(height));
         capabilities.depthPyramid = visibility.hiZMipCount() > 0;
         bodies.reserve(kMaxInstances);
@@ -536,6 +540,7 @@ struct Renderer::Impl {
         const CombatModel* combat,
         const InteractionModel* interaction,
         InteractionLayout* interactionLayout) {
+        const auto cpuStarted = std::chrono::steady_clock::now();
         const RenderOrigin origin = snapshot
             ? SceneOrigin::fromSnapshot(*snapshot)
             : RenderOrigin::at(0.0, 0.0);
@@ -583,8 +588,18 @@ struct Renderer::Impl {
             const auto completed = visibility.readCompleted(frameIndex);
             if (completed.valid) completedVisibility = completed;
         }
+        const auto profile = profiler.readCompleted(frameIndex);
+        if (profile.valid) completedProfile = profile;
+        stats.gpuTotalMs = completedProfile.totalMs;
+        stats.gpuSkyMs = completedProfile.skyMs;
+        stats.gpuEarlyCullMs = completedProfile.earlyCullMs;
+        stats.gpuEarlyDrawMs = completedProfile.earlyDrawMs;
+        stats.gpuHiZMs = completedProfile.hiZMs;
+        stats.gpuLateCullMs = completedProfile.lateCullMs;
+        stats.gpuLateDrawMs = completedProfile.lateDrawMs;
         allocators[frameIndex]->Reset();
         commandList->Reset(allocators[frameIndex].Get(), useGpu ? gpuPipeline.Get() : pipeline.Get());
+        profiler.beginFrame(commandList.Get(), frameIndex);
         commandList->SetGraphicsRootSignature(rootSignature.Get());
 
         SceneConstants constants = {};
@@ -617,11 +632,13 @@ struct Renderer::Impl {
             : kClearColor;
         commandList->ClearRenderTargetView(rtv, clear, 0, nullptr);
         commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, useGpu ? 0.0f : 1.0f, 0, 0, nullptr);
+        profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::Sky);
         if (renderable) {
             sky.drawSky(
                 commandList.Get(), frameIndex, camera, target,
                 static_cast<float>(width) / static_cast<float>(height), snapshot->tick);
         }
+        profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::Sky);
         commandList->SetPipelineState(useGpu ? gpuPipeline.Get() : pipeline.Get());
         commandList->SetGraphicsRootSignature(rootSignature.Get());
         commandList->SetGraphicsRootConstantBufferView(
@@ -717,6 +734,9 @@ struct Renderer::Impl {
                 : boundObjects(ships, shipPriority, shipSources, shipBounds, false);
             stats.overflow = bodyOverflow + shipOverflow;
 
+            stats.uploadedInstances = static_cast<std::uint32_t>(useGpu
+                ? gpuBodies.size() + gpuShips.size() : bodies.size() + ships.size());
+            stats.instanceCapacity = useGpu ? kMaxInstances : 0;
             if (useGpu) {
                 visibility.upload(frameIndex, 0, gpuBodies.data(), static_cast<UINT>(gpuBodies.size()), bodyOverflow);
                 visibility.upload(frameIndex, 1, gpuShips.data(), static_cast<UINT>(gpuShips.size()), shipOverflow);
@@ -732,7 +752,9 @@ struct Renderer::Impl {
                     static_cast<UINT>(gpuBodies.size()), sphere.indexCount, 0};
                 visibilityFrame.batches[1] = {
                     static_cast<UINT>(gpuShips.size()), ship.indexCount, 32};
+                profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                 visibility.record(commandList.Get(), visibilityFrame);
+                profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                 commandList->SetPipelineState(gpuPipeline.Get());
 
                 auto drawIndirect = [&](const GpuMesh& mesh, UINT batch, bool submitted, bool late = false) {
@@ -747,15 +769,31 @@ struct Renderer::Impl {
                     visibility.draw(commandList.Get(), frameIndex, batch, late);
                     ++stats.indirectCommands;
                 };
+                profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
                 drawIndirect(sphere, 0, !gpuBodies.empty());
                 drawIndirect(ship, 1, !gpuShips.empty());
+                profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
                 if (stats.gpuOcclusion) {
+                    profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::HiZEarly);
                     visibility.recordBuildHiZ(commandList.Get(), frameIndex);
+                    profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::HiZEarly);
+                    profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::LateCull);
                     visibility.recordLate(commandList.Get(), visibilityFrame);
+                    profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::LateCull);
                     commandList->SetPipelineState(gpuPipeline.Get());
+                    profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::LateDraw);
                     drawIndirect(sphere, 0, !gpuBodies.empty(), true);
                     drawIndirect(ship, 1, !gpuShips.empty(), true);
+                    profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::LateDraw);
+                    profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::HiZLate);
                     visibility.recordBuildHiZ(commandList.Get(), frameIndex);
+                    profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::HiZLate);
+                } else {
+                    for (const auto pass : {GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
+                             GpuProfilePass::LateDraw, GpuProfilePass::HiZLate}) {
+                        profiler.beginPass(commandList.Get(), frameIndex, pass);
+                        profiler.endPass(commandList.Get(), frameIndex, pass);
+                    }
                 }
                 visibility.copyCompleted(commandList.Get(), frameIndex, stats.gpuOcclusion);
                 stats.drawSubmissions = stats.indirectCommands;
@@ -767,11 +805,28 @@ struct Renderer::Impl {
                 stats.lateRestored = completedVisibility.lateRestored;
                 stats.readbackAge = completedVisibility.readbackAge;
             } else {
+                profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
+                profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
+                profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
                 const auto bodyStats = drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
                 const auto shipStats = drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
+                profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
+                for (const auto pass : {GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
+                         GpuProfilePass::LateDraw, GpuProfilePass::HiZLate}) {
+                    profiler.beginPass(commandList.Get(), frameIndex, pass);
+                    profiler.endPass(commandList.Get(), frameIndex, pass);
+                }
                 stats.drawnInstances = bodyStats.drawnInstances + shipStats.drawnInstances;
                 stats.drawnTriangles = bodyStats.drawnTriangles + shipStats.drawnTriangles;
                 stats.drawSubmissions = bodyStats.drawSubmissions + shipStats.drawSubmissions;
+            }
+        }
+        if (!renderable) {
+            for (const auto pass : {GpuProfilePass::EarlyCull, GpuProfilePass::EarlyDraw,
+                     GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
+                     GpuProfilePass::LateDraw, GpuProfilePass::HiZLate}) {
+                profiler.beginPass(commandList.Get(), frameIndex, pass);
+                profiler.endPass(commandList.Get(), frameIndex, pass);
             }
         }
         if (snapshot) {
@@ -782,6 +837,9 @@ struct Renderer::Impl {
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
         commandList->ResourceBarrier(1, &barrier);
+        profiler.endFrame(commandList.Get(), frameIndex);
+        const auto submitStarted = std::chrono::steady_clock::now();
+        stats.cpuPrepareMs = std::chrono::duration<double, std::milli>(submitStarted - cpuStarted).count();
         const HRESULT closeResult = commandList->Close();
         if (FAILED(closeResult)) {
             std::string details = "Close command list failed";
@@ -806,6 +864,8 @@ struct Renderer::Impl {
         const UINT presentFlags = !vsync && allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
         check(swapChain->Present(vsync ? 1 : 0, presentFlags), "Present");
         signalFrameSlot(frameIndex);
+        stats.cpuSubmitMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - submitStarted).count();
         frameIndex = swapChain->GetCurrentBackBufferIndex();
         return stats;
     }
