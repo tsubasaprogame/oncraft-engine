@@ -64,6 +64,19 @@ DX12 использует compute + `ExecuteIndirect`. Mesh shaders включа
 
 Не создаётся общий новый доменный модуль и не дублируются игровые правила в рендере.
 
+### 3.3 Точки расширения для будущих backend
+
+Backend-neutral контракт описывает `RenderOrigin`, object/batch records, LOD/impostor metadata, visibility counters и logical frame graph. Он не содержит HLSL/GLSL, descriptor heap, SSBO, fence или OpenGL enum.
+
+Каждый backend отдельно реализует capability detection, upload, visibility dispatch, indirect execution, синхронизацию и timestamp queries. Общий frame graph не требует обязательного compute:
+
+- **DX11:** будущий CPU visibility + instancing fallback; indirect/compute path может быть добавлен отдельно без изменения object/batch records;
+- **Vulkan:** полный compute + MDI + mesh shader path на том же logical frame graph;
+- **WebGL:** ограниченный instanced/LOD path; отсутствие compute/Hi-Z/indirect не влияет на контракт сцены;
+- **DX12/OpenGL:** реализации текущего проекта.
+
+Новые backend не добавляются заглушками заранее. Сейчас создаются только интерфейсы и data layout, необходимые двумя рабочими реализациями.
+
 ## 4. Данные сцены и батчинг
 
 ### 4.1 Object record
