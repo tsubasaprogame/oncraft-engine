@@ -70,6 +70,12 @@ if(BUILD_TESTING)
         src/render/RenderPipeline.cpp
     )
     add_test(NAME oncraft-dx12-render-pipeline-tests COMMAND oncraft-dx12-render-pipeline-tests)
+    add_executable(oncraft-dx12-visibility-tests
+        tests/visibility_tests.cpp
+        src/render/Visibility.cpp
+        src/scene/OrbitCamera.cpp
+    )
+    add_test(NAME oncraft-dx12-visibility-tests COMMAND oncraft-dx12-visibility-tests)
     add_executable(oncraft-dx12-stress-scene-tests
         tests/stress_scene_tests.cpp
         src/scene/StressScene.cpp
