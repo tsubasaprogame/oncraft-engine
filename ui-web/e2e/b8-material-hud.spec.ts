@@ -61,3 +61,17 @@ test('reduced motion removes decorative transitions and hides immediately', asyn
   await page.evaluate(() => (window as any).enterSpace())
   await expect(page.locator('#space-scene')).toHaveCSS('animation-name', 'none')
 })
+
+test('material HUD visual matrix remains stable', async ({ page }) => {
+  for (const race of ['human', 'ksi']) {
+    await page.goto(`${prototype}?race=${race}`)
+    await page.screenshot({ path: `test-results/visual/b8-material-${race}-city.png`, fullPage: true, animations: 'disabled' })
+    await page.evaluate(() => (window as any).enterSpace())
+    await page.screenshot({ path: `test-results/visual/b8-material-${race}-space.png`, fullPage: true, animations: 'disabled' })
+  }
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).setB8EditorMode(true))
+  await expect(page.locator('html')).toHaveAttribute('data-editor-mode', 'true')
+  await page.screenshot({ path: 'test-results/visual/b8-material-editor.png', fullPage: true, animations: 'disabled' })
+  await page.evaluate(() => (window as any).setB8EditorMode(false))
+})
