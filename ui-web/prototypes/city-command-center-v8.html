@@ -367,13 +367,15 @@ body{background:var(--bg);color:var(--ink)}
 /* B8 material HUD: decor only; interaction remains with existing controls. */
 .city-bottom,.frame.space-active .city-bottom{height:58px;gap:10px;padding:5px 10px;border-top-color:var(--hud-edge-dark);background:color-mix(in srgb,var(--bg) 96%,var(--accent))}
 .city-scene,.space-scene{inset:0 0 58px}.modal-shade,.radial-menu{bottom:58px}
-.city-bottom>[data-hud-module]{position:relative;min-height:46px;border:1px solid var(--hud-edge-mid);border-radius:4px;background-color:var(--panel);background-image:var(--hud-surface);box-shadow:var(--hud-shadow),inset 0 1px 0 var(--hud-edge-light),inset 0 -1px 0 var(--hud-edge-dark),inset 0 0 0 1px var(--hud-edge-dark)}
+.city-bottom>[data-hud-module]{position:relative;min-height:46px;border:1px solid var(--hud-rim);border-radius:var(--hud-corner-radius);background-color:var(--panel);background-image:var(--hud-texture),var(--hud-surface);box-shadow:var(--hud-shadow),inset 0 1px 0 var(--hud-edge-light),inset 0 -1px 0 var(--hud-edge-dark),inset 0 0 0 1px var(--hud-edge-dark)}
 .city-bottom>[data-hud-module]::before{position:absolute;inset:3px;border-top:1px solid var(--hud-inset);border-bottom:1px solid rgb(0 0 0/.32);border-radius:2px;background:radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) left 2px top 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) right 2px top 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) left 2px bottom 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) right 2px bottom 2px/6px 6px no-repeat;content:"";pointer-events:none}
+.city-bottom>[data-hud-module]::after{position:absolute;inset:1px;border-top:1px solid var(--hud-inset);border-radius:inherit;background:linear-gradient(105deg,rgb(255 255 255/.035),transparent 24%,transparent 76%,rgb(0 0 0/.08));content:"";pointer-events:none}
+.city-bottom>[data-hud-module].hud-module-active{border-color:var(--accent);box-shadow:var(--hud-shadow),0 0 18px rgb(var(--accent-rgb)/.12),inset 0 1px 0 var(--hud-edge-light),inset 0 0 0 1px var(--hud-edge-dark)}
 .city-bottom>.location-status{padding:4px}.city-bottom>.utilities,.frame.space-active .city-bottom>.utilities{padding:4px 8px}.city-bottom>.flight-actions{padding:4px 6px}
 .city-bottom .menu-launcher,.city-bottom .skip-turn,.city-bottom .takeoff{height:34px}
 .city-bottom .utility.icon-button{flex:0 0 34px;border-color:var(--hud-edge-dark);background-color:rgb(var(--accent-rgb)/.025);background-image:none;box-shadow:inset 0 1px 0 var(--hud-inset)}
 .city-bottom .utility.icon-button:hover,.city-bottom .utility.icon-button.active,.city-bottom .utility.icon-button.hud-selected{border-color:var(--accent);background-color:rgb(var(--accent-rgb)/.12)}
-.popover{border-color:var(--hud-edge-mid);background-color:var(--panel);background-image:var(--hud-surface);box-shadow:0 24px 72px rgb(0 0 0/.64),inset 0 1px 0 var(--hud-inset),inset 0 0 0 2px var(--hud-edge-dark)}
+.popover{border-color:var(--hud-rim);border-radius:var(--hud-corner-radius);background-color:var(--panel);background-image:var(--hud-surface);box-shadow:0 24px 72px rgb(0 0 0/.64),inset 0 1px 0 var(--hud-inset),inset 0 0 0 2px var(--hud-edge-dark)}
 .popover::before{width:64px;height:2px;background:var(--hud-edge-light);box-shadow:0 0 12px rgb(var(--accent-rgb)/.28);pointer-events:none}
 .editor-placement-grid{position:absolute;z-index:90;inset:0;background-image:linear-gradient(rgb(var(--accent-rgb)/.075) 1px,transparent 1px),linear-gradient(90deg,rgb(var(--accent-rgb)/.075) 1px,transparent 1px);background-size:40px 40px;mask-image:linear-gradient(180deg,transparent,#000 9%,#000 91%,transparent);pointer-events:none}
 .editor-placement-grid[data-placement="npc"]{background-size:10px 10px}
@@ -1341,6 +1343,11 @@ function closePanelVisual(){
  panel.classList.add('hud-closing');
  panelCloseTimer=setTimeout(()=>{panel.classList.add('hidden');panel.classList.remove('hud-closing');panelCloseTimer=0;},b8UiConfig().motion.panelMs);
 }
+function syncHudModuleState(){
+ document.querySelectorAll('.city-bottom>[data-hud-module]').forEach(module=>{
+  module.classList.toggle('hud-module-active',Boolean(module.querySelector('.active')));
+ });
+}
 function openBuilding(id){
  const wasOpen=isPanelOpen();
  cancelPanelClose();
@@ -1352,13 +1359,13 @@ function openBuilding(id){
  panel.innerHTML=`${head}<div class="pop-body">${cfg.body()}</div>${!isCompact&&cfg.footer?`<div class="pop-footer"><span>${cfg.footer}</span><span>Esc</span></div>`:''}`;
  shade.classList.remove('hidden');document.querySelector('.frame').classList.toggle('compact-panel-open',isCompact);
  const systemPlace=document.getElementById('system-place');systemPlace.textContent=isCompact?`/ ${cfg.title}`:'';systemPlace.classList.toggle('hidden',!isCompact);
- document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));
+ document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));syncHudModuleState();
  if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();
  refreshB8EditorControls();
 }
 function togglePanel(id){if(isPanelOpen()&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);}
 function toggleBuilding(id){citySuppressedBuilding='';if(isPanelOpen()&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);const connector=document.getElementById('city-connector');connector.dataset.pinned=id;setCityActive(id);}
-function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();hideGalaxySystemTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();closePanelVisual();delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));refreshB8EditorControls();}
+function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();hideGalaxySystemTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();closePanelVisual();delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));syncHudModuleState();refreshB8EditorControls();}
 function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.classList.remove('hidden');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>t.classList.add('hidden'),4200);}
 function diagnostics(){document.getElementById('panel-notice').textContent='Диагностика завершена · повреждений модулей нет';}
 function comparison(){const m=modules[selectedModule];return `<div class="compare"><div class="compare-row"><span></span><span class="old">Сейчас</span><span class="new">Новый</span></div><div class="compare-row"><span>${m[4]}</span><b class="old">${m[5]}</b><b class="new">${m[6]}</b></div></div>`;}

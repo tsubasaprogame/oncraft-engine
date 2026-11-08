@@ -128,3 +128,34 @@ test('material HUD visual matrix remains stable', async ({ page }) => {
   await page.screenshot({ path: 'test-results/visual/b8-material-editor.png', fullPage: true, animations: 'disabled' })
   await page.evaluate(() => (window as any).setB8EditorMode(false))
 })
+
+test('race materials reach large modules without intercepting controls', async ({ page }) => {
+  const signatures = new Set<string>()
+  for (const race of ['human', 'ksi', 'morn', 'kovanye']) {
+    await page.goto(`${prototype}?race=${race}`)
+    await page.evaluate(raceId => (window as any).changeB8Palette('planet', raceId), race)
+    await expect(page.locator('html')).toHaveAttribute('data-palette', race)
+    const module = page.locator('[data-hud-module="context"]')
+    const style = await module.evaluate(element => ({
+      image: getComputedStyle(element).backgroundImage,
+      rim: getComputedStyle(element).borderTopColor,
+      radius: getComputedStyle(element).borderTopLeftRadius,
+      afterEvents: getComputedStyle(element, '::after').pointerEvents,
+    }))
+    expect(style.image).not.toBe('none')
+    expect(style.afterEvents).toBe('none')
+    signatures.add(`${style.image}|${style.rim}|${style.radius}`)
+    await page.screenshot({
+      path: `test-results/visual/b8-material-v2-${race}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    })
+  }
+  expect(signatures.size).toBe(4)
+  await page.evaluate(() => (window as any).openBuilding('journal'))
+  await expect(page.locator('[data-utility="journal"]')).toHaveClass(/active/)
+  await expect(page.locator('[data-hud-module="context"]')).toHaveClass(/hud-module-active/)
+  await page.screenshot({ path: 'test-results/visual/b8-material-v2-active.png', fullPage: true, animations: 'disabled' })
+  await page.evaluate(() => (window as any).closeBuilding())
+  await expect(page.locator('[data-hud-module="context"]')).not.toHaveClass(/hud-module-active/)
+})
