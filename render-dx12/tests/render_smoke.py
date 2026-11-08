@@ -46,6 +46,9 @@ if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
 if "FRAME SCHEDULING slots=2 wait_after_present=0" not in feature_text:
     print(f"render_smoke: FAIL: per-present GPU wait still enabled: {feature_text}")
     sys.exit(1)
+if "MESH STORAGE heap=DEFAULT" not in feature_text:
+    print(f"render_smoke: FAIL: static meshes are not in default heaps: {feature_text}")
+    sys.exit(1)
 
 run(["--demo", "--frames", "2", "--sky-mode", "texture", "--no-audio"])
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""

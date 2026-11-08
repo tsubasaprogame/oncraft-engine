@@ -131,14 +131,38 @@ struct GpuMesh {
     UINT indexCount = 0;
 };
 
-GpuMesh uploadMesh(ID3D12Device* device, const Mesh& mesh) {
+GpuMesh uploadMesh(
+    ID3D12Device* device,
+    ID3D12GraphicsCommandList* commandList,
+    const Mesh& mesh,
+    std::vector<ComPtr<ID3D12Resource>>& staging) {
     GpuMesh gpu;
     const UINT64 vertexBytes = mesh.vertices.size() * sizeof(MeshVertex);
     const UINT64 indexBytes = mesh.indices.size() * sizeof(std::uint32_t);
-    gpu.vertices = createBuffer(device, D3D12_HEAP_TYPE_UPLOAD, vertexBytes, D3D12_RESOURCE_STATE_GENERIC_READ);
-    gpu.indices = createBuffer(device, D3D12_HEAP_TYPE_UPLOAD, indexBytes, D3D12_RESOURCE_STATE_GENERIC_READ);
-    writeBuffer(gpu.vertices.Get(), mesh.vertices.data(), static_cast<SIZE_T>(vertexBytes));
-    writeBuffer(gpu.indices.Get(), mesh.indices.data(), static_cast<SIZE_T>(indexBytes));
+    gpu.vertices = createBuffer(device, D3D12_HEAP_TYPE_DEFAULT, vertexBytes, D3D12_RESOURCE_STATE_COPY_DEST);
+    gpu.indices = createBuffer(device, D3D12_HEAP_TYPE_DEFAULT, indexBytes, D3D12_RESOURCE_STATE_COPY_DEST);
+    auto vertexStaging = createBuffer(
+        device, D3D12_HEAP_TYPE_UPLOAD, vertexBytes, D3D12_RESOURCE_STATE_GENERIC_READ);
+    auto indexStaging = createBuffer(
+        device, D3D12_HEAP_TYPE_UPLOAD, indexBytes, D3D12_RESOURCE_STATE_GENERIC_READ);
+    writeBuffer(vertexStaging.Get(), mesh.vertices.data(), static_cast<SIZE_T>(vertexBytes));
+    writeBuffer(indexStaging.Get(), mesh.indices.data(), static_cast<SIZE_T>(indexBytes));
+    commandList->CopyBufferRegion(gpu.vertices.Get(), 0, vertexStaging.Get(), 0, vertexBytes);
+    commandList->CopyBufferRegion(gpu.indices.Get(), 0, indexStaging.Get(), 0, indexBytes);
+
+    D3D12_RESOURCE_BARRIER barriers[2] = {};
+    ID3D12Resource* resources[] = {gpu.vertices.Get(), gpu.indices.Get()};
+    for (UINT index = 0; index < 2; ++index) {
+        barriers[index].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barriers[index].Transition.pResource = resources[index];
+        barriers[index].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barriers[index].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barriers[index].Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
+    }
+    commandList->ResourceBarrier(2, barriers);
+    staging.push_back(std::move(vertexStaging));
+    staging.push_back(std::move(indexStaging));
+
     gpu.vertexView.BufferLocation = gpu.vertices->GetGPUVirtualAddress();
     gpu.vertexView.StrideInBytes = sizeof(MeshVertex);
     gpu.vertexView.SizeInBytes = static_cast<UINT>(vertexBytes);
@@ -407,8 +431,16 @@ struct Renderer::Impl {
         frameIndex = swapChain->GetCurrentBackBufferIndex();
 
         initializePipeline();
-        sphere = uploadMesh(device.Get(), MeshFactory::createSphere());
-        ship = uploadMesh(device.Get(), MeshFactory::createShip());
+        std::vector<ComPtr<ID3D12Resource>> meshStaging;
+        check(allocators[0]->Reset(), "Reset mesh upload allocator");
+        check(commandList->Reset(allocators[0].Get(), nullptr), "Reset mesh upload command list");
+        sphere = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createSphere(), meshStaging);
+        ship = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createShip(), meshStaging);
+        check(commandList->Close(), "Close mesh upload command list");
+        ID3D12CommandList* uploadLists[] = {commandList.Get()};
+        queue->ExecuteCommandLists(1, uploadLists);
+        waitForGpu();
+        meshStaging.clear();
         sky.initialize(device.Get(), queue.Get(), "render-dx12/assets/render", skyOptions);
         overlay.initialize(device.Get());
         overlay.resize(width, height);
@@ -427,6 +459,7 @@ struct Renderer::Impl {
             fprintf(features, overlay.ready() ? "OVERLAY OK\n" : "OVERLAY DISABLED\n");
             fprintf(features, "PRESENT MODE tearing=%d\n", allowTearing ? 1 : 0);
             fprintf(features, "FRAME SCHEDULING slots=%u wait_after_present=0\n", kFrameCount);
+            fprintf(features, "MESH STORAGE heap=DEFAULT\n");
             fclose(features);
         }
     }
