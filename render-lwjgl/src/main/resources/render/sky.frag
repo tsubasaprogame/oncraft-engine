@@ -4,6 +4,8 @@ uniform mat4 uInverseViewProjection;
 uniform sampler2D uTexture;
 uniform sampler2D uNebula0;
 uniform sampler2D uNebula1;
+uniform sampler2D uNebula2;
+uniform sampler2D uGalaxyTexture;
 uniform vec2 uNebulaEnabled;
 uniform float uBrightness;
 uniform float uSaturation;
@@ -22,6 +24,9 @@ uniform vec4 uNebulaA[4];
 uniform vec4 uNebulaB[4];
 uniform vec4 uNebulaC[4];
 uniform vec4 uNebulaD[4];
+uniform vec4 uLayeredA[4];
+uniform vec4 uLayeredB[4];
+uniform int uLayeredOrder[8];
 uniform int uStarCount;
 uniform vec4 uStarA[3];
 uniform vec4 uStarB[3];
@@ -259,12 +264,115 @@ vec3 over(vec3 background, vec4 layer) {
     return background * (1.0 - layer.a) + layer.rgb;
 }
 
-vec2 layeredUv(vec3 direction, float depth) {
-    vec3 displaced = normalize(direction + uCameraPosition * (depth - 0.5)
-        * uParallaxStrength * 0.0008);
-    displaced = rotateY(displaced, uTimeSeconds * 0.00035);
-    return vec2(atan(displaced.z, displaced.x) / TAU + 0.5,
-                0.5 - asin(clamp(displaced.y, -1.0, 1.0)) / PI);
+vec3 spatialDirection(vec3 direction, float depth, float rotation, vec3 drift) {
+    vec3 point = direction + uCameraPosition * uParallaxStrength * 0.0008 / max(depth, 0.01);
+    point = rotateY(point, radians(rotation) * uTimeSeconds);
+    return normalize(point + drift * uTimeSeconds);
+}
+
+vec2 layeredUv(vec3 direction, int index) {
+    vec4 a = uLayeredA[index];
+    vec3 point = spatialDirection(direction, a.x, a.z, uLayeredB[index].xyz);
+    return vec2(atan(point.z, point.x) / TAU + 0.5,
+        0.5 - asin(clamp(point.y, -1.0, 1.0)) / PI);
+}
+
+vec4 layeredSample(sampler2D image, vec2 uv, float opacity, bool additive) {
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
+    dx.x = mod(dx.x + 0.5, 1.0) - 0.5;
+    dy.x = mod(dy.x + 0.5, 1.0) - 0.5;
+    vec4 texel = textureGrad(image, uv, dx, dy);
+    float alpha = clamp(texel.a * opacity, 0.0, 1.0);
+    return vec4(texel.rgb * alpha, additive ? 0.0 : alpha);
+}
+
+vec4 sampleLayeredGalaxy(vec3 direction) {
+    if (uGalaxyA.w < 0.5) return vec4(0.0);
+    vec3 normal = spatialDirection(normalize(uGalaxyA.xyz), uGalaxyB.x, 0.0, uGalaxyE.xyz);
+    float facing = dot(direction, normal);
+    if (facing <= 0.01) return vec4(0.0);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), normal));
+    vec3 up = normalize(cross(normal, right));
+    vec2 point = vec2(dot(direction, right), dot(direction, up)) / facing;
+    float roll = radians(uGalaxyC.x) + radians(uGalaxyD.z) * uTimeSeconds;
+    float c = cos(roll), s = sin(roll);
+    point = mat2(c, -s, s, c) * point;
+    point.y /= max(0.12, sin(radians(uGalaxyB.w)));
+    vec2 uv = point / (2.0 * max(tan(radians(uGalaxyB.z) * 0.5), 0.001)) + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
+    return layeredSample(uGalaxyTexture, uv, uGalaxyC.w, true);
+}
+
+vec3 spatialStarLayer(int index, vec3 direction, float emissionAlpha) {
+    vec4 a = uStarA[index];
+    vec4 b = uStarB[index];
+    if (b.w < 0.5 || a.x <= 0.0 || a.z <= 0.0) return vec3(0.0);
+    vec3 point = spatialDirection(direction, a.w, b.y, uStarC[index].xyz);
+    float cells = 19.0 + 15.0 / max(a.y, 0.25);
+    point *= cells;
+    vec3 cell = floor(point);
+    vec3 offset = vec3(b.z * 0.071, b.z * 0.113, b.z * 0.137);
+    float presence = hash31(cell + offset);
+    float nebulaPresence = smoothstep(0.025, 0.32, emissionAlpha);
+    if (presence > a.x * 0.17 * mix(0.025, 1.0, nebulaPresence)) return vec3(0.0);
+    vec3 starPosition = vec3(0.25) + 0.5 * vec3(
+        hash31(cell + offset + 11.3),
+        hash31(cell + offset + 37.7),
+        hash31(cell + offset + 73.1)
+    );
+    vec3 starDirection = normalize(cell + starPosition);
+    vec3 sampleDirection = normalize(point);
+    vec3 referenceUp = abs(starDirection.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 starRight = normalize(cross(referenceUp, starDirection));
+    vec3 starUp = normalize(cross(starDirection, starRight));
+    vec3 directionDelta = sampleDirection - starDirection;
+    vec2 delta = vec2(dot(directionDelta, starRight), dot(directionDelta, starUp));
+    float distanceToStar = length(directionDelta);
+    float radius = mix(0.018, 0.075, clamp(a.y / 3.0, 0.0, 1.0)) / cells;
+    float antialias = max(fwidth(distanceToStar), 0.00001);
+    float filteredRadius = max(radius, antialias * 0.75);
+    float energy = clamp(radius * radius / max(filteredRadius * filteredRadius, 0.0000000001), 0.0, 1.0);
+    float core = (1.0 - smoothstep(filteredRadius * 0.30, filteredRadius + antialias, distanceToStar)) * energy;
+    float compactSupport = 1.0 - smoothstep(0.14 / cells, 0.22 / cells, distanceToStar);
+    float glow = exp(-distanceToStar * distanceToStar / max(radius * radius * 5.0, 0.0000000001))
+        * 0.22 * compactSupport;
+    float rays = 0.0;
+    if (uQuality == 0 && a.y > 2.0) {
+        float rayLength = min(radius * 4.5, 0.20 / cells);
+        float horizontal = (1.0 - smoothstep(0.0, radius * 0.20 + antialias * 0.25, abs(delta.y)))
+            * (1.0 - smoothstep(radius, rayLength, abs(delta.x)));
+        float vertical = (1.0 - smoothstep(0.0, radius * 0.20 + antialias * 0.25, abs(delta.x)))
+            * (1.0 - smoothstep(radius, rayLength, abs(delta.y)));
+        rays = (horizontal + vertical) * 0.24 * compactSupport;
+    }
+    vec3 temperature = mix(uPalette[5], uPalette[6], hash31(cell + offset + 101.9));
+    return temperature * (core + glow + rays) * a.z * uStarIntensity;
+}
+
+vec3 layeredColor(vec3 direction) {
+    vec3 color = uPalette[0];
+    float emissionAlpha = layeredSample(uNebula0, layeredUv(direction, 1), 1.0, false).a;
+    for (int orderIndex = 0; orderIndex < 8; ++orderIndex) {
+        int id = uLayeredOrder[orderIndex];
+        if (id == 0) {
+            color = over(color, sampleLayeredGalaxy(direction));
+        } else if (id >= 1 && id <= 3) {
+            color += spatialStarLayer(id - 1, direction, emissionAlpha);
+        } else if (id >= 4) {
+            int index = id - 4;
+            vec4 a = uLayeredA[index];
+            if (a.w < 0.5) continue;
+            vec2 uv = layeredUv(direction, index);
+            bool additive = uLayeredB[index].w > 0.5;
+            vec4 layer;
+            if (index == 0) layer = layeredSample(uTexture, uv, a.y, additive);
+            else if (index == 1) layer = layeredSample(uNebula0, uv, a.y, additive);
+            else if (index == 2) layer = layeredSample(uNebula1, uv, a.y, additive);
+            else layer = layeredSample(uNebula2, uv, a.y, additive);
+            color = over(color, layer);
+        }
+    }
+    return vec3(1.0) - exp(-color * 1.18);
 }
 
 void main() {
@@ -286,24 +394,7 @@ void main() {
         }
         color = vec3(1.0) - exp(-color * 1.18);
     } else if (uMode == 2) {
-        vec2 depthUv = layeredUv(direction, 0.5);
-        vec2 depthDx = dFdx(depthUv);
-        vec2 depthDy = dFdy(depthUv);
-        depthDx.x = mod(depthDx.x + 0.5, 1.0) - 0.5;
-        depthDy.x = mod(depthDy.x + 0.5, 1.0) - 0.5;
-        float depth = textureGrad(uNebula0, depthUv, depthDx, depthDy).r;
-        vec2 uv = layeredUv(direction, depth);
-        vec2 uvDx = dFdx(uv);
-        vec2 uvDy = dFdy(uv);
-        uvDx.x = mod(uvDx.x + 0.5, 1.0) - 0.5;
-        uvDy.x = mod(uvDy.x + 0.5, 1.0) - 0.5;
-        color = textureGrad(uTexture, uv, uvDx, uvDy).rgb;
-        color += spiralGalaxy(direction);
-        for (int index = 0; index < 3; ++index) {
-            if (index >= uStarCount) break;
-            color += starLayer(index, direction);
-        }
-        color = vec3(1.0) - exp(-color * 1.18);
+        color = layeredColor(direction);
     } else {
         vec2 uv = vec2(atan(direction.z, direction.x) / (2.0 * PI) + 0.5,
                        0.5 - asin(clamp(direction.y, -1.0, 1.0)) / PI);

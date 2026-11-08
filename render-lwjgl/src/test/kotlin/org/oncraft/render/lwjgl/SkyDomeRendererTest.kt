@@ -79,15 +79,37 @@ class SkyDomeRendererTest {
     }
 
     @Test
-    fun `layered sky renders generated resources without texture nebulae`() = withGl {
+    fun `layered sky renders all five generated resources`() = withGl {
         val options = SkyOptions(mode = SkyMode.LAYERED)
         SkyDomeRenderer.fromResources(options).use { sky ->
             assertNotEquals(0, sky.texture)
             assertNotEquals(0, sky.nebulaTexture0)
-            assertEquals(0, sky.nebulaTexture1)
+            assertNotEquals(0, sky.nebulaTexture1)
+            assertNotEquals(0, sky.nebulaTexture2)
+            assertNotEquals(0, sky.galaxyTexture)
             sky.draw(Matrix4f(), Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f), options, tick = 30)
             assertEquals(GL_NO_ERROR, glGetError())
             assertTrue(readPixels().any { it.toInt() != 0 })
+        }
+    }
+
+    @Test
+    fun `layered stars never use camera angles or the old star entry point`() {
+        val source = requireNotNull(javaClass.getResource("/render/sky.frag")).readText()
+        val spatialStars = source.substringAfter("vec3 spatialStarLayer").substringBefore("vec4 textureNebulaLayer")
+        assertFalse(spatialStars.contains("cameraAngles"))
+        assertFalse(spatialStars.contains("uViewForward"))
+        val layeredMain = source.substringAfter("vec3 layeredColor").substringBefore("void main")
+        assertFalse(layeredMain.contains("spiralGalaxy("))
+        assertFalse(layeredMain.contains(" starLayer("))
+    }
+
+    @Test
+    fun `missing main emission makes layered rendering a safe no op`() = withGl {
+        SkyDomeRenderer.forTesting(rgba(), null, rgba(), rgba(), rgba()).use { sky ->
+            sky.draw(Matrix4f(), Matrix4f(), SkyOptions(mode = SkyMode.LAYERED))
+            assertTrue(readPixels().all { it.toInt() == 0 })
+            assertEquals(GL_NO_ERROR, glGetError())
         }
     }
 
@@ -96,7 +118,7 @@ class SkyDomeRendererTest {
         val options = SkyOptions(mode = SkyMode.LAYERED)
         val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
         val moved = Matrix4f().lookAt(100f, 50f, -75f, 100f, 50f, -76f, 0f, 1f, 0f)
-        SkyDomeRenderer.forTesting(rgba(), rgba()).use { sky ->
+        SkyDomeRenderer.forTesting(rgba(), rgba(), rgba(), rgba(), rgba()).use { sky ->
             sky.draw(Matrix4f(), projection, options, tick = 30)
             val origin = readPixels()
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
@@ -104,7 +126,7 @@ class SkyDomeRendererTest {
             assertFalse(origin.contentEquals(readPixels()))
         }
         val withoutParallax = SkyProfileLoader.default().copy(parallaxStrength = 0f)
-        SkyDomeRenderer.forTesting(rgba(), rgba(), profile = withoutParallax).use { sky ->
+        SkyDomeRenderer.forTesting(rgba(), rgba(), rgba(), rgba(), rgba(), profile = withoutParallax).use { sky ->
             sky.draw(Matrix4f(), projection, options, tick = 30)
             val origin = readPixels()
             glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
@@ -117,7 +139,7 @@ class SkyDomeRendererTest {
     @Test
     fun `zero animation speed freezes layered drift`() = withGl {
         val frozen = SkyProfileLoader.default().copy(animationSpeed = 0f)
-        SkyDomeRenderer.forTesting(rgba(), rgba(), profile = frozen).use { sky ->
+        SkyDomeRenderer.forTesting(rgba(), rgba(), rgba(), rgba(), rgba(), profile = frozen).use { sky ->
             val options = SkyOptions(mode = SkyMode.LAYERED)
             val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
             sky.draw(Matrix4f(), projection, options, tick = 0)
