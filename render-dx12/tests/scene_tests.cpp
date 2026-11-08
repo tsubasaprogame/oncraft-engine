@@ -6,6 +6,7 @@
 
 #include "scene/MeshFactory.h"
 #include "scene/OrbitCamera.h"
+#include "scene/RenderOrigin.h"
 #include "scene/SnapshotInterpolator.h"
 
 namespace {
@@ -213,6 +214,15 @@ void testFullSnapshotJson() {
            "activity reward must be decoded");
 }
 
+void testRenderOriginRetainsPrecision() {
+    const auto origin = RenderOrigin::at(1'000'000'000.0, -2'000'000'000.0);
+    const auto point = origin.relative(1'000'000'025.0, -2'000'000'040.0, 0.65);
+    expectNear(point.x, 2.5f, 0.0001f, "relative x");
+    expectNear(point.y, 0.65f, 0.0001f, "relative height");
+    expectNear(point.z, 4.0f, 0.0001f, "relative z");
+    expectNear(origin.relative(origin.x, origin.y).x, 0.0f, 0.0f, "origin x");
+}
+
 } // namespace
 
 int main() {
@@ -223,7 +233,8 @@ int main() {
         testFullSnapshotJson();
         testCameraRoundTripAndZoomLimits();
         testCameraMatchesOpenGlHandedness();
-        std::cout << "scene_tests: 6 passed\n";
+        testRenderOriginRetainsPrecision();
+        std::cout << "scene_tests: 7 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "scene_tests: FAIL: " << error.what() << '\n';
