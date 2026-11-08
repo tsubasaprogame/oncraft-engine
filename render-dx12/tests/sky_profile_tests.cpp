@@ -1,0 +1,81 @@
+#include "sky/SkyProfile.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+void expect(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+template <typename Action>
+void expectThrows(Action action, const char* message) {
+    try {
+        action();
+    } catch (const std::exception&) {
+        return;
+    }
+    throw std::runtime_error(message);
+}
+
+void writeProfile(
+    const std::filesystem::path& path,
+    const std::string& text,
+    std::filesystem::file_time_type timestamp) {
+    std::ofstream(path, std::ios::trunc) << text;
+    std::filesystem::last_write_time(path, timestamp);
+}
+}
+
+int main() {
+    try {
+        const auto defaults = parseSkyProfile(R"({"version":1})");
+        expect(defaults.version == 1, "default version");
+        expect(defaults.seed == 1337, "default seed");
+        expect(defaults.nebulaLayers.size() == 3, "default nebula layers");
+        expect(defaults.starLayers.size() == 3, "default star layers");
+        expect(defaults.galaxy.enabled, "default galaxy");
+
+        const auto parsed = parseSkyProfile(
+            R"({"version":1,"seed":9,"palette":{"colors":{"core":"#ff0080"}},"nebulaLayers":[{"depth":9,"parallax":8,"rotationDegreesPerSecond":2.5}]})");
+        expect(parsed.seed == 9, "seed");
+        expect(parsed.nebulaLayers[0].depth == 8.0f, "depth clamp");
+        expect(parsed.nebulaLayers[0].parallax == 4.0f, "parallax clamp");
+        expect(parsed.nebulaLayers[0].rotationDegreesPerSecond == 2.5f, "rotation");
+        expect(parsed.palette.core == 0xFF0080, "custom color");
+        expectThrows([] { parseSkyProfile(R"({"version":2})"); }, "unsupported version");
+        expectThrows([] { parseSkyProfile(R"({"version":1,"palette":{"colors":{"core":"red"}}})"); }, "invalid color");
+
+        const auto path = std::filesystem::temp_directory_path() / "oncraft-sky-profile-store-test.json";
+        const auto initialTime = std::filesystem::file_time_type::clock::now();
+        writeProfile(path, R"({"version":1,"seed":10})", initialTime);
+        std::chrono::steady_clock::time_point now{};
+        std::ostringstream warnings;
+        SkyProfileStore store(
+            parseSkyProfile(R"({"version":1,"seed":1})"), path, true, &warnings,
+            [&now] { return now; });
+        expect(store.current().seed == 10, "initial watched profile");
+
+        writeProfile(path, "{broken", initialTime + std::chrono::seconds(1));
+        now += std::chrono::seconds(2);
+        expect(store.current().seed == 10, "invalid profile preserves last valid");
+        expect(!warnings.str().empty(), "invalid profile warning");
+
+        writeProfile(path, R"({"version":1,"seed":12})", initialTime + std::chrono::seconds(2));
+        now += std::chrono::seconds(2);
+        expect(store.current().seed == 12, "valid profile replaces last valid");
+
+        writeProfile(path, R"({"version":1,"seed":13})", initialTime + std::chrono::seconds(3));
+        expect(store.current().seed == 12, "poll interval prevents repeated disk reads");
+        std::filesystem::remove(path);
+        return 0;
+    } catch (const std::exception& error) {
+        fprintf(stderr, "sky_profile_tests: %s\n", error.what());
+        return 1;
+    }
+}
