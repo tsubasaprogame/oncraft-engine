@@ -52,6 +52,15 @@
       '--space-ship-shadow': 'color-mix(in srgb,var(--bg) 88%,var(--accent))',
       '--space-ship-glass': 'color-mix(in srgb,var(--muted) 72%,var(--accent))',
     }),
+    hudTokens: Object.freeze({
+      '--hud-edge-dark': 'color-mix(in srgb,var(--bg) 82%,var(--accent))',
+      '--hud-edge-mid': 'color-mix(in srgb,var(--muted) 46%,var(--accent))',
+      '--hud-edge-light': 'color-mix(in srgb,var(--accent-strong) 56%,var(--ink))',
+      '--hud-surface': 'linear-gradient(180deg,color-mix(in srgb,var(--panel-raised) 96%,var(--accent)),color-mix(in srgb,var(--panel) 94%,var(--bg)))',
+      '--hud-inset': 'rgb(var(--accent-rgb)/.13)',
+      '--hud-shadow': '0 10px 28px rgb(0 0 0/.42)',
+    }),
+    motion: Object.freeze({ pressMs: 100, hoverMs: 140, panelMs: 200, staggerMs: 28 }),
     defaults: Object.freeze({ socialDialogueHeight: 190 }),
     modes: Object.freeze({
       space: Object.freeze({ enterDurationMs: 240 }),

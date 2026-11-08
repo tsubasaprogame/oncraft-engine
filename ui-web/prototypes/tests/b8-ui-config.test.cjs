@@ -38,3 +38,17 @@ test('modes, text and space object ids are complete and unique', () => {
     assert.equal(typeof config.text[kindGroup][kindKey], 'string')
   }
 })
+
+
+test('material and motion tokens are shared by every palette', () => {
+  assert.deepEqual(config.motion, { pressMs: 100, hoverMs: 140, panelMs: 200, staggerMs: 28 })
+  for (const token of [
+    '--hud-edge-dark', '--hud-edge-mid', '--hud-edge-light',
+    '--hud-surface', '--hud-inset', '--hud-shadow',
+  ]) assert.equal(typeof config.hudTokens[token], 'string', token)
+  const { PALETTES } = require('../b8-palette.cjs')
+  for (const [id, palette] of Object.entries(PALETTES)) {
+    assert.equal(palette['--hud-edge-mid'], config.hudTokens['--hud-edge-mid'], id)
+    assert.equal(palette['--hud-surface'], config.hudTokens['--hud-surface'], id)
+  }
+})
