@@ -341,8 +341,10 @@ test('B8 radial menu opens minimal static settings', async ({ page }) => {
   await page.locator('[data-radial-action="settings"]').click()
   await expect(page.locator('#radial-menu')).toBeHidden()
   await expect(page.locator('#settings-panel')).toBeVisible()
-  await expect(page.locator('[data-settings-tab]')).toHaveCount(3)
+  await expect(page.locator('[data-settings-tab]')).toHaveCount(4)
 
+  await page.locator('[data-settings-tab="editor"]').click()
+  await expect(page.locator('#settings-editor [data-setting="editor-mode"]')).toHaveCount(1)
   await page.locator('[data-settings-tab="general"]').click()
   await expect(page.locator('#settings-general')).toBeVisible()
   await expect(page.locator('#settings-general [data-setting]')).toHaveCount(3)
