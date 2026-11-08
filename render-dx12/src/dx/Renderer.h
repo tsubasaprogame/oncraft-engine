@@ -11,6 +11,7 @@
 
 #include "dx/SkyRenderer.h"
 #include "render/RenderFrameStats.h"
+#include "render/RenderPipeline.h"
 #include "scene/OrbitCamera.h"
 #include "scene/Snapshot.h"
 
@@ -25,7 +26,13 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    void initialize(HWND window, int width, int height, const SkyOptions& skyOptions = {});
+    void initialize(
+        HWND window,
+        int width,
+        int height,
+        const SkyOptions& skyOptions = {},
+        PipelineMode requestedPipeline = PipelineMode::Auto,
+        bool gpuOcclusion = false);
     void resize(int width, int height);
     RenderFrameStats render(
         const Snapshot* snapshot,

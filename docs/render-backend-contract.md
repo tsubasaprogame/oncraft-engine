@@ -5,8 +5,9 @@
 The native DX12 and Kotlin OpenGL clients expose the same logical modes: `auto`, `gpu`, and `legacy`.
 
 - `legacy` always retains the existing renderer.
-- `auto` selects GPU-driven rendering only when the backend supports compute dispatch, indexed indirect drawing, and a depth pyramid, and the scene contains at least 256 candidates.
-- `gpu` requires those same capabilities and reports an error when any is unavailable. Mesh shaders are optional and never gate indexed indirect rendering.
+- `auto` selects GPU-driven rendering only when the backend supports compute dispatch and indexed indirect drawing, and the scene contains at least 256 candidates.
+- `gpu` requires those same capabilities and reports an error when any is unavailable. `--gpu-occlusion on` additionally requires a working depth pyramid; `--gpu-occlusion off` runs compute frustum/distance culling without claiming Hi-Z support. Mesh shaders are optional and never gate indexed indirect rendering.
+- GPU mode uses reversed-Z, clear depth 0 and `GREATER_EQUAL`; legacy retains conventional depth. Counters are copied per frame slot and read only after that slot's fence, never synchronously for the current frame.
 
 Capability records describe support, not API objects. They must not contain shader source, descriptor heaps, SSBOs, fences, or graphics API enums.
 

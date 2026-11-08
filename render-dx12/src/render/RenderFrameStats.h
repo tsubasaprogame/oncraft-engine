@@ -2,9 +2,23 @@
 
 #include <cstdint>
 
+#include "render/RenderPipeline.h"
+
 struct RenderFrameStats {
     std::uint32_t candidates = 0;
     std::uint32_t drawnInstances = 0;
     std::uint64_t drawnTriangles = 0;
     std::uint32_t drawSubmissions = 0;
+    PipelineMode pipeline = PipelineMode::Legacy;
+    bool gpuOcclusion = false;
+    bool computeCulling = false;
+    bool indexedIndirect = false;
+    bool synchronousReadback = false;
+    std::uint32_t frustumCulled = 0;
+    std::uint32_t distanceCulled = 0;
+    std::uint32_t occlusionCulled = 0;
+    std::uint32_t lateRestored = 0;
+    std::uint32_t overflow = 0;
+    std::uint32_t indirectCommands = 0;
+    std::uint32_t readbackAge = 0;
 };

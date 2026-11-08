@@ -41,10 +41,12 @@ def capture_dx12(
     height_factor: float,
     output: Path,
     distance: float = 25.0,
+    pipeline: str = "auto",
 ) -> Image.Image:
     command = [
         str(EXE), "--demo-scene", "sky", "--no-audio",
         "--sky-mode", mode, "--sky-quality", quality,
+        "--pipeline", pipeline, "--gpu-occlusion", "off",
         "--demo-tick", str(tick), "--camera-yaw", str(yaw),
         "--camera-height-factor", str(height_factor),
         "--camera-distance", str(distance),
@@ -145,6 +147,7 @@ def main() -> None:
     parser.add_argument("--tick", type=int, default=30)
     parser.add_argument("--yaw", type=float, default=0.6)
     parser.add_argument("--height-factor", type=float, default=0.7)
+    parser.add_argument("--pipeline", choices=("auto", "gpu", "legacy"), default="auto")
     parser.add_argument("--allow-flat", action="store_true", help="Allow isolated layers with low luminance variance")
     args = parser.parse_args()
     if args.profile and not args.profile.is_file():
@@ -157,7 +160,8 @@ def main() -> None:
         gl_image = capture_opengl(
             args.mode, args.quality, args.profile, args.tick, args.yaw, args.height_factor, gl_path)
         dx_image = capture_dx12(
-            args.mode, args.quality, args.profile, args.tick, args.yaw, args.height_factor, dx_path)
+            args.mode, args.quality, args.profile, args.tick, args.yaw, args.height_factor,
+            dx_path, pipeline=args.pipeline)
         gl_metrics = metrics(gl_image)
         dx_metrics = metrics(dx_image)
         if not args.allow_flat and min(gl_metrics["standardDeviation"], dx_metrics["standardDeviation"]) < 4:

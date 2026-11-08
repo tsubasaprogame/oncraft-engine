@@ -460,6 +460,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     float cameraYaw = 0.6f;
     float cameraHeightFactor = 0.7f;
     float cameraDistance = 0.0f;
+    PipelineMode requestedPipeline = PipelineMode::Auto;
+    bool gpuOcclusion = false;
+    std::filesystem::path benchmarkOutput;
     SkyOptions skyOptions;
 
     int argc = 0;
@@ -495,6 +498,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             cameraHeightFactor = static_cast<float>(wcstod(argv[++index], nullptr));
         } else if (wcscmp(argv[index], L"--camera-distance") == 0 && index + 1 < argc) {
             cameraDistance = static_cast<float>(wcstod(argv[++index], nullptr));
+        } else if (wcscmp(argv[index], L"--pipeline") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"auto") requestedPipeline = PipelineMode::Auto;
+            else if (value == L"gpu") requestedPipeline = PipelineMode::Gpu;
+            else if (value == L"legacy") requestedPipeline = PipelineMode::Legacy;
+            else {
+                fprintf(stderr, "Unknown --pipeline; expected auto, gpu or legacy\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
+        } else if (wcscmp(argv[index], L"--gpu-occlusion") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"on") gpuOcclusion = true;
+            else if (value == L"off") gpuOcclusion = false;
+            else {
+                fprintf(stderr, "Unknown --gpu-occlusion; expected on or off\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
+        } else if (wcscmp(argv[index], L"--benchmark-output") == 0 && index + 1 < argc) {
+            benchmarkOutput = std::filesystem::path(argv[++index]);
         } else if (wcscmp(argv[index], L"--light-theme") == 0) {
             lightTheme = true;
         } else if (wcscmp(argv[index], L"--no-audio") == 0) {
@@ -545,7 +569,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     WindowState state;
     state.renderer = &renderer;
     try {
-        renderer.initialize(window, 1280, 720, skyOptions);
+        renderer.initialize(window, 1280, 720, skyOptions, requestedPipeline, gpuOcclusion);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -715,6 +739,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             const double p95Ms = sortedTimes.empty() ? 0.0 : sortedTimes[
                 static_cast<size_t>(std::ceil(static_cast<double>(sortedTimes.size()) * 0.95)) - 1];
 
+            const char* pipelineName = lastFrameStats.pipeline == PipelineMode::Gpu ? "GPU" : "LEGACY";
+            const char* pipelineReason = requestedPipeline == PipelineMode::Legacy ? "requested"
+                : requestedPipeline == PipelineMode::Gpu ? "requested"
+                : lastFrameStats.candidates < 256 ? "threshold" : "capability";
             std::filesystem::create_directories("render-dx12/build");
             FILE* report = nullptr;
             fopen_s(&report, "render-dx12/build/render-smoke.txt", "w");
@@ -725,6 +753,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     static_cast<unsigned long long>(lastFrameStats.drawnTriangles),
                     lastFrameStats.drawSubmissions);
                 fprintf(report, "FRAME TIME avg_ms=%.3f p95_ms=%.3f\n", averageMs, p95Ms);
+                if (lastFrameStats.pipeline == PipelineMode::Gpu) {
+                    fprintf(report,
+                        "PIPELINE mode=GPU indirect=INDEXED compute=1 reason=%s occlusion=%d synchronous_readback=%d\n",
+                        pipelineReason, lastFrameStats.gpuOcclusion ? 1 : 0,
+                        lastFrameStats.synchronousReadback ? 1 : 0);
+                } else {
+                    fprintf(report,
+                        "PIPELINE mode=LEGACY reason=%s indirect=NONE compute=0 occlusion=0 synchronous_readback=0\n",
+                        pipelineReason);
+                }
+                fprintf(report,
+                    "VISIBILITY frustum=%u distance=%u occlusion=%u late_restored=%u overflow=%u indirect_commands=%u readback_age=%u\n",
+                    lastFrameStats.frustumCulled, lastFrameStats.distanceCulled,
+                    lastFrameStats.occlusionCulled, lastFrameStats.lateRestored,
+                    lastFrameStats.overflow, lastFrameStats.indirectCommands,
+                    lastFrameStats.readbackAge);
                 if (audio.ready()) {
                     fprintf(report, "AUDIO OK loops=%zu one_shots=%llu\n",
                         audio.activeLoops(), static_cast<unsigned long long>(audio.oneShotsPlayed()));
@@ -732,6 +776,41 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     fprintf(report, "AUDIO DISABLED warning=%s\n", audio.warning().c_str());
                 }
                 fclose(report);
+            }
+            if (!benchmarkOutput.empty()) {
+                if (benchmarkOutput.has_parent_path()) {
+                    std::filesystem::create_directories(benchmarkOutput.parent_path());
+                }
+                FILE* benchmark = nullptr;
+                fopen_s(&benchmark, benchmarkOutput.string().c_str(), "w");
+                if (!benchmark) throw std::runtime_error("Cannot create benchmark output");
+                fprintf(benchmark,
+                    "{\n"
+                    "  \"pipeline\": \"%s\",\n"
+                    "  \"frames\": %d,\n"
+                    "  \"average_frame_ms\": %.6f,\n"
+                    "  \"p95_ms\": %.6f,\n"
+                    "  \"candidates\": %u,\n"
+                    "  \"drawn_instances\": %u,\n"
+                    "  \"drawn_triangles\": %llu,\n"
+                    "  \"draw_submissions\": %u,\n"
+                    "  \"frustum_culled\": %u,\n"
+                    "  \"distance_culled\": %u,\n"
+                    "  \"occlusion_culled\": %u,\n"
+                    "  \"late_restored\": %u,\n"
+                    "  \"overflow\": %u,\n"
+                    "  \"indirect_commands\": %u,\n"
+                    "  \"readback_age\": %u,\n"
+                    "  \"synchronous_readback\": false\n"
+                    "}\n",
+                    pipelineName, framesRendered, averageMs, p95Ms,
+                    lastFrameStats.candidates, lastFrameStats.drawnInstances,
+                    static_cast<unsigned long long>(lastFrameStats.drawnTriangles),
+                    lastFrameStats.drawSubmissions, lastFrameStats.frustumCulled,
+                    lastFrameStats.distanceCulled, lastFrameStats.occlusionCulled,
+                    lastFrameStats.lateRestored, lastFrameStats.overflow,
+                    lastFrameStats.indirectCommands, lastFrameStats.readbackAge);
+                fclose(benchmark);
             }
         }
     } catch (const std::exception& error) {

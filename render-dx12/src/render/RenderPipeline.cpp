@@ -8,7 +8,7 @@ PipelineMode selectPipeline(PipelineMode requested, int candidates,
     if (requested == PipelineMode::Auto && candidates < 256) return PipelineMode::Legacy;
     if (!capabilities.gpuDriven()) {
         if (requested == PipelineMode::Gpu) {
-            throw std::invalid_argument("GPU-driven requires compute, indirect and depth pyramid");
+            throw std::invalid_argument("GPU-driven requires compute and indexed indirect");
         }
         return PipelineMode::Legacy;
     }

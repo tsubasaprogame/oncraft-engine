@@ -34,7 +34,12 @@ int main() {
             "explicit GPU rejects missing capabilities");
         expect(selectPipeline(PipelineMode::Gpu, 2000, gpu) == PipelineMode::Gpu,
             "mesh shaders are optional");
-        std::cout << "render_pipeline_tests: 5 passed\n";
+        const RenderCapabilities computeOnly{true, true, false, false};
+        expect(selectPipeline(PipelineMode::Gpu, 2000, computeOnly) == PipelineMode::Gpu,
+            "compute and indexed indirect do not require Hi-Z");
+        expect(!computeOnly.gpuOcclusionDriven() && gpu.gpuOcclusionDriven(),
+            "Hi-Z capability is gated independently");
+        std::cout << "render_pipeline_tests: 7 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "render_pipeline_tests: FAIL: " << error.what() << '\n';

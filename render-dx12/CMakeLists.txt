@@ -23,6 +23,9 @@ add_executable(oncraft-render-dx12 WIN32
     src/net/BridgeClient.cpp
     src/net/RenderCommand.cpp
     src/dx/Renderer.cpp
+    src/dx/GpuVisibility.cpp
+    src/render/RenderPipeline.cpp
+    src/render/Visibility.cpp
     src/dx/TextureLoader.cpp
     src/dx/SkyRenderer.cpp
     src/sky/SkyProfile.cpp

@@ -14,8 +14,11 @@
 #include <vector>
 #include <wrl.h>
 
+#include "dx/GpuVisibility.h"
 #include "dx/OverlayRenderer.h"
 #include "presentation/LocationPresentation.h"
+#include "render/InstanceData.h"
+#include "render/Visibility.h"
 #include "scene/MeshFactory.h"
 #include "scene/SceneOrigin.h"
 
@@ -94,35 +97,11 @@ void writeBuffer(ID3D12Resource* resource, const void* data, SIZE_T size) {
     resource->Unmap(0, nullptr);
 }
 
-struct InstanceData {
-    XMFLOAT4X4 world;
-    XMFLOAT3 normal0;
-    float normalPad0 = 0;
-    XMFLOAT3 normal1;
-    float normalPad1 = 0;
-    XMFLOAT3 normal2;
-    float normalPad2 = 0;
-    XMFLOAT3 color;
-    float colorPad = 0;
-};
-static_assert(sizeof(InstanceData) == 128, "Instance layout must match HLSL");
-
 struct SceneConstants {
     XMFLOAT4X4 viewProjection;
     XMFLOAT3 lightDirection;
     float padding = 0;
 };
-
-InstanceData makeInstance(const XMMATRIX& world, const XMFLOAT3& color) {
-    InstanceData instance = {};
-    DirectX::XMStoreFloat4x4(&instance.world, world);
-    const XMMATRIX normal = DirectX::XMMatrixTranspose(DirectX::XMMatrixInverse(nullptr, world));
-    DirectX::XMStoreFloat3(&instance.normal0, normal.r[0]);
-    DirectX::XMStoreFloat3(&instance.normal1, normal.r[1]);
-    DirectX::XMStoreFloat3(&instance.normal2, normal.r[2]);
-    instance.color = color;
-    return instance;
-}
 
 struct GpuMesh {
     ComPtr<ID3D12Resource> vertices;
@@ -233,6 +212,7 @@ struct Renderer::Impl {
     ComPtr<ID3D12Fence> fence;
     ComPtr<ID3D12RootSignature> rootSignature;
     ComPtr<ID3D12PipelineState> pipeline;
+    ComPtr<ID3D12PipelineState> gpuPipeline;
     ComPtr<ID3D12Resource> constantBuffers[kFrameCount];
     ComPtr<ID3D12Resource> bodyInstanceBuffers[kFrameCount];
     ComPtr<ID3D12Resource> shipInstanceBuffers[kFrameCount];
@@ -240,6 +220,22 @@ struct Renderer::Impl {
     GpuMesh ship;
     SkyRenderer sky;
     OverlayRenderer overlay;
+    GpuVisibility visibility;
+    RenderCapabilities capabilities{true, true, false, false};
+    PipelineMode requestedPipeline = PipelineMode::Auto;
+    bool gpuOcclusionRequested = false;
+    CompletedVisibility completedVisibility;
+    std::vector<InstanceData> bodies;
+    std::vector<InstanceData> ships;
+    std::vector<GpuObject> gpuBodies;
+    std::vector<GpuObject> gpuShips;
+    std::vector<PrioritizedObject> bodyPriority;
+    std::vector<PrioritizedObject> shipPriority;
+    std::vector<std::size_t> bodySources;
+    std::vector<std::size_t> shipSources;
+    std::vector<BoundingSphere> bodyBounds;
+    std::vector<BoundingSphere> shipBounds;
+    PipelineMode currentPipeline = PipelineMode::Legacy;
 
     void waitForGpu() {
         if (!queue || !fence || !fenceEvent) return;
@@ -354,12 +350,26 @@ struct Renderer::Impl {
         description.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
         check(device->CreateGraphicsPipelineState(&description, IID_PPV_ARGS(&pipeline)),
               "Create graphics pipeline");
+        description.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+        check(device->CreateGraphicsPipelineState(&description, IID_PPV_ARGS(&gpuPipeline)),
+              "Create reversed-Z graphics pipeline");
     }
 
-    void initialize(HWND hwnd, int initialWidth, int initialHeight, const SkyOptions& skyOptions) {
+    void initialize(
+        HWND hwnd,
+        int initialWidth,
+        int initialHeight,
+        const SkyOptions& skyOptions,
+        PipelineMode pipelineMode,
+        bool gpuOcclusion) {
         window = hwnd;
         width = std::max(initialWidth, 1);
         height = std::max(initialHeight, 1);
+        requestedPipeline = pipelineMode;
+        gpuOcclusionRequested = gpuOcclusion;
+        if (gpuOcclusionRequested && !capabilities.gpuOcclusionDriven()) {
+            throw std::invalid_argument("GPU occlusion requires a depth pyramid; use --gpu-occlusion off");
+        }
 #ifdef _DEBUG
         ComPtr<ID3D12Debug> debug;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
@@ -432,6 +442,13 @@ struct Renderer::Impl {
         frameIndex = swapChain->GetCurrentBackBufferIndex();
 
         initializePipeline();
+        visibility.initialize(device.Get(), kMaxInstances);
+        bodies.reserve(kMaxInstances);
+        ships.reserve(kMaxInstances);
+        gpuBodies.reserve(kMaxInstances);
+        gpuShips.reserve(kMaxInstances);
+        bodyPriority.reserve(kMaxInstances);
+        shipPriority.reserve(kMaxInstances);
         std::vector<ComPtr<ID3D12Resource>> meshStaging;
         check(allocators[0]->Reset(), "Reset mesh upload allocator");
         check(commandList->Reset(allocators[0].Get(), nullptr), "Reset mesh upload command list");
@@ -516,15 +533,36 @@ struct Renderer::Impl {
         const RenderOrigin origin = snapshot
             ? SceneOrigin::fromSnapshot(*snapshot)
             : RenderOrigin::at(0.0, 0.0);
+        RenderFrameStats stats;
+        if (snapshot) stats.candidates = static_cast<std::uint32_t>(snapshot->ships.size() + snapshot->bodies.size());
+        const bool renderable = snapshot && snapshot->location.kind != "FACILITY";
+        const PipelineMode activePipeline = renderable
+            ? selectPipeline(requestedPipeline, static_cast<int>(stats.candidates), capabilities)
+            : PipelineMode::Legacy;
+        if (activePipeline != currentPipeline) {
+            completedVisibility = {};
+            currentPipeline = activePipeline;
+        }
+        stats.pipeline = activePipeline;
+        stats.gpuOcclusion = activePipeline == PipelineMode::Gpu && gpuOcclusionRequested;
+        stats.computeCulling = activePipeline == PipelineMode::Gpu;
+        stats.indexedIndirect = activePipeline == PipelineMode::Gpu;
+        const bool useGpu = activePipeline == PipelineMode::Gpu;
+        const XMMATRIX viewProjection = camera.viewProjection(
+            static_cast<float>(width) / static_cast<float>(height), target, useGpu);
+        const XMFLOAT3 eye = camera.position(target);
+
         waitForFrameSlot(frameIndex);
+        if (useGpu) {
+            const auto completed = visibility.readCompleted(frameIndex);
+            if (completed.valid) completedVisibility = completed;
+        }
         allocators[frameIndex]->Reset();
-        commandList->Reset(allocators[frameIndex].Get(), pipeline.Get());
+        commandList->Reset(allocators[frameIndex].Get(), useGpu ? gpuPipeline.Get() : pipeline.Get());
         commandList->SetGraphicsRootSignature(rootSignature.Get());
 
         SceneConstants constants = {};
-        DirectX::XMStoreFloat4x4(
-            &constants.viewProjection,
-            camera.viewProjection(static_cast<float>(width) / static_cast<float>(height), target));
+        DirectX::XMStoreFloat4x4(&constants.viewProjection, viewProjection);
         constants.lightDirection = {-0.45f, -1.0f, -0.3f};
         writeBuffer(constantBuffers[frameIndex].Get(), &constants, sizeof(constants));
         commandList->SetGraphicsRootConstantBufferView(
@@ -552,27 +590,28 @@ struct Renderer::Impl {
             ? kFacilityClearColor
             : kClearColor;
         commandList->ClearRenderTargetView(rtv, clear, 0, nullptr);
-        commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-        if (snapshot && snapshot->location.kind != "FACILITY") {
+        commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, useGpu ? 0.0f : 1.0f, 0, 0, nullptr);
+        if (renderable) {
             sky.drawSky(
                 commandList.Get(), frameIndex, camera, target,
                 static_cast<float>(width) / static_cast<float>(height), snapshot->tick);
         }
-        commandList->SetPipelineState(pipeline.Get());
+        commandList->SetPipelineState(useGpu ? gpuPipeline.Get() : pipeline.Get());
         commandList->SetGraphicsRootSignature(rootSignature.Get());
         commandList->SetGraphicsRootConstantBufferView(
             0, constantBuffers[frameIndex]->GetGPUVirtualAddress());
 
-        RenderFrameStats stats;
-        if (snapshot) {
-            stats.candidates = static_cast<std::uint32_t>(snapshot->ships.size() + snapshot->bodies.size());
-        }
-        if (snapshot && snapshot->location.kind != "FACILITY") {
-            std::vector<InstanceData> bodies;
-            std::vector<InstanceData> ships;
-            bodies.reserve(snapshot->bodies.size());
-            ships.reserve(snapshot->ships.size());
-            for (const Body& body : snapshot->bodies) {
+        if (renderable) {
+            bodies.clear();
+            ships.clear();
+            gpuBodies.clear();
+            gpuShips.clear();
+            bodySources.clear();
+            shipSources.clear();
+            bodyBounds.clear();
+            shipBounds.clear();
+            for (std::size_t index = 0; index < snapshot->bodies.size(); ++index) {
+                const Body& body = snapshot->bodies[index];
                 if (snapshot->location.kind == "PLANET" && body.id != snapshot->location.planetId) continue;
                 float radius = static_cast<float>(std::max(body.radius / 10.0, 0.15));
                 if (snapshot->location.kind == "PLANET") radius *= 4.0f;
@@ -582,10 +621,21 @@ struct Renderer::Impl {
                 const auto relative = origin.relative(body.position.x, body.position.y);
                 const XMMATRIX world = DirectX::XMMatrixScaling(radius, radius, radius) *
                     DirectX::XMMatrixTranslation(relative.x, relative.y, relative.z);
-                bodies.push_back(makeInstance(world, color));
+                bodySources.push_back(index);
+                bodyBounds.push_back({relative, radius});
+                if (useGpu) {
+                    GpuObject object = {};
+                    object.instance = makeInstance(world, color);
+                    object.centerRadius = {relative.x, relative.y, relative.z, radius};
+                    object.stableId = static_cast<std::uint32_t>(index);
+                    gpuBodies.push_back(object);
+                } else {
+                    bodies.push_back(makeInstance(world, color));
+                }
             }
             if (snapshot->location.kind == "SPACE") {
-                for (const Ship& shipData : snapshot->ships) {
+                for (std::size_t index = 0; index < snapshot->ships.size(); ++index) {
+                    const Ship& shipData = snapshot->ships[index];
                     const XMFLOAT3 color = shipData.player
                         ? XMFLOAT3{0.15f, 0.85f, 1.0f}
                         : XMFLOAT3{1.0f, 0.48f, 0.12f};
@@ -593,18 +643,94 @@ struct Renderer::Impl {
                     const XMMATRIX world = DirectX::XMMatrixScaling(1.2f, 0.5f, 2.0f) *
                         DirectX::XMMatrixRotationY(DirectX::XMConvertToRadians(static_cast<float>(shipData.heading))) *
                         DirectX::XMMatrixTranslation(relative.x, relative.y, relative.z);
-                    ships.push_back(makeInstance(world, color));
+                    shipSources.push_back(index);
+                    shipBounds.push_back({relative, 2.0f});
+                    if (useGpu) {
+                        GpuObject object = {};
+                        object.instance = makeInstance(world, color);
+                        object.centerRadius = {relative.x, relative.y, relative.z, 2.0f};
+                        object.critical = shipData.player ? 1u : 0u;
+                        object.stableId = static_cast<std::uint32_t>(index);
+                        gpuShips.push_back(object);
+                    } else {
+                        ships.push_back(makeInstance(world, color));
+                    }
                 }
             }
-            if (bodies.size() + ships.size() > kMaxInstances) {
-                bodies.resize(std::min(bodies.size(), static_cast<size_t>(kMaxInstances)));
-                ships.clear();
+
+            auto boundObjects = [&](auto& objects, auto& priorities, const auto& sources,
+                                    const auto& bounds, bool bodyBatch) -> std::uint32_t {
+                if (objects.size() <= kMaxInstances) return 0;
+                priorities.clear();
+                priorities.reserve(objects.size());
+                for (std::size_t index = 0; index < objects.size(); ++index) {
+                    const auto& sphere = bounds[index];
+                    const float x = eye.x - sphere.center.x;
+                    const float y = eye.y - sphere.center.y;
+                    const float z = eye.z - sphere.center.z;
+                    const std::size_t source = sources[index];
+                    priorities.push_back({
+                        bodyBatch ? snapshot->bodies[source].id : snapshot->ships[source].id,
+                        !bodyBatch && snapshot->ships[source].player,
+                        static_cast<double>(x * x + y * y + z * z), index});
+                }
+                std::uint32_t overflow = 0;
+                const auto retained = prioritizedIndices(priorities, kMaxInstances, overflow);
+                using Object = typename std::decay_t<decltype(objects)>::value_type;
+                std::vector<Object> kept;
+                kept.reserve(retained.size());
+                for (const std::size_t index : retained) kept.push_back(objects[index]);
+                objects = std::move(kept);
+                return overflow;
+            };
+            const std::uint32_t bodyOverflow = useGpu
+                ? boundObjects(gpuBodies, bodyPriority, bodySources, bodyBounds, true)
+                : boundObjects(bodies, bodyPriority, bodySources, bodyBounds, true);
+            const std::uint32_t shipOverflow = useGpu
+                ? boundObjects(gpuShips, shipPriority, shipSources, shipBounds, false)
+                : boundObjects(ships, shipPriority, shipSources, shipBounds, false);
+            stats.overflow = bodyOverflow + shipOverflow;
+
+            if (useGpu) {
+                visibility.upload(frameIndex, 0, gpuBodies.data(), static_cast<UINT>(gpuBodies.size()), bodyOverflow);
+                visibility.upload(frameIndex, 1, gpuShips.data(), static_cast<UINT>(gpuShips.size()), shipOverflow);
+                GpuVisibilityFrame visibilityFrame = {};
+                visibilityFrame.slot = frameIndex;
+                visibilityFrame.viewProjection = viewProjection;
+                visibilityFrame.eye = eye;
+                visibilityFrame.batches[0] = {
+                    static_cast<UINT>(gpuBodies.size()), sphere.indexCount, 0};
+                visibilityFrame.batches[1] = {
+                    static_cast<UINT>(gpuShips.size()), ship.indexCount, 32};
+                visibility.record(commandList.Get(), visibilityFrame);
+
+                auto drawIndirect = [&](const GpuMesh& mesh, UINT batch, bool submitted) {
+                    if (!submitted) return;
+                    D3D12_VERTEX_BUFFER_VIEW views[2] = {};
+                    views[0] = mesh.vertexView;
+                    views[1].BufferLocation = visibility.visibleBuffer(frameIndex, batch)->GetGPUVirtualAddress();
+                    views[1].SizeInBytes = kMaxInstances * sizeof(InstanceData);
+                    views[1].StrideInBytes = sizeof(InstanceData);
+                    commandList->IASetVertexBuffers(0, 2, views);
+                    commandList->IASetIndexBuffer(&mesh.indexView);
+                    visibility.draw(commandList.Get(), frameIndex, batch);
+                    ++stats.indirectCommands;
+                };
+                drawIndirect(sphere, 0, !gpuBodies.empty());
+                drawIndirect(ship, 1, !gpuShips.empty());
+                stats.drawSubmissions = stats.indirectCommands;
+                stats.drawnInstances = completedVisibility.drawnInstances;
+                stats.drawnTriangles = completedVisibility.drawnTriangles;
+                stats.frustumCulled = completedVisibility.frustumCulled;
+                stats.distanceCulled = completedVisibility.distanceCulled;
+                stats.readbackAge = completedVisibility.readbackAge;
+            } else {
+                const auto bodyStats = drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
+                const auto shipStats = drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
+                stats.drawnInstances = bodyStats.drawnInstances + shipStats.drawnInstances;
+                stats.drawnTriangles = bodyStats.drawnTriangles + shipStats.drawnTriangles;
+                stats.drawSubmissions = bodyStats.drawSubmissions + shipStats.drawSubmissions;
             }
-            const auto bodyStats = drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
-            const auto shipStats = drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
-            stats.drawnInstances = bodyStats.drawnInstances + shipStats.drawnInstances;
-            stats.drawnTriangles = bodyStats.drawnTriangles + shipStats.drawnTriangles;
-            stats.drawSubmissions = bodyStats.drawSubmissions + shipStats.drawSubmissions;
         }
         if (snapshot) {
             overlay.draw(commandList.Get(), presentLocation(*snapshot), combat, interaction,
@@ -635,8 +761,14 @@ struct Renderer::Impl {
 
 Renderer::Renderer() : impl_(std::make_unique<Impl>()) {}
 Renderer::~Renderer() = default;
-void Renderer::initialize(HWND window, int width, int height, const SkyOptions& skyOptions) {
-    impl_->initialize(window, width, height, skyOptions);
+void Renderer::initialize(
+    HWND window,
+    int width,
+    int height,
+    const SkyOptions& skyOptions,
+    PipelineMode requestedPipeline,
+    bool gpuOcclusion) {
+    impl_->initialize(window, width, height, skyOptions, requestedPipeline, gpuOcclusion);
 }
 void Renderer::resize(int width, int height) { impl_->resize(width, height); }
 RenderFrameStats Renderer::render(
