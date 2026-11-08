@@ -403,10 +403,12 @@ struct Renderer::Impl {
         fopen_s(&features, "render-dx12/build/render-features.txt", "w");
         if (features) {
             const bool proceduralReady = skyOptions.mode == SkyMode::Procedural && sky.skyTextureCount() == 0;
+            const bool layeredReady = skyOptions.mode == SkyMode::Layered && sky.skyTextureCount() == 2;
             const bool textureReady = skyOptions.mode == SkyMode::Texture && sky.skyTextureCount() == 3;
-            if (skyOptions.skyEnabled && (proceduralReady || textureReady)) {
-                fprintf(features, "BACKGROUND OK mode=%s textures=%d\n",
-                    skyOptions.mode == SkyMode::Procedural ? "PROCEDURAL" : "TEXTURE", sky.skyTextureCount());
+            if (skyOptions.skyEnabled && (proceduralReady || layeredReady || textureReady)) {
+                const char* modeName = skyOptions.mode == SkyMode::Procedural ? "PROCEDURAL"
+                    : skyOptions.mode == SkyMode::Layered ? "LAYERED" : "TEXTURE";
+                fprintf(features, "BACKGROUND OK mode=%s textures=%d\n", modeName, sky.skyTextureCount());
             } else {
                 fprintf(features, "BACKGROUND DISABLED textures=%d\n", sky.skyTextureCount());
             }

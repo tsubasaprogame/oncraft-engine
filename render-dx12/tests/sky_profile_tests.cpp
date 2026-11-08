@@ -72,6 +72,12 @@ int main() {
 
         writeProfile(path, R"({"version":1,"seed":13})", initialTime + std::chrono::seconds(3));
         expect(store.current().seed == 12, "poll interval prevents repeated disk reads");
+        now += std::chrono::seconds(2);
+        expect(store.current().seed == 13, "valid profile after polling interval");
+
+        writeProfile(path, R"({"version":1,"seed":14})", initialTime + std::chrono::seconds(3));
+        now += std::chrono::seconds(2);
+        expect(store.current().seed == 14, "same timestamp with changed content reloads profile");
         std::filesystem::remove(path);
         return 0;
     } catch (const std::exception& error) {

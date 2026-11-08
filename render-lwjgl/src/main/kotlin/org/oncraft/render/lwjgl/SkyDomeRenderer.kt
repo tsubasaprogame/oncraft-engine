@@ -10,12 +10,13 @@ import java.nio.ByteBuffer
 import java.nio.file.Path
 import kotlin.math.min
 
-/** Direction-based background at optical infinity: camera translation is discarded. */
+/** Direction-based sky with optional depth-map displacement from camera translation. */
 class SkyDomeRenderer private constructor(
     background: DecodedImage?,
     nebula0: DecodedImage?,
     nebula1: DecodedImage?,
     private val profileStore: SkyProfileStore,
+    repeatNebulaS: Boolean = false,
 ) : Closeable {
     internal var vao = 0; private set
     internal var texture = 0; private set
@@ -26,14 +27,16 @@ class SkyDomeRenderer private constructor(
     private val locations = mutableMapOf<String, Int>()
     private val rotationView = Matrix4f()
     private val inverse = Matrix4f()
+    private val cameraInverse = Matrix4f()
     private val cameraForward = Vector3f()
+    private val cameraPosition = Vector3f()
     private val matrix = MemoryUtil.memAllocFloat(16)
 
     init {
         val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
         try {
             if (background != null) texture = uploadTexture(background, repeatS = true)
-            if (nebula0 != null) nebulaTexture0 = uploadTexture(nebula0, repeatS = false)
+            if (nebula0 != null) nebulaTexture0 = uploadTexture(nebula0, repeatS = repeatNebulaS)
             if (nebula1 != null) nebulaTexture1 = uploadTexture(nebula1, repeatS = false)
             program = createProgram()
             glUseProgram(program)
@@ -51,21 +54,30 @@ class SkyDomeRenderer private constructor(
     }
 
     fun draw(view: Matrix4f, projection: Matrix4f, options: SkyOptions, tick: Long = 0L) {
-        if (closed || !options.skyEnabled || (options.mode == SkyMode.TEXTURE && texture == 0)) return
+        val missingBackground = options.mode != SkyMode.PROCEDURAL && texture == 0
+        val missingDepth = options.mode == SkyMode.LAYERED && nebulaTexture0 == 0
+        if (closed || !options.skyEnabled || missingBackground || missingDepth) return
         val profile = profileStore.current()
         val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
+        cameraInverse.set(view).invert()
+        cameraPosition.set(cameraInverse.m30(), cameraInverse.m31(), cameraInverse.m32())
         rotationView.set(view).setTranslation(0f, 0f, 0f)
         inverse.set(projection).mul(rotationView).invert()
-        cameraForward.set(-view.m20(), -view.m21(), -view.m22())
+        cameraForward.set(viewForward(view))
         glUseProgram(program); matrix.clear()
         glUniformMatrix4fv(uniform("uInverseViewProjection"), false, inverse.get(matrix))
         glUniform1f(uniform("uBrightness"), options.brightness)
         glUniform1f(uniform("uSaturation"), options.saturation)
         glUniform1f(uniform("uTimeSeconds"), tick / 30f * profile.animationSpeed)
-        glUniform1i(uniform("uMode"), if (options.mode == SkyMode.PROCEDURAL) 1 else 0)
+        glUniform1i(uniform("uMode"), when (options.mode) {
+            SkyMode.PROCEDURAL -> 1
+            SkyMode.LAYERED -> 2
+            SkyMode.TEXTURE -> 0
+        })
         glUniform1i(uniform("uQuality"), if (options.quality == SkyQuality.LITE) 1 else 0)
         glUniform3f(uniform("uViewForward"), cameraForward.x, cameraForward.y, cameraForward.z)
-        if (options.mode == SkyMode.PROCEDURAL) uploadProfile(profile, options.quality)
+        glUniform3f(uniform("uCameraPosition"), cameraPosition.x, cameraPosition.y, cameraPosition.z)
+        if (options.mode != SkyMode.TEXTURE) uploadProfile(profile, options.quality)
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, texture)
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, nebulaTexture0)
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, nebulaTexture1)
@@ -184,11 +196,21 @@ class SkyDomeRenderer private constructor(
     private data class DecodedImage(val pixels: ByteBuffer, val width: Int, val height: Int)
 
     companion object {
+        internal fun viewForward(view: Matrix4f): Vector3f = Vector3f(
+            -view.m02(), -view.m12(), -view.m22(),
+        ).normalize()
+
         fun fromResources(options: SkyOptions = SkyOptions()): SkyDomeRenderer {
             val store = SkyProfileStore(
                 SkyProfileLoader.default(), options.profilePath?.let(Path::of), options.watchProfile,
             )
             if (options.mode == SkyMode.PROCEDURAL) return SkyDomeRenderer(null, null, null, store)
+            if (options.mode == SkyMode.LAYERED) {
+                val color = decode("/render/layered/layered-color.png")
+                val depth = decode("/render/layered/layered-depth.png")
+                return try { SkyDomeRenderer(color, depth, null, store, repeatNebulaS = true) }
+                finally { listOf(color, depth).forEach { it?.let { image -> stbi_image_free(image.pixels) } } }
+            }
             val background = decode("/render/space-panorama.png")
             val nebula0 = decode("/render/nebula-cyan.png")
             val nebula1 = decode("/render/nebula-violet.png")

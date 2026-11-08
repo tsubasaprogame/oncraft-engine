@@ -72,6 +72,14 @@ class RenderOptionsTest {
     }
 
     @Test
+    fun `layered mode parses case insensitively`() {
+        val options = RenderOptions.sky { key ->
+            if (key == "oncraft.render.skyMode") "layered" else null
+        }
+        assertEquals(SkyMode.LAYERED, options.mode)
+    }
+
+    @Test
     fun `sky rejects non finite and out of range values`() {
         listOf("NaN", "Infinity", "-1", "3.1").forEach { raw ->
             assertFailsWith<IllegalArgumentException> {

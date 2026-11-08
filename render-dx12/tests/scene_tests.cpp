@@ -137,6 +137,17 @@ void testCameraRoundTripAndZoomLimits() {
         expectNear(ground.y, 0.0, 0.001, "ground round-trip y");
         expectNear(ground.z, point.z, 0.001, "ground round-trip z");
     }
+    camera.heightFactor = 2.5f;
+    camera.distance = 40.0f;
+    expectNear(camera.position(target).y, 100.0, 1e-6, "configurable camera height");
+    DirectX::XMFLOAT2 elevatedScreen{};
+    expect(camera.worldToScreen(point, 1280, 720, target, elevatedScreen), "elevated point projection");
+    DirectX::XMFLOAT3 elevatedGround{};
+    expect(camera.screenToGround(elevatedScreen.x, elevatedScreen.y, 1280, 720, target, elevatedGround),
+           "elevated ground round-trip");
+    expectNear(elevatedGround.x, point.x, 0.001, "elevated ground x");
+    expectNear(elevatedGround.z, point.z, 0.001, "elevated ground z");
+
     DirectX::XMFLOAT3 ground{};
     expect(!camera.screenToGround(10.0, 10.0, 0, 720, target, ground),
            "invalid viewport must be rejected");

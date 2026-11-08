@@ -260,13 +260,14 @@ DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
     return {0.0f, 0.0f, 0.0f};
 }
 
-Snapshot makeDemoSnapshot(const std::string& scene) {
+Snapshot makeDemoSnapshot(const std::string& scene, long long tick) {
     Snapshot snapshot;
     snapshot.systemId = "demo";
     snapshot.sequence = 1;
-    snapshot.tick = 30;
+    snapshot.tick = tick;
     snapshot.worldPhase = "PLANNING";
     snapshot.location.kind = "SPACE";
+    if (scene == "sky") return snapshot;
 
     Body planet;
     planet.id = "demo-planet";
@@ -455,6 +456,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool audioEnabled = true;
     bool lightTheme = false;
     std::string demoScene = "space";
+    long long demoTick = 30;
+    float cameraYaw = 0.6f;
+    float cameraHeightFactor = 0.7f;
     SkyOptions skyOptions;
 
     int argc = 0;
@@ -477,7 +481,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"facility" ? "facility"
                 : value == L"combat" ? "combat"
                 : value == L"dialogue" ? "dialogue"
-                : value == L"activities" ? "activities" : "space";
+                : value == L"activities" ? "activities"
+                : value == L"sky" ? "sky" : "space";
+        } else if (wcscmp(argv[index], L"--demo-tick") == 0 && index + 1 < argc) {
+            demoTick = _wcstoi64(argv[++index], nullptr, 10);
+        } else if (wcscmp(argv[index], L"--camera-yaw") == 0 && index + 1 < argc) {
+            cameraYaw = static_cast<float>(wcstod(argv[++index], nullptr));
+        } else if (wcscmp(argv[index], L"--camera-height-factor") == 0 && index + 1 < argc) {
+            cameraHeightFactor = static_cast<float>(wcstod(argv[++index], nullptr));
         } else if (wcscmp(argv[index], L"--light-theme") == 0) {
             lightTheme = true;
         } else if (wcscmp(argv[index], L"--no-audio") == 0) {
@@ -487,9 +498,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         } else if (wcscmp(argv[index], L"--sky-mode") == 0 && index + 1 < argc) {
             const std::wstring value = argv[++index];
             if (value == L"procedural") skyOptions.mode = SkyMode::Procedural;
+            else if (value == L"layered") skyOptions.mode = SkyMode::Layered;
             else if (value == L"texture") skyOptions.mode = SkyMode::Texture;
             else {
-                fprintf(stderr, "Unknown --sky-mode; expected procedural or texture\n");
+                fprintf(stderr, "Unknown --sky-mode; expected procedural, layered or texture\n");
                 if (argv) LocalFree(argv);
                 return 2;
             }
@@ -540,11 +552,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         VolleyTimeline volleyTimeline;
         CombatDestructionTimeline destructionTimeline;
         if (demo) camera.distance = demoScene == "combat" ? 90.0f : 25.0f;
+        camera.yaw = cameraYaw;
+        camera.heightFactor = cameraHeightFactor;
         state.client = client.get();
         state.camera = &camera;
         state.input = &gameInput;
         g_state = &state;
-        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene) : Snapshot{};
+        const Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick) : Snapshot{};
         gameInput.interactionState().lightTheme = lightTheme;
         gameInput.interactionState().activitiesOpen = demoScene == "activities";
         if (demoScene == "dialogue" || demoScene == "activities") {

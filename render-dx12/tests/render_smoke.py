@@ -44,8 +44,14 @@ if "BACKGROUND OK mode=TEXTURE textures=3" not in feature_text:
     print(f"render_smoke: FAIL: texture background unavailable: {feature_text}")
     sys.exit(1)
 
+run(["--demo", "--frames", "2", "--sky-mode", "layered", "--no-audio"])
+feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
+if "BACKGROUND OK mode=LAYERED textures=2" not in feature_text:
+    print(f"render_smoke: FAIL: layered background unavailable: {feature_text}")
+    sys.exit(1)
+
 disabled_text = run(["--demo", "--frames", "2", "--no-audio"])
 if "AUDIO DISABLED" not in disabled_text:
     print(f"render_smoke: FAIL: --no-audio diagnostics unavailable: {disabled_text}")
     sys.exit(1)
-print(f"render_smoke: PASS: {text.strip()} PROCEDURAL TEXTURE AUDIO DISABLED")
+print(f"render_smoke: PASS: {text.strip()} PROCEDURAL LAYERED TEXTURE AUDIO DISABLED")

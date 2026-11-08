@@ -16,7 +16,7 @@ void OrbitCamera::zoom(float delta) {
 XMFLOAT3 OrbitCamera::position(const XMFLOAT3& target) const {
     return {
         target.x + std::sin(yaw) * distance,
-        target.y + distance * 0.7f,
+        target.y + distance * heightFactor,
         target.z + std::cos(yaw) * distance,
     };
 }
@@ -72,7 +72,7 @@ bool OrbitCamera::screenToGround(
     const double sinYaw = std::sin(static_cast<double>(yaw));
     const double cosYaw = std::cos(static_cast<double>(yaw));
     double fx = -sinYaw;
-    double fy = -0.7;
+    double fy = -heightFactor;
     double fz = -cosYaw;
     const double forwardLength = std::sqrt(fx * fx + fy * fy + fz * fz);
     fx /= forwardLength;
@@ -101,7 +101,7 @@ bool OrbitCamera::screenToGround(
     if (std::abs(dy) < 0.00001) return false;
 
     const double eyeX = target.x + sinYaw * distance;
-    const double eyeY = target.y + distance * 0.7;
+    const double eyeY = target.y + distance * heightFactor;
     const double eyeZ = target.z + cosYaw * distance;
     const double groundDistance = -eyeY / dy;
     if (groundDistance < 0.0) return false;

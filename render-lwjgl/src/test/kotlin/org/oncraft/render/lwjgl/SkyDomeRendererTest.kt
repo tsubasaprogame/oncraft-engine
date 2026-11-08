@@ -12,6 +12,17 @@ import kotlin.test.*
 
 class SkyDomeRendererTest {
     @Test
+    fun `view forward points from eye to target`() {
+        val eye = org.joml.Vector3f(14.112f, 17.5f, 20.630f)
+        val view = Matrix4f().lookAt(eye, org.joml.Vector3f(0f), org.joml.Vector3f(0f, 1f, 0f))
+        val expected = eye.negate(org.joml.Vector3f()).normalize()
+        val actual = SkyDomeRenderer.viewForward(view)
+        assertEquals(expected.x, actual.x, 0.0001f)
+        assertEquals(expected.y, actual.y, 0.0001f)
+        assertEquals(expected.z, actual.z, 0.0001f)
+    }
+
+    @Test
     fun `procedural sky works without textures and follows tick`() = withGl {
         SkyDomeRenderer.forTesting(null).use { sky ->
             val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
@@ -63,6 +74,57 @@ class SkyDomeRendererTest {
             assertFalse(glIsTexture(nebula0))
             assertFalse(glIsTexture(nebula1))
             assertFalse(glIsProgram(program))
+            assertEquals(GL_NO_ERROR, glGetError())
+        }
+    }
+
+    @Test
+    fun `layered sky renders generated resources without texture nebulae`() = withGl {
+        val options = SkyOptions(mode = SkyMode.LAYERED)
+        SkyDomeRenderer.fromResources(options).use { sky ->
+            assertNotEquals(0, sky.texture)
+            assertNotEquals(0, sky.nebulaTexture0)
+            assertEquals(0, sky.nebulaTexture1)
+            sky.draw(Matrix4f(), Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f), options, tick = 30)
+            assertEquals(GL_NO_ERROR, glGetError())
+            assertTrue(readPixels().any { it.toInt() != 0 })
+        }
+    }
+
+    @Test
+    fun `layered depth parallax follows translation and zero strength disables it`() = withGl {
+        val options = SkyOptions(mode = SkyMode.LAYERED)
+        val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
+        val moved = Matrix4f().lookAt(100f, 50f, -75f, 100f, 50f, -76f, 0f, 1f, 0f)
+        SkyDomeRenderer.forTesting(rgba(), rgba()).use { sky ->
+            sky.draw(Matrix4f(), projection, options, tick = 30)
+            val origin = readPixels()
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            sky.draw(moved, projection, options, tick = 30)
+            assertFalse(origin.contentEquals(readPixels()))
+        }
+        val withoutParallax = SkyProfileLoader.default().copy(parallaxStrength = 0f)
+        SkyDomeRenderer.forTesting(rgba(), rgba(), profile = withoutParallax).use { sky ->
+            sky.draw(Matrix4f(), projection, options, tick = 30)
+            val origin = readPixels()
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            sky.draw(moved, projection, options, tick = 30)
+            assertContentEquals(origin, readPixels())
+            assertEquals(GL_NO_ERROR, glGetError())
+        }
+    }
+
+    @Test
+    fun `zero animation speed freezes layered drift`() = withGl {
+        val frozen = SkyProfileLoader.default().copy(animationSpeed = 0f)
+        SkyDomeRenderer.forTesting(rgba(), rgba(), profile = frozen).use { sky ->
+            val options = SkyOptions(mode = SkyMode.LAYERED)
+            val projection = Matrix4f().perspective(1.0472f, 1f, 0.1f, 2_000f)
+            sky.draw(Matrix4f(), projection, options, tick = 0)
+            val initial = readPixels()
+            glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
+            sky.draw(Matrix4f(), projection, options, tick = 3600)
+            assertContentEquals(initial, readPixels())
             assertEquals(GL_NO_ERROR, glGetError())
         }
     }

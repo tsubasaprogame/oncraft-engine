@@ -129,8 +129,10 @@ struct SkyConstants {
     XMFLOAT4 galaxyC = {};
     XMFLOAT4 galaxyD = {};
     XMFLOAT4 galaxyE = {};
+    XMFLOAT3 cameraPosition = {0, 0, 0};
+    float layeredPadding = 0;
 };
-static_assert(sizeof(SkyConstants) == 720, "Sky constant buffer must match HLSL packing");
+static_assert(sizeof(SkyConstants) == 736, "Sky constant buffer must match HLSL packing");
 }
 
 struct SkyRenderer::Impl {
@@ -250,12 +252,20 @@ struct SkyRenderer::Impl {
         check(device->CreateCommandList(
             0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
             IID_PPV_ARGS(&list)), "Create texture command list");
-        background = uploadWicTexture(
-            device, list.Get(), loadImage(root / "space-panorama.png", backgroundLoaded, false));
-        nebula0 = uploadWicTexture(
-            device, list.Get(), loadImage(root / "nebula-cyan.png", nebula0Loaded, true));
-        nebula1 = uploadWicTexture(
-            device, list.Get(), loadImage(root / "nebula-violet.png", nebula1Loaded, true));
+        if (options.mode == SkyMode::Layered) {
+            background = uploadWicTexture(device, list.Get(), loadImage(
+                root / "layered" / "layered-color.png", backgroundLoaded, false));
+            nebula0 = uploadWicTexture(device, list.Get(), loadImage(
+                root / "layered" / "layered-depth.png", nebula0Loaded, false));
+            nebula1 = uploadWicTexture(device, list.Get(), solidImage(0, 0, 0, 0));
+        } else {
+            background = uploadWicTexture(
+                device, list.Get(), loadImage(root / "space-panorama.png", backgroundLoaded, false));
+            nebula0 = uploadWicTexture(
+                device, list.Get(), loadImage(root / "nebula-cyan.png", nebula0Loaded, true));
+            nebula1 = uploadWicTexture(
+                device, list.Get(), loadImage(root / "nebula-violet.png", nebula1Loaded, true));
+        }
         check(list->Close(), "Close texture command list");
         ID3D12CommandList* lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
@@ -373,15 +383,18 @@ struct SkyRenderer::Impl {
         float aspect,
         long long tick) {
         const bool procedural = options.mode == SkyMode::Procedural;
-        if (!options.skyEnabled || (!procedural && !backgroundLoaded) ||
+        const bool layered = options.mode == SkyMode::Layered;
+        if (!options.skyEnabled || (!procedural && !backgroundLoaded) || (layered && !nebula0Loaded) ||
             (procedural ? !proceduralPipeline : !skyPipeline)) return;
         const auto& profile = profileStore->current();
         DirectX::XMMATRIX view = camera.view(target);
+        SkyConstants constants = {};
+        const XMMATRIX cameraInverse = DirectX::XMMatrixInverse(nullptr, view);
+        DirectX::XMStoreFloat3(&constants.cameraPosition, cameraInverse.r[3]);
         view.r[3] = DirectX::XMVectorSet(0, 0, 0, 1);
         const XMMATRIX inverseView = DirectX::XMMatrixInverse(nullptr, view);
         const XMMATRIX inverse = DirectX::XMMatrixInverse(
             nullptr, DirectX::XMMatrixMultiply(view, camera.projection(aspect)));
-        SkyConstants constants = {};
         DirectX::XMStoreFloat4x4(&constants.inverseViewProjection, inverse);
         const auto forward = DirectX::XMVector3Normalize(DirectX::XMVector3TransformNormal(
             DirectX::XMVectorSet(0, 0, -1, 0), inverseView));
@@ -389,11 +402,11 @@ struct SkyRenderer::Impl {
         constants.brightness = options.brightness;
         constants.saturation = options.saturation;
         constants.timeSeconds = static_cast<float>(tick / 30.0) * profile.animationSpeed;
-        constants.mode = procedural ? 1 : 0;
+        constants.mode = procedural ? 1 : layered ? 2 : 0;
         constants.quality = options.quality == SkyQuality::Lite ? 1 : 0;
         constants.nebulaEnabled[0] = nebula0Loaded ? 1.0f : 0.0f;
         constants.nebulaEnabled[1] = nebula1Loaded ? 1.0f : 0.0f;
-        if (procedural) packProfile(constants, profile);
+        if (options.mode != SkyMode::Texture) packProfile(constants, profile);
         writeBuffer(skyConstants[frameIndex].Get(), &constants, sizeof(constants));
         list->SetPipelineState(procedural ? proceduralPipeline.Get() : skyPipeline.Get());
         list->SetGraphicsRootSignature(procedural ? proceduralRootSignature.Get() : skyRootSignature.Get());

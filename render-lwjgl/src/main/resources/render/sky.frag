@@ -11,6 +11,7 @@ uniform float uTimeSeconds;
 uniform int uMode;
 uniform int uQuality;
 uniform vec3 uViewForward;
+uniform vec3 uCameraPosition;
 uniform float uSkySeed;
 uniform float uNebulaIntensity;
 uniform float uStarIntensity;
@@ -40,8 +41,21 @@ vec3 rotateY(vec3 value, float angle) {
     return vec3(c * value.x + s * value.z, value.y, -s * value.x + c * value.z);
 }
 
+uint hashUint(uint value) {
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    return value ^ (value >> 16);
+}
+
 float hash31(vec3 point) {
-    return fract(sin(dot(point, vec3(127.1, 311.7, 74.7)) + uSkySeed * 0.013) * 43758.5453123);
+    ivec3 cell = ivec3(floor(point));
+    uint hash = uint(cell.x) * 0x8da6b343u
+        ^ uint(cell.y) * 0xd8163841u
+        ^ uint(cell.z) * 0xcb1ab31fu
+        ^ uint(int(uSkySeed)) * 0x9e3779b9u;
+    return float(hashUint(hash)) * (1.0 / 4294967295.0);
 }
 
 float valueNoise3(vec3 point) {
@@ -71,7 +85,7 @@ float fbm(vec3 point, int octaves) {
         sum += valueNoise3(point) * amplitude;
         normalization += amplitude;
         point = point * 2.03 + vec3(17.1, 9.2, 13.7);
-        amplitude *= 0.5;
+        amplitude *= 0.58;
     }
     return sum / max(normalization, 0.0001);
 }
@@ -104,22 +118,32 @@ vec4 proceduralNebula(int index, vec3 direction) {
         fbm(point + vec3(71.3, 7.8, 29.4), warpOctaves)
     ) - 0.5;
     float field = fbm(point + warp * b.y + vec3(c.w * uTimeSeconds), octaves);
-    float cloud = smoothstep(0.38, 0.69, field) * a.w;
-    float ridge = pow(smoothstep(0.51, 0.72, field), 2.4);
-    float darkDust = smoothstep(0.28, 0.61, field);
-    float alpha = clamp(cloud * 0.48 + ridge * 0.66, 0.0, 0.96) * b.x;
-    alpha *= mix(0.24, 1.0, darkDust);
-    vec3 body = mix(uPalette[1], uPalette[2], smoothstep(0.31, 0.68, field));
-    body *= d.x;
-    body += uPalette[4] * cloud * d.z * 0.38;
+    float billow = valueNoise3(point * 4.8 + warp * 1.5);
+    field = clamp(field + (billow - 0.5) * 0.16, 0.0, 1.0);
+    float dustField = fbm(point * 0.62 + warp * 0.35 + vec3(41.2, 17.8, 9.3), min(octaves, 3));
+    float cloud = smoothstep(0.40, 0.68, field) * a.w;
+    float filament = exp(-abs(field - 0.57) * 30.0) * smoothstep(0.43, 0.60, field);
+    float darkDust = smoothstep(0.30, 0.66, dustField);
+    float ridge = filament * mix(0.25, 1.0, darkDust);
+    float alpha = clamp(cloud * 0.55 + ridge * 0.09, 0.0, 0.94) * b.x;
+    alpha *= mix(0.70, 1.0, darkDust);
+    vec3 body = mix(uPalette[1], uPalette[2], smoothstep(0.32, 0.66, field)) * d.x;
+    vec3 accentBody = uPalette[4] * d.z * (0.45 + cloud * 0.55);
+    body = mix(body, accentBody, smoothstep(0.42, 0.70, dustField) * 0.58);
     body += uPalette[3] * ridge * d.y * 1.35;
-    body *= mix(0.20, 1.0, darkDust);
-    return vec4(body * alpha * uNebulaIntensity, clamp(alpha * uNebulaIntensity, 0.0, 0.97));
+    body *= mix(0.05, 1.35, darkDust);
+    float granulation = valueNoise3(point * 21.0 + warp * 2.0);
+    body *= mix(0.35, 1.75, granulation);
+    alpha *= mix(0.86, 1.08, granulation);
+    return vec4(body * alpha * uNebulaIntensity * 2.8, clamp(alpha, 0.0, 0.97));
 }
 
 vec3 spiralGalaxy(vec3 direction) {
     if (uGalaxyA.w < 0.5) return vec3(0.0);
-    vec3 normal = normalize(uGalaxyA.xyz);
+    float depthScale = 1.0 / max(uGalaxyB.x, 0.25);
+    vec2 angles = cameraAngles() * uGalaxyB.y * uParallaxStrength / max(sqrt(uGalaxyB.x), 0.5);
+    vec3 normal = rotateY(normalize(uGalaxyA.xyz), angles.x * 0.35);
+    normal = normalize(normal + vec3(0.0, angles.y * 0.35, 0.0) + uGalaxyE.xyz * uTimeSeconds * depthScale);
     float facing = dot(direction, normal);
     if (facing <= 0.15) return vec3(0.0);
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), normal));
@@ -136,59 +160,74 @@ vec3 spiralGalaxy(vec3 direction) {
     float angle = atan(point.y, point.x);
     float spiral = uGalaxyC.y * angle - uGalaxyC.z * log(radius + 0.075);
     float arms = pow(0.5 + 0.5 * cos(spiral), 5.0);
-    float dustLane = pow(0.5 + 0.5 * cos(spiral + 0.72), 9.0);
+    float dustLane = pow(0.5 + 0.5 * cos(spiral + 0.64), 12.0);
     float envelope = 1.0 - smoothstep(0.72, 1.30, radius);
-    float disk = exp(-radius * 3.4) * uGalaxyD.x * envelope;
-    float core = exp(-radius * radius * 25.0) * uGalaxyC.w;
-    float armLight = arms * exp(-radius * 2.15) * smoothstep(0.035, 0.16, radius) * envelope;
+    float disk = exp(-radius * 2.6) * uGalaxyD.x * envelope;
+    float core = exp(-radius * radius * 18.0) * uGalaxyC.w;
     vec3 seedPoint = vec3(uGalaxyD.w * 0.17 + uGalaxyE.xyz * uTimeSeconds);
     float detail = fbm(vec3(point * 7.0, 2.7) + seedPoint, uQuality == 1 ? 1 : 3);
-    float clusters = pow(valueNoise3(vec3(point * 36.0, 8.1) + seedPoint), 13.0) * armLight;
-    float dust = dustLane * exp(-radius * 1.8) * uGalaxyD.y * mix(0.55, 1.0, detail);
-    vec3 color = uPalette[2] * disk * (0.38 + detail * 0.48);
-    color += mix(uPalette[4], uPalette[3], detail) * armLight * (0.62 + detail * 0.72);
-    color += uPalette[3] * (core * 1.45 + clusters * 3.0);
-    color *= 1.0 - clamp(dust * 0.74, 0.0, 0.88);
-    return color * 0.74;
+    float clumps = fbm(vec3(point * 15.0, 5.3) + seedPoint, uQuality == 1 ? 1 : 3);
+    float fine = valueNoise3(vec3(point * 85.0, 8.1) + seedPoint);
+    float armLight = arms * exp(-radius * 1.55) * smoothstep(0.035, 0.14, radius)
+        * envelope * mix(0.30, 1.65, clumps);
+    float clusters = smoothstep(0.70, 0.93, fine) * armLight;
+    float dust = dustLane * exp(-radius * 1.25) * uGalaxyD.y * mix(0.35, 1.25, clumps);
+    vec3 color = uPalette[2] * disk * (0.50 + detail * 0.75);
+    color += mix(uPalette[4], uPalette[3], detail) * armLight * (0.65 + detail * 0.85);
+    color += uPalette[3] * (core * 2.1 + clusters * 2.4);
+    color *= 1.0 - clamp(dust * 0.88, 0.0, 0.94);
+    return color * 1.15;
 }
 
 vec3 starLayer(int index, vec3 direction) {
     vec4 a = uStarA[index];
     vec4 b = uStarB[index];
     if (b.w < 0.5 || a.x <= 0.0 || a.z <= 0.0) return vec3(0.0);
-    vec4 pseudoNebula = vec4(a.w, b.x, 1.0, 0.0);
-    vec4 motion = vec4(0.0, 0.0, 0.0, b.y);
-    vec3 point = layerPoint(direction, pseudoNebula, motion, uStarC[index]);
+    vec2 angles = cameraAngles() * b.x * uParallaxStrength;
+    vec3 point = rotateY(direction, angles.x);
+    float pitchCos = cos(angles.y);
+    float pitchSin = sin(angles.y);
+    point = vec3(point.x, pitchCos * point.y - pitchSin * point.z, pitchSin * point.y + pitchCos * point.z);
+    point = point / max(a.w, 0.25) + uStarC[index].xyz * uTimeSeconds;
+    point = rotateY(point, radians(b.y) * uTimeSeconds);
     float cells = 19.0 + 15.0 / max(a.y, 0.25);
     point *= cells;
     vec3 cell = floor(point);
     vec3 local = fract(point);
     vec3 offset = vec3(b.z * 0.071, b.z * 0.113, b.z * 0.137);
     float presence = hash31(cell + offset);
-    if (presence > a.x * 0.17) return vec3(0.0);
-    vec3 starPosition = vec3(
+    vec3 starPosition = vec3(0.25) + 0.5 * vec3(
         hash31(cell + offset + 11.3),
         hash31(cell + offset + 37.7),
         hash31(cell + offset + 73.1)
     );
-    vec3 delta = local - starPosition;
-    float distanceToStar = length(delta);
-    float radius = mix(0.025, 0.115, clamp(a.y / 3.0, 0.0, 1.0));
-    float antialias = max(fwidth(distanceToStar), 0.004);
-    float core = 1.0 - smoothstep(radius * 0.30, radius + antialias, distanceToStar);
-    float glow = exp(-distanceToStar * distanceToStar / max(radius * radius * 5.0, 0.0001)) * 0.32;
-    vec3 edge = min(local, 1.0 - local);
-    float boundaryFade = smoothstep(0.0, 0.09, min(edge.x, min(edge.y, edge.z)));
+    vec3 starDirection = normalize(cell + starPosition);
+    vec3 sampleDirection = normalize(point);
+    vec3 referenceUp = abs(starDirection.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 starRight = normalize(cross(referenceUp, starDirection));
+    vec3 starUp = normalize(cross(starDirection, starRight));
+    vec3 directionDelta = sampleDirection - starDirection;
+    vec2 delta = vec2(dot(directionDelta, starRight), dot(directionDelta, starUp));
+    float distanceToStar = length(directionDelta);
+    float radius = mix(0.018, 0.075, clamp(a.y / 3.0, 0.0, 1.0)) / cells;
+    float antialias = max(fwidth(distanceToStar), 0.00001);
+    if (presence > a.x * 0.17) return vec3(0.0);
+    float filteredRadius = max(radius, antialias * 0.75);
+    float energy = clamp(radius * radius / max(filteredRadius * filteredRadius, 0.0000000001), 0.0, 1.0);
+    float core = (1.0 - smoothstep(filteredRadius * 0.30, filteredRadius + antialias, distanceToStar)) * energy;
+    float compactSupport = 1.0 - smoothstep(0.14 / cells, 0.22 / cells, distanceToStar);
+    float glow = exp(-distanceToStar * distanceToStar / max(radius * radius * 5.0, 0.0000000001)) * 0.22 * compactSupport;
     float rays = 0.0;
     if (uQuality == 0 && a.y > 2.0) {
-        float horizontal = (1.0 - smoothstep(0.0, radius * 0.20, abs(delta.y)))
-            * (1.0 - smoothstep(radius, radius * 4.5, abs(delta.x)));
-        float vertical = (1.0 - smoothstep(0.0, radius * 0.20, abs(delta.x)))
-            * (1.0 - smoothstep(radius, radius * 4.5, abs(delta.y)));
-        rays = (horizontal + vertical) * 0.24;
+        float rayLength = min(radius * 4.5, 0.20 / cells);
+        float horizontal = (1.0 - smoothstep(0.0, radius * 0.20 + antialias * 0.25, abs(delta.y)))
+            * (1.0 - smoothstep(radius, rayLength, abs(delta.x)));
+        float vertical = (1.0 - smoothstep(0.0, radius * 0.20 + antialias * 0.25, abs(delta.x)))
+            * (1.0 - smoothstep(radius, rayLength, abs(delta.y)));
+        rays = (horizontal + vertical) * 0.24 * compactSupport;
     }
     vec3 temperature = mix(uPalette[5], uPalette[6], hash31(cell + offset + 101.9));
-    return temperature * (core + glow + rays) * a.z * uStarIntensity * boundaryFade;
+    return temperature * (core + glow + rays) * a.z * uStarIntensity;
 }
 
 vec4 textureNebulaLayer(
@@ -220,6 +259,14 @@ vec3 over(vec3 background, vec4 layer) {
     return background * (1.0 - layer.a) + layer.rgb;
 }
 
+vec2 layeredUv(vec3 direction, float depth) {
+    vec3 displaced = normalize(direction + uCameraPosition * (depth - 0.5)
+        * uParallaxStrength * 0.0008);
+    displaced = rotateY(displaced, uTimeSeconds * 0.00035);
+    return vec2(atan(displaced.z, displaced.x) / TAU + 0.5,
+                0.5 - asin(clamp(displaced.y, -1.0, 1.0)) / PI);
+}
+
 void main() {
     vec4 nearPoint = uInverseViewProjection * vec4(vNdc, -1.0, 1.0);
     vec4 farPoint = uInverseViewProjection * vec4(vNdc, 1.0, 1.0);
@@ -233,6 +280,25 @@ void main() {
             if (index >= uNebulaCount) break;
             color = over(color, proceduralNebula(index, direction));
         }
+        for (int index = 0; index < 3; ++index) {
+            if (index >= uStarCount) break;
+            color += starLayer(index, direction);
+        }
+        color = vec3(1.0) - exp(-color * 1.18);
+    } else if (uMode == 2) {
+        vec2 depthUv = layeredUv(direction, 0.5);
+        vec2 depthDx = dFdx(depthUv);
+        vec2 depthDy = dFdy(depthUv);
+        depthDx.x = mod(depthDx.x + 0.5, 1.0) - 0.5;
+        depthDy.x = mod(depthDy.x + 0.5, 1.0) - 0.5;
+        float depth = textureGrad(uNebula0, depthUv, depthDx, depthDy).r;
+        vec2 uv = layeredUv(direction, depth);
+        vec2 uvDx = dFdx(uv);
+        vec2 uvDy = dFdy(uv);
+        uvDx.x = mod(uvDx.x + 0.5, 1.0) - 0.5;
+        uvDy.x = mod(uvDy.x + 0.5, 1.0) - 0.5;
+        color = textureGrad(uTexture, uv, uvDx, uvDy).rgb;
+        color += spiralGalaxy(direction);
         for (int index = 0; index < 3; ++index) {
             if (index >= uStarCount) break;
             color += starLayer(index, direction);

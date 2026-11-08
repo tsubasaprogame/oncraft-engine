@@ -105,7 +105,6 @@ private:
     bool watch_ = false;
     std::ostream* warnings_ = nullptr;
     Clock clock_;
-    std::filesystem::file_time_type lastWrite_{};
-    bool hasLastWrite_ = false;
+    std::string lastContent_;
     std::chrono::steady_clock::time_point lastCheck_{};
 };

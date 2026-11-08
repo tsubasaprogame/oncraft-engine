@@ -9,7 +9,7 @@
 #include "scene/OrbitCamera.h"
 #include "sky/SkyProfile.h"
 
-enum class SkyMode { Procedural, Texture };
+enum class SkyMode { Procedural, Layered, Texture };
 
 struct SkyOptions {
     bool skyEnabled = true;

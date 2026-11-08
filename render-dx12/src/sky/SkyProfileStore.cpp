@@ -32,14 +32,12 @@ const SkyProfile& SkyProfileStore::current() {
         if (warnings_) *warnings_ << "Sky profile is unavailable: " << watchedPath_.string() << '\n';
         return lastValid_;
     }
-    if (hasLastWrite_ && writeTime == lastWrite_) return lastValid_;
-    lastWrite_ = writeTime;
-    hasLastWrite_ = true;
-
     try {
         std::ifstream input(watchedPath_, std::ios::binary);
         if (!input) throw std::runtime_error("file open failed");
         const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        if (text == lastContent_) return lastValid_;
+        lastContent_ = text;
         lastValid_ = parseSkyProfile(text);
     } catch (const std::exception& failure) {
         if (warnings_) {

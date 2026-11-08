@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "width": 2048,
+  "height": 1024,
+  "seed": 1337,
+  "color": "layered-color.png",
+  "depth": "layered-depth.png",
+  "sha256": {
+    "layered-color.png": "340140dd1dce1d0d2867b5dedaff02c36fc2a50b89eb1bd8f74f520971869b83",
+    "layered-depth.png": "8da3be279870a2da12530a93495d8f68c7f36251672e976a4668f6b19b1d6cc0"
+  }
+}

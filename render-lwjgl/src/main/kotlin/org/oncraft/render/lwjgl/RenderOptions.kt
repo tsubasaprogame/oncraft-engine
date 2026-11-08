@@ -1,6 +1,6 @@
 package org.oncraft.render.lwjgl
 
-enum class SkyMode { PROCEDURAL, TEXTURE }
+enum class SkyMode { PROCEDURAL, LAYERED, TEXTURE }
 
 data class SkyOptions(
     val skyEnabled: Boolean = true,
