@@ -42,7 +42,7 @@ async function landOnEarth(page: Page) {
 }
 
 test('planet takeoff is one hideable/restorable active command', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await landOnEarth(page)
   await openEditor(page)
   await hideAndRestore(page, 'planet', 'planet-takeoff')
@@ -53,7 +53,7 @@ test('planet takeoff is one hideable/restorable active command', async ({ page }
 })
 
 test('shop and loadout restore filters, modules, purchase, cargo and install', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await landOnEarth(page)
   await page.getByRole('tab', { name: 'Оборудование', exact: true }).click()
   await openEditor(page)
@@ -85,7 +85,7 @@ test('shop and loadout restore filters, modules, purchase, cargo and install', a
 })
 
 test('market restores category, commodity and confirmation for a real trade', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await landOnEarth(page)
   await page.getByRole('tab', { name: 'Товарный рынок', exact: true }).click()
   await openEditor(page)
@@ -122,7 +122,7 @@ test('market restores category, commodity and confirmation for a real trade', as
 })
 
 test('market category tablist is naturally keyboard reachable before commodity selection', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await landOnEarth(page)
   await page.getByRole('tab', { name: 'Товарный рынок', exact: true }).click()
   const all = page.locator('[data-item-id="planet-market-category-all"]').getByRole('tab')
@@ -145,7 +145,7 @@ test('market category tablist is naturally keyboard reachable before commodity s
 })
 
 test('weapon slot and assignment remain single functional registered commands', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await page.getByRole('button', { name: 'Оружие W', exact: true }).click()
   await expect(layoutItem(page, 'space', 'space-weapon-slot-0')).toHaveCount(1)
   await openEditor(page)
@@ -164,7 +164,7 @@ test('weapon slot and assignment remain single functional registered commands', 
 })
 
 test('overlay close restores once and editing allows natural Tab, Shift+Tab and Escape', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await page.getByRole('button', { name: 'Карта M', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Галактическая карта' })
   await expect(itemCommand(page, 'map-close')).toBeFocused()

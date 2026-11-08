@@ -8,7 +8,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
       if (message.type() === 'error') errors.push(message.text())
     })
     await page.setViewportSize(viewport)
-    await page.goto('/')
+    await page.goto('/?hud=react')
     await expect(page.getByRole('group', { name: 'Объекты тактической сцены' })).toBeVisible()
     await expect(page.locator('.brand-mark')).toHaveCSS('color', 'rgb(183, 243, 107)')
     await expect(page.locator('.topbar')).toHaveCSS('height', '54px')

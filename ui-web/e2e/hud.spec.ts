@@ -20,7 +20,7 @@ async function landOnEarth(page: Page) {
 }
 
 test('planet, equipment, market, and takeoff loop', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await landOnEarth(page)
   await page.getByRole('tab', { name: 'Оборудование' }).click()
   await itemCommand(page, 'planet-module-scanner-mk2').click()
@@ -54,7 +54,7 @@ test('planet, equipment, market, and takeoff loop', async ({ page }) => {
 })
 
 test('communication, scan failure, and independent weapon targets', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await sceneControl(page, { name: 'Выбрать Мирка' }).click()
   await expect(sceneControl(page, { name: 'Выбрать Мирка' })).toHaveAttribute('aria-pressed', 'true')
   await expect(radar(page).getByRole('button', { name: 'Выбрать Мирка' })).toHaveAttribute('aria-pressed', 'true')
@@ -84,7 +84,7 @@ test('communication, scan failure, and independent weapon targets', async ({ pag
 })
 
 test('directed hyperjump and read-only space prices', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await expect(scene(page)).toBeVisible()
   await page.getByRole('button', { name: 'Карта M' }).focus()
   await page.keyboard.press('m')
@@ -147,7 +147,7 @@ async function expectLayout(page: Page, controls: Locator[]) {
 }
 
 test('pilot trade commits a real two-unit purchase', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await sceneControl(page, { name: 'Выбрать Мирка' }).click()
   await sceneControl(page, { name: 'Связь T' }).click()
   await page.getByRole('button', { name: 'Торговать' }).click()
@@ -168,7 +168,7 @@ test('extended desktop visual coverage for weapons, overlay, and planet panels',
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
   })
-  await page.goto('/')
+  await page.goto('/?hud=react')
 
   await registeredCommand(page, 'Оружие W').click()
   const rail = page.getByRole('group', { name: 'Оружие' })
@@ -258,7 +258,7 @@ test('extended desktop visual coverage for weapons, overlay, and planet panels',
 for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900 }]) {
   test(`compact combat dock keeps the scene clear at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)
-    await page.goto('/')
+    await page.goto('/?hud=react')
     await sceneControl(page, { name: 'Выбрать Мирка' }).click()
     await registeredCommand(page, 'Оружие W').click()
 
@@ -307,7 +307,7 @@ for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900
     page.on('console', (message) => {
       if (message.type() === 'error') errors.push(message.text())
     })
-    await page.goto('/')
+    await page.goto('/?hud=react')
     await expect(page.locator('.space-viewport')).toBeVisible()
     const dimensions = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -323,7 +323,7 @@ for (const viewport of [{ width: 1024, height: 768 }, { width: 1440, height: 900
 }
 
 test('keyboard shortcuts select real tools and Escape only closes the overlay', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await expect(scene(page)).toBeVisible()
   await page.getByRole('button', { name: 'Карта M' }).focus()
   await page.keyboard.press('w')
@@ -349,7 +349,7 @@ test('keyboard shortcuts select real tools and Escape only closes the overlay', 
 })
 
 test('market input captures number and Space keys', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await landOnEarth(page)
   await page.getByRole('tab', { name: 'Товарный рынок' }).click()
   await itemCommand(page, 'planet-market-commodity-food').click()
@@ -372,7 +372,7 @@ test('market input captures number and Space keys', async ({ page }) => {
 })
 
 test('galaxy settles gently when returning from 3D to 2D', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await page.getByRole('button', { name: 'Карта M' }).click()
   const map = page.getByRole('dialog', { name: 'Галактическая карта' })
   await map.getByRole('button', { name: '3D', exact: true }).click()
@@ -388,7 +388,7 @@ test('galaxy settles gently when returning from 3D to 2D', async ({ page }) => {
 
 test('reduced motion disables decorative transitions', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/')
+  await page.goto('/?hud=react')
   const earth = sceneControl(page, { name: 'Выбрать Земля' })
   const duration = await earth.evaluate((element) => getComputedStyle(element).transitionDuration)
   expect(Number.parseFloat(duration)).toBeLessThanOrEqual(0.01)

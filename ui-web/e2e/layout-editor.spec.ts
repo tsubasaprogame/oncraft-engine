@@ -8,7 +8,7 @@ const item = (page: Page, id: string) => page.locator(`[data-screen-id="space"] 
 const editorItem = (page: Page, id: string) => page.locator(`.layout-library-list li[data-item-id="${id}"]`)
 
 async function openEditor(page: Page) {
-  await page.goto('/')
+  await page.goto('/?hud=react')
   await page.getByRole('button', { name: 'Настроить интерфейс' }).click()
   await expect(page.getByRole('button', { name: 'Готово' })).toBeVisible()
 }
