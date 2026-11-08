@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "quality": "HIGH",
+  "seed": 1337,
+  "nebulaIntensity": 1.0,
+  "starIntensity": 1.0,
+  "animationSpeed": 1.0,
+  "parallaxStrength": 1.0,
+  "palette": { "name": "DEEP" },
+  "nebulaLayers": [
+    {
+      "enabled": true,
+      "depth": 5.0,
+      "parallax": 0.2,
+      "scale": 1.0,
+      "density": 0.7,
+      "opacity": 0.32,
+      "warp": 1.2,
+      "detail": 4,
+      "rotationDegreesPerSecond": 0.001,
+      "driftPerSecond": [0.0005, 0.0, 0.0002],
+      "evolutionSpeed": 0.002,
+      "colorWeights": [0.4, 0.25, 0.7]
+    },
+    {
+      "enabled": true,
+      "depth": 1.8,
+      "parallax": 0.7,
+      "scale": 2.2,
+      "density": 1.1,
+      "opacity": 0.75,
+      "warp": 1.8,
+      "detail": 5,
+      "rotationDegreesPerSecond": -0.002,
+      "driftPerSecond": [-0.001, 0.0003, 0.0],
+      "evolutionSpeed": 0.004,
+      "colorWeights": [1.0, 1.0, 0.6]
+    },
+    {
+      "enabled": true,
+      "depth": 0.7,
+      "parallax": 1.4,
+      "scale": 4.2,
+      "density": 0.8,
+      "opacity": 0.32,
+      "warp": 2.4,
+      "detail": 4,
+      "rotationDegreesPerSecond": 0.004,
+      "driftPerSecond": [0.002, -0.0005, 0.001],
+      "evolutionSpeed": -0.003,
+      "colorWeights": [0.6, 1.2, 1.0]
+    }
+  ],
+  "starLayers": [
+    { "enabled": true, "density": 0.8, "size": 1.0, "brightness": 0.8, "depth": 5.0, "parallax": 0.2, "rotationDegreesPerSecond": 0.0005, "driftPerSecond": [0.0, 0.0, 0.0], "seedOffset": 11 },
+    { "enabled": true, "density": 0.35, "size": 1.8, "brightness": 1.2, "depth": 2.0, "parallax": 0.65, "rotationDegreesPerSecond": -0.001, "driftPerSecond": [0.0, 0.0, 0.0], "seedOffset": 29 },
+    { "enabled": true, "density": 0.08, "size": 3.0, "brightness": 2.0, "depth": 0.8, "parallax": 1.2, "rotationDegreesPerSecond": 0.002, "driftPerSecond": [0.0, 0.0, 0.0], "seedOffset": 47 }
+  ],
+  "galaxy": {
+    "enabled": true,
+    "center": [0.62, 0.22, -0.75],
+    "depth": 3.0,
+    "parallax": 0.4,
+    "angularSizeDegrees": 48.0,
+    "tiltDegrees": 62.0,
+    "rollDegrees": -24.0,
+    "arms": 4,
+    "twist": 5.5,
+    "core": 1.2,
+    "disk": 0.7,
+    "dust": 0.8,
+    "rotationDegreesPerSecond": 0.001,
+    "driftPerSecond": [0.0, 0.0, 0.0],
+    "seedOffset": 71
+  }
+}
