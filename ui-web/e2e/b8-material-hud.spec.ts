@@ -19,6 +19,28 @@ test('three existing dock groups have non-interactive material frames', async ({
   await expect(page.locator('#context-action')).toBeVisible()
 })
 
+test('dock controls share one aligned slot grid in city and space', async ({ page }) => {
+  await page.goto(prototype)
+  for (const mode of ['city', 'space']) {
+    if (mode === 'space') await page.evaluate(() => (window as any).enterSpace())
+    const slots = await page.locator('.utilities > .utility.icon-button:visible').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }))
+    expect(slots.length).toBeGreaterThan(5)
+    for (const slot of slots) {
+      expect(slot.width).toBe(34)
+      expect(slot.height).toBe(34)
+      expect(slot.y).toBe(slots[0].y)
+    }
+    for (let index = 1; index < slots.length; index += 1) {
+      expect(slots[index].x - slots[index - 1].x).toBe(40)
+    }
+    const controls = await page.locator('.menu-launcher, #context-action, #turn-action').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height))
+    expect(controls).toEqual([34, 34, 34])
+  }
+})
+
 test('popover uses the shared material surface in city and space palettes', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('oncraft.b8.palette.v1', JSON.stringify({ space: 'morn', planet: 'ksi' })))
   await page.goto(prototype)

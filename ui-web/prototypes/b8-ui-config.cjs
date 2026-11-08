@@ -56,7 +56,7 @@
       '--hud-edge-dark': 'color-mix(in srgb,var(--bg) 82%,var(--accent))',
       '--hud-edge-mid': 'color-mix(in srgb,var(--muted) 46%,var(--accent))',
       '--hud-edge-light': 'color-mix(in srgb,var(--accent-strong) 56%,var(--ink))',
-      '--hud-surface': 'linear-gradient(180deg,color-mix(in srgb,var(--panel-raised) 96%,var(--accent)),color-mix(in srgb,var(--panel) 94%,var(--bg)))',
+      '--hud-surface': 'linear-gradient(180deg,color-mix(in srgb,var(--panel-raised) 92%,var(--accent)),color-mix(in srgb,var(--panel) 96%,var(--bg)))',
       '--hud-inset': 'rgb(var(--accent-rgb)/.13)',
       '--hud-shadow': '0 10px 28px rgb(0 0 0/.42)',
     }),
