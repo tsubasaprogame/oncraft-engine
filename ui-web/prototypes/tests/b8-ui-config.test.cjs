@@ -1,0 +1,40 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const config = require('../b8-ui-config.cjs')
+
+test('catalog contains every palette, semantic space tokens and metadata', () => {
+  assert.equal(config.version, 1)
+  assert.deepEqual(Object.keys(config.palettes), [
+    'human', 'reglane', 'ksi', 'morn', 'tikhie', 'kovanye', 'classic-green',
+  ])
+  for (const [id, palette] of Object.entries(config.palettes)) {
+    assert.ok(palette.label.length > 0, id)
+    assert.equal(typeof palette.tokens['--accent'], 'string', id)
+    assert.equal(typeof palette.tokens['--panel'], 'string', id)
+  }
+  for (const token of [
+    '--space-bg', '--space-haze-primary', '--space-haze-secondary',
+    '--space-metal-light', '--space-metal-mid', '--space-metal-dark',
+    '--space-ship-hull', '--space-ship-shadow', '--space-ship-glass',
+  ]) assert.equal(typeof config.spaceTokens[token], 'string', token)
+  assert.match(config.paletteAuto.swatch, /linear-gradient/)
+})
+
+test('modes, text and space object ids are complete and unique', () => {
+  assert.deepEqual(Object.keys(config.modes), ['space', 'city', 'bar', 'government'])
+  assert.equal(config.modes.bar.socialDialogueHeight, undefined)
+  assert.equal(config.defaults.socialDialogueHeight, 190)
+  const objects = config.content.spaceObjects
+  assert.deepEqual(objects.map(object => object.id), ['earth', 'meridian', 'warden'])
+  assert.equal(new Set(objects.map(object => object.id)).size, objects.length)
+  for (const object of objects) {
+    assert.ok(['planet', 'trader', 'patrol'].includes(object.type))
+    assert.equal(object.action, 'select-space-target')
+    assert.ok(Number.isFinite(object.position.x))
+    assert.ok(Number.isFinite(object.position.y))
+    const [group, key] = object.labelKey.split('.')
+    assert.equal(typeof config.text[group][key], 'string')
+    const [kindGroup, kindKey] = object.kindKey.split('.')
+    assert.equal(typeof config.text[kindGroup][kindKey], 'string')
+  }
+})
