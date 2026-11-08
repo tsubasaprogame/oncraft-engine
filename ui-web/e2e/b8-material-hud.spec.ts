@@ -42,6 +42,24 @@ test('dock controls share one aligned slot grid in city and space', async ({ pag
   }
 })
 
+test('shared dock icons stay on one baseline and keep their leading positions between city and space', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(prototype)
+  const readSlots = () => page.locator('.utilities > .utility.icon-button:visible').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+    const rect = node.getBoundingClientRect()
+    return [node.getAttribute('data-utility'), { x: rect.x, y: rect.y, width: rect.width, height: rect.height }]
+  })))
+  const city = await readSlots()
+  await page.evaluate(() => (window as any).enterSpace())
+  const space = await readSlots()
+  for (const [id, geometry] of Object.entries(city)) {
+    expect(space[id], id).toMatchObject({ y: geometry.y, width: geometry.width, height: geometry.height })
+  }
+  for (const id of ['news', 'search', 'ship', 'pilots', 'inventory', 'journal']) {
+    expect(space[id].x, id).toBe(city[id].x)
+  }
+})
+
 test('unread markers do not change the shared slot material', async ({ page }) => {
   await page.goto(prototype)
   for (const mode of ['city', 'space']) {

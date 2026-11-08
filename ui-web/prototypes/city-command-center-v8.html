@@ -355,11 +355,11 @@ body{background:var(--bg);color:var(--ink)}
 </style>
 <style>
 /* B8 material HUD: decor only; interaction remains with existing controls. */
-.city-bottom{height:58px;gap:10px;padding:5px 10px;border-top-color:var(--hud-edge-dark);background:color-mix(in srgb,var(--bg) 96%,var(--accent))}
+.city-bottom,.frame.space-active .city-bottom{height:58px;gap:10px;padding:5px 10px;border-top-color:var(--hud-edge-dark);background:color-mix(in srgb,var(--bg) 96%,var(--accent))}
 .city-scene,.space-scene{inset:0 0 58px}.modal-shade,.radial-menu{bottom:58px}
 .city-bottom>[data-hud-module]{position:relative;min-height:46px;border:1px solid var(--hud-edge-mid);border-radius:4px;background-color:var(--panel);background-image:var(--hud-surface);box-shadow:var(--hud-shadow),inset 0 1px 0 var(--hud-edge-light),inset 0 -1px 0 var(--hud-edge-dark),inset 0 0 0 1px var(--hud-edge-dark)}
 .city-bottom>[data-hud-module]::before{position:absolute;inset:3px;border-top:1px solid var(--hud-inset);border-bottom:1px solid rgb(0 0 0/.32);border-radius:2px;background:radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) left 2px top 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) right 2px top 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) left 2px bottom 2px/6px 6px no-repeat,radial-gradient(circle,var(--hud-edge-light) 0 1px,var(--hud-edge-dark) 1.2px 2px,transparent 2.2px) right 2px bottom 2px/6px 6px no-repeat;content:"";pointer-events:none}
-.city-bottom>.location-status{padding:4px}.city-bottom>.utilities{padding:4px 8px}.city-bottom>.flight-actions{padding:4px 6px}
+.city-bottom>.location-status{padding:4px}.city-bottom>.utilities,.frame.space-active .city-bottom>.utilities{padding:4px 8px}.city-bottom>.flight-actions{padding:4px 6px}
 .city-bottom .menu-launcher,.city-bottom .skip-turn,.city-bottom .takeoff{height:34px}
 .city-bottom .utility.icon-button{flex:0 0 34px;border-color:var(--hud-edge-dark);background-color:rgb(var(--accent-rgb)/.025);background-image:none;box-shadow:inset 0 1px 0 var(--hud-inset)}
 .city-bottom .utility.icon-button:hover,.city-bottom .utility.icon-button.active,.city-bottom .utility.icon-button.hud-selected{border-color:var(--accent);background-color:rgb(var(--accent-rgb)/.12)}
