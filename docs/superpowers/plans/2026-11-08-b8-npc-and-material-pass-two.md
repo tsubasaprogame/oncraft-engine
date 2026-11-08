@@ -4,7 +4,7 @@
 
 **Goal:** Зафиксировать визуально принятые места NPC на сетке 10 px и продолжить дорогой визуальный проход B8 различимыми расовыми материалами и рельефом крупных модулей.
 
-**Architecture:** Социальные сцены сохраняют процентные координаты, но default-позиции задаются через одну reference-сетку 1038 × 505 с шагом 10 px. Материалы добавляются отдельной картой `hudMaterials` в центральной конфигурации и накладываются поверх уже работающих `hudTokens`; DOM, hitbox и игровые обработчики не меняются.
+**Architecture:** Социальные сцены сохраняют процентные координаты, но default-позиции задаются через одну reference-сетку 1038 × 518 с шагом 10 px. Материалы добавляются отдельной картой `hudMaterials` в центральной конфигурации и накладываются поверх уже работающих `hudTokens`; DOM, hitbox и игровые обработчики не меняются.
 
 **Tech Stack:** автономный HTML/CSS/vanilla JS, Node `node:test`, Playwright, существующий Vite dev-server.
 
@@ -27,8 +27,8 @@
 - Test: `ui-web/e2e/b8-layered-social-scenes.spec.ts`
 
 **Interfaces:**
-- Produces: `socialGridPoint(x: number, y: number): {x:number,y:number}` для reference-сцены 1038 × 505.
-- Produces: координаты бармена `(450,90)`, Тирка `(200,140)`, Дорса `(710,140)`; правительства `(100,60)`, `(350,100)`, `(790,60)`, `(590,100)`.
+- Produces: `socialGridPoint(x: number, y: number): {x:number,y:number}` для reference-сцены 1038 × 518.
+- Produces: координаты бармена `(450,90)`, Тирка `(200,150)`, Дорса `(710,140)`; правительства `(100,60)`, `(350,100)`, `(790,60)`, `(590,100)`.
 - Consumes: существующие `governmentPlaces`, `socialScenes.bar.npcs`, `positionOverrides`.
 
 - [ ] **Step 1: Write the failing browser test**
@@ -42,8 +42,8 @@ test('default NPC anchors match the visual 10px reference grid', async ({ page }
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.locator('[data-building="bar"]').click()
   const bar = await page.locator('.social-stage').boundingBox()
-  expect([Math.round(bar!.width), Math.round(bar!.height)]).toEqual([1038, 505])
-  const expectedBar = { tirk: [200, 140], barkeeper: [450, 90], dors: [710, 140] }
+  expect([Math.round(bar!.width), Math.round(bar!.height)]).toEqual([1038, 518])
+  const expectedBar = { tirk: [200, 150], barkeeper: [450, 90], dors: [710, 140] }
   for (const [id, [x, y]] of Object.entries(expectedBar)) {
     const point = await page.locator(`[data-social-npc="${id}"]`).evaluate((element, bounds) => ({
       x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
@@ -81,14 +81,14 @@ Expected: FAIL because current fractional percentages are not canonical grid coo
 Insert before `governmentPlaces`:
 
 ```js
-const socialGridReference={width:1038,height:505};
+const socialGridReference={width:1038,height:518};
 function socialGridPoint(x,y){
  if(x%10||y%10)throw new Error('NPC position must use the 10px placement grid');
  return {x:x/socialGridReference.width*100,y:y/socialGridReference.height*100};
 }
 ```
 
-Use `...socialGridPoint(100,60)`, `...socialGridPoint(350,100)`, `...socialGridPoint(790,60)` and `...socialGridPoint(590,100)` in the four `governmentPlaces` entries, retaining `placement`, `pose`, `w` and `h`. Use `...socialGridPoint(200,140)`, `...socialGridPoint(450,90)` and `...socialGridPoint(710,140)` for Tirk, barkeeper and Dors respectively, retaining every other NPC field.
+Use `...socialGridPoint(100,60)`, `...socialGridPoint(350,100)`, `...socialGridPoint(790,60)` and `...socialGridPoint(590,100)` in the four `governmentPlaces` entries, retaining `placement`, `pose`, `w` and `h`. Use `...socialGridPoint(200,150)`, `...socialGridPoint(450,90)` and `...socialGridPoint(710,140)` for Tirk, barkeeper and Dors respectively, retaining every other NPC field.
 
 - [ ] **Step 4: Run focused social checks and inspect the four places**
 

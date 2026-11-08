@@ -264,3 +264,33 @@ test('a single answer keeps the same compact height as bartender answers', async
     expect(singleHeight).toBeCloseTo(height, 1)
   }
 })
+
+
+test('default NPC anchors match the visual 10px reference grid', async ({ page }) => {
+  await page.addInitScript(() => { Math.random = () => 0 })
+  await page.goto(prototype)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.locator('[data-building="bar"]').click()
+  const bar = await page.locator('.social-stage').boundingBox()
+  expect([Math.round(bar!.width), Math.round(bar!.height)]).toEqual([1038, 518])
+  const expectedBar = { tirk: [200, 150], barkeeper: [450, 90], dors: [710, 140] }
+  for (const [id, [x, y]] of Object.entries(expectedBar)) {
+    const point = await page.locator(`[data-social-npc="${id}"]`).evaluate((element, bounds) => ({
+      x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
+      y: parseFloat((element as HTMLElement).style.top) * bounds.height / 100,
+    }), bar)
+    expect(point.x).toBeCloseTo(x, 0)
+    expect(point.y).toBeCloseTo(y, 0)
+  }
+  await page.locator('#popover .close').click()
+  await page.locator('[data-building="archive"]').click()
+  const expectedGovernment = { 'standing-left': [100, 60], 'seated-left': [350, 100] }
+  for (const [placement, [x, y]] of Object.entries(expectedGovernment)) {
+    const point = await page.locator(`[data-placement="${placement}"]`).evaluate((element, bounds) => ({
+      x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
+      y: parseFloat((element as HTMLElement).style.top) * bounds.height / 100,
+    }), bar)
+    expect(point.x).toBeCloseTo(x, 0)
+    expect(point.y).toBeCloseTo(y, 0)
+  }
+})
