@@ -395,7 +395,7 @@ body{background:var(--bg);color:var(--ink)}
   </div>
   <div id="modal-shade" class="modal-shade hidden" onclick="closeBuilding()"></div><section id="popover" class="popover hidden" aria-modal="true" role="dialog"></section>
   <div id="radial-menu" class="radial-menu hidden" role="dialog" aria-modal="true" aria-label="Меню игры"><div class="radial-shell"><div class="radial-core">OC</div><button class="radial-action" data-radial-action="continue" style="--x:0px;--y:-130px" onclick="closeRadialMenu()">Продолжить<small>Esc</small></button><button class="radial-action" data-radial-action="save" style="--x:124px;--y:-40px" onclick="radialStub('Макет сохранения игры')">Сохранить<small>текущий ход 128</small></button><button class="radial-action" data-radial-action="load" style="--x:76px;--y:105px" onclick="radialStub('Макет загрузки игры')">Загрузить<small>слоты сохранений</small></button><button class="radial-action" data-radial-action="settings" style="--x:-76px;--y:105px" onclick="openSettingsFromRadial()">Настройки<small>интерфейс · графика · звук</small></button><button class="radial-action" data-radial-action="exit" style="--x:-124px;--y:-40px" onclick="radialStub('Макет выхода в главное меню')">Выйти<small>в главное меню</small></button></div><div class="radial-caption">МЕНЮ ИГРЫ · ESC — ЗАКРЫТЬ</div></div>
-  <div id="editor-mode-bar" class="editor-mode-bar hidden" role="region" aria-label="Режим редактора"><span><b>Режим редактора</b><small>ПКМ — привязка зданий и перемещение персонажей</small></span><button type="button" onclick="setB8EditorMode(false)">Завершить</button></div>
+  <div id="editor-mode-bar" class="editor-mode-bar hidden" role="region" aria-label="Режим редактора"><span><b>Режим редактора</b><small>ПКМ — привязка зданий и перемещение персонажей</small></span><button id="editor-reset-building" class="hidden" type="button" onclick="resetSelectedCityAnchor()">Сбросить точку</button><button id="editor-reset-npc" class="hidden" type="button" onclick="resetSelectedSocialPosition()">Сбросить NPC</button><button type="button" onclick="setB8EditorMode(false)">Завершить</button></div>
   <div id="toast" class="toast hidden"></div>
   <div class="city-bottom"><div class="location-status"><button class="menu-launcher" data-menu-launcher onclick="toggleRadialMenu()" aria-label="Открыть или закрыть меню игры" aria-controls="radial-menu" aria-expanded="false"><span class="menu-launcher-icon" aria-hidden="true">◈</span><span data-ui-text="common.menu">Меню</span><span class="key">Esc</span></button></div><nav class="utilities" aria-label="Основные разделы"><button class="utility icon-button" data-utility="news" data-tooltip="Новости" aria-label="Новости" onclick="togglePanel('news')"><svg class="utility-svg"><use href="#i-news"/></svg></button><button class="utility icon-button" data-utility="search" data-tooltip="Поиск и заметки · /" aria-label="Поиск и заметки" onclick="togglePanel('search')"><svg class="utility-svg"><use href="#i-search"/></svg></button><button class="utility icon-button" data-utility="ship" data-tooltip="Корабль" aria-label="Корабль" onclick="togglePanel('ship')"><svg class="utility-svg"><use href="#i-ship"/></svg></button><button class="utility icon-button" data-utility="pilots" data-tooltip="Пилоты · NPC и кооператив" aria-label="Пилоты" onclick="togglePanel('pilots')"><svg class="utility-svg"><use href="#i-pilots"/></svg></button><button class="utility icon-button" data-utility="inventory" data-tooltip="Инвентарь · I" aria-label="Инвентарь" onclick="togglePanel('inventory')"><svg class="utility-svg"><use href="#i-inventory"/></svg></button><button class="utility icon-button" data-utility="journal" data-tooltip="Журнал · J" aria-label="Журнал" onclick="togglePanel('journal')"><svg class="utility-svg"><use href="#i-journal"/></svg></button><button class="utility icon-button" data-utility="favorites" data-tooltip="Избранное · сохранённые находки" aria-label="Избранное" onclick="togglePanel('favorites')"><svg class="utility-svg"><use href="#i-favorites"/></svg></button><button class="utility icon-button hidden" data-space-only data-utility="scanner" data-tooltip="Сканер · наведите на объект" aria-label="Сканер" onclick="scanSpaceTarget()"><svg class="utility-svg"><use href="#i-scanner"/></svg></button><button class="utility icon-button hidden" data-space-only data-utility="talk" data-tooltip="Переговоры · наведите на корабль" aria-label="Переговоры" onclick="talkToTarget()"><svg class="utility-svg"><use href="#i-talk"/></svg></button><button id="weapon-utility" class="utility icon-button hidden" data-space-only data-utility="weapons" data-tooltip="Оружие · W" aria-label="Оружие" onclick="toggleWeaponPanel()"><svg class="utility-svg"><use href="#i-weapons"/></svg></button><button class="utility icon-button" data-utility="replay" data-tooltip="Реплей" aria-label="Реплей" onclick="radialStub('Макет реплея последнего боя')"><svg class="utility-svg"><use href="#i-replay"/></svg></button><button class="utility icon-button" data-utility="galaxy" data-tooltip="Галактика · M" aria-label="Галактика" onclick="togglePanel('galaxy')"><svg class="utility-svg"><use href="#i-galaxy"/></svg></button></nav><div class="flight-actions"><button id="turn-action" class="skip-turn" onclick="skipTurn()">Пропустить ход <span>+1</span></button><button id="context-action" class="takeoff" onclick="enterSpace()">На орбиту ↑</button></div></div>
 </div>
@@ -874,6 +874,22 @@ function setB8EditorMode(enabled){
  const toggle=panel.querySelector('[data-editor-toggle]');
  if(toggle)toggle.textContent=b8EditorMode?'Выключить режим редактора':'Включить режим редактора';
  if(b8EditorMode&&panel.dataset.panelId==='settings')closeBuilding();
+ refreshB8EditorControls();
+}
+function refreshB8EditorControls(){
+ document.getElementById('editor-reset-building').classList.toggle('hidden',!b8EditorMode||!cityBindingBuilding);
+ document.getElementById('editor-reset-npc').classList.toggle('hidden',!b8EditorMode||!['bar','archive'].includes(panel.dataset.panelId));
+}
+function resetSelectedSocialPosition(){
+ const sceneId=panel.dataset.panelId;
+ if(!b8EditorMode||!['bar','archive'].includes(sceneId))return;
+ const npc=socialScenes[sceneId].npcs.find(item=>item.id===socialState[sceneId].selected);if(!npc)return;
+ const key=sceneId==='archive'?governmentPositionKey:barPositionKey,overrideId=sceneId==='archive'?npc.placement:npc.id;
+ const original=sceneId==='archive'?governmentPlaces.find(place=>place.placement===npc.placement):barDefaultPositions[npc.id];if(!original)return;
+ const overrides=positionOverrides(key);delete overrides[overrideId];
+ try{localStorage.setItem(key,JSON.stringify(overrides));}catch{}
+ npc.x=original.x;npc.y=original.y;updateSocialNpcPosition(npc);
+ showToast(`${npc.name} · исходная позиция восстановлена`);
 }
 function settingsPanel(){
  const active=id=>settingsActiveTab===id?'active':'',visible=id=>settingsActiveTab===id?'':'hidden';
@@ -1043,6 +1059,7 @@ if(selectedRaceId==='reglane'){
  const dorsActor=b8BartenderPack('reglane')[selectedBartender.variant==='male'?'female':'male'];
  socialScenes.bar.npcs=socialScenes.bar.npcs.map(npc=>npc.id==='dors'?{...npc,sprite:dorsActor.seatedSprite,scale:dorsActor.scale}:npc);
 }
+const barDefaultPositions=Object.fromEntries(socialScenes.bar.npcs.map(npc=>[npc.id,{x:npc.x,y:npc.y}]));
 for(const npc of socialScenes.bar.npcs)Object.assign(npc,positionOverrides(barPositionKey)[npc.id]||{});
 const socialState={archive:{selected:socialScenes.archive.npcs[0].id,quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
 function selectSocialNpc(sceneId,npcId){const scene=socialScenes[sceneId];if(!scene||!scene.npcs.some(npc=>npc.id===npcId))return;socialState[sceneId]={selected:npcId,quote:'',notice:''};openBuilding(sceneId);}
@@ -1119,10 +1136,11 @@ function openBuilding(id){
  const systemPlace=document.getElementById('system-place');systemPlace.textContent=isCompact?`/ ${cfg.title}`:'';systemPlace.classList.toggle('hidden',!isCompact);
  document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));
  if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();
+ refreshB8EditorControls();
 }
 function togglePanel(id){if(!panel.classList.contains('hidden')&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);}
 function toggleBuilding(id){citySuppressedBuilding='';if(!panel.classList.contains('hidden')&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);const connector=document.getElementById('city-connector');connector.dataset.pinned=id;setCityActive(id);}
-function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();hideGalaxySystemTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));}
+function closeBuilding(){if(document.activeElement instanceof HTMLElement)document.activeElement.blur();const connector=document.getElementById('city-connector');citySuppressedBuilding=connector.dataset.pinned||cityActiveBuilding;delete connector.dataset.pinned;clearCityActive('',true);closeWeaponPanel();hidePortTooltip();hideGalaxySystemTooltip();stopShipScene();stopGalaxyScene();stopEquipmentScene();panel.classList.add('hidden');delete panel.dataset.panelId;shade.classList.add('hidden');document.querySelector('.frame').classList.remove('compact-panel-open');document.getElementById('system-place').classList.add('hidden');document.querySelectorAll('.building,.utility').forEach(b=>b.classList.remove('active'));refreshB8EditorControls();}
 function showToast(text){const t=document.getElementById('toast');t.textContent=text;t.classList.remove('hidden');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>t.classList.add('hidden'),4200);}
 function diagnostics(){document.getElementById('panel-notice').textContent='Диагностика завершена · повреждений модулей нет';}
 function comparison(){const m=modules[selectedModule];return `<div class="compare"><div class="compare-row"><span></span><span class="old">Сейчас</span><span class="new">Новый</span></div><div class="compare-row"><span>${m[4]}</span><b class="old">${m[5]}</b><b class="new">${m[6]}</b></div></div>`;}
@@ -1160,6 +1178,7 @@ const raceCityDefaultAnchors={ksi:{
  residents:{x:0.8095363076277605,y:0.283911135545717}
 }};
 const cityAnchorKey=`b8:city-building-anchors:${selectedRaceId}:v1`;
+const cityOriginalHotspots=Object.fromEntries([...document.querySelectorAll('.city-hotspot[data-hotspot]')].map(hotspot=>[hotspot.dataset.hotspot,{left:hotspot.style.left,top:hotspot.style.top}]));
 function cityAnchors(){const defaults=raceCityDefaultAnchors[selectedRaceId]||{};try{return {...defaults,...JSON.parse(localStorage.getItem(cityAnchorKey)||'{}')};}catch{return {...defaults};}}
 function applyCityAnchor(id,anchor){
  const hotspot=document.querySelector(`.city-hotspot[data-hotspot="${id}"]`);if(!hotspot)return;
@@ -1168,12 +1187,23 @@ function applyCityAnchor(id,anchor){
  hotspot.dataset.customAnchor='true';hotspot.dataset.anchorX=String(anchor.x);hotspot.dataset.anchorY=String(anchor.y);
 }
 function applyCityAnchors(){const anchors=cityAnchors();document.querySelectorAll('.city-hotspot[data-hotspot]').forEach(hotspot=>applyCityAnchor(hotspot.dataset.hotspot,anchors[hotspot.dataset.hotspot]));}
-function cancelCityBinding(){cityBindingBuilding='';document.querySelectorAll('.building[data-binding]').forEach(button=>button.removeAttribute('data-binding'));}
+function cancelCityBinding(){cityBindingBuilding='';document.querySelectorAll('.building[data-binding]').forEach(button=>button.removeAttribute('data-binding'));refreshB8EditorControls();}
 function beginCityBinding(id){
  if(!b8EditorMode)return;
  if(!document.querySelector(`.city-hotspot[data-hotspot="${id}"]`))return;
- cancelCityBinding();cityBindingBuilding=id;const button=document.querySelector(`.city-dock [data-building="${id}"]`);button.dataset.binding='true';
+ cancelCityBinding();cityBindingBuilding=id;const button=document.querySelector(`.city-dock [data-building="${id}"]`);button.dataset.binding='true';refreshB8EditorControls();
  showToast('Привязка: нажмите правой кнопкой на здание на панораме · Esc отменяет');
+}
+function resetSelectedCityAnchor(){
+ if(!b8EditorMode||!cityBindingBuilding)return;
+ const id=cityBindingBuilding;let overrides={};
+ try{overrides=JSON.parse(localStorage.getItem(cityAnchorKey)||'{}');}catch{}
+ delete overrides[id];try{localStorage.setItem(cityAnchorKey,JSON.stringify(overrides));}catch{}
+ const hotspot=document.querySelector(`.city-hotspot[data-hotspot="${id}"]`),original=cityOriginalHotspots[id];
+ if(hotspot&&original){hotspot.style.left=original.left;hotspot.style.top=original.top;}
+ if(id==='archive')positionArchiveHotspot();
+ applyCityAnchor(id,(raceCityDefaultAnchors[selectedRaceId]||{})[id]);cancelCityBinding();setCityActive(id);
+ showToast('Исходная точка здания восстановлена');
 }
 function bindCityBuilding(event){
  event.preventDefault();
