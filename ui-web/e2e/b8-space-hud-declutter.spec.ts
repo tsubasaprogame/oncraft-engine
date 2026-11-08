@@ -20,7 +20,8 @@ test('turn action stays right and space noise is hidden on both scenes', async (
     await enterSpace(page)
     for (const scene of ['space', 'city']) {
       if (scene === 'city') await page.evaluate(() => (window as any).eval('landOnEarth()'))
-      await expect(page.locator('#context-action')).toBeHidden()
+      await expect(page.locator('#context-action')).toBeVisible()
+      await expect(page.locator('#context-action')).toHaveText(scene === 'space' ? 'К Земле ↓' : 'На орбиту ↑')
       await expect(page.locator('.space-mode')).toBeHidden()
       await expect(page.locator('.space-hint')).toBeHidden()
       const bottom = await visibleBox(page, '.city-bottom')
@@ -34,6 +35,21 @@ test('turn action stays right and space noise is hidden on both scenes', async (
       await page.screenshot({ path: 'test-results/visual/b8-space-hud-right-turn.png', fullPage: true, animations: 'disabled' })
     }
   }
+})
+
+test('context action moves between orbit and Earth from the game HUD', async ({ page }) => {
+  await page.goto(prototype)
+  const contextAction = page.locator('#context-action')
+  await expect(contextAction).toBeVisible()
+  await expect(contextAction).toHaveText('На орбиту ↑')
+  await contextAction.click()
+  await expect(page.locator('#space-scene')).toBeVisible()
+  await expect(page.locator('#city-scene')).toBeHidden()
+  await expect(contextAction).toHaveText('К Земле ↓')
+  await contextAction.click()
+  await expect(page.locator('#city-scene')).toBeVisible()
+  await expect(page.locator('#space-scene')).toBeHidden()
+  await expect(contextAction).toHaveText('На орбиту ↑')
 })
 
 test('scanner tooltip is visible and unclipped above the dock', async ({ page }) => {
