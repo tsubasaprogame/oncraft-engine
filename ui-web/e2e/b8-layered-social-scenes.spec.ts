@@ -2,6 +2,13 @@ import { expect, test } from '@playwright/test'
 
 const prototype = '/prototypes/city-command-center-v8.html'
 
+async function enableEditor(page: import('@playwright/test').Page) {
+  await page.locator('[data-menu-launcher]').click()
+  await page.locator('[data-radial-action="settings"]').click()
+  await page.locator('[data-settings-tab="editor"]').click()
+  await page.locator('[data-editor-toggle]').click()
+}
+
 test('NPC use explicit depth bands and keep hotspots above the composition', async ({ page }) => {
   await page.goto(prototype)
   await page.locator('[data-building="bar"]').click()
@@ -92,6 +99,7 @@ test('government rearranges on entry but stays fixed during dialogue', async ({ 
 test('government NPCs can be moved with right drag and keep their saved positions', async ({ page }) => {
   await page.addInitScript(() => { Math.random = () => 0 })
   await page.goto(prototype)
+  await enableEditor(page)
   await page.locator('[data-building="archive"]').click()
   const hotspot = page.locator('[data-social-npc="iria-veres"]')
   const box = (await hotspot.boundingBox())!
@@ -116,6 +124,7 @@ test('government NPCs can be moved with right drag and keep their saved position
 
 test('bar NPCs can be moved with right drag and keep their saved positions', async ({ page }) => {
   await page.goto(prototype)
+  await enableEditor(page)
   await page.locator('[data-building="bar"]').click()
   const hotspot = page.locator('[data-social-npc="tirk"]')
   const box = (await hotspot.boundingBox())!

@@ -2,6 +2,13 @@ import { expect, test } from '@playwright/test'
 
 const prototype = '/prototypes/city-command-center-v8.html'
 
+async function enableEditor(page: import('@playwright/test').Page) {
+  await page.locator('[data-menu-launcher]').click()
+  await page.locator('[data-radial-action="settings"]').click()
+  await page.locator('[data-settings-tab="editor"]').click()
+  await page.locator('[data-editor-toggle]').click()
+}
+
 test('clicking the active dock building closes its panel without breaking internal updates', async ({ page }) => {
   await page.goto(prototype)
 
@@ -71,6 +78,7 @@ test('clicking a building on the panorama pins its connector until the panel clo
 
 test('right-clicking a Ksi dock building and the panorama persists a custom connector anchor', async ({ page }) => {
   await page.goto(`${prototype}?layout=8V&race=ksi`)
+  await enableEditor(page)
 
   const marketButton = page.locator('.city-dock [data-building="market"]')
   const scene = page.locator('#city-scene')
@@ -98,6 +106,7 @@ test('right-clicking a Ksi dock building and the panorama persists a custom conn
 
 test('residents support the same persisted right-click panorama binding as other buildings', async ({ page }) => {
   await page.goto(`${prototype}?layout=8V&race=human`)
+  await enableEditor(page)
 
   const residentsButton = page.locator('.city-dock [data-building="residents"]')
   const residentsHotspot = page.locator('.city-hotspot[data-hotspot="residents"]')
@@ -125,6 +134,7 @@ test('residents support the same persisted right-click panorama binding as other
 
 test('a manually bound building keeps its full panorama hitbox', async ({ page }) => {
   await page.goto(`${prototype}?layout=8V&race=human`)
+  await enableEditor(page)
 
   const marketButton = page.locator('.city-dock [data-building="market"]')
   const marketHotspot = page.locator('.city-hotspot[data-hotspot="market"]')

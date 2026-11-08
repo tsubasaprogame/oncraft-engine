@@ -45,3 +45,33 @@ test('editor bar stays inside desktop and mobile viewports', async ({ page }) =>
     await expect(page.locator('#editor-mode-bar')).toBeHidden()
   }
 })
+
+test('ordinary mode never writes city or NPC placement overrides', async ({ page }) => {
+  await page.goto(prototype)
+  const market = page.locator('.city-dock [data-building="market"]')
+  await market.click({ button: 'right' })
+  await expect(market).not.toHaveAttribute('data-binding', 'true')
+  await page.locator('#city-scene').click({ button: 'right', position: { x: 300, y: 180 } })
+  expect(await page.evaluate(() => localStorage.getItem('b8:city-building-anchors:human:v1'))).toBeNull()
+
+  await page.locator('[data-building="bar"]').click()
+  const hotspot = page.locator('[data-social-npc="tirk"]')
+  const box = (await hotspot.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  expect(await page.evaluate(() => localStorage.getItem('b8:bar-npc-overrides:v1'))).toBeNull()
+})
+
+test('leaving editor cancels an unfinished city binding', async ({ page }) => {
+  await page.goto(prototype)
+  await enableEditor(page)
+  const market = page.locator('.city-dock [data-building="market"]')
+  await market.click({ button: 'right' })
+  await expect(market).toHaveAttribute('data-binding', 'true')
+  await page.getByRole('button', { name: 'Завершить', exact: true }).click()
+  await expect(market).not.toHaveAttribute('data-binding', 'true')
+  await page.locator('#city-scene').click({ button: 'right', position: { x: 300, y: 180 } })
+  expect(await page.evaluate(() => localStorage.getItem('b8:city-building-anchors:human:v1'))).toBeNull()
+})

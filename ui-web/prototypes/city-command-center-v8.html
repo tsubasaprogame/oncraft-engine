@@ -922,7 +922,7 @@ function updateSocialNpcPosition(npc){
  if(label){label.style.left=(npc.x+npc.w/2)+'%';label.style.top=npc.y+'%';}
 }
 function startSocialPlacementDrag(event,sceneId,npcId){
- if(event.button!==2||!['archive','bar'].includes(sceneId))return;
+ if(!b8EditorMode||event.button!==2||!['archive','bar'].includes(sceneId))return;
  event.preventDefault();event.stopPropagation();
  const npc=socialScenes[sceneId].npcs.find(item=>item.id===npcId),stage=event.currentTarget.closest('.social-stage');
  if(!npc||!stage)return;
@@ -1170,13 +1170,15 @@ function applyCityAnchor(id,anchor){
 function applyCityAnchors(){const anchors=cityAnchors();document.querySelectorAll('.city-hotspot[data-hotspot]').forEach(hotspot=>applyCityAnchor(hotspot.dataset.hotspot,anchors[hotspot.dataset.hotspot]));}
 function cancelCityBinding(){cityBindingBuilding='';document.querySelectorAll('.building[data-binding]').forEach(button=>button.removeAttribute('data-binding'));}
 function beginCityBinding(id){
+ if(!b8EditorMode)return;
  if(!document.querySelector(`.city-hotspot[data-hotspot="${id}"]`))return;
  cancelCityBinding();cityBindingBuilding=id;const button=document.querySelector(`.city-dock [data-building="${id}"]`);button.dataset.binding='true';
  showToast('Привязка: нажмите правой кнопкой на здание на панораме · Esc отменяет');
 }
 function bindCityBuilding(event){
- if(!cityBindingBuilding||event.target.closest('.city-dock'))return;
- event.preventDefault();const scene=document.getElementById('city-scene'),rect=scene.getBoundingClientRect(),id=cityBindingBuilding;
+ event.preventDefault();
+ if(!b8EditorMode||!cityBindingBuilding||event.target.closest('.city-dock'))return;
+ const scene=document.getElementById('city-scene'),rect=scene.getBoundingClientRect(),id=cityBindingBuilding;
  const anchor={x:Math.max(.02,Math.min(.98,(event.clientX-rect.left)/rect.width)),y:Math.max(.02,Math.min(.98,(event.clientY-rect.top)/rect.height))};
  const anchors=cityAnchors();anchors[id]=anchor;localStorage.setItem(cityAnchorKey,JSON.stringify(anchors));applyCityAnchor(id,anchor);cancelCityBinding();setCityActive(id);
  showToast('Точка здания сохранена · ПКМ по кнопке позволяет изменить её');
@@ -1212,7 +1214,7 @@ document.querySelectorAll('.building[data-building],.city-hotspot[data-hotspot]'
  const id=element.dataset.building||element.dataset.hotspot;
  element.addEventListener('pointerenter',()=>setCityActive(id));element.addEventListener('focus',()=>{citySuppressedBuilding='';setCityActive(id);});
  element.addEventListener('pointerleave',()=>{if(citySuppressedBuilding===id)citySuppressedBuilding='';clearCityActive(id);});element.addEventListener('blur',()=>clearCityActive(id));
- if(element.classList.contains('building'))element.addEventListener('contextmenu',event=>{event.preventDefault();beginCityBinding(id);});
+ if(element.classList.contains('building'))element.addEventListener('contextmenu',event=>{event.preventDefault();if(b8EditorMode)beginCityBinding(id);});
 });
 document.getElementById('city-scene').addEventListener('contextmenu',bindCityBuilding);
 function positionCityScene(){positionArchiveHotspot();applyCityAnchors();}
