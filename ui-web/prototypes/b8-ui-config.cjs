@@ -123,8 +123,8 @@
     motionPresets: Object.freeze({
       human: Object.freeze({ label: 'Люди · точный импульс', tokens: Object.freeze({
         '--b8-motion-press': '100ms', '--b8-motion-hover': '140ms', '--b8-motion-panel': '200ms', '--b8-motion-stagger': '28ms',
-        '--hud-motion-ease': 'cubic-bezier(.2,.75,.25,1)', '--hud-enter-x': '0px', '--hud-enter-y': '6px', '--hud-enter-scale': '.996',
-        '--hud-exit-x': '0px', '--hud-exit-y': '4px', '--hud-exit-scale': '.998', '--hud-control-y': '3px', '--hud-context-scale': '1.015',
+        '--hud-motion-ease': 'cubic-bezier(.2,.75,.25,1)', '--hud-enter-x': '0px', '--hud-enter-y': '6px', '--hud-enter-scale': '1',
+        '--hud-exit-x': '0px', '--hud-exit-y': '4px', '--hud-exit-scale': '1', '--hud-control-y': '3px', '--hud-context-scale': '1.015',
       }) }),
       reglane: Object.freeze({ label: 'Регланы · медный разгон', tokens: Object.freeze({
         '--b8-motion-press': '120ms', '--b8-motion-hover': '170ms', '--b8-motion-panel': '260ms', '--b8-motion-stagger': '24ms',

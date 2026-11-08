@@ -181,3 +181,32 @@ test('large frames expose race ornaments and token-driven motion without interce
   await page.evaluate(() => (window as any).B8UI.apply({ appearance: { motion: 'off' } }))
   await expect(popover).toHaveCSS('animation-name', 'none')
 })
+
+test('final appearance matrix covers independent race presets', async ({ page }) => {
+  for (const race of ['human', 'ksi', 'morn', 'kovanye']) {
+    await page.goto(prototype)
+    await page.evaluate(raceId => (window as any).B8UI.apply({
+      appearance: { frame: raceId, motion: raceId },
+      paletteSettings: { space: raceId, planet: raceId },
+    }), race)
+    await expect(page.locator('html')).toHaveAttribute('data-palette', race)
+    await expect(page.locator('html')).toHaveAttribute('data-hud-frame', race)
+    await expect(page.locator('html')).toHaveAttribute('data-hud-motion', race)
+    await page.screenshot({ path: `test-results/visual/b8-final-${race}-city.png`, fullPage: true, animations: 'disabled' })
+    await page.evaluate(() => (window as any).enterSpace())
+    await page.screenshot({ path: `test-results/visual/b8-final-${race}-space.png`, fullPage: true, animations: 'disabled' })
+  }
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({
+    appearance: { frame: 'ksi', motion: 'kovanye' },
+    paletteSettings: { space: 'morn', planet: 'morn' },
+  }))
+  await page.evaluate(() => (window as any).openBuilding('journal'))
+  await page.screenshot({ path: 'test-results/visual/b8-final-mixed-active.png', fullPage: true, animations: 'disabled' })
+  await page.evaluate(() => { (window as any).closeBuilding(); (window as any).openBuilding('settings') })
+  await page.screenshot({ path: 'test-results/visual/b8-final-settings.png', fullPage: true, animations: 'disabled' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { motion: 'off' } }))
+  await expect(page.locator('#popover')).toHaveCSS('animation-name', 'none')
+  await page.screenshot({ path: 'test-results/visual/b8-final-reduced.png', fullPage: true, animations: 'disabled' })
+})
