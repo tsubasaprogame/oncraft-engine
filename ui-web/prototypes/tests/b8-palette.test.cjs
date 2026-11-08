@@ -55,3 +55,24 @@ test('applyPalette sets data attribute and semantic tokens', () => {
   assert.equal(values['--accent-rgb'], '93 169 233')
   assert.equal(values['--danger'], '#E87878')
 })
+
+
+const { PALETTES } = require('../b8-palette.cjs')
+
+test('every effective palette exposes semantic space tokens', () => {
+  for (const [id, palette] of Object.entries(PALETTES)) {
+    assert.equal(palette['--space-bg'], 'var(--bg)', id)
+    assert.match(palette['--space-haze-primary'], /var\(--accent\)/, id)
+    assert.match(palette['--space-metal-light'], /var\(--ink\)/, id)
+  }
+})
+
+test('applyPalette installs space tokens on the root element', () => {
+  const values = {}
+  const root = { dataset: {}, style: { setProperty: (key, value) => { values[key] = value } } }
+  applyPalette(root, { context: 'space', settings: { space: 'morn', planet: 'auto' }, playerRaceId: 'human' })
+  assert.equal(root.dataset.palette, 'morn')
+  assert.equal(values['--accent'], '#B7B7F2')
+  assert.equal(values['--space-bg'], 'var(--bg)')
+  assert.match(values['--space-ship-hull'], /var\(--panel-raised\)/)
+})
