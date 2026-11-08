@@ -130,6 +130,20 @@ refreshB8Palette('city')
 .space-hint{position:absolute;z-index:4;right:22px;bottom:25px;color:var(--ui-faint);font-size:8px;text-align:right;line-height:1.6;pointer-events:none}.space-hint b{color:var(--ui-text-soft);font-weight:400}.space-scene .modal-shade{inset:0}.frame.space-active .city-bottom .utilities{justify-self:center}.utilities{gap:6px}.utility.icon-button{position:relative;display:grid;width:34px;height:34px;place-items:center;padding:0;border:1px solid transparent;border-radius:3px}.utility-svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}.icon-button:after{position:absolute;z-index:50;bottom:calc(100% + 8px);left:50%;padding:6px 8px;border:1px solid rgb(var(--accent-rgb)/0.267);background:color-mix(in srgb,var(--panel) 96.078%,transparent);color:var(--ink);content:attr(data-tooltip);font-size:9px;white-space:nowrap;opacity:0;pointer-events:none;transform:translate(-50%,3px);transition:opacity .14s,transform .14s}.icon-button:hover:after,.icon-button:focus-visible:after{opacity:1;transform:translate(-50%,0)}
 @media(max-width:900px){.space-hover-card{right:15px;width:190px}.space-hint{display:none}.space-vitals{left:15px}.space-mode{left:15px}}
 @media(max-width:650px){.space-vitals{top:56px;gap:10px}.space-vitals i{display:none}.space-hover-card{top:auto;right:12px;bottom:74px;width:180px;padding:10px}.space-hover-card h3{font-size:14px}.target-position{margin:7px 0 0}.space-mode{display:none}.weapon-tray{bottom:8px;padding:6px 8px}.weapon-choice,.weapon-choice canvas{width:68px;height:68px}.weapon-tooltip{bottom:102px;width:230px}.weapon-panel-caption{display:none}.space-bearing{display:none}.city-bottom{height:64px;grid-template-columns:auto minmax(0,1fr) auto;padding:0 8px}.city-bottom .utilities,.frame.space-active .city-bottom .utilities{min-width:0;justify-self:stretch;gap:5px;overflow-x:auto;padding:0 6px;scrollbar-width:none}.city-bottom .utilities::-webkit-scrollbar{display:none}.utility.icon-button{width:32px;min-height:36px;flex:0 0 auto}.icon-button:after{display:none}.flight-actions{gap:8px}.flight-actions .takeoff{max-width:52px}.skip-turn{gap:0;padding:6px;font-size:0}.skip-turn span{font-size:9px}.location-status .menu-launcher span:nth-child(2){display:none}.menu-launcher{padding:6px}.city-scene,.space-scene{inset:0 0 64px}.modal-shade,.radial-menu{bottom:64px}}
+/* B8 · чистый космический HUD: управление слева, данные справа. */
+.space-vitals{right:22px;left:auto}
+.space-hover-card{top:108px}
+.space-mode{right:22px;bottom:70px;left:auto;text-align:right}
+.space-bearing{display:none}
+.frame.space-active .city-bottom{display:flex;align-items:center;gap:14px;overflow-x:auto;scrollbar-width:none}
+.frame.space-active .city-bottom::-webkit-scrollbar{display:none}
+.frame.space-active .city-bottom .location-status,
+.frame.space-active .city-bottom .utilities,
+.frame.space-active .city-bottom .flight-actions{flex:0 0 auto;justify-self:auto}
+.frame.space-active .city-bottom .utilities{min-width:max-content;overflow:visible;padding:0}
+.frame.space-active .city-bottom .flight-actions{margin:0}
+@media(max-width:900px){.space-vitals{right:15px}.space-hover-card{top:108px}.space-mode{right:15px;left:auto}}
+@media(max-width:650px){.space-vitals{right:12px}.space-hover-card{top:auto}.frame.space-active .city-bottom{gap:8px}}
 @media(prefers-reduced-motion:reduce){.space-scene{animation:none}.player-flight-ship .flight-trail{animation:none}.space-object .target-brackets,.target-health i,.weapon-tray,.weapon-choice,.weapon-choice canvas,.weapon-tooltip,.weapon-range,.weapon-range-label{transition:none}.weapon-fire-beam{animation:none}}
 </style>
 <style>

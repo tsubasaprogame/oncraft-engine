@@ -79,9 +79,13 @@ test('space controls stay left while essential information stays right', async (
     if (viewport.width > 650) {
       expect(vitals.x).toBeGreaterThan(frame.x + frame.width / 2)
       const mode = await visibleBox(page, '.space-mode')
-      const hint = await visibleBox(page, '.space-hint')
       expect(mode.x).toBeGreaterThan(frame.x + frame.width / 2)
-      expect(mode.y + mode.height).toBeLessThanOrEqual(hint.y + 1)
+      if (viewport.width > 900) {
+        const hint = await visibleBox(page, '.space-hint')
+        expect(mode.y + mode.height).toBeLessThanOrEqual(hint.y + 1)
+      } else {
+        await expect(page.locator('.space-hint')).toBeHidden()
+      }
     } else {
       await expect(page.locator('.space-mode')).toBeHidden()
       await expect(page.locator('.space-hint')).toBeHidden()
