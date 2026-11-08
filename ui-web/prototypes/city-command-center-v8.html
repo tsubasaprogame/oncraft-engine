@@ -938,15 +938,39 @@ function resolveBartenderAppearance(raceId,seed=''){
  const hash=bartenderSeedHash(seed),variant=hash&1?'female':'male',pose=hash&2?'seated':'standing',actor=b8BartenderPack(raceId)[variant];
  return {...actor,variant,pose,mirrored:Boolean(hash&4),sprite:pose==='seated'?actor.seatedSprite:actor.standingSprite};
 }
+const b8GovernmentPacks={
+ human:[
+  {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',standingSprite:'assets/procedural/npc/human/iria-veres.png',seatedSprite:'assets/procedural/npc/human/iria-veres-seated.png',depth:20,quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',actions:[{id:'deliver-package',label:'Передать пакет →'}]},
+  {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',standingSprite:'assets/procedural/npc/human/mark-sollen.png',seatedSprite:'assets/procedural/npc/human/mark-sollen-seated.png',depth:20,quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
+ ],
+ ksi:[
+  {id:'tirk-ledger',name:'Тирк',role:'Кси · хранитель долговой книги',glyph:'Т',standingSprite:'assets/procedural/npc/ksi/tirk.png',seatedSprite:'assets/procedural/npc/ksi/tirk-seated.png',depth:20,quote:'«Твой долг уже имеет цену. Твоя цена — отдельный вопрос»',actions:[{id:'ledger-terms',label:'Уточнить условия долга',reply:'«Долг будет записан честно. Цену обсудим отдельно»'}]},
+  {id:'ksi-ledger-keeper',name:'Вирр',role:'Кси · счётчик обязательств',glyph:'В',standingSprite:'assets/procedural/npc/government/ksi/actor-b.png',seatedSprite:'assets/procedural/npc/government/ksi/actor-b-seated.png',depth:20,quote:'«Каждое обязательство имеет владельца. Даже то, которое ты предпочёл забыть»',actions:[{id:'ledger-balance',label:'Спросить об обязательствах',reply:'«Сначала назовём, кому ты должен. Потом — что именно»'}]}
+ ],
+ reglane:[
+  {id:'reglane-matriarch',name:'Начальница Кел-Ан',role:'Регланы · право печати и подписи',glyph:'К',standingSprite:'assets/procedural/npc/government/reglane/actor-a.png',seatedSprite:'assets/procedural/npc/government/reglane/actor-a-seated.png',depth:20,quote:'«Прошение будет рассмотрено. Срок зависит от полноты формы»',actions:[{id:'reglane-permit',label:'Спросить о разрешении',reply:'«Сначала документ, подтверждающий твоё право просить документ»'}]},
+  {id:'reglane-clerk',name:'Кел-Ор',role:'Регланы · подготовка документов',glyph:'К',scale:.82,standingSprite:'assets/procedural/npc/government/reglane/actor-b.png',seatedSprite:'assets/procedural/npc/government/reglane/actor-b-seated.png',depth:20,quote:'«Я подготовлю документ. Подписывает начальница»',actions:[{id:'reglane-form',label:'Уточнить форму',reply:'«Этот документ требует форму 4-В и отдельный бланк её получения»'}]}
+ ],
+ morn:[
+  {id:'morn-judge',name:'Сев',role:'Морн · судья по измеримым фактам',glyph:'С',standingSprite:'assets/procedural/npc/government/morn/actor-a.png',seatedSprite:'assets/procedural/npc/government/morn/actor-a-seated.png',depth:20,quote:'«Назови факт. Затем назови, что ты хочешь из него получить»',actions:[{id:'morn-evidence',label:'Представить факты',reply:'«Вывод возможен после данных. Уверенность данными не является»'}]},
+  {id:'morn-analyst',name:'Инн',role:'Морн · аналитик последствий',glyph:'И',standingSprite:'assets/procedural/npc/government/morn/actor-b.png',seatedSprite:'assets/procedural/npc/government/morn/actor-b-seated.png',depth:20,quote:'«Ты просишь решение. Сначала определи допустимую цену ошибки»',actions:[{id:'morn-analysis',label:'Запросить оценку',reply:'«Текущие данные неполны. Это единственный точный вывод»'}]}
+ ],
+ tikhie:[
+  {id:'tikhie-elder',name:'Сомн-старший',role:'Тихие · Совет Мудрых',glyph:'С',standingSprite:'assets/procedural/npc/government/tikhie/actor-a.png',seatedSprite:'assets/procedural/npc/government/tikhie/actor-a-seated.png',depth:20,quote:'«Ты пришёл за ответом или за вопросом, который изменит ответ?»',actions:[{id:'tikhie-question',label:'Задать вопрос Совету',reply:'«Сначала выслушаем. Ответ без понимания вопроса был бы неточен»'}]},
+  {id:'tikhie-councilor',name:'Аэль',role:'Тихие · хранитель дебатов',glyph:'А',standingSprite:'assets/procedural/npc/government/tikhie/actor-b.png',seatedSprite:'assets/procedural/npc/government/tikhie/actor-b-seated.png',depth:20,quote:'«Мы подождём, пока ты закончишь мысль. Всю мысль»',actions:[{id:'tikhie-debate',label:'Начать дебаты',reply:'«Побеждает не громкость. Побеждает вопрос, после которого позиция изменилась»'}]}
+ ],
+ kovanye:[
+  {id:'kovanye-elder',name:'Гарн из кузни Дорн',role:'Кованые · старейшина материального следа',glyph:'Г',standingSprite:'assets/procedural/npc/government/kovanye/actor-a.png',seatedSprite:'assets/procedural/npc/government/kovanye/actor-a-seated.png',depth:20,quote:'«Не рассказывай о решении. Покажи, что изменилось после него»',actions:[{id:'kovanye-proof',label:'Показать след',reply:'«След читается. Теперь можно говорить о деле»'}]},
+  {id:'kovanye-witness',name:'Рагна из кузни Брек',role:'Кованые · свидетельница кузни',glyph:'Р',scale:.94,standingSprite:'assets/procedural/npc/government/kovanye/actor-b.png',seatedSprite:'assets/procedural/npc/government/kovanye/actor-b-seated.png',depth:20,quote:'«Бумагу можно переписать. Трещину придётся признать»',actions:[{id:'kovanye-material',label:'Спросить о доказательстве',reply:'«Дай предмет. Слова подождут, материя уже ответила»'}]}
+ ]
+};
+function b8GovernmentPack(raceId){return b8GovernmentPacks[raceId]||b8GovernmentPacks.human;}
 const socialScenes={
  archive:{
   image:'assets/procedural/venues/human/government/earth-capital-v2.png',
   alt:'Правительство Земли · кабинет Домов в высотке',
   layers:[{id:'government-table-front',image:'assets/procedural/venues/human/government/table-front-v2.png',depth:30,x:0,y:0,w:100,h:100}],
-  npcs:randomizeGovernmentNpcs([
-   {id:'iria-veres',name:'Ирия Верес',role:'Дом Верес · хранительница слова',glyph:'И',standingSprite:'assets/procedural/npc/human/iria-veres.png',seatedSprite:'assets/procedural/npc/human/iria-veres-seated.png',depth:20,quote:'«Дом выслушает. Но помни: обещание становится общим для всех, кто за тебя отвечает»',actions:[{id:'deliver-package',label:'Передать пакет →'}]},
-   {id:'mark-sollen',name:'Марк Соллен',role:'Дом Соллен · переговорщик',glyph:'М',standingSprite:'assets/procedural/npc/human/mark-sollen.png',seatedSprite:'assets/procedural/npc/human/mark-sollen-seated.png',depth:20,quote:'«Новая сделка возможна, если обе стороны согласны. Односторонний отказ — уже нарушение»',actions:[{id:'word',label:'Спросить о слове Дома',reply:'«Слово не цепь. Это цена, по которой с тобой соглашаются иметь дело»'}]}
-  ])
+  npcs:[]
  },
  bar:{image:'assets/procedural/venues/human/bar/earth-capital-v1.png',alt:'Бар «Дальний причал» · синее освещение Земли',
   layers:[{id:'bar-counter-front',image:'assets/procedural/venues/human/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
@@ -959,8 +983,7 @@ const socialScenes={
 const ksiRacePack={
  archive:{
   image:'assets/procedural/venues/ksi/government/earth-capital-v1.png',alt:'Долговая книга Кси · зал обязательств',
-  layers:[{id:'government-table-front',image:'assets/procedural/venues/ksi/government/table-front.png',depth:30,x:0,y:0,w:100,h:100}],
-  npcs:[{id:'tirk-ledger',name:'Тирк',role:'Кси · хранитель долговой книги',glyph:'Т',standingSprite:'assets/procedural/npc/ksi/tirk.png',seatedSprite:'assets/procedural/npc/ksi/tirk-seated.png',depth:20,quote:'«Твой долг уже имеет цену. Твоя цена — отдельный вопрос»',actions:[{id:'ledger-terms',label:'Уточнить условия долга',reply:'«Долг будет записан честно. Цену обсудим отдельно»'}]}]
+  layers:[{id:'government-table-front',image:'assets/procedural/venues/ksi/government/table-front.png',depth:30,x:0,y:0,w:100,h:100}]
  },
  bar:{
   image:'assets/procedural/venues/ksi/bar/earth-capital-v1.png',alt:'Бар Кси · зелёное освещение и долговые связи',
@@ -969,7 +992,7 @@ const ksiRacePack={
  }
 };
 if(selectedRaceId==='ksi'){
- socialScenes.archive={...socialScenes.archive,...ksiRacePack.archive,npcs:randomizeGovernmentNpcs(ksiRacePack.archive.npcs)};
+ socialScenes.archive={...socialScenes.archive,...ksiRacePack.archive};
  socialScenes.bar={...socialScenes.bar,...ksiRacePack.bar,npcs:socialScenes.bar.npcs};
  document.querySelector('.top .system strong').textContent='Кса-Мор';
  document.querySelector('.top .system > span:not(#system-place)').textContent='/ столичный улей';
@@ -978,6 +1001,7 @@ if(selectedRaceId==='ksi'){
  const archiveDock=document.querySelector('.city-dock [data-building="archive"]');archiveDock.innerHTML='Долговая книга <small>долг и обязательства</small>';
  document.querySelector('.city-hotspot[data-hotspot="archive"]').setAttribute('aria-label','Открыть долговую книгу — здание на панораме');
 }
+socialScenes.archive.npcs=randomizeGovernmentNpcs(b8GovernmentPack(selectedRaceId));
 const selectedBartender=resolveBartenderAppearance(selectedRaceId,selectedNpcSeed);
 socialScenes.bar.npcs=socialScenes.bar.npcs.map(npc=>npc.id==='barkeeper'?{...npc,...selectedBartender}:npc);
 if(selectedRaceId==='reglane'){
