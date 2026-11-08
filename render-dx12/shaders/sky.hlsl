@@ -77,7 +77,11 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     float2 uv = float2(
         atan2(direction.z, direction.x) / (2.0 * PI) + 0.5,
         0.5 - asin(clamp(direction.y, -1.0, 1.0)) / PI);
-    float3 color = panorama.Sample(linearSampler, uv).rgb;
+    float2 uvDx = ddx(uv);
+    float2 uvDy = ddy(uv);
+    uvDx.x = frac(uvDx.x + 0.5) - 0.5;
+    uvDy.x = frac(uvDy.x + 0.5) - 0.5;
+    float3 color = panorama.SampleGrad(linearSampler, uv, uvDx, uvDy).rgb;
     float4 cyan = nebulaLayer(
         nebula0, direction, float3(0.15, 0.05, -1.0), 0.85,
         timeSeconds * TAU / 720.0, 0.12) * nebulaEnabled.x;

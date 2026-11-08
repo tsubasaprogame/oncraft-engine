@@ -54,7 +54,11 @@ void main() {
     direction = rotateY(direction, -uTimeSeconds * TAU / 2400.0);
     vec2 uv = vec2(atan(direction.z, direction.x) / (2.0 * PI) + 0.5,
                    0.5 - asin(clamp(direction.y, -1.0, 1.0)) / PI);
-    vec3 color = texture(uTexture, uv).rgb;
+    vec2 uvDx = dFdx(uv);
+    vec2 uvDy = dFdy(uv);
+    uvDx.x = mod(uvDx.x + 0.5, 1.0) - 0.5;
+    uvDy.x = mod(uvDy.x + 0.5, 1.0) - 0.5;
+    vec3 color = textureGrad(uTexture, uv, uvDx, uvDy).rgb;
     vec4 cyan = nebulaLayer(
         uNebula0, direction, vec3(0.15, 0.05, -1.0), 0.85,
         uTimeSeconds * TAU / 720.0, 0.12
