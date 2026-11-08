@@ -52,3 +52,19 @@ test('material and motion tokens are shared by every palette', () => {
     assert.equal(palette['--hud-surface'], config.hudTokens['--hud-surface'], id)
   }
 })
+
+
+test('each race has a distinct central HUD material without changing shared geometry', () => {
+  const { PALETTES } = require('../b8-palette.cjs')
+  const signatures = new Set()
+  for (const id of Object.keys(config.palettes)) {
+    const material = config.hudMaterials[id]
+    assert.ok(material, id)
+    for (const token of ['--hud-texture', '--hud-rim', '--hud-corner-radius']) {
+      assert.equal(typeof material[token], 'string', `${id}:${token}`)
+      assert.equal(PALETTES[id][token], material[token], `${id}:${token}`)
+    }
+    signatures.add(`${material['--hud-texture']}|${material['--hud-rim']}`)
+  }
+  assert.equal(signatures.size, Object.keys(config.palettes).length)
+})

@@ -11,7 +11,12 @@
   const PALETTES = Object.freeze(Object.fromEntries(
     Object.entries(config.palettes).map(([id, palette]) => [
       id,
-      Object.freeze({ ...palette.tokens, ...config.spaceTokens, ...config.hudTokens }),
+      Object.freeze({
+        ...palette.tokens,
+        ...config.spaceTokens,
+        ...config.hudTokens,
+        ...config.hudMaterials[id],
+      }),
     ]),
   ))
 

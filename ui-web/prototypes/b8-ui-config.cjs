@@ -60,6 +60,43 @@
       '--hud-inset': 'rgb(var(--accent-rgb)/.13)',
       '--hud-shadow': '0 10px 28px rgb(0 0 0/.42)',
     }),
+    hudMaterials: Object.freeze({
+      human: Object.freeze({
+        '--hud-texture': 'repeating-linear-gradient(0deg,rgb(255 255 255/.018) 0 1px,transparent 1px 3px)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent-strong) 42%,var(--muted))',
+        '--hud-corner-radius': '4px',
+      }),
+      reglane: Object.freeze({
+        '--hud-texture': 'radial-gradient(circle at 18% 0,rgb(var(--accent-rgb)/.12),transparent 42%),repeating-linear-gradient(135deg,rgb(255 255 255/.018) 0 2px,transparent 2px 5px)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent) 64%,var(--ink))',
+        '--hud-corner-radius': '6px',
+      }),
+      ksi: Object.freeze({
+        '--hud-texture': 'radial-gradient(ellipse at 50% 0,rgb(var(--accent-rgb)/.14),transparent 58%),repeating-linear-gradient(60deg,transparent 0 11px,rgb(var(--accent-rgb)/.035) 12px 13px)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent) 58%,var(--panel-raised))',
+        '--hud-corner-radius': '10px 3px',
+      }),
+      morn: Object.freeze({
+        '--hud-texture': 'linear-gradient(115deg,rgb(255 255 255/.055),transparent 32%,rgb(var(--accent-rgb)/.05) 66%,transparent)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent-strong) 68%,var(--ink))',
+        '--hud-corner-radius': '7px',
+      }),
+      tikhie: Object.freeze({
+        '--hud-texture': 'repeating-linear-gradient(90deg,rgb(255 255 255/.014) 0 1px,transparent 1px 4px),linear-gradient(180deg,rgb(var(--accent-rgb)/.045),transparent)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent) 48%,var(--muted))',
+        '--hud-corner-radius': '3px',
+      }),
+      kovanye: Object.freeze({
+        '--hud-texture': 'repeating-linear-gradient(135deg,rgb(0 0 0/.07) 0 3px,transparent 3px 7px),radial-gradient(circle at 50% 0,rgb(var(--accent-rgb)/.09),transparent 58%)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent) 52%,var(--muted))',
+        '--hud-corner-radius': '2px',
+      }),
+      'classic-green': Object.freeze({
+        '--hud-texture': 'repeating-linear-gradient(0deg,rgb(var(--accent-rgb)/.025) 0 1px,transparent 1px 4px)',
+        '--hud-rim': 'color-mix(in srgb,var(--accent) 45%,var(--muted))',
+        '--hud-corner-radius': '4px',
+      }),
+    }),
     motion: Object.freeze({ pressMs: 100, hoverMs: 140, panelMs: 200, staggerMs: 28 }),
     defaults: Object.freeze({ socialDialogueHeight: 190 }),
     modes: Object.freeze({
