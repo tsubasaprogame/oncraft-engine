@@ -291,36 +291,32 @@ npx playwright test e2e/b8-race-government.spec.ts -g "full-size transparent"
 
 Expected: FAIL on the first requested `assets/procedural/npc/government/...` path with `response.ok()` false.
 
-- [ ] **Step 3: Generate the nine standing sprites**
+- [ ] **Step 3: Generate nine genuinely new standing sprites**
 
-Invoke the `image_generation:image_generation` skill and follow its local-save workflow. Generate at `1024 × 1536` with transparent background. Use this exact common prefix for every prompt:
+Invoke the `image_generation:image_generation` skill and follow its local-save workflow. Generate at `1024 × 1536` with transparent background. Crop the five required racial references from the canonical `Шесть рас V3` sheet. Do not use an existing bartender as a pose, clothing or composition reference: only racial anatomy, silhouette and palette come from V3.
 
-```text
-Full-body isolated science-fiction government official character sprite for OnCraft, polished realistic painterly game art, consistent proportions and restrained dramatic lighting, entire body visible, transparent background, no floor, no chair, no furniture, no room, no text, no logo, no HUD, no weapon, no bar counter, no mug, no shaker, non-erotic closed practical clothing.
-```
+Every prompt requires an entirely new government uniform, a different standing gesture, empty hands, full-body framing with transparent margins and no furniture, text, bar props, books, papers or tablets. Preserve vivid canonical colors: copper Reglanes, olive/golden-green insectoid Ksi, blue-lavender Morn, saturated yellow Tikhie exosuits and red mineral-skinned Kovanye.
 
-Append the corresponding exact character description:
-
-| Output | Character description |
+| Output | New pose and design |
 |---|---|
-| `government/ksi/actor-b.png` | `Adult Ksi insectoid obligation counter, brown-olive chitin distinct from the green bartender, faceted eyes, alien head and crest, exactly four clearly visible arms and exactly two legs, formal resin ledger and counting tool, slender official silhouette, no human face.` |
-| `government/reglane/actor-a.png` | `Adult Reglane female chief archivist, short broad heavy halfling proportions, visibly more massive than a male clerk, closed copper-orange official uniform, personal seal and signing authority, folders, stern intelligent expression, not a tall human.` |
-| `government/reglane/actor-b.png` | `Adult Reglane male records clerk, shorter and lighter than the female chief, adult halfling proportions, closed copper-orange clerical uniform, stacks of paper forms, no official seal, intelligent careful posture, not a child and not a tall human.` |
-| `government/morn/actor-a.png` | `Adult Morn judge, tall thin gray-skinned humanoid, matte neutral-gray skin, smooth head, restrained expression, closed severe judicial clothing, data tablet and measuring instrument, minimal gesture, analytical rather than threatening.` |
-| `government/morn/actor-b.png` | `Adult Morn consequence analyst, tall thin gray-skinned humanoid, matte slightly cooler neutral-gray skin, smooth head, different closed formal clothing cut, compact data slate, restrained analytical posture, no human sexual dimorphism.` |
-| `government/tikhie/actor-a.png` | `Elder Tikhie council member inside a massive old hermetic yellow-sand exosuit, rounded blank helmet, heavy old shoulder armor, filters and soft status lights, aged formal fabric layers, body completely enclosed, no visible creature or face.` |
-| `government/tikhie/actor-b.png` | `Elder Tikhie debate keeper in a different massive old hermetic yellow-sand exosuit, narrower slightly angular blank helmet, distinct filters and shoulder plates, soft alternate status lights, formal aged fabric, completely enclosed, no visible creature or face, no weapon.` |
-| `government/kovanye/actor-a.png` | `Large adult Kovanye forge elder, dark mineral-gray skin with subtle rust-red undertones and crystalline scars, closed heavy formal work clothing, damaged mechanical sample used as physical evidence, broad solemn silhouette, not a bartender.` |
-| `government/kovanye/actor-b.png` | `Adult Kovanye female forge witness, slightly smaller than the male elder, dark mineral-gray skin with subtle rust-red undertones, clearly curled ram horns and a visible tail, different closed practical formal clothing, physical measuring tool and material sample, non-erotic design.` |
+| `government/ksi/actor-b.png` | Four-armed olive Ksi magistrate, upper arms folded and lower arms lowered, asymmetric dark-olive coat, exactly two legs, no objects. |
+| `government/reglane/actor-a.png` | Massive short Reglane female administrator, hands behind back, asymmetric copper-charcoal jacket and rank badge. |
+| `government/reglane/actor-b.png` | Smaller adult Reglane male registrar, relaxed contrapposto, short copper-gray civic jacket, no forms. |
+| `government/morn/actor-a.png` | Blue-lavender Morn judge, arms folded, seamless gray-lavender high-collared judicial tunic. |
+| `government/morn/actor-b.png` | Blue-lavender Morn assessor, one arm behind back and one explanatory hand, diagonal pale-gray/lavender uniform. |
+| `government/tikhie/actor-a.png` | Saturated yellow Tikhie council speaker, explanatory hand, diagonal aged fabric mantle, no visible face. |
+| `government/tikhie/actor-b.png` | Saturated yellow Tikhie debate keeper, listening hand at narrower helmet, vertical fabric stole. |
+| `government/kovanye/actor-a.png` | Red mineral-skinned Kovanye arbiter, broad stance and folded arms, burgundy-charcoal civic clothing. |
+| `government/kovanye/actor-b.png` | Red mineral-skinned Kovanye female magistrate, hand at hip and one explanatory hand, ram horns and visible tail, closed burgundy uniform. |
 
-Inspect every generated standing image with `ReadMediaFile` after checking its byte size. Reject and regenerate images with cropped limbs, furniture, text, wrong limb count, bar props or missing racial features before producing seated variants.
+Inspect every generated standing image with `ReadMediaFile` after checking its byte size. Reject cropped limbs, furniture, text, wrong limb count, handheld props, copied bartender poses, desaturated skin or missing racial features before producing seated variants.
 
-- [ ] **Step 4: Generate the nine matching seated sprites**
+- [ ] **Step 4: Generate the nine matching seated sprites with new gestures**
 
-For each accepted standing PNG, invoke image generation with that PNG as the mandatory reference and save to the matching `-seated.png` path. Use this exact prompt plus the character description from Step 3:
+For each accepted standing PNG, invoke image generation with that PNG as the mandatory identity reference and save to the matching `-seated.png` path. Use this exact common prompt and add the requested per-character seated gesture:
 
 ```text
-Using the attached standing sprite as the exact identity reference, depict precisely the same character seated naturally on an invisible chair. Preserve the same face or helmet, chitin or skin, body proportions, clothing, official props and all racial features. Clearly bend the hips, knees and legs and place the pelvis at a believable chair-seat contact height. Full body visible, transparent background, no visible chair, no furniture, no room, no text, no bar props, no change of identity.
+Using the attached newly designed standing government sprite as the exact identity reference, create a genuinely new seated image of precisely the same character, not a repaint of the standing pose. Preserve the same face or helmet, vivid skin or chitin colors, body proportions, government uniform, insignia and every racial feature. The pelvis rests naturally at an invisible chair-seat height, hips and knees are unmistakably bent, legs and feet form a believable seated composition. Change the arm positions to the requested seated gesture. Entire body visible with transparent margin around head, hands, feet and tail. Transparent background, no visible chair, no furniture, no room, no floor, no text, no logo, no HUD, no weapon, no handheld prop, no mug, no shaker, no book, no papers, no tablet. Polished realistic painterly science-fiction game art.
 ```
 
 For Ksi verify exactly four arms and two legs; for Reglane actor B preserve the smaller clerk; for Tikhie make the seated geometry unmistakably different from standing; for Kovanye actor B keep both ram horns and tail visible. Inspect all nine seated images before continuing.
