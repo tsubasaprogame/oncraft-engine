@@ -40,6 +40,16 @@ int main() {
         expect(defaults.nebulaLayers.size() == 3, "default nebula layers");
         expect(defaults.starLayers.size() == 3, "default star layers");
         expect(defaults.galaxy.enabled, "default galaxy");
+        const auto order = layeredCompositionOrder(defaults.layeredSky);
+        expect((order == std::array<int, 8>{0, 1, 4, 2, 5, 6, 3, 7}), "layered composition order");
+        expect(defaults.layeredSky.layers.size() == 4, "default layered panoramas");
+        expect(defaults.layeredSky.layers[0].depth == 12.0f, "default haze depth");
+        expect(defaults.layeredSky.layers[1].blend == LayeredBlend::Additive, "default emission blend");
+        expect(defaults.layeredSky.galaxy.depth == 24.0f, "default layered galaxy depth");
+        expectThrows([] { parseSkyProfile(R"({"version":1,"layeredSky":{"layers":[{"blend":"multiply"}]}})"); }, "invalid layered blend");
+        expectThrows([] { parseSkyProfile(R"({"version":1,"layeredSky":{"layers":[{"depth":0}]}})"); }, "invalid layered depth");
+        expectThrows([] { parseSkyProfile(R"({"version":1,"layeredSky":{"galaxy":{"depth":20}}})"); }, "duplicate layered depth");
+        expectThrows([] { parseSkyProfile(R"({"version":1,"layeredSky":{"layers":[{"opacity":"bright"}]}})"); }, "nonnumeric layered opacity");
 
         const auto parsed = parseSkyProfile(
             R"({"version":1,"seed":9,"palette":{"colors":{"core":"#ff0080"}},"nebulaLayers":[{"depth":9,"parallax":8,"rotationDegreesPerSecond":2.5}]})");

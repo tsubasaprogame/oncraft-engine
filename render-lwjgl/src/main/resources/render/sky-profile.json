@@ -83,5 +83,84 @@
     "rotationDegreesPerSecond": 0.001,
     "driftPerSecond": [0.0, 0.0, 0.0],
     "seedOffset": 71
+  },
+  "layeredSky": {
+    "layers": [
+      {
+        "enabled": true,
+        "depth": 12.0,
+        "opacity": 0.75,
+        "rotationDegreesPerSecond": 0.0004,
+        "driftPerSecond": [0.0002, 0.0, 0.0001],
+        "blend": "alpha"
+      },
+      {
+        "enabled": true,
+        "depth": 7.0,
+        "opacity": 0.95,
+        "rotationDegreesPerSecond": -0.0007,
+        "driftPerSecond": [-0.0003, 0.0001, 0.0],
+        "blend": "additive"
+      },
+      {
+        "enabled": true,
+        "depth": 4.0,
+        "opacity": 0.90,
+        "rotationDegreesPerSecond": 0.0011,
+        "driftPerSecond": [0.0005, -0.0001, 0.0002],
+        "blend": "alpha"
+      },
+      {
+        "enabled": true,
+        "depth": 2.0,
+        "opacity": 0.85,
+        "rotationDegreesPerSecond": -0.0018,
+        "driftPerSecond": [-0.0007, 0.0002, 0.0],
+        "blend": "additive"
+      }
+    ],
+    "stars": [
+      {
+        "enabled": true,
+        "density": 1.2,
+        "size": 1.1,
+        "brightness": 1.0,
+        "depth": 20.0,
+        "rotationDegreesPerSecond": 0.0003,
+        "driftPerSecond": [0.0, 0.0, 0.0],
+        "seedOffset": 101
+      },
+      {
+        "enabled": true,
+        "density": 0.75,
+        "size": 1.8,
+        "brightness": 1.3,
+        "depth": 9.0,
+        "rotationDegreesPerSecond": -0.0006,
+        "driftPerSecond": [0.0, 0.0, 0.0],
+        "seedOffset": 211
+      },
+      {
+        "enabled": true,
+        "density": 0.25,
+        "size": 2.8,
+        "brightness": 1.8,
+        "depth": 3.0,
+        "rotationDegreesPerSecond": 0.001,
+        "driftPerSecond": [0.0, 0.0, 0.0],
+        "seedOffset": 307
+      }
+    ],
+    "galaxy": {
+      "enabled": true,
+      "center": [-0.359349, -0.211384, -0.908925],
+      "depth": 24.0,
+      "angularSizeDegrees": 34.0,
+      "tiltDegrees": 58.0,
+      "rollDegrees": -18.0,
+      "opacity": 0.9,
+      "rotationDegreesPerSecond": 0.001,
+      "driftPerSecond": [0.0, 0.0, 0.0]
+    }
   }
 }

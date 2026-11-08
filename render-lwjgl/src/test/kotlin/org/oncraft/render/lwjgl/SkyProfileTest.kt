@@ -49,4 +49,30 @@ class SkyProfileTest {
             SkyProfileLoader.load("""{"version":1,"palette":{"colors":{"core":"red"}}}""".encodeToByteArray())
         }
     }
+
+    @Test
+    fun `layered profile is independent and sorted far to near`() {
+        val profile = SkyProfileLoader.default()
+        assertEquals(listOf(0, 1, 4, 2, 5, 6, 3, 7), layeredCompositionOrder(profile.layeredSky))
+        assertEquals(12f, profile.layeredSky.layers[0].depth)
+        assertEquals(LayeredBlend.ADDITIVE, profile.layeredSky.layers[1].blend)
+        assertEquals(24f, profile.layeredSky.galaxy.depth)
+        assertEquals(3, profile.starLayers.size)
+    }
+
+    @Test
+    fun `layered rejects invalid blend depth and duplicate depths`() {
+        val invalidProfiles = listOf(
+            """{"version":1,"layeredSky":{"layers":[{"blend":"multiply"}]}}""",
+            """{"version":1,"layeredSky":{"layers":[{"depth":0}]}}""",
+            """{"version":1,"layeredSky":{"galaxy":{"depth":20}}}""",
+            """{"version":1,"layeredSky":{"layers":[{"opacity":"bright"}]}}""",
+        )
+        for (json in invalidProfiles) {
+            val error = assertFailsWith<IllegalArgumentException> {
+                SkyProfileLoader.load(json.encodeToByteArray())
+            }
+            assertTrue(error.message!!.contains("layeredSky"), error.message)
+        }
+    }
 }

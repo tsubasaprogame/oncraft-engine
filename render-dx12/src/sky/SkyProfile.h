@@ -70,6 +70,39 @@ struct GalaxySettings {
     int seedOffset = 0;
 };
 
+enum class LayeredBlend { Alpha, Additive };
+
+struct LayeredPanorama {
+    bool enabled = true;
+    float depth = 1.0f;
+    float opacity = 1.0f;
+    float rotationDegreesPerSecond = 0.0f;
+    std::array<float, 3> driftPerSecond{0.0f, 0.0f, 0.0f};
+    LayeredBlend blend = LayeredBlend::Alpha;
+};
+
+struct LayeredGalaxySettings {
+    bool enabled = true;
+    std::array<float, 3> center{-0.359349f, -0.211384f, -0.908925f};
+    float depth = 24.0f;
+    float angularSizeDegrees = 34.0f;
+    float tiltDegrees = 58.0f;
+    float rollDegrees = -18.0f;
+    float opacity = 0.9f;
+    float rotationDegreesPerSecond = 0.001f;
+    std::array<float, 3> driftPerSecond{0.0f, 0.0f, 0.0f};
+};
+
+struct LayeredSkySettings {
+    std::vector<LayeredPanorama> layers;
+    std::vector<StarLayer> stars;
+    LayeredGalaxySettings galaxy;
+
+    LayeredSkySettings();
+};
+
+std::array<int, 8> layeredCompositionOrder(const LayeredSkySettings& settings);
+
 struct SkyProfile {
     int version = 1;
     SkyQuality quality = SkyQuality::High;
@@ -82,6 +115,7 @@ struct SkyProfile {
     std::vector<NebulaLayer> nebulaLayers;
     std::vector<StarLayer> starLayers;
     GalaxySettings galaxy;
+    LayeredSkySettings layeredSky;
 };
 
 SkyProfile parseSkyProfile(std::string_view text);
