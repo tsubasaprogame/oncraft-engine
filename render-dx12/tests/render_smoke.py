@@ -43,6 +43,9 @@ feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
 if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
     print(f"render_smoke: FAIL: default layered background unavailable: {feature_text}")
     sys.exit(1)
+if "FRAME SCHEDULING slots=2 wait_after_present=0" not in feature_text:
+    print(f"render_smoke: FAIL: per-present GPU wait still enabled: {feature_text}")
+    sys.exit(1)
 
 run(["--demo", "--frames", "2", "--sky-mode", "texture", "--no-audio"])
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""

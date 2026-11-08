@@ -191,6 +191,7 @@ struct Renderer::Impl {
     UINT frameIndex = 0;
     UINT rtvDescriptorSize = 0;
     UINT64 nextFenceValue = 1;
+    UINT64 frameFenceValues[kFrameCount] = {};
     HANDLE fenceEvent = nullptr;
 
     ComPtr<ID3D12Device> device;
@@ -223,6 +224,19 @@ struct Renderer::Impl {
             check(fence->SetEventOnCompletion(value, fenceEvent), "SetEventOnCompletion");
             WaitForSingleObject(fenceEvent, INFINITE);
         }
+    }
+
+    void waitForFrameSlot(UINT slot) {
+        const UINT64 value = frameFenceValues[slot];
+        if (value == 0 || fence->GetCompletedValue() >= value) return;
+        check(fence->SetEventOnCompletion(value, fenceEvent), "SetEventOnCompletion(frame slot)");
+        WaitForSingleObject(fenceEvent, INFINITE);
+    }
+
+    void signalFrameSlot(UINT slot) {
+        const UINT64 value = nextFenceValue++;
+        check(queue->Signal(fence.Get(), value), "Fence Signal(frame slot)");
+        frameFenceValues[slot] = value;
     }
 
     void createRenderTargets() {
@@ -412,6 +426,7 @@ struct Renderer::Impl {
             }
             fprintf(features, overlay.ready() ? "OVERLAY OK\n" : "OVERLAY DISABLED\n");
             fprintf(features, "PRESENT MODE tearing=%d\n", allowTearing ? 1 : 0);
+            fprintf(features, "FRAME SCHEDULING slots=%u wait_after_present=0\n", kFrameCount);
             fclose(features);
         }
     }
@@ -464,6 +479,7 @@ struct Renderer::Impl {
         const CombatModel* combat,
         const InteractionModel* interaction,
         InteractionLayout* interactionLayout) {
+        waitForFrameSlot(frameIndex);
         allocators[frameIndex]->Reset();
         commandList->Reset(allocators[frameIndex].Get(), pipeline.Get());
         commandList->SetGraphicsRootSignature(rootSignature.Get());
@@ -568,7 +584,7 @@ struct Renderer::Impl {
         queue->ExecuteCommandLists(1, lists);
         const UINT presentFlags = !vsync && allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
         check(swapChain->Present(vsync ? 1 : 0, presentFlags), "Present");
-        waitForGpu();
+        signalFrameSlot(frameIndex);
         frameIndex = swapChain->GetCurrentBackBufferIndex();
         return stats;
     }
