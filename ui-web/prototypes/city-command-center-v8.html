@@ -952,7 +952,7 @@ function startHudUtilityDrag(event,id){
   if(moveEvent.pointerId!==drag.pointerId)return;
   if(!drag.moved&&Math.hypot(moveEvent.clientX-drag.startX,moveEvent.clientY-drag.startY)<4)return;
   if(!drag.moved){
-   drag.moved=true;drag.ghost=button.cloneNode(true);drag.ghost.removeAttribute('id');drag.ghost.removeAttribute('onclick');drag.ghost.removeAttribute('onpointerdown');drag.ghost.classList.remove('hud-free-icon','hud-selected');drag.ghost.classList.add('hud-drag-ghost');document.body.append(drag.ghost);button.classList.add('hud-drag-source');
+   drag.moved=true;drag.ghost=button.cloneNode(true);drag.ghost.removeAttribute('id');drag.ghost.removeAttribute('onclick');drag.ghost.removeAttribute('onpointerdown');drag.ghost.removeAttribute('data-utility');drag.ghost.setAttribute('aria-hidden','true');drag.ghost.classList.remove('hud-free-icon','hud-selected');drag.ghost.classList.add('hud-drag-ghost');document.body.append(drag.ghost);button.classList.add('hud-drag-source');
   }
   const x=moveEvent.clientX-(drag.startX-(startRect.left+startRect.width/2)),y=moveEvent.clientY-(drag.startY-(startRect.top+startRect.height/2));drag.ghost.style.left=`${x}px`;drag.ghost.style.top=`${y}px`;
   const bottom=document.querySelector('.city-bottom').getBoundingClientRect();document.querySelector('.city-bottom').classList.toggle('hud-drop-target',moveEvent.clientY>=bottom.top&&moveEvent.clientY<=bottom.bottom&&moveEvent.clientX>=bottom.left&&moveEvent.clientX<=bottom.right);
