@@ -1,12 +1,26 @@
 {
-  "version": 1,
+  "version": 2,
   "width": 2048,
   "height": 1024,
+  "galaxyWidth": 1024,
+  "galaxyHeight": 1024,
   "seed": 1337,
   "color": "layered-color.png",
   "depth": "layered-depth.png",
+  "layers": {
+    "farHaze": "far-haze.png",
+    "mainEmission": "main-emission.png",
+    "dust": "dust.png",
+    "nearFilaments": "near-filaments.png",
+    "galaxy": "galaxy.png"
+  },
   "sha256": {
+    "dust.png": "ab1f4dfc1024763d4f28ac534c5e1c25ae08cb793e13f18c442d2076bcce9303",
+    "far-haze.png": "1fb4370a9b04261ee357a587d530026e2f97922c7de560f8e6c81bb5ed931f9f",
+    "galaxy.png": "588f474fca4b1db7d9447057892c303fa247e76e2953988bb88c521cff3ee259",
     "layered-color.png": "340140dd1dce1d0d2867b5dedaff02c36fc2a50b89eb1bd8f74f520971869b83",
-    "layered-depth.png": "8da3be279870a2da12530a93495d8f68c7f36251672e976a4668f6b19b1d6cc0"
+    "layered-depth.png": "8da3be279870a2da12530a93495d8f68c7f36251672e976a4668f6b19b1d6cc0",
+    "main-emission.png": "3d645713e77494aa02f3c87010ba0b499ab63950289047e8e538756dd4a71e94",
+    "near-filaments.png": "96eefc0f9aa02f870c4fe704c68ac4db1f403ecf366d1538aab400c87c00f931"
   }
 }

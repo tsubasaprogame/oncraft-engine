@@ -145,19 +145,19 @@ def generate_galaxy(size: int, seed: int) -> np.ndarray:
     return result.astype(np.float32)
 ```
 
-Set `galaxy=generate_galaxy(height, seed)` so tests use `96 × 96` and production uses `1024 × 1024`. Clip every layer to `[0,1]` and cast to float32.
+Set `galaxy=generate_galaxy(galaxy_size, seed)`. `generate_sky(..., galaxy_size=None)` defaults to `width` for small tests, while the CLI exposes `--galaxy-size` with default `1024`; tests use `96 × 96` and production uses `1024 × 1024`. Clip every layer to `[0,1]` and cast to float32.
 
-- [ ] **Step 4: Write all resources and verify hashes**
+- [x] **Step 4: Write all resources and verify hashes**
 
 Replace `write_sky` with a function that saves legacy RGB/L images plus four RGBA panoramas and the RGBA galaxy using `Image.fromarray(np.rint(np.clip(layer,0,1)*255).astype(np.uint8), "RGBA")`. Build `manifest["sha256"]` by hashing every saved path sorted by filename; include `galaxyWidth` and `galaxyHeight` in metadata.
 
 Run: `python -m unittest tools.test_skyforge -v`
 Expected: all tests PASS.
 
-Run: `python tools/skyforge.py --output render-lwjgl/src/main/resources/render/layered --width 2048 --height 1024 --seed 1337`
+Run: `python tools/skyforge.py --output render-lwjgl/src/main/resources/render/layered --width 2048 --height 1024 --seed 1337 --galaxy-size 1024`
 Then copy all seven PNGs and `manifest.json` unchanged to `render-dx12/assets/render/layered/` and compare `Get-FileHash` SHA-256 pairs.
 
-- [ ] **Step 5: Inspect the generated galaxy and commit**
+- [x] **Step 5: Inspect the generated galaxy and commit**
 
 Open a 1024 × 1024 preview over a dark background. Confirm bright warm core, irregular arms, blue clusters, offset dust and fully transparent edges; tune only galaxy parameters if a central dark funnel appears.
 
