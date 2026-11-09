@@ -231,3 +231,31 @@ test('dock substrate fills all gaps with the selected race material', async ({ p
   expect(await dock.evaluate(element => getComputedStyle(element).backgroundImage)).toBe(morn)
   await expect(page.locator('.city-bottom > [data-hud-module]')).toHaveCount(3)
 })
+
+
+test('Kovanye keeps layered forged material without WebGL animation', async ({ page }) => {
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({
+    appearance: { frame: 'kovanye', motion: 'off', raceAnimation: false },
+    paletteSettings: { space: 'kovanye', planet: 'kovanye' },
+  }))
+  await page.evaluate(() => (window as any).openBuilding('journal'))
+  await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
+  const material = await page.locator('#popover').evaluate(element => {
+    const root = getComputedStyle(document.documentElement)
+    const after = getComputedStyle(element, '::after')
+    return {
+      steel: root.getPropertyValue('--hud-steel-rgb').trim(),
+      brass: root.getPropertyValue('--hud-brass-rgb').trim(),
+      border: after.borderTopColor,
+      shadow: after.boxShadow,
+      events: after.pointerEvents,
+    }
+  })
+  expect(material.steel).toBe('47 51 56')
+  expect(material.brass).toBe('164 119 66')
+  expect(material.border).not.toBe('rgba(0, 0, 0, 0)')
+  expect(material.shadow).not.toBe('none')
+  expect(material.events).toBe('none')
+  await page.screenshot({ path: 'test-results/visual/b8-kovanye-static-journal.png', fullPage: true })
+})

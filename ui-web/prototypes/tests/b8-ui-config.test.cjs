@@ -101,3 +101,16 @@ test('scene depth tokens are complete and palette driven', () => {
   assert.match(config.sceneTokens['--scene-ship-highlight'], /var\(--ink\)/)
   assert.match(config.sceneTokens['--scene-ship-engine'], /var\(--accent-strong\)/)
 })
+
+
+test('kovanye exposes distinct steel brass and recessed static material roles', () => {
+  const material = config.hudMaterials.kovanye
+  for (const token of ['--hud-steel-rgb', '--hud-brass-rgb', '--hud-recess-rgb']) {
+    assert.equal(typeof config.hudTokens[token], 'string', token)
+    assert.match(material[token], /^\d+ \d+ \d+$/, token)
+  }
+  assert.match(material['--hud-rim'], /hud-brass-rgb/)
+  assert.match(material['--hud-inner-rim'], /hud-brass-rgb/)
+  assert.match(material['--hud-bevel'], /hud-steel-rgb/)
+  assert.notEqual(material['--hud-texture'], config.hudMaterials.human['--hud-texture'])
+})

@@ -80,6 +80,9 @@
       '--hud-surface': 'linear-gradient(180deg,color-mix(in srgb,var(--panel-raised) 92%,var(--accent)),color-mix(in srgb,var(--panel) 96%,var(--bg)))',
       '--hud-inset': 'rgb(var(--accent-rgb)/.13)',
       '--hud-shadow': '0 10px 28px rgb(0 0 0/.42)',
+      '--hud-steel-rgb': '72 78 84',
+      '--hud-brass-rgb': '154 116 70',
+      '--hud-recess-rgb': '5 7 9',
     }),
     hudMaterials: Object.freeze({
       human: Object.freeze({
@@ -123,12 +126,18 @@
         '--hud-ornament': 'linear-gradient(90deg,var(--hud-rim) 0 8px,transparent 8px) left 4px top 4px/8px 1px no-repeat,linear-gradient(90deg,transparent 0,var(--hud-rim) 0 8px) right 4px top 4px/8px 1px no-repeat,linear-gradient(90deg,var(--hud-rim) 0 8px,transparent 8px) left 4px bottom 4px/8px 1px no-repeat,linear-gradient(90deg,transparent 0,var(--hud-rim) 0 8px) right 4px bottom 4px/8px 1px no-repeat',
       }),
       kovanye: Object.freeze({
-        '--hud-texture': 'repeating-linear-gradient(135deg,rgb(0 0 0/.07) 0 3px,transparent 3px 7px),radial-gradient(circle at 50% 0,rgb(var(--accent-rgb)/.09),transparent 58%)',
-        '--hud-rim': 'color-mix(in srgb,var(--accent) 52%,var(--muted))',
+        '--hud-steel-rgb': '47 51 56',
+        '--hud-brass-rgb': '164 119 66',
+        '--hud-recess-rgb': '5 5 6',
+        '--hud-edge-dark': 'rgb(var(--hud-recess-rgb)/.94)',
+        '--hud-edge-light': 'rgb(var(--hud-steel-rgb)/.9)',
+        '--hud-inset': 'rgb(var(--hud-brass-rgb)/.3)',
+        '--hud-texture': 'repeating-linear-gradient(97deg,rgb(255 255 255/.012) 0 1px,transparent 1px 4px),radial-gradient(ellipse at 50% 0,rgb(var(--hud-steel-rgb)/.2),transparent 62%),linear-gradient(180deg,rgb(var(--hud-recess-rgb)/.08),rgb(var(--hud-recess-rgb)/.34))',
+        '--hud-rim': 'rgb(var(--hud-brass-rgb)/.68)',
         '--hud-corner-radius': '2px',
-        '--hud-inner-rim': 'rgb(var(--accent-rgb)/.26)',
-        '--hud-bevel': 'linear-gradient(145deg,rgb(255 255 255/.055),transparent 17%,transparent 74%,rgb(0 0 0/.2))',
-        '--hud-ornament': 'radial-gradient(circle at 5px 5px,var(--hud-edge-light) 0 1.2px,rgb(0 0 0/.5) 1.5px 2.5px,transparent 3px),radial-gradient(circle at calc(100% - 5px) 5px,var(--hud-edge-light) 0 1.2px,rgb(0 0 0/.5) 1.5px 2.5px,transparent 3px),linear-gradient(45deg,transparent 45%,var(--hud-rim) 46% 54%,transparent 55%) left bottom/12px 12px no-repeat,linear-gradient(135deg,transparent 45%,var(--hud-rim) 46% 54%,transparent 55%) right bottom/12px 12px no-repeat',
+        '--hud-inner-rim': 'rgb(var(--hud-brass-rgb)/.42)',
+        '--hud-bevel': 'linear-gradient(180deg,rgb(var(--hud-steel-rgb)/.32),transparent 18%,transparent 72%,rgb(var(--hud-recess-rgb)/.52)),linear-gradient(90deg,rgb(255 255 255/.035),transparent 12%,transparent 88%,rgb(0 0 0/.32))',
+        '--hud-ornament': 'radial-gradient(circle at 6px 6px,rgb(var(--hud-brass-rgb)/.9) 0 1px,rgb(var(--hud-recess-rgb)/.95) 1.4px 2.6px,rgb(var(--hud-steel-rgb)/.55) 2.8px 3.2px,transparent 3.5px),radial-gradient(circle at calc(100% - 6px) 6px,rgb(var(--hud-brass-rgb)/.9) 0 1px,rgb(var(--hud-recess-rgb)/.95) 1.4px 2.6px,rgb(var(--hud-steel-rgb)/.55) 2.8px 3.2px,transparent 3.5px),linear-gradient(45deg,transparent 44%,rgb(var(--hud-brass-rgb)/.62) 45% 49%,rgb(var(--hud-recess-rgb)/.8) 50% 54%,transparent 55%) left bottom/15px 15px no-repeat,linear-gradient(135deg,transparent 44%,rgb(var(--hud-brass-rgb)/.62) 45% 49%,rgb(var(--hud-recess-rgb)/.8) 50% 54%,transparent 55%) right bottom/15px 15px no-repeat',
       }),
       'classic-green': Object.freeze({
         '--hud-texture': 'repeating-linear-gradient(0deg,rgb(var(--accent-rgb)/.025) 0 1px,transparent 1px 4px)',
