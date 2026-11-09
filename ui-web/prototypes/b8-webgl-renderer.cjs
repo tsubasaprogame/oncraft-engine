@@ -5,7 +5,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (shaders) {
   const ZERO_CONNECTOR = new Float32Array(8)
   const UNIFORM_NAMES = [
-    'uRect', 'uResolution', 'uTime', 'uAccent', 'uPhase', 'uIntensity',
+    'uRect', 'uResolution', 'uDpr', 'uTime', 'uAccent', 'uPhase', 'uIntensity',
     'uState', 'uEventAge', 'uKind', 'uEffect',
   ]
 
@@ -97,6 +97,7 @@
       gl.useProgram(program)
       gl.bindVertexArray(vao)
       gl.uniform2f(uniforms.uResolution, width, height)
+      gl.uniform1f(uniforms.uDpr, dpr)
       gl.uniform1f(uniforms.uTime, frame.time)
       for (const region of frame.regions) {
         if (!region || region.effect < 0 || region.width <= 0 || region.height <= 0) continue

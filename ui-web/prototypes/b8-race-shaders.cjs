@@ -19,6 +19,7 @@ in vec2 vUv;
 out vec4 outColor;
 uniform vec4 uRect;
 uniform vec2 uResolution;
+uniform float uDpr;
 uniform float uTime;
 uniform vec3 uAccent;
 uniform float uPhase;
@@ -133,7 +134,7 @@ float racialConnector(int effect, vec2 field, vec2 page, float t, float phase) {
   return 0.14 + head * 0.22 + seal * 0.10;
 }
 void main() {
-  vec2 page = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y);
+  vec2 page = vec2(gl_FragCoord.x, uResolution.y * uDpr - gl_FragCoord.y) / uDpr;
   vec2 p = page - uRect.xy;
   vec2 uv = p / max(uRect.zw, vec2(1.0));
   float material = humanMaterial(uv, uTime, uPhase);

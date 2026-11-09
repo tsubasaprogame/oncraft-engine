@@ -90,3 +90,14 @@ test('general settings scroll to the last option on desktop and mobile', async (
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
 })
+
+
+test('race animation setting survives reload and disables the layer', async ({ page }) => {
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
+  await page.reload()
+  await page.evaluate(() => (window as any).openBuilding('settings'))
+  await expect(page.locator('[data-setting="race-animation"] input')).toBeChecked()
+  await page.locator('[data-setting="race-animation"] input').uncheck()
+  await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
+})

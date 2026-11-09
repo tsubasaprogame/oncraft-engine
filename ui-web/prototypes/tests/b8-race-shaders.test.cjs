@@ -9,7 +9,7 @@ test('shader catalog has WebGL2 entry points and every race material', () => {
   for (const name of ['humanMaterial', 'reglaneMaterial', 'ksiMaterial', 'mornMaterial', 'tikhieMaterial', 'kovanyeMaterial', 'classicMaterial']) {
     assert.match(FRAGMENT_SOURCE, new RegExp(`float ${name}\\(`))
   }
-  for (const uniform of ['uRect', 'uResolution', 'uTime', 'uAccent', 'uPhase', 'uIntensity', 'uState', 'uEventAge', 'uKind', 'uEffect', 'uConnector']) {
+  for (const uniform of ['uRect', 'uResolution', 'uDpr', 'uTime', 'uAccent', 'uPhase', 'uIntensity', 'uState', 'uEventAge', 'uKind', 'uEffect', 'uConnector']) {
     assert.match(FRAGMENT_SOURCE, new RegExp(`uniform .*${uniform}`))
   }
 })
