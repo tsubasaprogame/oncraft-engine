@@ -428,7 +428,24 @@ class ActivityEngine(
             nextStepId = choice.nextStepId,
         )
 
-        state = if (choice.nextStepId == null) {
+            // TD-195: сценовое соцдействие (choice с isSocial = true) засчитывается
+            // как действие дня. Раньше флаг social_used_day_N писал только
+            // SocialSessionOrchestrator, и квест без socialConfigId блокировал игрока навсегда.
+            // TD-196: флаг стал СЧЁТЧИКОМ — можно разрешить несколько действий в день
+            // (лимит задаётся в Activity.maxSocialPerDay).
+            val dayOfStep = step.day
+            val socialFlagKey = "social_used_day_$dayOfStep"
+            if (choice.isSocial && dayOfStep > 0) {
+                val freshActive = state.active[activityId] ?: active
+                val used = freshActive.questStats[socialFlagKey] ?: 0
+                state = state.withActive(
+                    freshActive.copy(
+                        questStats = freshActive.questStats + (socialFlagKey to used + 1)
+                    )
+                )
+            }
+
+            state = if (choice.nextStepId == null) {
             // TD-21.6: терминальный выбор.
             if (activity.returnToGiver) {
                 state.markReadyToTurnIn(activityId)

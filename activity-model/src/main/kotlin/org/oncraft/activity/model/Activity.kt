@@ -115,7 +115,10 @@ data class Activity @JsonCreator constructor(
      * выключает всё, чего в нём нет — детектив с одним инвентарём
      * не должен выгорать.
      */
-    @JsonProperty("mechanics") val mechanics: MechanicsConfig? = null
+    @JsonProperty("mechanics") val mechanics: MechanicsConfig? = null,
+    // TD-196: сколько соцдействий (Choice.isSocial) разрешено за ДЕНЬ.
+    // 0 или отрицательное = без ограничений. Влияет только на квесты БЕЗ socialConfigId.
+    @JsonProperty("maxSocialPerDay") val maxSocialPerDay: Int = 0
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

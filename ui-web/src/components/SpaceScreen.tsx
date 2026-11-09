@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { Gauge } from 'lucide-react'
 import type { Dispatch, GameState, TargetId } from '../types'
+import { BottomHud } from './BottomHud'
 import { targetsForSystem } from '../data/demo'
 import { ContextActions } from './space/ContextActions'
 import { Radar } from './space/Radar'
@@ -47,35 +47,10 @@ export function SpaceScreen({
     return <WeaponRail weapons={state.weapons} activeSlot={activeSlot} selectedTarget={state.selectedTargetId} targets={targets} targetHull={state.targetHull} onSelect={setActiveSlot} dispatch={dispatch} externalCommands />
   }
   if (variant === 'hud') {
-    return (
-      <footer className="bottom-hud">
-        <div className="ship-vitals">
-          <span className="ship-avatar"><img src="./assets/player.png" alt="" /></span>
-          <span className="vitals-copy">
-            <span className="vitals-title"><strong>{state.shipName ?? '«Заводной»'}</strong><small>{state.runtime === 'live' ? 'LIVE · игровой мир' : 'MK II · рейнджер'}</small></span>
-            <span className="meter-row">
-              <span className="hull-icon" aria-hidden="true">H</span>
-              <span className="meter" role="meter" aria-label="Корпус" aria-valuemin={0} aria-valuemax={100} aria-valuenow={state.hull}>
-                <i style={{ width: `${state.hull}%` }} />
-              </span>
-              <b>{state.hull}</b>
-            </span>
-          </span>
-        </div>
-        <div className="hud-center">
-          <div className="hud-route-status" aria-live="polite">
-            {state.route ? (
-              <><strong>Маршрут: {routeTarget?.name ?? state.route.targetId}</strong><small>{state.route.external ? 'Автопилот активен · движение выполняет игровой мир' : `Осталось: ${state.route.daysRemaining} ход.`}</small></>
-            ) : (
-              <><strong>Свободный полёт</strong><small>Выберите цель и постройте маршрут</small></>
-            )}
-          </div>
-        </div>
-        <div className="hud-flight-actions">
-          <div className="speed-readout"><Gauge size={16} /><span><small>Скорость</small><b>{state.runtime === 'live' || state.route ? state.shipSpeed : 0} км/с</b></span></div>
-        </div>
-      </footer>
-    )
+    // Разметка одна с городом — см. `hud/BottomHudSlots`. Без командной
+    // строки и без действий хода: в сцене их рисует `ContextActions`,
+    // иначе кнопки дублируются и перестают быть уникальными.
+    return <BottomHud state={state} dispatch={dispatch} variant="space-status" externalCommands />
   }
 
   const select = (targetId: TargetId) => dispatch({ type: 'target/select', targetId })
