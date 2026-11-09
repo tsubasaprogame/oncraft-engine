@@ -136,3 +136,54 @@ test('opening a building links connector ignition target heat panel cooling and 
   })
   expect(await page.evaluate(() => (window as any).b8RaceAnimation.debug().pulseCount)).toBe(2)
 })
+
+test('Kovanye visual matrix covers static animated mixed mobile and other races', async ({ page }) => {
+  test.setTimeout(120000)
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
+    const size = `${viewport.width}x${viewport.height}`
+    await page.setViewportSize(viewport)
+    await page.goto(prototype)
+    await page.evaluate(() => (window as any).B8UI.apply({
+      appearance: { frame: 'kovanye', motion: 'off', raceAnimation: false },
+      paletteSettings: { space: 'kovanye', planet: 'kovanye' },
+    }))
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-static-${size}.png`, fullPage: true })
+    await page.evaluate(() => (window as any).B8UI.apply({
+      appearance: { frame: 'kovanye', motion: 'kovanye', raceAnimation: true },
+    }))
+    await page.evaluate(() => (window as any).openBuilding('archive'))
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-government-${size}.png`, fullPage: true })
+    await page.evaluate(() => (window as any).openBuilding('bar'))
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-bar-${size}.png`, fullPage: true })
+    await page.evaluate(() => (window as any).openBuilding('settings'))
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-settings-${size}.png`, fullPage: true })
+    await page.evaluate(() => (window as any).openBuilding('inventory'))
+    await expect(page.locator('.inventory-transfer button:disabled')).toBeVisible()
+    await expect(page.locator('.inventory-transfer button:disabled')).toHaveCSS('opacity', '0.45')
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-disabled-${size}.png`, fullPage: true })
+    await page.evaluate(() => (window as any).B8UI.apply({
+      appearance: { frame: 'ksi', motion: 'kovanye', raceAnimation: true },
+      paletteSettings: { space: 'morn', planet: 'morn' },
+    }))
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-mixed-${size}.png`, fullPage: true })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({
+    appearance: { frame: 'kovanye', motion: 'kovanye', raceAnimation: true },
+    paletteSettings: { space: 'kovanye', planet: 'kovanye' },
+  }))
+  await page.evaluate(() => (window as any).openBuilding('settings'))
+  await page.screenshot({ path: 'test-results/visual/b8-kovanye-mobile-390x844.png', fullPage: true })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  for (const race of ['human', 'ksi']) {
+    await page.goto(`${prototype}?race=${race}`)
+    await page.evaluate(raceId => (window as any).B8UI.apply({
+      appearance: { frame: raceId, motion: raceId, raceAnimation: true },
+      paletteSettings: { space: raceId, planet: raceId },
+    }), race)
+    await page.evaluate(() => (window as any).openBuilding('journal'))
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-regression-${race}.png`, fullPage: true })
+  }
+})

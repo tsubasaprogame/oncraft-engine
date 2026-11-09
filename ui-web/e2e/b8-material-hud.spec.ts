@@ -259,3 +259,17 @@ test('Kovanye keeps layered forged material without WebGL animation', async ({ p
   expect(material.events).toBe('none')
   await page.screenshot({ path: 'test-results/visual/b8-kovanye-static-journal.png', fullPage: true })
 })
+
+test('Kovanye material remains usable in space and editor mode', async ({ page }) => {
+  await page.goto(`${prototype}?race=kovanye`)
+  await page.evaluate(() => (window as any).B8UI.apply({
+    appearance: { frame: 'kovanye', motion: 'kovanye', raceAnimation: true },
+    paletteSettings: { space: 'kovanye', planet: 'kovanye' },
+  }))
+  await page.evaluate(() => (window as any).enterSpace())
+  await page.screenshot({ path: 'test-results/visual/b8-kovanye-space.png', fullPage: true })
+  await page.evaluate(() => (window as any).setB8EditorMode(true))
+  await expect(page.locator('html')).toHaveAttribute('data-editor-mode', 'true')
+  await page.screenshot({ path: 'test-results/visual/b8-kovanye-editor.png', fullPage: true })
+  await page.evaluate(() => (window as any).setB8EditorMode(false))
+})
