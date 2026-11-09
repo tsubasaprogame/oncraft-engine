@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "runtime": false,
+  "references": [
+    {
+      "race": "human",
+      "variant": "actor-a",
+      "path": "human/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "human",
+      "variant": "actor-b",
+      "path": "human/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "average adult"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-a",
+      "path": "ksi/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "green six-limb anatomy"
+    },
+    {
+      "race": "ksi",
+      "variant": "actor-b",
+      "path": "ksi/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "brown six-limb anatomy"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-a",
+      "path": "reglane/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "massive short female"
+    },
+    {
+      "race": "reglane",
+      "variant": "actor-b",
+      "path": "reglane/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "smaller short male"
+    },
+    {
+      "race": "morn",
+      "variant": "actor-a",
+      "path": "morn/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "blue-violet budding adult"
+    },
+    {
+      "race": "morn",
+      "variant": "actor-b",
+      "path": "morn/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "cool lilac budding adult"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-a",
+      "path": "tikhie/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "round sealed helmet"
+    },
+    {
+      "race": "tikhie",
+      "variant": "actor-b",
+      "path": "tikhie/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "angular sealed helmet"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-a",
+      "path": "kovanye/actor-a.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "large mineral male"
+    },
+    {
+      "race": "kovanye",
+      "variant": "actor-b",
+      "path": "kovanye/actor-b.png",
+      "width": 1024,
+      "height": 1536,
+      "anatomy": "horned tailed female"
+    }
+  ]
+}
