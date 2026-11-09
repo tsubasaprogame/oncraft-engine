@@ -70,7 +70,7 @@ test('each race has a distinct central HUD material without changing shared geom
 })
 
 test('appearance presets are complete distinct and independently selectable', () => {
-  assert.deepEqual(config.appearance, { frame: 'auto', motion: 'auto', reducedMotion: false })
+  assert.deepEqual(config.appearance, { frame: 'auto', motion: 'auto', reducedMotion: false, raceAnimation: false })
   const requiredFrame = ['--hud-bevel', '--hud-ornament', '--hud-inner-rim']
   const requiredMotion = [
     '--b8-motion-press', '--b8-motion-hover', '--b8-motion-panel', '--b8-motion-stagger',

@@ -77,13 +77,26 @@ test('malformed and denied storage falls back without breaking settings', () => 
 
 test('appearance survives round trip and invalid presets are atomic', () => {
   const { settings } = fixture()
-  settings.apply({ appearance: { frame: 'ksi', motion: 'kovanye', reducedMotion: true } })
-  assert.deepEqual(settings.get().config.appearance, { frame: 'ksi', motion: 'kovanye', reducedMotion: true })
+  settings.apply({ appearance: { frame: 'ksi', motion: 'kovanye', reducedMotion: true, raceAnimation: false } })
+  assert.deepEqual(settings.get().config.appearance, { frame: 'ksi', motion: 'kovanye', reducedMotion: true, raceAnimation: false })
   const before = settings.exportSettings()
   assert.throws(() => settings.apply({ appearance: { frame: 'unknown' } }), /appearance.frame/)
   assert.throws(() => settings.apply({ appearance: { motion: 'unknown' } }), /appearance.motion/)
   assert.equal(settings.exportSettings(), before)
   const target = fixture()
   target.settings.importSettings(before)
-  assert.deepEqual(target.settings.get().config.appearance, { frame: 'ksi', motion: 'kovanye', reducedMotion: true })
+  assert.deepEqual(target.settings.get().config.appearance, { frame: 'ksi', motion: 'kovanye', reducedMotion: true, raceAnimation: false })
+})
+
+
+test('race animation persists and invalid type is atomic', () => {
+  const { settings } = fixture()
+  settings.apply({ appearance: { raceAnimation: true } })
+  assert.equal(settings.get().config.appearance.raceAnimation, true)
+  const before = settings.exportSettings()
+  assert.throws(() => settings.apply({ appearance: { raceAnimation: 'yes' } }), /appearance.raceAnimation must be boolean/)
+  assert.equal(settings.exportSettings(), before)
+  const target = fixture()
+  target.settings.importSettings(before)
+  assert.equal(target.settings.get().config.appearance.raceAnimation, true)
 })

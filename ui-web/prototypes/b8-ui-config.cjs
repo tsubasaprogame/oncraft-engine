@@ -140,7 +140,7 @@
       }),
     }),
     motion: Object.freeze({ pressMs: 100, hoverMs: 140, panelMs: 200, staggerMs: 28 }),
-    appearance: Object.freeze({ frame: 'auto', motion: 'auto', reducedMotion: false }),
+    appearance: Object.freeze({ frame: 'auto', motion: 'auto', reducedMotion: false, raceAnimation: false }),
     motionPresets: Object.freeze({
       human: Object.freeze({ label: 'Люди · точный импульс', tokens: Object.freeze({
         '--b8-motion-press': '100ms', '--b8-motion-hover': '140ms', '--b8-motion-panel': '200ms', '--b8-motion-stagger': '28ms',
