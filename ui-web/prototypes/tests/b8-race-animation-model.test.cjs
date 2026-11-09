@@ -23,3 +23,13 @@ test('stable phase is bounded reproducible and id dependent', () => {
   }
   assert.notEqual(model.stablePhase('bar'), model.stablePhase('archive'))
 })
+
+test('Kovanye interaction rises and cools continuously with clamped elapsed time', () => {
+  assert.equal(model.interactionLevel(0, 1, 0), 0)
+  assert.equal(model.interactionLevel(1, 0, 0), 1)
+  assert.ok(model.interactionLevel(0, 1, 0.25) > 0.85)
+  assert.ok(model.interactionLevel(1, 0, 0.25) < 0.3)
+  assert.equal(model.interactionLevel(0.4, 1, -5), 0.4)
+  const reversed = model.interactionLevel(0.8, 0, 0.1)
+  assert.ok(reversed > 0 && reversed < 0.8)
+})

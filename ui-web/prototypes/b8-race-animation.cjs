@@ -32,11 +32,37 @@
     let openPanels = 0
     let connectorCount = 0
     const pulses = new Map()
+    const interactions = new Map()
+    const pointers = new Map()
     const media = matchMedia('(prefers-reduced-motion: reduce)')
 
     function accentColor() {
       const channels = getComputedStyle(root).getPropertyValue('--accent-rgb').trim().split(/[ ,]+/).map(Number)
       return channels.length === 3 && channels.every(Number.isFinite) ? channels.map(value => value / 255) : [0.5, 0.8, 0.4]
+    }
+
+    function rgbToken(name, fallback) {
+      const channels = getComputedStyle(root).getPropertyValue(name).trim().split(/[ ,]+/).map(Number)
+      return channels.length === 3 && channels.every(Number.isFinite) ? channels.map(value => value / 255) : fallback
+    }
+
+    function interactionAt(id, time) {
+      const state = interactions.get(id)
+      return state ? model.interactionLevel(state.value, state.target, time - state.since) : 0
+    }
+
+    function setInteraction(region, target, event) {
+      const time = performance.now() / 1000
+      const previous = interactions.get(region.id)
+      const current = previous ? interactionAt(region.id, time) : region.hover
+      interactions.set(region.id, { value: current, target, since: time })
+      if (event) {
+        const rect = region.element.getBoundingClientRect()
+        const keyboard = event.type.startsWith('focus')
+        const x = keyboard ? 0.5 : Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+        const y = keyboard ? 0.5 : Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+        pointers.set(region.id, [x, y, 1])
+      }
     }
 
     function eventAge(id, time) {
@@ -54,6 +80,8 @@
       const frameRect = frame.getBoundingClientRect()
       const color = accentColor()
       const effect = model.effectForMotion(root.dataset.hudMotion)
+      const steel = rgbToken('--hud-steel-rgb', [47 / 255, 51 / 255, 56 / 255])
+      const brass = rgbToken('--hud-brass-rgb', [164 / 255, 119 / 255, 66 / 255])
       const next = []
       openPanels = 0
       connectorCount = 0
@@ -78,9 +106,12 @@
             kind: model.KIND_IDS[kindName],
             effect,
             color,
+            steel,
+            brass,
+            pointer: pointers.get(id) || [0.5, 0.5, 0],
             phase: model.stablePhase(id),
             intensity: INTENSITY[kindName],
-            hover: element.matches(':hover') ? 1 : 0,
+            hover: effect === model.EFFECT_IDS.kovanye ? interactionAt(id, time) : (element.matches(':hover') ? 1 : 0),
             open,
             eventAge: eventAge(id, time),
           })
@@ -136,6 +167,12 @@
       if (!renderer || !canvas) return
       if (dirty) collect()
       resize()
+      for (const region of regions) {
+        if (pulses.has(region.id)) region.eventAge = eventAge(region.id, time)
+        if (region.effect === model.EFFECT_IDS.kovanye && region.kind !== model.KIND_IDS.connector) {
+          region.hover = interactionAt(region.id, time)
+        }
+      }
       renderer.render({ time, regions })
       frameCount += 1
       drawCalls = renderer.diagnostics().drawCalls
@@ -168,6 +205,8 @@
       regions = []
       openPanels = 0
       connectorCount = 0
+      interactions.clear()
+      pointers.clear()
     }
 
     function start() {
@@ -221,10 +260,9 @@
       ensureLoop()
     }
 
-    function pulse(id) {
-      const now = performance.now()
-      pulses.set(id, now / 1000)
-      boostUntil = now + 800
+    function pulse(id, started = performance.now() / 1000) {
+      pulses.set(id, started)
+      boostUntil = performance.now() + 800
       for (const region of regions) if (region.id === id) region.eventAge = 0
       ensureLoop()
     }
@@ -240,12 +278,34 @@
 
     function hover(event, value) {
       const region = findRegion(event.target)
-      if (region) region.hover = value
+      if (!region) return
+      if (region.effect === model.EFFECT_IDS.kovanye) setInteraction(region, value, event)
+      else region.hover = value
+    }
+
+    function move(event) {
+      const region = findRegion(event.target)
+      if (!region || region.effect !== model.EFFECT_IDS.kovanye || region.hover <= 0) return
+      const rect = region.element.getBoundingClientRect()
+      pointers.set(region.id, [
+        Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+        Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+        1,
+      ])
+    }
+
+    function press(event) {
+      if (event.button !== 0) return
+      const region = findRegion(event.target)
+      if (region && region.effect === model.EFFECT_IDS.kovanye) {
+        setInteraction(region, 1, event)
+        pulse(region.id)
+      }
     }
 
     function click(event) {
       const region = findRegion(event.target)
-      if (region) pulse(region.id)
+      if (region && (region.effect !== model.EFFECT_IDS.kovanye || event.detail === 0)) pulse(region.id)
     }
 
     function renderAt(seconds) {
@@ -285,6 +345,8 @@
       frame.removeEventListener('pointerout', pointerOut)
       frame.removeEventListener('focusin', pointerOver)
       frame.removeEventListener('focusout', pointerOut)
+      frame.removeEventListener('pointermove', move)
+      frame.removeEventListener('pointerdown', press)
       frame.removeEventListener('click', click)
     }
 
@@ -298,6 +360,8 @@
     frame.addEventListener('pointerout', pointerOut)
     frame.addEventListener('focusin', pointerOver)
     frame.addEventListener('focusout', pointerOut)
+    frame.addEventListener('pointermove', move)
+    frame.addEventListener('pointerdown', press)
     frame.addEventListener('click', click)
 
     return { sync, invalidate, pulse, renderAt, debug, destroy }

@@ -54,3 +54,49 @@ test('custom accent changes heat without replacing steel and brass uniforms', as
   }))
   expect(tokens).toEqual({ steel: '47 51 56', brass: '164 119 66' })
 })
+
+test('real pointer movement heats a Kovanye utility and pointerdown fires a forge pulse', async ({ page }) => {
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({
+    appearance: { motion: 'kovanye', raceAnimation: true },
+    paletteSettings: { space: 'kovanye', planet: 'kovanye' },
+  }))
+  const utility = page.locator('[data-utility="journal"]')
+  const box = await utility.boundingBox()
+  if (!box) throw new Error('journal utility has no bounds')
+  await page.mouse.move(box.x + 4, box.y + box.height / 2)
+  await page.waitForTimeout(220)
+  const left = await page.evaluate(() => {
+    ;(window as any).b8RaceAnimation.renderAt(2.5)
+    return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+  })
+  await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2)
+  await page.waitForTimeout(220)
+  const right = await page.evaluate(() => {
+    ;(window as any).b8RaceAnimation.renderAt(2.5)
+    return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+  })
+  expect(left).not.toBe(right)
+  await page.mouse.down()
+  const pressed = await page.evaluate(() => {
+    ;(window as any).b8RaceAnimation.renderAt(2.5)
+    return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+  })
+  await page.mouse.up()
+  expect(pressed).not.toBe(right)
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(450)
+  const cooled = await page.evaluate(() => {
+    ;(window as any).b8RaceAnimation.renderAt(2.5)
+    return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+  })
+  expect(cooled).not.toBe(pressed)
+  await utility.evaluate(element => element.blur())
+  await utility.focus()
+  await page.waitForTimeout(220)
+  const focused = await page.evaluate(() => {
+    ;(window as any).b8RaceAnimation.renderAt(2.5)
+    return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+  })
+  expect(focused).not.toBe(cooled)
+})

@@ -23,5 +23,11 @@
     return (hash >>> 0) / 4294967296
   }
 
-  return { EFFECT_IDS, KIND_IDS, effectForMotion, shouldAnimate, stablePhase }
+  function interactionLevel(current, target, elapsed) {
+    const age = Math.max(0, Number.isFinite(elapsed) ? elapsed : 0)
+    const rate = target ? 8 : 5
+    return target + (current - target) * Math.exp(-rate * age)
+  }
+
+  return { EFFECT_IDS, KIND_IDS, effectForMotion, shouldAnimate, stablePhase, interactionLevel }
 })
