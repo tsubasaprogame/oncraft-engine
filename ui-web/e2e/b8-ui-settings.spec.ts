@@ -74,3 +74,19 @@ test('frame motion and palette change independently and survive reload', async (
   await page.evaluate(() => (window as any).closeBuilding())
   await expect(page.locator('#popover')).toBeHidden()
 })
+
+test('general settings scroll to the last option on desktop and mobile', async ({ page }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto(prototype)
+    await page.evaluate(() => (window as any).openBuilding('settings'))
+    const section = page.locator('#settings-general')
+    await expect(section).toBeVisible()
+    expect(await section.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+    await section.hover()
+    await page.mouse.wheel(0, 700)
+    await expect.poll(() => section.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    await expect(page.locator('[data-setting="reduced-motion"]')).toBeInViewport()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+})
