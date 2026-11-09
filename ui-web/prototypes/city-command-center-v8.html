@@ -1437,7 +1437,7 @@ function openBuilding(id){
  const systemPlace=document.getElementById('system-place');systemPlace.textContent=isCompact?`/ ${cfg.title}`:'';systemPlace.classList.toggle('hidden',!isCompact);
  document.querySelectorAll('.building').forEach(b=>b.classList.toggle('active',b.dataset.building===id));document.querySelectorAll('.utility').forEach(b=>b.classList.toggle('active',b.dataset.utility===id));syncHudModuleState();
  if(id==='ship')startShipScene();if(id==='equipment')startEquipmentScene();if(id==='spaceport')startSpaceportScene();if(id==='galaxy'){startGalaxyScene();selectSystem(selectedSystem);}if(id==='search'){renderSearch('');setTimeout(()=>document.getElementById('search-input')?.focus(),0);}else panel.querySelector('.close').focus();
- refreshB8EditorControls();window.b8RaceAnimation?.invalidate();
+ refreshB8EditorControls();window.b8RaceAnimation?.openPanel(id);window.b8RaceAnimation?.invalidate();
 }
 function togglePanel(id){if(isPanelOpen()&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);}
 function toggleBuilding(id){citySuppressedBuilding='';if(isPanelOpen()&&panel.dataset.panelId===id){closeBuilding();return;}openBuilding(id);const connector=document.getElementById('city-connector');connector.dataset.pinned=id;setCityActive(id);}
@@ -1547,6 +1547,7 @@ function setCityActive(id){
  if(citySuppressedBuilding===id)return;
  const scene=document.getElementById('city-scene'),connector=document.getElementById('city-connector'),path=document.getElementById('city-connector-path'),target=document.getElementById('city-connector-target');
  const label=scene.querySelector(`.building[data-building="${id}"]`),hotspot=scene.querySelector(`.city-hotspot[data-hotspot="${id}"]`);if(!label||!hotspot)return;
+ const changed=cityActiveBuilding!==id;
  if(id==='archive')positionArchiveHotspot();
  cancelAnimationFrame(cityConnectorFrame);cityActiveBuilding=id;connector.classList.remove('visible');connector.dataset.active=id;
  document.querySelectorAll('.building[data-building],.city-hotspot[data-hotspot]').forEach(element=>element.classList.toggle('city-active',(element.dataset.building||element.dataset.hotspot)===id));
@@ -1554,6 +1555,7 @@ function setCityActive(id){
  const startX=labelRect.left+labelRect.width/2-sceneRect.left,startY=labelRect.top-sceneRect.top-7,targetX=targetRect.left+targetRect.width/2-sceneRect.left,targetY=targetRect.top+targetRect.height/2-sceneRect.top;
  path.setAttribute('d',`M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${startX.toFixed(1)} ${(startY-65).toFixed(1)}, ${targetX.toFixed(1)} ${(targetY+75).toFixed(1)}, ${targetX.toFixed(1)} ${targetY.toFixed(1)}`);
  target.setAttribute('transform',`translate(${targetX.toFixed(1)} ${targetY.toFixed(1)})`);connector.getBoundingClientRect();
+ if(changed)window.b8RaceAnimation?.heatConnector(id);
  cityConnectorFrame=requestAnimationFrame(()=>{if(cityActiveBuilding===id){connector.classList.add('visible');window.b8RaceAnimation?.invalidate();}});
 }
 document.querySelectorAll('.building[data-building],.city-hotspot[data-hotspot]').forEach(element=>{

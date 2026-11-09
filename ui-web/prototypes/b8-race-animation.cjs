@@ -267,6 +267,16 @@
       ensureLoop()
     }
 
+    function openPanel(id, started = performance.now() / 1000) {
+      if (root.dataset.hudMotion !== 'kovanye') return
+      pulse(`frame:${id}`, started)
+    }
+
+    function heatConnector(id, started = performance.now() / 1000) {
+      if (root.dataset.hudMotion !== 'kovanye') return
+      pulse(`connector:${id}`, started)
+    }
+
     function findRegion(target) {
       let found = null
       for (const region of regions) {
@@ -322,6 +332,7 @@
         dpr: effectiveDpr,
         drawCalls,
         frameCount,
+        pulseCount: pulses.size,
         lastError,
       }
     }
@@ -364,7 +375,7 @@
     frame.addEventListener('pointerdown', press)
     frame.addEventListener('click', click)
 
-    return { sync, invalidate, pulse, renderAt, debug, destroy }
+    return { sync, invalidate, pulse, openPanel, heatConnector, renderAt, debug, destroy }
   }
 
   return { create }

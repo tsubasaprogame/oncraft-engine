@@ -100,3 +100,39 @@ test('real pointer movement heats a Kovanye utility and pointerdown fires a forg
   })
   expect(focused).not.toBe(cooled)
 })
+
+test('opening a building links connector ignition target heat panel cooling and a quiet selected state', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({
+    appearance: { motion: 'kovanye', raceAnimation: true },
+    paletteSettings: { space: 'kovanye', planet: 'kovanye' },
+  }))
+  await page.evaluate(() => (window as any).toggleBuilding('bar'))
+  await expect.poll(() => page.evaluate(() => (window as any).b8RaceAnimation.debug().connectorCount)).toBe(1)
+  const capture = async (age: number, name: string) => {
+    const signature = await page.evaluate((time: number) => {
+      ;(window as any).b8RaceAnimation.renderAt(time)
+      return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+    }, age)
+    await page.screenshot({ path: `test-results/visual/b8-kovanye-open-${name}.png`, fullPage: true })
+    return signature
+  }
+  await page.evaluate(() => {
+    ;(window as any).b8RaceAnimation.openPanel('bar', 10)
+    ;(window as any).b8RaceAnimation.heatConnector('bar', 10)
+  })
+  const ignition = await capture(10.1, 'ignition')
+  const arrival = await capture(10.8, 'arrival')
+  const cooling = await capture(11.4, 'cooling')
+  const quiet = await capture(12.0, 'quiet')
+  expect(new Set([ignition, arrival, cooling, quiet]).size).toBe(4)
+  expect(await page.evaluate(() => (window as any).b8RaceAnimation.debug().pulseCount)).toBeLessThanOrEqual(2)
+  await page.evaluate(() => {
+    for (let index = 0; index < 8; index += 1) {
+      ;(window as any).b8RaceAnimation.openPanel('bar', 20)
+      ;(window as any).b8RaceAnimation.heatConnector('bar', 20)
+    }
+  })
+  expect(await page.evaluate(() => (window as any).b8RaceAnimation.debug().pulseCount)).toBe(2)
+})
