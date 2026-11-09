@@ -25,19 +25,14 @@ cbuffer SkyConstants : register(b0)
     float4 galaxyE;
     float3 cameraPosition;
     float layeredPadding;
-    float4 layeredA[4];
-    float4 layeredB[4];
-    int4 layeredOrder[2];
+    float4 layeredA[12];
+    float4 layeredB[12];
+    int4 layeredOrder[4];
+    float4 textureUv[3];
 };
 
-Texture2D<float4> farHaze : register(t0);
-Texture2D<float4> mainEmission : register(t1);
-Texture2D<float4> dust : register(t2);
-Texture2D<float4> nearFilaments : register(t3);
-Texture2D<float4> galaxySprite : register(t4);
-#define panorama farHaze
-#define nebula0 mainEmission
-#define nebula1 dust
+Texture2DArray<float4> panoramas : register(t0);
+Texture2D<float4> galaxySprite : register(t1);
 SamplerState linearSampler : register(s0);
 
 static const float PI = 3.141592653589793;
@@ -85,7 +80,8 @@ float hash31(float3 samplePoint)
 }
 
 float4 textureNebulaLayer(
-    Texture2D<float4> layer,
+    int slice,
+    float4 uvTransform,
     float3 direction,
     float3 center,
     float angularSize,
@@ -103,7 +99,8 @@ float4 textureNebulaLayer(
     projected = float2(c * projected.x + s * projected.y, -s * projected.x + c * projected.y);
     float2 uv = projected / angularSize + 0.5;
     if (any(uv < 0.0) || any(uv > 1.0)) return float4(0.0, 0.0, 0.0, 0.0);
-    float4 nebula = layer.Sample(linearSampler, uv);
+    float2 arrayUv = uv * uvTransform.xy + uvTransform.zw;
+    float4 nebula = panoramas.Sample(linearSampler, float3(arrayUv, slice));
     float edgeFade = 1.0 - smoothstep(0.30, 0.50, length(uv - 0.5));
     nebula.a *= edgeFade * opacity;
     return float4(nebula.rgb * nebula.a, nebula.a);
@@ -143,14 +140,24 @@ float2 layeredUv(float3 direction, int index)
         0.5 - asin(clamp(samplePoint.y, -1.0, 1.0)) / PI);
 }
 
-float4 layeredSample(Texture2D<float4> image, float2 uv, float opacity, bool additive)
+float4 layeredSampleArray(int slice, float2 uv, float opacity, bool additive)
 {
     float2 dx = ddx(uv), dy = ddy(uv);
     dx.x = frac(dx.x + 0.5) - 0.5;
     dy.x = frac(dy.x + 0.5) - 0.5;
-    float4 texel = image.SampleGrad(linearSampler, uv, dx, dy);
+    float4 texel = panoramas.SampleGrad(linearSampler, float3(uv, slice), dx, dy);
     float alpha = clamp(texel.a * opacity, 0.0, 1.0);
     return float4(texel.rgb * alpha, additive ? 0.0 : alpha);
+}
+
+float4 layeredSampleGalaxy(float2 uv, float opacity)
+{
+    float2 dx = ddx(uv), dy = ddy(uv);
+    dx.x = frac(dx.x + 0.5) - 0.5;
+    dy.x = frac(dy.x + 0.5) - 0.5;
+    float4 texel = galaxySprite.SampleGrad(linearSampler, uv, dx, dy);
+    float alpha = clamp(texel.a * opacity, 0.0, 1.0);
+    return float4(texel.rgb * alpha, 0.0);
 }
 
 float4 sampleLayeredGalaxy(float3 direction)
@@ -168,7 +175,7 @@ float4 sampleLayeredGalaxy(float3 direction)
     projected.y /= max(0.12, sin(radians(galaxyB.w)));
     float2 uv = projected / (2.0 * max(tan(radians(galaxyB.z) * 0.5), 0.001)) + 0.5;
     if (any(uv < 0.0) || any(uv > 1.0)) return float4(0, 0, 0, 0);
-    return layeredSample(galaxySprite, uv, galaxyC.w, true);
+    return layeredSampleGalaxy(uv, galaxyC.w);
 }
 
 float3 spatialStarCell(
@@ -244,8 +251,8 @@ float3 spatialStarLayer(int index, float3 direction, float emissionAlpha)
 float3 layeredColor(float3 direction)
 {
     float3 color = palette[0].rgb;
-    float emissionAlpha = layeredSample(mainEmission, layeredUv(direction, 1), 1.0, false).a;
-    [loop] for (int orderIndex = 0; orderIndex < 8; ++orderIndex)
+    float emissionAlpha = layeredSampleArray(1, layeredUv(direction, 1), 1.0, false).a;
+    [loop] for (int orderIndex = 0; orderIndex < 16; ++orderIndex)
     {
         int id = layeredOrder[orderIndex / 4][orderIndex % 4];
         if (id == 0)
@@ -263,11 +270,7 @@ float3 layeredColor(float3 direction)
             if (a.w < 0.5) continue;
             float2 uv = layeredUv(direction, index);
             bool additive = layeredB[index].w > 0.5;
-            float4 layer;
-            if (index == 0) layer = layeredSample(farHaze, uv, a.y, additive);
-            else if (index == 1) layer = layeredSample(mainEmission, uv, a.y, additive);
-            else if (index == 2) layer = layeredSample(dust, uv, a.y, additive);
-            else layer = layeredSample(nearFilaments, uv, a.y, additive);
+            float4 layer = layeredSampleArray(index, uv, a.y, additive);
             color = over(color, layer);
         }
     }
@@ -289,12 +292,15 @@ float4 PSMain(VertexOutput input) : SV_TARGET
     float2 uvDy = ddy(uv);
     uvDx.x = frac(uvDx.x + 0.5) - 0.5;
     uvDy.x = frac(uvDy.x + 0.5) - 0.5;
-    color = panorama.SampleGrad(linearSampler, uv, uvDx, uvDy).rgb;
+    float2 backgroundUv = uv * textureUv[0].xy + textureUv[0].zw;
+    color = panoramas.SampleGrad(
+        linearSampler, float3(backgroundUv, 0),
+        uvDx * textureUv[0].xy, uvDy * textureUv[0].xy).rgb;
     float4 cyan = textureNebulaLayer(
-        nebula0, direction, float3(0.15, 0.05, -1.0), 0.85,
+        1, textureUv[1], direction, float3(0.15, 0.05, -1.0), 0.85,
         timeSeconds * TAU / 720.0, 0.12) * nebulaEnabled.x;
     float4 violet = textureNebulaLayer(
-        nebula1, direction, float3(-0.70, 0.25, 0.65), 1.05,
+        2, textureUv[2], direction, float3(-0.70, 0.25, 0.65), 1.05,
         -timeSeconds * TAU / 1080.0, 0.10) * nebulaEnabled.y;
     color = over(over(color, cyan), violet);
     return finishColor(color);

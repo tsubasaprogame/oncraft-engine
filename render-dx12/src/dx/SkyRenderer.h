@@ -42,6 +42,7 @@ public:
         long long tick);
 
     int skyTextureCount() const;
+    int skyArraySlices() const;
 
 private:
     struct Impl;

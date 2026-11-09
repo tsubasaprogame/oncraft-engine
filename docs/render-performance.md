@@ -75,6 +75,21 @@ The final completed visibility sample contained 49 LOD0, 631 LOD1 and 396 impost
 
 `python render-dx12/tests/gpu_lod_stress.py` checks LOD-off compatibility, representation accounting, triangle reduction and a 240-frame camera-distance soak across both hysteresis bands. The soak observed all three representations with zero per-frame accounting/readback failures. Near and far inspection captures are saved as `render-dx12/build/lod-motion-near.png` and `render-dx12/build/lod-motion-far.png`.
 
+## Twelve-layer texture-array sky
+
+The DX12 sky now accepts up to 12 independent panorama records plus one galaxy and three star layers: 16 depth-sorted composition objects in one fullscreen draw. The four source panoramas are uploaded as a 12-slice `Texture2DArray`; additional slices reuse those sources cyclically while their depth, drift, rotation, opacity and blend remain independent. The default four-layer profile retains its previous composition order and image. OpenGL parity was verified for that default profile; custom 12-layer rendering is currently a DX12 verification path.
+
+Two separate 10-second measurements were taken after a 2-second warmup on the same RX 9070 XT, Debug build, 1920 × 1080, disabled VSync and sky-only scene. They are **single runs, not medians**:
+
+| Profile | Measured frames | Average FPS | GPU sky, ms | GPU total, ms |
+|---|---:|---:|---:|---:|
+| Default four panoramas | 10095 | 1009.422 | 0.665 | 0.691 |
+| Custom twelve panoramas | 9148 | 914.729 | 0.778 | 0.804 |
+
+The eight additional panoramas cost about 0.113 ms of GPU sky time in this pair of runs. This is a measured cost, not a claim that extra layers are free or that the FPS difference generalizes to another scene.
+
+`python render-dx12/tests/sky_array_stress.py` verifies a real custom 12-layer capture, all 16 composition objects and 12 uploaded slices. Default layered OpenGL/DX12 mean absolute RGB difference was `[0.015, 0.024, 0.028]`; texture mode difference was `[0.021, 0.022, 0.023]`. Motion invariants passed, including byte-identical frozen frames and stronger near-layer parallax. Star-motion stability also passed with relative bright-pixel range 0.040127 and zero halo artifacts.
+
 ## Earlier foundation baselines
 
 The following 1280 × 720, 600-frame runs predate GPU timestamps, p99 and warmup exclusion. They are retained only as frame-scheduling history and must not be compared directly with the table above.
@@ -95,10 +110,13 @@ python render-dx12/tests/render_smoke.py
 python render-dx12/tests/gpu_occlusion_stress.py
 python render-dx12/tests/gpu_lod_stress.py
 python render-dx12/tests/star_motion_stability.py
+python render-dx12/tests/layered_motion_invariants.py
+python render-dx12/tests/sky_array_stress.py
 python render-dx12/tests/sky_visual_compare.py --mode layered --pipeline gpu --label gpu-profiler
+python render-dx12/tests/sky_visual_compare.py --mode texture --pipeline gpu --label gpu-profiler-texture
 render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene stress --stress-count 2000 --frames 1200 --pipeline gpu --gpu-occlusion on --benchmark-output render-dx12/build/gpu-profiler-dense-1200.json --no-audio
 ```
 
 ## Next performance work
 
-The next implementation can add a 12-layer texture-array sky and meshlets without changing the snapshot or visibility contracts. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.
+The next implementation can add a real 100K-triangle planet and meshlets without changing the snapshot or visibility contracts. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.

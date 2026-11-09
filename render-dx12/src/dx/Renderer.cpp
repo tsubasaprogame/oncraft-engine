@@ -497,13 +497,17 @@ struct Renderer::Impl {
         FILE* features = nullptr;
         fopen_s(&features, "render-dx12/build/render-features.txt", "w");
         if (features) {
-            const bool layeredReady = skyOptions.mode == SkyMode::Layered && sky.skyTextureCount() == 5;
-            const bool textureReady = skyOptions.mode == SkyMode::Texture && sky.skyTextureCount() == 3;
+            const bool layeredReady = skyOptions.mode == SkyMode::Layered
+                && sky.skyTextureCount() == 5 && sky.skyArraySlices() == 12;
+            const bool textureReady = skyOptions.mode == SkyMode::Texture
+                && sky.skyTextureCount() == 3 && sky.skyArraySlices() == 12;
             if (skyOptions.skyEnabled && (layeredReady || textureReady)) {
                 const char* modeName = skyOptions.mode == SkyMode::Layered ? "LAYERED" : "TEXTURE";
-                fprintf(features, "BACKGROUND OK mode=%s textures=%d\n", modeName, sky.skyTextureCount());
+                fprintf(features, "BACKGROUND OK mode=%s textures=%d slices=%d\n",
+                    modeName, sky.skyTextureCount(), sky.skyArraySlices());
             } else {
-                fprintf(features, "BACKGROUND DISABLED textures=%d\n", sky.skyTextureCount());
+                fprintf(features, "BACKGROUND DISABLED textures=%d slices=%d\n",
+                    sky.skyTextureCount(), sky.skyArraySlices());
             }
             fprintf(features, overlay.ready() ? "OVERLAY OK\n" : "OVERLAY DISABLED\n");
             fprintf(features, "PRESENT MODE tearing=%d\n", allowTearing ? 1 : 0);

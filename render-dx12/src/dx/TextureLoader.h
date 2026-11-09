@@ -24,3 +24,7 @@ GpuTexture uploadWicTexture(
     ID3D12Device* device,
     ID3D12GraphicsCommandList* commandList,
     const DecodedImage& image);
+GpuTexture uploadWicTextureArray(
+    ID3D12Device* device,
+    ID3D12GraphicsCommandList* commandList,
+    const std::vector<DecodedImage>& images);

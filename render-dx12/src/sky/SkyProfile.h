@@ -9,8 +9,9 @@
 #include <string_view>
 #include <vector>
 
-constexpr size_t kMaxNebulaLayers = 4;
+constexpr size_t kMaxNebulaLayers = 12;
 constexpr size_t kMaxStarLayers = 3;
+constexpr size_t kMaxSkyCompositionObjects = 1 + kMaxStarLayers + kMaxNebulaLayers;
 
 enum class SkyQuality { High, Lite };
 
@@ -68,7 +69,7 @@ struct LayeredSkySettings {
     LayeredSkySettings();
 };
 
-std::array<int, 8> layeredCompositionOrder(const LayeredSkySettings& settings);
+std::array<int, kMaxSkyCompositionObjects> layeredCompositionOrder(const LayeredSkySettings& settings);
 
 struct SkyProfile {
     int version = 1;

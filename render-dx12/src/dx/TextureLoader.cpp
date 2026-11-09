@@ -137,3 +137,82 @@ GpuTexture uploadWicTexture(
     commandList->ResourceBarrier(1, &barrier);
     return texture;
 }
+
+GpuTexture uploadWicTextureArray(
+    ID3D12Device* device,
+    ID3D12GraphicsCommandList* commandList,
+    const std::vector<DecodedImage>& images) {
+    if (images.empty() || images.size() > UINT16_MAX) {
+        throw std::invalid_argument("Texture array must contain between 1 and 65535 images");
+    }
+    const auto width = images.front().width;
+    const auto height = images.front().height;
+    if (width == 0 || height == 0) throw std::invalid_argument("Texture array images must be nonempty");
+    const auto expectedBytes = static_cast<std::size_t>(width) * height * 4;
+    for (const auto& image : images) {
+        if (image.width != width || image.height != height || image.rgba.size() != expectedBytes) {
+            throw std::invalid_argument("Texture array images must have identical dimensions and RGBA8 data");
+        }
+    }
+
+    D3D12_RESOURCE_DESC description = {};
+    description.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    description.Width = width;
+    description.Height = height;
+    description.DepthOrArraySize = static_cast<UINT16>(images.size());
+    description.MipLevels = 1;
+    description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.SampleDesc.Count = 1;
+
+    GpuTexture texture;
+    const auto defaultHeap = heapProperties(D3D12_HEAP_TYPE_DEFAULT);
+    check(device->CreateCommittedResource(
+        &defaultHeap, D3D12_HEAP_FLAG_NONE, &description, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&texture.resource)), "Create GPU texture array");
+
+    const UINT sliceCount = static_cast<UINT>(images.size());
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(sliceCount);
+    std::vector<UINT> rowCounts(sliceCount);
+    std::vector<UINT64> rowBytes(sliceCount);
+    UINT64 totalBytes = 0;
+    device->GetCopyableFootprints(
+        &description, 0, sliceCount, 0, footprints.data(), rowCounts.data(), rowBytes.data(), &totalBytes);
+    texture.upload = createUploadBuffer(device, totalBytes);
+    void* mapped = nullptr;
+    const D3D12_RANGE readRange = {0, 0};
+    check(texture.upload->Map(0, &readRange, &mapped), "Map texture array upload");
+    auto* mappedBytes = static_cast<std::uint8_t*>(mapped);
+    const UINT sourceStride = width * 4;
+    for (UINT slice = 0; slice < sliceCount; ++slice) {
+        auto* destination = mappedBytes + footprints[slice].Offset;
+        const auto& image = images[slice];
+        for (UINT row = 0; row < rowCounts[slice]; ++row) {
+            std::memcpy(
+                destination + static_cast<std::size_t>(row) * footprints[slice].Footprint.RowPitch,
+                image.rgba.data() + static_cast<std::size_t>(row) * sourceStride,
+                sourceStride);
+        }
+    }
+    texture.upload->Unmap(0, nullptr);
+
+    for (UINT slice = 0; slice < sliceCount; ++slice) {
+        D3D12_TEXTURE_COPY_LOCATION target = {};
+        target.pResource = texture.resource.Get();
+        target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        target.SubresourceIndex = slice; // One mip level: array slice and subresource index coincide.
+        D3D12_TEXTURE_COPY_LOCATION source = {};
+        source.pResource = texture.upload.Get();
+        source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        source.PlacedFootprint = footprints[slice];
+        commandList->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+    }
+
+    D3D12_RESOURCE_BARRIER barrier = {};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = texture.resource.Get();
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    commandList->ResourceBarrier(1, &barrier);
+    return texture;
+}

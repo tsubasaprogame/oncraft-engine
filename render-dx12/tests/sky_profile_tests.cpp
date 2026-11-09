@@ -1,5 +1,6 @@
 #include "sky/SkyProfile.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -40,8 +41,29 @@ int main() {
         expect(defaults.layeredSky.layers.size() == 4, "default layered panoramas");
         expect(defaults.layeredSky.stars.size() == 3, "default layered stars");
         expect(defaults.layeredSky.galaxy.enabled, "default layered galaxy");
+
+        std::ostringstream twelveLayerJson;
+        twelveLayerJson << R"({"version":1,"layeredSky":{"layers":[)";
+        for (int index = 0; index < 12; ++index) {
+            if (index != 0) twelveLayerJson << ',';
+            twelveLayerJson << "{\"depth\":" << (12 - index) * 50 << '}';
+        }
+        twelveLayerJson << "]}}";
+        const auto twelveLayers = parseSkyProfile(twelveLayerJson.str());
+        expect(twelveLayers.layeredSky.layers.size() == 12, "twelve layered panoramas are retained");
+        const auto twelveLayerOrder = layeredCompositionOrder(twelveLayers.layeredSky);
+        const std::array<int, 16> expectedTwelveLayerOrder{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3};
+        expect(
+            twelveLayerOrder.size() == expectedTwelveLayerOrder.size()
+                && std::equal(twelveLayerOrder.begin(), twelveLayerOrder.end(), expectedTwelveLayerOrder.begin()),
+            "twelve panoramas, galaxy and three star layers share one composition order");
+
         const auto order = layeredCompositionOrder(defaults.layeredSky);
-        expect((order == std::array<int, 8>{0, 1, 4, 2, 5, 6, 3, 7}), "layered composition order");
+        const std::array<int, 16> expectedDefaultOrder{0, 1, 4, 2, 5, 6, 3, 7, -1, -1, -1, -1, -1, -1, -1, -1};
+        expect(
+            order.size() == expectedDefaultOrder.size()
+                && std::equal(order.begin(), order.end(), expectedDefaultOrder.begin()),
+            "default layered composition preserves eight-object order");
         expect(defaults.layeredSky.layers.size() == 4, "default layered panoramas");
         expect(defaults.layeredSky.layers[0].depth == 12.0f, "default haze depth");
         expect(defaults.layeredSky.layers[1].blend == LayeredBlend::Additive, "default emission blend");

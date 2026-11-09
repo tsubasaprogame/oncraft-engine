@@ -153,7 +153,7 @@ LayeredSkySettings parseLayeredSky(const Json& root) {
         size_t index = 0;
         for (const auto& child : json["layers"]) {
             if (index == kMaxNebulaLayers) break;
-            const auto& base = defaults.layers[index];
+            const auto& base = defaults.layers[index % defaults.layers.size()];
             LayeredPanorama layer;
             layer.enabled = strictBoolean(child, "enabled", base.enabled);
             layer.depth = strictNumber(child, "depth", base.depth, 0.01f, 1000.0f);
@@ -248,7 +248,7 @@ LayeredSkySettings::LayeredSkySettings()
     } {
 }
 
-std::array<int, 8> layeredCompositionOrder(const LayeredSkySettings& settings) {
+std::array<int, kMaxSkyCompositionObjects> layeredCompositionOrder(const LayeredSkySettings& settings) {
     std::vector<std::pair<int, float>> objects;
     if (settings.galaxy.enabled) objects.emplace_back(0, settings.galaxy.depth);
     for (size_t index = 0; index < std::min(settings.stars.size(), kMaxStarLayers); ++index) {
@@ -260,7 +260,7 @@ std::array<int, 8> layeredCompositionOrder(const LayeredSkySettings& settings) {
     std::sort(objects.begin(), objects.end(), [](const auto& left, const auto& right) {
         return left.second > right.second;
     });
-    std::array<int, 8> order{};
+    std::array<int, kMaxSkyCompositionObjects> order{};
     order.fill(-1);
     for (size_t index = 0; index < objects.size(); ++index) order[index] = objects[index].first;
     return order;

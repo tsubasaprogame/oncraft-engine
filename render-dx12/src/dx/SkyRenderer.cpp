@@ -101,6 +101,36 @@ XMFLOAT4 paletteColor(unsigned color) {
     return {colorChannel(color, 16), colorChannel(color, 8), colorChannel(color, 0), 0.0f};
 }
 
+DecodedImage fitToCanvas(
+    const DecodedImage& source,
+    std::uint32_t width,
+    std::uint32_t height,
+    XMFLOAT4& uvTransform) {
+    if (source.width > width || source.height > height || width == 0 || height == 0) {
+        throw std::invalid_argument("Sky array canvas must contain every source image");
+    }
+    const auto offsetX = (width - source.width) / 2;
+    const auto offsetY = (height - source.height) / 2;
+    uvTransform = {
+        static_cast<float>(source.width) / width,
+        static_cast<float>(source.height) / height,
+        static_cast<float>(offsetX) / width,
+        static_cast<float>(offsetY) / height,
+    };
+    if (source.width == width && source.height == height) return source;
+    DecodedImage result;
+    result.width = width;
+    result.height = height;
+    result.rgba.assign(static_cast<std::size_t>(width) * height * 4, 0);
+    for (std::uint32_t row = 0; row < source.height; ++row) {
+        std::memcpy(
+            result.rgba.data() + (static_cast<std::size_t>(row + offsetY) * width + offsetX) * 4,
+            source.rgba.data() + static_cast<std::size_t>(row) * source.width * 4,
+            static_cast<std::size_t>(source.width) * 4);
+    }
+    return result;
+}
+
 struct SkyConstants {
     XMFLOAT4X4 inverseViewProjection;
     float brightness = 1;
@@ -129,15 +159,17 @@ struct SkyConstants {
     float layeredPadding = 0;
     XMFLOAT4 layeredA[kMaxNebulaLayers] = {};
     XMFLOAT4 layeredB[kMaxNebulaLayers] = {};
-    DirectX::XMINT4 layeredOrder[2] = {};
+    DirectX::XMINT4 layeredOrder[kMaxSkyCompositionObjects / 4] = {};
+    XMFLOAT4 textureUv[3] = {};
 };
-static_assert(sizeof(SkyConstants) == 640, "Sky constant buffer must match HLSL packing");
+static_assert(sizeof(SkyConstants) == 976, "Sky constant buffer must match HLSL packing");
 }
 
 struct SkyRenderer::Impl {
     ID3D12Device* device = nullptr;
     SkyOptions options;
     int textureCount = 0;
+    int arraySlices = 0;
     bool backgroundLoaded = false;
     bool nebula0Loaded = false;
     bool nebula1Loaded = false;
@@ -150,11 +182,9 @@ struct SkyRenderer::Impl {
     ComPtr<ID3D12PipelineState> skyPipeline;
     ComPtr<ID3D12DescriptorHeap> skyDescriptors;
     ComPtr<ID3D12Resource> skyConstants[kFrameCount];
-    GpuTexture background;
-    GpuTexture nebula0;
-    GpuTexture nebula1;
-    GpuTexture nebula2;
+    GpuTexture panoramaArray;
     GpuTexture galaxyTexture;
+    XMFLOAT4 textureUvTransforms[3] = {{1, 1, 0, 0}, {1, 1, 0, 0}, {1, 1, 0, 0}};
 
     DecodedImage loadImage(const std::filesystem::path& path, bool& loaded, bool transparentFallback) {
         try {
@@ -172,7 +202,7 @@ struct SkyRenderer::Impl {
     void initializeSkyRoot() {
         D3D12_DESCRIPTOR_RANGE range = {};
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        range.NumDescriptors = 5;
+        range.NumDescriptors = 2;
         range.BaseShaderRegister = 0;
         range.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
         D3D12_ROOT_PARAMETER parameters[2] = {};
@@ -235,27 +265,33 @@ struct SkyRenderer::Impl {
         check(device->CreateCommandList(
             0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
             IID_PPV_ARGS(&list)), "Create texture command list");
+        std::vector<DecodedImage> images(kMaxNebulaLayers);
         if (options.mode == SkyMode::Layered) {
-            background = uploadWicTexture(device, list.Get(), loadImage(
-                root / "layered" / "far-haze.png", backgroundLoaded, false));
-            nebula0 = uploadWicTexture(device, list.Get(), loadImage(
-                root / "layered" / "main-emission.png", nebula0Loaded, false));
-            nebula1 = uploadWicTexture(device, list.Get(), loadImage(
-                root / "layered" / "dust.png", nebula1Loaded, false));
-            nebula2 = uploadWicTexture(device, list.Get(), loadImage(
-                root / "layered" / "near-filaments.png", nebula2Loaded, false));
+            images[0] = loadImage(root / "layered" / "far-haze.png", backgroundLoaded, false);
+            images[1] = loadImage(root / "layered" / "main-emission.png", nebula0Loaded, false);
+            images[2] = loadImage(root / "layered" / "dust.png", nebula1Loaded, false);
+            images[3] = loadImage(root / "layered" / "near-filaments.png", nebula2Loaded, false);
+            for (size_t index = 4; index < images.size(); ++index) images[index] = images[index % 4];
             galaxyTexture = uploadWicTexture(device, list.Get(), loadImage(
                 root / "layered" / "galaxy.png", galaxyLoaded, true));
         } else {
-            background = uploadWicTexture(
-                device, list.Get(), loadImage(root / "space-panorama.png", backgroundLoaded, false));
-            nebula0 = uploadWicTexture(
-                device, list.Get(), loadImage(root / "nebula-cyan.png", nebula0Loaded, true));
-            nebula1 = uploadWicTexture(
-                device, list.Get(), loadImage(root / "nebula-violet.png", nebula1Loaded, true));
-            nebula2 = uploadWicTexture(device, list.Get(), solidImage(0, 0, 0, 0));
+            images[0] = loadImage(root / "space-panorama.png", backgroundLoaded, false);
+            images[1] = loadImage(root / "nebula-cyan.png", nebula0Loaded, true);
+            images[2] = loadImage(root / "nebula-violet.png", nebula1Loaded, true);
+            const auto canvasWidth = std::max({images[0].width, images[1].width, images[2].width});
+            const auto canvasHeight = std::max({images[0].height, images[1].height, images[2].height});
+            for (size_t index = 0; index < 3; ++index) {
+                images[index] = fitToCanvas(images[index], canvasWidth, canvasHeight, textureUvTransforms[index]);
+            }
+            DecodedImage transparent;
+            transparent.width = canvasWidth;
+            transparent.height = canvasHeight;
+            transparent.rgba.assign(static_cast<std::size_t>(canvasWidth) * canvasHeight * 4, 0);
+            for (size_t index = 3; index < images.size(); ++index) images[index] = transparent;
             galaxyTexture = uploadWicTexture(device, list.Get(), solidImage(0, 0, 0, 0));
         }
+        panoramaArray = uploadWicTextureArray(device, list.Get(), images);
+        arraySlices = static_cast<int>(images.size());
         check(list->Close(), "Close texture command list");
         ID3D12CommandList* lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
@@ -269,34 +305,32 @@ struct SkyRenderer::Impl {
             WaitForSingleObject(event, INFINITE);
         }
         CloseHandle(event);
-        background.upload.Reset();
-        nebula0.upload.Reset();
-        nebula1.upload.Reset();
-        nebula2.upload.Reset();
+        panoramaArray.upload.Reset();
         galaxyTexture.upload.Reset();
     }
 
     void initializeTextureDescriptors() {
         D3D12_DESCRIPTOR_HEAP_DESC heap = {};
         heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        heap.NumDescriptors = 5;
+        heap.NumDescriptors = 2;
         heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         check(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&skyDescriptors)), "Create sky SRV heap");
         const UINT stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         auto handle = skyDescriptors->GetCPUDescriptorHandleForHeapStart();
-        ID3D12Resource* textures[] = {
-            background.resource.Get(), nebula0.resource.Get(), nebula1.resource.Get(),
-            nebula2.resource.Get(), galaxyTexture.resource.Get(),
-        };
-        for (ID3D12Resource* texture : textures) {
-            D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
-            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            view.Texture2D.MipLevels = 1;
-            device->CreateShaderResourceView(texture, &view, handle);
-            handle.ptr += stride;
-        }
+        D3D12_SHADER_RESOURCE_VIEW_DESC arrayView = {};
+        arrayView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        arrayView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        arrayView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        arrayView.Texture2DArray.MipLevels = 1;
+        arrayView.Texture2DArray.ArraySize = static_cast<UINT>(arraySlices);
+        device->CreateShaderResourceView(panoramaArray.resource.Get(), &arrayView, handle);
+        handle.ptr += stride;
+        D3D12_SHADER_RESOURCE_VIEW_DESC galaxyView = {};
+        galaxyView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        galaxyView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        galaxyView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        galaxyView.Texture2D.MipLevels = 1;
+        device->CreateShaderResourceView(galaxyTexture.resource.Get(), &galaxyView, handle);
     }
 
     void initializeSky(ID3D12CommandQueue* queue, const std::filesystem::path& root) {
@@ -405,6 +439,7 @@ struct SkyRenderer::Impl {
         constants.quality = options.quality == SkyQuality::Lite ? 1 : 0;
         constants.nebulaEnabled[0] = nebula0Loaded ? 1.0f : 0.0f;
         constants.nebulaEnabled[1] = nebula1Loaded ? 1.0f : 0.0f;
+        for (size_t index = 0; index < 3; ++index) constants.textureUv[index] = textureUvTransforms[index];
         if (layered) packProfile(constants, profile);
         writeBuffer(skyConstants[frameIndex].Get(), &constants, sizeof(constants));
         list->SetPipelineState(skyPipeline.Get());
@@ -437,3 +472,4 @@ void SkyRenderer::drawSky(
     impl_->drawSky(list, frame, camera, target, aspect, tick);
 }
 int SkyRenderer::skyTextureCount() const { return impl_->textureCount; }
+int SkyRenderer::skyArraySlices() const { return impl_->arraySlices; }

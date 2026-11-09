@@ -105,7 +105,7 @@ if abs(timed_data["average_frame_ms"] - wall_frame_ms) / wall_frame_ms > 0.05:
     print(f"render_smoke: FAIL: frame time excludes work outside Renderer: {timed_data}")
     sys.exit(1)
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
-if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
+if "BACKGROUND OK mode=LAYERED textures=5 slices=12" not in feature_text:
     print(f"render_smoke: FAIL: default layered background unavailable: {feature_text}")
     sys.exit(1)
 if "FRAME SCHEDULING slots=2 wait_after_present=0" not in feature_text:
@@ -117,13 +117,13 @@ if "MESH STORAGE heap=DEFAULT" not in feature_text:
 
 run(["--demo", "--frames", "2", "--sky-mode", "texture", "--no-audio"])
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
-if "BACKGROUND OK mode=TEXTURE textures=3" not in feature_text:
+if "BACKGROUND OK mode=TEXTURE textures=3 slices=12" not in feature_text:
     print(f"render_smoke: FAIL: texture background unavailable: {feature_text}")
     sys.exit(1)
 
 run(["--demo", "--frames", "2", "--sky-mode", "layered", "--no-audio"])
 feature_text = features.read_text(encoding="utf-8") if features.exists() else ""
-if "BACKGROUND OK mode=LAYERED textures=5" not in feature_text:
+if "BACKGROUND OK mode=LAYERED textures=5 slices=12" not in feature_text:
     print(f"render_smoke: FAIL: layered background unavailable: {feature_text}")
     sys.exit(1)
 
