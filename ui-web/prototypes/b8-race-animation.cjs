@@ -178,6 +178,17 @@
         canvas.className = 'b8-race-animation-canvas'
         canvas.setAttribute('aria-hidden', 'true')
         frame.appendChild(canvas)
+        const target = canvas
+        target.addEventListener('webglcontextlost', event => {
+          event.preventDefault()
+          if (canvas !== target || destroyed) return
+          lastError = 'B8 WebGL context lost'
+          stop()
+        })
+        target.addEventListener('webglcontextrestored', () => {
+          if (destroyed || (canvas && canvas !== target)) return
+          sync()
+        })
         renderer = rendererApi.create({ canvas, onError: error => { lastError = String(error) } })
         dirty = true
         collect()
