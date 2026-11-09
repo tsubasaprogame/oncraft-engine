@@ -22,7 +22,17 @@ for race, title, variants in RACES:
             with Image.open(path) as image:
                 assert image.size == (1024, 1536), (path, image.size)
                 assert image.mode == "RGBA", (path, image.mode)
-                assert image.getchannel("A").getextrema()[0] == 0, f"no transparency: {path}"
+                alpha = image.getchannel("A")
+                assert alpha.getextrema()[0] == 0, f"no transparency: {path}"
+                if view != "front":
+                    padding = 32
+                    borders = (
+                        alpha.crop((0, 0, padding, 1536)),
+                        alpha.crop((1024 - padding, 0, 1024, 1536)),
+                        alpha.crop((0, 0, 1024, padding)),
+                        alpha.crop((0, 1536 - padding, 1024, 1536)),
+                    )
+                    assert all(border.getextrema()[1] == 0 for border in borders), f"clipped view: {path}"
             entries.append({"race": race, "variant": variant, "view": view, "path": relative, "width": 1024, "height": 1536, "anatomy": note})
 (ROOT / "manifest.json").write_text(json.dumps({"version": 1, "runtime": False, "references": entries}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 TILE_W, TILE_H, HEADER = 256, 420, 46
