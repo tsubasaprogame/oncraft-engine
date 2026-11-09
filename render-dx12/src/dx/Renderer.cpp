@@ -7,7 +7,7 @@
 #include <cstring>
 #include <d3d12.h>
 #include <d3dcompiler.h>
-#include <dxgi1_4.h>
+#include <dxgi1_5.h>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -196,6 +196,8 @@ struct Renderer::Impl {
     ComPtr<ID3D12Device> device;
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<IDXGISwapChain3> swapChain;
+    UINT swapChainFlags = 0;
+    bool allowTearing = false;
     ComPtr<ID3D12DescriptorHeap> rtvHeap;
     ComPtr<ID3D12DescriptorHeap> dsvHeap;
     ComPtr<ID3D12Resource> backBuffers[kFrameCount];
@@ -305,7 +307,8 @@ struct Renderer::Impl {
         description.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
         description.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         description.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
-        description.RasterizerState.FrontCounterClockwise = TRUE;
+        // Match the outward-facing sphere/ship triangles with the top-left D3D viewport.
+        description.RasterizerState.FrontCounterClockwise = FALSE;
         description.RasterizerState.DepthClipEnable = TRUE;
         description.DepthStencilState.DepthEnable = TRUE;
         description.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
@@ -328,6 +331,15 @@ struct Renderer::Impl {
 #endif
         ComPtr<IDXGIFactory4> factory;
         check(CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&factory)), "Create DXGI factory");
+        ComPtr<IDXGIFactory5> factory5;
+        BOOL tearingSupported = FALSE;
+        if (SUCCEEDED(factory.As(&factory5)) &&
+            SUCCEEDED(factory5->CheckFeatureSupport(
+                DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearingSupported, sizeof(tearingSupported))) &&
+            tearingSupported) {
+            allowTearing = true;
+            swapChainFlags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
         check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), "Create D3D12 device");
 
         D3D12_COMMAND_QUEUE_DESC queueDescription = {};
@@ -342,6 +354,7 @@ struct Renderer::Impl {
         swapDescription.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         swapDescription.BufferCount = kFrameCount;
         swapDescription.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        swapDescription.Flags = swapChainFlags;
         ComPtr<IDXGISwapChain1> swapChain1;
         check(factory->CreateSwapChainForHwnd(queue.Get(), window, &swapDescription, nullptr, nullptr, &swapChain1),
               "Create swap chain");
@@ -389,12 +402,16 @@ struct Renderer::Impl {
         FILE* features = nullptr;
         fopen_s(&features, "render-dx12/build/render-features.txt", "w");
         if (features) {
-            if (skyOptions.skyEnabled && sky.skyTextureCount() == 3) {
-                fprintf(features, "BACKGROUND OK textures=3\n");
+            const bool layeredReady = skyOptions.mode == SkyMode::Layered && sky.skyTextureCount() == 5;
+            const bool textureReady = skyOptions.mode == SkyMode::Texture && sky.skyTextureCount() == 3;
+            if (skyOptions.skyEnabled && (layeredReady || textureReady)) {
+                const char* modeName = skyOptions.mode == SkyMode::Layered ? "LAYERED" : "TEXTURE";
+                fprintf(features, "BACKGROUND OK mode=%s textures=%d\n", modeName, sky.skyTextureCount());
             } else {
                 fprintf(features, "BACKGROUND DISABLED textures=%d\n", sky.skyTextureCount());
             }
             fprintf(features, overlay.ready() ? "OVERLAY OK\n" : "OVERLAY DISABLED\n");
+            fprintf(features, "PRESENT MODE tearing=%d\n", allowTearing ? 1 : 0);
             fclose(features);
         }
     }
@@ -409,7 +426,7 @@ struct Renderer::Impl {
         depthBuffer.Reset();
         check(swapChain->ResizeBuffers(
                   kFrameCount, static_cast<UINT>(width), static_cast<UINT>(height),
-                  DXGI_FORMAT_R8G8B8A8_UNORM, 0),
+                  DXGI_FORMAT_R8G8B8A8_UNORM, swapChainFlags),
               "Resize swap chain");
         createRenderTargets();
         overlay.resize(width, height);
@@ -536,7 +553,8 @@ struct Renderer::Impl {
         check(commandList->Close(), "Close command list");
         ID3D12CommandList* lists[] = {commandList.Get()};
         queue->ExecuteCommandLists(1, lists);
-        check(swapChain->Present(vsync ? 1 : 0, 0), "Present");
+        const UINT presentFlags = !vsync && allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+        check(swapChain->Present(vsync ? 1 : 0, presentFlags), "Present");
         waitForGpu();
         frameIndex = swapChain->GetCurrentBackBufferIndex();
         return instanceCount;

@@ -175,7 +175,7 @@ export const createDefaultInterfaceDocument = (): InterfaceDocumentV1 => ({
         panelItem('space-hud', 'space.hud', 0, 12, 24, 2),
         commandItem('space-map', 'space.map', 'space-hud', 0, 13),
         commandItem('space-autopilot', 'space.autopilot', 'space-hud', 3, 13),
-        commandItem('space-end-turn', 'space.endTurn', 'space-hud', 15, 13, 4, 1),
+        commandItem('space-end-turn', 'space.endTurn', 'space-hud', 15, 13, 4, 1, true),
         ...boundCommands('space-weapon-slot', 'space.weaponSlot', 'slot', [0, 1, 2, 3, 4], 'space-weapons', 4, 14, 3, 1, 5),
         commandItem('space-weapons-assign-all', 'space.weaponAssignAll', 'space-weapons', 4, 15, 4, 1),
         commandItem('space-weapons-assign-unassigned', 'space.weaponAssignUnassigned', 'space-weapons', 8, 15, 4, 1),

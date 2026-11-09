@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Dispatch, GameState, TargetId } from '../types'
-import { BottomHud } from './BottomHud'
 import { targetsForSystem } from '../data/demo'
 import { ContextActions } from './space/ContextActions'
 import { Radar } from './space/Radar'
@@ -47,10 +46,10 @@ export function SpaceScreen({
     return <WeaponRail weapons={state.weapons} activeSlot={activeSlot} selectedTarget={state.selectedTargetId} targets={targets} targetHull={state.targetHull} onSelect={setActiveSlot} dispatch={dispatch} externalCommands />
   }
   if (variant === 'hud') {
-    // Разметка одна с городом — см. `hud/BottomHudSlots`. Без командной
-    // строки и без действий хода: в сцене их рисует `ContextActions`,
-    // иначе кнопки дублируются и перестают быть уникальными.
-    return <BottomHud state={state} dispatch={dispatch} variant="space-status" externalCommands />
+    // Полоса `space.hud` больше не рисует статус корабля: его показывает
+    // панель раскладки `hud.bottom`. Иначе на экране два одинаковых
+    // `bottom-hud` и дублирующиеся доступные имена кнопок.
+    return null
   }
 
   const select = (targetId: TargetId) => dispatch({ type: 'target/select', targetId })

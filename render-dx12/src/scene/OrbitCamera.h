@@ -6,6 +6,7 @@ class OrbitCamera {
 public:
     float yaw = 0.6f;
     float distance = 70.0f;
+    float heightFactor = 0.7f;
 
     void rotate(float delta);
     void zoom(float delta);

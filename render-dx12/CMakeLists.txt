@@ -25,6 +25,8 @@ add_executable(oncraft-render-dx12 WIN32
     src/dx/Renderer.cpp
     src/dx/TextureLoader.cpp
     src/dx/SkyRenderer.cpp
+    src/sky/SkyProfile.cpp
+    src/sky/SkyProfileStore.cpp
     src/dx/OverlayRenderer.cpp
     src/input/GameInput.cpp
     src/presentation/CombatPresentation.cpp
@@ -99,4 +101,10 @@ if(BUILD_TESTING)
     )
     target_link_libraries(oncraft-dx12-audio-tests PRIVATE xaudio2 ole32)
     add_test(NAME oncraft-dx12-audio-tests COMMAND oncraft-dx12-audio-tests)
+    add_executable(oncraft-dx12-sky-profile-tests
+        tests/sky_profile_tests.cpp
+        src/sky/SkyProfile.cpp
+        src/sky/SkyProfileStore.cpp
+    )
+    add_test(NAME oncraft-dx12-sky-profile-tests COMMAND oncraft-dx12-sky-profile-tests)
 endif()

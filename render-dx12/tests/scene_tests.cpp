@@ -137,6 +137,17 @@ void testCameraRoundTripAndZoomLimits() {
         expectNear(ground.y, 0.0, 0.001, "ground round-trip y");
         expectNear(ground.z, point.z, 0.001, "ground round-trip z");
     }
+    camera.heightFactor = 2.5f;
+    camera.distance = 40.0f;
+    expectNear(camera.position(target).y, 100.0, 1e-6, "configurable camera height");
+    DirectX::XMFLOAT2 elevatedScreen{};
+    expect(camera.worldToScreen(point, 1280, 720, target, elevatedScreen), "elevated point projection");
+    DirectX::XMFLOAT3 elevatedGround{};
+    expect(camera.screenToGround(elevatedScreen.x, elevatedScreen.y, 1280, 720, target, elevatedGround),
+           "elevated ground round-trip");
+    expectNear(elevatedGround.x, point.x, 0.001, "elevated ground x");
+    expectNear(elevatedGround.z, point.z, 0.001, "elevated ground z");
+
     DirectX::XMFLOAT3 ground{};
     expect(!camera.screenToGround(10.0, 10.0, 0, 720, target, ground),
            "invalid viewport must be rejected");
@@ -164,6 +175,7 @@ void testFullSnapshotJson() {
             "position": {"x": 1, "y": 2}, "heading": 90, "speed": 3,
             "hullHp": 180, "maxHullHp": 200, "shieldHp": 20, "maxShieldHp": 30,
             "shieldReductionPercent": 25,
+            "autopilotTarget": {"x": 120, "y": 240},
             "modules": [{"slotIndex": 2, "moduleId": "laser_mk1", "enabled": true, "energyAllocation": 100, "broken": true}],
             "weapons": [{"slotIndex": 2, "moduleId": "laser_mk1", "damage": 8, "range": 200, "initiative": 4, "damageType": "ENERGY"}]
         }],
@@ -190,6 +202,9 @@ void testFullSnapshotJson() {
     expect(snapshot.combat->lastShots[0].volleyIndex == 4, "combat shot must be decoded");
     expect(snapshot.ships[0].modules[0].broken, "module state must be decoded");
     expect(snapshot.ships[0].weapons[0].range == 200, "weapon must be decoded");
+    expect(snapshot.ships[0].autopilotTarget.has_value() &&
+           snapshot.ships[0].autopilotTarget->x == 120 && snapshot.ships[0].autopilotTarget->y == 240,
+           "autopilot target must be decoded");
     expect(snapshot.location.facilities[0].name == "Earth Spaceport", "facility must be decoded");
     expect(snapshot.location.pendingLanding.has_value(), "pending landing must be decoded");
     expect(snapshot.interaction.has_value(), "interaction must be decoded");

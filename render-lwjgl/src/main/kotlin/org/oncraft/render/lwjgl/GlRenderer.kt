@@ -148,7 +148,7 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             locationOverlay = LocationGlOverlay()
             interactionOverlay = InteractionGlOverlay()
             texturedModels = TexturedModelRenderer()
-            skyDome = SkyDomeRenderer.fromResources()
+            skyDome = SkyDomeRenderer.fromResources(skyOptions)
             modelLocation = uniformLocation(program, "uModel")
             normalMatrixLocation = uniformLocation(program, "uNormalMatrix")
             mvpLocation = uniformLocation(program, "uMvp")

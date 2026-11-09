@@ -87,7 +87,7 @@ describe('LayoutEditor library and selection', () => {
     await user.click(screen.getByRole('button', { name: 'Изменить размер' }))
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Ширина' }), { target: { value: '7' } })
 
-    await user.click(screen.getByRole('button', { name: 'Завершить ход Space' }))
+    await user.click(screen.getByRole('button', { name: 'Автопилот' }))
     expect(screen.getByRole('button', { name: 'Изменить размер' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('spinbutton', { name: 'Ширина' })).not.toBeInTheDocument()
 
@@ -191,11 +191,11 @@ describe('LayoutEditor resize rejection and resets', () => {
   it('rejects child-overflow resize with the exact reason and no document change', async () => {
     const initial = createDefaultInterfaceDocument()
     const hudCommands = initial.screens.space.items.filter((candidate) => (
-      ['space-map', 'space-autopilot', 'space-end-turn', 'space-weapons-toggle'].includes(candidate.id)
+      ['space-map', 'space-autopilot'].includes(candidate.id)
     ))
     for (const command of hudCommands) {
       command.parentId = 'space-hud'
-      command.width = 12
+      command.width = 24
     }
     const user = userEvent.setup()
     renderProbedEditor(initial)
@@ -203,7 +203,7 @@ describe('LayoutEditor resize rejection and resets', () => {
     const before = screen.getByTestId('layout-space').getAttribute('data-layout')
     await user.click(screen.getByRole('button', { name: 'Изменить размер' }))
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Ширина' }), { target: { value: '12' } })
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Высота' }), { target: { value: '3' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Высота' }), { target: { value: '2' } })
     await user.click(screen.getByRole('button', { name: 'Применить размер' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Размер недоступен: кнопки не помещаются в панель')
     expect(screen.getByTestId('layout-space').getAttribute('data-layout')).toBe(before)
