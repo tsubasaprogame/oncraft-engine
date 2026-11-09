@@ -14,6 +14,7 @@
       Object.freeze({
         ...palette.tokens,
         ...config.spaceTokens,
+        ...config.sceneTokens,
         ...config.hudTokens,
         ...config.hudMaterials[id],
       }),

@@ -87,3 +87,17 @@ test('appearance presets are complete distinct and independently selectable', ()
   assert.equal(signatures.size, Object.keys(config.palettes).length)
   for (const token of requiredMotion) assert.equal(typeof config.motionPresets.off.tokens[token], 'string', `off:${token}`)
 })
+
+test('scene depth tokens are complete and palette driven', () => {
+  for (const token of [
+    '--scene-city-haze', '--scene-city-vignette', '--scene-social-vignette',
+    '--scene-social-actor-filter', '--scene-social-layer-filter',
+    '--scene-star-dim', '--scene-star-bright', '--scene-planet-ocean-light',
+    '--scene-planet-ocean-mid', '--scene-planet-ocean-dark', '--scene-planet-land',
+    '--scene-planet-atmosphere', '--scene-planet-cloud', '--scene-planet-night',
+    '--scene-planet-city-light', '--scene-ship-highlight', '--scene-ship-seam',
+    '--scene-ship-engine', '--scene-ship-shadow',
+  ]) assert.equal(typeof config.sceneTokens[token], 'string', token)
+  assert.match(config.sceneTokens['--scene-ship-highlight'], /var\(--ink\)/)
+  assert.match(config.sceneTokens['--scene-ship-engine'], /var\(--accent-strong\)/)
+})

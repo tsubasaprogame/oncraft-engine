@@ -76,3 +76,11 @@ test('applyPalette installs space tokens on the root element', () => {
   assert.equal(values['--space-bg'], 'var(--bg)')
   assert.match(values['--space-ship-hull'], /var\(--panel-raised\)/)
 })
+
+test('every effective palette inherits scene depth tokens', () => {
+  const config = require('../b8-ui-config.cjs')
+  for (const [id, palette] of Object.entries(PALETTES)) {
+    assert.equal(palette['--scene-ship-highlight'], config.sceneTokens['--scene-ship-highlight'], id)
+    assert.equal(palette['--scene-social-vignette'], config.sceneTokens['--scene-social-vignette'], id)
+  }
+})

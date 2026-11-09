@@ -21,3 +21,14 @@ test('renderer escapes configurable text', () => {
   assert.match(svg, /A &amp; B/)
   assert.doesNotMatch(svg, /<IMG/)
 })
+
+test('NPC ships add decorative depth without replacing semantic hulls or hit areas', () => {
+  for (const object of config.content.spaceObjects.filter(item => item.type !== 'planet')) {
+    const svg = renderObject(object, config.text)
+    assert.match(svg, /class="space-ship-detail"/)
+    assert.match(svg, /var\(--scene-ship-seam\)/)
+    assert.match(svg, /var\(--space-ship-hull\)/)
+    assert.match(svg, /fill="transparent"/)
+    assert.match(svg, new RegExp(`transform="translate\\(${object.position.x} ${object.position.y}\\)"`))
+  }
+})
