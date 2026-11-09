@@ -3,6 +3,8 @@ package org.oncraft.render.bridge
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.oncraft.activity.engine.ActivityEngine
 import org.oncraft.activity.engine.ItemChecker
 import org.oncraft.activity.model.Activity
@@ -299,6 +301,19 @@ class CommandGateTest {
     }
 
     @Test
+    fun `end combat command clears active combat in planning`() {
+        val session = combatSession()
+        session.startCombat("npc-a")
+        val gate = CommandGate()
+        gate.submit(RenderCommand(commandId = "end", kind = RenderCommandKind.END_COMBAT))
+
+        val ack = drain(gate, session).single()
+
+        assertTrue(ack.accepted)
+        assertFalse(session.inCombat)
+    }
+
+    @Test
     fun `clearing one weapon target preserves the other`() {
         // Arrange
         val session = combatSession()
@@ -343,6 +358,26 @@ class CommandGateTest {
         // Assert
         assertTrue(ack.accepted)
         assertEquals(2, session.commandLog.size())
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RenderCommandKind::class, names = ["BUY_MARKET_ITEM", "SELL_MARKET_ITEM"])
+    fun `market command requires template and positive quantity`(kind: RenderCommandKind) {
+        val gate = CommandGate()
+        val missingTarget = RenderCommand(
+            commandId = "${kind.name}-no-target",
+            kind = kind,
+            quantity = 1,
+        )
+        val invalidQuantity = RenderCommand(
+            commandId = "${kind.name}-zero",
+            kind = kind,
+            targetId = "laser_mk1",
+            quantity = 0,
+        )
+
+        assertEquals("INVALID_TARGET_ID", gate.submit(missingTarget)?.code)
+        assertEquals("INVALID_QUANTITY", gate.submit(invalidQuantity)?.code)
     }
 
     @Test
@@ -742,10 +777,10 @@ class CommandGateTest {
         try {
             gate.submit(RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE))
             val started = drain(gate, fixture.flight).single()
-            val sessionId = assertNotNull(gate.activeDialogueSessionId())
+            val sessionId = assertNotNull(fixture.activeDialogueSessionId())
             gate.submit(RenderCommand(commandId = "start-again", kind = RenderCommandKind.START_HUB_DIALOGUE))
             val repeated = drain(gate, fixture.flight).single()
-            val repeatedSessionId = gate.activeDialogueSessionId()
+            val repeatedSessionId = fixture.activeDialogueSessionId()
             gate.submit(
                 RenderCommand(
                     commandId = "choose",
@@ -768,7 +803,7 @@ class CommandGateTest {
             assertTrue(listOf(started, repeated, chosen, closed).all { it.accepted })
             assertEquals(sessionId, repeatedSessionId)
             assertEquals("after", advancedNode)
-            assertNull(gate.activeDialogueSessionId())
+            assertNull(fixture.activeDialogueSessionId())
             assertTrue(fixture.dialogues.activeSessions().isEmpty())
         } finally {
             fixture.close()
@@ -829,7 +864,7 @@ class CommandGateTest {
             drain(gate, fixture.flight)
             gate.submit(RenderCommand(commandId = "start", kind = RenderCommandKind.START_HUB_DIALOGUE))
             val started = drain(gate, fixture.flight).single()
-            val sessionId = assertNotNull(gate.activeDialogueSessionId())
+            val sessionId = assertNotNull(fixture.activeDialogueSessionId())
             gate.submit(
                 RenderCommand(
                     commandId = "close",
@@ -957,14 +992,78 @@ class CommandGateTest {
 
             assertTrue(left.accepted)
             assertTrue(takenOff.accepted)
-            assertNull(leaveGate.activeDialogueSessionId())
-            assertNull(takeoffGate.activeDialogueSessionId())
+            assertNull(leaveFixture.activeDialogueSessionId())
+            assertNull(takeoffFixture.activeDialogueSessionId())
             assertTrue(leaveFixture.dialogues.activeSessions().isEmpty())
             assertTrue(takeoffFixture.dialogues.activeSessions().isEmpty())
         } finally {
             leaveFixture.close()
             takeoffFixture.close()
         }
+    }
+
+    @Test
+    fun `exception completes command and does not leave it in flight`() {
+        val real = session()
+        val failing = object : FlightSession by real {
+            override fun startTurn(): org.oncraft.core.errors.Result<SystemState> = error("boom")
+        }
+        val gate = CommandGate()
+        val command = RenderCommand(commandId = "failure", kind = RenderCommandKind.START_TURN)
+        gate.submit(command)
+
+        val ack = drain(gate, failing).single()
+
+        assertFalse(ack.accepted)
+        assertEquals("COMMAND_FAILED", ack.code)
+        assertEquals("boom", ack.message)
+        assertEquals(ack, gate.submit(command))
+    }
+
+    @Test
+    fun `cancellation releases in flight command`() {
+        val real = session()
+        val cancelling = object : FlightSession by real {
+            override fun startTurn(): org.oncraft.core.errors.Result<SystemState> =
+                throw kotlinx.coroutines.CancellationException("stop")
+        }
+        val gate = CommandGate()
+        val command = RenderCommand(commandId = "cancel", kind = RenderCommandKind.START_TURN)
+        gate.submit(command)
+
+        kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> { drain(gate, cancelling) }
+
+        assertNull(gate.submit(command))
+    }
+
+    @Test
+    fun `completed retention evicts oldest terminal outcome and preserves newest duplicate`() {
+        val gate = CommandGate(completedRetention = 2)
+        val commands = listOf("first", "second", "third").map { id ->
+            RenderCommand(commandId = id, kind = RenderCommandKind.SET_AUTOPILOT, x = 1, y = 2)
+        }
+        val acknowledgements = commands.map { command ->
+            assertNull(gate.submit(command))
+            drain(gate, session()).single()
+        }
+
+        assertEquals(acknowledgements.last(), gate.submit(commands.last()))
+        assertNull(gate.submit(commands.first()))
+    }
+
+    @Test
+    fun `pending queue rejects overflow without executing the rejected command`() {
+        val gate = CommandGate()
+        val session = session()
+        val commands = (1..1_025).map { index ->
+            RenderCommand(commandId = "command-$index", kind = RenderCommandKind.SET_AUTOPILOT, x = index, y = 2)
+        }
+        val submissions = commands.map(gate::submit)
+
+        assertEquals("COMMAND_QUEUE_FULL", submissions.last()?.code)
+        assertEquals(submissions.last(), gate.submit(commands.last()))
+        assertEquals(1_024, drain(gate, session).size)
+        assertEquals(1_024, session.playerShip()?.targetCoordinates?.x)
     }
 
     private class PlanningSession(
@@ -1097,18 +1196,17 @@ internal data class InteractionFixture(
     val dialogues: DialogueEngine,
     val activities: ActivitySlices,
     val interactions: InteractionSession,
+    val boundary: InteractionBoundary,
     val playerEngine: PlayerEngine,
     val activityRegistry: ActivityRegistry,
     val transitions: LocationTransitionService,
 ) {
-    fun provider() = InteractionSnapshotProvider(
-        interactions = interactions,
-        activities = activities,
-        players = playerEngine,
-        dialogues = dialogues,
-        galaxy = galaxy,
-        activityRegistry = activityRegistry,
-    )
+    fun provider() = boundary
+
+    fun activeDialogueSessionId(): String? = runBlocking {
+        boundary.refresh()
+        boundary.current().dialogue?.sessionId
+    }
 
     fun player(): PlayerState.Active = runBlocking {
         playerEngine.current().getOrThrow() as PlayerState.Active
@@ -1119,8 +1217,7 @@ internal data class InteractionFixture(
 
 internal fun interactionGate(fixture: InteractionFixture) = CommandGate(
     locationTransitions = fixture.transitions,
-    interactions = fixture.interactions,
-    galaxy = fixture.galaxy,
+    interactionBoundary = fixture.boundary,
 )
 
 internal fun interactionFixture(
@@ -1285,6 +1382,27 @@ internal fun interactionFixture(
         dialogues = dialogues,
         activities = activities,
         interactions = interactions,
+        boundary = InteractionBoundary(
+            interactions = interactions,
+            quests = org.oncraft.app.slices.session.quest.QuestSessionImpl(
+                activities = activities,
+                activityEngine = ActivityEngine(activityRegistry, emptyMap()),
+                registry = activityRegistry,
+                playerEngine = playerEngine,
+                playerId = INTERACTION_PLAYER,
+                itemChecker = ItemChecker { _, _ -> true },
+            ),
+            activities = activities,
+            players = playerEngine,
+            dialogues = dialogues,
+            galaxy = galaxy,
+            activityRegistry = activityRegistry,
+            markets = org.oncraft.app.slices.session.MarketSlices(
+                markets = emptyMap(),
+                engine = org.oncraft.market.engine.MarketEngine,
+                playerEngine = playerEngine,
+            ),
+        ),
         playerEngine = playerEngine,
         activityRegistry = activityRegistry,
         transitions = LocationTransitionService(galaxy, transitionMutex) { flight },

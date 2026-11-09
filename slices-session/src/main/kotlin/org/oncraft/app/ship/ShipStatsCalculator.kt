@@ -30,7 +30,7 @@ import kotlin.math.pow
  * а не считаются отдельными ветками. Энергия — боевой ресурс за такт, масса влияет
  * на манёвр (massFactor).
  */
-object ShipStatsCalculator {
+internal object ShipStatsCalculator {
 
     /**
      * Производные характеристики. Не `ShipInstance`: это вычисление, а не состояние.

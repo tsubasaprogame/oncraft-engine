@@ -161,6 +161,93 @@ class LayerRulesTest {
         )
     }
 
+    @Test
+    fun `physics module is registered and has no production dependencies`() {
+        val settings = File(projectRoot, "settings.gradle.kts").readText()
+        assertTrue(
+            Regex("include\\(\\s*\":physics\"\\s*\\)").containsMatchIn(settings),
+            "Модуль :physics должен быть зарегистрирован",
+        )
+
+        val buildFile = File(projectRoot, "physics/build.gradle.kts")
+        assertTrue(buildFile.isFile, "Отсутствует physics/build.gradle.kts")
+        val productionDependencies = buildFile.readLines().filter { line ->
+            val declaration = line.trimStart()
+            listOf("api(", "implementation(", "compileOnly(", "runtimeOnly(")
+                .any { declaration.startsWith(it) }
+        }
+        assertTrue(
+            productionDependencies.isEmpty(),
+            ":physics не должен иметь production-зависимостей:\n" +
+                productionDependencies.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun `physics must stay deterministic and independent from game and UI layers`() {
+        checkNoImports(
+            moduleDir = "physics",
+            forbidden = listOf(
+                "org.oncraft.ui.",
+                "org.oncraft.activity.",
+                "org.oncraft.ship.",
+                "org.oncraft.flight.",
+                "androidx.compose.",
+                "org.lwjgl.",
+            ),
+            reason = "Universal physics не зависит от UI, Activity и игровых адаптеров",
+        )
+        checkNoOccurrences(
+            moduleDir = "physics",
+            forbidden = listOf(
+                "System.nanoTime", "System.currentTimeMillis", "Instant.now",
+                "HashMap(", "HashSet(", "parallelStream",
+                "java.util.Random", "kotlin.random.",
+            ),
+            reason = "Physics не использует wall clock, hash-order или внутренний RNG",
+        )
+
+        val sourceDir = File(projectRoot, "physics/src/main/kotlin")
+        if (!sourceDir.exists()) return
+        val violations = mutableListOf<String>()
+        sourceDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { index, line ->
+                    val code = line.replace("StrictMath.", "")
+                    if (Regex("(?<![A-Za-z0-9_])Math\\.").containsMatchIn(code) ||
+                        code.contains("kotlin.math.") ||
+                        (file.name != "PhysicsMath.kt" && line.contains("StrictMath."))
+                    ) {
+                        violations += "${file.relativeTo(projectRoot)}:${index + 1}: $line"
+                    }
+                }
+            }
+        assertTrue(
+            violations.isEmpty(),
+            "StrictMath разрешён только в PhysicsMath:\n${violations.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `physics must not define genre-specific bodies`() {
+        val forbiddenFiles = setOf(
+            "ShipBody.kt", "VehicleBody.kt", "AsteroidBody.kt",
+            "BulletBody.kt", "PlanetBody.kt",
+        )
+        val sourceDir = File(projectRoot, "physics/src/main/kotlin")
+        if (!sourceDir.exists()) return
+        val violations = sourceDir.walkTopDown()
+            .filter { it.isFile && it.name in forbiddenFiles }
+            .map { it.relativeTo(projectRoot).toString() }
+            .toList()
+        assertTrue(
+            violations.isEmpty(),
+            "Genre-specific телa не принадлежат universal physics:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
     // === helpers ===
 
     private fun checkNoImports(

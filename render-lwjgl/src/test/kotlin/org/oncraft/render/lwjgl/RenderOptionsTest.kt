@@ -73,4 +73,38 @@ class RenderOptionsTest {
             }
         }
     }
+
+    @Test
+    fun `earth preview uses the full hd acceptance window without benchmark`() {
+        assertFalse(RenderOptions.fullHd(benchmark = false, earthPreview = false))
+        assertTrue(RenderOptions.fullHd(benchmark = true, earthPreview = false))
+        assertTrue(RenderOptions.fullHd(benchmark = false, earthPreview = true))
+        assertTrue(RenderOptions.fullHd(benchmark = true, earthPreview = true))
+    }
+
+    @Test
+    fun `earth options are opt in and parse capture sun and quality`() {
+        val defaults = RenderOptions.earth { null }
+        assertFalse(defaults.preview)
+        assertEquals("day", defaults.sun)
+        assertEquals(CloudQuality.BALANCED, defaults.cloudQuality)
+        assertEquals(null, defaults.capture)
+        val values = mapOf(
+            "oncraft.render.earthPreview" to "true",
+            "oncraft.render.earthSun" to "terminator",
+            "oncraft.render.earthCapture" to "C:/tmp/earth.png",
+            "oncraft.render.cloudQuality" to "light",
+        )
+        val options = RenderOptions.earth(values::get)
+        assertTrue(options.preview)
+        assertEquals("terminator", options.sun)
+        assertEquals("C:/tmp/earth.png", options.capture)
+        assertEquals(CloudQuality.LIGHT, options.cloudQuality)
+        assertFailsWith<IllegalArgumentException> {
+            RenderOptions.earth { if (it == "oncraft.render.earthSun") "noon" else null }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RenderOptions.earth { if (it == "oncraft.render.cloudQuality") "potato" else null }
+        }
+    }
 }

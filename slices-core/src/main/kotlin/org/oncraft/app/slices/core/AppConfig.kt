@@ -34,18 +34,19 @@ data class AppConfig(
         /**
          * Сид мира.
          *
-         * Порядок поиска: `-Doncraft.gameSeed`, переменная окружения
-         * `ONCRAFT_GAME_SEED`, затем системное время.
+         * Порядок поиска: `-Doncraft.gameSeed` (или исторический
+         * `-Doncraft.seed`), переменная окружения `ONCRAFT_GAME_SEED`,
+         * затем переданный fallback.
          *
          * Почему не всегда часы: сеть и реплей требуют одного мира на
          * сервере и клиенте. Сид из часов там означает два разных мира
          * при одинаковом логе команд.
          */
-        fun readGameSeed(): Long {
+        fun readGameSeed(fallback: () -> Long = System::currentTimeMillis): Long {
             val raw = System.getProperty("oncraft.gameSeed")
+                ?: System.getProperty("oncraft.seed")
                 ?: System.getenv("ONCRAFT_GAME_SEED")
-            val parsed = raw?.trim()?.toLongOrNull()
-            return parsed ?: System.currentTimeMillis()
+            return raw?.trim()?.toLongOrNull() ?: fallback()
         }
 
         /**
