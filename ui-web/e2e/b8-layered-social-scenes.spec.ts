@@ -294,3 +294,34 @@ test('default NPC anchors match the visual 10px reference grid', async ({ page }
     expect(point.y).toBeCloseTo(y, 0)
   }
 })
+
+
+test('answer accents follow action semantics rather than list position', async ({ page }) => {
+  await page.goto(prototype)
+  await page.locator('[data-building="bar"]').click()
+  const greeting = page.locator('[data-social-action="greeting"]')
+  const question = page.locator('[data-social-action="hear-vega"]')
+  const accept = page.locator('[data-social-action="accept-work"]')
+  await expect(greeting).toHaveAttribute('data-action-role', 'secondary')
+  await expect(question).toHaveAttribute('data-action-role', 'secondary')
+  await expect(accept).toHaveAttribute('data-action-role', 'primary')
+  const neutralStyles = await page.locator('.social-answer-list [data-action-role="secondary"]').evaluateAll(buttons =>
+    buttons.map(button => {
+      const style = getComputedStyle(button)
+      return { border: style.borderColor, color: style.color }
+    }),
+  )
+  expect(new Set(neutralStyles.map(style => `${style.border}|${style.color}`)).size).toBe(1)
+
+  await page.evaluate(() => (window as any).eval(`
+    const keeper = socialScenes.bar.npcs.find(npc => npc.id === 'barkeeper');
+    keeper.actions = [keeper.actions[2], keeper.actions[0], keeper.actions[1]];
+    openBuilding('bar');
+  `))
+  await expect(page.locator('[data-social-action="greeting"]')).toHaveAttribute('data-action-role', 'secondary')
+  await expect(page.locator('[data-social-action="accept-work"]')).toHaveAttribute('data-action-role', 'primary')
+
+  await page.locator('#popover .close').click()
+  await page.locator('[data-building="archive"]').click()
+  await expect(page.locator('[data-social-action="deliver-package"]')).toHaveAttribute('data-action-role', 'primary')
+})
