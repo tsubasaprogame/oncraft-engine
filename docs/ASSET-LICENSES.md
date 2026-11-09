@@ -45,8 +45,8 @@ SHA-256 исходного GLB: `c92dd811b773258ab085255796498b882c773e1e704e0d2
 
 ## Шрифты LWJGL
 
-`NotoSans-Regular.ttf` и `NotoSans-SemiBold.ttf` распространяются под SIL Open Font License 1.1. Полный текст и уведомление: `render-lwjgl/src/main/resources/fonts/OFL.txt`.
+`Canada1500-Regular.ttf` и `Canada1500-Bold.ttf` — public domain. Шрифты Noto и их `OFL.txt` удалены вместе с лицензией; в дистрибутив они не входят.
 
 ## Удалённый звёздный каталог
 
-Неиспользуемые Hipparcos-данные, конвертер, JVM-рендер каталожных звёзд, тесты, шейдеры и `star-catalog-license.md` удалены. Текущий фон использует только панораму и две туманности через `SkyDomeRenderer`; лицензия удалённого каталога больше не входит в дистрибутив.
+Hipparcos-данные (`tools/input/hip_main.dat`), конвертер `tools/star_catalog.py`, его тест, JVM-рендер каталожных звёзд (`StarCatalog`, `StarfieldRenderer`, `StarCoordinates`), их тесты, шейдеры `star.vert`/`star.frag` и `star-catalog-license.md` удалены полностью. Текущий фон использует только панораму и две туманности через `SkyDomeRenderer`; лицензия удалённого каталога больше не входит в дистрибутив.
