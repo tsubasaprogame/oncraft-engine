@@ -210,3 +210,24 @@ test('final appearance matrix covers independent race presets', async ({ page })
   await expect(page.locator('#popover')).toHaveCSS('animation-name', 'none')
   await page.screenshot({ path: 'test-results/visual/b8-final-reduced.png', fullPage: true, animations: 'disabled' })
 })
+
+
+test('dock substrate fills all gaps with the selected race material', async ({ page }) => {
+  await page.goto(prototype)
+  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { frame: 'ksi' } }))
+  const dock = page.locator('.city-bottom')
+  await expect(dock).toHaveCSS('position', 'absolute')
+  const ksi = await dock.evaluate(element => {
+    const style = getComputedStyle(element)
+    return { image: style.backgroundImage, shadow: style.boxShadow, radius: style.borderTopLeftRadius }
+  })
+  expect(ksi.image).not.toBe('none')
+  expect(ksi.shadow).not.toBe('none')
+  expect(ksi.radius).not.toBe('0px')
+  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { frame: 'morn' } }))
+  const morn = await dock.evaluate(element => getComputedStyle(element).backgroundImage)
+  expect(morn).not.toBe(ksi.image)
+  await page.evaluate(() => (window as any).enterSpace())
+  expect(await dock.evaluate(element => getComputedStyle(element).backgroundImage)).toBe(morn)
+  await expect(page.locator('.city-bottom > [data-hud-module]')).toHaveCount(3)
+})
