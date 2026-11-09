@@ -1293,8 +1293,11 @@ const ksiRacePack={
   layers:[{id:'government-table-front',image:'assets/procedural/venues/ksi/government/table-front.png',depth:30,x:0,y:0,w:100,h:100}]
  },
  bar:{
-  image:'assets/procedural/venues/ksi/bar/earth-capital-v1.png',alt:'Бар Кси · зелёное освещение и долговые связи',
-  layers:[{id:'bar-counter-front',image:'assets/procedural/venues/ksi/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
+  sceneId:'ksi-small-favor-v1',
+  image:'assets/procedural/venues/ksi/bar/ksamor-small-favor-v1.png',
+  fallbackImage:'assets/procedural/venues/ksi/bar/earth-capital-v1.png',
+  alt:'Бар «Малое Одолжение» · Кса-Мор',
+  layers:[{id:'bar-counter-front',image:'assets/procedural/venues/ksi/bar/ksamor-small-favor-counter-front-v1.png',fallbackImage:'assets/procedural/venues/ksi/bar/counter-front.png',depth:30,x:0,y:0,w:100,h:100}],
   bartender:{name:'Шшеин',role:'Кси · бармен долговой книги',glyph:'Ш',sprite:'assets/procedural/npc/ksi/shshein.png',standingSprite:'assets/procedural/npc/ksi/shshein.png',seatedSprite:'assets/procedural/npc/ksi/shshein-seated.png',quote:'«Выпивка не долг. Но одолжение может им стать»'}
  }
 };
@@ -1315,6 +1318,13 @@ if(selectedRaceId==='reglane'){
  const dorsActor=b8BartenderPack('reglane')[selectedBartender.variant==='male'?'female':'male'];
  socialScenes.bar.npcs=socialScenes.bar.npcs.map(npc=>npc.id==='dors'?{...npc,sprite:dorsActor.seatedSprite,scale:dorsActor.scale}:npc);
 }
+if(selectedRaceId==='ksi'){
+ const ksiBarAnchors={tirk:[170,150],barkeeper:[450,100],dors:[730,150]};
+ socialScenes.bar.npcs=socialScenes.bar.npcs.map(npc=>{
+  const point=ksiBarAnchors[npc.id];
+  return point?{...npc,...socialGridPoint(point[0],point[1])}:npc;
+ });
+}
 const barDefaultPositions=Object.fromEntries(socialScenes.bar.npcs.map(npc=>[npc.id,{x:npc.x,y:npc.y}]));
 for(const npc of socialScenes.bar.npcs)Object.assign(npc,positionOverrides(barPositionKey)[npc.id]||{});
 const socialState={archive:{selected:socialScenes.archive.npcs[0].id,quote:'',notice:''},bar:{selected:'barkeeper',quote:'',notice:''}};
@@ -1322,10 +1332,19 @@ function selectSocialNpc(sceneId,npcId){const scene=socialScenes[sceneId];if(!sc
 function deliverArchivePackage(){const item=shipInventory.find(candidate=>candidate.id==='data-package'),state=socialState.archive;state.quote='';if(!item){state.notice='Пакет данных не найден в трюме · задание не изменено';openBuilding('archive');return;}item.count-=1;if(!item.count)shipInventory.splice(shipInventory.indexOf(item),1);completeJournalQuest('quiet-channel');journalState.selected='quiet-channel';state.notice='Пакет данных передан · задание «Тихий канал» завершено';openBuilding('archive');showToast('Тихий канал · задание завершено');}
 function socialAction(sceneId,actionId){const scene=socialScenes[sceneId],state=socialState[sceneId];if(!scene||!state)return;const npc=scene.npcs.find(item=>item.id===state.selected),action=npc?.actions.find(item=>item.id===actionId);if(!action)return;if(sceneId==='archive'&&actionId==='deliver-package'){deliverArchivePackage();return;}state.quote=action.reply||'';state.notice='';if(actionId==='accept-work'){activateJournalQuest('escort-vega');journalState.selected='escort-vega';state.notice='Сопровождение до Веги · контракт активен в журнале · повторный приём не создаёт дубликат';}if(actionId==='hear-vega'){activateJournalQuest('vega-signal');journalState.selected='vega-signal';state.notice='Сигнал над Вегой · ветка отмечена в журнале';}openBuilding(sceneId);}
 function socialRect(item){return `left:${item.x??0}%;top:${item.y??0}%;width:${item.w??100}%;height:${item.h??100}%;z-index:${item.depth??20}`;}
+function socialImageFallback(element){
+ const fallback=element.dataset.fallbackSrc;
+ if(fallback&&element.dataset.fallbackApplied!=='true'){
+  element.dataset.fallbackApplied='true';
+  element.src=fallback;
+  return;
+ }
+ element.hidden=true;
+}
 function renderSocialVisual(item){
  const style=socialRect(item);
  if(item.kind==='npc')return `<img class="social-npc-sprite" src="${item.sprite}" alt="" draggable="false" data-npc-id="${item.id}" data-pose="${item.pose||'standing'}" data-npc-variant="${item.variant||''}" data-placement="${item.placement||''}" data-mirrored="${item.mirrored?'true':'false'}" style="${style}${item.mirrored?';transform:scaleX(-1)':''}${item.scale?`;scale:${item.scale};transform-origin:center bottom`:''}" onerror="this.hidden=true">`;
- return `<img class="social-scene-layer" src="${item.image}" alt="" draggable="false" data-layer-id="${item.id}" style="${style}" onerror="this.hidden=true">`;
+ return `<img class="social-scene-layer" src="${item.image}" data-fallback-src="${item.fallbackImage||''}" alt="" draggable="false" data-layer-id="${item.id}" style="${style}" onerror="socialImageFallback(this)">`;
 }
 function socialScenePanel(sceneId){
  const scene=socialScenes[sceneId],state=socialState[sceneId],npc=scene.npcs.find(item=>item.id===state.selected)||scene.npcs[0],quote=state.quote||npc.quote;
@@ -1333,8 +1352,8 @@ function socialScenePanel(sceneId){
   ...(scene.layers||[]).map((layer,index)=>({...layer,kind:'layer',index})),
   ...scene.npcs.filter(item=>item.sprite).map((item,index)=>({...item,kind:'npc',depth:item.depth??20,index:(scene.layers||[]).length+index}))
  ].sort((a,b)=>(a.depth??20)-(b.depth??20)||a.index-b.index);
- return `<div class="social-scene" data-scene="${sceneId}">
-  <div class="social-stage"><img class="social-art" src="${scene.image}" alt="${scene.alt}"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" ${['archive','bar'].includes(sceneId)?`onpointerdown="startSocialPlacementDrag(event,'${sceneId}','${item.id}')" oncontextmenu="return false"`:''} aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"></button>`).join('')}${scene.npcs.map(item=>`<span class="social-npc-label ${item.id===npc.id?'selected':''}" data-npc-label="${item.id}" style="left:${item.x+item.w/2}%;top:${item.y}%">${item.name}</span>`).join('')}</div>
+ return `<div class="social-scene" data-scene="${sceneId}" data-scene-id="${scene.sceneId||sceneId}">
+  <div class="social-stage"><img class="social-art" src="${scene.image}" data-fallback-src="${scene.fallbackImage||''}" alt="${scene.alt}" onerror="socialImageFallback(this)"><div class="social-stage-shade"></div>${visuals.map(renderSocialVisual).join('')}${scene.npcs.map(item=>`<button class="social-hotspot ${item.id===npc.id?'selected':''}" style="left:${item.x}%;top:${item.y}%;width:${item.w}%;height:${item.h}%" data-social-npc="${item.id}" ${['archive','bar'].includes(sceneId)?`onpointerdown="startSocialPlacementDrag(event,'${sceneId}','${item.id}')" oncontextmenu="return false"`:''} aria-label="${item.name}" onclick="selectSocialNpc('${sceneId}','${item.id}')"></button>`).join('')}${scene.npcs.map(item=>`<span class="social-npc-label ${item.id===npc.id?'selected':''}" data-npc-label="${item.id}" style="left:${item.x+item.w/2}%;top:${item.y}%">${item.name}</span>`).join('')}</div>
   <div class="social-dialogue">
    <section class="social-person social-dialogue-card" aria-label="Говорящий"><span class="social-card-label">Говорящий</span><div class="social-person-main"><span class="social-portrait">${npc.glyph}${npc.sprite?`<img class="social-portrait-image" src="${npc.sprite}" alt="" onerror="this.remove()">`:''}</span><div><div class="eyebrow">${npc.role}</div><h3 class="social-speaker">${npc.name}</h3></div></div></section>
    <section class="social-conversation social-dialogue-card" aria-label="Реплика"><span class="social-card-label">Реплика</span><blockquote class="quote social-quote">${quote}</blockquote>${state.notice?`<p class="social-notice">${state.notice}</p>`:''}</section>

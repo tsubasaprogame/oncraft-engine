@@ -62,8 +62,9 @@ test('Ksa-Mor ships with owner-approved building anchors and full hitboxes', asy
 test('Ksi venues use separate interiors and actors while dialogue actions remain available', async ({ page }) => {
   await page.goto(`${prototype}?layout=8V&race=ksi`)
   await page.locator('[data-building="bar"]').click()
-  await expect(page.locator('.social-art')).toHaveAttribute('src', 'assets/procedural/venues/ksi/bar/earth-capital-v1.png')
-  await expect(page.locator('[data-layer-id="bar-counter-front"]')).toHaveAttribute('src', 'assets/procedural/venues/ksi/bar/counter-front.png')
+  await expect(page.locator('.social-art')).toHaveAttribute('src', 'assets/procedural/venues/ksi/bar/ksamor-small-favor-v1.png')
+  await expect(page.locator('.social-scene[data-scene="bar"]')).toHaveAttribute('data-scene-id', 'ksi-small-favor-v1')
+  await expect(page.locator('[data-layer-id="bar-counter-front"]')).toHaveAttribute('src', 'assets/procedural/venues/ksi/bar/ksamor-small-favor-counter-front-v1.png')
   await expect(page.locator('.social-npc-sprite[data-npc-id="barkeeper"]')).toHaveAttribute('src', /shshein\.png$/)
   await expect(page.locator('.social-speaker')).toHaveText('Шшеин')
   await page.locator('[data-social-action="accept-work"]').click()
@@ -80,6 +81,36 @@ test('Ksi venues use separate interiors and actors while dialogue actions remain
   await expect(page.locator('.social-npc-sprite[data-npc-id="iria-veres"]')).toHaveCount(0)
   await page.locator('[data-social-action="ledger-terms"]').click()
   await expect(page.locator('.social-quote')).toContainText('Долг будет записан честно')
+})
+
+test('Ksi small-favor bar falls back to the previous layered interior', async ({ page }) => {
+  await page.route('**/assets/procedural/venues/ksi/bar/ksamor-small-favor-*.png', route => route.abort())
+  await page.goto(`${prototype}?layout=8V&race=ksi`)
+  await page.locator('[data-building="bar"]').click()
+  await expect(page.locator('.social-scene[data-scene="bar"]')).toHaveAttribute('data-scene-id', 'ksi-small-favor-v1')
+  await expect(page.locator('.social-art')).toHaveAttribute('src', 'assets/procedural/venues/ksi/bar/earth-capital-v1.png')
+  await expect.poll(() => page.locator('.social-art').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await expect(page.locator('[data-layer-id="bar-counter-front"]')).toHaveAttribute('src', 'assets/procedural/venues/ksi/bar/counter-front.png')
+  await expect.poll(() => page.locator('[data-layer-id="bar-counter-front"]').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await page.locator('[data-social-action="accept-work"]').click()
+  await expect(page.locator('.social-notice')).toContainText('Сопровождение до Веги')
+})
+
+test('Ksi bar keeps NPC anchors fixed during dialogue and remains usable on mobile', async ({ page }) => {
+  await page.goto(`${prototype}?layout=8V&race=ksi`)
+  await page.locator('[data-building="bar"]').click()
+  const positions = () => page.locator('.social-npc-sprite').evaluateAll(images => images.map(image => ({
+    id: image.getAttribute('data-npc-id'), left: (image as HTMLElement).style.left, top: (image as HTMLElement).style.top,
+  })))
+  const initial = await positions()
+  for (const id of ['tirk', 'dors', 'barkeeper']) {
+    await page.locator(`[data-social-npc="${id}"]`).click()
+    expect(await positions()).toEqual(initial)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.locator('[data-social-npc="barkeeper"]').click()
+  await expect(page.locator('.social-speaker')).toHaveText('Шшеин')
 })
 
 test('Ksi planet palette follows race unless the player fixed a palette', async ({ page }) => {
