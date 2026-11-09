@@ -1,0 +1,56 @@
+import { expect, test } from '@playwright/test'
+
+const prototype = '/prototypes/city-command-center-v8.html'
+
+async function renderForged(page: any, overrides: Record<string, unknown> = {}) {
+  return page.evaluate((changes: Record<string, unknown>) => {
+    const canvas = document.createElement('canvas')
+    const renderer = (window as any).B8WebGLRenderer.create({ canvas, onError: String })
+    renderer.resize(160, 100, 1)
+    const region = {
+      id: 'forged-test', x: 20, y: 20, width: 120, height: 60, kind: 0,
+      effect: 5, color: [0.9, 0.16, 0.08], steel: [47 / 255, 51 / 255, 56 / 255],
+      brass: [164 / 255, 119 / 255, 66 / 255], pointer: [0.5, 0.5, 0],
+      phase: 0.25, intensity: 0.18, hover: 0, open: 0, eventAge: 99,
+      ...changes,
+    }
+    renderer.render({ time: 1.25, regions: [region] })
+    const diagnostics = renderer.diagnostics()
+    const signature = canvas.toDataURL()
+    renderer.dispose()
+    return { diagnostics, signature }
+  }, overrides)
+}
+
+test('forged shader compiles and has no GL errors', async ({ page }) => {
+  await page.goto(prototype)
+  const result = await renderForged(page)
+  expect(result.diagnostics.programLinked).toBe(true)
+  expect(result.diagnostics.glError).toBe(0)
+  expect(result.diagnostics.drawCalls).toBe(1)
+})
+
+test('pointer position changes forged heat and cooling returns to the identical idle frame', async ({ page }) => {
+  await page.goto(prototype)
+  const left = await renderForged(page, { pointer: [0.1, 0.5, 1], hover: 1 })
+  const right = await renderForged(page, { pointer: [0.9, 0.5, 1], hover: 1 })
+  const ignition = await renderForged(page, { eventAge: 0.1 })
+  const cooling = await renderForged(page, { eventAge: 1.1 })
+  const cooled = await renderForged(page, { eventAge: 2.0 })
+  const idle = await renderForged(page, { eventAge: 99 })
+  expect(left.signature).not.toBe(right.signature)
+  expect(ignition.signature).not.toBe(cooling.signature)
+  expect(cooled.signature).toBe(idle.signature)
+})
+
+test('custom accent changes heat without replacing steel and brass uniforms', async ({ page }) => {
+  await page.goto(prototype)
+  const red = await renderForged(page, { color: [0.9, 0.16, 0.08], eventAge: 0.4 })
+  const green = await renderForged(page, { color: [0.16, 0.9, 0.3], eventAge: 0.4 })
+  expect(red.signature).not.toBe(green.signature)
+  const tokens = await page.evaluate(() => ({
+    steel: (window as any).B8UIConfig.hudMaterials.kovanye['--hud-steel-rgb'],
+    brass: (window as any).B8UIConfig.hudMaterials.kovanye['--hud-brass-rgb'],
+  }))
+  expect(tokens).toEqual({ steel: '47 51 56', brass: '164 119 66' })
+})

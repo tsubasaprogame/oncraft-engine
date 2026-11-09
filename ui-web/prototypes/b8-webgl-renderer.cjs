@@ -4,9 +4,12 @@
   else root.B8WebGLRenderer = api
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (shaders) {
   const ZERO_CONNECTOR = new Float32Array(8)
+  const DEFAULT_POINTER = new Float32Array([0.5, 0.5, 0])
+  const DEFAULT_STEEL = new Float32Array([47 / 255, 51 / 255, 56 / 255])
+  const DEFAULT_BRASS = new Float32Array([164 / 255, 119 / 255, 66 / 255])
   const UNIFORM_NAMES = [
     'uRect', 'uResolution', 'uDpr', 'uTime', 'uAccent', 'uPhase', 'uIntensity',
-    'uState', 'uEventAge', 'uKind', 'uEffect',
+    'uState', 'uEventAge', 'uKind', 'uEffect', 'uSteel', 'uBrass', 'uPointer',
   ]
 
   function compile(gl, type, source) {
@@ -116,6 +119,9 @@
         gl.uniform1i(uniforms.uKind, region.kind)
         gl.uniform1i(uniforms.uEffect, region.effect)
         gl.uniform4fv(uniforms.uConnector, region.connector || ZERO_CONNECTOR)
+        gl.uniform3fv(uniforms.uSteel, region.steel || DEFAULT_STEEL)
+        gl.uniform3fv(uniforms.uBrass, region.brass || DEFAULT_BRASS)
+        gl.uniform3fv(uniforms.uPointer, region.pointer || DEFAULT_POINTER)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         drawCalls += 1
       }

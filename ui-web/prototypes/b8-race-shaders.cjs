@@ -29,6 +29,9 @@ uniform float uEventAge;
 uniform int uKind;
 uniform int uEffect;
 uniform vec4 uConnector[2];
+uniform vec3 uSteel;
+uniform vec3 uBrass;
+uniform vec3 uPointer;
 
 float roundedBox(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + vec2(r);
@@ -89,10 +92,45 @@ float tikhieMaterial(vec2 p, float t, float phase) {
   float vortex = sin(atan(p.y - 0.5, p.x - 0.5) * 3.0 + t * 1.8);
   return 0.13 + air * 0.07 + vortex * 0.06;
 }
-float kovanyeMaterial(vec2 p, float t, float phase) {
-  float heat = pow(max(0.0, sin((p.x - t * 0.45 + phase) * 6.28318)), 16.0);
-  float spark = step(0.996, fract(sin(dot(floor(p * 90.0 + t), vec2(12.9898, 78.233))) * 43758.5453));
-  return 0.16 + heat * 0.55 + spark * 0.32;
+vec4 kovanyeMaterial(vec2 p, vec2 uv, float mask, float flow) {
+  float age = max(uEventAge, 0.0);
+  float eventActive = 1.0 - step(1.8, age);
+  float strike = eventActive * exp(-age * 3.4);
+  float cooling = eventActive * (1.0 - smoothstep(0.35, 1.8, age));
+  float pointerDistance = length((uv - uPointer.xy) * uRect.zw);
+  float hoverHeat = uPointer.z * uState.x * exp(-pointerDistance * pointerDistance / 900.0);
+  float ambient = 0.07 + 0.035 * sin((flow - uTime * 0.09 + uPhase) * 6.28318);
+  float heat = clamp(ambient + hoverHeat * 0.85 + cooling * 0.58 + strike * 0.42, 0.0, 1.0);
+  float directional = 0.5 + 0.5 * sin((uv.x * 0.8 + uv.y * 0.2) * 3.14159);
+  float reflection = pow(max(0.0, sin((uv.x - uTime * 0.075 + uPhase) * 6.28318)), 18.0);
+  float brushed = 0.5 + 0.5 * sin(p.x * 2.3 + p.y * 0.17);
+  vec3 steel = uSteel * (0.68 + directional * 0.25 + brushed * 0.035) + vec3(reflection * 0.22);
+  float brassMask = 0.18 + 0.32 * pow(abs(uv.y - 0.5) * 2.0, 2.0);
+  vec3 metal = mix(steel, uBrass, brassMask);
+  vec3 emissive = mix(vec3(0.12, 0.018, 0.006), uAccent * 1.35, clamp(heat * 1.4, 0.0, 1.0));
+  vec3 color = mix(metal, emissive, clamp(heat * 0.82, 0.0, 0.88));
+  float alpha = mask * (0.55 + reflection * 0.42 + heat * 0.8) * uIntensity * (1.0 + uState.y * 0.25);
+  return vec4(color, clamp(alpha, 0.0, 0.42));
+}
+vec4 kovanyeConnector(vec2 field, vec2 page, float mask) {
+  float age = max(uEventAge, 0.0);
+  float eventActive = 1.0 - step(1.8, age);
+  float progress = clamp(age / 0.72, 0.0, 1.0);
+  float head = eventActive * pow(max(0.0, 1.0 - abs(field.y - progress) * 12.0), 3.0);
+  float trail = eventActive * step(field.y, progress) * (1.0 - smoothstep(0.0, 0.3, progress - field.y));
+  float target = length(page - uConnector[1].zw);
+  float arrival = eventActive * smoothstep(0.42, 0.72, age) * (1.0 - smoothstep(0.72, 1.8, age));
+  float targetGlow = exp(-target * target / 420.0) * arrival;
+  float ambient = 0.08 + 0.04 * sin((field.y - uTime * 0.1 + uPhase) * 6.28318);
+  float heat = clamp(ambient + head + trail * 0.35 + targetGlow * 0.8, 0.0, 1.0);
+  vec2 cell = floor(page / 7.0);
+  float random = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+  float spark = step(0.985, random) * arrival * (1.0 - smoothstep(6.0, 30.0, target));
+  vec3 metal = mix(uSteel * 0.8, uBrass, 0.28);
+  vec3 hot = mix(vec3(0.16, 0.025, 0.008), uAccent * 1.45, clamp(heat * 1.35, 0.0, 1.0));
+  vec3 color = mix(metal, hot, clamp(heat * 0.9 + spark * 0.4, 0.0, 1.0));
+  float alpha = mask * (0.5 + heat * 1.1) * uIntensity + targetGlow * 0.16 + spark * 0.22;
+  return vec4(color, clamp(alpha, 0.0, 0.48));
 }
 float classicMaterial(vec2 p, float t, float phase) {
   return 0.15 + pow(max(0.0, sin((p.y - t * 0.08 + phase) * 6.28318)), 22.0) * 0.24;
@@ -137,23 +175,27 @@ void main() {
   vec2 page = vec2(gl_FragCoord.x, uResolution.y * uDpr - gl_FragCoord.y) / uDpr;
   vec2 p = page - uRect.xy;
   vec2 uv = p / max(uRect.zw, vec2(1.0));
+  float mask = frameMask(p), flow = uv.x;
+  vec2 field = vec2(0.0);
+  if (uKind == 1) mask *= 0.55;
+  else if (uKind == 2) mask = (1.0 - smoothstep(0.0, 2.0, abs(p.y - uRect.w + 1.0))) * 0.35;
+  else if (uKind == 3) mask = (1.0 - smoothstep(0.0, 2.0, abs(p.y - uRect.w))) * step(p.x, min(64.0, uRect.z)) * 0.45;
+  else if (uKind == 4) {
+    field = connectorField(page);
+    mask = 1.0 - smoothstep(1.0, 3.0, field.x);
+    flow = field.y;
+  }
+  if (uEffect == 5) {
+    outColor = uKind == 4 ? kovanyeConnector(field, page, mask) : kovanyeMaterial(p, uv, mask, flow);
+    return;
+  }
   float material = humanMaterial(uv, uTime, uPhase);
   if (uEffect == 1) material = reglaneMaterial(uv, uTime, uPhase);
   else if (uEffect == 2) material = ksiMaterial(uv, uTime, uPhase);
   else if (uEffect == 3) material = mornMaterial(uv, uTime, uPhase);
   else if (uEffect == 4) material = tikhieMaterial(uv, uTime, uPhase);
-  else if (uEffect == 5) material = kovanyeMaterial(uv, uTime, uPhase);
   else if (uEffect == 6) material = classicMaterial(uv, uTime, uPhase);
-  float mask = frameMask(p), flow = uv.x;
-  if (uKind == 1) mask *= 0.55;
-  else if (uKind == 2) mask = (1.0 - smoothstep(0.0, 2.0, abs(p.y - uRect.w + 1.0))) * 0.35;
-  else if (uKind == 3) mask = (1.0 - smoothstep(0.0, 2.0, abs(p.y - uRect.w))) * step(p.x, min(64.0, uRect.z)) * 0.45;
-  else if (uKind == 4) {
-    vec2 field = connectorField(page);
-    mask = 1.0 - smoothstep(1.0, 3.0, field.x);
-    flow = field.y;
-    material = racialConnector(uEffect, field, page, uTime, uPhase);
-  }
+  if (uKind == 4) material = racialConnector(uEffect, field, page, uTime, uPhase);
   float event = uEventAge < 1.6 ? exp(-max(uEventAge, 0.0) * 5.0) : 0.0;
   float head = pow(max(0.0, 1.0 - abs(fract(flow - uTime * 0.7 + uPhase) - 0.5) * 2.0), 14.0);
   float state = 1.0 + (uState.x + uState.y) * 0.12;
