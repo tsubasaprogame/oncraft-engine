@@ -137,7 +137,7 @@ class LocationInteractionE2ETest {
             systemsDir = contentRoot.resolve("systems"),
             npcPerHangar = 0,
         )
-        val core = CoreSlices.load(TickConfig, Random(config.gameSeed))
+        val core = CoreSlices.load(TickConfig)
         val content = ContentSlices(
             templateSource = FileTemplateSource(contentRoot.resolve("templates")),
             itemSource = FileItemSource(contentRoot.resolve("items")),
