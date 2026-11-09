@@ -4,45 +4,53 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "procedural" / "references" / "base-poses" / "v1"
 RACES = (
-    ("human", "HUMAN", "average adult", "average adult"),
-    ("ksi", "KSI", "green six-limb anatomy", "brown six-limb anatomy"),
-    ("reglane", "REGLANE", "massive short female", "smaller short male"),
-    ("morn", "MORN", "blue-violet budding adult", "cool lilac budding adult"),
-    ("tikhie", "TIKHIE", "round sealed helmet", "angular sealed helmet"),
-    ("kovanye", "KOVANYE", "large mineral male", "horned tailed female"),
+    ("human", "HUMAN", (("actor-a", "average adult"), ("actor-b", "average adult"))),
+    ("ksi", "KSI", (("actor-a", "green six-limb anatomy"), ("actor-b", "brown six-limb anatomy"))),
+    ("reglane", "REGLANE", (("actor-a", "massive short female"), ("actor-b", "smaller short male"))),
+    ("morn", "MORN", (("actor-a", "blue-violet budding adult"),)),
+    ("tikhie", "TIKHIE", (("actor-a", "round sealed helmet"), ("actor-b", "angular sealed helmet"))),
+    ("kovanye", "KOVANYE", (("actor-a", "large mineral male"), ("actor-b", "horned tailed female"))),
 )
+VIEWS = ("front", "right", "left", "back")
 entries = []
-for race, title, note_a, note_b in RACES:
-    for variant, note in (("actor-a", note_a), ("actor-b", note_b)):
-        relative = f"{race}/{variant}.png"
-        path = ROOT / relative
-        with Image.open(path) as image:
-            assert image.size == (1024, 1536), (path, image.size)
-            assert image.mode == "RGBA", (path, image.mode)
-            assert image.getchannel("A").getextrema()[0] == 0, f"no transparency: {path}"
-        entries.append({"race": race, "variant": variant, "path": relative, "width": 1024, "height": 1536, "anatomy": note})
+for race, title, variants in RACES:
+    for variant, note in variants:
+        for view in VIEWS:
+            suffix = "" if view == "front" else f"-{view}"
+            relative = f"{race}/{variant}{suffix}.png"
+            path = ROOT / relative
+            with Image.open(path) as image:
+                assert image.size == (1024, 1536), (path, image.size)
+                assert image.mode == "RGBA", (path, image.mode)
+                assert image.getchannel("A").getextrema()[0] == 0, f"no transparency: {path}"
+            entries.append({"race": race, "variant": variant, "view": view, "path": relative, "width": 1024, "height": 1536, "anatomy": note})
 (ROOT / "manifest.json").write_text(json.dumps({"version": 1, "runtime": False, "references": entries}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 TILE_W, TILE_H, HEADER = 256, 420, 46
-sheet = Image.new("RGB", (TILE_W * 4, (TILE_H + HEADER) * len(RACES)), "#0b121b")
+row_count = sum(len(variants) for _race, _title, variants in RACES)
+sheet = Image.new("RGB", (TILE_W * len(VIEWS), (TILE_H + HEADER) * row_count), "#0b121b")
 draw = ImageDraw.Draw(sheet)
 font = ImageFont.load_default(size=17)
 small = ImageFont.load_default(size=13)
-for row, (race, title, *_notes) in enumerate(RACES):
-    top = row * (TILE_H + HEADER)
-    draw.rectangle((0, top, sheet.width, top + HEADER), fill="#111e2a")
-    draw.text((16, top + 13), title, font=font, fill="#d6e4ee")
-    for column, variant in enumerate(("actor-a", "actor-b")):
-        left = column * TILE_W * 2
-        draw.text((left + 12, top + HEADER + 8), variant.upper(), font=small, fill="#93a9b8")
-        with Image.open(ROOT / race / f"{variant}.png") as source:
-            source = source.convert("RGBA")
-            source.thumbnail((480, 360), Image.Resampling.LANCZOS)
-            x = left + (TILE_W * 2 - source.width) // 2
-            y = top + HEADER + 30 + (360 - source.height)
-            sheet.paste(source, (x, y), source)
-        draw.rectangle((left, top + HEADER, left + TILE_W * 2 - 1, top + HEADER + TILE_H - 1), outline="#263744")
+row = 0
+for race, title, variants in RACES:
+    for variant, note in variants:
+        top = row * (TILE_H + HEADER)
+        draw.rectangle((0, top, sheet.width, top + HEADER), fill="#111e2a")
+        draw.text((16, top + 13), f"{title} · {variant.upper()} · {note}", font=font, fill="#d6e4ee")
+        for column, view in enumerate(VIEWS):
+            left = column * TILE_W
+            draw.text((left + 12, top + HEADER + 8), view.upper(), font=small, fill="#93a9b8")
+            suffix = "" if view == "front" else f"-{view}"
+            with Image.open(ROOT / race / f"{variant}{suffix}.png") as source:
+                source = source.convert("RGBA")
+                source.thumbnail((240, 360), Image.Resampling.LANCZOS)
+                x = left + (TILE_W - source.width) // 2
+                y = top + HEADER + 30 + (360 - source.height)
+                sheet.paste(source, (x, y), source)
+            draw.rectangle((left, top + HEADER, left + TILE_W - 1, top + HEADER + TILE_H - 1), outline="#263744")
+        row += 1
 output = ROOT / "base-pose-contact-sheet-v1.jpg"
 sheet.save(output, quality=92, optimize=True)
-print(f"validated {len(entries)} references")
+print(f"validated {len(entries)} references across {row_count} characters")
 print(ROOT / "manifest.json")
 print(output)
