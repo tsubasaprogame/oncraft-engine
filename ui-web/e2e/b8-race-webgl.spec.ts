@@ -96,3 +96,24 @@ test('frame coordinates remain in CSS pixels when DPR is 1.5', async ({ page }) 
     expect(sample.center, `${label}: ${JSON.stringify(samples)}`).toBe(0)
   }
 })
+
+test('connector follows the existing building path and all races have distinct frames', async ({ page }) => {
+  const signatures = new Set<string>()
+  for (const race of ['human', 'reglane', 'ksi', 'morn', 'tikhie', 'kovanye', 'classic-green']) {
+    await page.goto(prototype)
+    await page.evaluate(raceId => (window as any).B8UI.apply({
+      appearance: { motion: raceId, raceAnimation: true },
+      paletteSettings: { space: raceId, planet: raceId },
+    }), race)
+    await page.evaluate(() => (window as any).setCityActive('bar'))
+    await expect.poll(() => page.evaluate(() => (window as any).b8RaceAnimation.debug().connectorCount)).toBe(1)
+    const signature = await page.evaluate(() => {
+      ;(window as any).b8RaceAnimation.renderAt(2.5)
+      return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
+    })
+    expect(signature.length).toBeGreaterThan(1000)
+    signatures.add(signature)
+    await page.screenshot({ path: `test-results/visual/b8-webgl-${race}-city.png`, fullPage: true })
+  }
+  expect(signatures.size).toBe(7)
+})
