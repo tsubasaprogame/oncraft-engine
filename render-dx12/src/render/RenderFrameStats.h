@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "render/RenderPipeline.h"
 
@@ -30,6 +31,12 @@ struct RenderFrameStats {
     std::uint32_t hiZHeight = 0;
     std::uint32_t uploadedInstances = 0;
     std::uint32_t instanceCapacity = 0;
+    bool meshShaders = false;
+    std::uint32_t meshletsTested = 0;
+    std::uint32_t meshletsDrawn = 0;
+    std::uint32_t meshletTriangles = 0;
+    std::uint32_t meshletReadbackAge = 0;
+    std::string meshletFallbackReason;
     double cpuPrepareMs = 0.0;
     double cpuSubmitMs = 0.0;
     double gpuTotalMs = 0.0;

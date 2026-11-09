@@ -9,6 +9,7 @@
 #endif
 #include <windows.h>
 
+#include "dx/MeshShaderRenderer.h"
 #include "dx/SkyRenderer.h"
 #include "render/RenderFrameStats.h"
 #include "render/RenderPipeline.h"
@@ -33,7 +34,8 @@ public:
         const SkyOptions& skyOptions = {},
         PipelineMode requestedPipeline = PipelineMode::Auto,
         bool gpuOcclusion = false,
-        bool gpuLod = false);
+        bool gpuLod = false,
+        MeshShaderMode::Value meshShaders = MeshShaderMode::Auto);
     void resize(int width, int height);
     RenderFrameStats render(
         const Snapshot* snapshot,

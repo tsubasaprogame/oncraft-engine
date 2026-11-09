@@ -90,6 +90,22 @@ The eight additional panoramas cost about 0.113 ms of GPU sky time in this pair 
 
 `python render-dx12/tests/sky_array_stress.py` verifies a real custom 12-layer capture, all 16 composition objects and 12 uploaded slices. Default layered OpenGL/DX12 mean absolute RGB difference was `[0.015, 0.024, 0.028]`; texture mode difference was `[0.021, 0.022, 0.023]`. Motion invariants passed, including byte-identical frozen frames and stronger near-layer parallax. Star-motion stability also passed with relative bright-pixel range 0.040127 and zero halo artifacts.
 
+## Exact 100K planet and DX12 mesh shaders
+
+The PLANET demo now uses a deterministic 250 × 200 sphere with 50451 vertices and exactly 100000 source triangles in legacy, indexed-indirect and mesh-shader modes. Meshoptimizer v1.3 builds 1064 meshlets with at most 64 vertices and 124 triangles each. The hardware path requires Shader Model 6.5 mesh-shader support and uses amplification frustum/cone culling plus real `ExecuteIndirect` dispatch. Two frame slots provide deferred counters without a synchronous GPU wait. `--mesh-shaders auto|on|off` reports the active path and fallback explicitly; requesting occlusion or LOD currently selects the indexed path with `occlusion_or_lod` instead of pretending those features work in the mesh path.
+
+`python render-dx12/tests/planet_meshlet_stress.py` checks exact source counts, fallback behavior, per-frame readback/counter invariants, four camera positions and complete frustum exit. On the RX 9070 XT the normal camera tested all 1064 meshlets, drew 514 and submitted 47845 triangles; the outside-frustum case drew zero. Indexed and mesh 1920 × 1080 captures with the sky disabled had normalized mean absolute RGB differences of `[0.0, 0.0000000019, 0.0]`. The captures and machine-readable report are saved as `planet-indexed-1080.png`, `planet-mesh-1080.png`, `planet-meshlet-parity.png` and `planet-meshlet-stress-report.json` under `render-dx12/build/`.
+
+Three separate measurements were taken on 2026-11-09 with the same RX 9070 XT, Debug build, 1920 × 1080 borderless client, default layered sky, fixed demo tick/camera and disabled VSync. Each process ran a 2-second warmup followed by a 10-second measured interval. These are **single runs, not medians**. The measured JSON files are `planet-legacy-1080.json`, `planet-indexed-1080.json` and `planet-mesh-1080.json` under `render-dx12/build/`.
+
+| Mode | Measured frames | Average FPS | Average frame, ms | p95 frame, ms | CPU prepare, ms | CPU submit, ms | GPU total, ms | GPU early draw, ms | Submitted triangles |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy | 5538 | 553.746 | 1.806 | 12.368 | 1.602 | 0.171 | 0.716 | 0.004 | 100000 |
+| GPU indexed indirect | 5042 | 504.603 | 1.982 | 14.464 | 1.807 | 0.144 | 0.728 | 0.015 | 100000 |
+| GPU mesh shaders | 8928 | 892.764 | 1.120 | 1.218 | 0.926 | 0.161 | 0.842 | 0.032 | 47845 |
+
+In these particular runs, mesh shaders produced about 61.2% more wall-clock FPS than legacy and 76.9% more than indexed indirect. GPU total and early-draw times were not lower, so this is not evidence of universal GPU-time savings. The scene submits one indirect command in both GPU modes; the mesh path additionally culls whole meshlets before rasterization.
+
 ## Earlier foundation baselines
 
 The following 1280 × 720, 600-frame runs predate GPU timestamps, p99 and warmup exclusion. They are retained only as frame-scheduling history and must not be compared directly with the table above.
@@ -109,6 +125,7 @@ The older OpenGL legacy run used a 1920 × 1080 window, disabled VSync and a 60-
 python render-dx12/tests/render_smoke.py
 python render-dx12/tests/gpu_occlusion_stress.py
 python render-dx12/tests/gpu_lod_stress.py
+python render-dx12/tests/planet_meshlet_stress.py
 python render-dx12/tests/star_motion_stability.py
 python render-dx12/tests/layered_motion_invariants.py
 python render-dx12/tests/sky_array_stress.py
@@ -119,4 +136,4 @@ render-dx12/build/Debug/oncraft-render-dx12.exe --demo-scene stress --stress-cou
 
 ## Next performance work
 
-The next implementation can add a real 100K-triangle planet and meshlets without changing the snapshot or visibility contracts. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.
+The next mesh-shader increment can cover multiple bodies and integrate LOD/occlusion without changing the snapshot or visibility contracts; the current single-planet fallback is intentional. CPU-side demo snapshot copying/destruction is also a measured optimization target. OpenGL 4.6 can implement the same backend-neutral records separately; OpenGL 3.3 remains the legacy fallback. DX11, Vulkan and WebGL remain future implementations rather than placeholder backends. Async compute and an additional depth prepass require separate profiling before enablement.

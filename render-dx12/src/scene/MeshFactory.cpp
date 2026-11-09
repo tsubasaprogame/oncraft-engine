@@ -171,3 +171,7 @@ Mesh MeshFactory::createSphere(int segments, int rings) {
     }
     return mesh;
 }
+
+Mesh MeshFactory::createPlanet100K() {
+    return createSphere(250, 200);
+}

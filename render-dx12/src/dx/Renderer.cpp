@@ -224,6 +224,7 @@ struct Renderer::Impl {
     ComPtr<ID3D12Resource> bodyInstanceBuffers[kFrameCount];
     ComPtr<ID3D12Resource> shipInstanceBuffers[kFrameCount];
     GpuMesh sphere;
+    GpuMesh planet100K;
     GpuMesh sphereLod;
     GpuMesh ship;
     GpuMesh shipLod;
@@ -231,13 +232,18 @@ struct Renderer::Impl {
     SkyRenderer sky;
     OverlayRenderer overlay;
     GpuVisibility visibility;
+    MeshShaderRenderer meshShaders;
     GpuProfiler profiler;
     GpuProfileSample completedProfile;
     RenderCapabilities capabilities{true, true, false, false};
     PipelineMode requestedPipeline = PipelineMode::Auto;
+    MeshShaderMode::Value meshShaderMode = MeshShaderMode::Auto;
     bool gpuOcclusionRequested = false;
     bool gpuLodRequested = false;
+    bool currentMeshShaders = false;
+    std::string meshInitializationError;
     CompletedVisibility completedVisibility;
+    CompletedMeshlets completedMeshlets;
     std::vector<InstanceData> bodies;
     std::vector<InstanceData> ships;
     std::vector<GpuObject> gpuBodies;
@@ -388,11 +394,13 @@ struct Renderer::Impl {
         const SkyOptions& skyOptions,
         PipelineMode pipelineMode,
         bool gpuOcclusion,
-        bool gpuLod) {
+        bool gpuLod,
+        MeshShaderMode::Value requestedMeshShaders) {
         window = hwnd;
         width = std::max(initialWidth, 1);
         height = std::max(initialHeight, 1);
         requestedPipeline = pipelineMode;
+        meshShaderMode = requestedMeshShaders;
         gpuOcclusionRequested = gpuOcclusion;
         gpuLodRequested = gpuLod;
 #ifdef _DEBUG
@@ -415,6 +423,10 @@ struct Renderer::Impl {
             swapChainFlags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
         }
         check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), "Create D3D12 device");
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
+        capabilities.meshShaders = SUCCEEDED(device->CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))) &&
+            options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
 
         D3D12_COMMAND_QUEUE_DESC queueDescription = {};
         queueDescription.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -481,6 +493,16 @@ struct Renderer::Impl {
         check(allocators[0]->Reset(), "Reset mesh upload allocator");
         check(commandList->Reset(allocators[0].Get(), nullptr), "Reset mesh upload command list");
         sphere = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createSphere(), meshStaging);
+        const Mesh planetMesh = MeshFactory::createPlanet100K();
+        planet100K = uploadMesh(device.Get(), commandList.Get(), planetMesh, meshStaging);
+        const MeshletMesh planetMeshlets = buildMeshlets(planetMesh);
+        try {
+            meshShaders.initialize(
+                device.Get(), commandList.Get(), planetMesh, planetMeshlets,
+                meshShaderMode, capabilities.meshShaders, meshStaging);
+        } catch (const std::exception& error) {
+            meshInitializationError = error.what();
+        }
         sphereLod = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createSphere(12, 6), meshStaging);
         ship = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createShip(), meshStaging);
         shipLod = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createShipLod(), meshStaging);
@@ -513,6 +535,12 @@ struct Renderer::Impl {
             fprintf(features, "PRESENT MODE tearing=%d\n", allowTearing ? 1 : 0);
             fprintf(features, "FRAME SCHEDULING slots=%u wait_after_present=0\n", kFrameCount);
             fprintf(features, "MESH STORAGE heap=DEFAULT\n");
+            fprintf(features, "MESH SHADERS supported=%d ready=%d meshlets=%u fallback=%s\n",
+                meshShaders.supported() ? 1 : 0, meshShaders.ready() ? 1 : 0,
+                meshShaders.meshletCount(), meshShaders.fallbackReason().c_str());
+            if (!meshInitializationError.empty()) {
+                fprintf(features, "MESH SHADER INITIALIZATION ERROR %s\n", meshInitializationError.c_str());
+            }
             fclose(features);
         }
     }
@@ -573,6 +601,7 @@ struct Renderer::Impl {
         RenderFrameStats stats;
         if (snapshot) stats.candidates = static_cast<std::uint32_t>(snapshot->ships.size() + snapshot->bodies.size());
         const bool renderable = snapshot && snapshot->location.kind != "FACILITY";
+        const bool planetScene = renderable && snapshot->location.kind == "PLANET";
         const PipelineMode activePipeline = renderable
             ? selectPipeline(requestedPipeline, static_cast<int>(stats.candidates), capabilities)
             : PipelineMode::Legacy;
@@ -614,6 +643,8 @@ struct Renderer::Impl {
         if (useGpu) {
             const auto completed = visibility.readCompleted(frameIndex);
             if (completed.valid) completedVisibility = completed;
+            const auto meshCompleted = meshShaders.readCompleted(frameIndex);
+            if (meshCompleted.valid) completedMeshlets = meshCompleted;
         }
         const auto profile = profiler.readCompleted(frameIndex);
         if (profile.valid) completedProfile = profile;
@@ -773,7 +804,52 @@ struct Renderer::Impl {
             stats.uploadedInstances = static_cast<std::uint32_t>(useGpu
                 ? gpuBodies.size() + gpuShips.size() : bodies.size() + ships.size());
             stats.instanceCapacity = useGpu ? kMaxInstances : 0;
+            const GpuMesh& bodyMesh = planetScene ? planet100K : sphere;
+            stats.meshletFallbackReason = meshShaders.fallbackReason().empty()
+                ? std::string("disabled") : meshShaders.fallbackReason();
+            if (planetScene && useGpu && (gpuOcclusionRequested || gpuLodRequested)) {
+                stats.meshletFallbackReason = "occlusion_or_lod";
+            }
+            const bool useMeshShaders = planetScene && useGpu && meshShaders.ready() &&
+                !gpuOcclusionRequested && !gpuLodRequested && gpuBodies.size() == 1 && gpuShips.empty();
+            if (useMeshShaders != currentMeshShaders) {
+                completedVisibility = {};
+                completedMeshlets = {};
+                currentMeshShaders = useMeshShaders;
+                visibility.invalidateHistory();
+            }
+            stats.meshShaders = useMeshShaders;
+            stats.computeCulling = useGpu && !useMeshShaders;
+            stats.indexedIndirect = useGpu && !useMeshShaders;
+            if (useMeshShaders) {
+                stats.meshletFallbackReason.clear();
+                stats.meshletsTested = completedMeshlets.tested;
+                stats.meshletsDrawn = completedMeshlets.drawn;
+                stats.meshletTriangles = completedMeshlets.triangles;
+                stats.meshletReadbackAge = completedMeshlets.readbackAge;
+            }
             if (useGpu) {
+                if (useMeshShaders) {
+                    writeBuffer(
+                        bodyInstanceBuffers[frameIndex].Get(), &gpuBodies.front().instance, sizeof(InstanceData));
+                    profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
+                    profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
+                    profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
+                    meshShaders.record(
+                        commandList.Get(), frameIndex, constantBuffers[frameIndex].Get(),
+                        bodyInstanceBuffers[frameIndex].Get(), viewProjection, eye);
+                    profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
+                    for (const auto pass : {GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
+                             GpuProfilePass::LateDraw, GpuProfilePass::HiZLate}) {
+                        profiler.beginPass(commandList.Get(), frameIndex, pass);
+                        profiler.endPass(commandList.Get(), frameIndex, pass);
+                    }
+                    stats.drawSubmissions = 1;
+                    stats.indirectCommands = 1;
+                    stats.drawnInstances = completedMeshlets.drawn > 0 ? 1u : 0u;
+                    stats.drawnTriangles = completedMeshlets.triangles;
+                    stats.readbackAge = completedMeshlets.readbackAge;
+                } else {
                 visibility.upload(frameIndex, 0, gpuBodies.data(), static_cast<UINT>(gpuBodies.size()), bodyOverflow);
                 visibility.upload(frameIndex, 1, gpuShips.data(), static_cast<UINT>(gpuShips.size()), shipOverflow);
                 GpuVisibilityFrame visibilityFrame = {};
@@ -786,7 +862,7 @@ struct Renderer::Impl {
                 visibilityFrame.occlusionEnabled = stats.gpuOcclusion && allowPreviousDepth;
                 visibilityFrame.lodEnabled = stats.gpuLod;
                 visibilityFrame.batches[0] = {
-                    static_cast<UINT>(gpuBodies.size()), sphere.indexCount, 0,
+                    static_cast<UINT>(gpuBodies.size()), bodyMesh.indexCount, 0,
                     sphereLod.indexCount, impostorQuad.indexCount};
                 visibilityFrame.batches[1] = {
                     static_cast<UINT>(gpuShips.size()), ship.indexCount, 96,
@@ -815,7 +891,7 @@ struct Renderer::Impl {
                 auto drawRepresentations = [&](UINT batch, bool late) {
                     const bool submitted = batch == 0 ? !gpuBodies.empty() : !gpuShips.empty();
                     const std::array<const GpuMesh*, 3> meshes = batch == 0
-                        ? std::array<const GpuMesh*, 3>{&sphere, &sphereLod, &impostorQuad}
+                        ? std::array<const GpuMesh*, 3>{&bodyMesh, &sphereLod, &impostorQuad}
                         : std::array<const GpuMesh*, 3>{&ship, &shipLod, &impostorQuad};
                     const UINT representationCount = stats.gpuLod ? kRenderRepresentationCount : 1u;
                     for (UINT representation = 0; representation < representationCount; ++representation) {
@@ -860,11 +936,12 @@ struct Renderer::Impl {
                 stats.occlusionCulled = completedVisibility.occlusionCulled;
                 stats.lateRestored = completedVisibility.lateRestored;
                 stats.readbackAge = completedVisibility.readbackAge;
+                }
             } else {
                 profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                 profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                 profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
-                const auto bodyStats = drawMesh(sphere, bodyInstanceBuffers[frameIndex].Get(), bodies);
+                const auto bodyStats = drawMesh(bodyMesh, bodyInstanceBuffers[frameIndex].Get(), bodies);
                 const auto shipStats = drawMesh(ship, shipInstanceBuffers[frameIndex].Get(), ships);
                 profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
                 for (const auto pass : {GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
@@ -944,8 +1021,10 @@ void Renderer::initialize(
     const SkyOptions& skyOptions,
     PipelineMode requestedPipeline,
     bool gpuOcclusion,
-    bool gpuLod) {
-    impl_->initialize(window, width, height, skyOptions, requestedPipeline, gpuOcclusion, gpuLod);
+    bool gpuLod,
+    MeshShaderMode::Value meshShaders) {
+    impl_->initialize(
+        window, width, height, skyOptions, requestedPipeline, gpuOcclusion, gpuLod, meshShaders);
 }
 void Renderer::resize(int width, int height) { impl_->resize(width, height); }
 RenderFrameStats Renderer::render(

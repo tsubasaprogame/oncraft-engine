@@ -16,6 +16,10 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+# Pinned meshoptimizer v1.3 (9e1f07b159d3cb777f1c67ed31fc11fd117986f4), MIT.
+file(GLOB MESHOPTIMIZER_SOURCES CONFIGURE_DEPENDS third_party/meshoptimizer/*.cpp)
+add_library(oncraft-meshoptimizer STATIC ${MESHOPTIMIZER_SOURCES})
+
 # Windows GUI app (no console window)
 add_executable(oncraft-render-dx12 WIN32
     src/main.cpp
@@ -25,6 +29,8 @@ add_executable(oncraft-render-dx12 WIN32
     src/dx/Renderer.cpp
     src/dx/GpuVisibility.cpp
     src/dx/GpuProfiler.cpp
+    src/dx/MeshShaderRenderer.cpp
+    src/render/MeshletBuilder.cpp
     src/render/RenderPipeline.cpp
     src/render/Visibility.cpp
     src/dx/TextureLoader.cpp
@@ -47,10 +53,12 @@ target_compile_definitions(oncraft-render-dx12 PRIVATE NOMINMAX)
 
 # Link libraries
 target_link_libraries(oncraft-render-dx12 PRIVATE
+    oncraft-meshoptimizer
     d3d12
     dxgi
     dxguid
     d3dcompiler
+    dxcompiler
     d2d1
     dwrite
     windowscodecs
@@ -61,6 +69,19 @@ target_link_libraries(oncraft-render-dx12 PRIVATE
     rpcrt4
     xaudio2
 )
+
+# Keep shader compilation local to the build; no system DLL installation.
+file(GLOB ONCRAFT_SDK_X64_DIRS LIST_DIRECTORIES true
+    "C:/Program Files (x86)/Windows Kits/10/bin/*/x64")
+find_file(ONCRAFT_DXCOMPILER_DLL dxcompiler.dll PATHS ${ONCRAFT_SDK_X64_DIRS} NO_DEFAULT_PATH)
+find_file(ONCRAFT_DXIL_DLL dxil.dll PATHS ${ONCRAFT_SDK_X64_DIRS} NO_DEFAULT_PATH)
+if(ONCRAFT_DXCOMPILER_DLL AND ONCRAFT_DXIL_DLL)
+    add_custom_command(TARGET oncraft-render-dx12 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ONCRAFT_DXCOMPILER_DLL}" "$<TARGET_FILE_DIR:oncraft-render-dx12>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ONCRAFT_DXIL_DLL}" "$<TARGET_FILE_DIR:oncraft-render-dx12>/dxil.dll")
+endif()
 
 # Debug by default
 if(NOT CMAKE_BUILD_TYPE)
@@ -133,4 +154,11 @@ if(BUILD_TESTING)
         src/sky/SkyProfileStore.cpp
     )
     add_test(NAME oncraft-dx12-sky-profile-tests COMMAND oncraft-dx12-sky-profile-tests)
+    add_executable(oncraft-dx12-meshlet-tests
+        tests/meshlet_tests.cpp
+        src/render/MeshletBuilder.cpp
+        src/scene/MeshFactory.cpp
+    )
+    target_link_libraries(oncraft-dx12-meshlet-tests PRIVATE oncraft-meshoptimizer)
+    add_test(NAME oncraft-dx12-meshlet-tests COMMAND oncraft-dx12-meshlet-tests)
 endif()

@@ -212,7 +212,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool createWindowInstance(HINSTANCE instance, int showCommand, int width, int height, HWND& output) {
+bool createWindowInstance(
+    HINSTANCE instance, int showCommand, int width, int height, bool borderless, HWND& output) {
     WNDCLASSEXW windowClass = {};
     windowClass.cbSize = sizeof(windowClass);
     windowClass.style = CS_HREDRAW | CS_VREDRAW;
@@ -223,13 +224,14 @@ bool createWindowInstance(HINSTANCE instance, int showCommand, int width, int he
     windowClass.lpszClassName = L"OnCraftDx12Window";
     if (!RegisterClassExW(&windowClass)) return false;
 
+    const DWORD style = borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW;
     RECT rectangle = {0, 0, width, height};
-    AdjustWindowRect(&rectangle, WS_OVERLAPPEDWINDOW, FALSE);
+    AdjustWindowRect(&rectangle, style, FALSE);
     output = CreateWindowExW(
         0,
         windowClass.lpszClassName,
         L"OnCraft — DX12",
-        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        style | WS_VISIBLE,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         rectangle.right - rectangle.left,
@@ -476,6 +478,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     int port = 4747;
     bool vsync = true;
     bool hidden = false;
+    bool borderless = false;
     bool demo = false;
     bool audioEnabled = true;
     bool lightTheme = false;
@@ -485,9 +488,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     float cameraYaw = 0.6f;
     float cameraHeightFactor = 0.7f;
     float cameraDistance = 0.0f;
+    float cameraTargetXOffset = 0.0f;
     PipelineMode requestedPipeline = PipelineMode::Auto;
     bool gpuOcclusion = false;
     bool gpuLod = false;
+    MeshShaderMode::Value meshShaderMode = MeshShaderMode::Auto;
     std::filesystem::path benchmarkOutput;
     SkyOptions skyOptions;
 
@@ -506,6 +511,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             port = static_cast<int>(wcstol(argv[++index], nullptr, 10));
         } else if (wcscmp(argv[index], L"--hidden") == 0) {
             hidden = true;
+        } else if (wcscmp(argv[index], L"--borderless") == 0) {
+            borderless = true;
         } else if (wcscmp(argv[index], L"--demo") == 0) {
             demo = true;
         } else if (wcscmp(argv[index], L"--demo-scene") == 0 && index + 1 < argc) {
@@ -531,6 +538,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             cameraHeightFactor = static_cast<float>(wcstod(argv[++index], nullptr));
         } else if (wcscmp(argv[index], L"--camera-distance") == 0 && index + 1 < argc) {
             cameraDistance = static_cast<float>(wcstod(argv[++index], nullptr));
+        } else if (wcscmp(argv[index], L"--camera-target-x") == 0 && index + 1 < argc) {
+            cameraTargetXOffset = static_cast<float>(wcstod(argv[++index], nullptr));
         } else if (wcscmp(argv[index], L"--pipeline") == 0 && index + 1 < argc) {
             const std::wstring value = argv[++index];
             if (value == L"auto") requestedPipeline = PipelineMode::Auto;
@@ -556,6 +565,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             else if (value == L"off") gpuLod = false;
             else {
                 fprintf(stderr, "Unknown --gpu-lod; expected on or off\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
+        } else if (wcscmp(argv[index], L"--mesh-shaders") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"auto") meshShaderMode = MeshShaderMode::Auto;
+            else if (value == L"on") meshShaderMode = MeshShaderMode::On;
+            else if (value == L"off") meshShaderMode = MeshShaderMode::Off;
+            else {
+                fprintf(stderr, "Unknown --mesh-shaders; expected auto, on or off\n");
                 if (argv) LocalFree(argv);
                 return 2;
             }
@@ -610,7 +629,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return 1;
     const bool uninitializeCom = SUCCEEDED(comResult);
     HWND window = nullptr;
-    if (!createWindowInstance(instance, showCommand, windowWidth, windowHeight, window)) {
+    if (!createWindowInstance(instance, showCommand, windowWidth, windowHeight, borderless, window)) {
         if (uninitializeCom) CoUninitialize();
         return 1;
     }
@@ -622,7 +641,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     state.renderer = &renderer;
     try {
         renderer.initialize(
-            window, windowWidth, windowHeight, skyOptions, requestedPipeline, gpuOcclusion, gpuLod);
+            window, windowWidth, windowHeight, skyOptions, requestedPipeline, gpuOcclusion, gpuLod,
+            meshShaderMode);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -675,6 +695,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         std::uint32_t lodInvariantFailures = 0;
         std::uint32_t lodReadbackFailures = 0;
         std::uint32_t lodRepresentationMask = 0;
+        std::uint32_t meshletReadbackFailures = 0;
+        std::uint32_t meshletCounterFailures = 0;
         std::deque<double> frameTimesMs;
         std::deque<double> cpuPrepareTimesMs;
         std::deque<double> cpuSubmitTimesMs;
@@ -759,8 +781,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 ? presentInteraction(*snapshot, gameInput.interactionState()) : std::optional<InteractionModel>{};
             state.modalOpen = interactionModel.has_value();
             InteractionLayout interactionLayout;
+            auto renderTarget = cameraTarget(snapshot);
+            renderTarget.x += cameraTargetXOffset;
             lastFrameStats = renderer.render(
-                snapshot, cameraTarget(snapshot), camera, vsync, combat,
+                snapshot, renderTarget, camera, vsync, combat,
                 interactionModel ? &*interactionModel : nullptr, &interactionLayout);
             peakLateRestored = std::max(peakLateRestored, lastFrameStats.lateRestored);
             if (lastFrameStats.gpuLod) {
@@ -771,6 +795,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 if (lastFrameStats.lod0Instances > 0) lodRepresentationMask |= 1;
                 if (lastFrameStats.lod1Instances > 0) lodRepresentationMask |= 2;
                 if (lastFrameStats.impostorInstances > 0) lodRepresentationMask |= 4;
+            }
+            if (lastFrameStats.meshShaders) {
+                if (lastFrameStats.meshletReadbackAge > 2) ++meshletReadbackFailures;
+                const bool emptyMismatch =
+                    (lastFrameStats.meshletsDrawn == 0) != (lastFrameStats.meshletTriangles == 0);
+                const bool invalidTriangles = lastFrameStats.meshletTriangles >
+                    lastFrameStats.meshletsDrawn * 124;
+                const bool missingTested = lastFrameStats.meshletReadbackAge > 0 &&
+                    lastFrameStats.meshletsTested == 0;
+                if (emptyMismatch || invalidTriangles || missingTested ||
+                        lastFrameStats.drawnTriangles != lastFrameStats.meshletTriangles) {
+                    ++meshletCounterFailures;
+                }
             }
             state.interactionLayout = interactionLayout;
             gameInput.interactionState().maxBodyScroll = interactionLayout.maxBodyScroll;
@@ -988,6 +1025,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"lod_invariant_failures\": %u,\n"
                     "  \"lod_readback_failures\": %u,\n"
                     "  \"lod_representation_mask\": %u,\n"
+                    "  \"mesh_shaders\": %s,\n"
+                    "  \"meshlets_tested\": %u,\n"
+                    "  \"meshlets_drawn\": %u,\n"
+                    "  \"meshlet_triangles\": %u,\n"
+                    "  \"meshlet_readback_age\": %u,\n"
+                    "  \"meshlet_readback_failures\": %u,\n"
+                    "  \"meshlet_counter_failures\": %u,\n"
+                    "  \"meshlet_fallback_reason\": \"%s\",\n"
                     "  \"synchronous_readback\": false\n"
                     "}\n",
                     pipelineName, reportedFrames, framesRendered, warmupSeconds, benchmarkSeconds,
@@ -1004,7 +1049,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.uploadedInstances, lastFrameStats.instanceCapacity,
                     lastFrameStats.gpuLod ? "true" : "false", lastFrameStats.lod0Instances,
                     lastFrameStats.lod1Instances, lastFrameStats.impostorInstances,
-                    lodInvariantFailures, lodReadbackFailures, lodRepresentationMask);
+                    lodInvariantFailures, lodReadbackFailures, lodRepresentationMask,
+                    lastFrameStats.meshShaders ? "true" : "false", lastFrameStats.meshletsTested,
+                    lastFrameStats.meshletsDrawn, lastFrameStats.meshletTriangles,
+                    lastFrameStats.meshletReadbackAge, meshletReadbackFailures, meshletCounterFailures,
+                    lastFrameStats.meshletFallbackReason.c_str());
                 fclose(benchmark);
             }
         }
