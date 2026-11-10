@@ -67,6 +67,7 @@ class ModuleWeaponResolver(
                 applyEffect = spec.applyEffect?.let { e -> "${e.type}:${e.damagePerTick}:${e.ticks}" },
                 accuracy = spec.accuracy,
                 autoRetarget = spec.autoRetarget,
+                knockback = bp.stats["knockback"]?.toFloat() ?: 0f,
             )
         }
         return result

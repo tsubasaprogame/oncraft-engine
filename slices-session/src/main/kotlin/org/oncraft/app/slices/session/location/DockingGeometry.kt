@@ -16,11 +16,12 @@ object DockingGeometry {
         tick: Long,
         targetId: String,
         shipPosition: Pair<Float, Float>,
+        arrivalTolerance: Double = 0.0,
     ): Boolean {
         val target = target(map, tick, targetId) ?: return false
         val dx = (target.x - shipPosition.first).toDouble()
         val dy = (target.y - shipPosition.second).toDouble()
-        return sqrt(dx * dx + dy * dy) <= target.radius
+        return sqrt(dx * dx + dy * dy) <= target.radius + arrivalTolerance
     }
 
     fun nearestApproach(
@@ -28,6 +29,8 @@ object DockingGeometry {
         tick: Long,
         targetId: String,
         shipPosition: Pair<Float, Float>,
+        minimumClearance: Double = 0.0,
+        zoneMargin: Double = 0.5,
     ): Coordinates? {
         val target = target(map, tick, targetId) ?: return null
         if (contains(map, tick, targetId, shipPosition)) {
@@ -36,11 +39,42 @@ object DockingGeometry {
         val dx = shipPosition.first - target.x
         val dy = shipPosition.second - target.y
         val distance = sqrt((dx * dx + dy * dy).toDouble())
-        val scale = (target.radius * APPROACH_FRACTION / distance).toFloat()
-        return Coordinates(
-            (target.x + dx * scale).toInt(),
-            (target.y + dy * scale).toInt(),
-        )
+        if (minimumClearance <= 0.0) {
+            val scale = (target.radius * APPROACH_FRACTION / distance).toFloat()
+            return Coordinates(
+                (target.x + dx * scale).toInt(),
+                (target.y + dy * scale).toInt(),
+            )
+        }
+
+        val maxInside = (target.radius - zoneMargin).coerceAtLeast(0.0)
+        val targetDistance = minimumClearance.coerceIn(0.0, maxInside)
+        val scale = (targetDistance / distance).toFloat()
+        val idealX = target.x + dx * scale
+        val idealY = target.y + dy * scale
+        val floorX = kotlin.math.floor(idealX.toDouble()).toInt()
+        val floorY = kotlin.math.floor(idealY.toDouble()).toInt()
+        return listOf(
+            floorX to floorY,
+            floorX to floorY + 1,
+            floorX + 1 to floorY,
+            floorX + 1 to floorY + 1,
+        ).filter { (x, y) ->
+            val candidateDx = (x - target.x).toDouble()
+            val candidateDy = (y - target.y).toDouble()
+            val candidateDistance = sqrt(candidateDx * candidateDx + candidateDy * candidateDy)
+            candidateDistance >= minimumClearance && candidateDistance <= target.radius
+        }.minWithOrNull(
+            compareBy<Pair<Int, Int>>(
+                { (x, y) ->
+                    val errorX = (x - idealX).toDouble()
+                    val errorY = (y - idealY).toDouble()
+                    errorX * errorX + errorY * errorY
+                },
+                { it.first },
+                { it.second },
+            ),
+        )?.let { (x, y) -> Coordinates(x, y) }
     }
 
     private fun target(map: StarSystem, tick: Long, targetId: String): Target? {

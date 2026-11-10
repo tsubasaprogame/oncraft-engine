@@ -38,7 +38,7 @@ val initialPlayer=when(val r=runBlocking{content.playerSource.load()}){is Result
 val normalizedPlayer=normalizePlayerModules(initialPlayer as PlayerState.Active,registry.module)
 val playerEngine=player.playerFactory(localPlayerId,normalizedPlayer)
 val instanceRegistry=InstanceRegistry().apply{if(savedInstances.isNotEmpty())load(savedInstances)}
-val activityEngine=ActivityEngine(registry.activity,registry.statConfigs,domain.galaxyEngine::matchesLocation,npcFactsProvider={id->instanceRegistry.getState(id)?.profile?.let{p->org.oncraft.activity.engine.NpcQuestFacts(p.race.name,p.archetype.name,p.hiddenMotive!=null)}})
+val activityEngine=ActivityEngine(registry.activity,registry.statConfigs,domain.galaxyEngine::matchesLocation)
 val itemChecker=PlayerItemChecker(playerEngine);val commandLog=org.oncraft.replay.log.CommandLog()
 val activitySlices=ActivitySlices(activityEngine,registry.activity,playerEngine,core.eventBus,localPlayerId,itemChecker,registry.statConfigs,commandLog)
 val quests=QuestSessionImpl(activitySlices,activityEngine,registry.activity,playerEngine,localPlayerId,itemChecker)
@@ -54,7 +54,7 @@ val sessionCache=SessionCacheStore()
 val marketSlices=MarketSlices(registry.market,MarketEngine,playerEngine,core.eventBus){sessionCache.currentSystemId()}
 val playerShipRef=normalizedPlayer.activeShip?:run{val starter=createStarterShip(registry.template,registry.module,registry.hull);val updated=normalizePlayerModules(normalizedPlayer.withShip(starter),registry.module);runBlocking{playerEngine.restore(updated)};updated.activeShip?:starter}
 val playerShipId=playerShipRef.id
-val systemSpawner=SystemSpawner(registry.blueprint,domain.blueprintSpawner,instanceRegistry,registry.hull,registry.module,registry.template,core.eventBus)
+val systemSpawner=SystemSpawner(registry.blueprint,domain.blueprintSpawner,instanceRegistry,registry.hull,registry.module,registry.template,eventBus=core.eventBus)
 val moduleDurability=playerModuleDurability(playerEngine)
 val moduleWeaponResolver=ModuleWeaponResolver(registry.module,{id->((runBlocking{playerEngine.current()}as? Result.Success)?.value as? PlayerState.Active)?.inventory?.find(id)?.templateId},moduleDurability)
 val dialogueActionApplier=player.dialogueActionApplierFactory(playerEngine)

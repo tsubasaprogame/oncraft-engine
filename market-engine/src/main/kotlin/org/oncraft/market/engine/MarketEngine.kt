@@ -15,7 +15,7 @@ import kotlin.math.roundToLong
  * Returns a new state (atomic copy) - Slices performs ONE restore.
  *
  * Coop: stock/prices are shared at host; credits/inventory are per-player.
- * Currently stock=null (infinite); shared mechanics arrive in TD-23.
+ * Null stock is infinite; finite stock is validated here and mutated by MarketSlices.
  */
 object MarketEngine {
 
@@ -53,11 +53,14 @@ object MarketEngine {
             MarketAccessBlock.OfferMissing -> return BuyResult.NotFound
         }
 
+        val stock = offer.stock
+        if (stock != null && qty > stock) return BuyResult.NotEnoughStock
+
         val total = offer.price * qty
         if (state.credits < total) return BuyResult.NotEnoughCredits
 
-        // TD-23: stock проверяется на хосте (общий склад в кооп).
-        // Сейчас stock = null = бесконечно, поле сохранено для будущего.
+        // Finite stock is checked above; MarketSlices applies the successful
+        // trade's stock delta together with the player snapshot.
 
         return when (offer.kind) {
             // TD-22 Ф3a: корпус — обычный предмет в инвентаре. Установка

@@ -43,8 +43,18 @@ data class Activity @JsonCreator constructor(
     @JsonProperty("screenConfig") val screenConfig: ScreenConfig? = null,
     @JsonProperty("stageRules") val stageRules: StageRules? = null,
     @JsonProperty("weeklyReset") val weeklyReset: List<String> = emptyList(),
+    /**
+     * ACTIVITY Фаза 5: какие механики активны в этом квесте.
+     *
+     * `null` — поведение до этой фазы: всё включено. Заданный список
+     * выключает всё, чего в нём нет — детектив с одним инвентарём
+     * не должен выгорать.
+     */
     @JsonProperty("mechanics") val mechanics: MechanicsConfig? = null,
     @JsonProperty("repeatCooldownTicks") val repeatCooldownTicks: Long = 0L,
+    // TD-196: сколько соцдействий (Choice.isSocial) разрешено за ДЕНЬ.
+    // 0 или отрицательное = без ограничений. Влияет только на квесты БЕЗ socialConfigId.
+    @JsonProperty("maxSocialPerDay") val maxSocialPerDay: Int = 0,
 ) {
     init {
         require(id.isNotBlank()) { "Activity.id must not be blank" }

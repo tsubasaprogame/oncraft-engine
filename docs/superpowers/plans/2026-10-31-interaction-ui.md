@@ -118,9 +118,8 @@ git commit -m "feat: route dialogue and activity commands through the bridge"
 - Create: `render-lwjgl/src/main/kotlin/org/oncraft/render/lwjgl/UiPalette.kt`
 - Create: `render-lwjgl/src/main/kotlin/org/oncraft/render/lwjgl/InteractionLayout.kt`
 - Create: `render-lwjgl/src/main/kotlin/org/oncraft/render/lwjgl/InteractionInputController.kt`
-- Create: `render-lwjgl/src/main/resources/fonts/NotoSans-Regular.ttf`
-- Create: `render-lwjgl/src/main/resources/fonts/NotoSans-SemiBold.ttf`
-- Create: `render-lwjgl/src/main/resources/fonts/OFL.txt`
+- Create: `render-lwjgl/src/main/resources/fonts/Canada1500-Regular.ttf`
+- Create: `render-lwjgl/src/main/resources/fonts/Canada1500-Bold.ttf`
 - Tests: `TextLayoutTest`, `InteractionLayoutTest`, `InteractionInputControllerTest`, `UiPaletteTest`, `StbFontAtlasTest`
 
 **Interfaces:**
@@ -141,7 +140,7 @@ Expected: FAIL — классы/font отсутствуют.
 
 - [ ] **Step 3: Add STB and implement pure logic/atlas**
 
-Добавить `lwjgl-stb` + natives. Скачать Noto Sans Regular/SemiBold и OFL из официального notofonts/noto-fonts репозитория в resources. Один atlas Basic Latin + Cyrillic + punctuation. Не читать TTF кадром.
+Добавить `lwjgl-stb` + natives. Скачать Canada 1500 Regular/Bold с официальной страницы Typodermic Fonts в resources. Шрифт выпущен под CC0 (public domain); отдельный лицензионный файл не добавлять. Один atlas Basic Latin + Cyrillic + punctuation. Не читать TTF кадром.
 
 - [ ] **Step 4: Run tests and coverage**
 

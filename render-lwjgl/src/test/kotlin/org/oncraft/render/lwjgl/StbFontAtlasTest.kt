@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 class StbFontAtlasTest {
     @Test
     fun `regular atlas contains Cyrillic bitmaps and normalized texture coordinates`() {
-        StbFontAtlas.load("/fonts/NotoSans-Regular.ttf").use { atlas ->
+        StbFontAtlas.load("/fonts/Canada1500-Regular.ttf").use { atlas ->
             assertEquals(1024, atlas.width)
             assertEquals(1024, atlas.height)
             assertEquals(1024 * 1024, atlas.pixels.remaining())
@@ -26,8 +26,8 @@ class StbFontAtlasTest {
     }
 
     @Test
-    fun `semibold atlas loads from the bundled licensed font`() {
-        StbFontAtlas.load("/fonts/NotoSans-SemiBold.ttf").use { atlas ->
+    fun `bold atlas loads from the bundled public domain font`() {
+        StbFontAtlas.load("/fonts/Canada1500-Bold.ttf").use { atlas ->
             assertTrue(atlas.glyph('Ж'.code).hasBitmap)
             assertTrue(atlas.lineHeight(18f, 1f) > 18f)
         }
@@ -35,7 +35,7 @@ class StbFontAtlasTest {
 
     @Test
     fun `font unit metrics use raw STB pixel height scale with sane line bounds`() {
-        val bytes = StbFontAtlasTest::class.java.getResourceAsStream("/fonts/NotoSans-Regular.ttf")!!
+        val bytes = StbFontAtlasTest::class.java.getResourceAsStream("/fonts/Canada1500-Regular.ttf")!!
             .use { it.readAllBytes() }
         val fontData = org.lwjgl.system.MemoryUtil.memAlloc(bytes.size)
         val fontInfo = org.lwjgl.stb.STBTTFontinfo.malloc()
@@ -56,7 +56,7 @@ class StbFontAtlasTest {
                     'V'.code,
                 ) * rawScale
 
-                StbFontAtlas.load("/fonts/NotoSans-Regular.ttf").use { atlas ->
+                StbFontAtlas.load("/fonts/Canada1500-Regular.ttf").use { atlas ->
                     assertEquals(expectedAscent, atlas.ascent(18f, 2f), 0.0001f)
                     assertEquals(expectedLineHeight, atlas.lineHeight(18f, 2f), 0.0001f)
                     assertEquals(expectedKerning, atlas.kerning('A'.code, 'V'.code, 18f, 2f), 0.0001f)
@@ -72,7 +72,7 @@ class StbFontAtlasTest {
 
     @Test
     fun `native resources are released once and closed atlas rejects access`() {
-        val atlas = StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")
+        val atlas = StbFontAtlas.load("/fonts/Canada1500-Regular.ttf")
 
         atlas.close()
         atlas.close()
@@ -83,7 +83,7 @@ class StbFontAtlasTest {
 
     @Test
     fun `failed range packing finalizes pack state exactly once`() {
-        val bytes = StbFontAtlasTest::class.java.getResourceAsStream("/fonts/NotoSans-Regular.ttf")!!
+        val bytes = StbFontAtlasTest::class.java.getResourceAsStream("/fonts/Canada1500-Regular.ttf")!!
             .use { it.readAllBytes() }
         val fontData = org.lwjgl.system.MemoryUtil.memAlloc(bytes.size)
         val pixelData = org.lwjgl.system.MemoryUtil.memAlloc(1024 * 1024)

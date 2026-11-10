@@ -10,7 +10,9 @@ import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.galaxy.model.Galaxy
 import org.oncraft.galaxy.model.GalaxyState
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.event.model.DialogueCompletedEvent
 import org.oncraft.render.api.CommandAck
+import org.oncraft.render.api.RenderActivityStatus
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderJson
@@ -622,7 +624,7 @@ class BridgeRuntimeTest {
                     RenderCommand(
                         commandId = "advance",
                         kind = RenderCommandKind.CHOOSE_DIALOGUE,
-                        sessionId = gate.activeDialogueSessionId(),
+                        sessionId = fixture.activeDialogueSessionId(),
                         choiceId = "advance",
                     ),
                 )
@@ -633,7 +635,7 @@ class BridgeRuntimeTest {
                     RenderCommand(
                         commandId = "fail",
                         kind = RenderCommandKind.CHOOSE_DIALOGUE,
-                        sessionId = gate.activeDialogueSessionId(),
+                        sessionId = fixture.activeDialogueSessionId(),
                         choiceId = "fail",
                     ),
                 )
@@ -651,7 +653,7 @@ class BridgeRuntimeTest {
                     RenderCommand(
                         commandId = "missing",
                         kind = RenderCommandKind.CHOOSE_DIALOGUE,
-                        sessionId = gate.activeDialogueSessionId(),
+                        sessionId = fixture.activeDialogueSessionId(),
                         choiceId = "missing",
                     ),
                 )
@@ -713,6 +715,55 @@ class BridgeRuntimeTest {
                 assertEquals("choose", quest?.currentStepId)
                 assertEquals(org.oncraft.render.api.RenderActivityStatus.ACTIVE, quest?.status)
                 assertEquals(INTERACTION_HUB_FACILITY, restored.location.facilityId)
+            }
+        } finally {
+            server.close()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `activity event without render command publishes refreshed interaction`() {
+        val fixture = interactionFixture()
+        runBlocking { fixture.interactions.acceptActivity(INTERACTION_TALK).getOrThrow() }
+        val gate = interactionGate(fixture)
+        val server = RenderTcpServer(0, gate::submit)
+        val runtime = BridgeRuntime(
+            fixture.flight,
+            SnapshotMapper(),
+            gate,
+            server,
+            locationProvider = LocationSnapshotProvider(fixture.galaxy),
+            interactionProvider = fixture.provider(),
+        )
+        server.start()
+        try {
+            runBlocking { runtime.initialize() }
+            Socket(InetAddress.getLoopbackAddress(), server.localPort).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                val initial = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertEquals(
+                    RenderActivityStatus.ACTIVE,
+                    initial.interaction?.activities?.single { it.activityId == INTERACTION_TALK }?.status,
+                )
+                fixture.activities.enqueue(
+                    DialogueCompletedEvent(
+                        eventId = "external-dialogue-complete",
+                        timestampMs = 1,
+                        playerId = INTERACTION_PLAYER,
+                        npcId = INTERACTION_NPC,
+                        dialogueId = INTERACTION_DIALOGUE,
+                    ),
+                )
+
+                drain(runtime)
+
+                val updated = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
+                assertEquals(
+                    RenderActivityStatus.READY_TO_TURN_IN,
+                    updated.interaction?.activities?.single { it.activityId == INTERACTION_TALK }?.status,
+                )
             }
         } finally {
             server.close()

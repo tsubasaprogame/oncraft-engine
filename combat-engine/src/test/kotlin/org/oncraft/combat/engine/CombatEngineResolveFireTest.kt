@@ -422,4 +422,114 @@ class CombatEngineResolveFireTest {
         assertEquals(92, after.findShip("backup")!!.ship.hullHp)
         assertEquals("target", shots.single().targetId)
     }
+
+    @Test
+    fun `weapon knockback defaults to zero instead of deriving from damage`() {
+        val bus = RecordingBus()
+        val st = state(ship("shooter", 0f), ship("target", 10f))
+        val weapon = resolver(
+            ResolvedWeapon(slotIndex = 0, moduleId = "laser", damage = 1000, range = 200),
+        )
+
+        val (_, shots) = CombatEngine(eventBus = bus).resolveFire(st, plan("shooter", "target"), weapon, map())
+
+        assertEquals(0f, shots.single().knockback)
+        assertEquals(0f, bus.published.filterIsInstance<ProjectileHitEvent>().single().knockback)
+    }
+
+    @Test
+    fun `confirmed shot and hit event carry explicit knockback and direction`() {
+        val bus = RecordingBus()
+        val st = state(ship("shooter", 2f), ship("target", 10f))
+        val weapon = resolver(
+            ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "mass_driver",
+                damage = 1,
+                range = 200,
+                knockback = 7.5f,
+            ),
+        )
+
+        val (_, shots) = CombatEngine(eventBus = bus).resolveFire(st, plan("shooter", "target"), weapon, map())
+
+        val shot = shots.single()
+        val hit = bus.published.filterIsInstance<ProjectileHitEvent>().single()
+        assertEquals(7.5f, shot.knockback)
+        assertEquals(7.5f, hit.knockback)
+        assertEquals(shot.fromX, hit.fromX)
+        assertEquals(shot.fromY, hit.fromY)
+        assertEquals(shot.toX, hit.toX)
+        assertEquals(shot.toY, hit.toY)
+    }
+
+    @Test
+    fun `confirmed hit sink excludes queued shots skipped after overkill`() {
+        val confirmed = mutableListOf<org.oncraft.combat.model.Shot>()
+        val st = state(
+            ship("a", 0f),
+            ship("b", 0f),
+            ship("target", 10f, hullHp = 5),
+        )
+        val weapon = resolver(
+            ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "mass_driver",
+                damage = 10,
+                range = 200,
+                knockback = 7f,
+            ),
+        )
+
+        val (_, queued) = CombatEngine(confirmedHitSink = confirmed::add).resolveFire(
+            st,
+            plan("a", "target") + plan("b", "target"),
+            weapon,
+            map(),
+        )
+
+        assertEquals(2, queued.size)
+        assertEquals(listOf("a"), confirmed.map { it.shooterId })
+        assertEquals(7f, confirmed.single().knockback)
+    }
+
+    @Test
+    fun `auto retarget hit event and confirmed callback share actual target and direction`() {
+        val bus = RecordingBus()
+        val confirmed = mutableListOf<org.oncraft.combat.model.Shot>()
+        val st = state(
+            ship("shooter", 0f, faction = "player"),
+            ship("target", 10f, faction = "pirates", hullHp = 0),
+            ship("backup", 20f, faction = "pirates"),
+        )
+        val weapon = resolver(
+            ResolvedWeapon(
+                slotIndex = 0,
+                moduleId = "mass_driver",
+                damage = 8,
+                range = 200,
+                autoRetarget = true,
+                knockback = 7f,
+            ),
+        )
+
+        val (after, _) = CombatEngine(eventBus = bus, confirmedHitSink = confirmed::add).resolveFire(
+            st,
+            plan("shooter", "target"),
+            weapon,
+            map(),
+        )
+
+        val hit = bus.published.filterIsInstance<ProjectileHitEvent>().single()
+        val confirmedShot = confirmed.single()
+        assertEquals("backup", hit.targetId)
+        assertEquals(20f, hit.toX)
+        assertEquals(0f, hit.toY)
+        assertEquals(confirmedShot.targetId, hit.targetId)
+        assertEquals(confirmedShot.fromX, hit.fromX)
+        assertEquals(confirmedShot.fromY, hit.fromY)
+        assertEquals(confirmedShot.toX, hit.toX)
+        assertEquals(confirmedShot.toY, hit.toY)
+        assertEquals(92, after.findShip("backup")!!.ship.hullHp)
+    }
 }

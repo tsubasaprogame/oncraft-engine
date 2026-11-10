@@ -1,14 +1,9 @@
 package org.oncraft.render.bridge
 
-import org.oncraft.app.slices.session.interaction.InteractionSession
 import org.oncraft.app.slices.session.location.LocationTransitionService
-import org.oncraft.core.errors.OnCraftError
 import org.oncraft.core.errors.Result
-import org.oncraft.dialogue.engine.DialogueExecutionResult
-import org.oncraft.dialogue.engine.DialogueSession
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.entity.model.SlotType
-import org.oncraft.galaxy.engine.GalaxyEngineAPI
 import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
@@ -19,8 +14,10 @@ import org.oncraft.session.api.WorldPhase
 /** Network threads submit; only the game thread drains at a tick boundary. */
 class CommandGate(
     private val locationTransitions: LocationTransitionService? = null,
-    private val interactions: InteractionSession? = null,
-    private val galaxy: GalaxyEngineAPI? = null,
+    private val interactionBoundary: InteractionBoundary? = null,
+    private val completedRetention: Int = 1024,
+    private val pendingRetention: Int = 1024,
+    private val hyperjumpBoundary: HyperjumpBoundary? = null,
 ) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
@@ -28,7 +25,11 @@ class CommandGate(
     private val completed = LinkedHashMap<String, CommandAck>()
     private val locationCommandIds = mutableSetOf<String>()
     private val interactionCommandIds = mutableSetOf<String>()
-    private var activeDialogueSessionId: String? = null
+
+    init {
+        require(completedRetention > 0) { "completedRetention must be positive" }
+        require(pendingRetention > 0) { "pendingRetention must be positive" }
+    }
 
     fun submit(command: RenderCommand): CommandAck? {
         synchronized(lock) {
@@ -42,8 +43,13 @@ class CommandGate(
             }
             val validation = validate(command)
             if (validation != null) {
-                completed[command.commandId] = validation
+                completeLocked(validation)
                 return validation
+            }
+            if (pending.size >= pendingRetention) {
+                val ack = rejection(command.commandId, "COMMAND_QUEUE_FULL")
+                completeLocked(ack)
+                return ack
             }
             if (command.kind in LOCATION_COMMANDS) locationCommandIds += command.commandId
             if (command.kind in INTERACTION_COMMANDS) interactionCommandIds += command.commandId
@@ -52,18 +58,12 @@ class CommandGate(
         }
     }
 
-    fun activeDialogueSessionId(): String? = synchronized(lock) { activeDialogueSessionId }
-
     internal fun isLocationCommand(commandId: String): Boolean = synchronized(lock) {
         commandId in locationCommandIds
     }
 
     internal fun isInteractionCommand(commandId: String): Boolean = synchronized(lock) {
         commandId in interactionCommandIds
-    }
-
-    internal fun synchronizeDialogue(sessionId: String?) = synchronized(lock) {
-        activeDialogueSessionId = sessionId
     }
 
     suspend fun drain(session: FlightSession): List<CommandAck> {
@@ -74,109 +74,81 @@ class CommandGate(
             values
         }
         return batch.map { command ->
-            val ack = when {
-                command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
-                    session.playerShip()?.ship?.slotAt(command.slotIndex!!)?.type != SlotType.WEAPON ->
-                    rejection(command.commandId, "INVALID_SLOT_INDEX")
+            try {
+                val ack = when {
+                    command.kind == RenderCommandKind.SET_WEAPON_TARGET &&
+                        session.playerShip()?.ship?.slotAt(command.slotIndex!!)?.type != SlotType.WEAPON ->
+                        rejection(command.commandId, "INVALID_SLOT_INDEX")
 
-                command.kind == RenderCommandKind.START_COMBAT &&
-                    session.worldPhase != WorldPhase.PLANNING ->
-                    rejection(command.commandId, "INVALID_WORLD_PHASE")
+                    command.kind == RenderCommandKind.START_COMBAT &&
+                        session.worldPhase != WorldPhase.PLANNING ->
+                        rejection(command.commandId, "INVALID_WORLD_PHASE")
 
-                command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
+                    command.kind == RenderCommandKind.HYPERJUMP -> drainHyperjump(command)
 
-                command.kind in INTERACTION_COMMANDS -> drainInteraction(command)
+                    command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
 
-                else -> {
-                    val result: Result<*> = when (command.kind) {
-                        RenderCommandKind.START_TURN -> session.startTurn()
-                        RenderCommandKind.SET_AUTOPILOT -> {
-                            val coordinates = Coordinates(command.x!!, command.y!!)
-                            if (session.inCombat) {
-                                session.combatSetWaypoint(coordinates)
-                            } else {
-                                session.setAutopilotTarget(coordinates)
+                    command.kind in INTERACTION_COMMANDS -> drainInteraction(command)
+
+                    else -> {
+                        val result: Result<*> = when (command.kind) {
+                            RenderCommandKind.START_TURN -> session.startTurn()
+                            RenderCommandKind.SET_AUTOPILOT -> {
+                                val coordinates = Coordinates(command.x!!, command.y!!)
+                                if (session.inCombat) {
+                                    session.combatSetWaypoint(coordinates)
+                                } else {
+                                    session.setAutopilotTarget(coordinates)
+                                }
                             }
+                            RenderCommandKind.START_COMBAT -> session.startCombat(command.targetId!!)
+                            RenderCommandKind.END_COMBAT -> session.endCombat()
+                            RenderCommandKind.SET_WEAPON_TARGET ->
+                                session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
+                            RenderCommandKind.CLEAR_WEAPON_TARGET ->
+                                session.combatSetWeaponTarget(command.slotIndex!!, null)
+                            else -> error("Location command dispatched outside location handler")
                         }
-                        RenderCommandKind.START_COMBAT -> session.startCombat(command.targetId!!)
-                        RenderCommandKind.SET_WEAPON_TARGET ->
-                            session.combatSetWeaponTarget(command.slotIndex!!, command.targetId)
-                        RenderCommandKind.CLEAR_WEAPON_TARGET ->
-                            session.combatSetWeaponTarget(command.slotIndex!!, null)
-                        else -> error("Location command dispatched outside location handler")
+                        resultAck(command.commandId, result)
                     }
-                    resultAck(command.commandId, result)
                 }
+                synchronized(lock) { completeLocked(ack) }
+                ack
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val ack = CommandAck(
+                    commandId = command.commandId,
+                    accepted = false,
+                    code = "COMMAND_FAILED",
+                    message = error.message ?: "Command failed",
+                )
+                synchronized(lock) { completeLocked(ack) }
+                ack
+            } finally {
+                synchronized(lock) { inFlight -= command.commandId }
             }
-            synchronized(lock) {
-                completed[command.commandId] = ack
-                inFlight -= command.commandId
-            }
-            ack
         }
+    }
+
+    private fun completeLocked(ack: CommandAck) {
+        completed[ack.commandId] = ack
+        while (completed.size > completedRetention) {
+            val eldest = completed.entries.iterator().next()
+            completed.remove(eldest.key)
+            locationCommandIds -= eldest.key
+            interactionCommandIds -= eldest.key
+        }
+    }
+
+    private suspend fun drainHyperjump(command: RenderCommand): CommandAck {
+        val handler = hyperjumpBoundary ?: return rejection(command.commandId, "HYPERJUMP_UNAVAILABLE")
+        return resultAck(command.commandId, handler.jump(command.targetId!!))
     }
 
     private suspend fun drainInteraction(command: RenderCommand): CommandAck {
-        val handler = interactions ?: return rejection(command.commandId, "INTERACTION_UNAVAILABLE")
-        val result: Result<*> = when (command.kind) {
-            RenderCommandKind.START_HUB_DIALOGUE -> {
-                if (activeDialogueSessionId() != null) {
-                    return CommandAck(commandId = command.commandId, accepted = true)
-                }
-                val engine = galaxy ?: return rejection(command.commandId, "INTERACTION_UNAVAILABLE")
-                startHubDialogue(handler, engine)
-            }
-            RenderCommandKind.CHOOSE_DIALOGUE ->
-                handler.chooseDialogue(command.sessionId!!, command.choiceId!!)
-            RenderCommandKind.CLOSE_DIALOGUE -> handler.closeDialogue(command.sessionId!!)
-            RenderCommandKind.ACCEPT_ACTIVITY -> handler.acceptActivity(command.targetId!!)
-            RenderCommandKind.CHOOSE_ACTIVITY ->
-                handler.chooseActivity(command.targetId!!, command.choiceId!!)
-            RenderCommandKind.TURN_IN_ACTIVITY -> handler.turnInActivity(command.targetId!!)
-            else -> error("Not an interaction command: ${command.kind}")
-        }
-        if (result is Result.Success) {
-            synchronized(lock) {
-                when (command.kind) {
-                    RenderCommandKind.START_HUB_DIALOGUE ->
-                        activeDialogueSessionId = (result.value as DialogueSession).sessionId
-                    RenderCommandKind.CHOOSE_DIALOGUE -> {
-                        val execution = result.value as DialogueExecutionResult
-                        if (execution.nextNodeId == null && activeDialogueSessionId == command.sessionId) {
-                            activeDialogueSessionId = null
-                        }
-                    }
-                    RenderCommandKind.CLOSE_DIALOGUE -> {
-                        if (activeDialogueSessionId == command.sessionId) activeDialogueSessionId = null
-                    }
-                    else -> Unit
-                }
-            }
-        }
-        return resultAck(command.commandId, result)
-    }
-
-    private suspend fun startHubDialogue(
-        handler: InteractionSession,
-        galaxy: GalaxyEngineAPI,
-    ): Result<DialogueSession> {
-        val facilityId = when (val current = galaxy.current()) {
-            is Result.Failure -> return current
-            is Result.Success -> current.value.currentFacilityId
-                ?: return Result.Failure(OnCraftError.WrongLocation("Dialogue requires a facility"))
-        }
-        val body = when (val current = galaxy.currentCelestialBody()) {
-            is Result.Failure -> return current
-            is Result.Success -> current.value
-        }
-        val facility = body?.facilities?.firstOrNull { it.id == facilityId }
-            ?: return Result.Failure(OnCraftError.WrongLocation("Current facility not found: $facilityId"))
-        val dialogueId = facility.hubDialogueId
-        val npcId = facility.hubNpcId
-        if (dialogueId == null || npcId == null) {
-            return Result.Failure(OnCraftError.WrongLocation("Facility has no hub dialogue: $facilityId"))
-        }
-        return handler.startDialogue(dialogueId, npcId)
+        val handler = interactionBoundary ?: return rejection(command.commandId, "INTERACTION_UNAVAILABLE")
+        return resultAck(command.commandId, handler.dispatch(command))
     }
 
     private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {
@@ -215,12 +187,7 @@ class CommandGate(
     }
 
     private suspend fun invalidateDialogue() {
-        val sessionId = synchronized(lock) {
-            val active = activeDialogueSessionId
-            activeDialogueSessionId = null
-            active
-        } ?: return
-        interactions?.closeDialogue(sessionId)
+        interactionBoundary?.invalidateDialogue()
     }
 
     private fun resultAck(commandId: String, result: Result<*>): CommandAck = when (result) {
@@ -240,6 +207,7 @@ class CommandGate(
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
             command.kind in TARGET_COMMANDS && command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
+            command.kind in MARKET_COMMANDS && (command.quantity ?: 0) <= 0 -> "INVALID_QUANTITY"
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
@@ -259,11 +227,16 @@ class CommandGate(
 
     private companion object {
         val LOCATION_COMMANDS = setOf(
+            RenderCommandKind.HYPERJUMP,
             RenderCommandKind.REQUEST_LANDING,
             RenderCommandKind.COMPLETE_LANDING,
             RenderCommandKind.TAKEOFF,
             RenderCommandKind.ENTER_FACILITY,
             RenderCommandKind.LEAVE_FACILITY,
+        )
+        val MARKET_COMMANDS = setOf(
+            RenderCommandKind.BUY_MARKET_ITEM,
+            RenderCommandKind.SELL_MARKET_ITEM,
         )
         val INTERACTION_COMMANDS = setOf(
             RenderCommandKind.START_HUB_DIALOGUE,
@@ -272,7 +245,7 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
-        )
+        ) + MARKET_COMMANDS
         val SESSION_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
             RenderCommandKind.CLOSE_DIALOGUE,
@@ -281,7 +254,7 @@ class CommandGate(
             RenderCommandKind.CHOOSE_DIALOGUE,
             RenderCommandKind.CHOOSE_ACTIVITY,
         )
-        val TARGET_COMMANDS = LOCATION_COMMANDS + setOf(
+        val TARGET_COMMANDS = LOCATION_COMMANDS + MARKET_COMMANDS + setOf(
             RenderCommandKind.SET_WEAPON_TARGET,
             RenderCommandKind.START_COMBAT,
             RenderCommandKind.ACCEPT_ACTIVITY,

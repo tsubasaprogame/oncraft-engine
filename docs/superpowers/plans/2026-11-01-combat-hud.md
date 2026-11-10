@@ -363,7 +363,7 @@ model.destructions.forEach { destruction ->
 
 - [ ] **Step 4: Добавить текст через существующий атлас**
 
-В `CombatGlOverlay` инициализировать второй shader program `render/text.vert` + `render/text.frag`, отдельные VAO/VBO с stride 8 (`x,y,u,v,r,g,b,a`), `GL_R8` texture из `StbFontAtlas.load("/fonts/NotoSans-Regular.ttf")` и `TextLayout`. Переиспользовать существующие `createProgram`, `compileShader`, `resourceText`; освобождать atlas, texture, VAO/VBO, program и FloatBuffer в `close()`.
+В `CombatGlOverlay` инициализировать второй shader program `render/text.vert` + `render/text.frag`, отдельные VAO/VBO с stride 8 (`x,y,u,v,r,g,b,a`), `GL_R8` texture из `StbFontAtlas.load("/fonts/Canada1500-Regular.ttf")` и `TextLayout`. Переиспользовать существующие `createProgram`, `compileShader`, `resourceText`; освобождать atlas, texture, VAO/VBO, program и FloatBuffer в `close()`.
 
 Добавить приватные методы с точными сигнатурами:
 

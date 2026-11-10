@@ -7,14 +7,15 @@ import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.session.api.FlightSession
 
 class BridgeRuntime(
-    private val session: FlightSession,
+    private var session: FlightSession,
     private val mapper: SnapshotMapper,
     private val gate: CommandGate,
     private val server: RenderTcpServer,
     private val locationProvider: LocationSnapshotProvider? = null,
-    private val interactionProvider: InteractionSnapshotProvider? = null,
+    private val interactionProvider: InteractionBoundary? = null,
     private val snapshotTransform: (RenderSnapshot) -> RenderSnapshot = { it },
     private val locationTransitions: LocationTransitionService? = null,
+    private val hyperjumpBoundary: HyperjumpBoundary? = null,
 ) {
     private var locationRefreshRetry = false
     private var interactionRefreshRetry = false
@@ -30,7 +31,7 @@ class BridgeRuntime(
             locationRefreshRetry = false
         }
         if (interactionProvider != null) {
-            val error = interactionProvider.refresh(gate.activeDialogueSessionId())
+            val error = interactionProvider.refresh()
             if (error != null) {
                 interactionRefreshRetry = true
                 server.sendError(error)
@@ -77,6 +78,7 @@ class BridgeRuntime(
         val interactionRetried = interactionRefreshRetry
         val landingBefore = session.landingIntent to session.pendingPlayerDocking
         val acknowledgements = gate.drain(session)
+        hyperjumpBoundary?.let { session = it.currentSession }
         acknowledgements.forEach(server::sendAck)
         val landingAfter = session.landingIntent to session.pendingPlayerDocking
         val pendingChanged = landingBefore != landingAfter
@@ -98,17 +100,14 @@ class BridgeRuntime(
             locationRefreshRetry = false
             locationRefreshed = true
         }
-        if (interactionProvider != null &&
-            (acceptedLocation || interactionTouched || interactionRefreshRetry)
-        ) {
-            val error = interactionProvider.refresh(gate.activeDialogueSessionId())
+        if (interactionProvider != null) {
+            val error = interactionProvider.refresh()
             if (error != null) {
                 interactionRefreshRetry = true
                 server.sendError(error)
                 return
             }
             interactionRefreshRetry = false
-            gate.synchronizeDialogue(interactionProvider.current().dialogue?.sessionId)
         }
         val interactionChanged = interactionProvider != null && interactionBefore != interactionProvider.current()
         if (acknowledgements.any { it.accepted } || pendingChanged || locationRefreshed ||

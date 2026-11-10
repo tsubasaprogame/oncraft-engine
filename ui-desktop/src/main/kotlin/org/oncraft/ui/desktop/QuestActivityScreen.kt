@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollbarStyle
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,9 +42,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +73,7 @@ import org.oncraft.activity.model.ChatAuthor
 import org.oncraft.activity.model.ChatMessage
 import org.oncraft.activity.model.FinaleResult
 import org.oncraft.activity.model.FinaleType
+import org.oncraft.activity.model.InputSpec
 import org.oncraft.activity.model.LogEntry
 import org.oncraft.activity.model.StepPhase
 import org.oncraft.activity.model.Voice
@@ -96,6 +100,8 @@ fun QuestActivityScreen(
     socialConfig: org.oncraft.social.model.SocialConfig?,
     socialCandidates: List<String>,
     isSocialUsedToday: Boolean,
+    // TD-196: строка прогресса соцдействий дня, напр. "2/3". Пустая — лимит не задан.
+    socialProgress: String = "",
     playerId: String,
     onAccept: () -> Unit,
     onChooseChoice: (choiceId: String) -> Unit,
@@ -106,6 +112,7 @@ fun QuestActivityScreen(
     // ACTIVITY Фаза 5: исход мини-игры. Строка — чтобы экран не зависел
     // от того, какая именно игра его вызвала.
     onCompleteMinigame: (outcome: String) -> Unit = {},
+    onSubmitInput: (String) -> Unit = {},
     finaleResult: FinaleResult?,
     playerFlags: Set<String> = emptySet(),
     /**
@@ -623,7 +630,7 @@ fun QuestActivityScreen(
                     Text(phaseLabel, color = Color(0xFFFFD54F), fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
                 }
 
-                // Соцдействие блокирует кнопки перехода — проверено выше, до Row.
+
                 if (mustDoSocial) {
                     Text(
                         text = "⚠️ Сначала сделайте социальное действие (даже если это «Молчать»)",
@@ -634,9 +641,9 @@ fun QuestActivityScreen(
                 }
 
                 // ACTIVITY Фаза 6: в левую зону идут только перемещения.
-                // Раньше здесь рисовались ВСЕ выборы — и разговоры, и ходьба,
-                // поэтому игрок искал ответ NPC там же, где «подождать».
-                spatialChoices.forEach { choice ->
+                // TD-195: choice с isSocial = true живут в панели СОЦИАЛЬНОЕ,
+                // а не в списке действий — иначе игрок видит их дважды.
+                spatialChoices.filter { !it.isSocial }.forEach { choice ->
                     val isSleep = currentStep?.phase == StepPhase.SLEEP ||
                                   choice.text.contains("Рано") || 
                                   choice.text.contains("Норма") || 
@@ -723,8 +730,38 @@ fun QuestActivityScreen(
                         onConfirm = onConfirmSocial
                     )
                 } else {
-                    Text("ДЕЙСТВИЯ", color = Color.Gray, fontSize = 12.sp)
-                    Text("(в разработке)", color = Color.DarkGray, fontSize = 13.sp)
+                    // TD-195/196: квест без socialConfigId — в панели показываем
+                    // сценовые choice с isSocial = true. Счётчик «N/M» показывает
+                    // сколько действий дня уже потрачено.
+                    Text("СОЦИАЛЬНОЕ", color = Color(0xFF90A4AE), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    val sceneSocial = currentStep?.choices?.filter { it.isSocial }.orEmpty()
+                    if (sceneSocial.isEmpty()) {
+                        Text("(нет действий в этой сцене)", color = Color.DarkGray, fontSize = 13.sp)
+                    } else if (isSocialUsedToday) {
+                        Text(
+                            "✓ использовано сегодня ${socialProgress}",
+                            color = Color(0xFF81C784), fontSize = 12.sp,
+                        )
+                    } else {
+                        if (socialProgress.isNotEmpty()) {
+                            Text(socialProgress, color = Color(0xFF90A4AE), fontSize = 11.sp)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        sceneSocial.forEach { choice ->
+                            SoundButton(
+                                onClick = {
+                                    if (!isProcessing.value) {
+                                        isProcessing.value = true
+                                        onChooseChoice(choice.id)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            ) {
+                                Text(choice.text, color = Color.White, fontSize = 13.sp)
+                            }
+                        }
+                    }
                 }
 
                 // ACTIVITY Фаза 5: мини-игра шага. Экран рисуется в зоне
@@ -751,6 +788,10 @@ fun QuestActivityScreen(
                             fontSize = 12.sp,
                         )
                     }
+                }
+
+                currentStep?.input?.let { inputSpec ->
+                    QuestInputBar(spec = inputSpec, onSubmit = onSubmitInput)
                 }
 
                 // ACTIVITY Фаза 6: остальные выборы — разговоры, предметы,
@@ -805,6 +846,36 @@ fun QuestActivityScreen(
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun QuestInputBar(
+    spec: InputSpec,
+    onSubmit: (String) -> Unit,
+) {
+    var raw by remember(spec) { mutableStateOf("") }
+    val normalized = spec.normalize(raw)
+    Column(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = raw,
+            onValueChange = { raw = it },
+            label = { Text(spec.prompt) },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (spec.numeric) KeyboardType.Number else KeyboardType.Text,
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("questInput"),
+        )
+        if (spec.numeric && normalized == null) {
+            Text("Введите число")
+        }
+        SoundButton(
+            onClick = { normalized?.let(onSubmit) },
+            enabled = normalized != null,
+            modifier = Modifier.testTag("questInputSubmit"),
+        ) {
+            Text("Ввод")
         }
     }
 }
@@ -1531,7 +1602,6 @@ fun ChatLog(
                 }
             }
 
-            // Индикатор «печатает...» — на месте ещё не показанного сообщения
             if (isTyping.value) {
                 item { TypingIndicator() }
             }
@@ -1626,6 +1696,10 @@ private fun ChatInputBar(
     }
 }
 
+/**
+ * TD-198: индикатор «печатает...» — показывается, пока бот готовит реплику.
+ * Возвращён после того, как был случайно удалён вместе с отключением ботов.
+ */
 @Composable
 fun TypingIndicator() {
     val dots = remember { mutableStateOf(".") }

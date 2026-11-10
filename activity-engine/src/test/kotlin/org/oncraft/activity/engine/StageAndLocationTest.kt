@@ -188,7 +188,7 @@ class StageAndLocationTest {
             ),
             source = ActivitySource.STATION,
         )
-        val engine = ActivityEngine(registryOf(act)) { loc -> loc == "facility:earth_station" }
+        val engine = ActivityEngine(registryOf(act), locationProvider = { loc -> loc == "facility:earth_station" })
         val started = engine.start(act.id, ActivityState(), 1L)
 
         assertTrue(engine.isStepConditionMet(act, started.active.getValue(act.id)))
@@ -213,7 +213,7 @@ class StageAndLocationTest {
             ),
             source = ActivitySource.STATION,
         )
-        val engine = ActivityEngine(registryOf(act)) { loc -> loc == "facility:earth_station" }
+        val engine = ActivityEngine(registryOf(act), locationProvider = { loc -> loc == "facility:earth_station" })
         val started = engine.start(act.id, ActivityState(), 1L)
 
         assertFalse(engine.isStepConditionMet(act, started.active.getValue(act.id)))

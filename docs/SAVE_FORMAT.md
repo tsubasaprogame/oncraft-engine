@@ -1,294 +1,136 @@
 # Save Format
 
-## Версии
+В проекте есть **два разных формата**: обычный секционный `GameSave` и replay-autosave. У обоих текущая версия — **1**, но структуры и назначение различаются.
 
-| Версия | Дата | Изменение |
-|--------|------|-----------|
-| v1 | initial | Базовый формат |
-| v2 | inventory refactor | `Map<String, Int>` -> `{"slots": {...}}` |
-| v3 | ship refactor | `shipId: String` -> `ship: ShipInstance?` |
+## 1. Обычный GameSave
 
-**CURRENT_VERSION: 3**
+Реализация: `:save-model`. Каталог задаётся `oncraft.saves.dir`, по умолчанию используется `saves`.
 
-## Структура
+`SaveFormat.CURRENT_VERSION = 1`.
 
 ```json
 {
-  "formatVersion": 3,
-  "savedAt": "2026-09-17T12:00:00Z",
+  "formatVersion": 1,
+  "savedAt": "2026-11-02T12:00:00Z",
   "playerName": "Ranger",
+  "metadata": {
+    "playerName": "Ranger",
+    "gameVersion": "0.5.0",
+    "playtimeSeconds": 0,
+    "questTitle": null,
+    "location": null,
+    "fileSizeBytes": 0
+  },
   "sections": {
-    "player": { ... },
-    "quest": { ... },
-    "galaxy": { ... },
-    "rng": { ... },
-    "multiplayer": { ... }
-  }
-}
-```
-
-## Секция Player (v3)
-
-```json
-{
-  "type": "active",
-  "playerId": "local_player",
-  "name": "Ranger",
-  "credits": 1000,
-  "inventory": {
-    "slots": {
-      "uuid-1": {
-        "id": "uuid-1",
-        "templateId": "iron",
-        "customName": null,
-        "count": 10,
-        "customStats": {},
-        "durability": null
-      },
-      "uuid-2": {
-        "id": "uuid-2",
-        "templateId": "sword",
-        "customName": "Excalibur",
-        "count": 1,
-        "customStats": {"damage": 15},
-        "durability": 100
-      }
-    }
-  },
-  "reputation": {
-    "pirates": -10,
-    "alliance": 25
-  },
-  "ship": {
-    "id": "uuid-3",
-    "templateId": "freighter",
-    "name": "Freighter",
-    "hullHp": 200,
-    "maxHullHp": 200,
-    "shieldHp": 100,
-    "maxShieldHp": 100,
-    "fuel": 50.0,
-    "maxFuel": 50.0,
-    "cargoCapacity": 20,
-    "speed": 8,
-    "stats": {
-      "power": 10
-    }
-  },
-  "version": 5
-}
-```
-
-### Поля PlayerState.Active
-
-| Поле | Тип | Описание |
-|------|-----|----------|
-| `type` | String | "active" (discriminator) |
-| `playerId` | String | Уникальный ID игрока |
-| `name` | String | Имя персонажа |
-| `credits` | Long | Кредиты |
-| `inventory` | Object | Inventory (slots) |
-| `reputation` | Map<String, Int> | Репутация по фракциям |
-| `ship` | ShipInstance? | Корабль (null если нет) |
-| `version` | Long | Версия состояния (инкремент при мутациях) |
-| `locale` | String | Язык ("en", "ru") |
-
-### Inventory (v2)
-
-```json
-{
-  "slots": {
-    "instanceId": {
-      "id": "instanceId",
-      "templateId": "templateId",
-      "customName": String?,
-      "count": Int,
-      "customStats": {},
-      "durability": Int?
-    }
-  }
-}
-```
-
-**Важно:**
-- Ключ — `instanceId` (UUID)
-- `customName` — null если не задано
-- `customStats` — всегда объект (не null)
-- `durability` — null если не применимо
-
-### ShipInstance (v3)
-
-```json
-{
-  "id": "uuid",
-  "templateId": "starter_ship",
-  "name": "starter_ship",
-  "hullHp": 100,
-  "maxHullHp": 100,
-  "shieldHp": 50,
-  "maxShieldHp": 50,
-  "fuel": 20.0,
-  "maxFuel": 20.0,
-  "cargoCapacity": 10,
-  "speed": 5,
-  "stats": {}
-}
-```
-
-**Важно:**
-- `fuel` и `maxFuel` — **Double** (не Int!)
-- `hullHp`, `shieldHp` — **Int**
-- `stats` — Map<String, Int>
-
-## Миграции
-
-### V1ToV2Migration
-
-Конвертирует inventory из `Map<String, Int>` в `{"slots": {...}}`.
-
-```json
-// OLD (v1)
-{
-  "inventory": {
-    "sword": 1,
-    "potion": 3
-  }
-}
-
-// NEW (v2)
-{
-  "inventory": {
-    "slots": {
-      "uuid-1": {
-        "id": "uuid-1",
-        "templateId": "sword",
-        "count": 1,
-        "customStats": {},
-        "durability": null
-      },
-      "uuid-2": {
-        "id": "uuid-2",
-        "templateId": "potion",
-        "count": 3,
-        "customStats": {},
-        "durability": null
+    "player": {},
+    "galaxy": {},
+    "rng": {},
+    "multiplayer": {},
+    "instances": {},
+    "market": {
+      "earth_market": {
+        "laser_mk1": 3,
+        "food": 20
       }
     }
   }
 }
 ```
 
-### V2ToV3Migration
+Пустые объекты выше — только схема контейнера. Содержимое секций создают зарегистрированные `SaveSection` и оно меняется вместе с доменными моделями.
 
-Конвертирует `shipId: String` в `ship: ShipInstance?`.
+### Секции
 
-```json
-// OLD (v2)
-{
-  "shipId": "starter_ship"
-}
+| ID | Владелец | Что сохраняется |
+|---|---|---|
+| `player` | `PlayerSaveSection` | `PlayerState.Active`: кредиты, инвентарь, корабль, репутация, флаги, Activity state и связанные данные |
+| `galaxy` | `GalaxySaveSection` | Состояние галактики и путешествий |
+| `rng` | `RngSaveSection` | `gameSeed` |
+| `multiplayer` | `MultiplayerSaveSection` | Состояние `MultiplayerEngine`, включая offline-режим |
+| `instances` | `InstanceSaveSection` | Persistent NPC instances и их расположение |
+| `market` | `MarketSaveSection` | Конечные остатки предложений по `facilityId` и `templateId`; бесконечные остатки (`stock = null`) не сериализуются |
 
-// NEW (v3)
-{
-  "ship": {
-    "id": "uuid",
-    "templateId": "starter_ship",
-    "name": "starter_ship",
-    "hullHp": 100,
-    "maxHullHp": 100,
-    "shieldHp": 50,
-    "maxShieldHp": 50,
-    "fuel": 20.0,
-    "maxFuel": 20.0,
-    "cargoCapacity": 10,
-    "speed": 5,
-    "stats": {}
-  }
-}
-```
+Секция `market` необязательна: save без неё остаётся корректным **v1**, новых миграций не требуется. При восстановлении отрицательные остатки отклоняются. Отсутствующая секция или отдельная запись оставляет остаток из загруженного контента; неизвестные рынки и предложения не создаются.
 
-**Важно:**
-- Migrations работают через **JsonNode** (не знают про модели)
-- ShipInstance создаётся с дефолтными значениями
-- Реальные значения из ShipTemplate подтянутся при load в :app
-- Migration idempotent: если `ship` уже есть — просто убирает `shipId`
+Отдельных секций `quest`, `mission` и `settings` в текущем production bootstrap нет. Activity progress входит в `player`. Настройки приложения хранятся отдельно через `SettingsStore`.
 
-## Atomic Writes
+### PlayerState и версии
 
-Save записывается атомарно:
+`GameSave.formatVersion` — версия **контейнера сохранения**. `PlayerState.Active.version` — счётчик изменений player state. Это разные значения; их нельзя сравнивать или мигрировать вместе.
 
-1. Write to `.tmp` file
-2. `Files.move(tmp, target, ATOMIC_MOVE)`
-3. Fallback: plain `MOVE` для FAT32/exFAT
-4. `.tmp` удаляется при ошибке
+## 2. Проверка версии и миграции
+
+Production создаёт:
 
 ```kotlin
-val tmp = saveDir.resolve("$slotName.tmp")
-val target = saveDir.resolve("$slotName.json")
-
-// Write
-mapper.writeValue(tmp.toFile(), save)
-
-// Atomic move
-try {
-    Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE)
-} catch (e: UnsupportedOperationException) {
-    // FAT32/exFAT fallback
-    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
-}
+SaveMigrator(
+    migrations = emptyList(),
+    currentVersion = SaveFormat.CURRENT_VERSION,
+)
 ```
 
-## Секции
+То есть сейчас поддерживается только формат v1. Зарегистрированных миграций v1→v2→v3→v4 нет; старые описания таких миграций относятся к истории и не описывают текущий код.
 
-### Quest
+При загрузке `GameSaveService`:
+
+1. читает JSON как `GameSave`;
+2. передаёт его в `SaveMigrator`;
+3. принимает v1 без изменений;
+4. отклоняет файл с версией выше поддерживаемой как save from future version;
+5. для более старой версии потребовал бы соответствующую `SaveMigration`, которой сейчас нет.
+
+При несовместимом изменении формата нужно в одном изменении:
+
+- поднять `SaveFormat.CURRENT_VERSION`;
+- добавить последовательную миграцию от предыдущей версии;
+- зарегистрировать её в production bootstrap;
+- проверить загрузку реального старого файла и save/load round-trip.
+
+Добавление необязательного JSON-поля с default обычно обратно совместимо, но не заменяет миграцию при переименовании, удалении или изменении смысла данных.
+
+## 3. Атомарная запись
+
+Для слота `<slot>`:
+
+1. JSON записывается в `<slot>.json.tmp`;
+2. выполняется `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)`;
+3. если atomic move не поддерживается, используется `REPLACE_EXISTING`;
+4. при ошибке временный файл удаляется, наружу возвращается `Result.Failure`.
+
+`listSaves()` и `listSavesWithInfo()` не включают `player.json` в список пользовательских слотов. Неизвестные JSON-поля игнорируются Jackson; это не отменяет проверку `formatVersion`.
+
+## 4. Replay-autosave
+
+Реализация: `:replay-model`, `AutoSave` и `AutoSaveService`. Это не слот `GameSave`, а снапшот для воспроизведения команд.
+
+`AutoSave.CURRENT_FORMAT_VERSION = 1`.
 
 ```json
 {
-  "questId": "example",
-  "state": "active",
-  "currentLocation": "loc1",
-  "parameters": {
-    "has_key": false,
-    "hp": 100
-  },
-  "visitedLocations": ["loc1"]
+  "formatVersion": 1,
+  "tick": 12345,
+  "seed": 42,
+  "systemId": "sol",
+  "systemState": "{ ...JSON as a string... }",
+  "playerState": "{ ...JSON as a string... }",
+  "createdAtUtc": "2026-11-02T12:00:00Z"
 }
 ```
 
-### Galaxy
+| Файл | Назначение |
+|---|---|
+| `autosave.json` | Текущий снапшот системы и игрока |
+| `autosave.json.bak` | Предыдущий снапшот для fallback при повреждении основного |
+| `commands.json` | Append-only лог команд после снапшота |
 
-```json
-{
-  "currentSystem": "sol",
-  "currentPlanet": 0,
-  "visitedSystems": ["sol"],
-  "visitedPlanets": ["sol-0"]
-}
-```
+`systemState` и `playerState` — именно строки с сериализованным JSON, не вложенные объекты в схеме `AutoSave`.
 
-### Rng
+Autosave также использует временный файл и atomic replace. Перед заменой текущего снапшота прежний перемещается в `.bak`. При ошибке чтения основного файла сервис пытается прочитать backup; файл с более новой версией отклоняется. Ошибки записи/чтения не должны ронять игровую сессию.
 
-```json
-{
-  "seed": 1234567890
-}
-```
+## 5. Правила при изменении моделей
 
-### Multiplayer
-
-```json
-{
-  "state": {
-    "type": "single"
-  }
-}
-```
-
-## Правила
-
-1. **UTF-8 без BOM**
-2. **JSON formatted** (pretty print)
-3. **version** инкрементируется при каждой мутации PlayerState
-4. **shipId** полностью удалён в v3
-5. **inventory** всегда `{"slots": {...}}` с v2+
-6. **stats** всегда объект (не null)
+- Все сериализуемые поля имеют явные Jackson-имена и безопасные defaults там, где это возможно.
+- Computed properties помечаются `@get:JsonIgnore`.
+- Не смешивать версии `GameSave`, `AutoSave` и `PlayerState`.
+- Не объявлять миграцию реализованной, пока она не зарегистрирована в production и не проверена на файле прежней версии.
+- После изменения сериализуемых data classes запускать соответствующие тесты с `--rerun-tasks`.

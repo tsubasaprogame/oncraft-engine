@@ -298,25 +298,39 @@ class InteractionGlOverlayTest {
     }
 
     @Test
-    fun `scale two keeps forty four logical choice pixels and eighty eight physical pixels`() = withGlOverlay(
-        WIDTH * 2,
-        HEIGHT * 2,
-    ) { overlay ->
-        val layout = overlay.draw(
-            model().copy(focusedChoiceIndex = -1),
-            UiPalette.DARK,
+    fun `scale two keeps forty four logical choice pixels and eighty eight physical pixels`() {
+        var framebufferWidth = 0
+        var framebufferHeight = 0
+        withGlOverlay(
             WIDTH * 2,
             HEIGHT * 2,
-            WIDTH,
-            HEIGHT,
-        )
-        val choice = layout.choiceRects.first()
-        val physicalX = (choice.centerX * 2f).toInt()
-        val physicalY = (choice.y * 2f).toInt()
+            { width, height ->
+                framebufferWidth = width
+                framebufferHeight = height
+            },
+        ) { overlay ->
+            val layout = overlay.draw(
+                model().copy(focusedChoiceIndex = -1),
+                UiPalette.DARK,
+                framebufferWidth,
+                framebufferHeight,
+                framebufferWidth / 2,
+                framebufferHeight / 2,
+            )
+            val choice = layout.choiceRects.first()
+            val physicalX = (choice.centerX * 2f).toInt()
+            val physicalY = (choice.y * 2f).toInt()
 
-        assertEquals(44f, choice.height)
-        assertColor(UiPalette.DARK.choice, readPixel(physicalX, physicalY + 84, WIDTH * 2, HEIGHT * 2))
-        assertColor(UiPalette.DARK.panel, readPixel(physicalX, physicalY + 90, WIDTH * 2, HEIGHT * 2))
+            assertEquals(44f, choice.height)
+            assertColor(
+                UiPalette.DARK.choice,
+                readPixel(physicalX, physicalY + 84, framebufferWidth, framebufferHeight),
+            )
+            assertColor(
+                UiPalette.DARK.panel,
+                readPixel(physicalX, physicalY + 90, framebufferWidth, framebufferHeight),
+            )
+        }
     }
 
     @Test
@@ -325,8 +339,14 @@ class InteractionGlOverlayTest {
         val double = cyrillicPixelBounds(2)
 
         assertTrue(single.width > 0 && single.height > 0)
-        assertTrue(double.width in single.width * 2 - 2..single.width * 2 + 2)
-        assertTrue(double.height in single.height * 2 - 2..single.height * 2 + 2)
+        assertTrue(
+            double.width in single.width * 2 - 2..single.width * 2 + 2,
+            "Unexpected glyph widths: single=$single, double=$double",
+        )
+        assertTrue(
+            double.height in single.height * 2 - 2..single.height * 2 + 2,
+            "Unexpected glyph heights: single=$single, double=$double",
+        )
     }
 
     @Test
@@ -672,6 +692,7 @@ class InteractionGlOverlayTest {
     private fun withGlOverlay(
         framebufferWidth: Int = WIDTH,
         framebufferHeight: Int = HEIGHT,
+        onFramebufferSize: (Int, Int) -> Unit = { _, _ -> },
         block: (InteractionGlOverlay) -> Unit,
     ) {
         assumeTrue(glfwInit())
@@ -687,11 +708,19 @@ class InteractionGlOverlayTest {
         try {
             glfwMakeContextCurrent(window)
             GL.createCapabilities()
-            val actualWidth = IntArray(1)
-            val actualHeight = IntArray(1)
-            org.lwjgl.glfw.GLFW.glfwGetFramebufferSize(window, actualWidth, actualHeight)
-            assertEquals(framebufferWidth to framebufferHeight, actualWidth[0] to actualHeight[0])
-            glViewport(0, 0, framebufferWidth, framebufferHeight)
+            val actualWidth = MemoryUtil.memAllocInt(1)
+            val actualHeight = MemoryUtil.memAllocInt(1)
+            try {
+                org.lwjgl.glfw.GLFW.glfwGetFramebufferSize(window, actualWidth, actualHeight)
+                val width = actualWidth.get(0)
+                val height = actualHeight.get(0)
+                assertEquals(framebufferWidth to framebufferHeight, width to height)
+                glViewport(0, 0, width, height)
+                onFramebufferSize(width, height)
+            } finally {
+                MemoryUtil.memFree(actualWidth)
+                MemoryUtil.memFree(actualHeight)
+            }
             InteractionGlOverlay().use(block)
         } finally {
             glfwDestroyWindow(window)
@@ -728,7 +757,16 @@ class InteractionGlOverlayTest {
 
     private fun cyrillicPixelBounds(scale: Int): PixelBounds {
         var result = PixelBounds(0, 0)
-        withGlOverlay(WIDTH * scale, HEIGHT * scale) { overlay ->
+        var framebufferWidth = 0
+        var framebufferHeight = 0
+        withGlOverlay(
+            WIDTH * scale,
+            HEIGHT * scale,
+            { width, height ->
+                framebufferWidth = width
+                framebufferHeight = height
+            },
+        ) { overlay ->
             val blank = model(body = "А", choices = emptyList()).copy(
                 title = "",
                 subtitle = "",
@@ -736,20 +774,28 @@ class InteractionGlOverlayTest {
                 summaryTitle = "",
                 summaryLines = emptyList(),
             )
-            val layout = overlay.draw(blank, UiPalette.DARK, WIDTH * scale, HEIGHT * scale, WIDTH, HEIGHT)
-            val pixels = readPixels(WIDTH * scale, HEIGHT * scale)
+            val layout = overlay.draw(
+                blank,
+                UiPalette.DARK,
+                framebufferWidth,
+                framebufferHeight,
+                framebufferWidth / scale,
+                framebufferHeight / scale,
+            )
+            val pixels = readPixels(framebufferWidth, framebufferHeight)
             val left = ((layout.body.x + 4f) * scale).toInt()
-            val right = ((layout.body.x + 180f) * scale).toInt().coerceAtMost(WIDTH * scale - 1)
+            val right = ((layout.body.x + 180f) * scale).toInt().coerceAtMost(framebufferWidth - 1)
             val top = ((layout.body.y + 4f) * scale).toInt()
             val bottom = ((layout.body.y + 190f) * scale).toInt()
                 .coerceAtMost(((layout.body.bottom - 4f) * scale).toInt())
-            var minX = WIDTH * scale
-            var minY = HEIGHT * scale
+                .coerceAtMost(framebufferHeight - 1)
+            var minX = framebufferWidth
+            var minY = framebufferHeight
             var maxX = -1
             var maxY = -1
             for (y in top..bottom) {
                 for (x in left..right) {
-                    if (pixelChannels(pixels, WIDTH * scale, x, y) == colorChannels(UiPalette.DARK.panelRaised)) {
+                    if (pixelChannels(pixels, framebufferWidth, x, y) == colorChannels(UiPalette.DARK.panelRaised)) {
                         continue
                     }
                     minX = minOf(minX, x)

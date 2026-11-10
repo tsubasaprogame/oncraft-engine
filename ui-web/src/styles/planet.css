@@ -1,0 +1,1278 @@
+.planet-screen {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 58% 0%, var(--scene-planet-screen-glow), transparent 48%),
+    var(--surface-page);
+}
+
+.planet-command-bar {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  min-height: 56px;
+  flex: 0 0 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 18px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-chrome);
+}
+
+.layout-command[data-parent-id='planet-screen'] > button {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.layout-command[data-parent-id='planet-screen'] > button > svg { flex: 0 0 auto; }
+.layout-command[data-parent-id='planet-screen'] > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layout-command[data-parent-id='planet-screen'] > .planet-tab-command,
+.layout-command[data-parent-id='planet-screen'] > .facility-command {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+}
+
+.layout-command[data-parent-id='planet-screen'] > .planet-tab-command:hover,
+.layout-command[data-parent-id='planet-screen'] > .planet-tab-command.active,
+.layout-command[data-parent-id='planet-screen'] > .facility-command:hover,
+.layout-command[data-parent-id='planet-screen'] > .facility-command.active {
+  border-color: var(--accent-muted);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.planet-tabs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.planet-tabs button {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.planet-tabs button:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.planet-tabs button.active {
+  border-color: var(--accent-muted);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.planet-takeoff-command {
+  min-width: 116px;
+  min-height: 38px;
+  flex: 0 0 auto;
+}
+
+.planet-mode-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.planet-grid,
+.equipment-layout,
+.loadout-layout {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  gap: 1px;
+  background: var(--border-default);
+}
+
+.planet-grid {
+  grid-template-columns: 238px minmax(360px, 1fr) 282px;
+}
+
+.left-rail,
+.right-rail,
+.equipment-filters,
+.equipment-catalogue,
+.equipment-inspector,
+.loadout-slots,
+.loadout-installed,
+.loadout-cargo {
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-panel);
+}
+
+.left-rail,
+.right-rail,
+.equipment-filters,
+.equipment-inspector,
+.loadout-slots {
+  overflow-y: auto;
+  padding: var(--space-panel);
+}
+
+.rail-title h2,
+.equipment-filters h1,
+.loadout-slots h1,
+.market-heading h1 {
+  margin: 4px 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: var(--type-heading-leading);
+}
+
+.equipment-filters > p,
+.loadout-slots > p,
+.market-heading > p {
+  margin: 0 0 18px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: var(--type-copy-leading);
+}
+
+.facility-list,
+.equipment-filter-list,
+.loadout-slot-list {
+  display: grid;
+  gap: 7px;
+}
+
+.facility-button {
+  display: grid;
+  min-height: 66px;
+  grid-template-columns: 34px minmax(0, 1fr) 17px;
+  align-items: center;
+  gap: var(--space-control);
+  padding: 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  text-align: left;
+}
+
+.facility-button:hover,
+.facility-button.active {
+  border-color: var(--accent-muted);
+  background: var(--surface-active);
+}
+
+.facility-button > span:nth-child(2),
+.loadout-slot-list button > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.facility-button strong,
+.loadout-slot-list strong {
+  font-size: 12px;
+}
+
+.facility-button small,
+.loadout-slot-list small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.facility-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.panel {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.planet-facilities.configurable {
+  display: flex;
+  flex-direction: column;
+}
+
+.planet-facilities.configurable .planet-note {
+  margin-top: auto;
+}
+
+.planet-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px;
+  color: var(--accent-primary);
+}
+
+.planet-note p {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.planet-note strong {
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.planet-note span {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.port-equipment-link {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.planet-scene {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 28px;
+  isolation: isolate;
+  background:
+    linear-gradient(180deg, transparent 35%, var(--surface-scene) 100%),
+    radial-gradient(ellipse at 68% 20%, var(--scene-planet-glow), transparent 30%),
+    radial-gradient(ellipse at 50% 80%, var(--scene-planet-ground), transparent 52%),
+    var(--surface-scene-raised);
+  color: var(--text-scene);
+}
+
+.planet-scene::before {
+  position: absolute;
+  z-index: -1;
+  top: 9%;
+  right: 8%;
+  width: min(34vw, 360px);
+  aspect-ratio: 1;
+  border: 1px solid var(--scene-planet-ring);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 30%, var(--scene-planet-land-primary), transparent 12%),
+    radial-gradient(circle at 62% 55%, var(--scene-planet-land-secondary), transparent 23%),
+    radial-gradient(circle at 35% 35%, var(--scene-planet-body-start), var(--scene-planet-body-end) 70%);
+  box-shadow: var(--shadow-planet);
+  content: '';
+}
+
+.planet-heading {
+  position: relative;
+}
+
+.location-chip {
+  display: inline-flex;
+  padding: 4px 8px;
+  border: 1px solid var(--accent-muted);
+  border-radius: 4px;
+  color: var(--accent-primary);
+  background: var(--surface-glass-subtle);
+  font-size: 9px;
+  letter-spacing: .12em;
+}
+
+.planet-heading h1 {
+  max-width: 620px;
+  margin: 14px 0 5px;
+  font-size: clamp(25px, 3vw, 42px);
+  font-weight: 600;
+  line-height: 1.12;
+}
+
+.planet-heading p {
+  margin: 0;
+  color: var(--text-scene-secondary);
+  font-size: 13px;
+}
+
+.facility-focus {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-default);
+  border-left: 2px solid var(--accent-primary);
+  border-radius: 7px;
+  background: var(--surface-glass);
+  color: var(--text-primary);
+  backdrop-filter: blur(12px);
+}
+
+.facility-focus-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.facility-focus h2 {
+  margin: 2px 0 5px;
+  font-size: 16px;
+}
+
+.facility-focus p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.facility-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.planet-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.npc-panel,
+.local-quest {
+  padding: 14px;
+}
+
+.npc-portrait {
+  position: relative;
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  margin-bottom: 12px;
+  border: 1px solid var(--accent-muted);
+  border-radius: 50%;
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.online-dot {
+  position: absolute;
+  right: 2px;
+  bottom: 3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--accent-success);
+}
+
+.npc-title h2,
+.local-quest h2 {
+  margin: 3px 0;
+  font-size: 15px;
+}
+
+.npc-title p,
+.local-quest p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.npc-panel blockquote {
+  margin: 14px 0;
+  padding-left: 10px;
+  border-left: 1px solid var(--accent-muted);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.55;
+}
+
+.full-width {
+  width: 100%;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent-primary);
+}
+
+.local-quest h2 {
+  margin-top: 10px;
+}
+
+.text-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 11px;
+}
+
+.planet-takeoff {
+  display: grid;
+  min-height: 62px;
+  grid-template-columns: 24px 1fr 18px;
+  align-items: center;
+  gap: 9px;
+  margin-top: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-muted);
+  border-radius: 7px;
+  background: var(--surface-active);
+  color: var(--accent-primary);
+  text-align: left;
+}
+
+.planet-takeoff span {
+  display: flex;
+  flex-direction: column;
+}
+
+.planet-takeoff strong { font-size: 11px; }
+.planet-takeoff small { color: var(--text-muted); font-size: 9px; }
+
+/* Equipment shop */
+.equipment-layout {
+  grid-template-columns: 3fr 15fr 6fr;
+}
+
+.equipment-filter-list {
+  margin-bottom: 18px;
+}
+
+.equipment-filter-list button {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: left;
+}
+
+.equipment-filter-list button span {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.equipment-filter-list button:hover,
+.equipment-filter-list button.active {
+  border-color: var(--border-default);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.shop-cargo-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--accent-primary);
+}
+
+.shop-cargo-note span {
+  display: flex;
+  flex-direction: column;
+}
+
+.shop-cargo-note strong { color: var(--text-primary); font-size: 10px; }
+.shop-cargo-note small { color: var(--text-muted); font-size: 8px; }
+.equipment-filters > .action-button { width: 100%; padding-inline: 8px; font-size: 11px; }
+
+.equipment-catalogue,
+.loadout-cargo {
+  overflow-y: auto;
+  padding: var(--space-panel);
+}
+
+.equipment-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  color: var(--accent-primary);
+}
+
+.equipment-section-heading h2 {
+  margin: 3px 0 0;
+  color: var(--text-primary);
+  font-size: 17px;
+}
+
+.shop-balance {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-resource);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.equipment-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.equipment-card {
+  position: relative;
+  display: flex;
+  min-height: 158px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, background 150ms ease-out;
+}
+
+.equipment-module-command {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  gap: 4px;
+  padding: 7px;
+}
+
+.equipment-module-command .equipment-card-icon {
+  height: 64px;
+  flex: 0 0 64px;
+}
+
+[data-item-id^='planet-equipment-category-'] > button,
+[data-item-id='planet-open-loadout'] > button,
+[data-item-id='planet-equipment-buy'] > button {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+[data-item-id^='planet-equipment-category-'] > button {
+  justify-content: space-between;
+  text-align: left;
+}
+
+[data-item-id^='planet-equipment-category-'] > button:hover,
+[data-item-id^='planet-equipment-category-'] > button[aria-selected='true'] {
+  border-color: var(--accent-muted);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+[data-item-id='planet-equipment-buy'] > button {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+.equipment-card:hover,
+.equipment-card.active {
+  border-color: var(--accent-primary);
+  background: var(--surface-active);
+}
+
+.equipment-card.unaffordable {
+  border-color: var(--accent-danger);
+  color: var(--accent-danger);
+}
+
+.equipment-card-icon {
+  display: grid;
+  width: 100%;
+  height: 58px;
+  place-items: center;
+  margin-bottom: 3px;
+  border-radius: 6px;
+  background: radial-gradient(circle, var(--surface-active), var(--surface-chrome));
+  color: var(--accent-primary);
+  transition: transform 240ms ease-out;
+}
+
+.equipment-card:hover .equipment-card-icon,
+.equipment-card:focus-visible .equipment-card-icon { transform: rotateY(18deg) scale(1.06); }
+.equipment-card.unaffordable .equipment-card-icon { color: var(--accent-danger); }
+.equipment-card > strong { font-size: 12px; }
+.equipment-slot { color: var(--text-secondary); font-size: 10px; }
+.equipment-card > b { margin-top: auto; color: var(--accent-resource); font-size: 12px; }
+
+.equipment-card-meta {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 8px;
+}
+
+.equipment-card-tooltip {
+  position: absolute;
+  z-index: 80;
+  top: 0;
+  left: calc(100% + 8px);
+  display: none;
+  width: 224px;
+  gap: 8px;
+  padding: 13px;
+  border: 1px solid var(--accent-muted);
+  border-radius: 8px;
+  background: var(--surface-chrome);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.layout-command:has(.equipment-card:is(:hover, :focus)) {
+  z-index: 80 !important;
+}
+
+.equipment-card:hover .equipment-card-tooltip,
+.equipment-card:focus .equipment-card-tooltip { display: grid; }
+.equipment-buy[hidden] { display: none; }
+.equipment-card-tooltip > small { color: var(--text-secondary); line-height: 1.45; }
+.equipment-card-tooltip > b { color: var(--accent-resource); }
+.equipment-tooltip-stat { display: flex; justify-content: space-between; gap: 12px; color: var(--text-secondary); }
+
+.purchase-confirmation-backdrop {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface-backdrop);
+}
+
+.purchase-confirmation {
+  width: min(340px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid var(--accent-muted);
+  border-radius: var(--radius-panel);
+  background: var(--surface-chrome);
+  box-shadow: var(--shadow-overlay);
+}
+
+.purchase-confirmation h2 { margin: 6px 0 18px; font-size: 20px; }
+.purchase-confirmation p { display: grid; gap: 6px; margin: 0 0 20px; }
+.purchase-confirmation p span { color: var(--text-secondary); font-size: 12px; }
+.purchase-confirmation-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.equipment-installed {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.equipment-installed strong { color: var(--text-primary); }
+
+.module-comparison {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.module-comparison th,
+.module-comparison td {
+  padding: 9px 5px;
+  border-bottom: 1px solid var(--border-default);
+  text-align: right;
+}
+
+.module-comparison th:first-child { text-align: left; }
+.module-comparison thead th { color: var(--text-muted); font-size: 8px; font-weight: 400; }
+.module-comparison tbody th { color: var(--text-secondary); font-weight: 400; }
+.delta-positive { color: var(--accent-success); }
+.delta-negative { color: var(--accent-danger); }
+
+.equipment-facts {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0;
+  font-size: 10px;
+}
+
+.equipment-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.equipment-facts dt { color: var(--text-muted); }
+.equipment-facts dd { margin: 0; }
+.equipment-buy { width: 100%; }
+.equipment-price { color: var(--text-secondary); font-size: 11px; text-align: center; }
+.equipment-price strong { color: var(--accent-resource); }
+
+.command-reason,
+.command-hint {
+  margin: 10px 0 0;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.command-reason { color: var(--accent-danger); }
+.command-hint { color: var(--text-muted); }
+
+/* Manual ship loadout */
+.loadout-layout {
+  grid-template-columns: 220px minmax(260px, .8fr) minmax(360px, 1.2fr);
+}
+
+.loadout-slot-list {
+  margin-top: 16px;
+}
+
+.loadout-slot-list button {
+  display: grid;
+  min-height: 58px;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding: 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.loadout-slot-list button:hover,
+.loadout-slot-list button.active {
+  border-color: var(--accent-primary);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.loadout-installed {
+  overflow-y: auto;
+  padding: 22px;
+}
+
+.loadout-installed > h2 {
+  margin: 4px 0;
+  font-size: 20px;
+}
+
+.loadout-installed > p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.installed-module-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 20px;
+  padding: var(--space-panel);
+  border: 1px solid var(--accent-muted);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.installed-module-icon {
+  display: grid;
+  width: 50px;
+  height: 50px;
+  place-items: center;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.installed-module-card h3 { margin: 4px 0 8px; font-size: 17px; }
+.installed-module-card > span:not(.installed-module-icon, .eyebrow) { color: var(--text-secondary); font-size: 10px; }
+.installed-module-card dl { display: grid; width: 100%; gap: 5px; margin: 16px 0 0; font-size: 10px; }
+.installed-module-card dl div { display: flex; justify-content: space-between; gap: 8px; }
+.installed-module-card dt { color: var(--text-muted); }
+.installed-module-card dd { margin: 0; }
+.loadout-installed > .scanner-power { margin-top: 12px; color: var(--accent-primary); }
+
+.cargo-module-list {
+  display: grid;
+  gap: 8px;
+}
+
+.cargo-module {
+  display: flex;
+  min-height: 76px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 11px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  text-align: left;
+}
+
+.cargo-module:hover,
+.cargo-module.active {
+  border-color: var(--accent-primary);
+  background: var(--surface-active);
+}
+
+.cargo-module > span:first-child {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cargo-module strong { font-size: 12px; }
+.cargo-module small { color: var(--text-muted); font-size: 9px; }
+.cargo-module > span:last-child { color: var(--text-secondary); font-size: 9px; }
+
+.loadout-selection {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 16px 0 12px;
+  padding: 11px;
+  border-left: 2px solid var(--accent-primary);
+  background: var(--surface-raised);
+}
+
+.loadout-selection strong { font-size: 12px; }
+.loadout-selection small { color: var(--text-secondary); font-size: 10px; }
+.loadout-cargo > .primary-button { width: 100%; margin-top: 12px; }
+
+/* Two-sided commodity market and shared transaction ticket */
+.planet-market {
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+  background: var(--surface-panel);
+}
+
+.commodity-market.compact {
+  height: auto;
+  overflow: visible;
+  padding: 0;
+  background: transparent;
+}
+
+.commodity-market .market-heading > p {
+  margin-bottom: 12px;
+}
+
+.commodity-market .market-heading > .pilot-counterparty {
+  margin: 0 0 4px;
+  color: var(--accent-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.commodity-market-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.commodity-market-summary span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.commodity-market-summary svg { color: var(--accent-primary); }
+.commodity-market-summary b { color: var(--text-primary); }
+
+.commodity-category-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+
+.commodity-category-tabs button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.commodity-category-tabs button:hover,
+.commodity-category-tabs button.active {
+  border-color: var(--accent-muted);
+  background: var(--surface-active);
+  color: var(--accent-primary);
+}
+
+.commodity-market-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.commodity-column {
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface-chrome);
+}
+
+.commodity-column > h2 {
+  margin: 0 0 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.commodity-column.buy > h2 { color: var(--accent-primary); }
+.commodity-column.sell > h2 { color: var(--accent-resource); }
+
+.commodity-quote-list {
+  display: grid;
+  gap: 7px;
+}
+
+.commodity-quote {
+  display: grid;
+  min-width: 0;
+  min-height: 66px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.commodity-quote:hover,
+.commodity-quote.active {
+  border-color: var(--accent-primary);
+  background: var(--surface-active);
+}
+
+.commodity-quote-name {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.commodity-quote-name strong { font-size: 12px; }
+.commodity-quote-name small { color: var(--accent-danger); font-size: 9px; }
+.commodity-quote-meta { grid-column: 1; color: var(--text-muted); font-size: 9px; }
+.commodity-quote > b { grid-column: 2; grid-row: 1 / 3; color: var(--accent-resource); font-size: 12px; white-space: nowrap; }
+
+.trade-ticket {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--accent-muted);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.trade-ticket-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.trade-ticket-heading h2 { margin: 3px 0 0; font-size: 15px; }
+.trade-ticket-heading > span { display: flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
+
+.trade-ticket-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  margin-bottom: 12px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.restricted-risk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent-danger);
+  background: color-mix(in oklch, var(--accent-danger) 8%, transparent);
+  color: var(--accent-danger);
+  font-size: 10px;
+}
+
+.restricted-risk small { color: var(--text-secondary); font-size: 9px; }
+
+.trade-ticket-controls {
+  display: grid;
+  grid-template-columns: 86px minmax(120px, 1fr) auto auto;
+  align-items: center;
+  gap: 9px;
+}
+
+.trade-ticket-controls input[type='number'] {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: var(--surface-chrome);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.trade-ticket-controls input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent-primary);
+}
+
+.trade-ticket-controls .primary-button { white-space: nowrap; }
+.trade-ticket > .command-hint { margin: 0; }
+
+@media (max-width: 800px) {
+  .commodity-market-columns { grid-template-columns: 1fr; }
+  .trade-ticket-controls { grid-template-columns: 76px minmax(100px, 1fr) auto; }
+  .trade-ticket-controls .primary-button { grid-column: 1 / -1; }
+}
+
+.loadout-panel { display: contents; }
+.planet-screen .full-width { width: 100%; }
+.trade-ticket .price-up,
+.commodity-quote-indicators .price-up { color: var(--accent-success); }
+.trade-ticket .price-down,
+.commodity-quote-indicators .price-down { color: var(--accent-danger); }
+.commodity-quote-indicators { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.commodity-quote-indicators .legal-label { color: var(--text-muted); }
+.commodity-quote-indicators .restricted-label { color: var(--accent-danger); }
+
+.facility-button small,
+.loadout-slot-list small,
+.planet-note span,
+.location-chip,
+.npc-title p,
+.local-quest p,
+.planet-takeoff small,
+.shop-cargo-note strong,
+.shop-cargo-note small,
+.equipment-slot,
+.equipment-card-meta,
+.module-comparison,
+.module-comparison thead th,
+.equipment-facts,
+.command-reason,
+.command-hint,
+.installed-module-card > span:not(.installed-module-icon, .eyebrow),
+.installed-module-card dl,
+.cargo-module small,
+.cargo-module > span:last-child,
+.loadout-selection small,
+.commodity-category-tabs button,
+.commodity-quote-name small,
+.commodity-quote-meta,
+.restricted-risk,
+.restricted-risk small {
+  font-size: 11px;
+}
+
+@media (max-width: 1200px) {
+  .planet-command-bar { padding-inline: 12px; }
+  .planet-tabs button { padding-inline: 9px; font-size: 11px; }
+  .planet-grid { grid-template-columns: 204px minmax(340px, 1fr) 240px; }
+  .left-rail, .right-rail, .equipment-filters, .equipment-inspector, .loadout-slots { padding: 13px; }
+  .planet-scene { padding: 20px; }
+  .equipment-catalogue, .loadout-cargo { padding: 13px; }
+  .equipment-grid { grid-template-columns: 1fr; }
+  .equipment-card { min-height: 145px; }
+  .loadout-layout { grid-template-columns: 190px minmax(240px, .8fr) minmax(330px, 1.2fr); }
+  .loadout-installed { padding: 16px; }
+  .npc-panel blockquote { margin-block: 10px; }
+}
+
+/* B8 ship command and real cargo inventory */
+.ship-command-layout {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--surface-page);
+}
+
+.ship-command-layout > .loadout-layout {
+  flex: 1 1 auto;
+  min-height: 280px;
+}
+
+.ship-summary {
+  display: flex;
+  min-height: 58px;
+  flex: 0 0 58px;
+  align-items: center;
+  gap: clamp(18px, 4vw, 58px);
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-chrome);
+}
+
+.ship-summary > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: 9px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.ship-summary b { color: var(--text-primary); font-size: 13px; font-weight: 600; text-transform: none; }
+
+.ship-blueprint {
+  position: relative;
+  min-height: 148px;
+  margin: 12px 0;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background:
+    linear-gradient(var(--border-default) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-default) 1px, transparent 1px),
+    radial-gradient(circle, var(--surface-active), var(--surface-scene));
+  background-size: 20px 20px, 20px 20px, auto;
+}
+
+.ship-blueprint canvas { position: relative; z-index: 2; display: block; width: 100%; height: 160px; }
+.ship-blueprint small { position: absolute; z-index: 3; top: 8px; left: 9px; color: var(--text-muted); font-size: 7px; letter-spacing: .09em; }
+.blueprint-axis { position: absolute; z-index: 1; background: var(--accent-muted); opacity: .4; }
+.axis-x { top: 50%; right: 8%; left: 8%; height: 1px; }
+.axis-y { top: 8%; bottom: 8%; left: 50%; width: 1px; }
+
+.loadout-slot-strip { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
+.loadout-slot-strip span { padding: 4px 6px; border: 1px solid var(--border-default); border-radius: 4px; color: var(--text-muted); font-size: 8px; }
+.loadout-slot-strip span.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.installed-module-card dl { width: 100%; }
+.installed-module-card dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.installed-module-card dt { color: var(--text-muted); font-size: 10px; }
+.installed-module-card dd { margin: 0; font-size: 11px; }
+
+.cargo-inventory {
+  min-height: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface-panel);
+}
+
+.ship-command-layout > .cargo-inventory {
+  min-height: 116px;
+  flex: 0 0 116px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.inventory-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; color: var(--text-secondary); font-size: 10px; }
+.inventory-title > span:first-child { display: flex; align-items: center; gap: 6px; }
+.inventory-title b { color: var(--text-primary); font-weight: 500; }
+.inventory-pager { display: flex; align-items: center; gap: 7px; }
+.inventory-pager button { display: grid; width: 26px; height: 24px; place-items: center; padding: 0; border: 1px solid var(--border-default); border-radius: 4px; background: var(--surface-raised); color: var(--text-primary); }
+.inventory-pager button:disabled { opacity: .35; }
+.inventory-slots { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+.inventory-slot { position: relative; display: flex; min-width: 0; min-height: 70px; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 5px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--surface-raised); color: var(--accent-primary); }
+.inventory-slot small { display: block; width: 100%; overflow: hidden; color: var(--text-secondary); font-size: 8px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.inventory-slot b { position: absolute; top: 4px; right: 5px; color: var(--text-primary); font-size: 9px; }
+.inventory-slot.empty { border-style: dashed; color: var(--text-muted); opacity: .55; }
+.cargo-inventory.compact .inventory-slot { min-height: 62px; }
+.cargo-inventory .command-hint { grid-column: 1 / -1; margin: 0; }
+
+.inventory-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(250px, .7fr); gap: 18px; }
+.inventory-layout > div { min-width: 0; }
+.inventory-ship-link { margin-top: 14px; }
+.personal-inventory { padding: 18px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-panel); }
+.personal-inventory h3 { margin: 5px 0 12px; font-size: 18px; }
+.personal-inventory p { color: var(--text-primary); font-size: 12px; line-height: 1.55; }
+.personal-inventory small { display: block; color: var(--text-muted); font-size: 10px; line-height: 1.55; }
+
+@media (max-width: 1000px) {
+  .inventory-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ship-command-layout > .cargo-inventory { flex-basis: 170px; }
+  .inventory-layout { grid-template-columns: 1fr; }
+}

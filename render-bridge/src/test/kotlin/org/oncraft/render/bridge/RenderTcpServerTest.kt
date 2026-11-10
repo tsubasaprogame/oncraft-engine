@@ -189,6 +189,69 @@ class RenderTcpServerTest {
         }
     }
 
+    @Test
+    fun `disconnected acknowledgements retain newest bounded window`() {
+        val server = RenderTcpServer(0, { null }, disconnectedAckRetention = 2)
+        server.start()
+        try {
+            listOf("first", "second", "third").forEach {
+                server.sendAck(CommandAck(commandId = it, accepted = true))
+            }
+
+            connect(server.localPort).use { client ->
+                assertEquals(
+                    "second",
+                    assertIs<CommandAck>(RenderJson.decodeServerMessage(client.reader.readLine())).commandId,
+                )
+                assertEquals(
+                    "third",
+                    assertIs<CommandAck>(RenderJson.decodeServerMessage(client.reader.readLine())).commandId,
+                )
+                client.socket.soTimeout = 200
+                assertEquals(null, runCatching { client.reader.readLine() }.getOrNull())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `idle writer blocks until work instead of polling`() {
+        val server = RenderTcpServer(0) { null }
+        server.start()
+        try {
+            connect(server.localPort).use {
+                assertEquals(Thread.State.WAITING, awaitWriterState())
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `transport diagnostics report unexpected failures only`() {
+        val messages = mutableListOf<String>()
+
+        logUnexpectedTransportFailure("reader", IllegalStateException("boom"), messages::add)
+        logUnexpectedTransportFailure("writer", java.net.SocketException("closed"), messages::add)
+
+        assertEquals(listOf("Render TCP reader failed: boom"), messages)
+    }
+
+    private fun awaitWriterState(): Thread.State {
+        val deadline = System.nanoTime() + 2_000_000_000L
+        var observed: Thread.State? = null
+        while (System.nanoTime() < deadline) {
+            val state = Thread.getAllStackTraces().keys
+                .firstOrNull { it.name == "render-tcp-writer" }
+                ?.state
+            if (state == Thread.State.WAITING) return state
+            observed = state
+            Thread.sleep(5)
+        }
+        error("Writer did not block; last state=$observed")
+    }
+
     private fun snapshot(sequence: Long): RenderSnapshot {
         val player = org.oncraft.render.api.RenderShip(
             "player", true, org.oncraft.render.api.RenderPoint(1f, 2f),

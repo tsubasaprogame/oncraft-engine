@@ -86,6 +86,8 @@ class SystemSession(
      */
     val commandLog: CommandLog = CommandLog(),
     private val moduleDurability: (String) -> Int? = { null },
+    dynamicBodyDefinitions: List<org.oncraft.physics.BodyDef> = emptyList(),
+    physicsEventSink: (SystemPhysicsEvent) -> Unit = {},
 ) : FlightSession {
 
     /**
@@ -169,6 +171,28 @@ class SystemSession(
 
     private val flightEngine = FlightEngine()
 
+    private val asteroidBodyDefinitions = map.asteroidFields.sortedBy { it.id }
+        .flatMap { AsteroidPhysicsRecipe.bodiesFor(it) }
+        .associateBy { it.entityId }
+    private val asteroidFragmentRecipes = asteroidBodyDefinitions.values
+        .map { AsteroidPhysicsRecipe.fragmentsFor(it) }
+        .associateBy { it.sourceEntityId }
+
+    val physics = SystemPhysicsAdapter(
+        map = map,
+        initialState = state,
+        dynamicBodyDefinitions = dynamicBodyDefinitions,
+        fragmentRecipes = asteroidFragmentRecipes.values.toList(),
+        eventSink = physicsEventSink,
+    )
+
+    init {
+        val snapshot = physics.snapshot()
+        if (snapshot != state.physics) {
+            state = state.copy(physics = snapshot)
+        }
+    }
+
     /**
      * TD-63 шаг 5: бой больше НЕ отдельная сессия — он часть этого цикла.
      * Состояние боя живёт прямо здесь, а его резолвер — [CombatEngine].
@@ -187,7 +211,10 @@ class SystemSession(
     override val inCombat: Boolean get() = combatState != null
 
     /** Резолвер боевого тика. Переиспользует FlightEngine. */
-    private val combatEngine = CombatEngine(eventBus = eventBus)
+    private val combatEngine = CombatEngine(
+        eventBus = eventBus,
+        confirmedHitSink = physics::applyWeaponHit,
+    )
 
     /**
      * TD-88: Scheduler — единая точка входа для периодических задач.
@@ -388,6 +415,7 @@ class SystemSession(
         }
 
         repeat(n) {
+            val physicsStartState = state
             // TD-63: учёт хода. Один тик = один тик хода.
             //
             // `worldPhase` в RESOLVING — значит этот тик принадлежит ходу.
@@ -455,6 +483,8 @@ class SystemSession(
                     }
                     combatState = updated
                     replaceState(updated.systemState)
+                    state = physics.advance(afterFire, state)
+                    combatState = combatState?.copy(systemState = state)
 
                     // Износ модулей: ровно один раз за боевой ход, как регенерация (TD-161).
                     // Форсаж (allocation > 100%) изнашивает модуль, недокорм — нет.
@@ -565,6 +595,15 @@ class SystemSession(
                     val skills = ship.blueprintId?.let { pilotSkillsFor(it) } ?: emptyMap()
 
                     // Обновить цель через NpcBehavior
+                    //
+                    // Сид считается НА КОРАБЛЬ, а не на тик.
+                    //
+                    // Раньше здесь стояло `Random(map.id.hashCode() + tick)`:
+                    // один экземпляр на весь цикл, и каждый `nextInt` внутри
+                    // сдвигал последовательность для следующего корабля.
+                    // Любое изменение порядка обхода или числа кораблей
+                    // меняло поведение всех остальных — при реплее и в коопе
+                    // это расхождение, которое ищут неделями.
                     NpcBehavior.update(
                         instanceId = inst.instanceId,
                         shipId = inst.instanceId,
@@ -573,7 +612,9 @@ class SystemSession(
                         systemState = state,
                         systemMap = map,
                         tick = state.tick,
-                        rng = Random(map.id.hashCode().toLong() + state.tick),
+                        rng = Random(
+                            map.id.hashCode().toLong() + state.tick * 31L + inst.instanceId.hashCode()
+                        ),
                         isHostile = isHostile,
                         reputationResolver = reputationResolver,
                         pilotSkills = skills
@@ -625,6 +666,7 @@ class SystemSession(
 
             // Общий tick (движение по velocity)
             state = flightEngine.tick(state, map)
+            state = physics.advance(physicsStartState, state)
             if (instanceRegistry != null && worldPhase == WorldPhase.RESOLVING) {
                 processHangarTransitions()
             }
@@ -944,8 +986,22 @@ class SystemSession(
         return OnCraftResult.Success(cleared)
     }
 
+    fun destroyAsteroid(entityId: String): Boolean {
+        val source = asteroidBodyDefinitions[entityId] ?: return false
+        val body = physics.body(entityId)
+        if (body?.type != org.oncraft.physics.BodyType.DYNAMIC) return false
+        val recipe = AsteroidPhysicsRecipe.fragmentsFor(source.copy(transform = body.transform))
+        if (!physics.destroyWithFragments(recipe)) return false
+        logCommand(
+            CommandKind.ASTEROID_DESTROY,
+            CommandPayload.encode(mapOf("targetId" to entityId)),
+        )
+        return true
+    }
+
     override fun replaceState(newState: SystemState) {
-        state = newState
+        physics.replaceState(newState)
+        state = newState.copy(physics = physics.snapshot())
     }
 
     /**
@@ -1229,20 +1285,34 @@ class SystemSession(
     override fun canLand(targetId: String): Boolean {
         val ship = playerShip() ?: return false
         return org.oncraft.app.slices.session.location.DockingGeometry.contains(
-            map,
-            state.tick,
-            targetId,
-            ship.positionFloat,
+            map = map,
+            tick = state.tick,
+            targetId = targetId,
+            shipPosition = ship.positionFloat,
+            arrivalTolerance = LANDING_ARRIVAL_TOLERANCE,
         )
     }
 
+    /**
+     * Общая геометрия посадки учитывает визуальную зону и физический зазор.
+     * Для станций и целей без коллайдера сохраняется обычный подход docking.
+     */
     override fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
+        val colliderRadius = map.findPlanet(targetId)?.let(physics::planetColliderRadius)
+            ?: map.planets.firstNotNullOfOrNull { planet ->
+                planet.findMoon(targetId)?.let(physics::moonColliderRadius)
+            }
+        val minimumClearance = colliderRadius?.let {
+            (it + physics.collisionRadius(ship) + LANDING_CLEARANCE).toDouble()
+        } ?: 0.0
         return org.oncraft.app.slices.session.location.DockingGeometry.nearestApproach(
-            map,
-            state.tick,
-            targetId,
-            ship.positionFloat,
+            map = map,
+            tick = state.tick,
+            targetId = targetId,
+            shipPosition = ship.positionFloat,
+            minimumClearance = minimumClearance,
+            zoneMargin = LANDING_ZONE_MARGIN,
         )
     }
 
@@ -1477,15 +1547,14 @@ class SystemSession(
         /** TD-22c: расстояние подбора лута. */
         const val PICKUP_DISTANCE: Float = 5f
 
-        /**
-         * Куда целиться при посадке — доля радиуса ленд-зоны от центра.
-         *
-         * 0.6 выбрано так, чтобы точка заведомо лежала **внутри** зоны
-         * с запасом на округление координат и тормозной путь автопилота.
-         * При 1.0 (на границе) корабль замирал в миллиметре от зоны,
-         * и `canLand` не срабатывал.
-         */
-        const val LANDING_APPROACH_FRACTION: Double = 0.6
+        /** Абсолютный зазор между физическими поверхностями при посадке. */
+        const val LANDING_CLEARANCE: Float = 0.5f
+
+        /** Запас от границы ленд-зоны против округления координат. */
+        const val LANDING_ZONE_MARGIN: Double = 0.5
+
+        /** Допуск на остановку автопилота и целочисленные координаты подхода. */
+        const val LANDING_ARRIVAL_TOLERANCE: Double = 1.0
 
         /** Сколько тиков NPC летит в транзите между системами (30 сек при 30 Гц). */
         const val NPC_TRANSIT_TICKS: Long = 900L

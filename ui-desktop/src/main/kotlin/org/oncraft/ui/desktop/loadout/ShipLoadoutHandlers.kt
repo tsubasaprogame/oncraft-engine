@@ -6,39 +6,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.oncraft.app.ship.DockingContext
 import org.oncraft.app.ship.DockingKind
-import org.oncraft.app.ship.LoadoutRules
-import org.oncraft.app.ship.ShipLoadoutService
-import org.oncraft.core.errors.Result
-import org.oncraft.player.model.PlayerState
+import org.oncraft.app.ship.LoadoutConfig
+import org.oncraft.app.ship.LoadoutEditOutcome
+import org.oncraft.app.ship.LoadoutEditRejection
+import org.oncraft.app.ship.PlayerLoadoutEditor
+import org.oncraft.app.ship.ShipEdit
 import org.oncraft.app.slices.root.RootSlices
 import org.oncraft.ui.desktop.nav.Screen
 import org.oncraft.ui.desktop.world.AppShellState
 
-/**
- * Обработчики экрана корабля, вынесенные из `Main.kt`.
- *
- * Раньше пять callback'ов (`install` / `uninstall` / `swap` / `move` / `unlock`)
- * плюс снятие корпуса и синхронизация слотов жили вложенными блоками внутри
- * `OnCraftApp` и повторяли один и тот же каркас: прочитать `PlayerState.Active`,
- * вызвать сервис, пересчитать статы, записать `restore`.
- *
- * Здесь этот каркас собран в одном месте ([applyLoadoutEdit]) — новый обработчик
- * пишется одной строкой, а не копипастой на 35 строк.
- *
- * Слой остаётся UI: функции только связывают Compose с доменом, бизнес-логика
- * живёт в [ShipLoadoutService] и [LoadoutRules].
- */
+/** Обработчики экрана корабля: Compose только отправляет команды редактору лоадаута. */
 internal object ShipLoadoutHandlers {
 
-    /** Шаблон, от которого считается база статов при пересчёте лоадаута. */
-    private const val STARTER_SHIP_TEMPLATE = "starter_ship"
-
-    /**
-     * Где игрок находится — от этого зависит, можно ли менять корпус.
-     *
-     * Берётся из экрана возврата: `Facility` — станция, `Planet` — планета/луна,
-     * всё остальное — открытый космос.
-     */
     /**
      * Где игрок находится — от этого зависит, можно ли менять корпус.
      *
@@ -84,42 +63,25 @@ internal object ShipLoadoutHandlers {
         else -> DockingContext.InFlight
     }
 
-    /**
-     * Общий каркас любой правки лоадаута.
-     *
-     * @param edit чистая операция домена; `null` — правка невалидна, ничего не меняем
-     */
-    private fun applyLoadoutEdit(
+    private fun editor(root: RootSlices, appState: AppShellState): PlayerLoadoutEditor =
+        PlayerLoadoutEditor(
+            playerEngine = root.session.playerEngine,
+            modules = root.registry.module,
+            hulls = root.registry.hull,
+            shipTemplates = { id -> root.registry.template.get(id) as? org.oncraft.template.model.ShipTemplate },
+            config = { LoadoutConfig(overloadMode = appState.appSettings.overloadMode) },
+        )
+
+    private fun submit(
         root: RootSlices,
         appState: AppShellState,
         scope: CoroutineScope,
-        edit: (player: PlayerState.Active, ship: org.oncraft.ship.model.ShipInstance) ->
-            ShipLoadoutService.ShipEditResult?,
+        dock: DockingContext,
+        command: ShipEdit,
+        onOutcome: (LoadoutEditOutcome) -> Unit = {},
     ) {
         scope.launch {
-            val ps = (root.session.playerEngine.current() as? Result.Success)
-                ?.value as? PlayerState.Active ?: return@launch
-            val curShip = ps.activeShip ?: return@launch
-
-            val result = edit(ps, curShip) ?: return@launch
-
-            val newShip = ShipLoadoutService.recomputeShip(
-                ship = result.ship,
-                slots = result.ship.slots,
-                modules = root.registry.module,
-                hulls = root.registry.hull,
-                templateId = STARTER_SHIP_TEMPLATE,
-                templates = { id -> root.registry.template.get(id) },
-                overloadMode = appState.appSettings.overloadMode,
-            )
-            root.session.playerEngine.restore(
-                ps.copy(
-                    ships = ps.ships.filter { it.id != curShip.id } + newShip,
-                    activeShipId = curShip.id,
-                    inventory = result.inventory,
-                    version = ps.version + 1,
-                )
-            )
+            onOutcome(editor(root, appState).edit(command, dock))
         }
     }
 
@@ -130,17 +92,7 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         slotIndex: Int,
         instanceId: String,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        ShipLoadoutService.install(
-            ship = ship,
-            inventory = ps.inventory,
-            slotIndex = slotIndex,
-            instanceId = instanceId,
-            modules = root.registry.module,
-            dock = dock,
-            nowMs = System.currentTimeMillis(),
-        )
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.InstallModule(slotIndex, instanceId))
 
     internal fun uninstall(
         root: RootSlices,
@@ -148,15 +100,7 @@ internal object ShipLoadoutHandlers {
         scope: CoroutineScope,
         dock: DockingContext,
         slotIndex: Int,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        ShipLoadoutService.uninstall(
-            ship = ship,
-            inventory = ps.inventory,
-            slotIndex = slotIndex,
-            nowMs = System.currentTimeMillis(),
-            dock = dock,
-        )
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.UninstallModule(slotIndex))
 
     internal fun swap(
         root: RootSlices,
@@ -165,17 +109,7 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         slotIndex: Int,
         newInstanceId: String,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        ShipLoadoutService.swap(
-            ship = ship,
-            inventory = ps.inventory,
-            slotIndex = slotIndex,
-            newInstanceId = newInstanceId,
-            nowMs = System.currentTimeMillis(),
-            modules = root.registry.module,
-            dock = dock,
-        )
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.SwapModule(slotIndex, newInstanceId))
 
     internal fun moveModule(
         root: RootSlices,
@@ -184,63 +118,43 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         fromIndex: Int,
         toIndex: Int,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        val moved = ShipLoadoutService.moveModule(
-            ship = ship,
-            fromIndex = fromIndex,
-            toIndex = toIndex,
-            dock = dock,
-        ) ?: return@applyLoadoutEdit null
-        ShipLoadoutService.ShipEditResult(moved, ps.inventory)
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.MoveModule(fromIndex, toIndex))
 
     internal fun removeHull(
         root: RootSlices,
         appState: AppShellState,
         scope: CoroutineScope,
         dock: DockingContext,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        ShipLoadoutService.removeHull(
-            ship = ship,
-            inventory = ps.inventory,
-            dock = dock,
-            nowMs = System.currentTimeMillis(),
-        )
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.RemoveHull)
 
-    /**
-     * Надеть корпус из инвентаря.
-     *
-     * **Почему этого метода не было.** `removeHull` в UI существовал, а обратной
-     * операции — нет: корпус снимался, но надеть новый было физически нечем.
-     * Игрок оставался без корабля и без выхода из этого состояния.
-     *
-     * @param instanceId инстанс корпуса в инвентаре
-     */
     internal fun installHull(
         root: RootSlices,
         appState: AppShellState,
         scope: CoroutineScope,
         dock: DockingContext,
         instanceId: String,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        val templateId = ps.inventory.find(instanceId)?.templateId ?: return@applyLoadoutEdit null
-        val hull = root.registry.hull.get(templateId) ?: return@applyLoadoutEdit null
-        ShipLoadoutService.installHull(
-            ship = ship,
-            inventory = ps.inventory,
-            hull = hull,
-            dock = dock,
-            nowMs = System.currentTimeMillis(),
-            modules = root.registry.module,
-        )
+    ) = submit(root, appState, scope, dock, ShipEdit.InstallHull(instanceId))
+
+    internal fun handleUnlockOutcome(
+        outcome: LoadoutEditOutcome,
+        onPaidNotEnough: (cost: Long) -> Unit,
+        clearError: () -> Unit,
+    ) {
+        when (outcome) {
+            is LoadoutEditOutcome.Rejected -> {
+                val reason = outcome.reason
+                if (reason is LoadoutEditRejection.InsufficientCredits) {
+                    onPaidNotEnough(reason.cost)
+                } else {
+                    clearError()
+                }
+            }
+            is LoadoutEditOutcome.Committed,
+            is LoadoutEditOutcome.Unchanged -> clearError()
+            is LoadoutEditOutcome.Failed -> Unit
+        }
     }
 
-    /**
-     * Разблокировка слота — единственная операция с кредитами, поэтому каркас свой.
-     *
-     * @param onPaidNotEnough вызывается, когда кредитов не хватило (UI показывает ошибку)
-     */
     internal fun unlockSlot(
         root: RootSlices,
         appState: AppShellState,
@@ -248,53 +162,10 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         slotIndex: Int,
         onPaidNotEnough: (cost: Long) -> Unit,
-    ) {
-        scope.launch {
-            val ps = (root.session.playerEngine.current() as? Result.Success)
-                ?.value as? PlayerState.Active ?: return@launch
-            val curShip = ps.activeShip ?: return@launch
-            val cost = curShip.slots.firstOrNull { it.index == slotIndex }?.unlockCost
-                ?: return@launch
-
-            val spend = root.session.playerEngine.spendCredits(cost)
-            if (spend !is Result.Success) {
-                onPaidNotEnough(cost)
-                return@launch
-            }
-            val paid = (spend.value as? PlayerState.Active) ?: return@launch
-            val unlocked = ShipLoadoutService.unlockSlot(
-                ship = curShip,
-                slotIndex = slotIndex,
-                dock = dock,
-            ) ?: return@launch
-
-            val newShip = ShipLoadoutService.recomputeShip(
-                ship = unlocked,
-                slots = unlocked.slots,
-                modules = root.registry.module,
-                hulls = root.registry.hull,
-                templateId = STARTER_SHIP_TEMPLATE,
-                templates = { id -> root.registry.template.get(id) },
-                overloadMode = appState.appSettings.overloadMode,
-            )
-            root.session.playerEngine.restore(
-                paid.copy(
-                    ships = paid.ships.filter { it.id != curShip.id } + newShip,
-                    activeShipId = curShip.id,
-                    version = paid.version + 1,
-                )
-            )
-            appState.unlockError = null
-        }
+    ) = submit(root, appState, scope, dock, ShipEdit.UnlockSlot(slotIndex)) { outcome ->
+        handleUnlockOutcome(outcome, onPaidNotEnough) { appState.unlockError = null }
     }
 
-    /**
-     * Синхронизировать слоты сохранённого корабля с актуальной сеткой корпуса.
-     *
-     * Нужно из-за контентных миграций (например, hull_mk1 перешёл с 7 слотов
-     * на 11). Без этого модуль нельзя поставить в слот, которого в старом
-     * наборе не было.
-     */
     @Composable
     internal fun SyncSlotsOnEnter(
         root: RootSlices,
@@ -303,49 +174,10 @@ internal object ShipLoadoutHandlers {
         hullId: String?,
     ) {
         LaunchedEffect(shipId, hullId) {
-            val cur = (root.session.playerEngine.current() as? Result.Success)
-                ?.value as? PlayerState.Active ?: return@LaunchedEffect
-            val curShip = cur.activeShip ?: return@LaunchedEffect
-            val hullBp = curShip.hullId?.let { root.registry.hull.get(it) }
-                ?: return@LaunchedEffect
-
-            val expected = hullBp.providesSlots.map { it.type to it.index }
-            val actual = curShip.slots.map { it.type to it.index }
-            if (expected == actual) return@LaunchedEffect
-
-            val (fixedShip, fixedInv) = ShipLoadoutService.syncSlotsToHull(
-                ship = curShip,
-                hull = hullBp,
-                inventory = cur.inventory,
-                nowMs = System.currentTimeMillis(),
-            )
-            val recomputed = ShipLoadoutService.recomputeShip(
-                ship = fixedShip,
-                slots = fixedShip.slots,
-                modules = root.registry.module,
-                hulls = root.registry.hull,
-                templateId = STARTER_SHIP_TEMPLATE,
-                templates = { id -> root.registry.template.get(id) },
-                overloadMode = appState.appSettings.overloadMode,
-            )
-            root.session.playerEngine.restore(
-                cur.copy(
-                    ships = cur.ships.filter { it.id != curShip.id } + recomputed,
-                    activeShipId = curShip.id,
-                    inventory = fixedInv,
-                    version = cur.version + 1,
-                )
-            )
+            editor(root, appState).edit(ShipEdit.SyncSlotsWithHull)
         }
     }
 
-    /**
-     * Сменить выделение энергии у модуля в слоте.
-     *
-     * Домен уже проверил допустимость значения (`Slot.withAllocation` клампит
-     * в 0..200); бюджет контролируется в UI через `LoadoutRules.canRaiseAllocation`,
-     * чтобы кнопка была видимо недоступна, а не молча отказывала.
-     */
     internal fun setAllocation(
         root: RootSlices,
         appState: AppShellState,
@@ -353,20 +185,8 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         slotIndex: Int,
         allocation: Int,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        if (ship.slots.none { it.index == slotIndex }) return@applyLoadoutEdit null
-        ShipLoadoutService.ShipEditResult(
-            ship = ship.copy(
-                slots = ship.slots.map {
-                    if (it.index == slotIndex) it.withAllocation(allocation) else it
-                },
-            ),
-            // Энергия не трогает инвентарь — возвращаем текущий, чтобы не затереть.
-            inventory = ps.inventory,
-        )
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.SetEnergyAllocation(slotIndex, allocation))
 
-    /** Включить или выключить модуль в слоте. */
     internal fun setEnabled(
         root: RootSlices,
         appState: AppShellState,
@@ -374,15 +194,5 @@ internal object ShipLoadoutHandlers {
         dock: DockingContext,
         slotIndex: Int,
         enabled: Boolean,
-    ) = applyLoadoutEdit(root, appState, scope) { ps, ship ->
-        if (ship.slots.none { it.index == slotIndex }) return@applyLoadoutEdit null
-        ShipLoadoutService.ShipEditResult(
-            ship = ship.copy(
-                slots = ship.slots.map {
-                    if (it.index == slotIndex) it.withEnabled(enabled) else it
-                },
-            ),
-            inventory = ps.inventory,
-        )
-    }
+    ) = submit(root, appState, scope, dock, ShipEdit.SetModuleEnabled(slotIndex, enabled))
 }

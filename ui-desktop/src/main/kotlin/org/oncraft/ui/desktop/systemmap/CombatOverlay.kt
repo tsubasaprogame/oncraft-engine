@@ -18,13 +18,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
+import org.oncraft.ship.model.ShipInstance
 
 /**
  * TD-74 Шов 2: боевой оверлей экрана системы. Вынесено из SystemMapView.
  *
  * Показывает в правом нижнем углу:
  *   — фазу единого цикла (Turn: Planning / Turn: In progress);
- *   — панель цели, если она выбрана: имя, hull/shield, дистанция, последний урон.
+ *   — панель цели, если она выбрана: имя, hull/shield reduction, дистанция, последний урон.
  *
  * Панель цели показывается и в бою, и вне боя (TD-20.1) — она полезна
  * и для мирного преследования.
@@ -77,7 +78,7 @@ internal fun CombatOverlay(
                         kotlin.math.sqrt(dx * dx + dy * dy).toInt()
                     } else 0
                     Text(
-                        text = "Hull ${targetShip.ship.hullHp}/${targetShip.ship.maxHullHp}  Shield ${targetShip.ship.shieldHp}/${targetShip.ship.maxShieldHp}",
+                        text = buildCombatTargetStatus(targetShip.ship),
                         color = Color(0xFFFFCC80),
                         fontSize = 11.sp
                     )
@@ -101,3 +102,6 @@ internal fun CombatOverlay(
         }
     }
 }
+
+internal fun buildCombatTargetStatus(ship: ShipInstance): String =
+    "Hull ${ship.hullHp}/${ship.maxHullHp}  Shield ${ship.stats["shieldReduction"] ?: 0}%"

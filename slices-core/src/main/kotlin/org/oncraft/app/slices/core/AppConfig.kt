@@ -32,6 +32,24 @@ data class AppConfig(
         const val DEFAULT_NPC_PER_HANGAR: Int = 6
 
         /**
+         * Сид мира.
+         *
+         * Порядок поиска: `-Doncraft.gameSeed` (или исторический
+         * `-Doncraft.seed`), переменная окружения `ONCRAFT_GAME_SEED`,
+         * затем переданный fallback.
+         *
+         * Почему не всегда часы: сеть и реплей требуют одного мира на
+         * сервере и клиенте. Сид из часов там означает два разных мира
+         * при одинаковом логе команд.
+         */
+        fun readGameSeed(fallback: () -> Long = System::currentTimeMillis): Long {
+            val raw = System.getProperty("oncraft.gameSeed")
+                ?: System.getProperty("oncraft.seed")
+                ?: System.getenv("ONCRAFT_GAME_SEED")
+            return raw?.trim()?.toLongOrNull() ?: fallback()
+        }
+
+        /**
          * Читает `-Doncraft.npcPerHangar`, с защитой от мусора.
          *
          * Некорректное или неположительное значение игнорируется: пустой
@@ -53,7 +71,7 @@ data class AppConfig(
             return AppConfig(
                 baseDir = Paths.get("."),
                 saveDir = saveDir,
-                gameSeed = System.currentTimeMillis(),
+                gameSeed = readGameSeed(),
                 systemsDir = systemsDir,
                 npcPerHangar = readNpcPerHangar(),
             )
@@ -80,7 +98,7 @@ data class AppConfig(
             return AppConfig(
                 baseDir = baseDir,
                 saveDir = saveDir,
-                gameSeed = System.currentTimeMillis(),
+                gameSeed = readGameSeed(),
                 systemsDir = systemsDir,
                 npcPerHangar = readNpcPerHangar(),
             )
