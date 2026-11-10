@@ -563,6 +563,15 @@ class SystemSession(
                     val skills = ship.blueprintId?.let { pilotSkillsFor(it) } ?: emptyMap()
 
                     // Обновить цель через NpcBehavior
+                    //
+                    // Сид считается НА КОРАБЛЬ, а не на тик.
+                    //
+                    // Раньше здесь стояло `Random(map.id.hashCode() + tick)`:
+                    // один экземпляр на весь цикл, и каждый `nextInt` внутри
+                    // сдвигал последовательность для следующего корабля.
+                    // Любое изменение порядка обхода или числа кораблей
+                    // меняло поведение всех остальных — при реплее и в коопе
+                    // это расхождение, которое ищут неделями.
                     NpcBehavior.update(
                         instanceId = inst.instanceId,
                         shipId = inst.instanceId,
@@ -571,7 +580,9 @@ class SystemSession(
                         systemState = state,
                         systemMap = map,
                         tick = state.tick,
-                        rng = Random(map.id.hashCode().toLong() + state.tick),
+                        rng = Random(
+                            map.id.hashCode().toLong() + state.tick * 31L + inst.instanceId.hashCode()
+                        ),
                         isHostile = isHostile,
                         reputationResolver = reputationResolver,
                         pilotSkills = skills

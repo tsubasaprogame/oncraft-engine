@@ -1,12 +1,15 @@
 package org.oncraft.render.lwjgl
 
-data class StarfieldOptions(
-    val starsEnabled: Boolean = true,
+enum class SkyMode { LAYERED, TEXTURE }
+
+data class SkyOptions(
     val skyEnabled: Boolean = true,
     val brightness: Float = 1f,
     val saturation: Float = 1f,
-    val glow: Float = 0.35f,
-    val parallaxGain: Float = 0.05f,
+    val mode: SkyMode = SkyMode.LAYERED,
+    val quality: SkyQuality = SkyQuality.HIGH,
+    val profilePath: String? = null,
+    val watchProfile: Boolean = false,
 )
 
 data class EarthRenderOptions(
@@ -31,13 +34,14 @@ object RenderOptions {
         return (milliseconds * 1_000_000).toLong()
     }
 
-    fun starfield(property: (String) -> String?): StarfieldOptions = StarfieldOptions(
-        starsEnabled = vsyncEnabled(property("oncraft.render.stars")),
+    fun sky(property: (String) -> String?): SkyOptions = SkyOptions(
         skyEnabled = vsyncEnabled(property("oncraft.render.sky")),
-        brightness = floatOption(property, "oncraft.render.starBrightness", 1f, 0f..3f),
-        saturation = floatOption(property, "oncraft.render.starSaturation", 1f, 0f..2f),
-        glow = floatOption(property, "oncraft.render.starGlow", 0.35f, 0f..1f),
-        parallaxGain = floatOption(property, "oncraft.render.starParallax", 0.05f, 0f..100f),
+        brightness = floatOption(property, "oncraft.render.skyBrightness", 1f, 0f..3f),
+        saturation = floatOption(property, "oncraft.render.skySaturation", 1f, 0f..2f),
+        mode = enumOption<SkyMode>(property("oncraft.render.skyMode"), SkyMode.LAYERED),
+        quality = enumOption<SkyQuality>(property("oncraft.render.skyQuality"), SkyQuality.HIGH),
+        profilePath = property("oncraft.render.skyProfile")?.takeIf { it.isNotBlank() },
+        watchProfile = property("oncraft.render.skyWatch")?.toBooleanStrict() ?: false,
     )
 
     fun earth(property: (String) -> String?): EarthRenderOptions {
@@ -50,6 +54,9 @@ object RenderOptions {
             cloudQuality = CloudQuality.parse(property("oncraft.render.cloudQuality")),
         )
     }
+
+    private inline fun <reified T : Enum<T>> enumOption(raw: String?, default: T): T =
+        if (raw == null) default else enumValueOf<T>(raw.uppercase())
 
     private fun floatOption(
         property: (String) -> String?,

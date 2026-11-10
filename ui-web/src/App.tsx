@@ -231,6 +231,13 @@ function AppContent() {
         )}
       </main>
       <UtilityBar state={state} dispatch={dispatch} onMenu={() => setMenuOpen(true)} />
+      {/*
+        Нижний HUD живёт в двух раскладках по-разному и монтируется один раз:
+        - космос: внутри `space.screen` как панель `space.hud`
+        - город: отдельной полосой под рабочей областью
+        Если рисовать его ещё и здесь для космоса, на экране окажутся два
+        одинаковых `bottom-hud` и кнопки перестанут быть уникальными.
+      */}
       {state.screen === 'planet' && <BottomHud state={state} dispatch={dispatch} externalCommands />}
 
       {configurableOverlay && (

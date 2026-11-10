@@ -7,7 +7,7 @@ afterEach(cleanup)
 
 describe('BottomHud command reasons', () => {
   it('exposes concrete disabled reasons when no target or pilot is available', () => {
-    render(<BottomHud state={{ ...initialGameState, selectedTargetId: null }} dispatch={vi.fn()} />)
+    render(<BottomHud state={{ ...initialGameState, screen: 'space', selectedTargetId: null }} dispatch={vi.fn()} variant="space" />)
 
     expect(screen.getByRole('button', { name: 'Автопилот' })).toHaveAccessibleDescription('Выберите объект текущей системы для автопилота')
     expect(screen.getByRole('button', { name: 'Связь T' })).toHaveAccessibleDescription('Выберите корабль для связи')

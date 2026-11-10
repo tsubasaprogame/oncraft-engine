@@ -42,6 +42,7 @@ ui-web/playwright-report/
 # Служебные папки инструментов (не часть проекта)
 .veai/
 .gigacode_vsc/
+.superpowers/
 
 # Скриншоты отладки
 screenshot*.png
@@ -72,3 +73,6 @@ ui-desktop-log.txt
 
 # Isolated agent workspaces
 .worktrees/
+
+__pycache__/
+.skill-work/
