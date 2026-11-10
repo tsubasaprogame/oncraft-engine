@@ -1,7 +1,7 @@
 # Meshlet Hi-Z and GPU LOD Design
 
-**Date:** 2026-11-09  
-**Status:** Approved implementation direction from the preceding GPU-driven planet milestone  
+**Date:** 2026-11-09
+**Status:** Approved implementation direction from the preceding GPU-driven planet milestone
 **Target:** RX 9070 XT, DirectX 12 Shader Model 6.5
 
 ## Goal and scope

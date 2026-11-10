@@ -25,4 +25,25 @@ class RenderPipelineTest {
             selectPipeline(PipelineMode.GPU, 2000, RenderCapabilities())
         }
     }
+
+    @Test
+    fun `auto falls back when gpu driven is unsupported`() {
+        val capabilities = RenderCapabilities(compute = true, indexedIndirect = true)
+
+        assertEquals(PipelineMode.LEGACY, selectPipeline(PipelineMode.AUTO, 2000, capabilities))
+    }
+
+    @Test
+    fun `gpu support requires every mandatory capability`() {
+        val incomplete = listOf(
+            RenderCapabilities(compute = true),
+            RenderCapabilities(compute = true, indexedIndirect = true),
+        )
+
+        incomplete.forEach { capabilities ->
+            assertFailsWith<IllegalArgumentException> {
+                selectPipeline(PipelineMode.GPU, 2000, capabilities)
+            }
+        }
+    }
 }

@@ -1,12 +1,33 @@
 """Host-safe checks for the Windows Sandbox/WARP acceptance contract."""
 from pathlib import Path
+import subprocess
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def main() -> None:
-    config_path = ROOT / "sandbox" / "oncraft-warp.wsb"
+    launch_script = ROOT / "sandbox" / "launch-sandbox.ps1"
+    launcher_source = launch_script.read_text(encoding="utf-8")
+    assert "[switch]$PrepareOnly" in launcher_source
+    completed = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(launch_script),
+            "-PrepareOnly",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    config_path = ROOT / "sandbox" / "results" / "oncraft-warp.current.wsb"
     root = ET.parse(config_path).getroot()
     assert root.findtext("VGpu") == "Disable"
     assert root.findtext("Networking") == "Disable"
@@ -16,7 +37,8 @@ def main() -> None:
     results = next(item for item in mappings if item.findtext("SandboxFolder") == r"C:\oncraft-results")
     assert source.findtext("ReadOnly") == "true"
     assert results.findtext("ReadOnly") == "false"
-    assert "oncraft-rescue" in source.findtext("HostFolder")
+    assert source.findtext("HostFolder") == str(ROOT)
+    assert results.findtext("HostFolder") == str(ROOT / "sandbox" / "results")
 
     renderer = (ROOT / "render-dx12" / "src" / "dx" / "Renderer.cpp").read_text(encoding="utf-8")
     assert "EnumWarpAdapter" in renderer

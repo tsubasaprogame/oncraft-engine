@@ -8,12 +8,12 @@
   <MemoryInMB>8192</MemoryInMB>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>C:\Users\User\Documents\kimi\tasks\2026-11-01\18-59-30-895229e4\oncraft-rescue</HostFolder>
+      <HostFolder>__ONCRAFT_ROOT__</HostFolder>
       <SandboxFolder>C:\oncraft-src</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\Users\User\Documents\kimi\tasks\2026-11-01\18-59-30-895229e4\oncraft-rescue\sandbox\results</HostFolder>
+      <HostFolder>__ONCRAFT_RESULTS__</HostFolder>
       <SandboxFolder>C:\oncraft-results</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>
