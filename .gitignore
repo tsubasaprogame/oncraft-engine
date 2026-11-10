@@ -76,3 +76,8 @@ ui-desktop-log.txt
 
 __pycache__/
 .skill-work/
+
+# Disposable Windows Sandbox inputs and acceptance results
+sandbox/results/
+sandbox/shader-results/
+!sandbox/*.ps1

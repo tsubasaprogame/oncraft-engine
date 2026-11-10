@@ -36,6 +36,10 @@ struct RenderFrameStats {
     std::uint32_t meshletsDrawn = 0;
     std::uint32_t meshletTriangles = 0;
     std::uint32_t meshletReadbackAge = 0;
+    std::uint32_t meshletsEarlyDrawn = 0;
+    std::uint32_t meshletsLateDrawn = 0;
+    std::uint32_t meshletsOccluded = 0;
+    std::uint32_t meshletRepresentation = 0;
     std::string meshletFallbackReason;
     double cpuPrepareMs = 0.0;
     double cpuSubmitMs = 0.0;

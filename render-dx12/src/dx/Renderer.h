@@ -35,7 +35,8 @@ public:
         PipelineMode requestedPipeline = PipelineMode::Auto,
         bool gpuOcclusion = false,
         bool gpuLod = false,
-        MeshShaderMode::Value meshShaders = MeshShaderMode::Auto);
+        MeshShaderMode::Value meshShaders = MeshShaderMode::Auto,
+        bool forceWarp = false);
     void resize(int width, int height);
     RenderFrameStats render(
         const Snapshot* snapshot,

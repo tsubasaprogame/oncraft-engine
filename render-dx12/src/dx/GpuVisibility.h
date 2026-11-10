@@ -80,6 +80,10 @@ public:
     }
     UINT capacity() const { return capacity_; }
     UINT hiZMipCount() const { return hiZMipCount_; }
+    ID3D12DescriptorHeap* hiZHeap() const { return descriptorHeap_.Get(); }
+    D3D12_GPU_DESCRIPTOR_HANDLE hiZDescriptor() const { return gpuDescriptor(1); }
+    bool historyValid() const { return historyValid_; }
+    void setHistoryValid(bool valid) { historyValid_ = valid; }
 
 private:
     struct VisibilityConstants {

@@ -12,6 +12,7 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw, ImageStat
 
+from sandbox_guard import require_isolated_warp
 from window_capture import close_window, user32, wait_window
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +29,7 @@ def diagnostics() -> str:
 def common_arguments(width: int = 1280, height: int = 720) -> list[str]:
     return [
         "--demo-scene", "planet", "--demo-tick", "30", "--no-audio", "--no-sky",
-        "--gpu-occlusion", "off", "--gpu-lod", "off",
+        "--adapter", "warp", "--gpu-occlusion", "off", "--gpu-lod", "off",
         "--camera-yaw", "0.6", "--camera-height-factor", "0.7", "--camera-distance", "25",
         "--width", str(width), "--height", str(height),
     ]
@@ -118,6 +119,7 @@ def capture(label: str, mesh_shaders: str) -> Image.Image:
 
 
 def main() -> None:
+    require_isolated_warp()
     legacy = run_benchmark("legacy", "legacy", "off")
     assert legacy["drawn_triangles"] == 100000, legacy
     assert legacy["mesh_shaders"] is False and legacy["meshlet_fallback_reason"] == "disabled", legacy
@@ -133,11 +135,13 @@ def main() -> None:
     features = (BUILD / "render-features.txt").read_text(encoding="utf-8")
     assert "MESH SHADERS supported=1 ready=1 meshlets=1064 fallback=" in features, features
 
-    fallback = run_benchmark(
-        "occlusion-fallback", "gpu", "auto", ["--gpu-occlusion", "on"])
-    assert fallback["mesh_shaders"] is False, fallback
-    assert fallback["meshlet_fallback_reason"] == "occlusion_or_lod", fallback
-    assert fallback["drawn_triangles"] == 100000, fallback
+    occlusion = run_benchmark(
+        "occlusion", "gpu", "auto", ["--gpu-occlusion", "on"])
+    assert occlusion["mesh_shaders"] is True, occlusion
+    assert occlusion["meshlet_fallback_reason"] == "", occlusion
+    assert occlusion["indirect_commands"] == 2, occlusion
+    assert occlusion["draw_submissions"] == 2, occlusion
+    assert occlusion["drawn_triangles"] == occlusion["meshlet_triangles"], occlusion
 
     indexed_image = capture("indexed", "off")
     mesh_image = capture("mesh", "auto")

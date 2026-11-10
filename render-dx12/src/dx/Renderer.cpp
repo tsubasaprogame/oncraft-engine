@@ -395,7 +395,8 @@ struct Renderer::Impl {
         PipelineMode pipelineMode,
         bool gpuOcclusion,
         bool gpuLod,
-        MeshShaderMode::Value requestedMeshShaders) {
+        MeshShaderMode::Value requestedMeshShaders,
+        bool forceWarp) {
         window = hwnd;
         width = std::max(initialWidth, 1);
         height = std::max(initialHeight, 1);
@@ -422,7 +423,15 @@ struct Renderer::Impl {
             allowTearing = true;
             swapChainFlags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
         }
-        check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), "Create D3D12 device");
+        if (forceWarp) {
+            ComPtr<IDXGIAdapter1> warpAdapter;
+            check(factory->EnumWarpAdapter(IID_PPV_ARGS(&warpAdapter)), "Enumerate WARP adapter");
+            check(D3D12CreateDevice(warpAdapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
+                  "Create WARP D3D12 device");
+        } else {
+            check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
+                  "Create D3D12 device");
+        }
         D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
         capabilities.meshShaders = SUCCEEDED(device->CheckFeatureSupport(
             D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))) &&
@@ -495,10 +504,19 @@ struct Renderer::Impl {
         sphere = uploadMesh(device.Get(), commandList.Get(), MeshFactory::createSphere(), meshStaging);
         const Mesh planetMesh = MeshFactory::createPlanet100K();
         planet100K = uploadMesh(device.Get(), commandList.Get(), planetMesh, meshStaging);
+        const Mesh planetLodMesh = MeshFactory::createSphere(12, 6);
+        const Mesh planetImpostorMesh = MeshFactory::createQuad();
         const MeshletMesh planetMeshlets = buildMeshlets(planetMesh);
+        const MeshletMesh planetLodMeshlets = buildMeshlets(planetLodMesh);
+        const MeshletMesh planetImpostorMeshlets = buildMeshlets(planetImpostorMesh);
+        const std::vector<MeshletLodInput> meshletInputs = {
+            {&planetMesh, &planetMeshlets, 0},
+            {&planetLodMesh, &planetLodMeshlets, 1},
+            {&planetImpostorMesh, &planetImpostorMeshlets, 2},
+        };
         try {
             meshShaders.initialize(
-                device.Get(), commandList.Get(), planetMesh, planetMeshlets,
+                device.Get(), commandList.Get(), meshletInputs,
                 meshShaderMode, capabilities.meshShaders, meshStaging);
         } catch (const std::exception& error) {
             meshInitializationError = error.what();
@@ -807,16 +825,14 @@ struct Renderer::Impl {
             const GpuMesh& bodyMesh = planetScene ? planet100K : sphere;
             stats.meshletFallbackReason = meshShaders.fallbackReason().empty()
                 ? std::string("disabled") : meshShaders.fallbackReason();
-            if (planetScene && useGpu && (gpuOcclusionRequested || gpuLodRequested)) {
-                stats.meshletFallbackReason = "occlusion_or_lod";
-            }
             const bool useMeshShaders = planetScene && useGpu && meshShaders.ready() &&
-                !gpuOcclusionRequested && !gpuLodRequested && gpuBodies.size() == 1 && gpuShips.empty();
+                gpuBodies.size() == 1 && gpuShips.empty();
             if (useMeshShaders != currentMeshShaders) {
                 completedVisibility = {};
                 completedMeshlets = {};
                 currentMeshShaders = useMeshShaders;
                 visibility.invalidateHistory();
+                meshShaders.invalidateHistory();
             }
             stats.meshShaders = useMeshShaders;
             stats.computeCulling = useGpu && !useMeshShaders;
@@ -827,28 +843,67 @@ struct Renderer::Impl {
                 stats.meshletsDrawn = completedMeshlets.drawn;
                 stats.meshletTriangles = completedMeshlets.triangles;
                 stats.meshletReadbackAge = completedMeshlets.readbackAge;
+                stats.meshletsEarlyDrawn = completedMeshlets.earlyDrawn;
+                stats.meshletsLateDrawn = completedMeshlets.lateDrawn;
+                stats.meshletsOccluded = completedMeshlets.occluded;
+                stats.meshletRepresentation = completedMeshlets.representation;
             }
             if (useGpu) {
                 if (useMeshShaders) {
                     writeBuffer(
                         bodyInstanceBuffers[frameIndex].Get(), &gpuBodies.front().instance, sizeof(InstanceData));
+                    MeshletFrame meshFrame = {};
+                    meshFrame.slot = frameIndex;
+                    meshFrame.sceneConstants = constantBuffers[frameIndex].Get();
+                    meshFrame.instanceBuffer = bodyInstanceBuffers[frameIndex].Get();
+                    meshFrame.viewProjection = viewProjection;
+                    meshFrame.eye = eye;
+                    meshFrame.forward = forward;
+                    meshFrame.width = static_cast<UINT>(width);
+                    meshFrame.height = static_cast<UINT>(height);
+                    meshFrame.hiZMipCount = std::max(visibility.hiZMipCount(), 1u);
+                    meshFrame.occlusionEnabled = stats.gpuOcclusion && allowPreviousDepth && visibility.historyValid();
+                    meshFrame.lodEnabled = stats.gpuLod;
+                    meshFrame.hiZHeap = visibility.hiZHeap();
+                    meshFrame.hiZDescriptor = visibility.hiZDescriptor();
                     profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                     profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyCull);
                     profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
-                    meshShaders.record(
-                        commandList.Get(), frameIndex, constantBuffers[frameIndex].Get(),
-                        bodyInstanceBuffers[frameIndex].Get(), viewProjection, eye);
+                    meshShaders.recordEarly(commandList.Get(), meshFrame);
                     profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::EarlyDraw);
-                    for (const auto pass : {GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
-                             GpuProfilePass::LateDraw, GpuProfilePass::HiZLate}) {
-                        profiler.beginPass(commandList.Get(), frameIndex, pass);
-                        profiler.endPass(commandList.Get(), frameIndex, pass);
+                    if (stats.gpuOcclusion) {
+                        profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::HiZEarly);
+                        visibility.recordBuildHiZ(commandList.Get(), frameIndex);
+                        profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::HiZEarly);
+                        profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::LateCull);
+                        profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::LateCull);
+                        profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::LateDraw);
+                        meshShaders.recordLate(commandList.Get(), meshFrame);
+                        profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::LateDraw);
+                        profiler.beginPass(commandList.Get(), frameIndex, GpuProfilePass::HiZLate);
+                        visibility.recordBuildHiZ(commandList.Get(), frameIndex);
+                        profiler.endPass(commandList.Get(), frameIndex, GpuProfilePass::HiZLate);
+                    } else {
+                        for (const auto pass : {GpuProfilePass::HiZEarly, GpuProfilePass::LateCull,
+                                 GpuProfilePass::LateDraw, GpuProfilePass::HiZLate}) {
+                            profiler.beginPass(commandList.Get(), frameIndex, pass);
+                            profiler.endPass(commandList.Get(), frameIndex, pass);
+                        }
                     }
-                    stats.drawSubmissions = 1;
-                    stats.indirectCommands = 1;
+                    meshShaders.copyCompleted(commandList.Get(), frameIndex);
+                    visibility.setHistoryValid(stats.gpuOcclusion);
+                    stats.drawSubmissions = stats.gpuOcclusion ? 2u : 1u;
+                    stats.indirectCommands = stats.drawSubmissions;
                     stats.drawnInstances = completedMeshlets.drawn > 0 ? 1u : 0u;
                     stats.drawnTriangles = completedMeshlets.triangles;
                     stats.readbackAge = completedMeshlets.readbackAge;
+                    if (stats.drawnInstances > 0) {
+                        if (completedMeshlets.representation == 0) stats.lod0Instances = 1;
+                        else if (completedMeshlets.representation == 1) stats.lod1Instances = 1;
+                        else stats.impostorInstances = 1;
+                    }
+                    stats.occlusionCulled = stats.drawnInstances == 0 && completedMeshlets.occluded > 0 ? 1u : 0u;
+                    stats.lateRestored = completedMeshlets.earlyDrawn == 0 && completedMeshlets.lateDrawn > 0 ? 1u : 0u;
                 } else {
                 visibility.upload(frameIndex, 0, gpuBodies.data(), static_cast<UINT>(gpuBodies.size()), bodyOverflow);
                 visibility.upload(frameIndex, 1, gpuShips.data(), static_cast<UINT>(gpuShips.size()), shipOverflow);
@@ -1022,9 +1077,10 @@ void Renderer::initialize(
     PipelineMode requestedPipeline,
     bool gpuOcclusion,
     bool gpuLod,
-    MeshShaderMode::Value meshShaders) {
+    MeshShaderMode::Value meshShaders,
+    bool forceWarp) {
     impl_->initialize(
-        window, width, height, skyOptions, requestedPipeline, gpuOcclusion, gpuLod, meshShaders);
+        window, width, height, skyOptions, requestedPipeline, gpuOcclusion, gpuLod, meshShaders, forceWarp);
 }
 void Renderer::resize(int width, int height) { impl_->resize(width, height); }
 RenderFrameStats Renderer::render(

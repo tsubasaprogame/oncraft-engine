@@ -144,7 +144,7 @@ struct GpuMeshlet {
     std::uint32_t triangleOffset;
     std::uint32_t vertexCount;
     std::uint32_t triangleCount;
-    std::uint32_t padding;
+    std::uint32_t representation;
 };
 static_assert(sizeof(GpuMeshlet) == 64, "GPU meshlet layout must match HLSL");
 
@@ -162,20 +162,26 @@ void transition(
     commandList->ResourceBarrier(1, &barrier);
 }
 
+void uavBarrier(ID3D12GraphicsCommandList* commandList, ID3D12Resource* resource) {
+    D3D12_RESOURCE_BARRIER barrier = {};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    barrier.UAV.pResource = resource;
+    commandList->ResourceBarrier(1, &barrier);
+}
+
 } // namespace
 
 void MeshShaderRenderer::initialize(
     ID3D12Device* device,
     ID3D12GraphicsCommandList* commandList,
-    const Mesh& mesh,
-    const MeshletMesh& meshletMesh,
+    const std::vector<MeshletLodInput>& inputs,
     MeshShaderMode::Value mode,
     bool hardwareSupported,
     std::vector<ComPtr<ID3D12Resource>>& staging) {
     supported_ = hardwareSupported;
     ready_ = false;
-    meshletCount_ = meshletMesh.meshlets.size();
-    groupCount_ = (meshletCount_ + 63) / 64;
+    lodHistoryValid_ = false;
+    if (!inputs.empty() && inputs[0].meshlets) meshletCount_ = inputs[0].meshlets->meshlets.size();
     if (mode == MeshShaderMode::Off) {
         fallbackReason_ = "disabled";
         return;
@@ -184,13 +190,51 @@ void MeshShaderRenderer::initialize(
         fallbackReason_ = "unsupported";
         return;
     }
-    if (meshletCount_ == 0 || meshletMesh.sourceTriangleCount == 0) {
+    if (inputs.size() != 3) {
         fallbackReason_ = "initialization_failed";
         return;
     }
 
     try {
-        D3D12_ROOT_PARAMETER parameters[8] = {};
+        std::vector<MeshVertex> packedVertices;
+        std::vector<GpuMeshlet> packedMeshlets;
+        std::vector<std::uint32_t> packedRemap;
+        std::vector<std::uint32_t> packedTriangles;
+        for (const auto& input : inputs) {
+            if (!input.mesh || !input.meshlets || input.representation >= 3 ||
+                input.mesh->vertices.empty() || input.meshlets->meshlets.empty()) {
+                throw std::invalid_argument("Meshlet LOD inputs must contain three non-empty representations");
+            }
+            const UINT representation = input.representation;
+            firstMeshlets_[representation] = static_cast<UINT>(packedMeshlets.size());
+            const auto vertexBase = static_cast<std::uint32_t>(packedVertices.size());
+            const auto remapBase = static_cast<std::uint32_t>(packedRemap.size());
+            const auto triangleBase = static_cast<std::uint32_t>(packedTriangles.size());
+            packedVertices.insert(packedVertices.end(), input.mesh->vertices.begin(), input.mesh->vertices.end());
+            for (const std::uint32_t index : input.meshlets->vertices) {
+                packedRemap.push_back(vertexBase + index);
+            }
+            packedTriangles.insert(
+                packedTriangles.end(), input.meshlets->triangles.begin(), input.meshlets->triangles.end());
+            for (const auto& source : input.meshlets->meshlets) {
+                packedMeshlets.push_back({
+                    source.bounds.center, source.bounds.radius,
+                    source.bounds.coneApex, source.bounds.coneCutoff,
+                    source.bounds.coneAxis, source.vertexOffset + remapBase,
+                    source.triangleOffset + triangleBase, source.vertexCount,
+                    source.triangleCount, representation});
+            }
+            meshletCounts_[representation] = static_cast<UINT>(input.meshlets->meshlets.size());
+        }
+        meshletCount_ = meshletCounts_[0];
+        totalMeshletCount_ = packedMeshlets.size();
+        groupCount_ = (totalMeshletCount_ + 63) / 64;
+        if (totalMeshletCount_ == 0 || groupCount_ == 0) {
+            fallbackReason_ = "initialization_failed";
+            return;
+        }
+
+        D3D12_ROOT_PARAMETER parameters[12] = {};
         parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         parameters[0].Descriptor.ShaderRegister = 0;
         parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -205,9 +249,32 @@ void MeshShaderRenderer::initialize(
         parameters[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
         parameters[7].Descriptor.ShaderRegister = 0;
         parameters[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        D3D12_DESCRIPTOR_RANGE hiZRange = {};
+        hiZRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        hiZRange.NumDescriptors = 1;
+        hiZRange.BaseShaderRegister = 5;
+        hiZRange.OffsetInDescriptorsFromTableStart = 0;
+        parameters[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        parameters[8].DescriptorTable.NumDescriptorRanges = 1;
+        parameters[8].DescriptorTable.pDescriptorRanges = &hiZRange;
+        parameters[8].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        for (UINT index = 9; index < 12; ++index) {
+            parameters[index].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+            parameters[index].Descriptor.ShaderRegister = index - 8;
+            parameters[index].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        }
+        D3D12_STATIC_SAMPLER_DESC sampler = {};
+        sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+        sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sampler.ShaderRegister = 0;
+        sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         D3D12_ROOT_SIGNATURE_DESC rootDescription = {};
-        rootDescription.NumParameters = 8;
+        rootDescription.NumParameters = 12;
         rootDescription.pParameters = parameters;
+        rootDescription.NumStaticSamplers = 1;
+        rootDescription.pStaticSamplers = &sampler;
         ComPtr<ID3DBlob> serialized;
         ComPtr<ID3DBlob> rootErrors;
         check(D3D12SerializeRootSignature(
@@ -221,6 +288,7 @@ void MeshShaderRenderer::initialize(
         ComPtr<IDxcCompiler3> compiler;
         check(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils)), "Create DXC utils");
         check(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler)), "Create DXC compiler");
+        const auto selection = compileShader(compiler.Get(), utils.Get(), L"CSMain", L"cs_6_5");
         const auto amplification = compileShader(compiler.Get(), utils.Get(), L"ASMain", L"as_6_5");
         const auto meshShader = compileShader(compiler.Get(), utils.Get(), L"MSMain", L"ms_6_5");
         const auto pixelShader = compileShader(compiler.Get(), utils.Get(), L"PSMain", L"ps_6_5");
@@ -270,6 +338,11 @@ void MeshShaderRenderer::initialize(
         check(device->QueryInterface(IID_PPV_ARGS(&device2)), "Query ID3D12Device2");
         check(device2->CreatePipelineState(&streamDescription, IID_PPV_ARGS(&pipeline_)),
               "Create mesh shader pipeline");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC computeDescription = {};
+        computeDescription.pRootSignature = rootSignature_.Get();
+        computeDescription.CS = {selection->GetBufferPointer(), selection->GetBufferSize()};
+        check(device->CreateComputePipelineState(&computeDescription, IID_PPV_ARGS(&selectionPipeline_)),
+              "Create meshlet LOD selection pipeline");
 
         D3D12_INDIRECT_ARGUMENT_DESC argument = {};
         argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
@@ -282,37 +355,39 @@ void MeshShaderRenderer::initialize(
         check(commandList->QueryInterface(IID_PPV_ARGS(&meshCommandList_)), "Query ID3D12GraphicsCommandList6");
 
         sourceVertices_ = uploadBuffer(
-            device, commandList, mesh.vertices.data(), mesh.vertices.size() * sizeof(MeshVertex), staging);
-        std::vector<GpuMeshlet> gpuMeshlets(meshletMesh.meshlets.size());
-        for (std::size_t index = 0; index < gpuMeshlets.size(); ++index) {
-            const auto& source = meshletMesh.meshlets[index];
-            gpuMeshlets[index] = {
-                source.bounds.center, source.bounds.radius,
-                source.bounds.coneApex, source.bounds.coneCutoff,
-                source.bounds.coneAxis, source.vertexOffset,
-                source.triangleOffset, source.vertexCount, source.triangleCount, 0};
-        }
+            device, commandList, packedVertices.data(), packedVertices.size() * sizeof(MeshVertex), staging);
         meshlets_ = uploadBuffer(
-            device, commandList, gpuMeshlets.data(), gpuMeshlets.size() * sizeof(GpuMeshlet), staging);
+            device, commandList, packedMeshlets.data(), packedMeshlets.size() * sizeof(GpuMeshlet), staging);
         vertexRemap_ = uploadBuffer(
-            device, commandList, meshletMesh.vertices.data(),
-            meshletMesh.vertices.size() * sizeof(std::uint32_t), staging);
+            device, commandList, packedRemap.data(), packedRemap.size() * sizeof(std::uint32_t), staging);
         triangles_ = uploadBuffer(
-            device, commandList, meshletMesh.triangles.data(),
-            meshletMesh.triangles.size() * sizeof(std::uint32_t), staging);
+            device, commandList, packedTriangles.data(), packedTriangles.size() * sizeof(std::uint32_t), staging);
+        lodHistory_ = createBuffer(
+            device, D3D12_HEAP_TYPE_DEFAULT, sizeof(std::uint32_t),
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 
+        const UINT counterBytes = static_cast<UINT>(groupCount_ * sizeof(GroupCounters));
         for (UINT slot = 0; slot < kFrameCount; ++slot) {
-            constants_[slot] = createBuffer(
-                device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_STATE_GENERIC_READ);
-            commands_[slot] = createBuffer(
-                device, D3D12_HEAP_TYPE_UPLOAD, sizeof(D3D12_DISPATCH_MESH_ARGUMENTS),
-                D3D12_RESOURCE_STATE_GENERIC_READ);
-            counters_[slot] = createBuffer(
-                device, D3D12_HEAP_TYPE_DEFAULT, groupCount_ * sizeof(GroupCounters),
+            for (UINT pass = 0; pass < kPassCount; ++pass) {
+                constants_[slot][pass] = createBuffer(
+                    device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_STATE_GENERIC_READ);
+                commands_[slot][pass] = createBuffer(
+                    device, D3D12_HEAP_TYPE_UPLOAD, sizeof(D3D12_DISPATCH_MESH_ARGUMENTS),
+                    D3D12_RESOURCE_STATE_GENERIC_READ);
+                counters_[slot][pass] = createBuffer(
+                    device, D3D12_HEAP_TYPE_DEFAULT, counterBytes,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                const D3D12_DISPATCH_MESH_ARGUMENTS arguments = {static_cast<UINT>(groupCount_), 1, 1};
+                writeBuffer(commands_[slot][pass].Get(), &arguments, sizeof(arguments));
+            }
+            selection_[slot] = createBuffer(
+                device, D3D12_HEAP_TYPE_DEFAULT, 16,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            rejected_[slot] = createBuffer(
+                device, D3D12_HEAP_TYPE_DEFAULT, totalMeshletCount_ * sizeof(std::uint32_t),
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             readback_[slot] = createBuffer(
-                device, D3D12_HEAP_TYPE_READBACK, groupCount_ * sizeof(GroupCounters),
-                D3D12_RESOURCE_STATE_COPY_DEST);
+                device, D3D12_HEAP_TYPE_READBACK, counterBytes * kPassCount, D3D12_RESOURCE_STATE_COPY_DEST);
         }
         fallbackReason_.clear();
         ready_ = true;
@@ -323,45 +398,106 @@ void MeshShaderRenderer::initialize(
     }
 }
 
-void MeshShaderRenderer::record(
-    ID3D12GraphicsCommandList* commandList,
-    UINT slot,
-    ID3D12Resource* sceneConstants,
-    ID3D12Resource* instanceBuffer,
-    const DirectX::XMMATRIX& viewProjection,
-    const DirectX::XMFLOAT3& eye) {
-    if (!ready_ || slot >= kFrameCount) return;
+void MeshShaderRenderer::writeConstants(const MeshletFrame& frame, UINT pass) {
     MeshletConstants constants = {};
-    const FrustumPlanes frustum = extractFrustum(viewProjection);
+    const FrustumPlanes frustum = extractFrustum(frame.viewProjection);
     std::copy(frustum.values.begin(), frustum.values.end(), constants.planes);
-    constants.eye = eye;
-    constants.meshletCount = static_cast<std::uint32_t>(meshletCount_);
-    writeBuffer(constants_[slot].Get(), &constants, sizeof(constants));
-    const D3D12_DISPATCH_MESH_ARGUMENTS arguments = {static_cast<UINT>(groupCount_), 1, 1};
-    writeBuffer(commands_[slot].Get(), &arguments, sizeof(arguments));
+    constants.eye = frame.eye;
+    constants.projectionScaleY = frame.projectionScaleY;
+    constants.forward = frame.forward;
+    constants.width = std::max(frame.width, 1u);
+    constants.height = std::max(frame.height, 1u);
+    constants.lodEnabled = frame.lodEnabled ? 1u : 0u;
+    constants.occlusionEnabled = frame.occlusionEnabled ? 1u : 0u;
+    constants.latePass = pass;
+    constants.hiZMipCount = std::max(frame.hiZMipCount, 1u);
+    constants.historyValid = lodHistoryValid_ ? 1u : 0u;
+    std::copy(firstMeshlets_.begin(), firstMeshlets_.end(), constants.firstMeshlets);
+    std::copy(meshletCounts_.begin(), meshletCounts_.end(), constants.meshletCounts);
+    writeBuffer(constants_[frame.slot][pass].Get(), &constants, sizeof(constants));
+}
 
-    commandList->SetPipelineState(pipeline_.Get());
+void MeshShaderRenderer::setComputeRoots(
+    ID3D12GraphicsCommandList* commandList, const MeshletFrame& frame, UINT pass) {
+    if (frame.hiZHeap) {
+        ID3D12DescriptorHeap* heaps[] = {frame.hiZHeap};
+        commandList->SetDescriptorHeaps(1, heaps);
+    }
+    commandList->SetComputeRootSignature(rootSignature_.Get());
+    commandList->SetComputeRootConstantBufferView(0, frame.sceneConstants->GetGPUVirtualAddress());
+    commandList->SetComputeRootConstantBufferView(1, constants_[frame.slot][pass]->GetGPUVirtualAddress());
+    commandList->SetComputeRootShaderResourceView(2, sourceVertices_->GetGPUVirtualAddress());
+    commandList->SetComputeRootShaderResourceView(3, meshlets_->GetGPUVirtualAddress());
+    commandList->SetComputeRootShaderResourceView(4, vertexRemap_->GetGPUVirtualAddress());
+    commandList->SetComputeRootShaderResourceView(5, triangles_->GetGPUVirtualAddress());
+    commandList->SetComputeRootShaderResourceView(6, frame.instanceBuffer->GetGPUVirtualAddress());
+    commandList->SetComputeRootUnorderedAccessView(7, counters_[frame.slot][pass]->GetGPUVirtualAddress());
+    commandList->SetComputeRootDescriptorTable(8, frame.hiZDescriptor);
+    commandList->SetComputeRootUnorderedAccessView(9, selection_[frame.slot]->GetGPUVirtualAddress());
+    commandList->SetComputeRootUnorderedAccessView(10, lodHistory_->GetGPUVirtualAddress());
+    commandList->SetComputeRootUnorderedAccessView(11, rejected_[frame.slot]->GetGPUVirtualAddress());
+}
+
+void MeshShaderRenderer::setGraphicsRoots(
+    ID3D12GraphicsCommandList* commandList, const MeshletFrame& frame, UINT pass) {
+    if (frame.hiZHeap) {
+        ID3D12DescriptorHeap* heaps[] = {frame.hiZHeap};
+        commandList->SetDescriptorHeaps(1, heaps);
+    }
     commandList->SetGraphicsRootSignature(rootSignature_.Get());
-    commandList->SetGraphicsRootConstantBufferView(0, sceneConstants->GetGPUVirtualAddress());
-    commandList->SetGraphicsRootConstantBufferView(1, constants_[slot]->GetGPUVirtualAddress());
+    commandList->SetGraphicsRootConstantBufferView(0, frame.sceneConstants->GetGPUVirtualAddress());
+    commandList->SetGraphicsRootConstantBufferView(1, constants_[frame.slot][pass]->GetGPUVirtualAddress());
     commandList->SetGraphicsRootShaderResourceView(2, sourceVertices_->GetGPUVirtualAddress());
     commandList->SetGraphicsRootShaderResourceView(3, meshlets_->GetGPUVirtualAddress());
     commandList->SetGraphicsRootShaderResourceView(4, vertexRemap_->GetGPUVirtualAddress());
     commandList->SetGraphicsRootShaderResourceView(5, triangles_->GetGPUVirtualAddress());
-    commandList->SetGraphicsRootShaderResourceView(6, instanceBuffer->GetGPUVirtualAddress());
-    commandList->SetGraphicsRootUnorderedAccessView(7, counters_[slot]->GetGPUVirtualAddress());
-    meshCommandList_->ExecuteIndirect(commandSignature_.Get(), 1, commands_[slot].Get(), 0, nullptr, 0);
+    commandList->SetGraphicsRootShaderResourceView(6, frame.instanceBuffer->GetGPUVirtualAddress());
+    commandList->SetGraphicsRootUnorderedAccessView(7, counters_[frame.slot][pass]->GetGPUVirtualAddress());
+    commandList->SetGraphicsRootDescriptorTable(8, frame.hiZDescriptor);
+    commandList->SetGraphicsRootUnorderedAccessView(9, selection_[frame.slot]->GetGPUVirtualAddress());
+    commandList->SetGraphicsRootUnorderedAccessView(10, lodHistory_->GetGPUVirtualAddress());
+    commandList->SetGraphicsRootUnorderedAccessView(11, rejected_[frame.slot]->GetGPUVirtualAddress());
+}
 
-    D3D12_RESOURCE_BARRIER barrier = {};
-    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    barrier.UAV.pResource = counters_[slot].Get();
-    commandList->ResourceBarrier(1, &barrier);
-    transition(commandList, counters_[slot].Get(),
-        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    commandList->CopyBufferRegion(
-        readback_[slot].Get(), 0, counters_[slot].Get(), 0, groupCount_ * sizeof(GroupCounters));
-    transition(commandList, counters_[slot].Get(),
-        D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+void MeshShaderRenderer::recordEarly(ID3D12GraphicsCommandList* commandList, const MeshletFrame& frame) {
+    if (!ready_ || frame.slot >= kFrameCount) return;
+    slotLateSubmitted_[frame.slot] = false;
+    writeConstants(frame, 0);
+    setComputeRoots(commandList, frame, 0);
+    commandList->SetPipelineState(selectionPipeline_.Get());
+    commandList->Dispatch(1, 1, 1);
+    uavBarrier(commandList, selection_[frame.slot].Get());
+    setGraphicsRoots(commandList, frame, 0);
+    commandList->SetPipelineState(pipeline_.Get());
+    meshCommandList_->ExecuteIndirect(
+        commandSignature_.Get(), 1, commands_[frame.slot][0].Get(), 0, nullptr, 0);
+    lodHistoryValid_ = true;
+}
+
+void MeshShaderRenderer::recordLate(ID3D12GraphicsCommandList* commandList, const MeshletFrame& frame) {
+    if (!ready_ || frame.slot >= kFrameCount) return;
+    writeConstants(frame, 1);
+    setGraphicsRoots(commandList, frame, 1);
+    uavBarrier(commandList, selection_[frame.slot].Get());
+    uavBarrier(commandList, rejected_[frame.slot].Get());
+    commandList->SetPipelineState(pipeline_.Get());
+    meshCommandList_->ExecuteIndirect(
+        commandSignature_.Get(), 1, commands_[frame.slot][1].Get(), 0, nullptr, 0);
+    slotLateSubmitted_[frame.slot] = true;
+}
+
+void MeshShaderRenderer::copyCompleted(ID3D12GraphicsCommandList* commandList, UINT slot) {
+    if (!ready_ || slot >= kFrameCount) return;
+    const UINT bytes = static_cast<UINT>(groupCount_ * sizeof(GroupCounters));
+    const UINT passes = slotLateSubmitted_[slot] ? 2u : 1u;
+    for (UINT pass = 0; pass < passes; ++pass) {
+        transition(commandList, counters_[slot][pass].Get(),
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        commandList->CopyBufferRegion(
+            readback_[slot].Get(), pass * bytes, counters_[slot][pass].Get(), 0, bytes);
+        transition(commandList, counters_[slot][pass].Get(),
+            D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
     slotSerials_[slot] = ++submittedSerial_;
 }
 
@@ -371,14 +507,26 @@ CompletedMeshlets MeshShaderRenderer::readCompleted(UINT slot) {
         return result;
     }
     const UINT bytes = static_cast<UINT>(groupCount_ * sizeof(GroupCounters));
-    const D3D12_RANGE readRange = {0, bytes};
+    const UINT totalBytes = bytes * kPassCount;
+    const D3D12_RANGE readRange = {0, totalBytes};
     void* mapped = nullptr;
     check(readback_[slot]->Map(0, &readRange, &mapped), "Map(completed meshlets)");
     const auto* counters = static_cast<const GroupCounters*>(mapped);
-    for (std::size_t group = 0; group < groupCount_; ++group) {
-        result.tested += counters[group].tested;
-        result.drawn += counters[group].drawn;
-        result.triangles += counters[group].triangles;
+    const UINT passes = slotLateSubmitted_[slot] ? 2u : 1u;
+    for (UINT pass = 0; pass < passes; ++pass) {
+        for (std::size_t group = 0; group < groupCount_; ++group) {
+            const auto& source = counters[pass * groupCount_ + group];
+            if (pass == 0) {
+                result.tested += source.tested;
+                result.earlyDrawn += source.drawn;
+                result.occluded += source.occluded;
+                if (group == 0) result.representation = source.representation;
+            } else {
+                result.lateDrawn += source.drawn;
+            }
+            result.drawn += source.drawn;
+            result.triangles += source.triangles;
+        }
     }
     readback_[slot]->Unmap(0, nullptr);
     result.readbackAge = static_cast<std::uint32_t>(submittedSerial_ - slotSerials_[slot]);

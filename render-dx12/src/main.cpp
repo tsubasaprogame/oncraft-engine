@@ -376,7 +376,7 @@ Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCo
         interaction.activities = {delivery, patrol};
         snapshot.interaction = std::move(interaction);
     }
-    if (scene == "planet") {
+    if (scene == "planet" || scene == "planet-motion") {
         snapshot.location.kind = "PLANET";
         snapshot.location.planetId = planet.id;
     } else if (scene == "facility") {
@@ -493,6 +493,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool gpuOcclusion = false;
     bool gpuLod = false;
     MeshShaderMode::Value meshShaderMode = MeshShaderMode::Auto;
+    bool forceWarp = false;
     std::filesystem::path benchmarkOutput;
     SkyOptions skyOptions;
 
@@ -519,6 +520,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             demo = true;
             const std::wstring value = argv[++index];
             demoScene = value == L"planet" ? "planet"
+                : value == L"planet-motion" ? "planet-motion"
                 : value == L"facility" ? "facility"
                 : value == L"combat" ? "combat"
                 : value == L"dialogue" ? "dialogue"
@@ -578,6 +580,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 if (argv) LocalFree(argv);
                 return 2;
             }
+        } else if (wcscmp(argv[index], L"--adapter") == 0 && index + 1 < argc) {
+            const std::wstring value = argv[++index];
+            if (value == L"default") forceWarp = false;
+            else if (value == L"warp") forceWarp = true;
+            else {
+                fprintf(stderr, "Unknown --adapter; expected default or warp\n");
+                if (argv) LocalFree(argv);
+                return 2;
+            }
         } else if (wcscmp(argv[index], L"--warmup-seconds") == 0 && index + 1 < argc) {
             warmupSeconds = wcstod(argv[++index], nullptr);
         } else if (wcscmp(argv[index], L"--benchmark-seconds") == 0 && index + 1 < argc) {
@@ -619,6 +630,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         fprintf(stderr, "Benchmark durations must be non-negative\n");
         return 2;
     }
+    const wchar_t* warpRequired = _wgetenv(L"ONCRAFT_FORCE_WARP");
+    if (warpRequired && wcscmp(warpRequired, L"1") == 0 && !forceWarp) {
+        fprintf(stderr, "ONCRAFT_FORCE_WARP=1 requires --adapter warp\n");
+        return 2;
+    }
     const bool timedBenchmark = benchmarkSeconds > 0.0;
     const bool benchmarkEnabled = maxFrames > 0 || timedBenchmark;
     if (hidden || benchmarkEnabled) vsync = false;
@@ -642,7 +658,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     try {
         renderer.initialize(
             window, windowWidth, windowHeight, skyOptions, requestedPipeline, gpuOcclusion, gpuLod,
-            meshShaderMode);
+            meshShaderMode, forceWarp);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
             if (!client->connect()) client.reset();
@@ -697,6 +713,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         std::uint32_t lodRepresentationMask = 0;
         std::uint32_t meshletReadbackFailures = 0;
         std::uint32_t meshletCounterFailures = 0;
+        std::uint32_t peakMeshletLateRestored = 0;
         std::deque<double> frameTimesMs;
         std::deque<double> cpuPrepareTimesMs;
         std::deque<double> cpuSubmitTimesMs;
@@ -760,6 +777,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 constexpr float pi = 3.14159265358979323846f;
                 camera.distance = 130.0f + 120.0f * std::cos(framesRendered * 2.0f * pi / 60.0f);
             }
+            if (demoScene == "planet-motion") {
+                constexpr float pi = 3.14159265358979323846f;
+                camera.yaw = cameraYaw + static_cast<float>(framesRendered) * 0.045f;
+                camera.distance = 137.5f - 112.5f * std::cos(framesRendered * 2.0f * pi / 120.0f);
+            }
             const auto frameNow = nowNanos();
             audio.sampleCombat(frameNow);
             std::optional<Snapshot> sampled = demo
@@ -797,6 +819,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 if (lastFrameStats.impostorInstances > 0) lodRepresentationMask |= 4;
             }
             if (lastFrameStats.meshShaders) {
+                peakMeshletLateRestored = std::max(peakMeshletLateRestored, lastFrameStats.meshletsLateDrawn);
                 if (lastFrameStats.meshletReadbackAge > 2) ++meshletReadbackFailures;
                 const bool emptyMismatch =
                     (lastFrameStats.meshletsDrawn == 0) != (lastFrameStats.meshletTriangles == 0);
@@ -1032,6 +1055,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     "  \"meshlet_readback_age\": %u,\n"
                     "  \"meshlet_readback_failures\": %u,\n"
                     "  \"meshlet_counter_failures\": %u,\n"
+                    "  \"meshlets_early_drawn\": %u,\n"
+                    "  \"meshlets_late_drawn\": %u,\n"
+                    "  \"meshlets_occluded\": %u,\n"
+                    "  \"meshlet_representation\": %u,\n"
+                    "  \"peak_meshlet_late_restored\": %u,\n"
                     "  \"meshlet_fallback_reason\": \"%s\",\n"
                     "  \"synchronous_readback\": false\n"
                     "}\n",
@@ -1053,7 +1081,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.meshShaders ? "true" : "false", lastFrameStats.meshletsTested,
                     lastFrameStats.meshletsDrawn, lastFrameStats.meshletTriangles,
                     lastFrameStats.meshletReadbackAge, meshletReadbackFailures, meshletCounterFailures,
-                    lastFrameStats.meshletFallbackReason.c_str());
+                    lastFrameStats.meshletsEarlyDrawn, lastFrameStats.meshletsLateDrawn,
+                    lastFrameStats.meshletsOccluded, lastFrameStats.meshletRepresentation,
+                    peakMeshletLateRestored, lastFrameStats.meshletFallbackReason.c_str());
                 fclose(benchmark);
             }
         }
