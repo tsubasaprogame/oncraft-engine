@@ -7,6 +7,7 @@ import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderServerMessage
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.SnapshotDeltaBuilder
 import java.io.BufferedWriter
 import java.io.OutputStreamWriter
 import java.net.InetAddress
@@ -31,15 +32,41 @@ class RenderTcpServer(
     private val port: Int,
     private val onCommand: (RenderCommand) -> CommandAck?,
     disconnectedAckRetention: Int,
+    /**
+     * Включать ли дельта-снапшоты.
+     *
+     * По умолчанию выключено: старый клиент не знает про SNAPSHOT_DELTA
+     * и отбросит такое сообщение. Дельта — это оптимизация протокола,
+     * и её включают осознанно, вместе с обновлённым клиентом.
+     */
+    private val deltaEnabled: Boolean = false,
 ) : AutoCloseable {
     constructor(
         port: Int,
         onCommand: (RenderCommand) -> CommandAck?,
-    ) : this(port, onCommand, disconnectedAckRetention = 256)
+    ) : this(port, onCommand, disconnectedAckRetention = 256, deltaEnabled = false)
 
     private class ClientConnection(val socket: Socket) {
         val pendingSnapshot = AtomicReference<RenderSnapshot?>()
         val outbound = ArrayBlockingQueue<RenderServerMessage>(256)
+
+        /**
+         * База для дельт этого клиента.
+         *
+         * Живёт в соединении, а не в сервере: у каждого клиента своя
+         * точка отсчёта, и после переподключения она сбрасывается.
+         */
+        val deltaBuilder = SnapshotDeltaBuilder()
+
+        /**
+         * Требование прислать полный снапшот.
+         *
+         * Выставляется при подключении и когда клиент не смог применить
+         * дельту; сбрасывается после отправки полного снапшота.
+         */
+        @Volatile
+        var needsFullSnapshot = true
+
         private val work = ArrayBlockingQueue<Unit>(1)
 
         @Volatile
@@ -110,6 +137,10 @@ class RenderTcpServer(
         latestSnapshot.set(null)
         val client = activeClient.get() ?: return
         client.pendingSnapshot.set(null)
+        // После ошибки протокола клиент сбрасывает состояние —
+        // следующий кадр обязан быть полным.
+        client.needsFullSnapshot = true
+        client.deltaBuilder.reset()
         if (!client.outbound.offer(error)) closeClient(client) else client.signal()
     }
 
@@ -122,6 +153,9 @@ class RenderTcpServer(
                 val previous = synchronized(clientLock) {
                     val replaced = activeClient.getAndSet(client)
                     client.pendingSnapshot.set(latestSnapshot.get())
+                    // Новое соединение всегда начинается с полного снапшота.
+                    client.needsFullSnapshot = true
+                    client.deltaBuilder.reset()
                     pendingAcks.drainTo(client.outbound)
                     replaced
                 }
@@ -177,7 +211,16 @@ class RenderTcpServer(
                 }
                 val snapshot = client.pendingSnapshot.getAndSet(null)
                 if (snapshot != null) {
-                    writeMessage(writer, snapshot)
+                    val useDelta = deltaEnabled && !client.needsFullSnapshot && client.deltaBuilder.base() != null
+                    val delta = if (useDelta) client.deltaBuilder.build(snapshot) else null
+                    if (delta == null) {
+                        writeMessage(writer, snapshot)
+                        client.deltaBuilder.rememberFull(snapshot)
+                        client.needsFullSnapshot = false
+                    } else {
+                        writeMessage(writer, delta)
+                        client.deltaBuilder.commit(delta, snapshot)
+                    }
                 } else {
                     client.awaitWork()
                 }

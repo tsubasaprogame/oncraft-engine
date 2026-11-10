@@ -22,6 +22,7 @@ object RenderJson {
             ?: throw IllegalArgumentException("Missing message type")
         return when (RenderMessageType.valueOf(type)) {
             RenderMessageType.SNAPSHOT -> mapper.treeToValue(tree, RenderSnapshot::class.java)
+            RenderMessageType.SNAPSHOT_DELTA -> mapper.treeToValue(tree, RenderSnapshotDelta::class.java)
             RenderMessageType.COMMAND_ACK -> mapper.treeToValue(tree, CommandAck::class.java)
             RenderMessageType.PROTOCOL_ERROR -> mapper.treeToValue(tree, RenderProtocolError::class.java)
             RenderMessageType.COMMAND -> throw IllegalArgumentException("COMMAND is not a server message")
