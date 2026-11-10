@@ -26,7 +26,11 @@ internal fun logUnexpectedTransportFailure(
     sink("Render TCP $context failed: ${error.message ?: error.javaClass.simpleName}")
 }
 
-/** Single-client loopback transport. Socket I/O never runs on the game thread. */
+/**
+ * Single-client loopback transport. Socket I/O never runs on the game thread.
+ * Each client retains only the newest snapshot not yet sent; on reconnect, the client receives
+ * the latest snapshot.
+ */
 class RenderTcpServer(
     private val port: Int,
     private val onCommand: (RenderCommand) -> CommandAck?,

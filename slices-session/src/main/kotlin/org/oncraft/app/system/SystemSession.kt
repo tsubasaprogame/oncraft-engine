@@ -120,6 +120,38 @@ class SystemSession(
 
     override val gameTime: GameTime get() = time
 
+    override var landingIntent: org.oncraft.session.api.LandingIntent? = null
+        private set
+    override var pendingPlayerDocking: org.oncraft.session.api.PendingPlayerDocking? = null
+        private set
+
+    override fun requestLanding(targetId: String, approach: Coordinates): OnCraftResult<SystemState> {
+        cancelLanding()
+        if (canLand(targetId)) {
+            val cleared = clearAutopilot()
+            if (cleared is OnCraftResult.Failure) return cleared
+            landingIntent = org.oncraft.session.api.LandingIntent(map.id, targetId, gameTime.tick)
+            pendingPlayerDocking = org.oncraft.session.api.PendingPlayerDocking(map.id, targetId)
+            return OnCraftResult.Success(state)
+        }
+
+        landingIntent = org.oncraft.session.api.LandingIntent(map.id, targetId, gameTime.tick)
+        val result = setAutopilotTarget(approach)
+        if (result is OnCraftResult.Failure) cancelLanding()
+        return result
+    }
+
+    override fun cancelLanding() {
+        landingIntent = null
+        pendingPlayerDocking = null
+    }
+
+    override fun consumePendingPlayerDocking(): org.oncraft.session.api.PendingPlayerDocking? {
+        val result = pendingPlayerDocking
+        pendingPlayerDocking = null
+        return result
+    }
+
     /**
      * Приёмник сообщений о перемещении NPC через границу/прыжок.
      *
@@ -622,8 +654,6 @@ class SystemSession(
                     }
                 }
 
-                // TD-79b: обработка посадки/вылета (ангары).
-                processHangarTransitions()
             }
 
             // Автопилот для всех кораблей с целью
@@ -637,11 +667,17 @@ class SystemSession(
             // Общий tick (движение по velocity)
             state = flightEngine.tick(state, map)
             state = physics.advance(physicsStartState, state)
+            if (instanceRegistry != null && worldPhase == WorldPhase.RESOLVING) {
+                processHangarTransitions()
+            }
+            val intent = landingIntent
+            if (intent != null && pendingPlayerDocking == null && canLand(intent.targetId)) {
+                pendingPlayerDocking = org.oncraft.session.api.PendingPlayerDocking(map.id, intent.targetId)
+            }
             time = time.advance()
         }
 
-        // TD-79b-anim: к моменту паузы (PLANNING) анимации должны быть ДОИГРАНЫ —
-        // никаких полупрозрачных кораблей в паузе.
+        // К моменту паузы (PLANNING) анимация вылета должна быть доиграна.
         if (worldPhase == WorldPhase.PLANNING) {
             finalizeNpcAnimations()
         }
@@ -652,57 +688,13 @@ class SystemSession(
         return OnCraftResult.Success(state)
     }
 
-    /**
-     * TD-79b-anim: форсированно завершить фазы посадки/вылета при выходе из RESOLVING.
-     * - Landing в процессе → немедленно в InHangar (убрать ShipInSpace).
-     * - Takeoff в процессе → alpha = 1 (phaseStartTick = 0 — давно прошел).
-     */
     private fun finalizeNpcAnimations() {
         val registry = instanceRegistry ?: return
         for (inst in registry.all()) {
             if (inst.state != InstanceState.ALIVE) continue
             val st = registry.getState(inst.instanceId) ?: continue
-            when (val goal = st.goal) {
-                is NpcGoal.Landing -> {
-                    val ship = state.findShip(inst.instanceId)
-                    if (ship == null) {
-                        registry.update(inst.copy(state = InstanceState.DEAD))
-                        continue
-                    }
-                    // Согласовано с `processHangarTransitions`: слишком далеко —
-                    // посадка откатывается в TravelTo, а не телепортирует в ангар.
-                    // Без этой проверки можно было «сесть» из другого конца системы.
-                    val targetPos = resolveTargetFloat(goal.targetObjectId, state.tick)
-                    val dist = targetPos?.let {
-                        org.oncraft.combat.model.ai.NpcAiMath.distance(
-                            ship.positionFloat.first, ship.positionFloat.second, it.first, it.second,
-                        )
-                    }
-                    if (dist == null || dist > org.oncraft.combat.model.ai.NpcAiMath.LANDING_COMPLETE_RADIUS) {
-                        registry.updateState(
-                            inst.instanceId,
-                            st.copy(goal = NpcGoal.TravelTo(goal.targetObjectId), lastWaypointGoal = null),
-                        )
-                        continue
-                    }
-                    state = state.withoutShip(inst.instanceId)
-                    val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
-                    registry.update(inst.copy(
-                        location = InstanceLocation.InHangar(hangar, takeoffCoordinates = ship.coordinates)
-                    ))
-                    val waitTime = rngFor(inst.instanceId).nextInt(180, 301).toLong()
-                    // АБЬЮЗ-фикс: сохранить прочность при посадке. Без этого
-                    // раненый NPC садился с 20% HP и вылетал невредимым —
-                    // rebuildShip собирал корабль заново и лечил до максимума.
-                    val percent = org.oncraft.world.model.HullPercent
-                        .fromHp(ship.ship.hullHp, ship.ship.maxHullHp)
-                    registry.updateState(inst.instanceId, st.copy(goal = NpcGoal.WaitInHangar(state.tick + waitTime), hullPercent = percent))
-                }
-                is NpcGoal.Takeoff -> {
-                    // Полностью проявлен: phaseStartTick = 0 → progress >= duration.
-                    registry.updateState(inst.instanceId, st.copy(phaseStartTick = 0L))
-                }
-                else -> {}
+            if (st.goal is NpcGoal.Takeoff) {
+                registry.updateState(inst.instanceId, st.copy(phaseStartTick = 0L))
             }
         }
     }
@@ -1028,124 +1020,78 @@ class SystemSession(
         executor = SessionCommandExecutor(this),
     )
 
-    /**
-     * TD-79b: переходы ангара (посадка/вылет). Вызывается каждый тик в RESOLVING.
-     *
-     * Landing: по истечении untilTick — убрать ShipInSpace, PersistentInstance → InHangar.
-     *          если корабль убит/исчез — Landing отменяется, PersistentInstance → DEAD.
-     * WaitInHangar: по истечении untilTick — goal → Takeoff.
-     * Takeoff: создать ShipInSpace на сохранённых координатах, → InSystem, goal → TravelTo.
-     */
+    private fun completeNpcLanding(instanceId: String, targetId: String) {
+        val registry = instanceRegistry ?: return
+        val inst = registry.byId(instanceId) ?: return
+        val npcState = registry.getState(instanceId) ?: return
+        val ship = state.findShip(instanceId)
+        if (ship == null) {
+            registry.update(inst.copy(state = InstanceState.DEAD))
+            return
+        }
+        if (!org.oncraft.app.slices.session.location.DockingGeometry.contains(
+                map,
+                state.tick,
+                targetId,
+                ship.positionFloat,
+            )
+        ) {
+            registry.updateState(
+                instanceId,
+                npcState.copy(goal = NpcGoal.TravelTo(targetId), lastWaypointGoal = null),
+            )
+            return
+        }
+
+        state = state.withoutShip(instanceId)
+        val hangar = HangarLocation(objectId = targetId, systemId = map.id)
+        registry.update(
+            inst.copy(
+                location = InstanceLocation.InHangar(
+                    hangar = hangar,
+                    takeoffCoordinates = ship.coordinates,
+                ),
+            ),
+        )
+        val waitTime = rngFor(instanceId).nextInt(180, 301).toLong()
+        val percent = org.oncraft.world.model.HullPercent.fromHp(ship.ship.hullHp, ship.ship.maxHullHp)
+        registry.updateState(
+            instanceId,
+            npcState.copy(
+                goal = NpcGoal.WaitInHangar(state.tick + waitTime),
+                isFleeing = false,
+                hullPercent = percent,
+            ),
+        )
+    }
+
+    /** Ангарные переходы выполняются после движения на текущем логическом тике. */
     private fun processHangarTransitions() {
         val registry = instanceRegistry ?: return
         val tick = state.tick
-        
-        // TD-81 DEBUG: временное логирование для диагностики цикла Takeoff ↔ Landing
         val DEBUG_LANDING_ZONE = System.getProperty("oncraft.debug.landingZone", "false").toBoolean()
-
-        // Кеш пула целей (один раз на тик, не на NPC).
         var targetsCache: List<String>? = null
 
-        // Один проход по всем NPC (перф: раньше было 3× all() на каждый тик).
-        for (inst in registry.all()) {
+        for (inst in registry.all().sortedBy { it.instanceId }) {
             if (inst.state != InstanceState.ALIVE) continue
             val st = registry.getState(inst.instanceId) ?: continue
             val goal = st.goal
 
             when (goal) {
-                // --- 1. Посадка: NPC в космосе с goal = Landing ---
-                is NpcGoal.Landing -> {
+                is NpcGoal.TravelTo -> {
                     val ship = state.findShip(inst.instanceId)
-                    if (ship == null) {
-                        // Корабль уничтожен/исчез — посадка отменяется, NPC мёртв.
-                        registry.update(inst.copy(state = InstanceState.DEAD))
-                        continue
-                    }
-                    // TD-81 (Landing Zone): корабль НЕ движется — растворяется в зоне.
-                    // Автопилот выключен (waypoint = null), velocity обнуляем.
-                    val stoppedShip = ship.copy(
-                        targetCoordinates = null,
-                        targetFloatX = null,
-                        targetFloatY = null,
-                        targetObjectId = null,
-                        velocity = org.oncraft.system.state.Velocity.ZERO
-                    )
-                    state = state.copy(ships = state.ships + (inst.instanceId to stoppedShip))
-                    if (tick >= goal.untilTick) {
-                        val targetPosition = resolveTargetFloat(goal.targetObjectId, tick)
-                        val landingDistance = targetPosition?.let { target ->
-                            org.oncraft.combat.model.ai.NpcAiMath.distance(
-                                ship.positionFloat.first, ship.positionFloat.second,
-                                target.first, target.second
-                            )
-                        }
-                        val landingLimit = org.oncraft.combat.model.ai.NpcAiMath.LANDING_COMPLETE_RADIUS
-                        if (landingDistance == null || landingDistance > landingLimit) {
-                            // Landing freezes movement, but cannot complete outside its target zone.
-                            registry.updateState(
-                                inst.instanceId,
-                                st.copy(goal = NpcGoal.TravelTo(goal.targetObjectId), lastWaypointGoal = null)
-                            )
-                            continue
-                        }
-                        // TD-81 DEBUG: логируем завершение посадки
-                        if (DEBUG_LANDING_ZONE) {
-                            val role = st.role
-                            println("[t=$tick] LANDED: ${inst.instanceId.take(8)} role=$role obj=${goal.targetObjectId} pos=(${ship.coordinates})")
-                        }
-                        
-                        state = state.withoutShip(inst.instanceId)
-                        val hangar = HangarLocation(objectId = goal.targetObjectId, systemId = map.id)
-                        registry.update(inst.copy(
-                            location = InstanceLocation.InHangar(hangar, takeoffCoordinates = ship.coordinates)
-                        ))
-                        val waitTime = rngFor(inst.instanceId).nextInt(180, 301).toLong()
-                        // АБЬЮЗ-фикс: сохранить прочность при посадке (см. finalizeNpcAnimations).
-                        val percent = org.oncraft.world.model.HullPercent
-                            .fromHp(ship.ship.hullHp, ship.ship.maxHullHp)
-                        // TD-78 Step 6 (регрессия 95a8fbd, баг 3): в ангаре торговец в безопасности —
-                        // сбрасываем flee-состояние, чтобы после вылета не быть «вечно в панике».
-                        registry.updateState(
-                            inst.instanceId,
-                            st.copy(
-                                goal = NpcGoal.WaitInHangar(tick + waitTime),
-                                isFleeing = false,
-                                hullPercent = percent,
-                            )
+                    if (ship != null && org.oncraft.app.slices.session.location.DockingGeometry.contains(
+                            map,
+                            state.tick,
+                            goal.objectId,
+                            ship.positionFloat,
                         )
-                    } else {
-                        // TD-85: во время Landing корабль следует за планетой.
-                        // Планета движется по орбите (positionAtFloat(tick)),
-                        // но ship.positionFloat застыл. Без этого NPC «висит в пустоте».
-                        //
-                        // ВАЖНО (баг «не могут приземлиться»): берём **свежие**
-                        // координаты из `state`, а не из локального `ship` — тот
-                        // снят до записи `stoppedShip` выше. Иначе дрейф каждый
-                        // тик стартует с одного и того же места и не накапливается.
-                        //
-                        // И velocity НЕ выставляем: `FlightEngine.tick()` ниже
-                        // сам сдвигает корабль на velocity, и дрейф проезжал бы
-                        // двойное расстояние за тик.
-                        val live = state.findShip(inst.instanceId) ?: ship
-                        val hangarPos = resolveTargetFloat(goal.targetObjectId, tick)
-                        if (hangarPos != null) {
-                            val (px, py) = hangarPos
-                            val currentCoords = live.coordinates
-                            // За HANGAR_LANDING_TICKS (10) цель сдвигается на
-                            // десятки units. Шаг = 1/10 остатка — плавно и сходится.
-                            val dx = (px - currentCoords.x) / 10.0
-                            val dy = (py - currentCoords.y) / 10.0
-                            val driftedShip = live.copy(
-                                coordinates = Coordinates(
-                                    (currentCoords.x + dx).toInt(),
-                                    (currentCoords.y + dy).toInt()
-                                ),
-                                velocity = Velocity.ZERO,
-                            )
-                            state = state.copy(ships = state.ships + (inst.instanceId to driftedShip))
-                        }
+                    ) {
+                        completeNpcLanding(inst.instanceId, goal.objectId)
                     }
                 }
+                is NpcGoal.DockAt -> completeNpcLanding(inst.instanceId, goal.stationId)
+                is NpcGoal.Landing -> completeNpcLanding(inst.instanceId, goal.targetObjectId)
 
                 // --- 2. Стоянка в ангаре: WaitInHangar истёк → Takeoff ---
                 is NpcGoal.WaitInHangar -> {
@@ -1336,143 +1282,38 @@ class SystemSession(
         return OnCraftResult.Success(state)
     }
 
-    /**
-     * Радиус ленд-зоны планеты.
-     *
-     * Привязан к РЕНДЕРУ (`SystemMapView` рисует планету радиусом
-     * `radius * 0.52`). Менять здесь — значит изменить и визуальный размер,
-     * иначе игрок будет садиться в пустоту или наоборот не сможет сесть,
-     * визуально находясь на поверхности.
-     */
-    private fun landingRadiusOf(planet: org.oncraft.space.model.Planet): Double =
-        (planet.radius * 0.52f + 2f).coerceAtLeast(8f).toDouble()
-
-    /** Радиус ленд-зоны луны (тот же закон, что в рендере — `radius * 1.2`). */
-    private fun landingRadiusOf(moon: org.oncraft.space.model.Moon): Double =
-        (moon.radius * 1.2f + 2f).coerceAtLeast(5f).toDouble()
-
-    /**
-     * Посадить на планету или луну, если рядом.
-     *
-     * Владелец 2026-10-25: садиться можно в **любую точку** ленд-зоны,
-     * а не только в центр. Поэтому проверяется расстояние до цепочки
-     * «точка клика → центр»: если игрок в зоне, посадка разрешена.
-     */
     override fun canLand(targetId: String): Boolean {
         val ship = playerShip() ?: return false
-        val tick = state.tick
-
-        val shipPosition = ship.positionFloat
-        fun distanceTo(position: Pair<Float, Float>): Double {
-            val dx = (shipPosition.first - position.first).toDouble()
-            val dy = (shipPosition.second - position.second).toDouble()
-            return kotlin.math.sqrt(dx * dx + dy * dy)
-        }
-
-        map.findPlanet(targetId)?.let { planet ->
-            return distanceTo(planet.positionAtFloat(tick)) <=
-                landingRadiusOf(planet) + LANDING_ARRIVAL_TOLERANCE
-        }
-
-        map.planets.forEach { planet ->
-            planet.findMoon(targetId)?.let { moon ->
-                return distanceTo(planet.positionOfMoonFloat(moon, tick)) <=
-                    landingRadiusOf(moon) + LANDING_ARRIVAL_TOLERANCE
-            }
-        }
-
-        return false
+        return org.oncraft.app.slices.session.location.DockingGeometry.contains(
+            map = map,
+            tick = state.tick,
+            targetId = targetId,
+            shipPosition = ship.positionFloat,
+            arrivalTolerance = LANDING_ARRIVAL_TOLERANCE,
+        )
     }
 
     /**
-     * Ближайшая к кораблю валидная точка посадки на планете/луне.
-     *
-     * Владелец хотел «нажимаешь waypoint и он знает, где ленд-зона ближе
-     * и красиво в неё приземляется». Здесь выбирается точка на границе
-     * ленд-зоны со стороны корабля: она ближайшая и даёт прямолинейный
-     * подлёт без разворотов.
-     *
-     * Возвращает `null`, если цель не планета/луна, корабля нет или
-     * целочисленная точка не может соблюсти зазор и границу зоны.
-     * Координаты — в тех же единицах, что и `positionAt`.
-     *
-     * Если корабль уже ВНУТРИ зоны — возвращается его текущая позиция:
-     * садиться на месте, а не уезжать к краю.
-     *
-     * ## Почему точка внутри, а не на границе (2026-10-26)
-     *
-     * Раньше возвращалась точка ровно на `radius`. Автопилот тормозит по
-     * `safeSpeed = sqrt(2·maxDecel·dist)` и **останавливается на границе**,
-     * а `canLand` проверяет `<= radius` с погрешностью округления координат
-     * в `Coordinates.toInt()`. Корабль замирал на волоске от посадки и
-     * посадка не срабатывала — это и был баг «автопилот не садится».
-     *
-     * Теперь цель рассчитывается от физического радиуса тела и корабля
-     * с абсолютным зазором, затем ограничивается внутренней частью зоны.
-     * Подлёт остаётся прямолинейным (та же сторона).
+     * Общая геометрия посадки учитывает визуальную зону и физический зазор.
+     * Для станций и целей без коллайдера сохраняется обычный подход docking.
      */
     override fun nearestLandingPoint(targetId: String): Coordinates? {
         val ship = playerShip() ?: return null
-        val tick = state.tick
-
-        fun pointTowards(centerX: Float, centerY: Float, radius: Double, colliderRadius: Float): Coordinates? {
-            val dx = ship.positionFloat.first - centerX
-            val dy = ship.positionFloat.second - centerY
-            val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-            // Уже в зоне — садимся там, где стоим.
-            if (dist <= radius) {
-                return Coordinates(
-                    ship.positionFloat.first.toInt(),
-                    ship.positionFloat.second.toInt(),
-                )
+        val colliderRadius = map.findPlanet(targetId)?.let(physics::planetColliderRadius)
+            ?: map.planets.firstNotNullOfOrNull { planet ->
+                planet.findMoon(targetId)?.let(physics::moonColliderRadius)
             }
-            val maxInside = (radius - LANDING_ZONE_MARGIN).coerceAtLeast(0.0)
-            val minClearance = (colliderRadius + physics.collisionRadius(ship) + LANDING_CLEARANCE)
-                .toDouble()
-            val target = minClearance.coerceIn(0.0, maxInside)
-            val k = (target / dist).toFloat()
-            val idealX = centerX + dx * k
-            val idealY = centerY + dy * k
-            val floorX = kotlin.math.floor(idealX.toDouble()).toInt()
-            val floorY = kotlin.math.floor(idealY.toDouble()).toInt()
-            return listOf(
-                floorX to floorY,
-                floorX to floorY + 1,
-                floorX + 1 to floorY,
-                floorX + 1 to floorY + 1,
-            ).filter { (x, y) ->
-                val candidateDx = (x - centerX).toDouble()
-                val candidateDy = (y - centerY).toDouble()
-                val candidateDistance = kotlin.math.sqrt(
-                    candidateDx * candidateDx + candidateDy * candidateDy,
-                )
-                candidateDistance >= minClearance && candidateDistance <= radius
-            }.minWithOrNull(
-                compareBy<Pair<Int, Int>>(
-                    { (x, y) ->
-                        val errorX = (x - idealX).toDouble()
-                        val errorY = (y - idealY).toDouble()
-                        errorX * errorX + errorY * errorY
-                    },
-                    { it.first },
-                    { it.second },
-                ),
-            )?.let { (x, y) -> Coordinates(x, y) }
-        }
-
-        map.findPlanet(targetId)?.let { planet ->
-            val pos = planet.positionAtFloat(tick)
-            return pointTowards(pos.first, pos.second, landingRadiusOf(planet), physics.planetColliderRadius(planet))
-        }
-
-        map.planets.forEach { planet ->
-            planet.findMoon(targetId)?.let { moon ->
-                val moonPos = planet.positionOfMoonFloat(moon, tick)
-                return pointTowards(moonPos.first, moonPos.second, landingRadiusOf(moon), physics.moonColliderRadius(moon))
-            }
-        }
-
-        return null
+        val minimumClearance = colliderRadius?.let {
+            (it + physics.collisionRadius(ship) + LANDING_CLEARANCE).toDouble()
+        } ?: 0.0
+        return org.oncraft.app.slices.session.location.DockingGeometry.nearestApproach(
+            map = map,
+            tick = state.tick,
+            targetId = targetId,
+            shipPosition = ship.positionFloat,
+            minimumClearance = minimumClearance,
+            zoneMargin = LANDING_ZONE_MARGIN,
+        )
     }
 
     /**
@@ -1521,6 +1362,7 @@ class SystemSession(
      * Очистить автопилот. TD-66: доступно через FlightSession.
      */
     override fun clearAutopilot(): OnCraftResult<SystemState> {
+        cancelLanding()
         val ship = playerShip()
             ?: return OnCraftResult.Failure(
                 OnCraftError.EngineError("Player ship not found")

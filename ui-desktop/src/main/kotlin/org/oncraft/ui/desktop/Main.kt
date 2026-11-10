@@ -854,6 +854,7 @@ private fun OnCraftApp(
         while (true) {
             kotlinx.coroutines.delay(TickConfig.LOGIC_INTERVAL_MS)
             landingCoordinator.beginBatch()
+            root.session.sessionLoader(sysScreen.systemId)?.let(landingCoordinator::onTick)
             val ran = gameLoop.runOnce() > 0
             landingCoordinator.consumeCompletion()?.let { (session, pending) ->
                 completeLandingTransition(

@@ -8,11 +8,8 @@ import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
-import org.oncraft.render.api.RenderLandingTiming
 import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
-
-data class PendingLanding(val targetId: String, val requestTick: Long)
 
 /** Network threads submit; only the game thread drains at a tick boundary. */
 class CommandGate(
@@ -28,7 +25,6 @@ class CommandGate(
     private val completed = LinkedHashMap<String, CommandAck>()
     private val locationCommandIds = mutableSetOf<String>()
     private val interactionCommandIds = mutableSetOf<String>()
-    private val locationState = LocationStateMachine()
 
     init {
         require(completedRetention > 0) { "completedRetention must be positive" }
@@ -45,17 +41,12 @@ class CommandGate(
                     code = "ALREADY_PENDING",
                 )
             }
-            if (command.kind == RenderCommandKind.COMPLETE_LANDING) {
-                locationState.reserveCompletion(command.commandId)
-            }
             val validation = validate(command)
             if (validation != null) {
-                locationState.releaseCompletion(command.commandId)
                 completeLocked(validation)
                 return validation
             }
             if (pending.size >= pendingRetention) {
-                locationState.releaseCompletion(command.commandId)
                 val ack = rejection(command.commandId, "COMMAND_QUEUE_FULL")
                 completeLocked(ack)
                 return ack
@@ -66,10 +57,6 @@ class CommandGate(
             return null
         }
     }
-
-    fun pendingLanding(): PendingLanding? = synchronized(lock) { locationState.pendingLanding }
-
-    internal fun locationRevision(): Long = synchronized(lock) { locationState.revision }
 
     internal fun isLocationCommand(commandId: String): Boolean = synchronized(lock) {
         commandId in locationCommandIds
@@ -139,10 +126,7 @@ class CommandGate(
                 synchronized(lock) { completeLocked(ack) }
                 ack
             } finally {
-                synchronized(lock) {
-                    inFlight -= command.commandId
-                    locationState.releaseCompletion(command.commandId)
-                }
+                synchronized(lock) { inFlight -= command.commandId }
             }
         }
     }
@@ -154,7 +138,6 @@ class CommandGate(
             completed.remove(eldest.key)
             locationCommandIds -= eldest.key
             interactionCommandIds -= eldest.key
-            locationState.releaseCompletion(eldest.key)
         }
     }
 
@@ -169,43 +152,20 @@ class CommandGate(
     }
 
     private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {
-        val completionLanding = if (command.kind == RenderCommandKind.COMPLETE_LANDING) {
-            synchronized(lock) { locationState.takeCompletion(command.commandId) }
-        } else {
-            null
-        }
         val transitions = locationTransitions
             ?: return rejection(command.commandId, "LOCATION_UNAVAILABLE")
         val ack = when (command.kind) {
-            RenderCommandKind.REQUEST_LANDING -> {
-                when {
-                    synchronized(lock) { locationState.pendingLanding != null } ->
-                        rejection(command.commandId, "LANDING_IN_PROGRESS")
-                    session.worldPhase != WorldPhase.PLANNING ->
-                        rejection(command.commandId, "INVALID_WORLD_PHASE")
-                    else -> {
-                        val targetId = command.targetId!!
-                        val result = transitions.plan(targetId)
-                        if (result is Result.Success) {
-                            synchronized(lock) {
-                                locationState.startLanding(targetId, session.gameTime.tick)
-                            }
-                        }
-                        resultAck(command.commandId, result)
-                    }
-                }
+            RenderCommandKind.REQUEST_LANDING -> when {
+                session.landingIntent != null || session.pendingPlayerDocking != null ->
+                    rejection(command.commandId, "LANDING_IN_PROGRESS")
+                session.worldPhase != WorldPhase.PLANNING ->
+                    rejection(command.commandId, "INVALID_WORLD_PHASE")
+                else -> resultAck(command.commandId, transitions.plan(command.targetId!!))
             }
 
             RenderCommandKind.COMPLETE_LANDING -> when {
-                completionLanding == null || completionLanding.targetId != command.targetId ->
-                    rejection(command.commandId, "INVALID_LANDING_SEQUENCE")
                 session.worldPhase != WorldPhase.PLANNING ->
                     rejection(command.commandId, "INVALID_WORLD_PHASE")
-                !RenderLandingTiming.isReady(
-                    session.gameTime.tick,
-                    completionLanding.requestTick,
-                ) ->
-                    rejection(command.commandId, "LANDING_NOT_READY")
                 else -> resultAck(
                     command.commandId,
                     transitions.completeLanding(command.targetId!!),

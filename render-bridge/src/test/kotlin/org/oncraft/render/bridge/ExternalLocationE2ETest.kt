@@ -49,7 +49,7 @@ import kotlin.test.fail
 
 class ExternalLocationE2ETest {
     @Test
-    fun `real TCP full-turn location loop costs two hours and emits each transition once`() = runBlocking {
+    fun `real TCP location loop lands on arrival without completion command or physical waiting`() = runBlocking {
         val fixture = Fixture(playerX = 510)
         try {
             TestClient(fixture.server.localPort).use { client ->
@@ -60,32 +60,16 @@ class ExternalLocationE2ETest {
 
                 val requested = fixture.command(client, "request", RenderCommandKind.REQUEST_LANDING, "earth")
                 assertTrue(requested.ack.accepted)
-                assertEquals(RenderWorldPhase.RESOLVING, requested.snapshot.worldPhase)
+                assertEquals(RenderWorldPhase.PLANNING, requested.snapshot.worldPhase)
                 assertEquals(RenderLanding("earth", 7), requested.snapshot.location.pendingLanding)
-                assertEquals(WorldPhase.RESOLVING, fixture.session.worldPhase)
+                assertEquals(WorldPhase.PLANNING, fixture.session.worldPhase)
 
-                fixture.session.tick(89).getOrThrow()
-                fixture.runtime.publishSnapshot()
-                val at89 = client.readSnapshot()
-                assertEquals(96, at89.tick)
-                assertEquals(RenderWorldPhase.RESOLVING, at89.worldPhase)
-                assertEquals(RenderLocationKind.SPACE, at89.location.kind)
-                assertEquals(RenderLanding("earth", 7), at89.location.pendingLanding)
-
-                fixture.session.tick(1).getOrThrow()
-                fixture.runtime.publishSnapshot()
-                val at90 = client.readSnapshot()
-                assertEquals(97, at90.tick)
-                assertEquals(RenderWorldPhase.PLANNING, at90.worldPhase)
-                assertEquals(RenderLocationKind.SPACE, at90.location.kind)
-                assertTrue("earth" in at90.location.landableTargetIds)
-                assertEquals(RenderLanding("earth", 7), at90.location.pendingLanding)
-
-                val completed = fixture.command(client, "complete", RenderCommandKind.COMPLETE_LANDING, "earth")
-                assertTrue(completed.ack.accepted)
-                assertEquals(RenderLocationKind.PLANET, completed.snapshot.location.kind)
-                assertEquals("earth", completed.snapshot.location.planetId)
-                assertNull(completed.snapshot.location.pendingLanding)
+                fixture.runtime.completePendingLanding()
+                val landed = client.readSnapshot()
+                assertEquals(RenderLocationKind.PLANET, landed.location.kind)
+                assertEquals("earth", landed.location.planetId)
+                assertNull(landed.location.pendingLanding)
+                assertEquals(97L, fixture.session.gameTime.tick)
 
                 val entered = fixture.command(client, "enter", RenderCommandKind.ENTER_FACILITY, "earth_spaceport")
                 assertTrue(entered.ack.accepted)
@@ -105,7 +89,8 @@ class ExternalLocationE2ETest {
                 assertNull(tookOff.snapshot.location.planetId)
                 assertNull(tookOff.snapshot.location.facilityId)
                 assertNull(tookOff.snapshot.location.pendingLanding)
-                assertNull(fixture.gate.pendingLanding())
+                assertNull(fixture.session.landingIntent)
+                assertNull(fixture.session.pendingPlayerDocking)
 
                 val galaxy = fixture.galaxy.current().getOrThrow()
                 assertNull(galaxy.currentPlanetId)
@@ -113,7 +98,7 @@ class ExternalLocationE2ETest {
                 val elapsedSeconds = (fixture.session.gameTime.tick - 7) * fixture.session.gameTime.secondsPerTick
                 assertEquals(2.0 * GameTime.SECONDS_PER_HOUR, elapsedSeconds)
                 assertEquals(187, fixture.session.gameTime.tick)
-                assertEquals(107, fixture.session.state.tick)
+                assertEquals(17, fixture.session.state.tick)
                 val events = fixture.events.all()
                 assertEquals(1, events.filterIsInstance<PlanetLandedEvent>().size)
                 assertEquals(1, events.filterIsInstance<FacilityEnteredEvent>().size)
@@ -126,8 +111,29 @@ class ExternalLocationE2ETest {
     }
 
     @Test
-    fun `real TCP complete at tick 89 in resolving is rejected and invalidates pending`() = runBlocking {
+    fun `real TCP manual complete works without request inside the zone`() = runBlocking {
         val fixture = Fixture(playerX = 510)
+        try {
+            TestClient(fixture.server.localPort).use { client ->
+                client.readSnapshot()
+
+                val completed = fixture.command(client, "manual", RenderCommandKind.COMPLETE_LANDING, "earth")
+
+                assertTrue(completed.ack.accepted)
+                assertEquals(RenderLocationKind.PLANET, completed.snapshot.location.kind)
+                assertEquals("earth", completed.snapshot.location.planetId)
+                assertNull(completed.snapshot.location.pendingLanding)
+                assertEquals(97L, fixture.session.gameTime.tick)
+                assertEquals(17L, fixture.session.state.tick)
+            }
+        } finally {
+            fixture.server.close()
+        }
+    }
+
+    @Test
+    fun `real TCP complete in resolving is rejected without cancelling domain approach`() = runBlocking {
+        val fixture = Fixture(playerX = 1_000_000)
         try {
             TestClient(fixture.server.localPort).use { client ->
                 client.readSnapshot()
@@ -137,15 +143,11 @@ class ExternalLocationE2ETest {
                 fixture.runtime.publishSnapshot()
                 assertEquals(RenderWorldPhase.RESOLVING, client.readSnapshot().worldPhase)
 
-                val early = fixture.command(client, "early", RenderCommandKind.COMPLETE_LANDING, "earth")
+                val early = fixture.commandWithoutSnapshot(client, "early", RenderCommandKind.COMPLETE_LANDING, "earth")
 
-                assertFalse(early.ack.accepted)
-                assertEquals("INVALID_WORLD_PHASE", early.ack.code)
-                assertEquals(96, early.snapshot.tick)
-                assertEquals(RenderWorldPhase.RESOLVING, early.snapshot.worldPhase)
-                assertEquals(RenderLocationKind.SPACE, early.snapshot.location.kind)
-                assertNull(early.snapshot.location.pendingLanding)
-                assertNull(fixture.gate.pendingLanding())
+                assertFalse(early.accepted)
+                assertEquals("INVALID_WORLD_PHASE", early.code)
+                assertEquals("earth", fixture.session.landingIntent?.targetId)
                 assertTrue(fixture.events.all().filterIsInstance<PlanetLandedEvent>().isEmpty())
             }
         } finally {
@@ -178,7 +180,7 @@ class ExternalLocationE2ETest {
                 assertEquals("DOMAIN_REJECTED", rejected.ack.code)
                 assertEquals(RenderLocationKind.SPACE, rejected.snapshot.location.kind)
                 assertNull(rejected.snapshot.location.pendingLanding)
-                assertNull(fixture.gate.pendingLanding())
+                assertNull(fixture.session.landingIntent)
             }
 
             TestClient(fixture.server.localPort).use { afterRejection ->
@@ -186,6 +188,37 @@ class ExternalLocationE2ETest {
                 assertEquals(RenderLocationKind.SPACE, invalidated.location.kind)
                 assertNull(invalidated.location.pendingLanding)
                 assertTrue(fixture.events.all().filterIsInstance<PlanetLandedEvent>().isEmpty())
+            }
+        } finally {
+            fixture.server.close()
+        }
+    }
+
+    @Test
+    fun `real TCP reconnect completes distant autopilot when domain reports arrival`() = runBlocking {
+        val fixture = Fixture(playerX = 570)
+        try {
+            TestClient(fixture.server.localPort).use { client ->
+                client.readSnapshot()
+                val requested = fixture.command(client, "request", RenderCommandKind.REQUEST_LANDING, "earth")
+                assertTrue(requested.ack.accepted)
+                assertEquals(RenderWorldPhase.RESOLVING, requested.snapshot.worldPhase)
+            }
+
+            TestClient(fixture.server.localPort).use { reconnected ->
+                val restored = reconnected.readSnapshot()
+                assertEquals(RenderLanding("earth", 7), restored.location.pendingLanding)
+
+                while (fixture.session.pendingPlayerDocking == null && fixture.session.state.tick < 107) {
+                    fixture.session.tick(1).getOrThrow()
+                }
+                fixture.runtime.completePendingLanding()
+                val landed = reconnected.readSnapshot()
+
+                assertEquals(RenderLocationKind.PLANET, landed.location.kind)
+                assertEquals("earth", landed.location.planetId)
+                assertTrue(fixture.session.state.tick < 107)
+                assertEquals(1, fixture.events.all().filterIsInstance<PlanetLandedEvent>().size)
             }
         } finally {
             fixture.server.close()
@@ -255,7 +288,14 @@ class ExternalLocationE2ETest {
                 submitted.put(command.commandId)
                 ack
             }
-            runtime = BridgeRuntime(session, SnapshotMapper(), gate, server, provider)
+            runtime = BridgeRuntime(
+                session,
+                SnapshotMapper(),
+                gate,
+                server,
+                locationProvider = provider,
+                locationTransitions = transitions,
+            )
             runBlocking {
                 assertNull(provider.refresh(session))
             }
@@ -273,6 +313,18 @@ class ExternalLocationE2ETest {
             assertEquals(commandId, submitted.poll(5, TimeUnit.SECONDS))
             runtime.drainCommands()
             return Exchange(client.readAck(commandId), client.readSnapshot())
+        }
+
+        suspend fun commandWithoutSnapshot(
+            client: TestClient,
+            commandId: String,
+            kind: RenderCommandKind,
+            targetId: String? = null,
+        ): CommandAck {
+            client.send(RenderCommand(commandId = commandId, kind = kind, targetId = targetId))
+            assertEquals(commandId, submitted.poll(5, TimeUnit.SECONDS))
+            runtime.drainCommands()
+            return client.readAck(commandId).also { client.assertNoMessage() }
         }
     }
 
@@ -292,6 +344,16 @@ class ExternalLocationE2ETest {
         fun readAck(commandId: String): CommandAck = assertIs(
             readMatching { it is CommandAck && it.commandId == commandId },
         )
+
+        fun assertNoMessage() {
+            assertTrue(buffered.isEmpty(), "Unexpected buffered messages: $buffered")
+            socket.soTimeout = 200
+            try {
+                assertNull(runCatching { reader.readLine() }.getOrNull())
+            } finally {
+                socket.soTimeout = 5_000
+            }
+        }
 
         private fun readMatching(predicate: (RenderServerMessage) -> Boolean): RenderServerMessage {
             val bufferedIndex = buffered.indexOfFirst(predicate)

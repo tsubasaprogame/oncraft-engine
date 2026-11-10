@@ -427,6 +427,10 @@ private fun describeCondition(condition: org.oncraft.activity.model.Condition): 
         }
         ConditionType.DELIVER -> "Deliver ${condition.itemId}"
         ConditionType.WAIT -> "Wait"
+        ConditionType.SCAN -> "Scan ${condition.targetId ?: "target"}"
+        ConditionType.SURVIVE -> "Survive ${condition.ticks} ticks"
+        ConditionType.ESCORT -> "Escort ${condition.targetId ?: "target"}"
+        ConditionType.DEFEND -> "Defend ${condition.targetId ?: "target"}"
         ConditionType.CHOICE -> "Choice"
         ConditionType.FLAG_NOT_SET -> "Skip if ${condition.flag} is set"
         // ACTIVITY Фаза 5: циклы/повторы по счётчику посещений.

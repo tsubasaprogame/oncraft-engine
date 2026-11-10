@@ -76,6 +76,7 @@ fun main() = runBlocking {
         locationProvider = LocationSnapshotProvider(root.domain.galaxyEngine),
         interactionProvider = interactionBoundary,
         snapshotTransform = { BenchmarkScene.withShipCount(it, benchmarkShipCount) },
+        locationTransitions = root.session.locationTransitions,
         hyperjumpBoundary = hyperjumpBoundary,
     )
     startBridgeGalaxy(galaxy, root.domain.galaxyEngine)
@@ -111,6 +112,7 @@ fun main() = runBlocking {
             runtime.drainCommands()
             delay(TickConfig.LOGIC_INTERVAL_MS)
             loop.runOnce()
+            runtime.completePendingLanding()
         }
     } finally {
         cleanup()

@@ -46,6 +46,14 @@ interface FlightSession {
     fun setAutopilotTarget(target: Coordinates): Result<SystemState>
     fun setAutopilotTargetById(targetId: String): Result<SystemState>
     fun canLand(targetId: String): Boolean
+
+    /** Доменное намерение автопилота и готовность к переходу после тика. */
+    val landingIntent: LandingIntent?
+    val pendingPlayerDocking: PendingPlayerDocking?
+    fun requestLanding(targetId: String, approach: Coordinates): Result<SystemState>
+    fun cancelLanding()
+    fun consumePendingPlayerDocking(): PendingPlayerDocking?
+
     fun tick(n: Int): Result<SystemState>
     fun setTimeScale(scale: TimeScale)
 

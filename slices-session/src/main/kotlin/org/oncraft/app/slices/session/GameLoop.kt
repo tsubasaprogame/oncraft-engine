@@ -100,6 +100,7 @@ class GameLoop(
             ranTicks++
             lastTicked = current
             onTick(current)
+            if (current.pendingPlayerDocking != null) break
         }
 
         lastTicked?.let { onWorldTick(it, it.gameTime.tick) }

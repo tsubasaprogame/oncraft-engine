@@ -34,9 +34,7 @@ class LandingFlowTest {
 
     @Test
     fun `complete failure cancels pending landing without navigation or time charge`() = runBlocking {
-        val fixture = LocationTransitionFixture(playerX = 510, withEnemy = true)
-        fixture.session.startCombat("enemy").getOrThrow()
-        fixture.session.startTurn().getOrThrow()
+        val fixture = LocationTransitionFixture(playerX = 900)
         val navigation = NavigationState().apply {
             planLanding("earth", null)
             landingActive = true
@@ -65,7 +63,7 @@ class LandingFlowTest {
     }
 
     @Test
-    fun `complete success updates navigation and returns landed state`() = runBlocking {
+    fun `complete success updates navigation and charges one hour`() = runBlocking {
         val fixture = LocationTransitionFixture(playerX = 510)
         val navigation = NavigationState().apply { planLanding("earth", null) }
         var landed: GalaxyState? = null
@@ -81,6 +79,6 @@ class LandingFlowTest {
         assertEquals("earth", navigation.currentPlanetId)
         assertNull(navigation.pendingLandId)
         assertEquals("earth", assertIs<GalaxyState>(landed).currentPlanetId)
-        assertEquals(7L, fixture.session.gameTime.tick)
+        assertEquals(97L, fixture.session.gameTime.tick)
     }
 }

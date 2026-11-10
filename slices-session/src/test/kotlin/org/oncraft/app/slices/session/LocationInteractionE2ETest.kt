@@ -69,7 +69,6 @@ class LocationInteractionE2ETest {
             val initialSeconds = flight.gameTime.totalSeconds
 
             f.session.locationTransitions.plan(PLANET_ID).getOrThrow()
-            flight.tick(90).getOrThrow()
             f.session.locationTransitions.completeLanding(PLANET_ID).getOrThrow()
             f.session.locationTransitions.enterFacility(HUB_FACILITY_ID).getOrThrow()
             val dialogue = f.session.interactions.startDialogue(DIALOGUE_ID, NPC_ID).getOrThrow()

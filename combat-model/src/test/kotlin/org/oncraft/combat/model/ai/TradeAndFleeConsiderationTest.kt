@@ -99,11 +99,14 @@ class TradeAndFleeConsiderationTest {
     }
 
     @Test
-    fun `Trade DockAt switches to Landing`() {
+    fun `Trade keeps DockAt until the domain completes landing`() {
         val trader = ship("t1", 980, 1000, ControllerType.AI_TRADER, "merchants")
-        val c = ctx(trader, NpcRole.TRADER, goal = NpcGoal.DockAt("station-1", DockReason.TRADE))
+        val goal = NpcGoal.DockAt("station-1", DockReason.TRADE)
+        val c = ctx(trader, NpcRole.TRADER, goal = goal)
+
         val next = TradeConsideration.propose(c)
-        assertTrue(next is NpcGoal.Landing, "Got: $next")
+
+        assertEquals(goal, next)
     }
 
     @Test

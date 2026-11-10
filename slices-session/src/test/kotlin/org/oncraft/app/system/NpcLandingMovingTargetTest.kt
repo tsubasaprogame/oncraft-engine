@@ -123,14 +123,19 @@ class NpcLandingMovingTargetTest {
     }
 
     @Test
-    fun `completion zone is not narrower than the dock trigger`() {
-        // Инвариант: всё, что триггерит посадку, обязано её завершать.
-        // Иначе корабль заходит в зону, замирает и откатывается назад.
-        val trigger = NpcAiMath.LANDING_ZONE_RADIUS
-        val completion = trigger * 1.5
+    fun `completion uses the same zone as the dock trigger`() {
+        val map = systemWithOrbitingStation(periodTicks = 60L)
+        val target = map.stations.first().positionAtFloat(0L)
+        val position = target.first + 49f to target.second
+
         assertTrue(
-            completion >= trigger,
-            "completion zone ($completion) must be >= trigger ($trigger)",
+            org.oncraft.app.slices.session.location.DockingGeometry.contains(
+                map,
+                0L,
+                "station_alpha",
+                position,
+            ),
         )
+        kotlin.test.assertEquals(50.0, NpcAiMath.LANDING_ZONE_RADIUS)
     }
 }

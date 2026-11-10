@@ -632,9 +632,42 @@ class SystemSessionNpcEdgeCasesTest {
     }
 
     @Test
-    fun `Landing freezes ship in zone`() {
-        // TD-81 (Landing Zone): при посадке корабль НЕ движется — растворяется в зоне.
-        // Автопилот выключен (waypoint=null), velocity обнуляется, цель сбрасывается.
+    fun `legacy Landing outside zone resumes travel`() {
+        val registry = InstanceRegistry()
+        registry.add(
+            PersistentInstance(
+                instanceId = "trader_001",
+                blueprintId = "trader_template",
+                factionId = "merchants",
+                location = InstanceLocation.InSystem("test_system", Coordinates(100, 100)),
+                state = InstanceState.ALIVE
+            )
+        )
+        registry.updateState(
+            "trader_001",
+            NpcState(role = NpcRole.TRADER, goal = NpcGoal.Landing("station_alpha", untilTick = 9999L))
+        )
+        val session = SystemSession(
+            map = hangarSystem(),
+            playerShipId = "player",
+            initialState = SystemState(
+                systemId = "test_system",
+                ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(100, 100))),
+            ),
+            time = GameTime(tick = 1000L),
+            instanceRegistry = registry
+        )
+
+        session.startTurn()
+        session.tick(1)
+
+        assertTrue(session.state.findShip("trader_001") != null)
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.TravelTo)
+        assertTrue(registry.byId("trader_001")!!.location is InstanceLocation.InSystem)
+    }
+
+    @Test
+    fun `legacy Landing inside zone completes before until tick`() {
         val registry = InstanceRegistry()
         registry.add(
             PersistentInstance(
@@ -649,41 +682,23 @@ class SystemSessionNpcEdgeCasesTest {
             "trader_001",
             NpcState(role = NpcRole.TRADER, goal = NpcGoal.Landing("station_alpha", untilTick = 9999L))
         )
-
-        val movingShip = tradingShip("trader_001", Coordinates(100, 100)).copy(
-            targetCoordinates = Coordinates(500, 500),
-            targetFloatX = 500f,
-            targetFloatY = 500f,
-            velocity = Velocity(1.0, 1.0)
-        )
         val session = SystemSession(
             map = hangarSystem(),
             playerShipId = "player",
-            initialState = SystemState(systemId = "test_system", ships = mapOf("trader_001" to movingShip)),
+            initialState = SystemState(
+                systemId = "test_system",
+                ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(500, 500))),
+            ),
             time = GameTime(tick = 1000L),
             instanceRegistry = registry
         )
 
         session.startTurn()
-        session.tick(5)
+        session.tick(1)
 
-        val ship = session.state.findShip("trader_001")!!
-        // Landing Zone: цель обнулена (автопилот выключен).
-        assertNull(ship.targetCoordinates, "Landing must clear target (autopilot off)")
-        // Скорость строго нулевая: `FlightEngine.tick()` сам двигает корабль
-        // на velocity, поэтому дрейф задаёт только координаты. Раньше здесь
-        // ставился `Velocity(dx, dy)`, и корабль проезжал двойное расстояние
-        // за тик — на орбите это давало рывки и промах зоны посадки.
-        assertEquals(Velocity.ZERO, ship.velocity, "Landing drift must not set velocity")
-        // Позиция смещена к станции (станция 500,500, старт 100,100).
-        assertTrue(ship.coordinates.x > 100 && ship.coordinates.y > 100,
-            "Ship must drift toward station during Landing: got (${ship.coordinates})")
-    }
-
-    @Test
-    fun `Landing duration is 10 ticks`() {
-        // TD-85: уменьшено с 30 до 10 — за 10 тиков планета сдвигается меньше.
-        assertEquals(10L, org.oncraft.combat.model.NpcBehavior.HANGAR_LANDING_TICKS)
+        assertNull(session.state.findShip("trader_001"))
+        assertTrue(registry.byId("trader_001")!!.location is InstanceLocation.InHangar)
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.WaitInHangar)
     }
 
     @Test
@@ -931,8 +946,7 @@ class SystemSessionNpcEdgeCasesTest {
     }
 
     @Test
-    fun `NPC in Landing stops moving`() {
-        // TD-79b (фикс D): во время Landing корабль не летит — цель автопилота очищается.
+    fun `completed NPC landing does not recreate ship on next tick`() {
         val registry = InstanceRegistry()
         registry.add(
             PersistentInstance(
@@ -947,28 +961,24 @@ class SystemSessionNpcEdgeCasesTest {
             "trader_001",
             NpcState(role = NpcRole.TRADER, goal = NpcGoal.Landing("station_alpha", untilTick = 9999L))
         )
-
-        val movingShip = tradingShip("trader_001", Coordinates(500, 500)).copy(
-            targetCoordinates = Coordinates(600, 600)
-        )
-        val state = SystemState(
-            systemId = "test_system",
-            ships = mapOf("trader_001" to movingShip)
-        )
         val session = SystemSession(
             map = hangarSystem(),
             playerShipId = "player",
-            initialState = state,
+            initialState = SystemState(
+                systemId = "test_system",
+                ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(500, 500))),
+            ),
             time = GameTime(tick = 1000L),
             instanceRegistry = registry
         )
 
         session.startTurn()
         session.tick(1)
+        session.tick(1)
 
-        val ship = session.state.findShip("trader_001")
-        assertNotNull(ship, "Ship must still exist during Landing")
-        assertNull(ship.targetCoordinates, "During Landing ship must have no autopilot target")
+        assertNull(session.state.findShip("trader_001"))
+        assertTrue(registry.byId("trader_001")!!.location is InstanceLocation.InHangar)
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.WaitInHangar)
     }
 
     @Test
@@ -1313,13 +1323,12 @@ class SystemSessionNpcEdgeCasesTest {
 
         val st = registry.getState("trader_001")!!
         assertTrue(st.goal is NpcGoal.Takeoff, "Must be Takeoff. Got: ${st.goal}")
-        // SystemState.tick на входе = 0 (GameTime отдельно).
-        assertEquals(0L, st.phaseStartTick, "phaseStartTick must equal entry tick (0)")
+        // Ангарный переход выполняется после завершённого физического тика 0 → 1.
+        assertEquals(1L, st.phaseStartTick, "phaseStartTick must equal entry tick (1)")
     }
 
     @Test
-    fun `Landing in progress at end of turn is forced to hangar`() {
-        // TD-79b-anim: к моменту паузы незавершённая посадка форсированно → InHangar.
+    fun `legacy Landing outside zone is not forced into hangar`() {
         val registry = InstanceRegistry()
         registry.add(
             PersistentInstance(
@@ -1330,32 +1339,28 @@ class SystemSessionNpcEdgeCasesTest {
                 state = InstanceState.ALIVE
             )
         )
-        // untilTick далеко в будущем — за 90 тиков не истечёт естественно.
         registry.updateState(
             "trader_001",
             NpcState(role = NpcRole.TRADER, goal = NpcGoal.Landing("station_alpha", untilTick = 999_999L))
         )
-
-        val state = SystemState(
-            systemId = "test_system",
-            ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(100, 100)))
-        )
         val session = SystemSession(
             map = hangarSystem(),
             playerShipId = "player",
-            initialState = state,
+            initialState = SystemState(
+                systemId = "test_system",
+                ships = mapOf("trader_001" to tradingShip("trader_001", Coordinates(100, 100))),
+            ),
             time = GameTime(tick = 1000L),
             instanceRegistry = registry
         )
 
         session.startTurn()
-        session.tick(90)
+        session.tick(1)
 
-        // Фаза завершилась → PLANNING, анимация доиграна.
-        assertEquals(WorldPhase.PLANNING, session.worldPhase)
-        val inst = registry.byId("trader_001")!!
-        assertTrue(inst.location is InstanceLocation.InHangar, "Landing must be forced to hangar. Got: ${inst.location}")
-        assertNull(session.state.findShip("trader_001"), "ShipInSpace must be removed")
+        assertEquals(WorldPhase.RESOLVING, session.worldPhase)
+        assertTrue(registry.byId("trader_001")!!.location is InstanceLocation.InSystem)
+        assertTrue(registry.getState("trader_001")!!.goal is NpcGoal.TravelTo)
+        assertTrue(session.state.findShip("trader_001") != null)
     }
 
     @Test

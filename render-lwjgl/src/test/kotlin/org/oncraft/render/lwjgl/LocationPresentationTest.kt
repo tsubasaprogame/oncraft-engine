@@ -15,17 +15,6 @@ import kotlin.test.assertNull
 
 class LocationPresentationTest {
     @Test
-    fun `landing progress uses only snapshot ticks and clamps at ninety`() {
-        val requestTick = 100L
-
-        assertEquals(0, presentation(tick = 100, requestTick = requestTick).landingProgress)
-        assertEquals(45, presentation(tick = 145, requestTick = requestTick).landingProgress)
-        assertEquals(90, presentation(tick = 190, requestTick = requestTick).landingProgress)
-        assertEquals(90, presentation(tick = 500, requestTick = requestTick).landingProgress)
-        assertNull(presentation(tick = 500, requestTick = null).landingProgress)
-    }
-
-    @Test
     fun `planet pips retain one based facility positions`() {
         val model = presentation(kind = RenderLocationKind.PLANET)
 
@@ -48,9 +37,9 @@ class LocationPresentationTest {
     }
 
     @Test
-    fun `titles expose landing progress planet facilities and facility controls`() {
+    fun `titles expose approach planet facilities and facility controls`() {
         assertEquals("SPACE", presentation().title)
-        assertEquals("SPACE — Landing 45/90", presentation(tick = 145, requestTick = 100).title)
+        assertEquals("SPACE — Approaching moon", presentation(tick = 145, requestTick = 100).title)
         assertEquals(
             "PLANET planet — 1: Alpha | 2: Beta | 3: Gamma",
             presentation(kind = RenderLocationKind.PLANET).title,

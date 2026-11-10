@@ -209,9 +209,6 @@ private fun runLwjglApplication() {
             val frame = snapshotRuntime.advance(now)
             combatInput.dispatchInput(frame.snapshot, renderer::pollEvents)
             val frameSnapshot = combatInput.snapshot
-            frameSnapshot?.let { current ->
-                locationInput.completeLanding(current)?.let(::send)
-            }
             val combatModel = frameSnapshot?.let {
                 combatPresentationForLocation(
                     it,

@@ -75,6 +75,29 @@ class RenderTcpServerTest {
     }
 
     @Test
+    fun `sendError without active client prevents new connection from receiving stale snapshot`() {
+        // Arrange
+        val server = RenderTcpServer(0) { null }
+        server.start()
+        try {
+            server.publish(snapshot(9))
+            // Act
+            server.sendError(RenderProtocolError(code = "PROTOCOL_VIOLATION", message = "protocol error"))
+            // Assert: new connection must NOT receive the stale snapshot(9)
+            connect(server.localPort).use { client ->
+                client.socket.soTimeout = 300
+                val line = runCatching { client.reader.readLine() }.getOrNull()
+                if (line != null) {
+                    val message = RenderJson.decodeServerMessage(line)
+                    assertTrue(message !is RenderSnapshot, "New connection must not receive stale snapshot")
+                }
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun `reconnect receives newest full snapshot once`() {
         // Arrange
         val server = RenderTcpServer(0) { null }
