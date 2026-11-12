@@ -200,6 +200,106 @@ class RenderClientTest {
         }
     }
 
+    @Test
+    fun `delta is applied on top of the last full snapshot`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(snapshot(sequence = 1))
+                // Ждём именно первый полный кадр, а не «хоть что-нибудь»:
+                // очередь растёт, и peek() вернул бы устаревший элемент.
+                awaitValue { accepted.peek()?.takeIf { it.sequence == 1L } }
+
+                server.send(delta(sequence = 2, baseSequence = 1, hullHp = 42, x = 9f))
+
+                // В очереди к этому моменту два кадра: полный (1) и дельта (2).
+                val updated = awaitValue { accepted.firstOrNull { it.sequence == 2L } }
+                assertEquals(42, updated.ships.single().hullHp)
+                assertEquals(9f, updated.ships.single().position.x)
+                assertEquals(2, updated.tick)
+            }
+        }
+    }
+
+    @Test
+    fun `delta with unknown base is dropped and full snapshot still works`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                // Дельта без предварительного полного снапшота — базы нет.
+                server.send(delta(sequence = 2, baseSequence = 1, hullHp = 1, x = 1f))
+                server.send(CommandAck(commandId = "after-orphan-delta", accepted = true))
+                assertEquals(true, awaitValue { client.ackFor("after-orphan-delta") }?.accepted)
+                assertNull(accepted.peek(), "дельта без базы не должна доходить до рендера")
+
+                server.send(snapshot(sequence = 5))
+                assertEquals(5, awaitValue { accepted.peek()?.takeIf { it.sequence == 5L } }.sequence)
+            }
+        }
+    }
+
+    @Test
+    fun `delta with mismatched base is dropped`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(snapshot(sequence = 7))
+                awaitValue { accepted.peek()?.takeIf { it.sequence == 7L } }
+
+                // База 1, а у клиента 7 — дельта не стыкуется.
+                server.send(delta(sequence = 8, baseSequence = 1, hullHp = 1, x = 1f))
+                server.send(CommandAck(commandId = "after-stale-delta", accepted = true))
+                assertEquals(true, awaitValue { client.ackFor("after-stale-delta") }?.accepted)
+
+                assertEquals(7, accepted.peek().sequence, "устаревшая дельта игнорируется")
+            }
+        }
+    }
+
+    @Test
+    fun `delta with incompatible schema is reported`() {
+        FakeServer().use { server ->
+            val accepted = java.util.concurrent.ConcurrentLinkedQueue<RenderSnapshot>()
+            RenderClient(server.port, snapshotSink = { snapshot -> accepted += snapshot; true }).use { client ->
+                server.send(snapshot(sequence = 1))
+                awaitValue { accepted.peek()?.takeIf { it.sequence == 1L } }
+
+                server.send(delta(sequence = 2, baseSequence = 1, hullHp = 5, x = 1f).copy(schemaVersion = -1))
+
+                assertEquals("INCOMPATIBLE_SCHEMA", awaitValue { client.protocolError() }?.code)
+                assertEquals(1, accepted.peek().sequence, "дельта с чужой схемой не применяется")
+            }
+        }
+    }
+
+    @Test
+    fun `rejected delta does not advance assembled state`() {
+        FakeServer().use { server ->
+            RenderClient(server.port, snapshotSink = { false }).use { client ->
+                server.send(snapshot(sequence = 1))
+                // Рендер отказался принять полный снапшот — база не запоминается.
+                server.send(delta(sequence = 2, baseSequence = 1, hullHp = 1, x = 1f))
+                server.send(CommandAck(commandId = "after-rejected", accepted = true))
+                assertEquals(true, awaitValue { client.ackFor("after-rejected") }?.accepted)
+                assertNull(client.protocolError(), "отказ рендера — не ошибка протокола")
+            }
+        }
+    }
+
+    private fun delta(sequence: Long, baseSequence: Long, hullHp: Int, x: Float) =
+        org.oncraft.render.api.RenderSnapshotDelta(
+            sequence = sequence,
+            baseSequence = baseSequence,
+            tick = sequence,
+            ships = listOf(
+                org.oncraft.render.api.RenderShipDelta(
+                    id = "player",
+                    hullHp = hullHp,
+                    position = org.oncraft.render.api.RenderPoint(x, 2f),
+                ),
+            ),
+        )
+
     private fun snapshot(sequence: Long, systemId: String = "sol") = RenderSnapshot(
         sequence = sequence,
         tick = sequence,

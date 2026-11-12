@@ -96,6 +96,10 @@ class RenderJsonTest {
         assertFailsWith<IllegalArgumentException> {
             RenderJson.decodeServerMessage(RenderJson.encode(command))
         }
+        // Неизвестный тип сообщения — тоже отказ, а не тихий проскок.
+        assertFailsWith<IllegalArgumentException> {
+            RenderJson.decodeServerMessage("""{"type":"NOT_A_MESSAGE_TYPE"}""")
+        }
     }
 
     @Test
@@ -532,5 +536,35 @@ class RenderJsonTest {
         assertEquals(null, oldOffer.interaction?.market?.offers?.single()?.stock)
         assertEquals(0, oldOffer.interaction?.market?.offers?.single()?.sellPrice)
         assertEquals(emptyList(), oldOffer.interaction?.market?.offers?.single()?.sellableInstanceIds)
+    }
+
+    @Test
+    fun `snapshot delta survives json round trip`() {
+        val delta = RenderSnapshotDelta(
+            sequence = 2,
+            baseSequence = 1,
+            tick = 20,
+            ships = listOf(RenderShipDelta(id = "a", hullHp = 90, position = RenderPoint(1f, 2f))),
+            addedShips = listOf(
+                RenderShip(
+                    id = "b",
+                    player = false,
+                    position = RenderPoint(0f, 0f),
+                    heading = 0.0,
+                    speed = 0.0,
+                    hullHp = 50,
+                    maxHullHp = 50,
+                    shieldHp = 0,
+                    maxShieldHp = 0,
+                    modelId = "mk1",
+                ),
+            ),
+            removedShipIds = listOf("c"),
+            clearsCombat = true,
+        )
+
+        val decoded = RenderJson.decodeServerMessage(RenderJson.encode(delta))
+
+        assertEquals(delta, assertIs<RenderSnapshotDelta>(decoded))
     }
 }

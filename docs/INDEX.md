@@ -34,7 +34,8 @@
 | [INVENTORY-ROADMAP.md](INVENTORY-ROADMAP.md) | Слоты, модули и лоадаут |
 | [ACTIVITY-ROADMAP.md](ACTIVITY-ROADMAP.md) | Развитие Activity и narrative-инструментов |
 | [LIVING-WORLD-ROADMAP.md](LIVING-WORLD-ROADMAP.md) | LOD, агрегатная симуляция и события мира |
-| [3D-ROADMAP.md](3D-ROADMAP.md) | Визуальные эффекты и развитие рендера |
+| [3D-ROADMAP.md](3D-ROADMAP.md) | Визуальные эффекты и развитие рендера; §5.13 — три режима (космос, гонки, шутер) и общий 3D-слой |
+| [RACING-PROCEDURAL-PLANETS.md](RACING-PROCEDURAL-PLANETS.md) | Гоночные архетипы планет: генерация трасс из seed, валидация проходимости |
 | [PROCEDURAL-SCENES.md](PROCEDURAL-SCENES.md) | Контракт взаимозаменяемых планет, интерьеров, NPC и seed-композиций |
 | [PROCEDURAL-SCENES-ROADMAP.md](PROCEDURAL-SCENES-ROADMAP.md) | Дорожная карта процедурных сцен; первый вертикальный срез — Земля |
 | [PERFORMANCE.md](PERFORMANCE.md) | Методика измерений и оптимизации |
