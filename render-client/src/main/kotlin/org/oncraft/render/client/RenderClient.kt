@@ -7,6 +7,8 @@ import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.RenderSnapshotDelta
+import org.oncraft.render.api.applyDelta
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.Socket
@@ -32,6 +34,15 @@ class RenderClient(
     @Volatile
     private var running = true
 
+    /**
+     * Последний полный снапшот, собранный на клиенте.
+     *
+     * Нужен только когда сервер присылает дельты: чтобы применить дельту,
+     * надо знать состояние, к которому она относится. При обычном режиме
+     * поле не используется.
+     */
+    private val assembled = AtomicReference<RenderSnapshot?>()
+
     private val reader = thread(isDaemon = true, name = "render-client-reader") {
         val lines = LimitedLineReader(socket.getInputStream())
         try {
@@ -39,6 +50,7 @@ class RenderClient(
                 val line = lines.readLine() ?: break
                 when (val message = RenderJson.decodeServerMessage(line)) {
                     is RenderSnapshot -> accept(message)
+                    is RenderSnapshotDelta -> acceptDelta(message)
                     is CommandAck -> recordAcknowledgement(message)
                     is RenderProtocolError -> lastError.set(message)
                 }
@@ -61,9 +73,34 @@ class RenderClient(
             return
         }
         if (!snapshotSink(snapshot)) return
+        assembled.set(snapshot)
         when (lastError.get()?.code) {
             "LOCATION_REFRESH_FAILED", "INTERACTION_REFRESH_FAILED", "INCOMPATIBLE_SCHEMA" -> lastError.set(null)
         }
+    }
+
+    /**
+     * Применить дельту к собранному состоянию.
+     *
+     * Если база неизвестна (клиент переподключился или пропустил кадр),
+     * дельта отбрасывается, а последний полный снапшот сохраняется как есть:
+     * следующий кадр сервер всё равно пришлёт полным — база живёт
+     * в соединении на стороне сервера.
+     */
+    private fun acceptDelta(delta: RenderSnapshotDelta) {
+        if (delta.schemaVersion != RENDER_SCHEMA_VERSION) {
+            lastError.set(
+                RenderProtocolError(
+                    code = "INCOMPATIBLE_SCHEMA",
+                    message = "Expected $RENDER_SCHEMA_VERSION but received ${delta.schemaVersion}",
+                ),
+            )
+            return
+        }
+        val base = assembled.get() ?: return
+        val next = base.applyDelta(delta) ?: return
+        if (!snapshotSink(next)) return
+        assembled.set(next)
     }
 
     private fun recordAcknowledgement(ack: CommandAck) {
