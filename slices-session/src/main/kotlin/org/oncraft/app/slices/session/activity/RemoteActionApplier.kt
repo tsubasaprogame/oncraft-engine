@@ -53,14 +53,19 @@ class RemoteActionApplier(
      *
      * Ошибка одного действия не отменяет остальные: сеть не должна
      * блокировать прогресс из-за одного кривого сообщения.
+     *
+     * Пачка ограничена [MAX_BATCH]: если собеседник заваливает канал,
+     * обработать всё за один оборот цикла значит задержать тик мира.
+     * Остаток остаётся в транспорте и будет взят на следующем обороте.
      */
     suspend fun applyBatch(batch: List<IncomingAction>): Report {
+        val limited = if (batch.size > MAX_BATCH) batch.subList(0, MAX_BATCH) else batch
         var applied = 0
         var duplicates = 0
         var rejected = 0
         val unknown = LinkedHashSet<String>()
 
-        for (message in batch) {
+        for (message in limited) {
             if (!inbox.accept(message)) {
                 duplicates++
                 continue
@@ -90,7 +95,7 @@ class RemoteActionApplier(
             is Result.Failure -> return null
         }
         if (received.isEmpty()) return Report(0, 0, 0, emptySet())
-        return applyBatch(received)
+        return applyBatch(received.take(MAX_BATCH))
     }
 
     private suspend fun applyOne(message: IncomingAction): Outcome {
@@ -152,6 +157,12 @@ class RemoteActionApplier(
     }
 
     companion object {
+        /**
+         * Предел действий за один оборот — то же число, что у `CommandGate`
+         * в рендер-мосте: симметрия важнее, чем своё значение в каждом слое.
+         */
+        const val MAX_BATCH: Int = 1024
+
         const val CHOOSE_STEP = "activity.choose"
         const val SUBMIT_INPUT = "activity.input"
         const val COMPLETE_MINIGAME = "activity.minigame"

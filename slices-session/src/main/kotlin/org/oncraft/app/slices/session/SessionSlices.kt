@@ -69,6 +69,13 @@ val galaxyLazy=lazy{runBlocking{content.galaxySource.load()}.let{if(it is Result
 val aggregateTicker=WorldAggregateTicker({instanceRegistry},{galaxyLazy.value},{sessionCache.currentSystemId()},{lodManager})
 return SessionSlices(instanceRegistry,systemSpawner,moduleWeaponResolver,playerEngine,playerShipRef,playerShipId,dialogueActionApplier,sessionCache,sessionLoader,locationTransitions,interactions,aggregateTicker,lodManager,autoSaveCoordinator,SystemRuntimeFactory.ROUND_TRIP_NOOP,activitySlices,quests,marketSlices,reputationEngine,lootRoller,socialOrchestrator,reputationAdapter,org.oncraft.reputation.engine.ReputationDecay())
 }}
+/**
+ * Сетевой статус сессии для интерфейса.
+ *
+ * Возвращает [org.oncraft.multiplayer.model.CoopStatus.SOLO], когда кооп не подключён:
+ * панель не должна знать, есть ли транспорт, - она просто читает статус.
+ */
+fun coopStatus():org.oncraft.multiplayer.model.CoopStatus=if(remoteActions==null)org.oncraft.multiplayer.model.CoopStatus.SOLO else org.oncraft.multiplayer.model.CoopStatus(connected=true,localPlayerId=playerEngine.playerId)
 fun dematerializeSystem(systemId:String):Int{val manager=lodManager?:return 0;val session=sessionCache.get(systemId)?:return 0;val sys=session as? SystemSession?:return 0;return manager.dematerialize(systemId,sys.state)}
 fun tickReputationDecay(currentHour:Long):Int{val decay=reputationDecay?:return 0;if(currentHour<=decay.lastDecayHour)return 0;var changed=0;for((id,value)in playerEngine.reputationSnapshot()){val next=decay.tick(value,currentHour);if(next!=value){playerEngine.setReputation(id,next);changed++}};decay.markProcessed(currentHour);return changed}
 override fun close(){reputationAdapter?.close();activitySlices.close()}}

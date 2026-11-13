@@ -70,6 +70,13 @@ class RemoteActionApplierParseTest {
     }
 
     @Test
+    fun `batch limit matches the render bridge command gate`() {
+        // Два слоя не должны расходиться в пределе: иначе на одном
+        // и том же всплеске игрок увидит разное поведение.
+        assertEquals(1024, RemoteActionApplier.MAX_BATCH)
+    }
+
+    @Test
     fun `action names are stable wire values`() {
         // Имена уходят по сети: менять их нельзя без смены схемы,
         // иначе старый клиент перестанет понимать новый.
