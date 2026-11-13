@@ -34,6 +34,24 @@ private suspend fun readPlayerState()=(playerEngine.current()as? org.oncraft.cor
 private fun stateOfGroup(p:PlayerState.Active)=p.group?.stateOf(playerId)?:p.activities
 private suspend fun updateActivities(transform:(ActivityState)->ActivityState):Boolean{var changed=false;playerEngine.updateActive{current->val before=stateOfGroup(current);val next=transform(before);if(next==before)current else{changed=true;withActivityState(current,next)}};return changed}
 private fun withActivityState(current:PlayerState.Active,next:ActivityState):PlayerState.Active{val before=stateOfGroup(current);return current.copy(activities=next,group=current.group?.withStateOf(playerId,next),attempts=recordNewlyCompleted(current.attempts,before,next),version=current.version+1)}
+
+/**
+ * Записать доску, пришедшую из сети, поверх локальной.
+ *
+ * Отдельно от [withActivityState] намеренно. Локальная запись — это
+ * результат решения движка над состоянием, и она авторитетна целиком:
+ * отмена квеста убирает активность, сдача переносит её в `completed`.
+ * Слияние такое выразить не может — оно объединяет, а не удаляет,
+ * и отмена превратилась бы в «завершённую» активность.
+ *
+ * Слияние нужно только для встречной записи: две стороны правили одну
+ * доску одновременно, и ни одна не видела другой.
+ */
+private fun mergeRemoteActivityState(current:PlayerState.Active,incoming:ActivityState):PlayerState.Active{val before=stateOfGroup(current);val group=current.group?.let{existing->if(existing.isSolo)existing.withStateOf(playerId,incoming)else existing.mergeStateOf(playerId,incoming).first}?:current.group
+return current.copy(activities=incoming,group=group,attempts=recordNewlyCompleted(current.attempts,before,incoming),version=current.version+1)}
+
+/** Применить доску, полученную от другого участника коопа. */
+suspend fun applyRemoteActivities(incoming:ActivityState){playerEngine.updateActive{mergeRemoteActivityState(it,incoming)}}
 private suspend fun writeActivities(next:ActivityState){playerEngine.updateActive{withActivityState(it,next)}}
 private fun recordNewlyCompleted(attempts:AttemptLog,before:ActivityState,after:ActivityState):AttemptLog{var result=attempts;for(id in after.completed-before.completed){val n=result.nextAttemptNumber(id);result=result.withAttempt(ActivityAttempt(id,n,currentTick,after.active[id]?.currentStepId))};return result}
 private suspend fun applyRewards(rewards:List<Reward>){for(r in rewards){if(r.credits>0)playerEngine.addCredits(r.credits);r.items.forEach{playerEngine.addItem(it.itemId,it.count)};r.reputation.forEach{(id,d)->if(d!=0)playerEngine.addReputation(id,d)};r.unlocks.filter{it.isNotBlank()}.forEach{playerEngine.updateActive{p->p.withFlag("activity_unlocked:$it")}};r.nextActivities.forEach{acceptLocked(it)}}}
