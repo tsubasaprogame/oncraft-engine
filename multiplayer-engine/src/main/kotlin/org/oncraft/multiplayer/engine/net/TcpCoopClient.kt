@@ -64,6 +64,10 @@ class TcpCoopClient(
     init {
         socket.connect(java.net.InetSocketAddress(host, port), connectTimeoutMs)
         socket.tcpNoDelay = true
+        // Таймаут чтения: рукопожатие и receive не должны висеть вечно,
+        // если собеседник замолчал. Без него тест или игра зависает
+        // вместо явной ошибки.
+        socket.soTimeout = READ_TIMEOUT_MS
         writer = socket.getOutputStream().bufferedWriter(Charsets.UTF_8)
         reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
 
@@ -155,6 +159,8 @@ class TcpCoopClient(
     companion object {
         const val DEFAULT_PORT: Int = 4757
         const val DEFAULT_CONNECT_TIMEOUT_MS: Int = 5_000
+        /** Таймаут чтения: молчащий собеседник даёт ошибку, а не вечное ожидание. */
+        const val READ_TIMEOUT_MS: Int = 5_000
         private const val CLIENT_PREFIX = "c"
     }
 }

@@ -14,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -107,22 +108,35 @@ class TcpCoopTest {
     }
 
     @Test
-    fun `host rejects a participant beyond the limit`() = runBlocking {
+    fun `host rejects a participant beyond the limit`() {
         val host = startHost(maxPlayers = 1)
         val accepted = acceptAsync(host)
         val first = TcpCoopClient(port = host.localPort, playerName = "first")
+        // Второй клиент тоже должен быть принят на уровне сокета, иначе
+        // соединение останется в очереди accept() и никакого отказа не будет:
+        // хост обязан ответить отказом, а не молчать.
+        val secondAccept = acceptAsync(host)
         try {
-            awaitValue { accepted.id }
+            runBlocking { awaitValue { accepted.id } }
 
-            val error = assertFailsWith<IllegalStateException> {
+            var failure: Throwable? = null
+            try {
                 TcpCoopClient(port = host.localPort, playerName = "second")
+            } catch (error: Throwable) {
+                failure = error
             }
+
+            assertTrue(failure != null, "второй участник не должен подключаться при лимите 1")
             assertTrue(
-                error.message!!.contains(NetworkControl.REJECT_FULL),
-                "отказ обязан называть причину, а не закрывать молча",
+                failure.message.orEmpty().contains(NetworkControl.REJECT_FULL),
+                "отказ обязан называть причину, а не закрывать молча: ${failure.message}",
             )
+            // Отказ возвращает null из acceptOne — это успех, а не отсутствие ответа:
+            // ждать идентификатор нечего, ждём завершения accept-потока.
+            runBlocking { awaitCondition { secondAccept.done.count == 0L } }
+            assertNull(secondAccept.id, "отказ не должен выдавать идентификатор участника")
         } finally {
-            first.close()
+            runBlocking { first.close() }
         }
     }
 
@@ -193,16 +207,23 @@ class TcpCoopTest {
         return accepted
     }
 
-    private fun <T> awaitValue(read: () -> T?): T {
+    /**
+     * Ожидание значения без блокировки потока.
+     *
+     * `Thread.sleep` внутри `runBlocking` блокирует поток, на котором живёт
+     * корутина, и результат, приходящий из другого потока, может не дойти
+     * до проверки. Отсюда зависание вместо падения.
+     */
+    private suspend fun <T> awaitValue(read: () -> T?): T {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (System.nanoTime() < deadline) {
             read()?.let { return it }
-            Thread.sleep(5)
+            kotlinx.coroutines.delay(5)
         }
         error("Timed out waiting for value")
     }
 
-    private fun <T> awaitNonNull(read: () -> T?): T = awaitValue(read)
+    private suspend fun <T> awaitNonNull(read: () -> T?): T = awaitValue(read)
 
     private suspend fun <T> awaitSuspend(read: suspend () -> T?): T {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
