@@ -85,4 +85,63 @@ data class GroupActivity @JsonCreator constructor(
     /** Заменить общий флаг. */
     fun withSharedFlag(flag: String): GroupActivity =
         copy(sharedFlags = sharedFlags + flag)
+
+    /**
+     * Слить состояние игрока с уже записанным.
+     *
+     * В коопе доска может прийти из сети, пока локальная сторона тоже
+     * писала. Простая замена потеряет одно из изменений молча, поэтому
+     * слияние идёт через [ActivityMerge], а вызывающий получает результат:
+     * слито без потерь, слито с потерей или конфликт.
+     *
+     * @param authorityWhoseStep чья сторона владеет шагом при расхождении;
+     *   `null` — расхождение шага считается конфликтом
+     */
+    fun mergeStateOf(
+        playerId: String,
+        incoming: ActivityState,
+        authorityWhoseStep: String? = null,
+        forceCoop: Boolean = false,
+    ): Pair<GroupActivity, List<String>> {
+        if (isSolo && !forceCoop) {
+            // В соло слиять не с чем: источник один.
+            return copy(shared = incoming) to emptyList()
+        }
+
+        val current = boards[playerId] ?: shared
+        val mergedActive = LinkedHashMap<String, ActiveActivity>(current.active.size + incoming.active.size)
+        val notes = mutableListOf<String>()
+
+        for ((id, currentActive) in current.active) {
+            val incomingActive = incoming.active[id]
+            if (incomingActive == null) {
+                mergedActive[id] = currentActive
+                continue
+            }
+            when (val outcome = ActivityMerge.merge(currentActive, incomingActive, authorityWhoseStep)) {
+                is MergeOutcome.Merged -> mergedActive[id] = outcome.state
+                is MergeOutcome.MergedWithLoss -> {
+                    mergedActive[id] = outcome.state
+                    outcome.lostFields.forEach { notes += "$id: $it" }
+                }
+                is MergeOutcome.Conflict -> {
+                    // Конфликт не разваливает все прочие активности:
+                    // текущая версия остаётся, а причина возвращается.
+                    mergedActive[id] = currentActive
+                    notes += "$id: conflict — ${outcome.reason}"
+                }
+            }
+        }
+
+        // Активности, которых не было на текущей стороне, приходят целиком.
+        for ((id, incomingActive) in incoming.active) {
+            if (id !in mergedActive) mergedActive[id] = incomingActive
+        }
+
+        val mergedState = current.copy(
+            active = mergedActive,
+            completed = current.completed + incoming.completed,
+        )
+        return copy(boards = boards + (playerId to mergedState)) to notes
+    }
 }
