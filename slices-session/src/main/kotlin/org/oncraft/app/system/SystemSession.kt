@@ -235,6 +235,20 @@ class SystemSession(
         register(DamageOverTimeTask(intervalTicksParam = 90, eventBus = eventBus))
     }
 
+    /**
+     * Резолв боевого хода.
+     *
+     * Сессия владеет переходами фаз (startTurn, startCombat, endCombat),
+     * координатор исполняет один тик уже начатого хода.
+     */
+    private val combatTurn = CombatTurnCoordinator(
+        engine = combatEngine,
+        map = map,
+        weaponResolver = { weaponResolver },
+        moduleDurability = moduleDurability,
+        schedulerTick = { tick, stateBefore -> scheduler.processTick(tick, stateBefore) as SystemState },
+    )
+
     /** Добыча вынесена: выпадение и подбор не связаны с боем и тиками. */
     private val loot = LootService(blueprintRegistry, lootRoller, eventBus) { map.id }
 
@@ -436,65 +450,25 @@ class SystemSession(
                 }
             }
 
-            // TD-63 шаг 5: бой — часть общего цикла. Резолвер сам двигает корабли.
+            // TD-63 шаг 5: бой — часть общего цикла.
+            // Сам резолв вынесен в [CombatTurnCoordinator]: сессия владеет
+            // переходами фаз, координатор исполняет тик уже начатого хода.
             val cs = combatState
             if (cs != null && tickBelongsToTurn) {
-                val beforeResolving = cs.isResolving
-                if (beforeResolving) {
-                    val afterFire = if (cs.tickRemaining == cs.resolutionTicksTotal) {
-                        val (fired, shots) = combatEngine.resolveFire(
-                            systemState = state,
-                            plans = cs.plans,
-                            weaponResolver = weaponResolver,
-                            map = map,
-                            // TD-109c: окно залпа = фаза RESOLVING целиком.
-                            resolutionTicksTotal = cs.resolutionTicksTotal,
-                            moduleDurability = moduleDurability,
-                        )
-                        lastCombatShots = shots
-                        fired
-                    } else {
-                        state
-                    }
-                    val newTickRemaining = (cs.tickRemaining - 1).coerceAtLeast(0)
-                    // TD-88: scheduler.processTick() → CombatTickTask (priority=10)
-                    // + RepairDroidTask (priority=20). Один путь исполнения,
-                    // никаких when-веток в SystemSession.
-                    val newState = scheduler.processTick(state.tick.toInt(), afterFire) as SystemState
-                    var updated = cs.copy(
-                        systemState = newState,
-                        tickRemaining = newTickRemaining,
-                        lastShots = lastCombatShots
-                    )
-                    for (s in lastCombatShots) {
-                        updated = updated.withLastAttacker(s.targetId, s.shooterId)
-                    }
-                    // Переход RESOLVING -> PLANNING внутри боя: ход боя завершён.
-                    if (newTickRemaining == 0) {
-                        updated = updated.copy(
-                            phase = CombatPhase.PLANNING,
-                            turnNumber = cs.turnNumber + 1,
-                            plans = cs.plans.mapValues { (_, p) -> p.cleared() },
-                            lastShots = emptyList()
-                        )
-                        lastCombatShots = emptyList()
-                        // TD-63: 1 боевой ход = 90 тиков = 1 час игрового времени.
-                        // Дополнительного advance(extra) НЕ нужно — час набегает
-                        // из advance() за каждый из 90 тиков (secondsPerTick = 40).
-                    }
-                    combatState = updated
-                    replaceState(updated.systemState)
-                    state = physics.advance(afterFire, state)
+                if (cs.isResolving) {
+                    val step = combatTurn.step(state, cs)
+                    lastCombatShots = step.shots
+                    combatState = step.combat
+                    replaceState(step.combat.systemState)
+                    state = physics.advance(step.firedState, state)
                     combatState = combatState?.copy(systemState = state)
 
-                    // Износ модулей: ровно один раз за боевой ход, как регенерация (TD-161).
-                    // Форсаж (allocation > 100%) изнашивает модуль, недокорм — нет.
-                    if (newTickRemaining == 0) {
+                    // Износ модулей: ровно один раз за боевой ход (TD-161).
+                    if (step.turnFinished) {
                         applyModuleWear()
                     }
 
-                    // Добыча: выпадение с погибших и шаг притягивания. Вынесены в LootService:
-                    // здесь остаются только вызовы, чтобы тик читался как последовательность шагов.
+                    // Добыча: выпадение с погибших и шаг притягивания.
                     state = loot.spawnForDeadShips(state, map.id, state.tick, map.id.hashCode().toLong())
                     state = loot.processPull(state, state.tick)
 
