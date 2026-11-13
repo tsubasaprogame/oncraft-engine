@@ -70,14 +70,6 @@ class SystemSession(
      */
     private val systemSpawner: SystemSpawner? = null,
     /**
-     * Кэш навыков пилотов по `blueprintId`.
-     *
-     * `BlueprintRegistry.all()` — линейный поиск, а `NpcBehavior.update`
-     * вызывается на каждом тике решения для каждого NPC. Без кэша
-     * это был бы O(n²) по числу кораблей в системе.
-     */
-    private val pilotSkillsCache: MutableMap<String, Map<String, Int>> = mutableMapOf(),
-    /**
      * TD-230: лог команд для реплея.
      *
      * По умолчанию — свой экземпляр: сессия всегда готова к записи. Внешний
@@ -245,6 +237,12 @@ class SystemSession(
 
     /** Добыча вынесена: выпадение и подбор не связаны с боем и тиками. */
     private val loot = LootService(blueprintRegistry, lootRoller, eventBus) { map.id }
+
+    /** Износ от форсажа: сессия не владеет инвентарём, только публикует событие. */
+    private val moduleWear = ModuleWearService(eventBus)
+
+    /** Навыки пилота: данные блюпринта, а не состояние сессии. */
+    private val pilotSkills = PilotSkills(blueprintRegistry)
 
     /**
      * TD-63: фаза мира вне боя. Боем не управляет — см. CombatPhase.
@@ -1377,55 +1375,22 @@ class SystemSession(
     }
 
     /**
-     * Начисление износа модулей за боевой ход (решение 2026-10-21).
+     * Начисление износа модулей за боевой ход.
      *
-     * Изнашивает только форсаж (`allocation > 100`): недокорм —
-     * осознанная экономия энергии, наказывать её поломкой нельзя.
-     *
-     * Прочность живёт в `ItemInstance.durability`. Здесь публикуются затронутые
-     * слоты, чтобы слой игрока применил износ к их instance-backed предметам.
+     * Логика вынесена в [ModuleWearService]: сессия не владеет инвентарём,
+     * она только публикует событие, а применение делает слой игрока.
      */
     private fun applyModuleWear() {
-        val player = state.findShip(playerShipId) ?: return
-        val worn = player.ship.slots.filter { slot ->
-            !slot.isEmpty && slot.isOverdriven &&
-                slot.type != org.oncraft.entity.model.SlotType.HULL
-        }
-        if (worn.isEmpty()) return
-
-        // Слой сессии не владеет инвентарём игрока: суммируем износ и публикуем
-        // событие, чтобы PlayerSlices/UI применили его к ItemInstance.
-        val totalWear = worn.size
-        eventBus?.publish(
-            org.oncraft.event.model.ModulesWorn(
-                eventId = "wear-${map.id}-${state.tick}",
-                timestampMs = EventFactory.at(state.tick),
-                shipId = playerShipId,
-                systemId = map.id,
-                slotIndexes = worn.map { it.index },
-                wearPerModule = 1,
-                tick = state.tick,
-            )
-        )
-        if (totalWear > 0) {
-            System.err.println("[Wear] ${worn.size} module(s) worn at tick ${state.tick}")
-        }
+        moduleWear.apply(state, playerShipId, map.id)
     }
 
     /**
      * Навыки пилота для blueprintId, с кэшем.
      *
-     * Пустая мапа, если блюпринт не найден или у него нет пилота —
-     * тогда considerations работают по-старому, без бонусов.
+     * Вынесено в [PilotSkills]: это данные блюпринта, а не состояние сессии.
      */
     private fun pilotSkillsFor(blueprintId: String): Map<String, Int> =
-        pilotSkillsCache.getOrPut(blueprintId) {
-            blueprintRegistry.all()
-                .firstOrNull { it.id == blueprintId }
-                ?.pilot
-                ?.skills
-                ?: emptyMap()
-        }
+        pilotSkills.forBlueprint(blueprintId)
     /**
      * Запрос на подбор лута. Проверку радиуса и включение притягивания
      * делает LootService; здесь только логирование команды и правка состояния.
