@@ -3,8 +3,11 @@ plugins {
 }
 
 dependencies {
-    api(project(":core"))
-    api(project(":slices-core"))
+api(project(":core"))
+api(project(":slices-core"))
+// Контракт сетевого коопа: RemoteActionApplier принимает IncomingAction.
+// Только модель, не :multiplayer-engine: правила хода остаются снаружи.
+api(project(":multiplayer-model"))
     api(project(":slices-content"))
     api(project(":slices-registry"))
     api(project(":slices-domain"))
