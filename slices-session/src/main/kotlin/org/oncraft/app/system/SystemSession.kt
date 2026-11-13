@@ -249,6 +249,25 @@ class SystemSession(
         schedulerTick = { tick, stateBefore -> scheduler.processTick(tick, stateBefore) as SystemState },
     )
 
+    /**
+     * Ангарные переходы NPC.
+     *
+     * `null`, когда реестра инстансов нет (тесты и восстановление): тогда
+     * переходов не происходит, и это штатное состояние, а не ошибка.
+     */
+    private val hangarTransitions: HangarTransitionService? = instanceRegistry?.let { instances ->
+        HangarTransitionService(
+            registry = instances,
+            map = map,
+            rng = { instanceId -> navigation.rngFor(instanceId) },
+            tradeTargets = { navigation.tradeTargetIds() },
+            npcShipFactory = { instance, coords -> npcShipFactory?.invoke(instance, coords) },
+        )
+    }
+
+    private val DEBUG_LANDING_ZONE =
+        System.getProperty("oncraft.debug.landingZone", "false").toBoolean()
+
     /** Добыча вынесена: выпадение и подбор не связаны с боем и тиками. */
     private val loot = LootService(blueprintRegistry, lootRoller, eventBus) { map.id }
 
@@ -995,158 +1014,25 @@ class SystemSession(
     )
 
     private fun completeNpcLanding(instanceId: String, targetId: String) {
-        val registry = instanceRegistry ?: return
-        val inst = registry.byId(instanceId) ?: return
-        val npcState = registry.getState(instanceId) ?: return
-        val ship = state.findShip(instanceId)
-        if (ship == null) {
-            registry.update(inst.copy(state = InstanceState.DEAD))
-            return
-        }
-        if (!org.oncraft.app.slices.session.location.DockingGeometry.contains(
-                map,
-                state.tick,
-                targetId,
-                ship.positionFloat,
-            )
-        ) {
-            registry.updateState(
-                instanceId,
-                npcState.copy(goal = NpcGoal.TravelTo(targetId), lastWaypointGoal = null),
-            )
-            return
-        }
-
-        state = state.withoutShip(instanceId)
-        val hangar = HangarLocation(objectId = targetId, systemId = map.id)
-        registry.update(
-            inst.copy(
-                location = InstanceLocation.InHangar(
-                    hangar = hangar,
-                    takeoffCoordinates = ship.coordinates,
-                ),
-            ),
-        )
-        val waitTime = rngFor(instanceId).nextInt(180, 301).toLong()
-        val percent = org.oncraft.world.model.HullPercent.fromHp(ship.ship.hullHp, ship.ship.maxHullHp)
-        registry.updateState(
-            instanceId,
-            npcState.copy(
-                goal = NpcGoal.WaitInHangar(state.tick + waitTime),
-                isFleeing = false,
-                hullPercent = percent,
-            ),
-        )
+        // Посадка NPC вынесена в [HangarTransitionService]; вызов оставлен
+        // для совместимости и ничего не делает сам по себе.
+        val service = hangarTransitions ?: return
+        state = service.process(state, state.tick).state
     }
 
-    /** Ангарные переходы выполняются после движения на текущем логическом тике. */
+    /**
+     * Ангарные переходы выполняются после движения на текущем логическом тике.
+     *
+     * Логика в [HangarTransitionService]: жизненный цикл NPC не связан
+     * ни с боем, ни с фазой мира.
+     */
     private fun processHangarTransitions() {
-        val registry = instanceRegistry ?: return
-        val tick = state.tick
-        val DEBUG_LANDING_ZONE = System.getProperty("oncraft.debug.landingZone", "false").toBoolean()
-        var targetsCache: List<String>? = null
-
-        for (inst in registry.all().sortedBy { it.instanceId }) {
-            if (inst.state != InstanceState.ALIVE) continue
-            val st = registry.getState(inst.instanceId) ?: continue
-            val goal = st.goal
-
-            when (goal) {
-                is NpcGoal.TravelTo -> {
-                    val ship = state.findShip(inst.instanceId)
-                    if (ship != null && org.oncraft.app.slices.session.location.DockingGeometry.contains(
-                            map,
-                            state.tick,
-                            goal.objectId,
-                            ship.positionFloat,
-                        )
-                    ) {
-                        completeNpcLanding(inst.instanceId, goal.objectId)
-                    }
-                }
-                is NpcGoal.DockAt -> completeNpcLanding(inst.instanceId, goal.stationId)
-                is NpcGoal.Landing -> completeNpcLanding(inst.instanceId, goal.targetObjectId)
-
-                // --- 2. Стоянка в ангаре: WaitInHangar истёк → Takeoff ---
-                is NpcGoal.WaitInHangar -> {
-                    val loc = inst.location as? InstanceLocation.InHangar ?: continue
-                    // Минимальная экономика: кредиты двигаются, пока NPC в ангаре.
-                    // Возврат null — менять нечего, лишний updateState не нужен.
-                    org.oncraft.world.engine.NpcEconomy
-                        .tick(st, inst, loc.hangar, tick)
-                        ?.let { registry.updateState(inst.instanceId, it) }
-                    if (tick < goal.untilTick) continue
-                    if (targetsCache == null) targetsCache = tradeTargetIds()
-                    val target = targetsCache.randomOrNull(rngFor(inst.instanceId)) ?: continue
-                    // TD-79b-anim: фиксируем старт фазы вылета для alpha-анимации.
-                    registry.updateState(inst.instanceId, st.copy(
-                        goal = NpcGoal.Takeoff(target),
-                        phaseStartTick = tick
-                    ))
-                }
-
-                // --- 3. Вылет: NPC в ангаре с goal = Takeoff ---
-                is NpcGoal.Takeoff -> {
-                    // TODO: TD-XX pirate raid affects reputation, patrol response
-                    val loc = inst.location as? InstanceLocation.InHangar ?: continue
-                    val factory = npcShipFactory ?: continue
-                    // TD-81 (Landing Zone): вылет на границе зоны (не в точных координатах).
-                    val hangarPos = map.positionOf(loc.hangar.objectId, tick)
-                    val takeoffPos = hangarPos
-                        ?.let { p ->
-                            org.oncraft.combat.model.ai.NpcAiMath.takeoffSpawn(p, rngFor(inst.instanceId))
-                        }
-                        ?: loc.takeoffCoordinates
-                    
-                    // TD-81 DEBUG: логируем спавн
-                    if (DEBUG_LANDING_ZONE && hangarPos != null) {
-                        val distToHangar = kotlin.math.sqrt(
-                            (takeoffPos.x - hangarPos.x).toDouble().let { it * it } +
-                            (takeoffPos.y - hangarPos.y).toDouble().let { it * it }
-                        )
-                        val role = st.role
-                        println("[t=$tick] TAKEOFF: ${inst.instanceId.take(8)} role=$role obj=${loc.hangar.objectId} " +
-                            "spawn=($takeoffPos) hangar=($hangarPos) distToHangar=${distToHangar.toInt()}")
-                    }
-                    
-                    val ship = factory(inst, takeoffPos)
-                    if (ship == null) {
-                        // TD-79b (фикс E2): retry, не более MAX попыток → DEAD.
-                        val attempts = st.busyUntilTick
-                        if (attempts >= MAX_TAKEOFF_ATTEMPTS) {
-                            registry.update(inst.copy(state = InstanceState.DEAD))
-                        } else {
-                            registry.updateState(inst.instanceId, st.copy(
-                                goal = NpcGoal.WaitInHangar(tick + TAKEOFF_RETRY_TICKS),
-                                busyUntilTick = attempts + 1
-                            ))
-                        }
-                        continue
-                    }
-                    state = state.withShip(ship)
-                    registry.update(inst.copy(
-                        location = InstanceLocation.InSystem(map.id, takeoffPos)
-                    ))
-                    // TD-79b (фикс B): goal по роли.
-                    // PATROL не умеет TravelTo (decidePatrol: только Idle → Patrol),
-                    // поэтому ему ставим Idle — decidePatrol сам сгенерирует waypoints.
-                    // Остальным — TravelTo к цели вылета.
-                    val role = NpcRole.fromControllerType(ship.controller)
-                    val nextGoal = if (role == NpcRole.PATROL) {
-                        NpcGoal.Idle
-                    } else {
-                        NpcGoal.TravelTo(goal.targetObjectId)
-                    }
-                    registry.updateState(inst.instanceId, st.copy(
-                        goal = nextGoal,
-                        busyUntilTick = 0,
-                        lastWaypointGoal = null  // новый goal — нужен свежий waypoint
-                    ))
-                }
-
-                else -> {}  // не ангарный goal
-            }
-        }
+        val service = hangarTransitions ?: return
+        state = service.process(
+            initial = state,
+            currentTick = state.tick,
+            debugLandingZone = DEBUG_LANDING_ZONE,
+        ).state
     }
 
     /** Детерминированный RNG для NPC (TD-78: seeded). Вынесено в [NavigationSolver]. */
