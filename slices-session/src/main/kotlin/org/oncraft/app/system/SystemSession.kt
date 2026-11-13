@@ -243,8 +243,8 @@ class SystemSession(
         register(DamageOverTimeTask(intervalTicksParam = 90, eventBus = eventBus))
     }
 
-    /** TD-22c: отслеживаем живые корабли для детекта убийств. */
-    private var lastAliveShipIds: Set<String> = emptySet()
+    /** Добыча вынесена: выпадение и подбор не связаны с боем и тиками. */
+    private val loot = LootService(blueprintRegistry, lootRoller, eventBus) { map.id }
 
     /**
      * TD-63: фаза мира вне боя. Боем не управляет — см. CombatPhase.
@@ -492,11 +492,10 @@ class SystemSession(
                         applyModuleWear()
                     }
 
-                    // TD-22c: spawn loot for ships that died during combat this tick.
-                    spawnLootForDeadShips()
-
-                    // TD-22c: pull loop — двигает лут к кораблям, публикует pickup.
-                    state = processLootPull(state)
+                    // Добыча: выпадение с погибших и шаг притягивания. Вынесены в LootService:
+                    // здесь остаются только вызовы, чтобы тик читался как последовательность шагов.
+                    state = loot.spawnForDeadShips(state, map.id, state.tick, map.id.hashCode().toLong())
+                    state = loot.processPull(state, state.tick)
 
                     time = time.advance()
                     return@repeat
@@ -1427,94 +1426,18 @@ class SystemSession(
                 ?.skills
                 ?: emptyMap()
         }
-
     /**
-     * TD-22c: спавн лута за корабли, убитые в боевом тике.
-     * Вызывается сразу после replaceState(updated.systemState) — корабли уже мёртвы.
-     */
-    private fun spawnLootForDeadShips() {
-        val deadThisTick = state.ships.keys.filter { id ->
-            val prevAlive = id in lastAliveShipIds
-            val ship = state.findShip(id)
-            prevAlive && (ship == null || !ship.ship.isAlive)
-        }
-        if (deadThisTick.isEmpty()) {
-            lastAliveShipIds = state.ships.keys
-            return
-        }
-        val rng = Random(map.id.hashCode().toLong() + state.tick)
-        for (shipId in deadThisTick) {
-            val ship = state.findShip(shipId) ?: continue
-            val bp = blueprintRegistry.all().find { it.id == ship.blueprintId } ?: continue
-            if (bp.loot.isEmpty()) continue
-            val items = lootRoller.roll(bp.loot, rng)
-            if (items.isEmpty()) continue
-            val drop = LootDrop(
-                id = "loot-${shipId.take(8)}-${state.tick}",
-                systemId = map.id,
-                x = ship.positionFloat.first,
-                y = ship.positionFloat.second,
-                items = items,
-                originShipId = shipId,
-            )
-            state = state.withLootDrop(drop)
-        }
-        lastAliveShipIds = state.ships.keys
-    }
-
-    /**
-     * TD-22c: игрок кликнул «Подобрать» на луте.
-     * Проверяет grabRadius, ставит pullingTowards. Pull loop подхватит.
+     * Запрос на подбор лута. Проверку радиуса и включение притягивания
+     * делает LootService; здесь только логирование команды и правка состояния.
      */
     override fun requestPickup(lootId: String, shipId: String): Boolean {
-        val ship = state.findShip(shipId) ?: return false
-        val loot = state.lootDrops.find { it.id == lootId } ?: return false
-        val dx = ship.positionFloat.first - loot.x
-        val dy = ship.positionFloat.second - loot.y
-        val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-        if (dist > ship.ship.grabRadius) return false
+        if (!loot.requestPickup(state, lootId, shipId)) return false
         logCommand(
             CommandKind.PICKUP_LOOT,
             CommandPayload.encode(mapOf("lootId" to lootId, "shipId" to shipId)),
         )
         state = state.updateShip(shipId) { it.copy(pullingTowards = lootId) }
         return true
-    }
-
-    /**
-     * TD-22c: pull loop — двигает лут к кораблям с pullingTowards.
-     * При dist < PICKUP_DISTANCE — публикует LootPickedUpEvent, удаляет лут.
-     */
-    private fun processLootPull(initial: SystemState): SystemState {
-        var s = initial
-        for ((shipId, ship) in initial.ships) {
-            val lootId = ship.pullingTowards ?: continue
-            val loot = s.lootDrops.find { it.id == lootId }
-            if (loot == null) {
-                s = s.updateShip(shipId) { it.copy(pullingTowards = null) }
-                continue
-            }
-            val dx = ship.positionFloat.first - loot.x
-            val dy = ship.positionFloat.second - loot.y
-            val dist = kotlin.math.sqrt((dx * dx + dy * dy).toDouble())
-            if (dist < PICKUP_DISTANCE) {
-                eventBus?.publish(LootPickedUpEvent(
-                    eventId = EventFactory.nextId(),
-                    timestampMs = EventFactory.at(state.tick),
-                    systemId = map.id,
-                    playerShipId = shipId,
-                    items = loot.items,
-                ))
-                s = s.withoutLootDrop(lootId)
-                s = s.updateShip(shipId) { it.copy(pullingTowards = null) }
-            } else {
-                val speed = ship.ship.pullSpeed.coerceAtLeast(1).toFloat()
-                val nx = loot.x + (dx / dist).toFloat() * speed
-                val ny = loot.y + (dy / dist).toFloat() * speed
-                s = s.updateLootDrop(lootId) { it.copy(x = nx, y = ny) }
-            }
-        }
-        return s
     }
 
     /**
