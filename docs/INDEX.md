@@ -3,9 +3,9 @@
 ## С чего начать
 
 1. [README.md](../README.md) — возможности, запуск Compose UI и внешнего рендера.
-2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, потоки, render protocol, save/replay.
+2. [ARCHITECTURE.md](../ARCHITECTURE.md) — slices, runtime, потоки, render protocol, кооп-транспорт, save/replay.
 3. [AGENTS.md](../AGENTS.md) — правила изменений и ключевые контракты.
-4. [MODULES.md](MODULES.md) — все 62 уникальных Gradle-модуля и их зависимости.
+4. [MODULES.md](MODULES.md) — все 67 уникальных Gradle-модуля и их зависимости.
 5. [AI_CONTEXT.md](../AI_CONTEXT.md) — краткий контекст для AI-агента.
 
 ## Действующие справочники

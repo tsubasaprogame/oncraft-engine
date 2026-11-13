@@ -18,7 +18,7 @@
 **Работает:**
 
 - **Архитектура:** 7 slices (core → content → registry → domain → player → session → root),
-  immutable data classes, **63 Gradle-модуля**, включая внешний рендер
+  immutable data classes, **67 Gradle-модулей**, включая внешний рендер
 - **Граница ядро ↔ рендер:** `:render-api` / `:render-bridge` / `:render-lwjgl`,
   `GameLoop` вне Compose, `RenderSnapshot` по loopback TCP (см. `docs/3D-ROADMAP.md` §5.12)
 - **Activity-квесты:** corelib (5 дней, 33 шага, 7 финалов) + 8 других activity
@@ -40,10 +40,10 @@
 - **Effect-слой:** TD-108a/c (баффы, ауры, комбо) — только DoT
 - **PIERCE/SPLASH/CHAIN:** TD-109b
 - **Экономика:** dynamic pricing, used goods, restock
-- **Co-op:** только интерфейсы, сетевого кода нет
+- **Co-op:** TCP-транспорт, приём действий в игровом цикле, слияние конфликтов досок, статус сессии для UI
 - **Контент:** 6 систем — это демо-объём; нужно 10–12
 
-**Тесты:** 3658, 0 падений (проверено 2026-11-09 суммой `TEST-*.xml`).
+**Тесты:** 3747, 0 падений (проверено 2026-11-13 суммой `TEST-*.xml`).
 
 ---
 

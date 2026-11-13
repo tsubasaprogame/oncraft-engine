@@ -25,7 +25,7 @@ RootSlices.bootstrap(args)
 - `ContentSlices`: 16 источников — template, item, market, faction, blueprint, module, hull, AI profile, asset, dialogue, player, galaxy, activity, stat, social, image manifest.
 - `RegistrySlices`: typed registries + market/stat/social maps + image manifest; дедупликация и валидаторы.
 - `DomainSlices`: только `dialogueEngine`, `galaxyEngine`, `itemResolver`, `blueprintSpawner`, `multiplayerEngine`.
-- `SessionSlices`: runtime, `AutoCloseable`; `GameLoop` находится здесь.
+- `SessionSlices`: runtime, `AutoCloseable`; `GameLoop` находится здесь. Содержит `coopStatus()` и опциональный `remoteActions`; в одиночной игре он `null`.
 - `PlayerState` принадлежит `PlayerEngine`, а не slices-контейнеру.
 
 ## Главные границы
@@ -48,6 +48,16 @@ RootSlices.bootstrap(args)
 - Другие важные коды: `DISCONNECTED`, `INCOMPATIBLE_SCHEMA`.
 - Writer работает через blocking queue; transport errors диагностируются.
 - GL вызывается только в GL-потоке. Сетевой reader не трогает GL.
+
+### Кооперативная сеть
+
+- Контракт: `:multiplayer-model` (`NetworkTransport`, `NetworkCodec`, `MultiplayerInbox`, `CoopStatus`).
+- Реализация: `:multiplayer-engine` (`TcpCoopHost`, `TcpCoopClient`), JSON Lines, `schemaVersion = 1`.
+- Доставка at-least-once; повтор гасится по `senderId + messageId`.
+- `RemoteActionApplier` — единственный вход сетевых действий в `ActivitySlices`.
+- Дренаж — в `GameLoop.loop()` до тиков, **не** в `runOnce()`.
+- Пачка ограничена `MAX_BATCH = 1024` — симметрично `CommandGate`.
+- Решение «чей ход» живёт в правилах, не в транспорте.
 
 ### Save ↔ replay
 

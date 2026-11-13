@@ -1,6 +1,6 @@
 # Модули OnCraft
 
-Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 62 уникальных Gradle-модуля. Ниже они сгруппированы по назначению; это не утверждение, что каждый модуль зависит от всех остальных в своей группе.
+Фактический список задаётся в `settings.gradle.kts`. Сейчас в нём 67 уникальных Gradle-модулей. Ниже они сгруппированы по назначению; это не утверждение, что каждый модуль зависит от всех остальных в своей группе.
 
 ## Инфраструктура
 
@@ -29,7 +29,7 @@
 | `:system-state` | Состояние активной системы, корабли в пространстве и loot |
 | `:galaxy-model` | Галактика, направленные маршруты и `GalaxyState` |
 | `:player-model` | `PlayerState`, Activity progress, флаги, инвентарь и корабль игрока |
-| `:multiplayer-model` | Модели режимов и состояния multiplayer |
+| `:multiplayer-model` | Модели режимов, состояния сессии, CoopStatus и сетевой контракт (`NetworkTransport`, `NetworkCodec`, `MultiplayerInbox`) |
 | `:dialogue-model` | Диалоги, узлы, выборы, условия и действия |
 | `:world-model` | Persistent instances, NPC goals/state и модели живого мира |
 | `:reputation-model` | Репутация, правила и пороги |
@@ -50,7 +50,7 @@
 | `:blueprint-engine` | Спавн по blueprints, loot и asset defaults |
 | `:galaxy-engine` | Маршруты, прыжки, топливо и состояние галактики |
 | `:player-engine` | Изменение и восстановление `PlayerState` |
-| `:multiplayer-engine` | Offline-заглушка multiplayer; сетевой игры нет |
+| `:multiplayer-engine` | TCP-транспорт коопа: `TcpCoopHost`, `TcpCoopClient` поверх общего контракта |
 | `:dialogue-engine` | Dialogue sessions, условия и реестр диалогов |
 | `:world-engine` | Persistent instances, LOD, агрегатная симуляция и NPC world logic |
 | `:reputation-engine` | Правила изменения и затухания репутации |
@@ -95,11 +95,13 @@ Core → Content → Registry → Domain → Player → Session → Root
 | `:ui-desktop` | Compose Desktop, экраны игры, sandbox/model editor и JVM/Compose UI tests |
 | `:audio-engine` | Нативно-независимый `AudioEngine`, backend contract, streams и playlists |
 | `:audio-openal` | OpenAL backend, audio thread, source pool и PCM-декодеры |
-| `:render-api` | Версионированные DTO и JSON Lines protocol primitives |
+| `:render-api` | Версионированные DTO, JSON Lines protocol primitives и дельта-снапшоты |
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
+| `:render-client` | Разбор снапшотов и дельт на стороне клиента |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
 
 Render TCP не относится к `:multiplayer-engine`: это локальный транспорт между ядром и визуальным клиентом.
+Кооп `:multiplayer-engine` — другой канал: действия между игроками, а не кадры.
 
 ## Направление зависимостей
 
