@@ -244,6 +244,9 @@ class SystemSession(
     /** Навыки пилота: данные блюпринта, а не состояние сессии. */
     private val pilotSkills = PilotSkills(blueprintRegistry)
 
+    /** Разрешение целей и упреждение: только карта и тик, без состояния сессии. */
+    private val navigation = NavigationSolver(map) { state.tick }
+
     /**
      * TD-63: фаза мира вне боя. Боем не управляет — см. CombatPhase.
      */
@@ -1172,86 +1175,28 @@ class SystemSession(
         }
     }
 
-    /** Детерминированный RNG для NPC (TD-78: seeded). */
-    private fun rngFor(instanceId: String): Random =
-        Random(map.id.hashCode().toLong() + state.tick + instanceId.hashCode())
+    /** Детерминированный RNG для NPC (TD-78: seeded). Вынесено в [NavigationSolver]. */
+    private fun rngFor(instanceId: String): Random = navigation.rngFor(instanceId)
 
-    /** ID целей вылета из ангара = объекты с ангаром (SPACEPORT / станции).
-     *  TD-79b (бонус): один источник правды с пулом полёта NpcBehavior.tradeTargets.
-     */
-    private fun tradeTargetIds(): List<String> =
-        map.hangarObjectIds()
+    /** ID целей вылета из ангара — один источник правды с пулом полёта NPC. */
+    private fun tradeTargetIds(): List<String> = navigation.tradeTargetIds()
 
-    private fun resolveTarget(targetId: String, tick: Long = state.tick): Coordinates? {
-        map.findPlanet(targetId)?.let { return it.positionAt(tick) }
-        // Find moon by searching through all planets
-        map.planets.forEach { planet ->
-            planet.findMoon(targetId)?.let { moon ->
-                return planet.positionOfMoon(moon, tick)
-            }
-        }
-        map.findStation(targetId)?.let { return it.positionAt(tick) }
-        map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }
-            ?.let { return it.coordinates }
-        return null
-    }
+    private fun resolveTarget(targetId: String, tick: Long = state.tick): Coordinates? =
+        navigation.resolve(targetId, tick)
 
-    private fun resolveTargetFloat(targetId: String, tick: Long = state.tick): Pair<Float, Float>? {
-        map.findPlanet(targetId)?.let { return it.positionAtFloat(tick) }
-        map.planets.forEach { planet ->
-            planet.findMoon(targetId)?.let { moon ->
-                return planet.positionOfMoonFloat(moon, tick)
-            }
-        }
-        map.findStation(targetId)?.let {
-            return it.positionAtFloat(tick)
-        }
-        map.jumpPoints.find { it.targetSystemId == targetId || it.id == targetId }
-            ?.let { return Pair(it.coordinates.x.toFloat(), it.coordinates.y.toFloat()) }
-        return null
-    }
+    private fun resolveTargetFloat(targetId: String, tick: Long = state.tick): Pair<Float, Float>? =
+        navigation.resolveFloat(targetId, tick)
 
-    /**
-     * Упреждение траектории цели.
-     * Итеративно: если цель движется, к моменту прибытия она будет в другой точке.
-     * dist / speed = время (тиков). Точка обновляется 4 раза — сходится.
-     */
-    private fun leadPosition(ship: ShipInSpace, targetId: String): Coordinates? {
-        var targetPos = resolveTarget(targetId) ?: return null
-        val speed = ship.velocity.magnitude.coerceAtLeast(0.5)
-        repeat(4) {
-            val dist = GridNavigator.distance(ship.coordinates, targetPos)
-            val ticksToHit = (dist / speed).toLong()
-            val next = resolveTarget(targetId, state.tick + ticksToHit) ?: return targetPos
-            targetPos = next
-        }
-        return targetPos
-    }
+    /** Упреждение траектории цели. Расчёт в [NavigationSolver.lead]. */
+    private fun leadPosition(ship: ShipInSpace, targetId: String): Coordinates? =
+        navigation.lead(ship, targetId)
 
-    /**
-     * Float версия lead pursuit. Итеративно уточняет точку встречи.
-     * @param shipF текущая Float-позиция корабля
-     * @param shipSpeed текущая скорость корабля (units/tick)
-     * @param targetId id объекта (планета/луна/станция)
-     * @return Float-координаты упреждающей точки или null
-     */
+    /** Float-версия упреждения. Расчёт в [NavigationSolver.leadFloat]. */
     private fun leadPositionFloat(
         shipF: Pair<Float, Float>,
         shipSpeed: Double,
         targetId: String
-    ): Pair<Float, Float>? {
-        var targetPos = resolveTargetFloat(targetId) ?: return null
-        val speed = shipSpeed.coerceAtLeast(0.5)
-        repeat(4) {
-            val dx = (targetPos.first - shipF.first).toDouble()
-            val dy = (targetPos.second - shipF.second).toDouble()
-            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-            val ticksToHit = (dist / speed).toLong()
-            val next = resolveTargetFloat(targetId, state.tick + ticksToHit) ?: return targetPos
-            targetPos = next
-        }
-        return targetPos
-    }
+    ): Pair<Float, Float>? = navigation.leadFloat(shipF, shipSpeed, targetId)
 
     override fun setAutopilotTargetById(targetId: String): OnCraftResult<SystemState> {
         val ship = playerShip()
