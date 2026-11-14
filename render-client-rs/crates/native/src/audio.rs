@@ -28,7 +28,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oncraft_client_core::{AudioCommand, AudioCue, AudioEngine, AudioPosition, NullAudioEngine};
+use oncraft_client_core::{
+    AudioCommand, AudioCue, AudioEngine, AudioPosition, MusicTrack, NullAudioEngine,
+};
 use rodio::source::{ChannelVolume, UniformSourceIterator};
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
@@ -36,6 +38,10 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 const MASTER_VOLUME: f32 = 0.7;
 /// Громкость боевых звуков (как `AudioVolumes.combat`).
 const COMBAT_VOLUME: f32 = 0.8;
+/// Громкость музыки (как `AudioVolumes.musicSpace`/`musicPlanet`).
+const MUSIC_VOLUME: f32 = 0.6;
+/// Громкость интерфейсных кликов (как `AudioVolumes.ui`).
+const UI_VOLUME: f32 = 0.8;
 /// Дальность затухания: `1/(1+d/35)`.
 const ATTENUATION_DISTANCE: f32 = 35.0;
 /// Как часто обновляются громкости цикла двигателя.
@@ -135,13 +141,16 @@ impl NativeAudioEngine {
                 enabled: true,
                 ready: true,
                 detail,
-                directory: Some(directory),
+                directory: Some(directory.clone()),
                 last_error: None,
             },
             output: Output::Device(Box::new(DeviceOutput {
                 _stream: stream,
+                directory,
                 assets,
                 loops: BTreeMap::new(),
+                music: None,
+                music_cache: BTreeMap::new(),
                 listener: Listener::default(),
                 played: 0,
             })),
@@ -206,6 +215,9 @@ impl AudioEngine for NativeAudioEngine {
 struct DeviceOutput {
     assets: BTreeMap<AudioCue, Arc<[u8]>>,
     loops: BTreeMap<String, LoopVoice>,
+    music: Option<MusicVoice>,
+    music_cache: BTreeMap<String, Arc<[u8]>>,
+    directory: PathBuf,
     listener: Listener,
     played: u64,
     /// Держит cpal stream живым. Объявлен последним, чтобы при drop сначала
@@ -218,6 +230,11 @@ struct LoopVoice {
     _player: Player,
     gains: Arc<Mutex<(f32, f32)>>,
     position: AudioPosition,
+}
+
+struct MusicVoice {
+    _player: Player,
+    path: String,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -251,6 +268,13 @@ impl DeviceOutput {
     fn apply(&mut self, command: &AudioCommand) -> Result<(), String> {
         match command {
             AudioCommand::Play { cue, position } => self.play_one_shot(*cue, *position),
+            AudioCommand::PlayUi => self.play_ui(),
+            AudioCommand::PlayMusic { track } => self.play_music(track),
+            AudioCommand::StopMusic => {
+                // Drop останавливает текущий трек.
+                self.music = None;
+                Ok(())
+            }
             AudioCommand::PlayLoop { key, cue, position } => self.play_loop(key, *cue, *position),
             AudioCommand::MoveLoop { key, position } => {
                 if let Some(voice) = self.loops.get_mut(key) {
@@ -295,6 +319,60 @@ impl DeviceOutput {
         player.detach();
         self.played += 1;
         Ok(())
+    }
+
+    fn play_ui(&mut self) -> Result<(), String> {
+        let data = self
+            .assets
+            .get(&AudioCue::UiClick)
+            .cloned()
+            .ok_or_else(|| "no asset for UiClick".to_string())?;
+        let decoder =
+            Decoder::new(Cursor::new(data)).map_err(|error| format!("decode UiClick: {error}"))?;
+        let gain = MASTER_VOLUME * UI_VOLUME * 0.5_f32.sqrt();
+        let player = Player::connect_new(self._stream.mixer());
+        player.append(sound_source(decoder, gain, gain)?);
+        player.detach();
+        self.played += 1;
+        Ok(())
+    }
+
+    /// Сменить музыку. Один и тот же трек не перезапускается, а отсутствующий
+    /// файл откатывается на galaxy; старый трек при этом не обрывается зря.
+    fn play_music(&mut self, track: &MusicTrack) -> Result<(), String> {
+        let Some(path) = resolve_music_path(&self.directory, track) else {
+            // Ни нужного трека, ни galaxy: молча остаёмся без музыки, как
+            // эталон, который не падает на отсутствующем файле.
+            return Ok(());
+        };
+        let key = path.to_string_lossy().to_string();
+        if self.music.as_ref().is_some_and(|voice| voice.path == key) {
+            return Ok(());
+        }
+        let data = self.music_bytes(&path, &key)?;
+        let decoder = Decoder::new_looped(Cursor::new(data))
+            .map_err(|error| format!("decode music {}: {error}", path.display()))?;
+        let player = Player::connect_new(self._stream.mixer());
+        player.append(decoder);
+        player.set_volume(MASTER_VOLUME * MUSIC_VOLUME);
+        self.music = Some(MusicVoice {
+            _player: player,
+            path: key,
+        });
+        Ok(())
+    }
+
+    fn music_bytes(&mut self, path: &Path, key: &str) -> Result<Arc<[u8]>, String> {
+        if let Some(data) = self.music_cache.get(key) {
+            return Ok(Arc::clone(data));
+        }
+        let data: Arc<[u8]> = fs::read(path)
+            .map_err(|error| format!("music {}: {error}", path.display()))?
+            .into();
+        Decoder::new(Cursor::new(Arc::clone(&data)))
+            .map_err(|error| format!("music {}: {error}", path.display()))?;
+        self.music_cache.insert(key.to_string(), Arc::clone(&data));
+        Ok(data)
     }
 
     fn play_loop(
@@ -367,7 +445,46 @@ pub fn cue_path(cue: AudioCue) -> &'static str {
         AudioCue::Hit => "combat/hit.wav",
         AudioCue::Explosion => "combat/explosion.wav",
         AudioCue::ModuleBreak => "combat/module_break.wav",
+        AudioCue::UiClick => "ui/click.wav",
     }
+}
+
+/// Путь трека относительно каталога звуков.
+///
+/// `planet_id` приходит от моста, поэтому в путь попадает только после
+/// проверки: `..`, слэши и прочие разделители не должны вывести за каталог.
+pub fn track_path(track: &MusicTrack) -> Option<String> {
+    match track {
+        MusicTrack::Space => Some("music/galaxy.mp3".to_string()),
+        MusicTrack::Combat => Some("music/combat.mp3".to_string()),
+        MusicTrack::PlanetAmbient { planet_id } => {
+            safe_component(planet_id).map(|planet_id| format!("planets/{planet_id}_ambient.mp3"))
+        }
+    }
+}
+
+fn safe_component(value: &str) -> Option<&str> {
+    if value.is_empty()
+        || !value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        })
+    {
+        return None;
+    }
+    Some(value)
+}
+
+/// Найти файл трека. Если нужного нет, используется galaxy; если нет и его,
+/// музыки не будет — это не ошибка, окно продолжает работать.
+pub fn resolve_music_path(directory: &Path, track: &MusicTrack) -> Option<PathBuf> {
+    let desired = track_path(track)
+        .map(|relative| directory.join(relative))
+        .filter(|path| path.is_file());
+    if desired.is_some() {
+        return desired;
+    }
+    let galaxy = directory.join("music/galaxy.mp3");
+    galaxy.is_file().then_some(galaxy)
 }
 
 /// Загрузить и проверить все звуки. Без устройства и без глобального состояния.
@@ -379,6 +496,7 @@ pub fn load_assets(directory: &Path) -> Result<BTreeMap<AudioCue, Arc<[u8]>>, St
         AudioCue::Hit,
         AudioCue::Explosion,
         AudioCue::ModuleBreak,
+        AudioCue::UiClick,
     ] {
         let path = directory.join(cue_path(cue));
         let data: Arc<[u8]> = fs::read(&path)
@@ -426,12 +544,13 @@ mod tests {
     fn every_reference_audio_asset_is_present_and_decodes() {
         let directory = repository_audio_directory();
         let assets = load_assets(&directory).expect("reference audio assets");
-        assert_eq!(5, assets.len());
+        assert_eq!(6, assets.len());
         assert!(assets[&AudioCue::Engine].len() > 44, "wav header + samples");
         assert!(assets[&AudioCue::Laser].len() > 44);
         assert!(assets[&AudioCue::Hit].len() > 44);
         assert!(assets[&AudioCue::Explosion].len() > 44);
         assert!(assets[&AudioCue::ModuleBreak].len() > 44);
+        assert!(assets[&AudioCue::UiClick].len() > 44);
     }
 
     #[test]
@@ -469,6 +588,39 @@ mod tests {
         assert_eq!("combat/hit.wav", cue_path(AudioCue::Hit));
         assert_eq!("combat/explosion.wav", cue_path(AudioCue::Explosion));
         assert_eq!("combat/module_break.wav", cue_path(AudioCue::ModuleBreak));
+        assert_eq!("ui/click.wav", cue_path(AudioCue::UiClick));
+    }
+
+    #[test]
+    fn music_paths_are_safe_and_fall_back_to_galaxy() {
+        let directory = repository_audio_directory();
+        let earth = MusicTrack::PlanetAmbient {
+            planet_id: "earth".to_string(),
+        };
+        assert_eq!(
+            Some("planets/earth_ambient.mp3".to_string()),
+            track_path(&earth)
+        );
+        assert_eq!(
+            Some(directory.join("planets/earth_ambient.mp3")),
+            resolve_music_path(&directory, &earth)
+        );
+
+        let unknown = MusicTrack::PlanetAmbient {
+            planet_id: "unknown".to_string(),
+        };
+        assert_eq!(
+            Some(directory.join("music/galaxy.mp3")),
+            resolve_music_path(&directory, &unknown)
+        );
+        for unsafe_id in ["../escape", "a/b", "", "earth.mp3"] {
+            assert_eq!(
+                None,
+                track_path(&MusicTrack::PlanetAmbient {
+                    planet_id: unsafe_id.to_string()
+                })
+            );
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub mod presentation;
 pub mod runtime;
 
 pub use audio::{
-    AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, NullAudioEngine,
+    AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, MusicTrack, NullAudioEngine,
     AUDIO_WORLD_SCALE, DEFAULT_TICK_NANOS, IMPACT_TICKS, MAX_NPC_ENGINE_LOOPS,
 };
 pub use camera::{CameraView, OrbitCamera};

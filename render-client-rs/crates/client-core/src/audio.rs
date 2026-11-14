@@ -88,6 +88,18 @@ pub enum AudioCue {
     Hit,
     Explosion,
     ModuleBreak,
+    UiClick,
+}
+
+/// Музыкальный трек. Путь к файлу и проверку его наличия решает native-слой.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MusicTrack {
+    /// Спокойная музыка системы.
+    Space,
+    /// Боевая музыка, если файл существует.
+    Combat,
+    /// Эмбиент планеты; id приходит от ядра.
+    PlanetAmbient { planet_id: String },
 }
 
 /// Команда выхода. Транспорт и файлы выбирает native-слой.
@@ -97,6 +109,12 @@ pub enum AudioCommand {
         cue: AudioCue,
         position: AudioPosition,
     },
+    /// Непозиционный интерфейсный звук (клик).
+    PlayUi,
+    PlayMusic {
+        track: MusicTrack,
+    },
+    StopMusic,
     PlayLoop {
         key: String,
         cue: AudioCue,
@@ -177,6 +195,7 @@ pub struct AudioScene {
     shots: BTreeMap<ShotKey, ShotState>,
     exploded_targets: BTreeSet<String>,
     engines: BTreeMap<String, AudioPosition>,
+    music: Option<MusicTrack>,
 }
 
 impl Default for AudioScene {
@@ -199,6 +218,7 @@ impl AudioScene {
             shots: BTreeMap::new(),
             exploded_targets: BTreeSet::new(),
             engines: BTreeMap::new(),
+            music: None,
         }
     }
 
@@ -207,16 +227,18 @@ impl AudioScene {
     /// от нового состояния.
     pub fn update(&mut self, snapshot: &RenderSnapshot, now_nanos: i64) -> Vec<AudioCommand> {
         let mut commands = Vec::new();
-        self.update_engines(snapshot, &mut commands);
-
         if self.last.as_ref().is_some_and(|(system, sequence)| {
             system == &snapshot.system_id && snapshot.sequence <= *sequence
         }) {
+            self.update_engines(snapshot, &mut commands);
             return commands;
         }
 
+        self.update_music(snapshot, &mut commands);
+        self.update_engines(snapshot, &mut commands);
+
         if snapshot.location.kind != RenderLocationKind::Space {
-            self.reset_state();
+            self.reset_combat_state();
             return commands;
         }
 
@@ -289,24 +311,39 @@ impl AudioScene {
         commands
     }
 
-    /// Остановить все циклы и забыть состояние (разрыв соединения/выход).
+    /// Остановить все циклы, музыку и забыть состояние (разрыв/выход).
     pub fn clear(&mut self) -> Vec<AudioCommand> {
-        let commands = self
+        let mut commands: Vec<AudioCommand> = self
             .engines
             .keys()
             .map(|key| AudioCommand::StopLoop { key: key.clone() })
             .collect();
-        self.reset_state();
+        if self.music.take().is_some() {
+            commands.push(AudioCommand::StopMusic);
+        }
+        self.reset_combat_state();
         commands
     }
 
-    fn reset_state(&mut self) {
+    fn reset_combat_state(&mut self) {
         self.engines.clear();
         self.last = None;
         self.previous_modules.clear();
         self.previous_hull.clear();
         self.shots.clear();
         self.exploded_targets.clear();
+    }
+
+    /// Сменить музыку только при смене трека: повторный снапшот не должен
+    /// перезапускать MP3 с начала.
+    fn update_music(&mut self, snapshot: &RenderSnapshot, commands: &mut Vec<AudioCommand>) {
+        let desired = music_for(snapshot);
+        if self.music.as_ref() != Some(&desired) {
+            commands.push(AudioCommand::PlayMusic {
+                track: desired.clone(),
+            });
+            self.music = Some(desired);
+        }
     }
 
     fn update_engines(&mut self, snapshot: &RenderSnapshot, commands: &mut Vec<AudioCommand>) {
@@ -453,6 +490,24 @@ impl AudioScene {
         }
         self.shots = next;
     }
+}
+
+fn music_for(snapshot: &RenderSnapshot) -> MusicTrack {
+    if snapshot.combat.is_some() {
+        return MusicTrack::Combat;
+    }
+    if snapshot.location.kind == RenderLocationKind::Space {
+        return MusicTrack::Space;
+    }
+    snapshot
+        .location
+        .planet_id
+        .as_ref()
+        .filter(|planet_id| !planet_id.is_empty())
+        .map(|planet_id| MusicTrack::PlanetAmbient {
+            planet_id: planet_id.clone(),
+        })
+        .unwrap_or(MusicTrack::Space)
 }
 
 fn select_engines<'a>(
@@ -671,10 +726,53 @@ mod tests {
         ));
 
         let clear = scene.clear();
+        assert_eq!(vec![AudioCommand::StopMusic], clear);
+    }
+
+    #[test]
+    fn music_follows_location_combat_and_stops_on_clear() {
+        let mut scene = AudioScene::new();
+        let space = snapshot(1, RenderLocationKind::Space, Vec::new(), None);
+        assert!(has_music(&scene.update(&space, 0), &MusicTrack::Space));
         assert!(
-            clear.is_empty(),
-            "loops were already stopped when leaving space"
+            scene.update(&space, 1_000).is_empty(),
+            "same sequence must not restart music"
         );
+
+        let mut planet = snapshot(2, RenderLocationKind::Planet, Vec::new(), None);
+        planet.location.planet_id = Some("earth".to_string());
+        assert!(has_music(
+            &scene.update(&planet, 2_000),
+            &MusicTrack::PlanetAmbient {
+                planet_id: "earth".to_string()
+            }
+        ));
+
+        let mut facility = snapshot(3, RenderLocationKind::Facility, Vec::new(), None);
+        facility.location.planet_id = Some("earth".to_string());
+        assert!(
+            scene.update(&facility, 3_000).is_empty(),
+            "the same planet ambient continues in the facility"
+        );
+
+        let combat = snapshot(
+            4,
+            RenderLocationKind::Space,
+            vec![ship("player", true, 0.0, 0.0, 0.0, 100)],
+            Some(combat(Vec::new(), 0)),
+        );
+        assert!(has_music(
+            &scene.update(&combat, 4_000),
+            &MusicTrack::Combat
+        ));
+
+        assert_eq!(vec![AudioCommand::StopMusic], scene.clear());
+    }
+
+    fn has_music(commands: &[AudioCommand], track: &MusicTrack) -> bool {
+        commands.iter().any(|command| {
+            matches!(command, AudioCommand::PlayMusic { track: actual } if actual == track)
+        })
     }
 
     #[test]
@@ -875,6 +973,11 @@ mod tests {
             AudioCommand::StopLoop {
                 key: "ship:sol:player".to_string(),
             },
+            AudioCommand::PlayUi,
+            AudioCommand::PlayMusic {
+                track: MusicTrack::Space,
+            },
+            AudioCommand::StopMusic,
             AudioCommand::SetListener {
                 position: AudioPosition::ZERO,
                 forward: AudioPosition::new(0.0, 0.0, -1.0),

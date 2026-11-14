@@ -24,7 +24,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oncraft_client_core::{AudioScene, OrbitCamera, PresentationModel, ViewDescription};
+use oncraft_client_core::{
+    AudioCommand, AudioScene, OrbitCamera, PresentationModel, ViewDescription,
+};
 use oncraft_wgpu_renderer::{
     is_surface_recoverable, NativeBackend, RenderError, RendererOptions, WgpuRenderer,
 };
@@ -325,15 +327,16 @@ impl WindowApp {
         self.session.snapshot()
     }
 
-    fn send_actions(&mut self, actions: Vec<oncraft_client_core::Action>) {
+    fn send_actions(&mut self, actions: Vec<oncraft_client_core::Action>) -> usize {
         if actions.is_empty() {
-            return;
+            return 0;
         }
+        let mut sent = 0;
         let mut connection_lost = false;
         if let Some(client) = self.client.as_mut() {
             for action in actions {
                 match client.send_action(&action) {
-                    Ok(_) => {}
+                    Ok(_) => sent += 1,
                     Err(SendError::Io(error)) => {
                         self.last_error = Some(format!("send failed: {error}"));
                         connection_lost = true;
@@ -352,6 +355,7 @@ impl WindowApp {
                 client.shutdown();
             }
         }
+        sent
     }
 
     fn handle_key(&mut self, code: KeyCode) {
@@ -363,7 +367,9 @@ impl WindowApp {
         };
         let presentation = PresentationModel::from_state(&state);
         let actions = actions_for_key(key, &state, &presentation, &mut self.input);
-        self.send_actions(actions);
+        if self.send_actions(actions) > 0 {
+            self.audio.apply(&AudioCommand::PlayUi);
+        }
     }
 
     fn handle_click(&mut self, button: PointerButton) {
@@ -385,7 +391,9 @@ impl WindowApp {
             ),
             &mut self.input,
         );
-        self.send_actions(actions);
+        if self.send_actions(actions) > 0 {
+            self.audio.apply(&AudioCommand::PlayUi);
+        }
     }
 
     fn zoom(&mut self, lines: f32) {
