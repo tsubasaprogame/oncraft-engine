@@ -24,6 +24,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oncraft-native"
+version = "0.1.0"
+dependencies = [
+ "oncraft-client-core",
+ "oncraft-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "oncraft-protocol"
 version = "0.1.0"
 dependencies = [

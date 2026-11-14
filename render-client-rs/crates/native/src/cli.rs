@@ -1,0 +1,225 @@
+//! Разбор аргументов командной строки.
+//!
+//! ## Почему без `clap`
+//!
+//! У CLI шесть флагов и нет подкоманд. Внешняя зависимость ради этого
+//! добавила бы дерево crate-ов в отчёт `cargo tree` и усложнила pinned
+//! `Cargo.lock` без выгоды. Разбор ручной, но покрыт тестами: ошибка в нём
+//! видна сразу, а не после «почему флаг проигнорирован».
+
+use std::fmt;
+use std::path::PathBuf;
+
+/// Что делать после разбора аргументов.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CliAction {
+    Run(Args),
+    Help,
+}
+
+/// Параметры запуска.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Args {
+    pub host: String,
+    pub port: u16,
+    /// Разобрать сохранённый снапшот вместо подключения к мосту.
+    pub snapshot: Option<PathBuf>,
+    /// Куда записать последний полученный снапшот.
+    pub dump_snapshot: Option<PathBuf>,
+    /// Работать не дольше N секунд.
+    pub connect_seconds: Option<u64>,
+    /// Остановиться после N полученных сообщений.
+    pub frames: Option<u64>,
+}
+
+impl Default for Args {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 4747,
+            snapshot: None,
+            dump_snapshot: None,
+            connect_seconds: None,
+            frames: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliError {
+    UnknownFlag(String),
+    MissingValue(String),
+    InvalidValue { flag: String, value: String },
+}
+
+impl fmt::Display for CliError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownFlag(flag) => write!(f, "unknown flag: {flag}"),
+            Self::MissingValue(flag) => write!(f, "missing value for {flag}"),
+            Self::InvalidValue { flag, value } => {
+                write!(f, "invalid value for {flag}: {value}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CliError {}
+
+pub const USAGE: &str = "\
+oncraft-native — protocol client for the OnCraft render bridge (no GPU yet)
+
+Usage:
+  oncraft-native [OPTIONS]
+
+Options:
+  --host <HOST>            bridge host, default 127.0.0.1
+  --port <PORT>            bridge port, default 4747
+  --snapshot <FILE>        decode a saved snapshot instead of connecting
+  --dump-snapshot <FILE>   write the last full snapshot as JSON
+  --connect-seconds <N>    stop after N seconds of connection time
+  --frames <N>             stop after N received messages
+  -h, --help               show this help
+
+Exit codes: 0 — a snapshot was received and parsed; 2 — failure.
+";
+
+/// Разобрать аргументы без имени программы.
+pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliError> {
+    let mut parsed = Args::default();
+    let mut iter = args.into_iter();
+
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "-h" | "--help" => return Ok(CliAction::Help),
+            "--host" => parsed.host = take_value(&mut iter, &flag)?,
+            "--port" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.port = value.parse().map_err(|_| CliError::InvalidValue {
+                    flag: flag.clone(),
+                    value,
+                })?;
+            }
+            "--snapshot" => {
+                parsed.snapshot = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--dump-snapshot" => {
+                parsed.dump_snapshot = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--connect-seconds" => {
+                parsed.connect_seconds = Some(parse_positive(&mut iter, &flag)?);
+            }
+            "--frames" => parsed.frames = Some(parse_positive(&mut iter, &flag)?),
+            other => return Err(CliError::UnknownFlag(other.to_string())),
+        }
+    }
+
+    Ok(CliAction::Run(parsed))
+}
+
+fn take_value<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<String, CliError> {
+    iter.next()
+        .ok_or_else(|| CliError::MissingValue(flag.to_string()))
+}
+
+fn parse_positive<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u64, CliError> {
+    let value = take_value(iter, flag)?;
+    match value.parse::<u64>() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(CliError::InvalidValue {
+            flag: flag.to_string(),
+            value,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_args(items: &[&str]) -> Result<CliAction, CliError> {
+        parse(items.iter().map(|item| item.to_string()))
+    }
+
+    fn run_args(items: &[&str]) -> Args {
+        match parse_args(items).unwrap() {
+            CliAction::Run(args) => args,
+            CliAction::Help => panic!("expected run action"),
+        }
+    }
+
+    #[test]
+    fn defaults_point_at_the_local_bridge() {
+        let args = run_args(&[]);
+        assert_eq!("127.0.0.1", args.host);
+        assert_eq!(4747, args.port);
+        assert!(args.snapshot.is_none());
+        assert!(args.dump_snapshot.is_none());
+        assert!(args.connect_seconds.is_none());
+        assert!(args.frames.is_none());
+    }
+
+    #[test]
+    fn help_wins_over_other_flags() {
+        assert_eq!(
+            CliAction::Help,
+            parse_args(&["--port", "4751", "--help"]).unwrap()
+        );
+    }
+
+    #[test]
+    fn all_flags_are_parsed() {
+        let args = run_args(&[
+            "--host",
+            "localhost",
+            "--port",
+            "4751",
+            "--connect-seconds",
+            "5",
+            "--frames",
+            "7",
+            "--snapshot",
+            "in.json",
+            "--dump-snapshot",
+            "out.json",
+        ]);
+        assert_eq!("localhost", args.host);
+        assert_eq!(4751, args.port);
+        assert_eq!(Some(5), args.connect_seconds);
+        assert_eq!(Some(7), args.frames);
+        assert_eq!(Some(PathBuf::from("in.json")), args.snapshot);
+        assert_eq!(Some(PathBuf::from("out.json")), args.dump_snapshot);
+    }
+
+    #[test]
+    fn missing_value_is_reported_with_the_flag() {
+        assert_eq!(
+            CliError::MissingValue("--port".to_string()),
+            parse_args(&["--port"]).unwrap_err()
+        );
+    }
+
+    #[test]
+    fn non_numeric_values_are_rejected() {
+        assert!(matches!(
+            parse_args(&["--port", "http"]).unwrap_err(),
+            CliError::InvalidValue { .. }
+        ));
+        assert!(matches!(
+            parse_args(&["--connect-seconds", "0"]).unwrap_err(),
+            CliError::InvalidValue { .. }
+        ));
+        assert!(matches!(
+            parse_args(&["--frames", "-3"]).unwrap_err(),
+            CliError::InvalidValue { .. }
+        ));
+    }
+
+    #[test]
+    fn unknown_flag_is_rejected_not_ignored() {
+        assert_eq!(
+            CliError::UnknownFlag("--speed".to_string()),
+            parse_args(&["--speed", "10"]).unwrap_err()
+        );
+    }
+}
