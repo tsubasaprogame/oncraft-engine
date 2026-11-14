@@ -1,0 +1,18 @@
+[package]
+name = "oncraft-wgpu-renderer"
+description = "Unified wgpu renderer for the OnCraft visual client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+oncraft-client-core = { path = "../client-core" }
+wgpu = { workspace = true }
+glam = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+
+[dev-dependencies]
+# NOOP is a CPU-only wgpu backend: it validates API usage and WGSL without
+# creating a D3D12 device. Host GPU acceptance stays in the sandbox.
+wgpu = { workspace = true, features = ["noop"] }

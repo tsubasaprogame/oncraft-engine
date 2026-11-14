@@ -19,6 +19,9 @@ pub mod runtime;
 
 pub use camera::{CameraView, OrbitCamera};
 pub use capabilities::BackendCapabilities;
-pub use frame::{FrameInput, PreparedFrame, PreparedShip};
+pub use frame::{
+    prepare_frame, CullingMode, FrameInput, FrameTimings, PreparedFrame, PreparedShip,
+    SubmissionMode, ViewDescription,
+};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
 pub use runtime::{ClientRuntime, RuntimeEvent};

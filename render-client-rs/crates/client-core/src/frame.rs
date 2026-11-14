@@ -12,8 +12,71 @@
 //! отсечением и отрисовкой, это баг конвейера, и он должен всплывать в тесте,
 //! а не выглядеть как «на картинке чего-то не хватает».
 
+use std::collections::BTreeMap;
+
 use crate::camera::CameraView;
 use crate::interpolation::VisualShip;
+
+/// Как отсекать невидимое.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CullingMode {
+    /// Отсечение на CPU в client-core: baseline для всех бэкендов.
+    #[default]
+    Cpu,
+    /// GPU-отсечение: только после capability check и same-session A/B.
+    Compute,
+}
+
+/// Как отправлять геометрию.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubmissionMode {
+    /// Инстансинг: baseline, работает и на WebGL2.
+    #[default]
+    Instanced,
+    /// Indirect: только при поддержке `INDIRECT_EXECUTION` и после A/B.
+    Indirect,
+}
+
+/// Что рисовать на кадре и в каком размере.
+///
+/// `render_size` может отличаться от `display_size` при upscale; baseline
+/// рисует один к одному, но поле нужно, чтобы временные технологии не
+/// пришлось придумывать заново.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewDescription {
+    pub current: CameraView,
+    pub previous: CameraView,
+    pub render_size: [u32; 2],
+    pub display_size: [u32; 2],
+    pub frame_index: u64,
+    pub history_reset: bool,
+    /// Время с начала работы клиента: нужно для независимого движения слоёв неба.
+    pub elapsed_seconds: f32,
+}
+
+impl ViewDescription {
+    pub fn new(camera: CameraView, width: u32, height: u32) -> Self {
+        Self {
+            current: camera,
+            previous: camera,
+            render_size: [width, height],
+            display_size: [width, height],
+            frame_index: 0,
+            history_reset: false,
+            elapsed_seconds: 0.0,
+        }
+    }
+}
+
+/// Тайминги кадра.
+///
+/// `gpu_pass_ms` пуст, пока нет таймеров: отсутствующее значение не
+/// подменяется нулём — ноль выглядит как честное измерение.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FrameTimings {
+    pub cpu_submit_ms: f64,
+    pub gpu_pass_ms: BTreeMap<String, f64>,
+}
 
 /// Вход для подготовки кадра.
 #[derive(Debug, Clone, Default)]
