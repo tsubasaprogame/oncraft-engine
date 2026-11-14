@@ -29,6 +29,8 @@ saves/
 !gradlew*.ps1
 !scripts/Start-OnCraft.ps1
 !scripts/Start-OnCraftWeb.ps1
+# Снятие фикстуры протокола — инструмент для разработчика, не временный файл
+!tools/capture_snapshot_fixture.ps1
 
 # Browser HUD dependencies and generated output
 ui-web/node_modules/
