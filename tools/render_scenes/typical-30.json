@@ -1,0 +1,39 @@
+{
+  "sceneVersion": 1,
+  "name": "typical-30",
+  "description": "Обычная плотность живой системы: игрок, торговцы, патруль и несколько тел. Базовая сцена для сравнения клиентов — не стресс-тест.",
+  "seed": 20261113,
+  "domainAiSimulated": false,
+  "camera": {
+    "x": 0.0,
+    "y": 0.0,
+    "zoom": 1.0,
+    "followPlayer": true
+  },
+  "ships": {
+    "count": 30,
+    "playerIndex": 0,
+    "spawnRadius": 1200.0,
+    "proportions": {
+      "full": 0.6,
+      "sprite": 0.3,
+      "dot": 0.1
+    }
+  },
+  "bodies": {
+    "count": 8,
+    "kinds": {
+      "planet": 2,
+      "moon": 3,
+      "station": 2,
+      "jumpPoint": 1
+    }
+  },
+  "sky": {
+    "layers": 4,
+    "density": "normal"
+  },
+  "debris": {
+    "count": 0
+  }
+}

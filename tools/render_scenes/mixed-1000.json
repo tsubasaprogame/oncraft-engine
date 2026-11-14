@@ -1,0 +1,39 @@
+{
+  "sceneVersion": 1,
+  "name": "mixed-1000",
+  "description": "Смешанная плотность: фиксированные доли FULL/SPRITE/DOT. Проверяет, что переход между уровнями детализации не теряет объекты и не меняет порядок отрисовки.",
+  "seed": 20261114,
+  "domainAiSimulated": false,
+  "camera": {
+    "x": 0.0,
+    "y": 0.0,
+    "zoom": 0.6,
+    "followPlayer": true
+  },
+  "ships": {
+    "count": 1000,
+    "playerIndex": 0,
+    "spawnRadius": 6000.0,
+    "proportions": {
+      "full": 0.25,
+      "sprite": 0.5,
+      "dot": 0.25
+    }
+  },
+  "bodies": {
+    "count": 16,
+    "kinds": {
+      "planet": 3,
+      "moon": 6,
+      "station": 5,
+      "jumpPoint": 2
+    }
+  },
+  "sky": {
+    "layers": 6,
+    "density": "normal"
+  },
+  "debris": {
+    "count": 200
+  }
+}

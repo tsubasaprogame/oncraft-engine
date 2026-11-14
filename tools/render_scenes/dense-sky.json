@@ -1,0 +1,41 @@
+{
+  "sceneVersion": 1,
+  "name": "dense-sky",
+  "description": "Худший штатный перегруз неба: все слои включены, плотность максимальная, камера смотрит в самую густую часть. Проверяет overdraw, а не процессор: кораблей намеренно мало.",
+  "seed": 20261117,
+  "domainAiSimulated": false,
+  "camera": {
+    "x": 0.0,
+    "y": 0.0,
+    "zoom": 1.0,
+    "followPlayer": false,
+    "pitch": 0.9
+  },
+  "ships": {
+    "count": 5,
+    "playerIndex": 0,
+    "spawnRadius": 300.0,
+    "proportions": {
+      "full": 1.0,
+      "sprite": 0.0,
+      "dot": 0.0
+    }
+  },
+  "bodies": {
+    "count": 2,
+    "kinds": {
+      "planet": 1,
+      "moon": 0,
+      "station": 1,
+      "jumpPoint": 0
+    }
+  },
+  "sky": {
+    "layers": 12,
+    "density": "max",
+    "weather": true
+  },
+  "debris": {
+    "count": 0
+  }
+}

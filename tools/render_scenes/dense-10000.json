@@ -1,0 +1,40 @@
+{
+  "sceneVersion": 1,
+  "name": "dense-10000",
+  "description": "Десять тысяч кораблей с намеренным перекрытием внутри пирамиды видимости. Измеряет стоимость отсечения и батчинга, а не пропускную способность сети: снапшот здесь заведомо больше штатного.",
+  "seed": 20261115,
+  "domainAiSimulated": false,
+  "camera": {
+    "x": 0.0,
+    "y": 0.0,
+    "zoom": 0.25,
+    "followPlayer": true
+  },
+  "ships": {
+    "count": 10000,
+    "playerIndex": 0,
+    "spawnRadius": 9000.0,
+    "clusterOverlap": true,
+    "proportions": {
+      "full": 0.1,
+      "sprite": 0.3,
+      "dot": 0.6
+    }
+  },
+  "bodies": {
+    "count": 24,
+    "kinds": {
+      "planet": 4,
+      "moon": 8,
+      "station": 8,
+      "jumpPoint": 4
+    }
+  },
+  "sky": {
+    "layers": 6,
+    "density": "normal"
+  },
+  "debris": {
+    "count": 1000
+  }
+}

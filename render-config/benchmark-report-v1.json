@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oncraft.local/render-config/benchmark-report-v1.json",
+  "title": "OnCraft render benchmark report v1",
+  "description": "Единый отчёт о бенчмарке для любого клиента рендера: reference-lwjgl, reference-dx12, rust-wgpu-native, rust-wgpu-web. Недоступные числовые значения записываются как null с пояснением в limitations, а не нулём: ноль неотличим от честного измерения.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "renderBenchmarkVersion",
+    "client",
+    "scene",
+    "seed",
+    "commit",
+    "os",
+    "gpu",
+    "runtime",
+    "vsync",
+    "presentMode",
+    "warmupMs",
+    "durationMs",
+    "frames",
+    "stopReason",
+    "frameP50Ms",
+    "frameP95Ms",
+    "frameP99Ms",
+    "renderedAverageFps",
+    "presentedAverageFps",
+    "limitations"
+  ],
+  "properties": {
+    "renderBenchmarkVersion": {
+      "const": 1
+    },
+    "client": {
+      "description": "Кто снял отчёт. Новые клиенты добавляются только после реального запуска.",
+      "enum": [
+        "reference-lwjgl",
+        "reference-dx12",
+        "rust-wgpu-native",
+        "rust-wgpu-web"
+      ]
+    },
+    "backend": {
+      "description": "Графический API. null допустим, если клиент ещё не выбрал бэкенд на момент записи.",
+      "enum": ["opengl33", "opengl4", "dx12", "vulkan", "webgpu", "webgl2", null]
+    },
+    "scene": {
+      "description": "Имя сцены из tools/render_scenes. Сравнение отчётов с разными сценами запрещено.",
+      "type": "string",
+      "minLength": 1
+    },
+    "seed": {
+      "description": "Сид генерации сцены. Разные сиды делают отчёты несравнимыми.",
+      "type": "integer"
+    },
+    "commit": {
+      "description": "Полный SHA коммита, на котором снят отчёт.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "os": {
+      "type": "string",
+      "minLength": 1
+    },
+    "gpu": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deviceUuid": {
+      "type": ["string", "null"]
+    },
+    "driver": {
+      "type": ["string", "null"]
+    },
+    "runtime": {
+      "description": "JVM для Kotlin-клиентов, native для Rust, browser для WASM.",
+      "enum": ["jvm", "native", "browser"]
+    },
+    "assetManifestHash": {
+      "type": ["string", "null"]
+    },
+    "resolvedQualityProfile": {
+      "description": "Имя профиля качества, который реально применился после fallback.",
+      "type": ["string", "null"]
+    },
+    "resolvedQualityHash": {
+      "description": "Хеш фактического набора включённых возможностей, а не запрошенного.",
+      "type": ["string", "null"]
+    },
+    "clientWidth": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "clientHeight": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "renderWidth": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "renderHeight": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "displayWidth": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "displayHeight": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "vsync": {
+      "type": "boolean"
+    },
+    "presentMode": {
+      "enum": ["immediate", "mailbox", "fifo", "unknown"]
+    },
+    "frameLimit": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "warmupMs": {
+      "description": "Прогрев исключается из статистики, но записывается: без него числа несравнимы.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "frames": {
+      "description": "Сколько кадров попало в статистику после прогрева.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "stopReason": {
+      "enum": ["DURATION", "P95_LIMIT", "WINDOW_CLOSED", "ERROR"]
+    },
+    "renderedAverageFps": {
+      "description": "Скорость отрисовки, без учёта present. Для клиентов без разделения совпадает с presented.",
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "presentedAverageFps": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "frameP50Ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "frameP95Ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "frameP99Ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "onePercentLowFps": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "inputLatencyMs": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "gpuSamples": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "gpuP50Ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "gpuP95Ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "passGpuMs": {
+      "description": "Разбивка GPU-времени по проходам. Пустой объект, если клиент не умеет.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "drawCalls": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "submittedInstances": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "visibleInstances": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "culledInstances": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "submittedPlusCulled": {
+      "description": "Инвариант: видимые плюс отсечённые равны входу. Позволяет поймать потерю объектов в конвейере.",
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "snapshotBytesMax": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "ramBytesMax": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "vramBytesMax": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "residentCells": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "streamingQueueMax": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "uploadBytesMax": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "staleAssetsRejected": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "evictedBytes": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "technologies": {
+      "description": "Что реально включилось. fallbackUsed=true означает, что запрошенная возможность не подтвердилась адаптером.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "fallbackUsed"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": ["string", "null"]
+          },
+          "backendAdapter": {
+            "type": ["string", "null"]
+          },
+          "resolvedCapabilities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "fallbackUsed": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "sdkVersions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "coldCache": {
+      "type": ["boolean", "null"]
+    },
+    "firstUseHitchMs": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "limitations": {
+      "description": "Почему то или иное поле null. Пустой массив означает, что все метрики получены честно.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}
