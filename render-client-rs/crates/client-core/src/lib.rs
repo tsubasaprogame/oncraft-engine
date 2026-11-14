@@ -1,0 +1,24 @@
+//! `oncraft-client-core` — состояние клиента без GPU.
+//!
+//! Задача crate — превратить поток серверных сообщений в то, что рендерер
+//! рисует на этом кадре: сборка состояния из снапшота и дельт, интерполяция
+//! между двумя состояниями и отсечение невидимого.
+//!
+//! Границы:
+//! * нет `wgpu`, `winit` и любых GPU-типов — всё проверяется без устройства;
+//! * нет решений правил игры: чей ход и что можно нажимать, решает ядро
+//!   на Kotlin, клиент только показывает;
+//! * авторитетные поля (id, hull, модули) интерполяция не трогает: сглаживается
+//!   только то, что видит глаз, — позиция, курс, скорость.
+
+pub mod camera;
+pub mod capabilities;
+pub mod frame;
+pub mod interpolation;
+pub mod runtime;
+
+pub use camera::{CameraView, OrbitCamera};
+pub use capabilities::BackendCapabilities;
+pub use frame::{FrameInput, PreparedFrame, PreparedShip};
+pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
+pub use runtime::{ClientRuntime, RuntimeEvent};

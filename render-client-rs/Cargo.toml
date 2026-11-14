@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol"]
+members = ["crates/protocol", "crates/client-core"]
 
 # Зависимости фиксируются на уровне workspace (правило плана wgpu:
 # обновление версии — отдельное изменение с полной матрицей, не попутное).

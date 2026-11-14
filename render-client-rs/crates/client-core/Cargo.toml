@@ -1,0 +1,11 @@
+[package]
+name = "oncraft-client-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Никаких GPU-зависимостей: crate обязан оставаться проверяемым без устройства.
+[dependencies]
+oncraft-protocol = { path = "../protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }
