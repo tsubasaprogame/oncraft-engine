@@ -136,6 +136,40 @@ pub fn build_overlay(
     if let Some(name) = &model.player_name {
         painter.line(&format!("ПИЛОТ: {name}"), MUTED);
     }
+    match &model.ship {
+        Some(ship) => {
+            let hull_color = if ship.max_hull_hp > 0
+                && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp)
+            {
+                WARNING
+            } else {
+                PRIMARY
+            };
+            painter.line(
+                &format!("КОРПУС: {}/{}", ship.hull_hp, ship.max_hull_hp),
+                hull_color,
+            );
+            if ship.max_shield_hp > 0 {
+                let shield_color = if i64::from(ship.shield_hp) * 4 <= i64::from(ship.max_shield_hp)
+                {
+                    WARNING
+                } else {
+                    PRIMARY
+                };
+                painter.line(
+                    &format!("ЩИТ: {}/{}", ship.shield_hp, ship.max_shield_hp),
+                    shield_color,
+                );
+            } else {
+                painter.line("ЩИТ: —", DISABLED);
+            }
+        }
+        None => {
+            // Игрока нет в снапшоте — не подставляем чужие числа.
+            painter.line("КОРПУС: —", DISABLED);
+            painter.line("ЩИТ: —", DISABLED);
+        }
+    }
 
     if let Some(dialogue) = &model.dialogue {
         painter.heading(&format!("ДИАЛОГ: {}", dialogue.title));
@@ -477,6 +511,8 @@ mod tests {
         assert!(frame.lines[0].starts_with("ЭКРАН: "));
         assert!(frame.lines.iter().any(|line| line == "КРЕДИТЫ: 1000"));
         assert!(frame.lines.iter().any(|line| line == "ПИЛОТ: Ranger"));
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС: 200/200"));
+        assert!(frame.lines.iter().any(|line| line == "ЩИТ: 100/100"));
         assert!(
             frame
                 .lines
@@ -500,6 +536,14 @@ mod tests {
             "empty state missing: {:?}",
             frame.lines
         );
+    }
+
+    #[test]
+    fn missing_player_ship_is_shown_as_unknown_not_zero() {
+        let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС: —"));
+        assert!(frame.lines.iter().any(|line| line == "ЩИТ: —"));
+        assert!(!frame.lines.iter().any(|line| line.starts_with("КОРПУС: 0")));
     }
 
     #[test]

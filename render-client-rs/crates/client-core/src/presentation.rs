@@ -53,9 +53,20 @@ pub struct PresentationModel {
     pub screen: Screen,
     pub credits: Option<i64>,
     pub player_name: Option<String>,
+    /// Состояние корабля игрока; `None`, если в снапшоте нет игрока.
+    pub ship: Option<ShipStatusView>,
     pub dialogue: Option<DialogueView>,
     pub activities: Vec<ActivityView>,
     pub market: Option<MarketView>,
+}
+
+/// Корпус и щит корабля игрока — только для показа.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShipStatusView {
+    pub hull_hp: i32,
+    pub max_hull_hp: i32,
+    pub shield_hp: i32,
+    pub max_shield_hp: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -146,6 +157,16 @@ impl PresentationModel {
             player_name: interaction
                 .and_then(|interaction| interaction.player.as_ref())
                 .map(|player| player.name.clone()),
+            ship: snapshot
+                .ships
+                .iter()
+                .find(|ship| ship.player)
+                .map(|ship| ShipStatusView {
+                    hull_hp: ship.hull_hp,
+                    max_hull_hp: ship.max_hull_hp,
+                    shield_hp: ship.shield_hp,
+                    max_shield_hp: ship.max_shield_hp,
+                }),
             dialogue: interaction
                 .and_then(|interaction| interaction.dialogue.as_ref())
                 .map(map_dialogue),
@@ -262,6 +283,15 @@ mod tests {
         assert_eq!(Screen::Space, model.screen);
         assert_eq!(Some(1000), model.credits);
         assert_eq!(Some("Ranger".to_string()), model.player_name);
+        assert_eq!(
+            Some(ShipStatusView {
+                hull_hp: 200,
+                max_hull_hp: 200,
+                shield_hp: 100,
+                max_shield_hp: 100,
+            }),
+            model.ship
+        );
         assert!(model.dialogue.is_none());
         assert!(!model.empty_activities());
         assert_eq!(1, model.activities.len());
