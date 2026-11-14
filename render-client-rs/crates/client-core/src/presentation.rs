@@ -1,0 +1,401 @@
+//! Модель представления: что показывать, без игровых правил.
+//!
+//! ## Зачем отдельный слой
+//!
+//! Рендерер и окно не должны решать, «какой сейчас экран» и «какие реплики
+//! предложить». Это вывод из снапшота, и он должен быть проверяем без GPU
+//! и без окна. Правила (можно ли принять активность, чей ход) остаются
+//! на Kotlin-ядре; здесь только данные для показа.
+//!
+//! ## Пустое состояние
+//!
+//! Пустой список активностей — это `empty_activities() == true`, а не
+//! подстановка демо-карточки. Макет не должен протекать в живой клиент:
+//! если ядро не прислало активностей, экран обязан сказать об этом честно.
+
+use oncraft_protocol::{
+    RenderActivityStatus, RenderDialogue, RenderLocationKind, RenderMarket, RenderMarketOffer,
+    RenderSnapshot,
+};
+
+use crate::interpolation::SnapshotState;
+
+/// Какой экран показывает состояние.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Screen {
+    #[default]
+    Space,
+    Planet,
+    Facility,
+}
+
+impl Screen {
+    pub fn from_location(kind: RenderLocationKind) -> Self {
+        match kind {
+            RenderLocationKind::Space => Self::Space,
+            RenderLocationKind::Planet => Self::Planet,
+            RenderLocationKind::Facility => Self::Facility,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Space => "SPACE",
+            Self::Planet => "PLANET",
+            Self::Facility => "FACILITY",
+        }
+    }
+}
+
+/// Всё, что нужно нарисовать поверх сцены.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PresentationModel {
+    pub screen: Screen,
+    pub credits: Option<i64>,
+    pub player_name: Option<String>,
+    pub dialogue: Option<DialogueView>,
+    pub activities: Vec<ActivityView>,
+    pub market: Option<MarketView>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DialogueView {
+    pub session_id: String,
+    pub dialogue_id: String,
+    pub title: String,
+    pub speaker: String,
+    pub body: String,
+    pub image_id: Option<String>,
+    pub choices: Vec<ChoiceView>,
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceView {
+    pub id: String,
+    pub text: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityView {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub objective: Option<String>,
+    pub status: RenderActivityStatus,
+    pub ready_to_turn_in: bool,
+    pub can_accept: bool,
+    pub can_turn_in: bool,
+    pub current_step_id: Option<String>,
+    pub progress: i32,
+    pub choices: Vec<ChoiceView>,
+    pub reward_credits: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MarketView {
+    pub offers: Vec<OfferView>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OfferView {
+    pub template_id: String,
+    pub kind: String,
+    pub price: i64,
+    pub owned_count: i32,
+    pub can_buy: bool,
+    pub stock: Option<i32>,
+    pub sell_price: i64,
+    pub sellable_instance_ids: Vec<String>,
+}
+
+impl PresentationModel {
+    pub fn from_state(state: &SnapshotState) -> Self {
+        Self::from_snapshot(&state.snapshot)
+    }
+
+    pub fn from_snapshot(snapshot: &RenderSnapshot) -> Self {
+        let interaction = snapshot.interaction.as_ref();
+        let activities = interaction
+            .map(|interaction| {
+                interaction
+                    .activities
+                    .iter()
+                    .map(|activity| ActivityView {
+                        id: activity.activity_id.clone(),
+                        title: activity.title.clone(),
+                        body: activity.body.clone(),
+                        objective: activity.objective.clone(),
+                        status: activity.status,
+                        ready_to_turn_in: activity.ready_to_turn_in,
+                        can_accept: activity.can_accept,
+                        can_turn_in: activity.can_turn_in,
+                        current_step_id: activity.current_step_id.clone(),
+                        progress: activity.progress,
+                        choices: map_choices(&activity.choices),
+                        reward_credits: activity.reward.credits,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Self {
+            screen: Screen::from_location(snapshot.location.kind),
+            credits: interaction.map(|interaction| interaction.credits),
+            player_name: interaction
+                .and_then(|interaction| interaction.player.as_ref())
+                .map(|player| player.name.clone()),
+            dialogue: interaction
+                .and_then(|interaction| interaction.dialogue.as_ref())
+                .map(map_dialogue),
+            activities,
+            market: interaction
+                .and_then(|interaction| interaction.market.as_ref())
+                .map(map_market),
+        }
+    }
+
+    /// Ядро не прислало ни одной активности.
+    ///
+    /// Экран обязан показать явное пустое состояние; подставлять демо-карточку
+    /// нельзя — игрок будет уверен, что активность существует.
+    pub fn empty_activities(&self) -> bool {
+        self.activities.is_empty()
+    }
+
+    pub fn activity(&self, activity_id: &str) -> Option<&ActivityView> {
+        self.activities
+            .iter()
+            .find(|activity| activity.id == activity_id)
+    }
+
+    /// Найти предложенную реплику по id.
+    ///
+    /// Возвращает только те реплики, которые пришли от ядра: выдуманный id
+    /// не должен превращаться в кнопку.
+    pub fn choice(&self, choice_id: &str) -> Option<&ChoiceView> {
+        self.dialogue
+            .as_ref()
+            .and_then(|dialogue| {
+                dialogue
+                    .choices
+                    .iter()
+                    .find(|choice| choice.id == choice_id)
+            })
+            .or_else(|| {
+                self.activities.iter().find_map(|activity| {
+                    activity
+                        .choices
+                        .iter()
+                        .find(|choice| choice.id == choice_id)
+                })
+            })
+    }
+}
+
+fn map_choices(choices: &[oncraft_protocol::RenderChoice]) -> Vec<ChoiceView> {
+    choices
+        .iter()
+        .map(|choice| ChoiceView {
+            id: choice.id.clone(),
+            text: choice.text.clone(),
+            enabled: choice.enabled,
+        })
+        .collect()
+}
+
+fn map_dialogue(dialogue: &RenderDialogue) -> DialogueView {
+    DialogueView {
+        session_id: dialogue.session_id.clone(),
+        dialogue_id: dialogue.dialogue_id.clone(),
+        title: dialogue.title.clone(),
+        speaker: dialogue.speaker.clone(),
+        body: dialogue.body.clone(),
+        image_id: dialogue.image_id.clone(),
+        choices: map_choices(&dialogue.choices),
+        terminal: dialogue.terminal,
+    }
+}
+
+fn map_market(market: &RenderMarket) -> MarketView {
+    MarketView {
+        offers: market.offers.iter().map(map_offer).collect(),
+    }
+}
+
+fn map_offer(offer: &RenderMarketOffer) -> OfferView {
+    OfferView {
+        template_id: offer.template_id.clone(),
+        kind: offer.kind.clone(),
+        price: offer.price,
+        owned_count: offer.owned_count,
+        can_buy: offer.can_buy,
+        stock: offer.stock,
+        sell_price: offer.sell_price,
+        sellable_instance_ids: offer.sellable_instance_ids.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oncraft_protocol::{decode_server_line, RenderServerMessage};
+
+    fn snapshot_from(json: &str) -> RenderSnapshot {
+        match decode_server_line(json).unwrap() {
+            RenderServerMessage::Snapshot(snapshot) => snapshot,
+            other => panic!("expected snapshot, got {other:?}"),
+        }
+    }
+
+    fn fixture() -> RenderSnapshot {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/snapshot-v1.json");
+        let text = std::fs::read_to_string(path).unwrap();
+        snapshot_from(text.trim_end())
+    }
+
+    #[test]
+    fn fixture_shows_space_with_its_one_activity() {
+        let model = PresentationModel::from_snapshot(&fixture());
+        assert_eq!(Screen::Space, model.screen);
+        assert_eq!(Some(1000), model.credits);
+        assert_eq!(Some("Ranger".to_string()), model.player_name);
+        assert!(model.dialogue.is_none());
+        assert!(!model.empty_activities());
+        assert_eq!(1, model.activities.len());
+        let activity = &model.activities[0];
+        assert_eq!("mechanics_showcase", activity.id);
+        assert_eq!(RenderActivityStatus::Active, activity.status);
+    }
+
+    #[test]
+    fn no_interaction_does_not_fabricate_dialogue_or_activities() {
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":1,"tick":0,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[]
+            }"#,
+        );
+        let model = PresentationModel::from_snapshot(&snapshot);
+        assert_eq!(Screen::Space, model.screen);
+        assert!(model.credits.is_none());
+        assert!(model.dialogue.is_none());
+        assert!(model.market.is_none());
+        assert!(model.empty_activities());
+        assert!(model.choice("anything").is_none());
+    }
+
+    #[test]
+    fn planet_and_facility_map_to_their_screens() {
+        let planet = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":2,"tick":10,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[],
+                "location":{"kind":"PLANET","systemId":"sol","planetId":"earth"}
+            }"#,
+        );
+        assert_eq!(
+            Screen::Planet,
+            PresentationModel::from_snapshot(&planet).screen
+        );
+
+        let facility = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":3,"tick":20,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[],
+                "location":{"kind":"FACILITY","systemId":"sol","facilityId":"earth_spaceport"}
+            }"#,
+        );
+        assert_eq!(
+            Screen::Facility,
+            PresentationModel::from_snapshot(&facility).screen
+        );
+    }
+
+    #[test]
+    fn dialogue_choices_are_the_ones_the_core_sent() {
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":4,"tick":30,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[],
+                "location":{"kind":"FACILITY","systemId":"sol","facilityId":"earth_spaceport"},
+                "interaction":{"credits":10,
+                    "dialogue":{"sessionId":"s1","dialogueId":"d1","npcId":"npc",
+                        "title":"Диспетчер","speaker":"Диспетчер","body":"Привет",
+                        "choices":[{"id":"accept","text":"Принять","enabled":true},
+                                   {"id":"later","text":"Позже","enabled":false}],
+                        "terminal":false}}
+            }"#,
+        );
+        let model = PresentationModel::from_snapshot(&snapshot);
+        let dialogue = model.dialogue.as_ref().unwrap();
+        assert_eq!(2, dialogue.choices.len());
+        assert!(!dialogue.terminal);
+        assert_eq!(
+            Some("Принять"),
+            model.choice("accept").map(|c| c.text.as_str())
+        );
+        assert!(!model.choice("later").unwrap().enabled);
+        assert!(
+            model.choice("invented").is_none(),
+            "a choice id that the core never sent must not become a button"
+        );
+    }
+
+    #[test]
+    fn market_and_empty_activities_are_reported_as_is() {
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":5,"tick":40,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[],
+                "location":{"kind":"FACILITY","systemId":"sol","facilityId":"earth_spaceport"},
+                "interaction":{"credits":500,"activities":[],
+                    "market":{"offers":[{"templateId":"laser_mk1","kind":"module",
+                        "price":120,"ownedCount":1,"canBuy":true,"stock":3,
+                        "sellPrice":60,"sellableInstanceIds":["inst-1"]}]}}
+            }"#,
+        );
+        let model = PresentationModel::from_snapshot(&snapshot);
+        assert_eq!(Screen::Facility, model.screen);
+        assert!(
+            model.empty_activities(),
+            "empty list means an explicit empty state"
+        );
+        let market = model.market.as_ref().unwrap();
+        assert_eq!(1, market.offers.len());
+        let offer = &market.offers[0];
+        assert_eq!("laser_mk1", offer.template_id);
+        assert!(offer.can_buy);
+        assert_eq!(Some(3), offer.stock);
+        assert_eq!(vec!["inst-1".to_string()], offer.sellable_instance_ids);
+        assert!(model.choice("accept").is_none());
+    }
+
+    #[test]
+    fn activity_status_and_reward_are_mapped_verbatim() {
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":6,"tick":50,"systemId":"sol",
+                "worldPhase":"PLANNING","ships":[],"bodies":[],
+                "interaction":{"credits":0,"activities":[
+                    {"activityId":"a1","title":"Сдать груз","status":"READY_TO_TURN_IN",
+                     "readyToTurnIn":true,"canTurnIn":true,"progress":100,
+                     "reward":{"credits":250},
+                     "choices":[{"id":"turn-in","text":"Сдать"}]}
+                ]}
+            }"#,
+        );
+        let activity = &PresentationModel::from_snapshot(&snapshot).activities[0];
+        assert_eq!(RenderActivityStatus::ReadyToTurnIn, activity.status);
+        assert!(activity.ready_to_turn_in);
+        assert!(activity.can_turn_in);
+        assert_eq!(100, activity.progress);
+        assert_eq!(250, activity.reward_credits);
+        assert!(
+            activity.choices[0].enabled,
+            "default enabled=true as in the contract"
+        );
+    }
+}

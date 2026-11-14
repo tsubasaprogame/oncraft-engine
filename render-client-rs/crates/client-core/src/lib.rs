@@ -13,15 +13,21 @@
 
 pub mod camera;
 pub mod capabilities;
+pub mod commands;
 pub mod frame;
 pub mod interpolation;
+pub mod presentation;
 pub mod runtime;
 
 pub use camera::{CameraView, OrbitCamera};
 pub use capabilities::BackendCapabilities;
+pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};
 pub use frame::{
     prepare_frame, CullingMode, FrameInput, FrameTimings, PreparedFrame, PreparedShip,
     SubmissionMode, ViewDescription,
 };
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
+pub use presentation::{
+    ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel, Screen,
+};
 pub use runtime::{ClientRuntime, RuntimeEvent};

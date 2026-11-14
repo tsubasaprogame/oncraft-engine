@@ -12,13 +12,18 @@
 //! поколений старая дельта с тем же номером применилась бы к новому
 //! состоянию — и картинка тихо разъехалась бы. Поэтому каждая смена
 //! соединения увеличивает `generation`, а сообщение из старой генерации
-//! отбрасывается.
+//! отбрасывается. Поколение и очередь команд живут в [`CommandRuntime`]:
+//! это единственное место, где выдаются id и снимаются подтверждения.
 
-use std::collections::VecDeque;
+use oncraft_protocol::{
+    CommandAck, RenderCommand, RenderCommandKind, RenderServerMessage, RenderSnapshotDelta,
+};
 
-use oncraft_protocol::{RenderCommand, RenderServerMessage, RenderSnapshotDelta};
-
+use crate::commands::{CommandRuntime, SubmitError};
 use crate::interpolation::SnapshotState;
+
+/// Совместимый псевдоним: предел очереди тот же, что у `CommandGate` моста.
+pub const MAX_PENDING_ACKS: usize = crate::commands::MAX_PENDING_COMMANDS;
 
 /// Что произошло при разборе сообщения.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,23 +36,18 @@ pub enum RuntimeEvent {
     DeltaRejected { base: i64, expected: i64 },
     /// Подтверждение команды.
     Acknowledged { command_id: String, accepted: bool },
+    /// ACK на команду, которой нет в ожидании: повтор или чужое соединение.
+    AckUnknown { command_id: String },
     /// Сервер сообщил об ошибке протокола.
     ProtocolError { code: String, message: String },
 }
-
-/// Предел ожидающих подтверждения команд.
-///
-/// То же значение, что у `CommandGate` в мосте: очередь не должна расти
-/// бесконечно, если сервер перестал отвечать.
-pub const MAX_PENDING_ACKS: usize = 1024;
 
 /// Состояние клиента, не зависящее от транспорта.
 #[derive(Debug)]
 pub struct ClientRuntime {
     state: Option<SnapshotState>,
     previous: Option<SnapshotState>,
-    generation: u64,
-    pending: VecDeque<String>,
+    commands: CommandRuntime,
 }
 
 impl Default for ClientRuntime {
@@ -61,8 +61,7 @@ impl ClientRuntime {
         Self {
             state: None,
             previous: None,
-            generation: 0,
-            pending: VecDeque::new(),
+            commands: CommandRuntime::new(),
         }
     }
 
@@ -78,12 +77,12 @@ impl ClientRuntime {
 
     /// Номер поколения соединения.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.commands.generation()
     }
 
     /// Сколько команд ждёт подтверждения.
     pub fn pending_count(&self) -> usize {
-        self.pending.len()
+        self.commands.pending_count()
     }
 
     /// Начать новое соединение.
@@ -92,8 +91,34 @@ impl ClientRuntime {
     /// первый снапшот нового соединения. Сбрасывается только ожидание
     /// подтверждений — старые команды к новому соединению не относятся.
     pub fn begin_connection(&mut self) {
-        self.generation += 1;
-        self.pending.clear();
+        self.commands.begin_connection();
+    }
+
+    /// Создать команду с уникальным id и поставить её в ожидание.
+    pub fn issue_command(
+        &mut self,
+        kind: RenderCommandKind,
+        now_ms: u64,
+    ) -> Result<RenderCommand, SubmitError> {
+        self.commands.issue(kind, now_ms)
+    }
+
+    /// Поставить в ожидание уже собранную команду.
+    pub fn register_command(
+        &mut self,
+        command: &RenderCommand,
+        now_ms: u64,
+    ) -> Result<(), SubmitError> {
+        self.commands.register(command, now_ms)
+    }
+
+    /// Снять истёкшие ожидания. Возвращает id в стабильном порядке.
+    pub fn expire_commands(&mut self, now_ms: u64, timeout_ms: u64) -> Vec<String> {
+        self.commands
+            .expire(now_ms, timeout_ms)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// Разобрать серверное сообщение.
@@ -109,18 +134,24 @@ impl ClientRuntime {
                 event
             }
             RenderServerMessage::SnapshotDelta(delta) => self.apply_delta(&delta),
-            RenderServerMessage::CommandAck(ack) => {
-                self.pending.retain(|id| id != &ack.command_id);
-                RuntimeEvent::Acknowledged {
-                    command_id: ack.command_id,
-                    accepted: ack.accepted,
-                }
-            }
+            RenderServerMessage::CommandAck(ack) => self.acknowledge(&ack),
             RenderServerMessage::ProtocolError(error) => RuntimeEvent::ProtocolError {
                 // Код уже строка на проводе: `Debug` добавил бы кавычки
                 // и превратил бы `INVALID_MESSAGE` в `"INVALID_MESSAGE"`.
                 code: error.code,
                 message: error.message,
+            },
+        }
+    }
+
+    fn acknowledge(&mut self, ack: &CommandAck) -> RuntimeEvent {
+        match self.commands.acknowledge(&ack.command_id) {
+            Some(_) => RuntimeEvent::Acknowledged {
+                command_id: ack.command_id.clone(),
+                accepted: ack.accepted,
+            },
+            None => RuntimeEvent::AckUnknown {
+                command_id: ack.command_id.clone(),
             },
         }
     }
@@ -144,17 +175,5 @@ impl ClientRuntime {
                 expected,
             }
         }
-    }
-
-    /// Зарегистрировать отправляемую команду.
-    ///
-    /// Возвращает `false`, если очередь уже заполнена: команду нельзя
-    /// отправлять, иначе её подтверждение никогда не поместится в очередь.
-    pub fn register_command(&mut self, command: &RenderCommand) -> bool {
-        if self.pending.len() >= MAX_PENDING_ACKS {
-            return false;
-        }
-        self.pending.push_back(command.command_id.clone());
-        true
     }
 }

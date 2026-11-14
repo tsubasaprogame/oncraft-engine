@@ -30,6 +30,8 @@ pub struct Args {
     pub connect_seconds: Option<u64>,
     /// Остановиться после N полученных сообщений.
     pub frames: Option<u64>,
+    /// Напечатать модель представления: экран, диалог, активности, рынок.
+    pub presentation: bool,
 }
 
 impl Default for Args {
@@ -41,6 +43,7 @@ impl Default for Args {
             dump_snapshot: None,
             connect_seconds: None,
             frames: None,
+            presentation: false,
         }
     }
 }
@@ -79,6 +82,7 @@ Options:
   --dump-snapshot <FILE>   write the last full snapshot as JSON
   --connect-seconds <N>    stop after N seconds of connection time
   --frames <N>             stop after N received messages
+  --presentation           print the derived screen, dialogue, activities and market
   -h, --help               show this help
 
 Exit codes: 0 — a snapshot was received and parsed; 2 — failure.
@@ -110,6 +114,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 parsed.connect_seconds = Some(parse_positive(&mut iter, &flag)?);
             }
             "--frames" => parsed.frames = Some(parse_positive(&mut iter, &flag)?),
+            "--presentation" => parsed.presentation = true,
             other => return Err(CliError::UnknownFlag(other.to_string())),
         }
     }
@@ -189,6 +194,17 @@ mod tests {
         assert_eq!(Some(7), args.frames);
         assert_eq!(Some(PathBuf::from("in.json")), args.snapshot);
         assert_eq!(Some(PathBuf::from("out.json")), args.dump_snapshot);
+        assert!(!args.presentation);
+    }
+
+    #[test]
+    fn presentation_flag_is_a_switch_not_a_value() {
+        let args = run_args(&["--presentation"]);
+        assert!(args.presentation);
+        assert_eq!(
+            CliError::MissingValue("--port".to_string()),
+            parse_args(&["--presentation", "--port"]).unwrap_err()
+        );
     }
 
     #[test]

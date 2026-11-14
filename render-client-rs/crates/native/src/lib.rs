@@ -14,8 +14,8 @@ pub mod cli;
 pub mod render_loop;
 
 pub use bridge::{
-    read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary, NativeSession,
-    PlayerSummary, SendError, CONNECT_TIMEOUT,
+    read_snapshot, read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary,
+    NativeSession, PlayerSummary, SendError, CONNECT_TIMEOUT,
 };
 pub use cli::{parse, Args, CliAction, CliError, USAGE};
 pub use render_loop::{camera_following_player, frame_for, visual_ships};

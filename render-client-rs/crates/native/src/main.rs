@@ -2,9 +2,10 @@
 
 use std::time::{Duration, Instant};
 
+use oncraft_client_core::PresentationModel;
 use oncraft_native::bridge::{write_snapshot_file, BridgeSummary, NativeSession, CONNECT_TIMEOUT};
 use oncraft_native::cli::{self, Args, CliAction, USAGE};
-use oncraft_protocol::{RenderLocationKind, RenderWorldPhase};
+use oncraft_protocol::{RenderActivityStatus, RenderLocationKind, RenderWorldPhase};
 
 /// Пауза между попытками переподключения.
 const RECONNECT_DELAY: Duration = Duration::from_millis(250);
@@ -35,9 +36,12 @@ fn run() -> i32 {
 
 fn run_with(args: Args) -> i32 {
     if let Some(path) = &args.snapshot {
-        return match oncraft_native::read_snapshot_file(path) {
-            Ok(summary) => {
-                print_summary("snapshot", &summary);
+        return match oncraft_native::read_snapshot(path) {
+            Ok(snapshot) => {
+                print_summary("snapshot", &BridgeSummary::from_snapshot(&snapshot));
+                if args.presentation {
+                    print_presentation(&PresentationModel::from_snapshot(&snapshot));
+                }
                 0
             }
             Err(error) => {
@@ -116,6 +120,12 @@ fn finish(session: &NativeSession, args: &Args) -> i32 {
         session.generation()
     );
 
+    if args.presentation {
+        if let Some(state) = session.snapshot() {
+            print_presentation(&PresentationModel::from_state(&state));
+        }
+    }
+
     if let Some(path) = &args.dump_snapshot {
         let Some(state) = session.snapshot() else {
             eprintln!("no snapshot to dump");
@@ -161,6 +171,55 @@ fn print_summary(label: &str, summary: &BridgeSummary) {
             "  player: id={} name={name} hull={}/{} pos=({:.1}, {:.1})",
             player.id, player.hull_hp, player.max_hull_hp, player.position_x, player.position_y
         );
+    }
+}
+
+fn print_presentation(model: &PresentationModel) {
+    let credits = model
+        .credits
+        .map(|credits| credits.to_string())
+        .unwrap_or_else(|| "n/a".to_string());
+    let player = model.player_name.as_deref().unwrap_or("n/a");
+    println!(
+        "presentation: screen={} credits={credits} player={player} activities={} empty_activities={}",
+        model.screen.name(),
+        model.activities.len(),
+        model.empty_activities()
+    );
+    if let Some(dialogue) = &model.dialogue {
+        println!(
+            "  dialogue: \"{}\" speaker={} choices={} terminal={}",
+            dialogue.title,
+            dialogue.speaker,
+            dialogue.choices.len(),
+            dialogue.terminal
+        );
+    }
+    for activity in &model.activities {
+        println!(
+            "  activity: id={} status={} can_accept={} can_turn_in={} progress={}",
+            activity.id,
+            status_name(activity.status),
+            activity.can_accept,
+            activity.can_turn_in,
+            activity.progress
+        );
+    }
+    if let Some(market) = &model.market {
+        let buyable = market.offers.iter().filter(|offer| offer.can_buy).count();
+        println!(
+            "  market: offers={} buyable={}",
+            market.offers.len(),
+            buyable
+        );
+    }
+}
+
+fn status_name(status: RenderActivityStatus) -> &'static str {
+    match status {
+        RenderActivityStatus::Available => "AVAILABLE",
+        RenderActivityStatus::Active => "ACTIVE",
+        RenderActivityStatus::ReadyToTurnIn => "READY_TO_TURN_IN",
     }
 }
 

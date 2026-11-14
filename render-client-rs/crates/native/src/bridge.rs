@@ -28,10 +28,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use oncraft_client_core::commands::SubmitError;
 use oncraft_client_core::runtime::{ClientRuntime, RuntimeEvent};
 use oncraft_client_core::SnapshotState;
 use oncraft_protocol::{
-    decode_server_line, encode_command_line, JsonLinesDecoder, RenderCommand, RenderCommandKind,
+    decode_server_line, encode_command_line, JsonLinesDecoder, RenderCommandKind,
     RenderLocationKind, RenderMessageType, RenderServerMessage, RenderSnapshot, RenderWorldPhase,
 };
 
@@ -47,6 +48,8 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub enum SendError {
     /// Очередь подтверждений заполнена: отправлять нельзя.
     PendingQueueFull,
+    /// Команда отклонена очередью (например, повтор id).
+    Rejected(String),
     /// Команду не удалось сериализовать.
     Encoding(String),
     /// Сокет закрылся.
@@ -57,6 +60,7 @@ impl std::fmt::Display for SendError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PendingQueueFull => write!(f, "pending acknowledgement queue is full"),
+            Self::Rejected(detail) => write!(f, "command rejected: {detail}"),
             Self::Encoding(detail) => write!(f, "command encoding failed: {detail}"),
             Self::Io(error) => write!(f, "write failed: {error}"),
         }
@@ -177,9 +181,20 @@ impl NativeSession {
             writer: stream,
             reader: Some(reader),
             generation: self.generation,
-            next_command: 0,
         })
     }
+}
+
+/// Клиентское время для таймаута ACK.
+///
+/// Это не игровое время: симуляция и реплей его не видят. Задача одна —
+/// отличить «команда ждёт секунду» от «команда ждёт минуту».
+fn now_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn resolve(host: &str, port: u16) -> io::Result<SocketAddr> {
@@ -195,7 +210,6 @@ pub struct BridgeClient {
     writer: TcpStream,
     reader: Option<JoinHandle<()>>,
     generation: u64,
-    next_command: u64,
 }
 
 impl BridgeClient {
@@ -235,13 +249,13 @@ impl BridgeClient {
     /// Идентификатор включает поколение: после переподключения ACK старого
     /// соединения не совпадёт с новой командой.
     pub fn send(&mut self, kind: RenderCommandKind) -> Result<String, SendError> {
-        let command_id = format!("{}-{}", self.generation, self.next_command);
-        self.next_command += 1;
-        let command = RenderCommand::new(command_id.clone(), kind);
-
-        if !lock(&self.shared.runtime).register_command(&command) {
-            return Err(SendError::PendingQueueFull);
-        }
+        let command = lock(&self.shared.runtime)
+            .issue_command(kind, now_ms())
+            .map_err(|error| match error {
+                SubmitError::QueueFull => SendError::PendingQueueFull,
+                SubmitError::DuplicateId => SendError::Rejected(error.to_string()),
+            })?;
+        let command_id = command.command_id.clone();
 
         let line = encode_command_line(&command)?;
         self.writer
@@ -377,8 +391,8 @@ impl BridgeSummary {
     }
 }
 
-/// Разобрать сохранённый снапшот (флаг `--snapshot`).
-pub fn read_snapshot_file(path: &std::path::Path) -> Result<BridgeSummary, String> {
+/// Разобрать сохранённый снапшот в полный контракт (флаг `--snapshot`).
+pub fn read_snapshot(path: &std::path::Path) -> Result<RenderSnapshot, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
     let line = text.trim_end_matches(['\r', '\n']);
@@ -399,7 +413,7 @@ pub fn read_snapshot_file(path: &std::path::Path) -> Result<BridgeSummary, Strin
     }
 
     match decode_server_line(line) {
-        Ok(RenderServerMessage::Snapshot(snapshot)) => Ok(BridgeSummary::from_snapshot(&snapshot)),
+        Ok(RenderServerMessage::Snapshot(snapshot)) => Ok(snapshot),
         Ok(other) => Err(format!(
             "{} holds {:?}, expected SNAPSHOT",
             path.display(),
@@ -410,6 +424,11 @@ pub fn read_snapshot_file(path: &std::path::Path) -> Result<BridgeSummary, Strin
             path.display()
         )),
     }
+}
+
+/// Разобрать сохранённый снапшот в краткую сводку.
+pub fn read_snapshot_file(path: &std::path::Path) -> Result<BridgeSummary, String> {
+    read_snapshot(path).map(|snapshot| BridgeSummary::from_snapshot(&snapshot))
 }
 
 fn message_kind(message: &RenderServerMessage) -> RenderMessageType {

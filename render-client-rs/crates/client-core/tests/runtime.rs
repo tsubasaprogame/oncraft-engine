@@ -187,7 +187,9 @@ fn delta_removes_and_adds_ships() {
 fn reconnect_starts_a_new_generation_and_drops_pending() {
     let mut runtime = ClientRuntime::new();
     runtime.accept(RenderServerMessage::Snapshot(snapshot(1, vec![])));
-    runtime.register_command(&RenderCommand::new("c1", RenderCommandKind::StartTurn));
+    runtime
+        .register_command(&RenderCommand::new("c1", RenderCommandKind::StartTurn), 0)
+        .unwrap();
     assert_eq!(1, runtime.pending_count());
 
     runtime.begin_connection();
@@ -201,10 +203,29 @@ fn reconnect_starts_a_new_generation_and_drops_pending() {
 }
 
 #[test]
+fn issued_commands_are_unique_and_generation_prefixed() {
+    let mut runtime = ClientRuntime::new();
+    runtime.begin_connection();
+    let first = runtime
+        .issue_command(RenderCommandKind::StartTurn, 100)
+        .unwrap();
+    let second = runtime
+        .issue_command(RenderCommandKind::EndCombat, 100)
+        .unwrap();
+    assert_eq!("1-0", first.command_id);
+    assert_eq!("1-1", second.command_id);
+    assert_eq!(2, runtime.pending_count());
+}
+
+#[test]
 fn ack_removes_the_command_from_pending() {
     let mut runtime = ClientRuntime::new();
-    runtime.register_command(&RenderCommand::new("c1", RenderCommandKind::StartTurn));
-    runtime.register_command(&RenderCommand::new("c2", RenderCommandKind::StartTurn));
+    runtime
+        .register_command(&RenderCommand::new("c1", RenderCommandKind::StartTurn), 0)
+        .unwrap();
+    runtime
+        .register_command(&RenderCommand::new("c2", RenderCommandKind::StartTurn), 0)
+        .unwrap();
 
     let event = runtime.accept(RenderServerMessage::CommandAck(CommandAck {
         schema_version: 1,
@@ -226,24 +247,66 @@ fn ack_removes_the_command_from_pending() {
 }
 
 #[test]
+fn ack_for_an_unknown_command_is_not_a_confirmation() {
+    let mut runtime = ClientRuntime::new();
+
+    let event = runtime.accept(RenderServerMessage::CommandAck(CommandAck {
+        schema_version: 1,
+        command_id: "never-sent".to_string(),
+        accepted: true,
+        code: None,
+        message: None,
+        r#type: RenderMessageType::CommandAck,
+    }));
+
+    assert_eq!(
+        RuntimeEvent::AckUnknown {
+            command_id: "never-sent".to_string()
+        },
+        event,
+        "ACK на неизвестную команду не должен выглядеть как успех"
+    );
+    assert_eq!(0, runtime.pending_count());
+}
+
+#[test]
+fn expired_commands_are_reported_and_removed() {
+    let mut runtime = ClientRuntime::new();
+    let command = runtime
+        .issue_command(RenderCommandKind::StartTurn, 1_000)
+        .unwrap();
+
+    assert!(runtime.expire_commands(1_500, 1_000).is_empty());
+    assert_eq!(
+        vec![command.command_id],
+        runtime.expire_commands(2_000, 1_000)
+    );
+    assert_eq!(0, runtime.pending_count());
+}
+
+#[test]
 fn pending_queue_is_bounded() {
     let mut runtime = ClientRuntime::new();
 
     for index in 0..MAX_PENDING_ACKS {
         assert!(
-            runtime.register_command(&RenderCommand::new(
-                format!("c{index}"),
-                RenderCommandKind::StartTurn
-            )),
+            runtime
+                .register_command(
+                    &RenderCommand::new(format!("c{index}"), RenderCommandKind::StartTurn),
+                    0
+                )
+                .is_ok(),
             "команда {index} должна поместиться"
         );
     }
 
     assert!(
-        !runtime.register_command(&RenderCommand::new(
-            "overflow".to_string(),
-            RenderCommandKind::StartTurn
-        )),
+        runtime
+            .register_command(
+                &RenderCommand::new("overflow".to_string(), RenderCommandKind::StartTurn),
+                0
+            )
+            .is_err(),
         "сверх предела команда не регистрируется: её подтверждение некуда положить"
     );
     assert_eq!(MAX_PENDING_ACKS, runtime.pending_count());

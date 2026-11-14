@@ -276,3 +276,56 @@ fixture-тесты читают файлы из `render-client-rs/fixtures/`.
 - GPU-таймеры не подключены: `gpu_pass_ms` пуст, а не заполнен нулями.
 - `compare`-код и upscale отсутствуют; `ViewDescription.render_size` уже
   отделён от `display_size`, чтобы не менять контракт позже.
+
+## 10. Task 6: команды и модель представления (CPU-часть)
+
+### 10.1. `CommandRuntime` — единственный источник команд
+
+`client-core::commands` выдаёт id вида `<generation>-<sequence>`, поэтому
+ACK старого соединения не может подтвердить команду нового. Очередь
+ограничена `MAX_PENDING_COMMANDS = 1024`, повторный id отклоняется:
+два одинаковых id делают ACK неоднозначным.
+
+`ClientRuntime` больше не хранит очередь сам — он делегирует её
+`CommandRuntime`. `issue_command(kind, now_ms)` создаёт и регистрирует
+команду одним вызовом; `expire_commands(now_ms, timeout_ms)` снимает
+просроченные. Время передаёт вызывающий: тест проверяет истечение без
+`sleep`, а игровая симуляция эти часы не видит.
+
+ACK на неизвестную команду даёт отдельное событие `AckUnknown`, а не
+«успех»: UI не должен показывать подтверждение тому, чего он не отправлял.
+`native::BridgeClient::send` переведён на `issue_command`.
+
+### 10.2. `PresentationModel` — что показывать
+
+`client-core::presentation` выводит из снапшота:
+
+- экран `SPACE/PLANET/FACILITY` из `location.kind`;
+- диалог с репликами ровно в том виде, в каком их прислало ядро;
+- активности со статусом, прогрессом и наградами;
+- рынок с офферами и продаваемыми экземплярами;
+- `empty_activities()` — явный признак пустого списка.
+
+Выдуманный `choiceId` возвращает `None`: UI не создаёт кнопку, которой
+не было в снапшоте. Пустой список активностей не подменяется демо-карточкой —
+макет не протекает в живой клиент.
+
+CLI получил `--presentation`: печатает модель и для файла (`--snapshot`),
+и для живого моста.
+
+### 10.3. Проверено
+
+120 тестов в workspace (client-core 43, native 17, protocol 29,
+wgpu-renderer 32), clippy `-D warnings` и `fmt --check` чистые.
+Живой прогон против `:render-bridge` напечатал
+`screen=SPACE credits=1000 player=Ranger activities=1 empty_activities=false`
+и активность `mechanics_showcase` со статусом `ACTIVE`. Мост остановлен,
+порт 4747 закрыт.
+
+### 10.4. Что осталось
+
+- winit-shell (`native/window.rs`), ввод и `native/audio.rs`;
+- текстовые оверлеи (`wgpu-renderer/overlay.rs`, `text.rs`) — нужен
+  atlas шрифта и проверка русского текста;
+- живые сценарии `live_commands.py` / `live_interactions.py` — Python
+  на машине отсутствует, а окно требует GPU-приёмки в песочнице.
