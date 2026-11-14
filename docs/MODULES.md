@@ -50,7 +50,7 @@
 | `:blueprint-engine` | Спавн по blueprints, loot и asset defaults |
 | `:galaxy-engine` | Маршруты, прыжки, топливо и состояние галактики |
 | `:player-engine` | Изменение и восстановление `PlayerState` |
-| `:multiplayer-engine` | TCP-транспорт коопа: `TcpCoopHost`, `TcpCoopClient` поверх общего контракта |
+| `:multiplayer-engine` | TCP-транспорт канала сервер ↔ клиент: `TcpCoopHost`, `TcpCoopClient`. UDP-канал между игроками — зарезервирован, не реализован |
 | `:dialogue-engine` | Dialogue sessions, условия и реестр диалогов |
 | `:world-engine` | Persistent instances, LOD, агрегатная симуляция и NPC world logic |
 | `:reputation-engine` | Правила изменения и затухания репутации |
@@ -102,6 +102,8 @@ Core → Content → Registry → Domain → Player → Session → Root
 
 Render TCP не относится к `:multiplayer-engine`: это локальный транспорт между ядром и визуальным клиентом.
 Кооп `:multiplayer-engine` — другой канал: действия между игроками, а не кадры.
+Внутри коопа тоже два канала: TCP от сервера к клиенту (приказы, состояние)
+и UDP между игроками в матче (позиции, ввод). UDP пока не реализован.
 
 ## Направление зависимостей
 
