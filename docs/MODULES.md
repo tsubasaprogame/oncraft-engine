@@ -97,7 +97,7 @@ Core → Content → Registry → Domain → Player → Session → Root
 | `:audio-openal` | OpenAL backend, audio thread, source pool и PCM-декодеры |
 | `:render-api` | Версионированные DTO, JSON Lines protocol primitives и дельта-снапшоты |
 | `:render-bridge` | Headless GameLoop, command gate, snapshot mapper и loopback TCP server |
-| `:render-client` | Разбор снапшотов и дельт на стороне клиента |
+| `:render-snapshot-client` | Разбор снапшотов и дельт на стороне клиента |
 | `:render-lwjgl` | Отдельный GLFW/OpenGL-клиент, interpolation, камера и benchmark |
 
 Render TCP не относится к `:multiplayer-engine`: это локальный транспорт между ядром и визуальным клиентом.

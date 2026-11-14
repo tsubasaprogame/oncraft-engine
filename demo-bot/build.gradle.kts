@@ -34,7 +34,7 @@ tasks.jacocoTestCoverageVerification {
 tasks.check { dependsOn(tasks.jacocoTestReport, tasks.jacocoTestCoverageVerification) }
 
 dependencies {
-    implementation(project(":render-client"))
+    implementation(project(":render-snapshot-client"))
     testImplementation(libs.kotlin.test)
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

@@ -41,7 +41,7 @@
 - После проверок остановить только созданные сценарием процессы, выполнить `./gradlew.bat --stop`, проверить `jps -l`, порты и отсутствие native/Node/browser test processes.
 - Визуальные claims подтверждать просмотром кадров: geometry, depth, blending, русский текст, resize, sky seam, ghosting, disocclusion, UI и temporal stability.
 - Не трогать параллельные UI-изменения и чужие worktrees. Визуальный эталон UI — `ui-web/prototypes/city-command-center-v8.html`.
-- Перед каждым коммитом stage только файлы задачи, запустить узкие проверки и `git diff --check`; начиная с Task 3 также `cargo fmt --manifest-path render-client/Cargo.toml --all -- --check`. `target/`, WASM output, saves, reports, SDK binaries и кэши в Git не добавлять.
+- Перед каждым коммитом stage только файлы задачи, запустить узкие проверки и `git diff --check`; начиная с Task 3 также `cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check`. `target/`, WASM output, saves, reports, SDK binaries и кэши в Git не добавлять.
 
 ---
 
@@ -97,7 +97,7 @@ reference/fallback до завершения Task 7, Task 8 и финально�
 - `oncraft-wgpu-renderer` — единственный crate с обычной зависимостью `wgpu`; владеет device/queue, surfaces, pipelines, WGSL, GPU resources и passes.
 - `oncraft-native` — TCP, winit window/input, native audio, CLI, backend selection и process lifecycle.
 - `oncraft-web` — WebSocket, canvas, browser input/audio, WASM startup и WebGPU/WebGL2 selection.
-- `render-client/web-shell` — статический HTML/Vite launcher и Node runtime server; игрового или renderer-кода на TypeScript нет.
+- `render-client-rs/web-shell` — статический HTML/Vite launcher и Node runtime server; игрового или renderer-кода на TypeScript нет.
 - `tools/render_scenes/*.json`, `tools/render_assets/*` — общие deterministic stress inputs и offline asset build для reference и Rust-клиентов.
 - `docs/render-backends.md`, `docs/render-technologies.md`, `docs/render-content.md` — только фактически реализованные capabilities, fallback-и, команды и ограничения.
 
@@ -135,8 +135,14 @@ reference/fallback до завершения Task 7, Task 8 и финально�
 
 ## 4. File structure и границы crate-ов
 
+Имя workspace-каталога — `render-client-rs`, а не `render-client`: путь `render-client/`
+уже занят Kotlin-модулем `:render-snapshot-client` (разбор снапшотов на клиенте).
+Два дерева с одним именем нельзя держать рядом: Gradle подхватывает каталоги
+при сканировании, а `cargo` — по `Cargo.toml`, и первый же `git clean` или
+`cargo build` в чужом каталоге путает результат.
+
 ```text
-render-client/
+render-client-rs/
   Cargo.toml                    # workspace и общие pinned dependencies
   Cargo.lock                    # воспроизводимое dependency resolution
   rust-toolchain.toml           # stable + wasm32-unknown-unknown
@@ -526,11 +532,11 @@ git commit -m "test(render): add cross-client benchmark contract"
 
 **Files:**
 - Create: `docs/superpowers/specs/2026-11-10-rust-wgpu-client-design.md`
-- Create: `render-client/Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`
-- Create: `render-client/crates/protocol/Cargo.toml`
-- Create: `render-client/crates/protocol/src/lib.rs`, `messages.rs`, `json_lines.rs`, `error.rs`
-- Create: `render-client/crates/protocol/tests/schema_v1.rs`, `json_lines.rs`
-- Create: `render-client/fixtures/snapshot-v1.json`, `command-v1.json`, `command-ack-v1.json`, `protocol-error-v1.json`
+- Create: `render-client-rs/Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`
+- Create: `render-client-rs/crates/protocol/Cargo.toml`
+- Create: `render-client-rs/crates/protocol/src/lib.rs`, `messages.rs`, `json_lines.rs`, `error.rs`
+- Create: `render-client-rs/crates/protocol/tests/schema_v1.rs`, `json_lines.rs`
+- Create: `render-client-rs/fixtures/snapshot-v1.json`, `command-v1.json`, `command-ack-v1.json`, `protocol-error-v1.json`
 - Modify: `.gitignore`, `docs/render-backends.md`, `docs/INDEX.md`
 
 **Interfaces:**
@@ -563,7 +569,7 @@ The design records the five-crate dependency rule, two packages, native backend 
 - [ ] **Step 2: Confirm RED and scaffold only protocol**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml -p oncraft-protocol
+cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-protocol
 ```
 
 Expected first: manifest/target does not exist. Then create workspace and protocol types; keep wgpu/native/web dependencies out of this task.
@@ -579,15 +585,15 @@ Round-trip command IDs and all current `RenderCommandKind` values. Tests reject 
 - [ ] **Step 5: Verify and commit**
 
 ```bash
-cargo fmt --manifest-path render-client/Cargo.toml --all -- --check
-cargo test --manifest-path render-client/Cargo.toml -p oncraft-protocol
-cargo clippy --manifest-path render-client/Cargo.toml -p oncraft-protocol --all-targets -- -D warnings
+cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
+cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-protocol
+cargo clippy --manifest-path render-client-rs/Cargo.toml -p oncraft-protocol --all-targets -- -D warnings
 ```
 
-Add `render-client/target/`, `render-client/pkg*/`, `render-client/web-shell/dist/`, `node_modules/` and test output to `.gitignore`; commit `Cargo.lock` for reproducibility.
+Add `render-client-rs/target/`, `render-client-rs/pkg*/`, `render-client-rs/web-shell/dist/`, `node_modules/` and test output to `.gitignore`; commit `Cargo.lock` for reproducibility.
 
 ```bash
-git add docs/superpowers/specs/2026-11-10-rust-wgpu-client-design.md render-client .gitignore docs/render-backends.md docs/INDEX.md
+git add docs/superpowers/specs/2026-11-10-rust-wgpu-client-design.md render-client-rs .gitignore docs/render-backends.md docs/INDEX.md
 git diff --cached --check
 git commit -m "feat(render): add Rust protocol compatibility foundation"
 ```
@@ -595,13 +601,13 @@ git commit -m "feat(render): add Rust protocol compatibility foundation"
 ### Task 4: Реализовать client-core и native TCP/snapshot parity
 
 **Files:**
-- Create: `render-client/crates/client-core/Cargo.toml`
-- Create: `render-client/crates/client-core/src/lib.rs`, `runtime.rs`, `interpolation.rs`, `camera.rs`, `frame.rs`, `capabilities.rs`, `benchmark.rs`
-- Create: `render-client/crates/client-core/tests/frame_preparation.rs`, `runtime.rs`, `benchmark.rs`
-- Create: `render-client/crates/native/Cargo.toml`
-- Create: `render-client/crates/native/src/main.rs`, `bridge.rs`, `cli.rs`
-- Create: `render-client/tests/protocol_parity.py`
-- Modify: `render-client/Cargo.toml`, `Cargo.lock`
+- Create: `render-client-rs/crates/client-core/Cargo.toml`
+- Create: `render-client-rs/crates/client-core/src/lib.rs`, `runtime.rs`, `interpolation.rs`, `camera.rs`, `frame.rs`, `capabilities.rs`, `benchmark.rs`
+- Create: `render-client-rs/crates/client-core/tests/frame_preparation.rs`, `runtime.rs`, `benchmark.rs`
+- Create: `render-client-rs/crates/native/Cargo.toml`
+- Create: `render-client-rs/crates/native/src/main.rs`, `bridge.rs`, `cli.rs`
+- Create: `render-client-rs/tests/protocol_parity.py`
+- Modify: `render-client-rs/Cargo.toml`, `Cargo.lock`
 
 **Interfaces:**
 
@@ -636,9 +642,9 @@ Reader thread owns socket reads; latest snapshot is swapped under a short lock; 
 - [ ] **Step 4: Prove protocol parity against both reference paths**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml -p oncraft-client-core -p oncraft-native
-python render-client/tests/protocol_parity.py --reference dx12
-python render-client/tests/protocol_parity.py --reference opengl
+cargo test --manifest-path render-client-rs/Cargo.toml -p oncraft-client-core -p oncraft-native
+python render-client-rs/tests/protocol_parity.py --reference dx12
+python render-client-rs/tests/protocol_parity.py --reference opengl
 ```
 
 Send the same command fixtures, compare ACK results and decoded snapshot fields, then dump one real snapshot from each shared bridge run. No renderer is added yet.
@@ -646,14 +652,14 @@ Send the same command fixtures, compare ACK results and decoded snapshot fields,
 - [ ] **Step 5: Verify and commit**
 
 ```bash
-cargo fmt --manifest-path render-client/Cargo.toml --all -- --check
-cargo clippy --manifest-path render-client/Cargo.toml --workspace --all-targets -- -D warnings
-cargo test --manifest-path render-client/Cargo.toml --workspace
+cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
+cargo clippy --manifest-path render-client-rs/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
 python -m unittest tools.test_render_benchmark -v
 ```
 
 ```bash
-git add render-client
+git add render-client-rs
 git diff --cached --check
 git commit -m "feat(render): add shared Rust client core and TCP runtime"
 ```
@@ -661,14 +667,14 @@ git commit -m "feat(render): add shared Rust client core and TCP runtime"
 ### Task 5: Создать единый wgpu native vertical slice
 
 **Files:**
-- Create: `render-client/crates/wgpu-renderer/Cargo.toml`
-- Create: `render-client/crates/wgpu-renderer/src/lib.rs`, `renderer.rs`, `device.rs`, `surface.rs`, `resources.rs`, `instance_batch.rs`, `scene.rs`, `sky.rs`, `error.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/scene.wgsl`, `sky.wgsl`
-- Create: `render-client/crates/wgpu-renderer/tests/capabilities.rs`, `resource_lifecycle.rs`
-- Create: `render-client/crates/native/src/window.rs`, `render_loop.rs`
-- Create: `render-client/tests/capture_native.py`, `compare_reference.py`
-- Modify: `render-client/crates/native/src/main.rs`, `cli.rs`
-- Modify: `render-client/Cargo.toml`, `Cargo.lock`
+- Create: `render-client-rs/crates/wgpu-renderer/Cargo.toml`
+- Create: `render-client-rs/crates/wgpu-renderer/src/lib.rs`, `renderer.rs`, `device.rs`, `surface.rs`, `resources.rs`, `instance_batch.rs`, `scene.rs`, `sky.rs`, `error.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/scene.wgsl`, `sky.wgsl`
+- Create: `render-client-rs/crates/wgpu-renderer/tests/capabilities.rs`, `resource_lifecycle.rs`
+- Create: `render-client-rs/crates/native/src/window.rs`, `render_loop.rs`
+- Create: `render-client-rs/tests/capture_native.py`, `compare_reference.py`
+- Modify: `render-client-rs/crates/native/src/main.rs`, `cli.rs`
+- Modify: `render-client-rs/Cargo.toml`, `Cargo.lock`
 
 **Interfaces:**
 
@@ -712,11 +718,11 @@ Run `typical-30` from file and live bridge, render 120 smoke frames, resize and 
 - [ ] **Step 5: Verify DX12 first, then smoke Vulkan and GL**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-cargo run --manifest-path render-client/Cargo.toml -p oncraft-native -- --backend dx12 --scene tools/render_scenes/typical-30.json --frames 120
-python render-client/tests/capture_native.py --backend dx12 --scene typical-30
-python render-client/tests/capture_native.py --backend vulkan --scene typical-30
-python render-client/tests/capture_native.py --backend gl --scene typical-30
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-native -- --backend dx12 --scene tools/render_scenes/typical-30.json --frames 120
+python render-client-rs/tests/capture_native.py --backend dx12 --scene typical-30
+python render-client-rs/tests/capture_native.py --backend vulkan --scene typical-30
+python render-client-rs/tests/capture_native.py --backend gl --scene typical-30
 ```
 
 A downlevel GL limitation receives an explicit fallback row; it is not hidden by forcing DX12. Stop all created processes after captures.
@@ -724,7 +730,7 @@ A downlevel GL limitation receives an explicit fallback row; it is not hidden by
 - [ ] **Step 6: Commit the vertical slice**
 
 ```bash
-git add render-client
+git add render-client-rs
 git diff --cached --check
 git commit -m "feat(render): add unified wgpu native scene client"
 ```
@@ -732,13 +738,13 @@ git commit -m "feat(render): add unified wgpu native scene client"
 ### Task 6: Достичь native functional и visual parity
 
 **Files:**
-- Create: `render-client/crates/client-core/src/input.rs`, `commands.rs`, `presentation.rs`, `audio.rs`
-- Create: `render-client/crates/client-core/tests/commands.rs`, `presentation.rs`
-- Create: `render-client/crates/wgpu-renderer/src/overlay.rs`, `text.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/overlay.wgsl`
-- Create: `render-client/crates/native/src/input.rs`, `audio.rs`
-- Create: `render-client/tests/live_commands.py`, `live_interactions.py`, `capture_locations.py`, `capture_combat.py`
-- Modify: `render-client/crates/native/src/render_loop.rs`, `window.rs`
+- Create: `render-client-rs/crates/client-core/src/input.rs`, `commands.rs`, `presentation.rs`, `audio.rs`
+- Create: `render-client-rs/crates/client-core/tests/commands.rs`, `presentation.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/overlay.rs`, `text.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/overlay.wgsl`
+- Create: `render-client-rs/crates/native/src/input.rs`, `audio.rs`
+- Create: `render-client-rs/tests/live_commands.py`, `live_interactions.py`, `capture_locations.py`, `capture_combat.py`
+- Modify: `render-client-rs/crates/native/src/render_loop.rs`, `window.rs`
 - Modify: `docs/render-acceptance.md`
 
 **Interfaces:**
@@ -762,11 +768,11 @@ Use a text dependency compatible with the exact pinned wgpu version and verify `
 - [ ] **Step 4: Run the complete live interaction gate**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/live_commands.py --backend dx12
-python render-client/tests/live_interactions.py --backend dx12
-python render-client/tests/capture_combat.py --backend dx12
-python render-client/tests/capture_locations.py --backend dx12
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/live_commands.py --backend dx12
+python render-client-rs/tests/live_interactions.py --backend dx12
+python render-client-rs/tests/capture_combat.py --backend dx12
+python render-client-rs/tests/capture_locations.py --backend dx12
 ```
 
 Require SPACE/combat/PLANET/FACILITY, empty/non-empty activities, dialogue choice, market, landing/takeoff, reconnect, resize, theme and both sky modes. Inspect Russian text and compare against reference captures.
@@ -778,7 +784,7 @@ Run four A/B pairs on `typical-30`, `mixed-1000`, `dense-10000`, `planet-100k` a
 - [ ] **Step 6: Commit only after the gate passes**
 
 ```bash
-git add render-client docs/render-acceptance.md
+git add render-client-rs docs/render-acceptance.md
 git diff --cached --check
 git commit -m "feat(render): reach native wgpu interaction parity"
 ```
@@ -786,10 +792,10 @@ git commit -m "feat(render): reach native wgpu interaction parity"
 ### Task 7: Подтвердить DX12/Vulkan/OpenGL matrix и выбрать native default
 
 **Files:**
-- Create: `render-client/tests/backend_matrix.py`, `soak_native.py`
-- Create: `render-client/config/backends.json`
-- Modify: `render-client/crates/wgpu-renderer/src/device.rs`, `resources.rs`
-- Modify: `render-client/crates/native/src/cli.rs`
+- Create: `render-client-rs/tests/backend_matrix.py`, `soak_native.py`
+- Create: `render-client-rs/config/backends.json`
+- Modify: `render-client-rs/crates/wgpu-renderer/src/device.rs`, `resources.rs`
+- Modify: `render-client-rs/crates/native/src/cli.rs`
 - Modify: `docs/render-backends.md`, `docs/render-acceptance.md`, `docs/PERFORMANCE.md`
 
 **Interfaces:**
@@ -818,17 +824,17 @@ Cycle locations, reconnect, resize and camera routes. Require bounded RAM/VRAM e
 Choose DX12 or Vulkan from evidence; keep explicit backend override. Existing C++ DX12/LWJGL remain available until WASM parity and final matrix also pass. Document the exact removal gate instead of deleting them now.
 
 ```bash
-cargo fmt --manifest-path render-client/Cargo.toml --all -- --check
-cargo clippy --manifest-path render-client/Cargo.toml --workspace --all-targets -- -D warnings
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/backend_matrix.py --suite standard
-python render-client/tests/soak_native.py --minutes 30
+cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
+cargo clippy --manifest-path render-client-rs/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/backend_matrix.py --suite standard
+python render-client-rs/tests/soak_native.py --minutes 30
 ```
 
 - [ ] **Step 6: Commit observed support**
 
 ```bash
-git add render-client docs/render-backends.md docs/render-acceptance.md docs/PERFORMANCE.md
+git add render-client-rs docs/render-backends.md docs/render-acceptance.md docs/PERFORMANCE.md
 git diff --cached --check
 git commit -m "test(render): verify unified native backend matrix"
 ```
@@ -837,12 +843,12 @@ git commit -m "test(render): verify unified native backend matrix"
 
 **Files:**
 - Modify: `ui-web/server/runtime-server.mjs`, `ui-web/server/runtime-server.node-test.mjs`
-- Create: `render-client/crates/web/Cargo.toml`
-- Create: `render-client/crates/web/src/lib.rs`, `runtime.rs`, `canvas.rs`, `input.rs`, `audio.rs`, `error.rs`
-- Create: `render-client/web-shell/package.json`, `vite.config.ts`, `index.html`, `server.mjs`
-- Create: `render-client/web-shell/src/main.ts`, `style.css`
-- Create: `render-client/web-shell/tests/browser.spec.ts`, `transport.spec.ts`
-- Modify: `render-client/Cargo.toml`, `Cargo.lock`, `docs/render-backends.md`, `docs/INDEX.md`
+- Create: `render-client-rs/crates/web/Cargo.toml`
+- Create: `render-client-rs/crates/web/src/lib.rs`, `runtime.rs`, `canvas.rs`, `input.rs`, `audio.rs`, `error.rs`
+- Create: `render-client-rs/web-shell/package.json`, `vite.config.ts`, `index.html`, `server.mjs`
+- Create: `render-client-rs/web-shell/src/main.ts`, `style.css`
+- Create: `render-client-rs/web-shell/tests/browser.spec.ts`, `transport.spec.ts`
+- Modify: `render-client-rs/Cargo.toml`, `Cargo.lock`, `docs/render-backends.md`, `docs/INDEX.md`
 
 **Interfaces:**
 - Browser startup accepts `?gpu=auto|webgpu|webgl2`; auto tries WebGPU and explicitly falls back to WebGL2 with a visible diagnostic.
@@ -862,8 +868,8 @@ Parameterize byte bounds without changing schema v1 or status/error envelopes. R
 
 ```bash
 rustup target add wasm32-unknown-unknown
-wasm-pack build render-client/crates/web --target web --out-dir ../../web-shell/public/pkg-webgpu --no-default-features --features webgpu
-wasm-pack build render-client/crates/web --target web --out-dir ../../web-shell/public/pkg-webgl --no-default-features --features webgl
+wasm-pack build render-client-rs/crates/web --target web --out-dir ../../web-shell/public/pkg-webgpu --no-default-features --features webgpu
+wasm-pack build render-client-rs/crates/web --target web --out-dir ../../web-shell/public/pkg-webgl --no-default-features --features webgl
 ```
 
 Both packages use the same renderer sources and WGSL corpus. The launcher selects the package/instance path and never duplicates scene code.
@@ -876,16 +882,16 @@ Connect WebSocket commands/ACK, snapshots, camera/input, locations, combat, dial
 
 ```bash
 npm --prefix ui-web run test:server
-cargo test --manifest-path render-client/Cargo.toml --workspace
-npm --prefix render-client/web-shell run build
-npm --prefix render-client/web-shell test
-npm --prefix render-client/web-shell run test:e2e
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+npm --prefix render-client-rs/web-shell run build
+npm --prefix render-client-rs/web-shell test
+npm --prefix render-client-rs/web-shell run test:e2e
 ```
 
 Inspect Chrome/Edge WebGPU and WebGL2 captures at 1920×1080 and narrow viewport. Export benchmark JSON with actual `requestAnimationFrame` intervals and unavailable GPU metrics as `null`. Stop Node/browser/bridge processes.
 
 ```bash
-git add ui-web/server/runtime-server.mjs ui-web/server/runtime-server.node-test.mjs render-client docs/render-backends.md docs/INDEX.md
+git add ui-web/server/runtime-server.mjs ui-web/server/runtime-server.node-test.mjs render-client-rs docs/render-backends.md docs/INDEX.md
 git diff --cached --check
 git commit -m "feat(render): add shared Rust WASM WebGPU and WebGL2 client"
 ```
@@ -893,12 +899,12 @@ git commit -m "feat(render): add shared Rust WASM WebGPU and WebGL2 client"
 ### Task 9: Добавить measured GPU telemetry, compute culling и indirect submission
 
 **Files:**
-- Create: `render-client/crates/wgpu-renderer/src/gpu_timer.rs`, `compute_culling.rs`, `indirect.rs`, `pipeline_cache.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/culling.wgsl`
-- Create: `render-client/crates/wgpu-renderer/tests/gpu_pipeline.rs`, `culling_equivalence.rs`
-- Create: `render-client/tests/gpu_ab.py`
-- Modify: `render-client/crates/wgpu-renderer/src/renderer.rs`, `device.rs`
-- Modify: `render-client/crates/native/src/cli.rs`, `render-client/crates/web/src/lib.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/gpu_timer.rs`, `compute_culling.rs`, `indirect.rs`, `pipeline_cache.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/culling.wgsl`
+- Create: `render-client-rs/crates/wgpu-renderer/tests/gpu_pipeline.rs`, `culling_equivalence.rs`
+- Create: `render-client-rs/tests/gpu_ab.py`
+- Modify: `render-client-rs/crates/wgpu-renderer/src/renderer.rs`, `device.rs`
+- Modify: `render-client-rs/crates/native/src/cli.rs`, `render-client-rs/crates/web/src/lib.rs`
 - Modify: `docs/render-backends.md`, `docs/render-acceptance.md`
 
 **Interfaces:**
@@ -930,16 +936,16 @@ Use `dense-10000` and a later `occlusion-city`; test camera cuts, resize and new
 - [ ] **Step 6: Verify and commit each accepted technique separately**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/gpu_ab.py --backend dx12 --candidate telemetry
-python render-client/tests/gpu_ab.py --backend dx12 --candidate compute
-python render-client/tests/gpu_ab.py --backend dx12 --candidate indirect
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/gpu_ab.py --backend dx12 --candidate telemetry
+python render-client-rs/tests/gpu_ab.py --backend dx12 --candidate compute
+python render-client-rs/tests/gpu_ab.py --backend dx12 --candidate indirect
 ```
 
 Use commit messages naming only the accepted feature; rejected candidates remain disabled and documented. For the compute-culling commit, stage only its implementation, tests, configuration and measurements:
 
 ```bash
-git add render-client/crates/wgpu-renderer/src/compute_culling.rs render-client/crates/wgpu-renderer/src/gpu_timer.rs render-client/crates/wgpu-renderer/src/shaders/culling.wgsl render-client/crates/wgpu-renderer/tests/culling_equivalence.rs render-client/tests/gpu_ab.py docs/render-backends.md docs/render-acceptance.md
+git add render-client-rs/crates/wgpu-renderer/src/compute_culling.rs render-client-rs/crates/wgpu-renderer/src/gpu_timer.rs render-client-rs/crates/wgpu-renderer/src/shaders/culling.wgsl render-client-rs/crates/wgpu-renderer/tests/culling_equivalence.rs render-client-rs/tests/gpu_ab.py docs/render-backends.md docs/render-acceptance.md
 git diff --cached --check
 git commit -m "perf(render): add measured compute culling"
 ```
@@ -949,13 +955,13 @@ Indirect submission uses its own subsequent commit with `indirect.rs`, its tests
 ### Task 10: Ввести technology contract, FXAA/TAA и FSR candidate
 
 **Files:**
-- Create: `render-client/crates/client-core/src/frame_resources.rs`, `technology.rs`
-- Create: `render-client/crates/client-core/tests/technology.rs`, `motion_vectors.rs`
-- Create: `render-client/crates/wgpu-renderer/src/technology/mod.rs`, `render-client/crates/wgpu-renderer/src/technology/fxaa.rs`, `render-client/crates/wgpu-renderer/src/technology/taa.rs`, `render-client/crates/wgpu-renderer/src/technology/fsr.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/fxaa.wgsl`, `taa.wgsl`, `fsr/*.wgsl`
-- Create: `render-client/tests/temporal_visual_compare.py`
+- Create: `render-client-rs/crates/client-core/src/frame_resources.rs`, `technology.rs`
+- Create: `render-client-rs/crates/client-core/tests/technology.rs`, `motion_vectors.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/technology/mod.rs`, `render-client-rs/crates/wgpu-renderer/src/technology/fxaa.rs`, `render-client-rs/crates/wgpu-renderer/src/technology/taa.rs`, `render-client-rs/crates/wgpu-renderer/src/technology/fsr.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/fxaa.wgsl`, `taa.wgsl`, `fsr/*.wgsl`
+- Create: `render-client-rs/tests/temporal_visual_compare.py`
 - Create: `render-config/technologies.json`, `docs/render-technologies.md`, `third_party/render-sdk/README.md`
-- Modify: `render-client/crates/wgpu-renderer/src/renderer.rs`, `resources.rs`
+- Modify: `render-client-rs/crates/wgpu-renderer/src/renderer.rs`, `resources.rs`
 
 **Interfaces:**
 - Implement §5.2 literally. Resource descriptors contain format/size/lifetime/access semantics, not GPU handles in client-core.
@@ -986,14 +992,14 @@ Choose either a license-reviewed WGSL port of the required FSR passes or a suppo
 - [ ] **Step 6: Verify disabled build and commit**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/temporal_visual_compare.py --backend dx12 --chain baseline,fxaa,taa,fsr
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/temporal_visual_compare.py --backend dx12 --chain baseline,fxaa,taa,fsr
 ```
 
 A build without FSR feature has no SDK includes, dynamic loads or unresolved symbols and preserves baseline frames. Inspect sequences rather than one still.
 
 ```bash
-git add render-client render-config/technologies.json docs/render-technologies.md third_party/render-sdk/README.md
+git add render-client-rs render-config/technologies.json docs/render-technologies.md third_party/render-sdk/README.md
 git diff --cached --check
 git commit -m "feat(render): add portable temporal technology pipeline"
 ```
@@ -1009,14 +1015,14 @@ DLSS/RTX receive their own manifest, supported native extension and NVIDIA run o
 - Create: `docs/superpowers/specs/2026-11-10-surface-rendering-design.md`
 - Create: `docs/superpowers/specs/2026-11-10-gi-rt-readiness-design.md`
 - Create: `docs/render-content.md`
-- Create: `render-client/crates/client-core/src/vertex.rs`, `material.rs`, `shader_permutation.rs`
-- Create: `render-client/crates/client-core/tests/material.rs`, `shader_permutation.rs`
-- Create: `render-client/crates/wgpu-renderer/src/materials.rs`, `shader_library.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/pbr.wgsl`, `brdf.wgsl`
+- Create: `render-client-rs/crates/client-core/src/vertex.rs`, `material.rs`, `shader_permutation.rs`
+- Create: `render-client-rs/crates/client-core/tests/material.rs`, `shader_permutation.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/materials.rs`, `shader_library.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/pbr.wgsl`, `brdf.wgsl`
 - Create: `render-config/materials.json`, `shader-permutations.json`, `quality.json`
 - Create: `tools/render_assets/build_assets.py`, `validate_assets.py`, `test_build_assets.py`
 - Create: `tools/render_scenes/pbr-spheres.json`, `material-fallbacks.json`
-- Create: `render-client/tests/capture_pbr.py`
+- Create: `render-client-rs/tests/capture_pbr.py`
 
 **Interfaces:**
 - `AssetBuildManifest` records source path/hash, generator version, required/used extensions, LODs, texture formats/color spaces; outputs remain under `build/render-assets/`.
@@ -1047,15 +1053,15 @@ Run DX12 and Vulkan full path, then GL/WebGPU/WebGL2 capability rows. Missing op
 
 ```bash
 python -m unittest tools.render_assets.test_build_assets -v
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/capture_pbr.py --backend dx12
-python render-client/tests/capture_pbr.py --backend vulkan
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/capture_pbr.py --backend dx12
+python render-client-rs/tests/capture_pbr.py --backend vulkan
 ```
 
 Require deterministic rebuild hashes, no runtime asset rebuild, inspected captures and passing space smoke. Do not stage generated binaries.
 
 ```bash
-git add docs/superpowers/specs/2026-11-10-modern-render-foundation-design.md docs/superpowers/specs/2026-11-10-lighting-post-design.md docs/superpowers/specs/2026-11-10-animation-vfx-design.md docs/superpowers/specs/2026-11-10-surface-rendering-design.md docs/superpowers/specs/2026-11-10-gi-rt-readiness-design.md docs/render-content.md render-client render-config tools/render_assets tools/render_scenes/pbr-spheres.json tools/render_scenes/material-fallbacks.json
+git add docs/superpowers/specs/2026-11-10-modern-render-foundation-design.md docs/superpowers/specs/2026-11-10-lighting-post-design.md docs/superpowers/specs/2026-11-10-animation-vfx-design.md docs/superpowers/specs/2026-11-10-surface-rendering-design.md docs/superpowers/specs/2026-11-10-gi-rt-readiness-design.md docs/render-content.md render-client-rs render-config tools/render_assets tools/render_scenes/pbr-spheres.json tools/render_scenes/material-fallbacks.json
 git diff --cached --check
 git commit -m "feat(render): add validated PBR asset and WGSL foundation"
 ```
@@ -1063,12 +1069,12 @@ git commit -m "feat(render): add validated PBR asset and WGSL foundation"
 ### Task 12: Добавить lighting, shadows, HDR и отключаемый post-processing
 
 **Files:**
-- Create: `render-client/crates/client-core/src/light.rs`, `post.rs`, `quality.rs`
-- Create: `render-client/crates/client-core/tests/light.rs`, `quality.rs`
-- Create: `render-client/crates/wgpu-renderer/src/lighting.rs`, `shadow_atlas.rs`, `post_process.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/shadow.wgsl`, `post.wgsl`
-- Create: `render-client/crates/wgpu-renderer/tests/shadows.rs`, `post_process.rs`
-- Create: `render-client/tests/capture_lighting.py`
+- Create: `render-client-rs/crates/client-core/src/light.rs`, `post.rs`, `quality.rs`
+- Create: `render-client-rs/crates/client-core/tests/light.rs`, `quality.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/lighting.rs`, `shadow_atlas.rs`, `post_process.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/shadow.wgsl`, `post.wgsl`
+- Create: `render-client-rs/crates/wgpu-renderer/tests/shadows.rs`, `post_process.rs`
+- Create: `render-client-rs/tests/capture_lighting.py`
 - Create: `tools/render_scenes/shadow-cascades.json`, `hdr-post.json`, `many-lights.json`
 - Modify: `render-config/quality.json`, `docs/render-content.md`, `docs/render-acceptance.md`
 
@@ -1098,12 +1104,12 @@ Add exposure, bounded bloom, tone mapping, identity/color LUT and dithering. Mot
 Run scenes at Low/Medium/High on DX12/Vulkan and reduced GL/WebGL2 where applicable. Record pass GPU times, VRAM and limitations; inspect static/moving captures.
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/capture_lighting.py --backend dx12 --suite all
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/capture_lighting.py --backend dx12 --suite all
 ```
 
 ```bash
-git add render-client render-config/quality.json docs/render-content.md docs/render-acceptance.md tools/render_scenes/shadow-cascades.json tools/render_scenes/hdr-post.json tools/render_scenes/many-lights.json
+git add render-client-rs render-config/quality.json docs/render-content.md docs/render-acceptance.md tools/render_scenes/shadow-cascades.json tools/render_scenes/hdr-post.json tools/render_scenes/many-lights.json
 git diff --cached --check
 git commit -m "feat(render): add scalable PBR lighting and HDR post"
 ```
@@ -1111,11 +1117,11 @@ git commit -m "feat(render): add scalable PBR lighting and HDR post"
 ### Task 13: Добавить skeletal/morph animation, particles и decals
 
 **Files:**
-- Create: `render-client/crates/client-core/src/animation.rs`, `vfx.rs`
-- Create: `render-client/crates/client-core/tests/animation.rs`, `vfx_pool.rs`
-- Create: `render-client/crates/wgpu-renderer/src/skinning.rs`, `particles.rs`, `decals.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/skinned.wgsl`, `morph.wgsl`, `particles.wgsl`, `decals.wgsl`
-- Create: `render-client/tests/capture_animation.py`, `capture_vfx.py`
+- Create: `render-client-rs/crates/client-core/src/animation.rs`, `vfx.rs`
+- Create: `render-client-rs/crates/client-core/tests/animation.rs`, `vfx_pool.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/skinning.rs`, `particles.rs`, `decals.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/skinned.wgsl`, `morph.wgsl`, `particles.wgsl`, `decals.wgsl`
+- Create: `render-client-rs/tests/capture_animation.py`, `capture_vfx.py`
 - Create: `tools/render_scenes/skinned-morph.json`, `particles-decals.json`
 - Modify: `tools/render_assets/build_assets.py`, `validate_assets.py`
 
@@ -1143,15 +1149,15 @@ Add billboard/flipbook particles, optional ribbons, soft depth and premultiplied
 - [ ] **Step 5: Verify and commit**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/capture_animation.py --backend dx12
-python render-client/tests/capture_vfx.py --backend dx12
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/capture_animation.py --backend dx12
+python render-client-rs/tests/capture_vfx.py --backend dx12
 ```
 
 Inspect animation shadows, motion vectors, ghosting, transparent edges, decals and saturation. Record per-pass GPU cost/memory.
 
 ```bash
-git add render-client tools/render_assets tools/render_scenes/skinned-morph.json tools/render_scenes/particles-decals.json
+git add render-client-rs tools/render_assets tools/render_scenes/skinned-morph.json tools/render_scenes/particles-decals.json
 git diff --cached --check
 git commit -m "feat(render): add animated geometry and bounded VFX"
 ```
@@ -1159,11 +1165,11 @@ git commit -m "feat(render): add animated geometry and bounded VFX"
 ### Task 14: Добавить terrain, water и vegetation vertical slice
 
 **Files:**
-- Create: `render-client/crates/client-core/src/surface.rs`
-- Create: `render-client/crates/client-core/tests/surface.rs`
-- Create: `render-client/crates/wgpu-renderer/src/terrain.rs`, `water.rs`, `vegetation.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/terrain.wgsl`, `water.wgsl`, `vegetation.wgsl`
-- Create: `render-client/tests/capture_surface.py`, `surface_stream_tests.py`
+- Create: `render-client-rs/crates/client-core/src/surface.rs`
+- Create: `render-client-rs/crates/client-core/tests/surface.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/terrain.rs`, `water.rs`, `vegetation.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/terrain.wgsl`, `water.wgsl`, `vegetation.wgsl`
+- Create: `render-client-rs/tests/capture_surface.py`, `surface_stream_tests.py`
 - Create: `tools/render_scenes/surface-valley.json`, `water-coast.json`, `vegetation-density.json`
 - Modify: `render-config/quality.json`, `docs/render-content.md`, `docs/render-acceptance.md`
 
@@ -1193,12 +1199,12 @@ Add density tiers, alpha-mask shadows, LOD/impostors and bounded instances. Pres
 Run Low/Medium/High captures and A/B for terrain/water/vegetation independently and combined. Existing SPACE smoke remains unchanged.
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/capture_surface.py --backend dx12 --suite all
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/capture_surface.py --backend dx12 --suite all
 ```
 
 ```bash
-git add render-client render-config/quality.json docs/render-content.md docs/render-acceptance.md tools/render_scenes/surface-valley.json tools/render_scenes/water-coast.json tools/render_scenes/vegetation-density.json
+git add render-client-rs render-config/quality.json docs/render-content.md docs/render-acceptance.md tools/render_scenes/surface-valley.json tools/render_scenes/water-coast.json tools/render_scenes/vegetation-density.json
 git diff --cached --check
 git commit -m "feat(render): add scalable terrain water and vegetation"
 ```
@@ -1206,11 +1212,11 @@ git commit -m "feat(render): add scalable terrain water and vegetation"
 ### Task 15: Добавить GI/reflections/volumetrics и RT-ready lifecycle
 
 **Files:**
-- Create: `render-client/crates/client-core/src/environment.rs`, `volumetrics.rs`, `ray_scene.rs`
-- Create: `render-client/crates/client-core/tests/ray_scene.rs`, `environment.rs`
-- Create: `render-client/crates/wgpu-renderer/src/probes.rs`, `ambient_occlusion.rs`, `volumetric_fog.rs`
-- Create: `render-client/crates/wgpu-renderer/src/shaders/ambient_occlusion.wgsl`, `volumetric_fog.wgsl`
-- Create: `render-client/tests/capture_gi.py`, `ray_lifecycle.py`
+- Create: `render-client-rs/crates/client-core/src/environment.rs`, `volumetrics.rs`, `ray_scene.rs`
+- Create: `render-client-rs/crates/client-core/tests/ray_scene.rs`, `environment.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/probes.rs`, `ambient_occlusion.rs`, `volumetric_fog.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/shaders/ambient_occlusion.wgsl`, `volumetric_fog.wgsl`
+- Create: `render-client-rs/tests/capture_gi.py`, `ray_lifecycle.py`
 - Create: `tools/render_scenes/gi-interior.json`, `volumetric-fog.json`, `rt-lifecycle.json`
 - Modify: `render-config/quality.json`, `render-config/technologies.json`, `docs/render-technologies.md`, `docs/render-content.md`
 
@@ -1243,15 +1249,15 @@ A ray-query experiment requires its own `experimental-rt` compile feature, desig
 - [ ] **Step 6: Verify and commit**
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/capture_gi.py --backend dx12
-python render-client/tests/ray_lifecycle.py
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/capture_gi.py --backend dx12
+python render-client-rs/tests/ray_lifecycle.py
 ```
 
 Commit probes, AO, volumetrics and any accepted experimental spike separately. Record unsupported/unverified rows honestly.
 
 ```bash
-git add render-client render-config/quality.json render-config/technologies.json docs/render-technologies.md docs/render-content.md tools/render_scenes/gi-interior.json tools/render_scenes/volumetric-fog.json tools/render_scenes/rt-lifecycle.json
+git add render-client-rs render-config/quality.json render-config/technologies.json docs/render-technologies.md docs/render-content.md tools/render_scenes/gi-interior.json tools/render_scenes/volumetric-fog.json tools/render_scenes/rt-lifecycle.json
 git diff --cached --check
 git commit -m "feat(render): add scalable GI and RT scene readiness"
 ```
@@ -1260,12 +1266,12 @@ git commit -m "feat(render): add scalable GI and RT scene readiness"
 
 **Files:**
 - Create: `docs/superpowers/specs/2026-11-10-world-streaming-design.md`
-- Create: `render-client/crates/client-core/src/world_stream.rs`, `destruction.rs`
-- Create: `render-client/crates/client-core/tests/world_stream.rs`, `destruction.rs`
-- Create: `render-client/crates/wgpu-renderer/src/residency.rs`
-- Create: `render-client/crates/native/src/asset_io.rs`
-- Create: `render-client/crates/web/src/asset_io.rs`
-- Create: `render-client/tests/streaming_soak.py`, `destruction.py`
+- Create: `render-client-rs/crates/client-core/src/world_stream.rs`, `destruction.rs`
+- Create: `render-client-rs/crates/client-core/tests/world_stream.rs`, `destruction.rs`
+- Create: `render-client-rs/crates/wgpu-renderer/src/residency.rs`
+- Create: `render-client-rs/crates/native/src/asset_io.rs`
+- Create: `render-client-rs/crates/web/src/asset_io.rs`
+- Create: `render-client-rs/tests/streaming_soak.py`, `destruction.py`
 - Create: `tools/render_scenes/streaming-route.json`, `destruction.json`, `streaming-cells/*.json`
 - Modify: `render-config/quality.json`, `docs/render-content.md`, `docs/render-acceptance.md`
 
@@ -1295,13 +1301,13 @@ Rebase render coordinates without changing saved world positions or IDs. Swap au
 Traverse route with teleports, fast motion, reconnect, resize and origin crossings. Inject slow/failed/out-of-order loads and budget exhaustion. Require bounded memory/queues, no stale assets and no accumulating warm p95 hitch.
 
 ```bash
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/streaming_soak.py --backend dx12
-python render-client/tests/destruction.py --backend dx12
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/streaming_soak.py --backend dx12
+python render-client-rs/tests/destruction.py --backend dx12
 ```
 
 ```bash
-git add docs/superpowers/specs/2026-11-10-world-streaming-design.md render-client render-config/quality.json docs/render-content.md docs/render-acceptance.md tools/render_scenes/streaming-route.json tools/render_scenes/destruction.json tools/render_scenes/streaming-cells
+git add docs/superpowers/specs/2026-11-10-world-streaming-design.md render-client-rs render-config/quality.json docs/render-content.md docs/render-acceptance.md tools/render_scenes/streaming-route.json tools/render_scenes/destruction.json tools/render_scenes/streaming-cells
 git diff --cached --check
 git commit -m "feat(render): add bounded world streaming and destruction states"
 ```
@@ -1309,7 +1315,7 @@ git commit -m "feat(render): add bounded world streaming and destruction states"
 ### Task 17: Выполнить сквозную оптимизацию сцены, памяти и глубины мира
 
 **Files:**
-- Modify only measured paths in `render-client/crates/client-core/**`, `wgpu-renderer/**`, `native/**`, `web/**`
+- Modify only measured paths in `render-client-rs/crates/client-core/**`, `wgpu-renderer/**`, `native/**`, `web/**`
 - Create: `tools/render_scenes/deep-space.json`, `near-debris.json`, `floating-origin.json`, `occlusion-city.json`
 - Modify: `docs/render-backends.md`, `docs/render-acceptance.md`
 
@@ -1342,16 +1348,16 @@ Keep CPU frustum/distance baseline. Accept HZB only in measured `occlusion-city`
 - [ ] **Step 6: Verify and commit one accepted technique at a time**
 
 ```bash
-cargo fmt --manifest-path render-client/Cargo.toml --all -- --check
-cargo clippy --manifest-path render-client/Cargo.toml --workspace --all-targets -- -D warnings
-cargo test --manifest-path render-client/Cargo.toml --workspace
-python render-client/tests/backend_matrix.py --suite ab
+cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
+cargo clippy --manifest-path render-client-rs/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
+python render-client-rs/tests/backend_matrix.py --suite ab
 ```
 
 Use separate commits for pools, batching, LOD/impostors, floating origin and occlusion. Each includes only its measured source paths, scene fixture, operation tests, raw A/B and visual acceptance; rejected changes stay out of defaults.
 
 ```bash
-git add render-client tools/render_scenes/deep-space.json tools/render_scenes/near-debris.json tools/render_scenes/floating-origin.json tools/render_scenes/occlusion-city.json docs/render-backends.md docs/render-acceptance.md
+git add render-client-rs tools/render_scenes/deep-space.json tools/render_scenes/near-debris.json tools/render_scenes/floating-origin.json tools/render_scenes/occlusion-city.json docs/render-backends.md docs/render-acceptance.md
 git diff --cached --check
 git commit -m "perf(render): optimize measured scene bottlenecks"
 ```
@@ -1362,7 +1368,7 @@ If several techniques are accepted, split the listed paths into their respective
 
 **Files:**
 - Create: `tools/render_matrix.py`, `tools/test_render_matrix.py`
-- Modify: `render-client/tests/compare_reference.py`, `render-client/tests/backend_matrix.py`
+- Modify: `render-client-rs/tests/compare_reference.py`, `render-client-rs/tests/backend_matrix.py`
 - Modify: `render-config/technologies.json`, `render-config/quality.json`
 - Modify: `docs/render-backends.md`, `docs/render-technologies.md`, `docs/render-content.md`
 - Modify: `docs/PERFORMANCE.md`, `docs/render-acceptance.md`, `ARCHITECTURE.md`, `AGENTS.md`, `docs/INDEX.md`, `docs/ROADMAP.md`
@@ -1408,9 +1414,9 @@ Only after all required native/browser functional gates, performance acceptance 
 ```bash
 JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-21.0.12.101-hotspot" ./gradlew.bat :render-api:check :render-bridge:check :render-lwjgl:check --console=plain
 "C:\Program Files\CMake\bin\ctest.exe" --test-dir render-dx12/build -C Debug --output-on-failure
-cargo fmt --manifest-path render-client/Cargo.toml --all -- --check
-cargo clippy --manifest-path render-client/Cargo.toml --workspace --all-targets -- -D warnings
-cargo test --manifest-path render-client/Cargo.toml --workspace
+cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
+cargo clippy --manifest-path render-client-rs/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path render-client-rs/Cargo.toml --workspace
 python -m unittest tools.test_render_benchmark tools.test_render_matrix -v
 python tools/render_matrix.py --client rust-native --backend dx12 --suite smoke --output build/render-matrix/final-dx12
 python tools/render_matrix.py --client rust-native --backend vulkan --suite smoke --output build/render-matrix/final-vulkan
@@ -1418,14 +1424,14 @@ python tools/render_matrix.py --client rust-native --backend gl --suite smoke --
 python tools/render_matrix.py --client rust-native --backend dx12 --suite technology --output build/render-matrix/final-technology
 python tools/render_matrix.py --client rust-native --backend dx12 --suite surface --output build/render-matrix/final-surface
 python tools/render_matrix.py --client rust-native --backend dx12 --suite streaming --output build/render-matrix/final-streaming
-npm --prefix render-client/web-shell run test:e2e
+npm --prefix render-client-rs/web-shell run test:e2e
 git diff --check
 ```
 
 Finish with Gradle/Node/native/browser cleanup and free ports. Commit source/docs separately from generated reports.
 
 ```bash
-git add tools/render_matrix.py tools/test_render_matrix.py render-client render-config docs/render-backends.md docs/render-technologies.md docs/render-content.md docs/PERFORMANCE.md docs/render-acceptance.md ARCHITECTURE.md AGENTS.md docs/INDEX.md docs/ROADMAP.md
+git add tools/render_matrix.py tools/test_render_matrix.py render-client-rs render-config docs/render-backends.md docs/render-technologies.md docs/render-content.md docs/PERFORMANCE.md docs/render-acceptance.md ARCHITECTURE.md AGENTS.md docs/INDEX.md docs/ROADMAP.md
 git diff --cached --check
 git commit -m "docs(render): record unified client matrix and measured limits"
 ```
