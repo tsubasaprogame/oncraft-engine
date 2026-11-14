@@ -94,12 +94,24 @@ impl CommandRuntime {
         kind: RenderCommandKind,
         now_ms: u64,
     ) -> Result<RenderCommand, SubmitError> {
+        self.issue_with(now_ms, |command_id| RenderCommand::new(command_id, kind))
+    }
+
+    /// Создать команду с payload-ом, собранным замыканием.
+    ///
+    /// Замыкание получает уже выданный уникальный id: вызывающий не может
+    /// переиспользовать чужой. Команда регистрируется под этим id, поэтому
+    /// подмена id внутри замыкания не пройдёт молча.
+    pub fn issue_with<F>(&mut self, now_ms: u64, build: F) -> Result<RenderCommand, SubmitError>
+    where
+        F: FnOnce(String) -> RenderCommand,
+    {
         if self.pending.len() >= MAX_PENDING_COMMANDS {
             return Err(SubmitError::QueueFull);
         }
         let command_id = format!("{}-{}", self.generation, self.next_sequence);
         self.next_sequence += 1;
-        let command = RenderCommand::new(command_id, kind);
+        let command = build(command_id);
         self.register(&command, now_ms)?;
         Ok(command)
     }

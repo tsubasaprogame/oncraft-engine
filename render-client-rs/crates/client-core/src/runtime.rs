@@ -15,15 +15,38 @@
 //! отбрасывается. Поколение и очередь команд живут в [`CommandRuntime`]:
 //! это единственное место, где выдаются id и снимаются подтверждения.
 
+use std::fmt;
+
 use oncraft_protocol::{
     CommandAck, RenderCommand, RenderCommandKind, RenderServerMessage, RenderSnapshotDelta,
 };
 
 use crate::commands::{CommandRuntime, SubmitError};
+use crate::input::{command_for, Action, InputError};
 use crate::interpolation::SnapshotState;
 
 /// Совместимый псевдоним: предел очереди тот же, что у `CommandGate` моста.
 pub const MAX_PENDING_ACKS: usize = crate::commands::MAX_PENDING_COMMANDS;
+
+/// Почему намерение не превратилось в отправленную команду.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActionError {
+    /// Намерение не соответствует текущему снапшоту.
+    Input(InputError),
+    /// Команду нельзя поставить в очередь.
+    Queue(SubmitError),
+}
+
+impl fmt::Display for ActionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(error) => write!(f, "{error}"),
+            Self::Queue(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for ActionError {}
 
 /// Что произошло при разборе сообщения.
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +133,32 @@ impl ClientRuntime {
         now_ms: u64,
     ) -> Result<(), SubmitError> {
         self.commands.register(command, now_ms)
+    }
+
+    /// Превратить намерение интерфейса в проверенную команду и поставить её
+    /// в ожидание.
+    ///
+    /// Снапшот не клонируется: проверка читает состояние под тем же
+    /// владением, что и очередь команд, но это разные поля `ClientRuntime`.
+    pub fn issue_action(
+        &mut self,
+        action: &Action,
+        now_ms: u64,
+    ) -> Result<RenderCommand, ActionError> {
+        let template = {
+            let state = self
+                .state
+                .as_ref()
+                .ok_or(ActionError::Input(InputError::NoSnapshot))?;
+            command_for(action, &state.snapshot, String::new()).map_err(ActionError::Input)?
+        };
+        self.commands
+            .issue_with(now_ms, |command_id| {
+                let mut command = template.clone();
+                command.command_id = command_id;
+                command
+            })
+            .map_err(ActionError::Queue)
     }
 
     /// Снять истёкшие ожидания. Возвращает id в стабильном порядке.

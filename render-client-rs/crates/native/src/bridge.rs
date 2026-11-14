@@ -29,8 +29,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use oncraft_client_core::commands::SubmitError;
-use oncraft_client_core::runtime::{ClientRuntime, RuntimeEvent};
-use oncraft_client_core::SnapshotState;
+use oncraft_client_core::runtime::{ActionError, ClientRuntime, RuntimeEvent};
+use oncraft_client_core::{Action, SnapshotState};
 use oncraft_protocol::{
     decode_server_line, encode_command_line, JsonLinesDecoder, RenderCommandKind,
     RenderLocationKind, RenderMessageType, RenderServerMessage, RenderSnapshot, RenderWorldPhase,
@@ -185,6 +185,20 @@ impl NativeSession {
     }
 }
 
+fn queue_error(error: SubmitError) -> SendError {
+    match error {
+        SubmitError::QueueFull => SendError::PendingQueueFull,
+        SubmitError::DuplicateId => SendError::Rejected(error.to_string()),
+    }
+}
+
+fn action_error(error: ActionError) -> SendError {
+    match error {
+        ActionError::Input(error) => SendError::Rejected(error.to_string()),
+        ActionError::Queue(error) => queue_error(error),
+    }
+}
+
 /// Клиентское время для таймаута ACK.
 ///
 /// Это не игровое время: симуляция и реплей его не видят. Задача одна —
@@ -251,19 +265,29 @@ impl BridgeClient {
     pub fn send(&mut self, kind: RenderCommandKind) -> Result<String, SendError> {
         let command = lock(&self.shared.runtime)
             .issue_command(kind, now_ms())
-            .map_err(|error| match error {
-                SubmitError::QueueFull => SendError::PendingQueueFull,
-                SubmitError::DuplicateId => SendError::Rejected(error.to_string()),
-            })?;
-        let command_id = command.command_id.clone();
+            .map_err(queue_error)?;
+        self.write_command(&command)
+    }
 
-        let line = encode_command_line(&command)?;
+    /// Отправить намерение интерфейса, сверенное со снапшотом.
+    pub fn send_action(&mut self, action: &Action) -> Result<String, SendError> {
+        let command = lock(&self.shared.runtime)
+            .issue_action(action, now_ms())
+            .map_err(action_error)?;
+        self.write_command(&command)
+    }
+
+    fn write_command(
+        &mut self,
+        command: &oncraft_protocol::RenderCommand,
+    ) -> Result<String, SendError> {
+        let line = encode_command_line(command)?;
         self.writer
             .write_all(line.as_bytes())
             .and_then(|_| self.writer.write_all(b"\n"))
             .and_then(|_| self.writer.flush())
             .map_err(SendError::Io)?;
-        Ok(command_id)
+        Ok(command.command_id.clone())
     }
 
     /// Закрыть соединение и дождаться потока чтения.
@@ -556,6 +580,79 @@ mod tests {
             Some(RuntimeEvent::Acknowledged { accepted, .. }) => assert!(accepted),
             other => panic!("expected acknowledgement, got {other:?}"),
         }
+        client.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn send_action_checks_the_snapshot_and_sends_payload() {
+        let snapshot = r#"{"type":"SNAPSHOT","sequence":1,"tick":0,"systemId":"sol",
+            "worldPhase":"PLANNING","ships":[],"bodies":[],
+            "location":{"kind":"FACILITY","systemId":"sol","facilityId":"f1",
+                "facilities":[{"id":"f1","name":"F","kind":"spaceport"}]},
+            "interaction":{"credits":0,
+                "dialogue":{"sessionId":"s1","dialogueId":"d1","npcId":"n","title":"t",
+                    "speaker":"s","body":"b",
+                    "choices":[{"id":"ok","text":"ok"}]}}}"#;
+        let (port, server) = spawn_server(move |stream| {
+            // JSON Lines: переводы строк внутри JSON недопустимы.
+            let line = snapshot.replace(['\n', '\r'], " ");
+            let mut writer = stream.try_clone().unwrap();
+            writer.write_all(line.as_bytes()).unwrap();
+            writer.write_all(b"\n").unwrap();
+            writer.flush().unwrap();
+
+            let mut reader = std::io::BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let command = oncraft_protocol::decode_command_line(line.trim_end()).unwrap();
+            assert_eq!(RenderCommandKind::ChooseDialogue, command.kind);
+            assert_eq!(Some("s1"), command.session_id.as_deref());
+            assert_eq!(Some("ok"), command.choice_id.as_deref());
+            thread::sleep(Duration::from_millis(200));
+        });
+
+        let mut session = NativeSession::new();
+        let mut client = session.connect("127.0.0.1", port, CONNECT_TIMEOUT).unwrap();
+        assert!(wait_until(Duration::from_secs(2), || client.received() >= 1));
+        let id = client
+            .send_action(&Action::ChooseDialogue {
+                choice_id: "ok".to_string(),
+            })
+            .unwrap();
+        assert!(id.starts_with("1-"), "generation prefix, got {id}");
+        assert_eq!(1, client.pending_count());
+        client.shutdown();
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn send_action_rejects_an_invented_choice_without_writing() {
+        let snapshot = r#"{"type":"SNAPSHOT","sequence":1,"tick":0,"systemId":"sol",
+            "worldPhase":"PLANNING","ships":[],"bodies":[],
+            "location":{"kind":"FACILITY","systemId":"sol","facilityId":"f1",
+                "facilities":[{"id":"f1","name":"F","kind":"spaceport"}]},
+            "interaction":{"credits":0,
+                "dialogue":{"sessionId":"s1","dialogueId":"d1","npcId":"n","title":"t",
+                    "speaker":"s","body":"b","choices":[{"id":"ok","text":"ok"}]}}}"#;
+        let (port, server) = spawn_server(move |mut stream| {
+            let line = snapshot.replace(['\n', '\r'], " ");
+            stream.write_all(line.as_bytes()).unwrap();
+            stream.write_all(b"\n").unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(300));
+        });
+
+        let mut session = NativeSession::new();
+        let mut client = session.connect("127.0.0.1", port, CONNECT_TIMEOUT).unwrap();
+        assert!(wait_until(Duration::from_secs(2), || client.received() >= 1));
+        let error = client
+            .send_action(&Action::ChooseDialogue {
+                choice_id: "invented".to_string(),
+            })
+            .unwrap_err();
+        assert!(matches!(error, SendError::Rejected(_)), "got {error}");
+        assert_eq!(0, client.pending_count(), "nothing was queued");
         client.shutdown();
         server.join().unwrap();
     }

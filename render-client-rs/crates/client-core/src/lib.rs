@@ -15,6 +15,7 @@ pub mod camera;
 pub mod capabilities;
 pub mod commands;
 pub mod frame;
+pub mod input;
 pub mod interpolation;
 pub mod presentation;
 pub mod runtime;
@@ -26,8 +27,9 @@ pub use frame::{
     prepare_frame, CullingMode, FrameInput, FrameTimings, PreparedFrame, PreparedShip,
     SubmissionMode, ViewDescription,
 };
+pub use input::{command_for, Action, InputError};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
 pub use presentation::{
     ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel, Screen,
 };
-pub use runtime::{ClientRuntime, RuntimeEvent};
+pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};

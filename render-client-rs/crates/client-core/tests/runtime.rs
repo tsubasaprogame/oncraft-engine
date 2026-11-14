@@ -9,6 +9,7 @@
 //! очереди ожиданий.
 
 use oncraft_client_core::runtime::{ClientRuntime, RuntimeEvent, MAX_PENDING_ACKS};
+use oncraft_client_core::{Action, ActionError, InputError};
 use oncraft_protocol::{
     CommandAck, RenderCommand, RenderCommandKind, RenderMessageType, RenderPoint,
     RenderProtocolError, RenderServerMessage, RenderShip, RenderShipDelta, RenderSnapshot,
@@ -282,6 +283,25 @@ fn expired_commands_are_reported_and_removed() {
         runtime.expire_commands(2_000, 1_000)
     );
     assert_eq!(0, runtime.pending_count());
+}
+
+#[test]
+fn issue_action_requires_a_snapshot_and_validates_it() {
+    let mut runtime = ClientRuntime::new();
+    assert_eq!(
+        Err(ActionError::Input(InputError::NoSnapshot)),
+        runtime.issue_action(&Action::StartTurn, 0),
+        "without a snapshot the client has nothing to validate against"
+    );
+
+    runtime.accept(RenderServerMessage::Snapshot(snapshot(
+        1,
+        vec![ship("a", 0.0)],
+    )));
+    let command = runtime.issue_action(&Action::StartTurn, 0).unwrap();
+    assert_eq!("0-0", command.command_id);
+    assert_eq!(RenderCommandKind::StartTurn, command.kind);
+    assert_eq!(1, runtime.pending_count());
 }
 
 #[test]

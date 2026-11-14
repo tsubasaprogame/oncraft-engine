@@ -7,7 +7,7 @@
 |---|---|---|
 | OpenGL 3.3 Core | `:render-lwjgl` (Kotlin/LWJGL) | **Рабочий эталон и fallback.** Instancing, GPU-таймеры, layered sky, overlays, аудио. Приёмка — `docs/render-acceptance.md` |
 | DirectX 12 | `render-dx12` (C++17) | **Рабочий эталон.** Полный перенос: панорама, бой, диалоги, XAudio2. Probe-диагностика в консоли (c 2026-11-14) |
-| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core (состояние, команды, presentation), native TCP и wgpu-renderer готовы; CPU-часть Task 6 проверена. Окно, оверлеи, аудио и живая GPU-приёмка — в Windows Sandbox |
+| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core (состояние, команды, presentation, проверенный ввод), native TCP и wgpu-renderer готовы. Окно, раскладка клавиш, оверлеи, аудио и живая GPU-приёмка — в Windows Sandbox |
 | Rust + wgpu (WASM WebGPU/WebGL2) | `render-client-rs/crates/web` | Планируется (Task 8) |
 | DirectX 11 | — | Вне основной линии: `wgpu` его не предоставляет. Только отдельный ADR при доказанной потребности |
 

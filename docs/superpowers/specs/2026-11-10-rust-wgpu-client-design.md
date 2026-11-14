@@ -329,3 +329,51 @@ wgpu-renderer 32), clippy `-D warnings` и `fmt --check` чистые.
   atlas шрифта и проверка русского текста;
 - живые сценарии `live_commands.py` / `live_interactions.py` — Python
   на машине отсутствует, а окно требует GPU-приёмки в песочнице.
+
+## 11. Task 6: слой ввода (CPU-часть)
+
+### 11.1. Намерение вместо готовой команды
+
+`client-core::input` вводит `Action` — то, что хочет сделать игрок, без
+командного id и без полей протокола. `command_for(action, snapshot, id)`
+строит `RenderCommand` и до отправки сверяет его с последним снапшотом:
+
+- `START_TURN`, `REQUEST_LANDING`, `COMPLETE_LANDING`, `START_COMBAT` —
+  только в `PLANNING`;
+- `ENTER_FACILITY`/`TAKEOFF` — только на планете, `LEAVE_FACILITY`/
+  `START_HUB_DIALOGUE` — только на станции;
+- jump point, facility, weapon slot, activity и choice должны существовать
+  в снапшоте; выдуманный id не превращается в команду;
+- отключённая реплика и недоступные `canAccept`/`canTurnIn` отклоняются;
+- покупка проверяет `stock`, `canBuy` и кредиты, продажа — что экземпляр
+  действительно в `sellableInstanceIds`;
+- `targetId` у activity и market, `sessionId`+`choiceId` у диалога —
+  ровно те поля, которые читают `CommandGate` и `InteractionBoundary`.
+
+`ClientRuntime::issue_action` проверяет намерение, не клонируя снапшот:
+состояние и очередь команд — разные поля одного владельца. `native`-клиент
+получил `send_action`, который пишет команду в сокет после проверки.
+
+### 11.2. Проверено
+
+- тест `every_command_kind_is_reachable_from_an_action` проходит все
+  **20** `RenderCommandKind` на четырёх контекстах (космос, бой, планета,
+  станция) и падает, если два действия ведут к одной команде;
+- тесты отказов: чужая фаза, чужой экран, неизвестный jump point/slot/
+  choice/activity/instance, disabled choice, `canAccept=false`,
+  `canTurnIn=false`, нехватка кредитов, нехватка stock, `quantity <= 0`,
+  повторная посадка;
+- два TCP-теста `oncraft-native`: `send_action` отправляет
+  `sessionId`+`choiceId` и получает поколение в id; выдуманный choice
+  отклоняется до записи в сокет и не попадает в очередь.
+
+Итог: **128 тестов** в workspace, clippy `-D warnings` и `fmt --check`
+чистые.
+
+### 11.3. Что осталось из ввода
+
+- Раскладка клавиш и мыши под winit (`native/input.rs`): какой код клавиши
+  даёт какое `Action`. Это зависит от окна и проверяется в песочнице;
+- hit-testing: экранные координаты → мировые, выбор цели кликом. Требует
+  обратной матрицы камеры и проверки на живом окне;
+- текстовые оверлеи и аудио, как и раньше, ждут GPU-сессии.
