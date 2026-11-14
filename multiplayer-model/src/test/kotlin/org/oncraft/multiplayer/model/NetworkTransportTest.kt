@@ -120,4 +120,19 @@ class NetworkTransportTest {
         val empty = assertIs<Success<List<IncomingAction>>>(transport.receive()).value
         assertTrue(empty.isEmpty(), "повторный receive возвращает пусто")
     }
+
+    @Test
+    fun `reliability marks a channel, not a game mode`() {
+        // Два значения покрывают двухканальную схему: TCP — то, что нельзя
+        // потерять; UDP — то, что можно. Пошаговый ход всегда RELIABLE.
+        assertEquals(2, NetworkReliability.entries.size)
+        assertEquals(NetworkReliability.RELIABLE, NetworkReliability.entries[0])
+        assertEquals(NetworkReliability.UNRELIABLE, NetworkReliability.entries[1])
+    }
+
+    @Test
+    fun `offline transport is reliable because it loses nothing`() = runBlocking {
+        val transport = OfflineTransport()
+        assertEquals(NetworkReliability.RELIABLE, transport.reliability)
+    }
 }

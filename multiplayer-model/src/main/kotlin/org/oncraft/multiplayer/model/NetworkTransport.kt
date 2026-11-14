@@ -30,6 +30,15 @@ interface NetworkTransport {
     val isConnected: Boolean
 
     /**
+     * Роль канала: надёжный или нет.
+     *
+     * Правила игры не должны менять поведение от этого флага, но им нужно
+     * знать, можно ли рассчитывать на порядок и доставку. Диагностика
+     * и UI тоже различают случаи «сообщение потерялось штатно» и «канал сломан».
+     */
+    val reliability: NetworkReliability get() = NetworkReliability.RELIABLE
+
+    /**
      * Идентификатор локального участника.
      *
      * Пустая строка, пока соединение не установлено: идентификатор выдаёт
@@ -51,6 +60,22 @@ interface NetworkTransport {
 
     /** Закрыть транспорт. Повторный вызов безопасен. */
     suspend fun close() {}
+}
+
+/**
+ * Роль канала в двухканальной схеме.
+ *
+ * - [RELIABLE] — TCP: сервер ↔ тонкий клиент. Лобби, приказы хода, результаты.
+ *   Порядок и доставка гарантированы; потеря ломает состояние.
+ * - [UNRELIABLE] — UDP: между игроками в матче. Позиция, ввод.
+ *   Потеря отдельного сообщения штатна и сглаживается интерполяцией.
+ *
+ * Критерий выбора — цена потери, а не тип игры: пошаговые ходы под
+ * [UNRELIABLE] не попадают никогда.
+ */
+enum class NetworkReliability {
+    RELIABLE,
+    UNRELIABLE,
 }
 
 /**
@@ -79,6 +104,9 @@ class OfflineTransport(
 ) : NetworkTransport {
     override val isConnected: Boolean = true
     override val localPlayerId: String get() = playerId
+
+    /** Локальный эхо-транспорт ничего не теряет — он надёжный. */
+    override val reliability: NetworkReliability get() = NetworkReliability.RELIABLE
 
     private val queue = ArrayDeque<IncomingAction>()
     private var sequence = 0L

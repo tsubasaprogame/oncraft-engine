@@ -58,6 +58,10 @@ class TcpCoopClient(
     override val isConnected: Boolean
         get() = !closed && socket.isConnected && !socket.isClosed
 
+    /** TCP: канал сервер ↔ тонкий клиент. Потеря сообщения ломает состояние. */
+    override val reliability: org.oncraft.multiplayer.model.NetworkReliability
+        get() = org.oncraft.multiplayer.model.NetworkReliability.RELIABLE
+
     override val localPlayerId: String
         get() = assignedId
 
