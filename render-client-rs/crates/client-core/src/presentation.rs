@@ -51,6 +51,10 @@ impl Screen {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PresentationModel {
     pub screen: Screen,
+    /// Система из снапшота; пустая строка — ядро её не прислало.
+    pub system_id: String,
+    /// Ожидающая посадка: цель из `location.pendingLanding`.
+    pub pending_landing: Option<String>,
     pub credits: Option<i64>,
     pub player_name: Option<String>,
     /// Состояние корабля игрока; `None`, если в снапшоте нет игрока.
@@ -164,6 +168,12 @@ impl PresentationModel {
 
         Self {
             screen: Screen::from_location(snapshot.location.kind),
+            system_id: snapshot.system_id.clone(),
+            pending_landing: snapshot
+                .location
+                .pending_landing
+                .as_ref()
+                .map(|landing| landing.target_id.clone()),
             credits: interaction.map(|interaction| interaction.credits),
             player_name: interaction
                 .and_then(|interaction| interaction.player.as_ref())
@@ -327,6 +337,8 @@ mod tests {
         );
         let model = PresentationModel::from_snapshot(&snapshot);
         assert_eq!(Screen::Space, model.screen);
+        assert_eq!("sol", model.system_id);
+        assert!(model.pending_landing.is_none());
         assert!(model.credits.is_none());
         assert!(model.dialogue.is_none());
         assert!(model.market.is_none());

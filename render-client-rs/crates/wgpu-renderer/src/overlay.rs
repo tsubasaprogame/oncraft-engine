@@ -128,6 +128,15 @@ pub fn build_overlay(
     };
 
     painter.heading(&format!("ЭКРАН: {}", screen_label(model.screen)));
+    let system = if model.system_id.is_empty() {
+        "—"
+    } else {
+        model.system_id.as_str()
+    };
+    painter.line(&format!("СИСТЕМА: {system}"), MUTED);
+    if let Some(target) = &model.pending_landing {
+        painter.line(&format!("ПОСАДКА: {target}"), WARNING);
+    }
     if let Some(credits) = model.credits {
         painter.line(&format!("КРЕДИТЫ: {credits}"), MUTED);
     } else {
@@ -522,6 +531,7 @@ mod tests {
     fn fixture_overlay_shows_screen_credits_pilot_and_activity() {
         let frame = build_overlay(&fixture(), [1280, 720], &atlas());
         assert!(frame.lines[0].starts_with("ЭКРАН: "));
+        assert!(frame.lines.iter().any(|line| line == "СИСТЕМА: sol"));
         assert!(frame.lines.iter().any(|line| line == "КРЕДИТЫ: 1000"));
         assert!(frame.lines.iter().any(|line| line == "ПИЛОТ: Ranger"));
         assert!(frame.lines.iter().any(|line| line == "КОРПУС: 200/200"));
@@ -581,6 +591,21 @@ mod tests {
         let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
         assert!(!frame.lines.iter().any(|line| line.starts_with("ХОД:")));
         assert!(!frame.lines.iter().any(|line| line.starts_with("ЦЕЛЬ:")));
+    }
+
+    #[test]
+    fn pending_landing_is_visible_until_the_core_confirms_it() {
+        let json = r#"{
+            "type":"SNAPSHOT","sequence":10,"tick":100,"systemId":"sol",
+            "worldPhase":"PLANNING","ships":[],"bodies":[],
+            "location":{"kind":"SPACE","systemId":"sol",
+                        "pendingLanding":{"targetId":"earth","requestTick":42}}
+        }"#;
+        let frame = build_overlay(&model(json), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "ПОСАДКА: earth"));
+
+        let idle = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
+        assert!(!idle.lines.iter().any(|line| line.starts_with("ПОСАДКА:")));
     }
 
     #[test]
