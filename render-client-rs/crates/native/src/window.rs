@@ -28,7 +28,8 @@ use oncraft_client_core::{
     AudioCommand, AudioScene, OrbitCamera, PresentationModel, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    is_surface_recoverable, NativeBackend, RenderError, RendererOptions, WgpuRenderer,
+    build_overlay, hit_test, is_surface_recoverable, GlyphAtlas, NativeBackend, OverlayAction,
+    RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -232,6 +233,9 @@ struct WindowApp {
     input: InputState,
     audio: NativeAudioEngine,
     audio_scene: AudioScene,
+    /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
+    /// раскладку строк, иначе клик попадёт в соседнюю реплику.
+    hud_atlas: Option<GlyphAtlas>,
     size: [u32; 2],
     cursor: (f32, f32),
     started: Instant,
@@ -246,6 +250,13 @@ impl WindowApp {
     fn new(options: WindowOptions, host: String, port: u16) -> Self {
         let deadline = options.exit_after.map(|after| Instant::now() + after);
         let audio = NativeAudioEngine::new(&options.audio);
+        let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
+            Ok(atlas) => Some(atlas),
+            Err(error) => {
+                eprintln!("HUD click hit-testing disabled: {error}");
+                None
+            }
+        };
         Self {
             size: [options.width.max(1), options.height.max(1)],
             options,
@@ -259,6 +270,7 @@ impl WindowApp {
             input: InputState::default(),
             audio,
             audio_scene: AudioScene::new(),
+            hud_atlas,
             cursor: (0.0, 0.0),
             started: Instant::now(),
             deadline,
@@ -372,11 +384,48 @@ impl WindowApp {
         }
     }
 
+    fn overlay_action(
+        &self,
+        presentation: &PresentationModel,
+        x: f32,
+        y: f32,
+    ) -> Option<oncraft_client_core::Action> {
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_overlay(presentation, self.size, atlas);
+        match hit_test(&frame, x, y)? {
+            OverlayAction::ChooseDialogue { choice_id } => {
+                Some(oncraft_client_core::Action::ChooseDialogue {
+                    choice_id: choice_id.clone(),
+                })
+            }
+            OverlayAction::AcceptActivity { activity_id } => {
+                Some(oncraft_client_core::Action::AcceptActivity {
+                    activity_id: activity_id.clone(),
+                })
+            }
+            OverlayAction::TurnInActivity { activity_id } => {
+                Some(oncraft_client_core::Action::TurnInActivity {
+                    activity_id: activity_id.clone(),
+                })
+            }
+        }
+    }
+
     fn handle_click(&mut self, button: PointerButton) {
         let Some(state) = self.live_state() else {
             return;
         };
         let presentation = PresentationModel::from_state(&state);
+        // HUD выше сцены: клик по реплике или активности не должен улетать
+        // в автопилот под текстом.
+        if button == PointerButton::Left {
+            if let Some(action) = self.overlay_action(&presentation, self.cursor.0, self.cursor.1) {
+                if self.send_actions(vec![action]) > 0 {
+                    self.audio.apply(&AudioCommand::PlayUi);
+                }
+                return;
+            }
+        }
         let camera = self.camera.view();
         let actions = actions_for_click(
             button,

@@ -40,6 +40,39 @@ pub struct OverlayFrame {
     pub missing_glyphs: Vec<char>,
     /// Текст не поместился по высоте и не был нарисован.
     pub truncated: bool,
+    /// Кликабельные строки: реплики диалога и действия активностей.
+    pub regions: Vec<HitRegion>,
+}
+
+/// Что произойдёт при клике по строке оверлея.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayAction {
+    ChooseDialogue { choice_id: String },
+    AcceptActivity { activity_id: String },
+    TurnInActivity { activity_id: String },
+}
+
+/// Прямоугольник строки в пикселях: `[x0, y0, x1, y1]`, y растёт вниз.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HitRegion {
+    pub rect: [f32; 4],
+    pub action: OverlayAction,
+}
+
+impl HitRegion {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.rect[0] && x <= self.rect[2] && y >= self.rect[1] && y <= self.rect[3]
+    }
+}
+
+/// Найти действие под точкой. Регионы не пересекаются по построению, но
+/// при равенстве выбирается первый — порядок строк стабилен.
+pub fn hit_test(frame: &OverlayFrame, x: f32, y: f32) -> Option<&OverlayAction> {
+    frame
+        .regions
+        .iter()
+        .find(|region| region.contains(x, y))
+        .map(|region| &region.action)
 }
 
 const MARGIN: f32 = 24.0;
@@ -83,7 +116,18 @@ pub fn build_overlay(
         painter.line(&format!("{}: {}", dialogue.speaker, dialogue.body), PRIMARY);
         for (index, choice) in dialogue.choices.iter().enumerate() {
             let color = if choice.enabled { PRIMARY } else { DISABLED };
-            painter.line(&format!("{}. {}", index + 1, choice.text), color);
+            let text = format!("{}. {}", index + 1, choice.text);
+            if choice.enabled {
+                painter.interactive_line(
+                    &text,
+                    color,
+                    OverlayAction::ChooseDialogue {
+                        choice_id: choice.id.clone(),
+                    },
+                );
+            } else {
+                painter.line(&text, color);
+            }
         }
         if dialogue.terminal {
             painter.line("ЗАВЕРШЕНИЕ ДИАЛОГА", MUTED);
@@ -94,14 +138,34 @@ pub fn build_overlay(
         painter.line("АКТИВНОСТЕЙ НЕТ", WARNING);
     } else {
         for activity in &model.activities {
-            painter.line(
-                &format!("{} — {}", activity.title, activity_label(activity.status)),
-                if activity.ready_to_turn_in {
-                    WARNING
+            let color = if activity.ready_to_turn_in {
+                WARNING
+            } else {
+                PRIMARY
+            };
+            let text = format!("{} — {}", activity.title, activity_label(activity.status));
+            // Действия активностей доступны только на станции и только когда
+            // диалог не перекрывает экран: клавиатура в открытом диалоге тоже
+            // не отправляет действия активностей.
+            let action = if model.screen == Screen::Facility && model.dialogue.is_none() {
+                if activity.can_accept {
+                    Some(OverlayAction::AcceptActivity {
+                        activity_id: activity.id.clone(),
+                    })
+                } else if activity.can_turn_in {
+                    Some(OverlayAction::TurnInActivity {
+                        activity_id: activity.id.clone(),
+                    })
                 } else {
-                    PRIMARY
-                },
-            );
+                    None
+                }
+            } else {
+                None
+            };
+            match action {
+                Some(action) => painter.interactive_line(&text, color, action),
+                None => painter.line(&text, color),
+            }
         }
     }
 
@@ -130,19 +194,27 @@ impl Painter<'_> {
     }
 
     fn line(&mut self, text: &str, color: [f32; 4]) {
-        self.push_text(text, color);
+        self.push_text_action(text, color, None);
+    }
+
+    fn interactive_line(&mut self, text: &str, color: [f32; 4], action: OverlayAction) {
+        self.push_text_action(text, color, Some(action));
     }
 
     fn push_text(&mut self, text: &str, color: [f32; 4]) {
+        self.push_text_action(text, color, None);
+    }
+
+    fn push_text_action(&mut self, text: &str, color: [f32; 4], action: Option<OverlayAction>) {
         for line in text::wrap(self.atlas, text, self.max_width) {
             if line.is_empty() {
                 continue;
             }
-            self.push_line(&line, color);
+            self.push_line_action(&line, color, action.as_ref());
         }
     }
 
-    fn push_line(&mut self, line: &str, color: [f32; 4]) {
+    fn push_line_action(&mut self, line: &str, color: [f32; 4], action: Option<&OverlayAction>) {
         if self.y + self.atlas.line_height > self.height - MARGIN {
             self.frame.truncated = true;
             return;
@@ -153,6 +225,19 @@ impl Painter<'_> {
             }
         }
         self.frame.lines.push(line.to_string());
+        if let Some(action) = action {
+            // Строка целиком: клик по любому месту строки, а не только по
+            // глифам. Так попадание не зависит от пробелов и кириллицы.
+            self.frame.regions.push(HitRegion {
+                rect: [
+                    MARGIN,
+                    self.y,
+                    self.width - MARGIN,
+                    self.y + self.atlas.line_height,
+                ],
+                action: action.clone(),
+            });
+        }
 
         for quad in text::layout(self.atlas, line, [MARGIN, self.y], 1.0) {
             push_quad(
@@ -224,7 +309,8 @@ fn activity_label(status: oncraft_protocol::RenderActivityStatus) -> &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oncraft_protocol::{decode_server_line, RenderServerMessage};
+    use oncraft_client_core::ActivityView;
+    use oncraft_protocol::{decode_server_line, RenderActivityStatus, RenderServerMessage};
 
     fn atlas() -> GlyphAtlas {
         GlyphAtlas::embedded(text::DEFAULT_FONT_PX).expect("atlas")
@@ -330,5 +416,98 @@ mod tests {
         let json = DIALOGUE.replace("Принять", "Снег ☃");
         let frame = build_overlay(&model(&json), [1280, 720], &atlas());
         assert_eq!(vec!['☃'], frame.missing_glyphs);
+    }
+
+    #[test]
+    fn only_enabled_dialogue_choices_become_clickable() {
+        let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
+        let actions: Vec<&OverlayAction> =
+            frame.regions.iter().map(|region| &region.action).collect();
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            OverlayAction::ChooseDialogue { choice_id } if choice_id == "accept"
+        )));
+        assert!(
+            !actions.iter().any(|action| matches!(
+                action,
+                OverlayAction::ChooseDialogue { choice_id } if choice_id == "later"
+            )),
+            "disabled choice must not be clickable"
+        );
+    }
+
+    fn activity(id: &str, can_accept: bool, can_turn_in: bool) -> ActivityView {
+        ActivityView {
+            id: id.to_string(),
+            title: id.to_string(),
+            body: String::new(),
+            objective: None,
+            status: if can_turn_in {
+                RenderActivityStatus::ReadyToTurnIn
+            } else {
+                RenderActivityStatus::Available
+            },
+            ready_to_turn_in: can_turn_in,
+            can_accept,
+            can_turn_in,
+            current_step_id: None,
+            progress: 0,
+            choices: Vec::new(),
+            reward_credits: 0,
+        }
+    }
+
+    #[test]
+    fn activity_clicks_exist_only_on_the_facility_screen() {
+        let mut presentation = PresentationModel {
+            activities: vec![
+                activity("accept-me", true, false),
+                activity("turn-in-me", false, true),
+            ],
+            ..PresentationModel::default()
+        };
+        presentation.screen = Screen::Facility;
+        let facility = build_overlay(&presentation, [1280, 720], &atlas());
+        assert!(facility.regions.iter().any(|region| matches!(
+            &region.action,
+            OverlayAction::AcceptActivity { activity_id } if activity_id == "accept-me"
+        )));
+        assert!(facility.regions.iter().any(|region| matches!(
+            &region.action,
+            OverlayAction::TurnInActivity { activity_id } if activity_id == "turn-in-me"
+        )));
+
+        presentation.screen = Screen::Space;
+        let space = build_overlay(&presentation, [1280, 720], &atlas());
+        assert!(
+            space.regions.is_empty(),
+            "space activities are informational, not buttons"
+        );
+
+        presentation.screen = Screen::Facility;
+        presentation.dialogue = model(DIALOGUE).dialogue;
+        let with_dialogue = build_overlay(&presentation, [1280, 720], &atlas());
+        assert!(
+            !with_dialogue.regions.iter().any(|region| matches!(
+                region.action,
+                OverlayAction::AcceptActivity { .. } | OverlayAction::TurnInActivity { .. }
+            )),
+            "an open dialogue must be the only interactive layer"
+        );
+    }
+
+    #[test]
+    fn hit_test_uses_the_visible_row_rectangle() {
+        let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
+        let region = frame
+            .regions
+            .iter()
+            .find(|region| matches!(region.action, OverlayAction::ChooseDialogue { .. }))
+            .expect("clickable dialogue choice");
+        let x = (region.rect[0] + region.rect[2]) * 0.5;
+        let y = (region.rect[1] + region.rect[3]) * 0.5;
+        assert_eq!(Some(&region.action), hit_test(&frame, x, y));
+        assert_eq!(None, hit_test(&frame, x, region.rect[3] + 100.0));
+        assert_eq!(None, hit_test(&frame, region.rect[2] + 100.0, y));
     }
 }
