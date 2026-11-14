@@ -9,7 +9,7 @@
 //! авторитетных полей и инвариант отсечения.
 
 use oncraft_client_core::camera::{CameraView, OrbitCamera};
-use oncraft_client_core::frame::{prepare_frame, FrameInput};
+use oncraft_client_core::frame::{prepare_frame, BodyKind, FrameInput, VisualBody};
 use oncraft_client_core::interpolation::{interpolate, lerp_angle, SnapshotState, VisualShip};
 use oncraft_protocol::{
     RenderMessageType, RenderPoint, RenderShip, RenderSnapshot, RenderWorldPhase,
@@ -187,7 +187,10 @@ fn visible_plus_culled_equals_input() {
         let x = (index as f32) * 100.0;
         ships.push(visual(&format!("s{index}"), x, 0.0, "mk1"));
     }
-    let input = FrameInput { ships };
+    let input = FrameInput {
+        ships,
+        bodies: Vec::new(),
+    };
     let camera = CameraView::default();
 
     let prepared = prepare_frame(&input, &camera);
@@ -203,6 +206,7 @@ fn visible_plus_culled_equals_input() {
 fn ships_far_outside_the_view_are_culled() {
     let input = FrameInput {
         ships: vec![visual("far", 100_000.0, 100_000.0, "mk1")],
+        bodies: Vec::new(),
     };
 
     let prepared = prepare_frame(&input, &CameraView::default());
@@ -216,6 +220,7 @@ fn ship_without_model_is_counted_as_culled() {
     // Рисовать нечем — это тоже отсечение, и оно должно быть видно в счётчике.
     let input = FrameInput {
         ships: vec![visual("noModel", 0.0, 0.0, "")],
+        bodies: Vec::new(),
     };
 
     let prepared = prepare_frame(&input, &CameraView::default());
@@ -231,6 +236,7 @@ fn player_is_drawn_first() {
             visual("aaa", 0.0, 0.0, "mk1"),
             visual("player", 0.0, 0.0, "mk1"),
         ],
+        bodies: Vec::new(),
     };
 
     let prepared = prepare_frame(&input, &CameraView::default());
@@ -247,6 +253,7 @@ fn order_is_stable_regardless_of_input_order() {
             visual("a", 0.0, 0.0, "mk1"),
             visual("b", 0.0, 0.0, "mk1"),
         ],
+        bodies: Vec::new(),
     };
     let shuffled = FrameInput {
         ships: vec![
@@ -254,6 +261,7 @@ fn order_is_stable_regardless_of_input_order() {
             visual("c", 0.0, 0.0, "mk1"),
             visual("a", 0.0, 0.0, "mk1"),
         ],
+        bodies: Vec::new(),
     };
 
     let first = prepare_frame(&forward, &camera);
@@ -263,6 +271,82 @@ fn order_is_stable_regardless_of_input_order() {
         first, second,
         "порядок не должен зависеть от порядка в снапшоте"
     );
+}
+
+// --- тела сцены ---
+
+fn body(id: &str, x: f32, y: f32, radius: f32, kind: BodyKind) -> VisualBody {
+    VisualBody {
+        id: id.to_string(),
+        position_x: x,
+        position_y: y,
+        radius,
+        kind,
+    }
+}
+
+#[test]
+fn bodies_are_sorted_by_kind_then_id() {
+    // Порядок фиксирован: планеты, луны, станции, jump points. Внутри типа —
+    // по id, чтобы кадры совпадали между запусками.
+    let input = FrameInput {
+        ships: Vec::new(),
+        bodies: vec![
+            body("gate-b", 0.0, 0.0, 10.0, BodyKind::JumpPoint),
+            body("station", 0.0, 0.0, 10.0, BodyKind::Station),
+            body("moon", 0.0, 0.0, 10.0, BodyKind::Moon),
+            body("venus", 0.0, 0.0, 10.0, BodyKind::Planet),
+            body("earth", 0.0, 0.0, 10.0, BodyKind::Planet),
+            body("gate-a", 0.0, 0.0, 10.0, BodyKind::JumpPoint),
+        ],
+    };
+
+    let prepared = prepare_frame(&input, &CameraView::default());
+
+    assert_eq!(
+        vec!["earth", "venus", "moon", "station", "gate-a", "gate-b"],
+        prepared
+            .bodies
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn body_radius_extends_the_culling_rect() {
+    // Тело у края видно частично: отсекать его по центру рано.
+    let input = FrameInput {
+        ships: Vec::new(),
+        bodies: vec![
+            body("edge", 1000.0, 0.0, 100.0, BodyKind::Planet),
+            body("far", 5000.0, 0.0, 100.0, BodyKind::Planet),
+        ],
+    };
+
+    let prepared = prepare_frame(&input, &CameraView::default());
+
+    assert_eq!(1, prepared.bodies.len());
+    assert_eq!("edge", prepared.bodies[0].id);
+    assert_eq!(1, prepared.culled);
+    assert_eq!(2, prepared.input_count());
+}
+
+#[test]
+fn non_finite_or_negative_body_geometry_is_culled() {
+    let input = FrameInput {
+        ships: Vec::new(),
+        bodies: vec![
+            body("nan", f32::NAN, 0.0, 10.0, BodyKind::Planet),
+            body("negative", 0.0, 0.0, -1.0, BodyKind::Moon),
+            body("infinite", 0.0, f32::INFINITY, 10.0, BodyKind::Station),
+        ],
+    };
+
+    let prepared = prepare_frame(&input, &CameraView::default());
+
+    assert!(prepared.bodies.is_empty());
+    assert_eq!(3, prepared.culled);
 }
 
 // --- камера ---

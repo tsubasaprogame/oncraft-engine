@@ -6,6 +6,7 @@
 //! * игровых правил нет: рендерер получает `PreparedFrame` из client-core;
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
+pub mod body_batch;
 pub mod device;
 pub mod error;
 pub mod instance_batch;
@@ -15,6 +16,10 @@ pub mod scene;
 pub mod sky;
 pub mod text;
 
+pub use body_batch::{
+    as_bytes as body_bytes, pack_bodies, BodyInstance, BODY_INSTANCE_ATTRIBUTES,
+    BODY_INSTANCE_BYTES, JUMP_COLOR, MOON_COLOR, PLANET_COLOR, STATION_COLOR,
+};
 pub use device::{
     capabilities_from, create_instance, AdapterChoice, NativeBackend, RendererOptions,
 };

@@ -83,6 +83,49 @@ pub struct FrameTimings {
 pub struct FrameInput {
     /// Корабли в визуальном состоянии на этот кадр.
     pub ships: Vec<VisualShip>,
+    /// Тела, станции и jump points в визуальном состоянии на этот кадр.
+    pub bodies: Vec<VisualBody>,
+}
+
+/// Тип тела в сцене. Не зависит от протокола: рендерер получает готовый вид.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BodyKind {
+    Planet,
+    Moon,
+    Station,
+    JumpPoint,
+}
+
+impl BodyKind {
+    /// Порядок отрисовки: сначала крупные тела, jump points поверх них.
+    pub fn draw_order(self) -> u8 {
+        match self {
+            Self::Planet => 0,
+            Self::Moon => 1,
+            Self::Station => 2,
+            Self::JumpPoint => 3,
+        }
+    }
+}
+
+/// Тело в визуальном состоянии: позиция уже в мировых единицах.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VisualBody {
+    pub id: String,
+    pub position_x: f32,
+    pub position_y: f32,
+    pub radius: f32,
+    pub kind: BodyKind,
+}
+
+/// Тело, готовое к отрисовке.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedBody {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub kind: BodyKind,
 }
 
 /// Корабль, готовый к отрисовке.
@@ -101,14 +144,17 @@ pub struct PreparedShip {
 pub struct PreparedFrame {
     /// Видимые корабли в стабильном порядке отрисовки.
     pub visible: Vec<PreparedShip>,
+    /// Видимые тела в стабильном порядке отрисовки.
+    pub bodies: Vec<PreparedBody>,
     /// Сколько отсечено. Нужно для инварианта и для отчёта.
     pub culled: usize,
 }
 
 impl PreparedFrame {
-    /// Сколько объектов было на входе. Совпадает с `visible + culled`.
+    /// Сколько объектов было на входе. Совпадает с
+    /// `visible + bodies + culled`.
     pub fn input_count(&self) -> usize {
-        self.visible.len() + self.culled
+        self.visible.len() + self.bodies.len() + self.culled
     }
 }
 
@@ -153,5 +199,40 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
 
     visible.sort_by(|a, b| b.player.cmp(&a.player).then_with(|| a.id.cmp(&b.id)));
 
-    PreparedFrame { visible, culled }
+    let mut bodies: Vec<PreparedBody> = Vec::with_capacity(input.bodies.len());
+    for body in &input.bodies {
+        // Нечисловая геометрия не должна попадать в буфер: NaN в позиции
+        // отравил бы матрицу и сделал бы кадр чёрным без объяснения.
+        if !body.position_x.is_finite()
+            || !body.position_y.is_finite()
+            || !body.radius.is_finite()
+            || body.radius < 0.0
+        {
+            culled += 1;
+            continue;
+        }
+        if !rect.contains(body.position_x, body.position_y, body.radius) {
+            culled += 1;
+            continue;
+        }
+        bodies.push(PreparedBody {
+            id: body.id.clone(),
+            x: body.position_x,
+            y: body.position_y,
+            radius: body.radius,
+            kind: body.kind,
+        });
+    }
+    bodies.sort_by(|a, b| {
+        a.kind
+            .draw_order()
+            .cmp(&b.kind.draw_order())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    PreparedFrame {
+        visible,
+        bodies,
+        culled,
+    }
 }

@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use oncraft_client_core::{FrameTimings, PreparedFrame, PresentationModel, ViewDescription};
 
+use crate::body_batch;
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
 use crate::error::RenderError;
 use crate::instance_batch;
@@ -29,6 +30,8 @@ use crate::text::{self, GlyphAtlas};
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const INITIAL_INSTANCE_CAPACITY: usize = 64;
+const INITIAL_BODY_CAPACITY: usize = 64;
+const BODY_VERTEX_COUNT: u32 = 6;
 const MAX_FRAMES_IN_FLIGHT: u32 = 3;
 
 /// Состояние, не зависящее от GPU.
@@ -117,6 +120,7 @@ impl RenderLifecycle {
 
 struct RenderPipelines {
     scene: wgpu::RenderPipeline,
+    bodies: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
 }
 
@@ -130,6 +134,8 @@ struct RenderResources {
     vertices: wgpu::Buffer,
     instances: wgpu::Buffer,
     instance_capacity: usize,
+    bodies: wgpu::Buffer,
+    body_capacity: usize,
 }
 
 enum RenderTarget {
@@ -333,6 +339,13 @@ impl WgpuRenderer {
             );
         }
 
+        let bodies = body_batch::pack_bodies(&frame.bodies);
+        self.ensure_body_capacity(bodies.len());
+        if !bodies.is_empty() {
+            self.queue
+                .write_buffer(&self.resources.bodies, 0, body_batch::as_bytes(&bodies));
+        }
+
         let surface_frame = self.acquire_surface_texture()?;
         let color_view = match (&surface_frame, &self.target) {
             (Some(surface_texture), _) => surface_texture
@@ -354,7 +367,7 @@ impl WgpuRenderer {
                 label: Some("oncraft-frame"),
             });
         self.encode_sky_pass(&mut encoder, &color_view);
-        self.encode_scene_pass(&mut encoder, &color_view, instances.len());
+        self.encode_scene_pass(&mut encoder, &color_view, bodies.len(), instances.len());
         if let Some(model) = presentation {
             let overlay_frame =
                 overlay::build_overlay(model, self.lifecycle.size(), self.overlay.atlas());
@@ -448,6 +461,7 @@ impl WgpuRenderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
+        body_count: usize,
         instance_count: usize,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -471,6 +485,13 @@ impl WgpuRenderer {
             }),
             ..Default::default()
         });
+        // Тела рисуются до кораблей: они на z=0.5 и не перекрывают игрока.
+        if body_count > 0 {
+            pass.set_pipeline(&self.pipelines.bodies);
+            pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.resources.bodies.slice(..));
+            pass.draw(0..BODY_VERTEX_COUNT, 0..body_count as u32);
+        }
         if instance_count == 0 {
             return;
         }
@@ -488,6 +509,15 @@ impl WgpuRenderer {
         let capacity = needed.next_power_of_two().max(INITIAL_INSTANCE_CAPACITY);
         self.resources.instances = create_instance_buffer(&self.device, capacity);
         self.resources.instance_capacity = capacity;
+    }
+
+    fn ensure_body_capacity(&mut self, needed: usize) {
+        if needed <= self.resources.body_capacity {
+            return;
+        }
+        let capacity = needed.next_power_of_two().max(INITIAL_BODY_CAPACITY);
+        self.resources.bodies = create_body_buffer(&self.device, capacity);
+        self.resources.body_capacity = capacity;
     }
 
     /// Пересоздать ресурсы под новый размер.
@@ -820,6 +850,15 @@ fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffe
     })
 }
 
+fn create_body_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-body-instances"),
+        size: (capacity * body_batch::BODY_INSTANCE_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 const SHIP_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 1] = [wgpu::VertexAttribute {
     format: wgpu::VertexFormat::Float32x2,
     offset: 0,
@@ -930,6 +969,7 @@ impl RenderResources {
         // Вершины корабля неизменны: заливаются один раз при создании.
         queue.write_buffer(&vertices, 0, bytemuck::cast_slice(&scene::SHIP_VERTICES));
         let instances = create_instance_buffer(device, INITIAL_INSTANCE_CAPACITY);
+        let bodies = create_body_buffer(device, INITIAL_BODY_CAPACITY);
 
         Self {
             scene_bgl,
@@ -941,6 +981,8 @@ impl RenderResources {
             vertices,
             instances,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
+            bodies,
+            body_capacity: INITIAL_BODY_CAPACITY,
         }
     }
 }
@@ -954,6 +996,10 @@ fn create_pipelines(
     let scene_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("oncraft-scene-shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("shaders/scene.wgsl").into()),
+    });
+    let body_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-body-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/body.wgsl").into()),
     });
     let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("oncraft-sky-shader"),
@@ -1016,6 +1062,45 @@ fn create_pipelines(
         cache: None,
     });
 
+    let body_buffers = [Some(wgpu::VertexBufferLayout {
+        array_stride: body_batch::BODY_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &body_batch::BODY_INSTANCE_ATTRIBUTES,
+    })];
+    let bodies = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-body-pipeline"),
+        layout: Some(&scene_layout),
+        vertex: wgpu::VertexState {
+            module: &body_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            // Корабли в z=0 проходят поверх тел в z=0.5; тела между собой
+            // перекрываются в подготовленном порядке.
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &body_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
     let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("oncraft-sky-pipeline"),
         layout: Some(&sky_layout),
@@ -1042,5 +1127,5 @@ fn create_pipelines(
         cache: None,
     });
 
-    RenderPipelines { scene, sky }
+    RenderPipelines { scene, bodies, sky }
 }

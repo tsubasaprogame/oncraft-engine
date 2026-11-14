@@ -12,8 +12,10 @@
 //! месте, когда появятся свободная камера и зум.
 
 use oncraft_client_core::{
-    prepare_frame, CameraView, FrameInput, PreparedFrame, SnapshotState, VisualShip,
+    prepare_frame, BodyKind, CameraView, FrameInput, PreparedFrame, SnapshotState, VisualBody,
+    VisualShip,
 };
+use oncraft_protocol::RenderBodyKind;
 
 /// Визуальные корабли из авторитетного состояния.
 pub fn visual_ships(state: &SnapshotState) -> Vec<VisualShip> {
@@ -31,6 +33,29 @@ pub fn visual_ships(state: &SnapshotState) -> Vec<VisualShip> {
             model_id: ship.model_id.clone(),
         })
         .collect()
+}
+
+/// Тела, станции и jump points из авторитетного состояния.
+pub fn visual_bodies(state: &SnapshotState) -> Vec<VisualBody> {
+    let bodies = state.snapshot.bodies.iter().map(|body| VisualBody {
+        id: body.id.clone(),
+        position_x: body.position.x,
+        position_y: body.position.y,
+        radius: body.radius,
+        kind: match body.kind {
+            RenderBodyKind::Planet => BodyKind::Planet,
+            RenderBodyKind::Moon => BodyKind::Moon,
+            RenderBodyKind::Station => BodyKind::Station,
+        },
+    });
+    let jumps = state.snapshot.jump_points.iter().map(|jump| VisualBody {
+        id: jump.id.clone(),
+        position_x: jump.position.x,
+        position_y: jump.position.y,
+        radius: jump.radius,
+        kind: BodyKind::JumpPoint,
+    });
+    bodies.chain(jumps).collect()
 }
 
 /// Камера, сфокусированная на корабле игрока.
@@ -63,6 +88,7 @@ pub fn frame_for(state: &SnapshotState, camera: &CameraView) -> PreparedFrame {
     prepare_frame(
         &FrameInput {
             ships: visual_ships(state),
+            bodies: visual_bodies(state),
         },
         camera,
     )
@@ -71,7 +97,7 @@ pub fn frame_for(state: &SnapshotState, camera: &CameraView) -> PreparedFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oncraft_protocol::{decode_server_line, RenderServerMessage};
+    use oncraft_protocol::{decode_server_line, RenderJumpPoint, RenderPoint, RenderServerMessage};
 
     fn fixture_state() -> SnapshotState {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -97,7 +123,7 @@ mod tests {
         let state = fixture_state();
         let camera = camera_following_player(&state, 1920.0, 1080.0);
         let frame = frame_for(&state, &camera);
-        assert_eq!(1, frame.input_count());
+        assert_eq!(15, frame.input_count());
         assert_eq!(1, frame.visible.len());
         let ship = &frame.visible[0];
         assert!(ship.player);
@@ -116,15 +142,75 @@ mod tests {
 
         let camera = camera_following_player(&state, 1920.0, 1080.0);
         let frame = frame_for(&state, &camera);
-        assert_eq!(2, frame.input_count(), "visible + culled == input");
+        assert_eq!(16, frame.input_count(), "visible + culled == input");
         assert_eq!(1, frame.visible.len());
-        assert_eq!(1, frame.culled);
+        // Дальний корабль плюс восемь тел за пределами кадра.
+        assert_eq!(9, frame.culled);
+    }
+
+    #[test]
+    fn bodies_are_prepared_with_kinds_and_culled_by_camera() {
+        let state = fixture_state();
+        assert_eq!(14, visual_bodies(&state).len());
+
+        let camera = camera_following_player(&state, 1920.0, 1080.0);
+        let frame = frame_for(&state, &camera);
+
+        // 1 корабль + 11 тел + 3 jump points.
+        assert_eq!(15, frame.input_count());
+        assert_eq!(6, frame.bodies.len());
+        assert_eq!(8, frame.culled);
+        assert_eq!(
+            vec![
+                "earth",
+                "luna",
+                "earth_station",
+                "jp_ac",
+                "jp_ironhold",
+                "jp_sirius"
+            ],
+            frame
+                .bodies
+                .iter()
+                .map(|body| body.id.as_str())
+                .collect::<Vec<_>>(),
+            "планеты, луна, станция, затем jump points"
+        );
+        assert_eq!(BodyKind::Planet, frame.bodies[0].kind);
+        assert_eq!(BodyKind::Moon, frame.bodies[1].kind);
+        assert_eq!(BodyKind::Station, frame.bodies[2].kind);
+        assert_eq!(BodyKind::JumpPoint, frame.bodies[3].kind);
+    }
+
+    #[test]
+    fn jump_points_are_rendered_as_the_last_body_kind() {
+        let mut state = fixture_state();
+        state.snapshot.jump_points.push(RenderJumpPoint {
+            id: "sol-gate".to_string(),
+            target_system_id: "alpha-centauri".to_string(),
+            position: RenderPoint { x: 100.0, y: 0.0 },
+            radius: 25.0,
+        });
+
+        let camera = camera_following_player(&state, 1920.0, 1080.0);
+        let frame = frame_for(&state, &camera);
+
+        let gate = frame
+            .bodies
+            .iter()
+            .find(|body| body.id == "sol-gate")
+            .expect("jump point in frame");
+        assert_eq!(BodyKind::JumpPoint, gate.kind);
+        assert_eq!(25.0, gate.radius);
+        assert_eq!("sol-gate", frame.bodies.last().unwrap().id);
     }
 
     #[test]
     fn an_empty_snapshot_yields_an_empty_frame_without_panicking() {
         let mut state = fixture_state();
         state.snapshot.ships.clear();
+        state.snapshot.bodies.clear();
+        state.snapshot.jump_points.clear();
         let camera = camera_following_player(&state, 800.0, 600.0);
         let frame = frame_for(&state, &camera);
         assert!(frame.visible.is_empty());

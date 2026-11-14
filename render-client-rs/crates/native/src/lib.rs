@@ -25,4 +25,4 @@ pub use input::{
     actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
     InputState, Key, PointerButton, PICK_RADIUS_PX,
 };
-pub use render_loop::{camera_following_player, frame_for, visual_ships};
+pub use render_loop::{camera_following_player, frame_for, visual_bodies, visual_ships};

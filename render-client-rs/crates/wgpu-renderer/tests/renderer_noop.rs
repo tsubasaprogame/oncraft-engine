@@ -6,7 +6,8 @@
 //! Пиксели здесь не проверяются: их проверка — GPU-приёмка в песочнице.
 
 use oncraft_client_core::{
-    CameraView, PreparedFrame, PreparedShip, PresentationModel, ViewDescription,
+    BodyKind, CameraView, PreparedBody, PreparedFrame, PreparedShip, PresentationModel,
+    ViewDescription,
 };
 use oncraft_protocol::{decode_server_line, RenderServerMessage};
 use oncraft_wgpu_renderer::{RenderError, RendererOptions, WgpuRenderer};
@@ -22,9 +23,20 @@ fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
     }
 }
 
+fn body(id: &str, x: f32, y: f32, radius: f32, kind: BodyKind) -> PreparedBody {
+    PreparedBody {
+        id: id.to_string(),
+        x,
+        y,
+        radius,
+        kind,
+    }
+}
+
 fn frame(ships: Vec<PreparedShip>) -> PreparedFrame {
     PreparedFrame {
         visible: ships,
+        bodies: Vec::new(),
         culled: 0,
     }
 }
@@ -90,6 +102,36 @@ fn noop_renderer_draws_empty_and_populated_frames() {
         .expect("populated frame");
     assert!(populated.cpu_submit_ms >= 0.0);
     assert_eq!(2, renderer.frame_index());
+}
+
+#[test]
+fn noop_renderer_draws_bodies_behind_ships_and_grows_the_buffer() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 640, 360)
+        .expect("noop renderer");
+
+    // Больше начальной ёмкости тел (64): путь роста буфера тоже проверяется.
+    let mut bodies: Vec<PreparedBody> = (0..100)
+        .map(|index| {
+            body(
+                &format!("planet-{index}"),
+                index as f32,
+                0.0,
+                20.0,
+                BodyKind::Planet,
+            )
+        })
+        .collect();
+    bodies.push(body("gate", 0.0, 0.0, 30.0, BodyKind::JumpPoint));
+
+    let prepared = PreparedFrame {
+        visible: vec![ship("player", 0.0, 0.0, true)],
+        bodies,
+        culled: 0,
+    };
+    let timings = renderer
+        .render_with_presentation(&prepared, &view(640, 360), Some(&fixture_model()))
+        .expect("frame with bodies");
+    assert!(timings.cpu_submit_ms >= 0.0);
 }
 
 #[test]

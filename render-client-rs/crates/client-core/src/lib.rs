@@ -30,8 +30,8 @@ pub use camera::{CameraView, OrbitCamera};
 pub use capabilities::BackendCapabilities;
 pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};
 pub use frame::{
-    prepare_frame, CullingMode, FrameInput, FrameTimings, PreparedFrame, PreparedShip,
-    SubmissionMode, ViewDescription,
+    prepare_frame, BodyKind, CullingMode, FrameInput, FrameTimings, PreparedBody, PreparedFrame,
+    PreparedShip, SubmissionMode, ViewDescription, VisualBody,
 };
 pub use input::{command_for, Action, InputError};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
