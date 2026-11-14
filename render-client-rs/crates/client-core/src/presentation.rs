@@ -61,9 +61,21 @@ pub struct PresentationModel {
     pub ship: Option<ShipStatusView>,
     /// Текущий бой; `None` вне боя.
     pub combat: Option<CombatView>,
+    /// Оружие корабля игрока и цели по слотам.
+    pub weapons: Vec<WeaponView>,
     pub dialogue: Option<DialogueView>,
     pub activities: Vec<ActivityView>,
     pub market: Option<MarketView>,
+}
+
+/// Один слот оружия игрока.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeaponView {
+    pub slot_index: i32,
+    pub module_id: String,
+    pub damage: i32,
+    pub range: i32,
+    pub target_id: Option<String>,
 }
 
 /// Ход боя и назначенная цель — только для показа.
@@ -194,6 +206,29 @@ impl PresentationModel {
                 ticks_total: combat.resolution_ticks_total,
                 target_id: combat.shared_target_id.clone(),
             }),
+            weapons: snapshot
+                .ships
+                .iter()
+                .find(|ship| ship.player)
+                .map(|ship| {
+                    ship.weapons
+                        .iter()
+                        .map(|weapon| WeaponView {
+                            slot_index: weapon.slot_index,
+                            module_id: weapon.module_id.clone(),
+                            damage: weapon.damage,
+                            range: weapon.range,
+                            target_id: snapshot.combat.as_ref().and_then(|combat| {
+                                combat
+                                    .weapon_targets
+                                    .iter()
+                                    .find(|target| target.slot_index == weapon.slot_index)
+                                    .map(|target| target.target_id.clone())
+                            }),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             dialogue: interaction
                 .and_then(|interaction| interaction.dialogue.as_ref())
                 .map(map_dialogue),
@@ -288,7 +323,9 @@ fn map_offer(offer: &RenderMarketOffer) -> OfferView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oncraft_protocol::{decode_server_line, RenderServerMessage};
+    use oncraft_protocol::{
+        decode_server_line, RenderCombat, RenderServerMessage, RenderWeaponTarget,
+    };
 
     fn snapshot_from(json: &str) -> RenderSnapshot {
         match decode_server_line(json).unwrap() {
@@ -322,6 +359,12 @@ mod tests {
         assert!(model.dialogue.is_none());
         assert!(!model.empty_activities());
         assert_eq!(1, model.activities.len());
+        assert_eq!(4, model.weapons.len());
+        assert_eq!("laser_mk1", model.weapons[0].module_id);
+        assert!(model
+            .weapons
+            .iter()
+            .all(|weapon| weapon.target_id.is_none()));
         let activity = &model.activities[0];
         assert_eq!("mechanics_showcase", activity.id);
         assert_eq!(RenderActivityStatus::Active, activity.status);
@@ -364,6 +407,32 @@ mod tests {
                 target_id: Some("npc-1".to_string()),
             }),
             PresentationModel::from_snapshot(&snapshot).combat
+        );
+    }
+
+    #[test]
+    fn combat_weapon_targets_are_mapped_by_slot() {
+        let mut snapshot = fixture();
+        snapshot.combat = Some(RenderCombat {
+            turn_number: 3,
+            resolution_ticks_total: 10,
+            tick_remaining: 2,
+            shared_target_id: Some("npc-1".to_string()),
+            weapon_targets: vec![RenderWeaponTarget {
+                slot_index: 0,
+                target_id: "npc-1".to_string(),
+            }],
+            last_shots: Vec::new(),
+        });
+
+        let model = PresentationModel::from_snapshot(&snapshot);
+
+        assert_eq!(Some("npc-1"), model.weapons[0].target_id.as_deref());
+        assert!(
+            model.weapons[1..]
+                .iter()
+                .all(|weapon| weapon.target_id.is_none()),
+            "невыбранные слоты не должны получать чужую цель"
         );
     }
 

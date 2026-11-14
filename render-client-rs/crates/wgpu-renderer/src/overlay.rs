@@ -182,7 +182,7 @@ pub fn build_overlay(
     if let Some(combat) = &model.combat {
         painter.line(
             &format!(
-                "ХОД: {} · ТИКОВ: {}/{}",
+                "ХОД: {} • ТИКОВ: {}/{}",
                 combat.turn_number, combat.tick_remaining, combat.ticks_total
             ),
             WARNING,
@@ -190,6 +190,29 @@ pub fn build_overlay(
         match &combat.target_id {
             Some(target) => painter.line(&format!("ЦЕЛЬ: {target}"), PRIMARY),
             None => painter.line("ЦЕЛЬ: —", MUTED),
+        }
+    }
+    // Оружие — только в космосе: на станции экран занят диалогом и рынком.
+    if model.screen == Screen::Space && model.ship.is_some() {
+        if model.weapons.is_empty() {
+            painter.line("ОРУЖИЕ: —", DISABLED);
+        } else {
+            painter.heading("ОРУЖИЕ");
+            for weapon in &model.weapons {
+                let target = weapon.target_id.as_deref().unwrap_or("—");
+                let color = if weapon.target_id.is_some() {
+                    PRIMARY
+                } else {
+                    MUTED
+                };
+                painter.line(
+                    &format!(
+                        "СЛОТ {}: {} • урон {} • дальность {} -> {}",
+                        weapon.slot_index, weapon.module_id, weapon.damage, weapon.range, target
+                    ),
+                    color,
+                );
+            }
         }
     }
 
@@ -536,6 +559,11 @@ mod tests {
         assert!(frame.lines.iter().any(|line| line == "ПИЛОТ: Ranger"));
         assert!(frame.lines.iter().any(|line| line == "КОРПУС: 200/200"));
         assert!(frame.lines.iter().any(|line| line == "ЩИТ: 100/100"));
+        assert!(frame.lines.iter().any(|line| line == "ОРУЖИЕ"));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "СЛОТ 0: laser_mk1 • урон 8 • дальность 200 -> —"));
         assert!(
             frame
                 .lines
@@ -571,9 +599,17 @@ mod tests {
 
     const COMBAT: &str = r#"{
         "type":"SNAPSHOT","sequence":9,"tick":90,"systemId":"sol",
-        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "worldPhase":"RESOLVING",
+        "ships":[{"id":"player","player":true,"position":{"x":0.0,"y":0.0},
+                  "heading":0.0,"speed":0.0,"hullHp":100,"maxHullHp":100,
+                  "shieldHp":50,"maxShieldHp":100,"modelId":"mk1",
+                  "weapons":[{"slotIndex":0,"moduleId":"laser_mk1","damage":8,
+                              "range":200,"initiative":5,"damageType":"ENERGY"}]}],
+        "bodies":[],
         "combat":{"turnNumber":12,"resolutionTicksTotal":10,"tickRemaining":4,
-                  "sharedTargetId":"npc-1","weaponTargets":[],"lastShots":[]}
+                  "sharedTargetId":"npc-1",
+                  "weaponTargets":[{"slotIndex":0,"targetId":"npc-1"}],
+                  "lastShots":[]}
     }"#;
 
     #[test]
@@ -582,8 +618,12 @@ mod tests {
         assert!(frame
             .lines
             .iter()
-            .any(|line| line == "ХОД: 12 · ТИКОВ: 4/10"));
+            .any(|line| line == "ХОД: 12 • ТИКОВ: 4/10"));
         assert!(frame.lines.iter().any(|line| line == "ЦЕЛЬ: npc-1"));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "СЛОТ 0: laser_mk1 • урон 8 • дальность 200 -> npc-1"));
     }
 
     #[test]
@@ -591,6 +631,17 @@ mod tests {
         let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
         assert!(!frame.lines.iter().any(|line| line.starts_with("ХОД:")));
         assert!(!frame.lines.iter().any(|line| line.starts_with("ЦЕЛЬ:")));
+    }
+
+    #[test]
+    fn weapons_are_hidden_on_a_facility_screen() {
+        let facility = COMBAT.replace(
+            "\"bodies\":[],",
+            "\"bodies\":[],\"location\":{\"kind\":\"FACILITY\",\"systemId\":\"sol\"},",
+        );
+        let frame = build_overlay(&model(&facility), [1280, 720], &atlas());
+        assert!(!frame.lines.iter().any(|line| line == "ОРУЖИЕ"));
+        assert!(!frame.lines.iter().any(|line| line.starts_with("СЛОТ ")));
     }
 
     #[test]

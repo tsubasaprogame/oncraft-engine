@@ -7,13 +7,29 @@
 |---|---|---|
 | OpenGL 3.3 Core | `:render-lwjgl` (Kotlin/LWJGL) | **Рабочий эталон и fallback.** Instancing, GPU-таймеры, layered sky, overlays, аудио. Приёмка — `docs/render-acceptance.md` |
 | DirectX 12 | `render-dx12` (C++17) | **Рабочий эталон.** Полный перенос: панорама, бой, диалоги, XAudio2. Probe-диагностика в консоли (c 2026-11-14) |
-| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core, native TCP, wgpu-renderer с кораблями, планетами/лунами/станциями, jump points и подписями тел, текстовый HUD со статусом корпуса/щита, системой, ожидающей посадкой, ходом боя и целью, кликами по диалогу/активностям/рынку, winit-окно, ввод, hit-testing, боевое WAV-аудио, музыка/эмбиент и UI-клик с Null-fallback готовы и проверены на CPU. Живая GPU/аудио-приёмка — в Windows Sandbox |
+| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core, native TCP, wgpu-renderer с кораблями, планетами/лунами/станциями, jump points и подписями тел, текстовый HUD со статусом корпуса/щита, системой, ожидающей посадкой, ходом боя, целью и оружием по слотам, кликами по диалогу/активностям/рынку, winit-окно, ввод, hit-testing, боевое WAV-аудио, музыка/эмбиент и UI-клик с Null-fallback готовы и проверены на CPU. Живая GPU/аудио-приёмка — в Windows Sandbox. Быстрый запуск — `run-rust-client.bat` |
 | Rust + wgpu (WASM WebGPU/WebGL2) | `render-client-rs/crates/web` | Планируется (Task 8) |
 | DirectX 11 | — | Вне основной линии: `wgpu` его не предоставляет. Только отдельный ADR при доказанной потребности |
 
 ## Запуск Rust-клиента
 
 Мост должен быть запущен первым (`./gradlew :render-bridge:run`).
+
+Быстрый запуск живой сцены в один клик — из корня репозитория:
+
+```bat
+run-rust-client.bat
+```
+
+Лаунчер поднимает мост с `-Doncraft.render.startNear=earth -Doncraft.render.combatStand=true`,
+ждёт порт `4747`, запускает release-окно `oncraft-native.exe --window` и после
+закрытия окна останавливает только тот мост, который стартовал сам. Если мост
+уже слушает порт, лаунчер его не трогает. Аргументы клиента передаются дальше:
+`run-rust-client.bat --backend gl --no-audio`.
+
+> После сбоя `dxgmms2.sys` на хосте запрещено создание D3D12 device. Живая
+> GPU-приёмка — только в Windows Sandbox с `<VGpu>Disable</VGpu>` и
+> `--adapter warp`; выбор backend-а остаётся за запускающим.
 
 ```bash
 # Диагностика без GPU: снапшот, presentation, переподключение

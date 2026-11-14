@@ -198,6 +198,23 @@ fn print_presentation(model: &PresentationModel) {
             dialogue.terminal
         );
     }
+    if let Some(combat) = &model.combat {
+        println!(
+            "  combat: turn={} ticks={}/{} target={}",
+            combat.turn_number,
+            combat.tick_remaining,
+            combat.ticks_total,
+            combat.target_id.as_deref().unwrap_or("none")
+        );
+    }
+    if !model.weapons.is_empty() {
+        let targeted = model
+            .weapons
+            .iter()
+            .filter(|weapon| weapon.target_id.is_some())
+            .count();
+        println!("  weapons: {} (targeted {targeted})", model.weapons.len());
+    }
     for activity in &model.activities {
         println!(
             "  activity: id={} status={} can_accept={} can_turn_in={} progress={}",
