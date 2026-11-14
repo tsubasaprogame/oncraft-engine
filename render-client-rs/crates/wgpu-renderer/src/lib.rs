@@ -9,15 +9,19 @@
 pub mod device;
 pub mod error;
 pub mod instance_batch;
+pub mod overlay;
 pub mod renderer;
 pub mod scene;
 pub mod sky;
+pub mod text;
 
 pub use device::{
     capabilities_from, create_instance, AdapterChoice, NativeBackend, RendererOptions,
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
+pub use overlay::{build_overlay, OverlayFrame, OverlayVertex, OVERLAY_VERTEX_BYTES};
 pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::SceneUniform;
 pub use sky::SkyUniform;
+pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

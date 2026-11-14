@@ -16,13 +16,15 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use oncraft_client_core::{FrameTimings, PreparedFrame, ViewDescription};
+use oncraft_client_core::{FrameTimings, PreparedFrame, PresentationModel, ViewDescription};
 
 use crate::device::{create_instance, AdapterChoice, RendererOptions};
 use crate::error::RenderError;
 use crate::instance_batch;
+use crate::overlay::{self, OverlayVertex, OVERLAY_VERTEX_BYTES};
 use crate::scene::{self, SceneUniform, SHIP_VERTEX_COUNT};
 use crate::sky::{self, SkyUniform};
+use crate::text::{self, GlyphAtlas};
 
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -155,6 +157,7 @@ pub struct WgpuRenderer {
     resources: RenderResources,
     target: RenderTarget,
     depth: DepthTarget,
+    overlay: OverlayGpu,
 }
 
 impl WgpuRenderer {
@@ -189,6 +192,7 @@ impl WgpuRenderer {
             &resources.scene_bgl,
             &resources.sky_bgl,
         );
+        let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
 
         Ok(Self {
             adapter,
@@ -199,6 +203,7 @@ impl WgpuRenderer {
             resources,
             target,
             depth,
+            overlay,
         })
     }
 
@@ -248,6 +253,7 @@ impl WgpuRenderer {
         let depth = DepthTarget::new(&device, width, height);
         let resources = RenderResources::new(&device, &queue);
         let pipelines = create_pipelines(&device, format, &resources.scene_bgl, &resources.sky_bgl);
+        let overlay = OverlayGpu::new(&device, &queue, format)?;
 
         Ok(Self {
             adapter: adapter_choice,
@@ -258,6 +264,7 @@ impl WgpuRenderer {
             resources,
             target: RenderTarget::Surface { surface, config },
             depth,
+            overlay,
         })
     }
 
@@ -277,11 +284,21 @@ impl WgpuRenderer {
         self.lifecycle.is_shut_down()
     }
 
-    /// Нарисовать кадр.
+    /// Нарисовать кадр без оверлея.
     pub fn render(
         &mut self,
         frame: &PreparedFrame,
         view: &ViewDescription,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_presentation(frame, view, None)
+    }
+
+    /// Нарисовать кадр и, если передана модель, текст HUD поверх сцены.
+    pub fn render_with_presentation(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         let started = Instant::now();
@@ -338,6 +355,15 @@ impl WgpuRenderer {
             });
         self.encode_sky_pass(&mut encoder, &color_view);
         self.encode_scene_pass(&mut encoder, &color_view, instances.len());
+        if let Some(model) = presentation {
+            let overlay_frame =
+                overlay::build_overlay(model, self.lifecycle.size(), self.overlay.atlas());
+            self.overlay
+                .prepare(&self.device, &self.queue, &overlay_frame.vertices);
+            self.encode_overlay_pass(&mut encoder, &color_view);
+        } else {
+            self.overlay.clear();
+        }
         self.queue.submit(Some(encoder.finish()));
         if let Some(surface_texture) = surface_frame {
             self.queue.present(surface_texture);
@@ -366,6 +392,31 @@ impl WgpuRenderer {
                 "surface texture validation failed".to_string(),
             )),
         }
+    }
+
+    fn encode_overlay_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+    ) {
+        if !self.overlay.has_vertices() {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-overlay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        self.overlay.draw(&mut pass);
     }
 
     fn encode_sky_pass(&self, encoder: &mut wgpu::CommandEncoder, color_view: &wgpu::TextureView) {
@@ -484,6 +535,212 @@ impl WgpuRenderer {
     pub fn shutdown(&mut self) {
         self.lifecycle.shutdown();
     }
+}
+
+const INITIAL_OVERLAY_VERTICES: usize = 4096;
+
+const OVERLAY_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 8,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 2,
+    },
+];
+
+/// GPU-часть оверлея: атлас, пайплайн и буфер вершин.
+struct OverlayGpu {
+    atlas: GlyphAtlas,
+    _texture: wgpu::Texture,
+    pipeline: wgpu::RenderPipeline,
+    bind_group: wgpu::BindGroup,
+    vertices: wgpu::Buffer,
+    capacity: usize,
+    count: u32,
+}
+
+impl OverlayGpu {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color_format: wgpu::TextureFormat,
+    ) -> Result<Self, RenderError> {
+        let atlas = GlyphAtlas::embedded(text::DEFAULT_FONT_PX)
+            .map_err(|error| RenderError::Text(error.to_string()))?;
+
+        let texture = create_texture(
+            device,
+            "oncraft-glyph-atlas",
+            wgpu::TextureFormat::R8Unorm,
+            atlas.width,
+            atlas.height,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &atlas.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas.width),
+                rows_per_image: Some(atlas.height),
+            },
+            wgpu::Extent3d {
+                width: atlas.width,
+                height: atlas.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-glyph-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-overlay-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-overlay-bg"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-overlay-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-overlay-layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let vertex_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: OVERLAY_VERTEX_BYTES as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &OVERLAY_ATTRIBUTES,
+        })];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-overlay-pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &vertex_buffers,
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let vertices = create_overlay_buffer(device, INITIAL_OVERLAY_VERTICES);
+        Ok(Self {
+            atlas,
+            _texture: texture,
+            pipeline,
+            bind_group,
+            vertices,
+            capacity: INITIAL_OVERLAY_VERTICES,
+            count: 0,
+        })
+    }
+
+    fn atlas(&self) -> &GlyphAtlas {
+        &self.atlas
+    }
+
+    fn has_vertices(&self) -> bool {
+        self.count > 0
+    }
+
+    fn clear(&mut self) {
+        self.count = 0;
+    }
+
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, vertices: &[OverlayVertex]) {
+        if vertices.len() > self.capacity {
+            self.capacity = vertices
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_OVERLAY_VERTICES);
+            self.vertices = create_overlay_buffer(device, self.capacity);
+        }
+        if !vertices.is_empty() {
+            queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(vertices));
+        }
+        self.count = vertices.len() as u32;
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.draw(0..self.count, 0..1);
+    }
+}
+
+fn create_overlay_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-overlay-vertices"),
+        size: (capacity * OVERLAY_VERTEX_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 fn request_adapter(

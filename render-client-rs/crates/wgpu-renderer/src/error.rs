@@ -36,6 +36,8 @@ pub enum RenderError {
     ZeroSize,
     /// Некорректное число кадров в полёте (допустимо 1..=3).
     InvalidFramesInFlight(u32),
+    /// Шрифт или атлас текста не построились.
+    Text(String),
     /// Рендерер уже остановлен.
     Shutdown,
 }
@@ -57,6 +59,7 @@ impl fmt::Display for RenderError {
             Self::InvalidFramesInFlight(value) => {
                 write!(f, "frames in flight must be 1..=3, got {value}")
             }
+            Self::Text(detail) => write!(f, "text atlas failed: {detail}"),
             Self::Shutdown => write!(f, "renderer is shut down"),
         }
     }

@@ -13,6 +13,7 @@ wgpu = "=30.0.2"
 glam = "0.34"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
+fontdue = "0.9"
 
 [workspace.package]
 version = "0.1.0"

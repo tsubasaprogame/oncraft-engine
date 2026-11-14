@@ -5,7 +5,10 @@
 //! способ проверить весь путь на хосте, где создание D3D12 device запрещено.
 //! Пиксели здесь не проверяются: их проверка — GPU-приёмка в песочнице.
 
-use oncraft_client_core::{CameraView, PreparedFrame, PreparedShip, ViewDescription};
+use oncraft_client_core::{
+    CameraView, PreparedFrame, PreparedShip, PresentationModel, ViewDescription,
+};
+use oncraft_protocol::{decode_server_line, RenderServerMessage};
 use oncraft_wgpu_renderer::{RenderError, RendererOptions, WgpuRenderer};
 
 fn ship(id: &str, x: f32, y: f32, player: bool) -> PreparedShip {
@@ -30,6 +33,38 @@ fn view(width: u32, height: u32) -> ViewDescription {
     let mut view = ViewDescription::new(CameraView::default(), width, height);
     view.elapsed_seconds = 1.5;
     view
+}
+
+fn fixture_model() -> PresentationModel {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/snapshot-v1.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    let snapshot = match decode_server_line(text.trim_end()).unwrap() {
+        RenderServerMessage::Snapshot(snapshot) => snapshot,
+        other => panic!("expected snapshot, got {other:?}"),
+    };
+    PresentationModel::from_snapshot(&snapshot)
+}
+
+#[test]
+fn noop_renderer_draws_the_text_overlay() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 640, 360)
+        .expect("noop renderer");
+    let model = fixture_model();
+
+    let timings = renderer
+        .render_with_presentation(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(640, 360),
+            Some(&model),
+        )
+        .expect("frame with overlay");
+    assert!(timings.cpu_submit_ms >= 0.0);
+
+    // Следующий кадр без модели не должен рисовать старый текст.
+    renderer
+        .render(&frame(vec![]), &view(640, 360))
+        .expect("frame without overlay");
 }
 
 #[test]
