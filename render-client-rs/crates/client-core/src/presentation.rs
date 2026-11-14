@@ -55,9 +55,20 @@ pub struct PresentationModel {
     pub player_name: Option<String>,
     /// Состояние корабля игрока; `None`, если в снапшоте нет игрока.
     pub ship: Option<ShipStatusView>,
+    /// Текущий бой; `None` вне боя.
+    pub combat: Option<CombatView>,
     pub dialogue: Option<DialogueView>,
     pub activities: Vec<ActivityView>,
     pub market: Option<MarketView>,
+}
+
+/// Ход боя и назначенная цель — только для показа.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombatView {
+    pub turn_number: i32,
+    pub tick_remaining: i32,
+    pub ticks_total: i32,
+    pub target_id: Option<String>,
 }
 
 /// Корпус и щит корабля игрока — только для показа.
@@ -167,6 +178,12 @@ impl PresentationModel {
                     shield_hp: ship.shield_hp,
                     max_shield_hp: ship.max_shield_hp,
                 }),
+            combat: snapshot.combat.as_ref().map(|combat| CombatView {
+                turn_number: combat.turn_number,
+                tick_remaining: combat.tick_remaining,
+                ticks_total: combat.resolution_ticks_total,
+                target_id: combat.shared_target_id.clone(),
+            }),
             dialogue: interaction
                 .and_then(|interaction| interaction.dialogue.as_ref())
                 .map(map_dialogue),
@@ -315,6 +332,27 @@ mod tests {
         assert!(model.market.is_none());
         assert!(model.empty_activities());
         assert!(model.choice("anything").is_none());
+    }
+
+    #[test]
+    fn combat_state_exposes_turn_progress_and_target() {
+        let snapshot = snapshot_from(
+            r#"{
+                "type":"SNAPSHOT","sequence":5,"tick":40,"systemId":"sol",
+                "worldPhase":"RESOLVING","ships":[],"bodies":[],
+                "combat":{"turnNumber":12,"resolutionTicksTotal":10,"tickRemaining":4,
+                          "sharedTargetId":"npc-1","weaponTargets":[],"lastShots":[]}
+            }"#,
+        );
+        assert_eq!(
+            Some(CombatView {
+                turn_number: 12,
+                tick_remaining: 4,
+                ticks_total: 10,
+                target_id: Some("npc-1".to_string()),
+            }),
+            PresentationModel::from_snapshot(&snapshot).combat
+        );
     }
 
     #[test]

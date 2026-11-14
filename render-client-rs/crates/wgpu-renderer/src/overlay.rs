@@ -170,6 +170,19 @@ pub fn build_overlay(
             painter.line("ЩИТ: —", DISABLED);
         }
     }
+    if let Some(combat) = &model.combat {
+        painter.line(
+            &format!(
+                "ХОД: {} · ТИКОВ: {}/{}",
+                combat.turn_number, combat.tick_remaining, combat.ticks_total
+            ),
+            WARNING,
+        );
+        match &combat.target_id {
+            Some(target) => painter.line(&format!("ЦЕЛЬ: {target}"), PRIMARY),
+            None => painter.line("ЦЕЛЬ: —", MUTED),
+        }
+    }
 
     if let Some(dialogue) = &model.dialogue {
         painter.heading(&format!("ДИАЛОГ: {}", dialogue.title));
@@ -544,6 +557,30 @@ mod tests {
         assert!(frame.lines.iter().any(|line| line == "КОРПУС: —"));
         assert!(frame.lines.iter().any(|line| line == "ЩИТ: —"));
         assert!(!frame.lines.iter().any(|line| line.starts_with("КОРПУС: 0")));
+    }
+
+    const COMBAT: &str = r#"{
+        "type":"SNAPSHOT","sequence":9,"tick":90,"systemId":"sol",
+        "worldPhase":"RESOLVING","ships":[],"bodies":[],
+        "combat":{"turnNumber":12,"resolutionTicksTotal":10,"tickRemaining":4,
+                  "sharedTargetId":"npc-1","weaponTargets":[],"lastShots":[]}
+    }"#;
+
+    #[test]
+    fn combat_turn_and_target_are_visible() {
+        let frame = build_overlay(&model(COMBAT), [1280, 720], &atlas());
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line == "ХОД: 12 · ТИКОВ: 4/10"));
+        assert!(frame.lines.iter().any(|line| line == "ЦЕЛЬ: npc-1"));
+    }
+
+    #[test]
+    fn planning_has_no_combat_lines() {
+        let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
+        assert!(!frame.lines.iter().any(|line| line.starts_with("ХОД:")));
+        assert!(!frame.lines.iter().any(|line| line.starts_with("ЦЕЛЬ:")));
     }
 
     #[test]

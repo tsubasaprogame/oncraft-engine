@@ -36,7 +36,7 @@ pub use frame::{
 pub use input::{command_for, Action, InputError};
 pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
 pub use presentation::{
-    ActivityView, ChoiceView, DialogueView, MarketView, OfferView, PresentationModel, Screen,
-    ShipStatusView,
+    ActivityView, ChoiceView, CombatView, DialogueView, MarketView, OfferView, PresentationModel,
+    Screen, ShipStatusView,
 };
 pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};
