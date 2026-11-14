@@ -433,15 +433,23 @@ int runProbe(int seconds, int port) {
     const char* outputPath = "probe-result.txt";
     FILE* output = nullptr;
     fopen_s(&output, outputPath, "w");
-    if (!output) return 2;
+    if (!output) {
+        // Раньше здесь молча возвращался код 2, и причину приходилось
+        // угадывать: файл не создался, а где — неизвестно.
+        fprintf(stderr, "PROBE FAIL: cannot create %s in the current directory\n", outputPath);
+        fprintf(stderr, "PROBE: run from render-dx12/build/Debug or make the directory writable\n");
+        return 2;
+    }
 
     BridgeClient client("127.0.0.1", static_cast<unsigned short>(port));
     if (!client.connect()) {
         fprintf(output, "PROBE FAIL: cannot connect to 127.0.0.1:%d\n", port);
         fclose(output);
+        fprintf(stderr, "PROBE FAIL: cannot connect to 127.0.0.1:%d (is the bridge running?)\n", port);
         return 2;
     }
     fprintf(output, "PROBE: connected to 127.0.0.1:%d, collecting %d sec...\n", port, seconds);
+    fprintf(stderr, "PROBE: connected to 127.0.0.1:%d, collecting %d sec...\n", port, seconds);
     Sleep(static_cast<DWORD>(seconds) * 1000);
 
     const Snapshot snapshot = client.latest();
@@ -462,6 +470,9 @@ int runProbe(int seconds, int port) {
     const bool ok = client.snapshotsReceived() > 0;
     fprintf(output, "PROBE: %s\n", ok ? "OK" : "FAIL (no data)");
     fclose(output);
+    // Итог дублируется в консоль: без этого успех и провал выглядели одинаково.
+    fprintf(stderr, "PROBE: %s (%s, snapshots=%llu)\n",
+            ok ? "OK" : "FAIL (no data)", outputPath, client.snapshotsReceived());
     return ok ? 0 : 3;
 }
 
@@ -661,7 +672,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             meshShaderMode, forceWarp);
         if (!demo) {
             client = std::make_unique<BridgeClient>("127.0.0.1", static_cast<unsigned short>(port));
-            if (!client->connect()) client.reset();
+            if (!client->connect()) {
+                // Подключение не удалось — клиент продолжит в демо-подобном
+                // режиме без мира. Раньше это происходило молча: окно открывалось,
+                // а почему оно пустое — никак не узнать.
+                fprintf(stderr,
+                        "BRIDGE: cannot connect to 127.0.0.1:%d, starting without a world\n",
+                        port);
+                fprintf(stderr, "BRIDGE: start the bridge with :render-bridge:run or pass --port N\n");
+                client.reset();
+            } else {
+                fprintf(stderr, "BRIDGE: connected to 127.0.0.1:%d\n", port);
+            }
         }
 
         SnapshotInterpolator interpolator;
