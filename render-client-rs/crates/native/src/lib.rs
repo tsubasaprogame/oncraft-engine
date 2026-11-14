@@ -9,6 +9,7 @@
 //! * игровых правил здесь нет — только транспорт, очередь команд и ввод;
 //! * `:render-lwjgl` и `render-dx12` остаются рабочими эталонами.
 
+pub mod audio;
 pub mod bridge;
 pub mod cli;
 pub mod input;

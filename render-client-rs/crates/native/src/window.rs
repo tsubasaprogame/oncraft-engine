@@ -24,7 +24,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use oncraft_client_core::{OrbitCamera, PresentationModel, ViewDescription};
+use oncraft_client_core::{AudioScene, OrbitCamera, PresentationModel, ViewDescription};
 use oncraft_wgpu_renderer::{
     is_surface_recoverable, NativeBackend, RenderError, RendererOptions, WgpuRenderer,
 };
@@ -35,6 +35,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::audio::{AudioOptions, AudioStatus, NativeAudioEngine};
 use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
 use crate::cli::Args;
 use crate::input::{
@@ -54,6 +55,8 @@ pub struct WindowOptions {
     pub width: u32,
     pub height: u32,
     pub renderer: RendererOptions,
+    /// Звук: включён, каталог файлов, `--no-audio`.
+    pub audio: AudioOptions,
     /// Закрыть окно через N секунд. Нужно автоматической приёмке в песочнице;
     /// в ручном запуске остаётся `None`.
     pub exit_after: Option<Duration>,
@@ -65,6 +68,7 @@ impl Default for WindowOptions {
             width: 1280,
             height: 720,
             renderer: RendererOptions::default(),
+            audio: AudioOptions::default(),
             exit_after: None,
         }
     }
@@ -75,6 +79,7 @@ impl Default for WindowOptions {
 pub struct WindowSummary {
     pub backend: String,
     pub adapter: String,
+    pub audio: AudioStatus,
     pub frames: u64,
     pub received: u64,
     pub connections: u64,
@@ -115,6 +120,7 @@ pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSumm
     let event_loop = EventLoop::new().map_err(|error| WindowError::EventLoop(error.to_string()))?;
     event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
     let mut app = WindowApp::new(options, host, port);
+    print_audio_status(app.audio.status());
     let run_result = event_loop.run_app(&mut app);
     if let Some(error) = app.startup_error.take() {
         return Err(error);
@@ -135,11 +141,28 @@ pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSumm
     Ok(WindowSummary {
         backend,
         adapter,
+        audio: app.audio.status().clone(),
         frames: app.frames,
         received: app.session.received(),
         connections: app.session.generation(),
         last_error: app.last_error,
     })
+}
+
+fn print_audio_status(status: &AudioStatus) {
+    if status.ready {
+        println!(
+            "audio: {} ({})",
+            status.detail,
+            status
+                .directory
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "no directory".to_string())
+        );
+    } else {
+        eprintln!("audio: null — {}", status.detail);
+    }
 }
 
 /// Запустить окно по разобранным аргументам CLI.
@@ -151,6 +174,10 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             requested_backend: args.backend,
             vsync: args.vsync,
             ..RendererOptions::default()
+        },
+        audio: AudioOptions {
+            enabled: args.audio,
+            directory: args.audio_dir.clone(),
         },
         exit_after: args.connect_seconds.map(Duration::from_secs),
     };
@@ -165,9 +192,11 @@ pub fn run_cli(args: &Args) -> i32 {
     match run_from_args(args) {
         Ok(summary) => {
             println!(
-                "window: backend={} adapter={} frames={} received={} connections={}",
+                "window: backend={} adapter={} audio_ready={} audio={} frames={} received={} connections={}",
                 summary.backend,
                 summary.adapter,
+                summary.audio.ready,
+                summary.audio.detail,
                 summary.frames,
                 summary.received,
                 summary.connections
@@ -199,6 +228,8 @@ struct WindowApp {
     client: Option<BridgeClient>,
     camera: OrbitCamera,
     input: InputState,
+    audio: NativeAudioEngine,
+    audio_scene: AudioScene,
     size: [u32; 2],
     cursor: (f32, f32),
     started: Instant,
@@ -212,6 +243,7 @@ struct WindowApp {
 impl WindowApp {
     fn new(options: WindowOptions, host: String, port: u16) -> Self {
         let deadline = options.exit_after.map(|after| Instant::now() + after);
+        let audio = NativeAudioEngine::new(&options.audio);
         Self {
             size: [options.width.max(1), options.height.max(1)],
             options,
@@ -223,6 +255,8 @@ impl WindowApp {
             client: None,
             camera: OrbitCamera::default(),
             input: InputState::default(),
+            audio,
+            audio_scene: AudioScene::new(),
             cursor: (0.0, 0.0),
             started: Instant::now(),
             deadline,
@@ -380,6 +414,23 @@ impl WindowApp {
                 camera.focus_y = player.position.y;
                 self.camera.focus_on(camera.focus_x, camera.focus_y);
             }
+        }
+
+        // Звук обновляется до заимствования рендерера: сцена выдаёт команды,
+        // engine применяет их к устройству или Null. Состояние и звук не
+        // смешиваются с GPU-вызовами.
+        let now_nanos = self.started.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+        if let Some(state) = &state {
+            for command in self.audio_scene.update(&state.snapshot, now_nanos) {
+                self.audio.apply(&command);
+            }
+        } else {
+            for command in self.audio_scene.clear() {
+                self.audio.apply(&command);
+            }
+        }
+        for command in self.audio_scene.sample(now_nanos) {
+            self.audio.apply(&command);
         }
 
         let (frame, presentation) = match state {

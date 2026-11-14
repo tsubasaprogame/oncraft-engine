@@ -5,12 +5,14 @@
 //! между двумя состояниями и отсечение невидимого.
 //!
 //! Границы:
-//! * нет `wgpu`, `winit` и любых GPU-типов — всё проверяется без устройства;
+//! * нет `wgpu`, `winit` и любых GPU/аудио-устройств — всё проверяется без
+//!   железа: звуковая сцена выдаёт команды, устройство подключает native-слой;
 //! * нет решений правил игры: чей ход и что можно нажимать, решает ядро
 //!   на Kotlin, клиент только показывает;
 //! * авторитетные поля (id, hull, модули) интерполяция не трогает: сглаживается
 //!   только то, что видит глаз, — позиция, курс, скорость.
 
+pub mod audio;
 pub mod camera;
 pub mod capabilities;
 pub mod commands;
@@ -20,6 +22,10 @@ pub mod interpolation;
 pub mod presentation;
 pub mod runtime;
 
+pub use audio::{
+    AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, NullAudioEngine,
+    AUDIO_WORLD_SCALE, DEFAULT_TICK_NANOS, IMPACT_TICKS, MAX_NPC_ENGINE_LOOPS,
+};
 pub use camera::{CameraView, OrbitCamera};
 pub use capabilities::BackendCapabilities;
 pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};

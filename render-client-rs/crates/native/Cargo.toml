@@ -13,6 +13,7 @@ oncraft-client-core = { path = "../client-core" }
 oncraft-wgpu-renderer = { path = "../wgpu-renderer" }
 serde_json = { workspace = true }
 winit = { workspace = true }
+rodio = { workspace = true }
 
 [[bin]]
 name = "oncraft-native"

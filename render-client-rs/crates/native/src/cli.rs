@@ -44,6 +44,10 @@ pub struct Args {
     pub backend: NativeBackend,
     /// Вертикальная синхронизация.
     pub vsync: bool,
+    /// Включён ли звук в окне.
+    pub audio: bool,
+    /// Каталог звуков; `None` — поиск по умолчанию.
+    pub audio_dir: Option<PathBuf>,
 }
 
 impl Default for Args {
@@ -61,6 +65,8 @@ impl Default for Args {
             height: 720,
             backend: NativeBackend::Auto,
             vsync: true,
+            audio: true,
+            audio_dir: None,
         }
     }
 }
@@ -107,6 +113,8 @@ Window (winit + wgpu):
   --height <PX>            window height, default 720
   --backend <NAME>         auto, dx12, vulkan or gl; default auto
   --no-vsync               disable vertical sync
+  --audio-dir <DIR>        directory with combat/*.wav; default auto-detect
+  --no-audio               start with the null audio engine
   --connect-seconds <N>    close the window after N seconds (sandbox checks)
 
 Common:
@@ -156,6 +164,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                     })?;
             }
             "--no-vsync" => parsed.vsync = false,
+            "--audio-dir" => {
+                parsed.audio_dir = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--no-audio" => parsed.audio = false,
             other => return Err(CliError::UnknownFlag(other.to_string())),
         }
     }
@@ -173,6 +185,17 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 return Err(CliError::Conflict(format!(
                     "{flag} cannot be combined with --window"
                 )));
+            }
+        }
+    } else {
+        // Аудио существует только в окне: headless-диагностика не открывает
+        // устройство, поэтому флаги не должны выглядеть принятыми.
+        for (set, flag) in [
+            (parsed.audio_dir.is_some(), "--audio-dir"),
+            (!parsed.audio, "--no-audio"),
+        ] {
+            if set {
+                return Err(CliError::Conflict(format!("{flag} requires --window")));
             }
         }
     }
@@ -284,6 +307,8 @@ mod tests {
         assert_eq!(720, defaults.height);
         assert_eq!(oncraft_wgpu_renderer::NativeBackend::Auto, defaults.backend);
         assert!(defaults.vsync);
+        assert!(defaults.audio);
+        assert!(defaults.audio_dir.is_none());
 
         let args = run_args(&[
             "--window",
@@ -294,6 +319,9 @@ mod tests {
             "--backend",
             "vulkan",
             "--no-vsync",
+            "--audio-dir",
+            "../content/assets/audio",
+            "--no-audio",
             "--connect-seconds",
             "12",
         ]);
@@ -302,7 +330,25 @@ mod tests {
         assert_eq!(900, args.height);
         assert_eq!(oncraft_wgpu_renderer::NativeBackend::Vulkan, args.backend);
         assert!(!args.vsync);
+        assert!(!args.audio);
+        assert_eq!(
+            Some(PathBuf::from("../content/assets/audio")),
+            args.audio_dir
+        );
         assert_eq!(Some(12), args.connect_seconds);
+    }
+
+    #[test]
+    fn audio_flags_require_the_window() {
+        for items in [
+            vec!["--no-audio"],
+            vec!["--audio-dir", "../content/assets/audio"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must require --window"
+            );
+        }
     }
 
     #[test]

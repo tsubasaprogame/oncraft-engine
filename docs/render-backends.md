@@ -7,7 +7,7 @@
 |---|---|---|
 | OpenGL 3.3 Core | `:render-lwjgl` (Kotlin/LWJGL) | **Рабочий эталон и fallback.** Instancing, GPU-таймеры, layered sky, overlays, аудио. Приёмка — `docs/render-acceptance.md` |
 | DirectX 12 | `render-dx12` (C++17) | **Рабочий эталон.** Полный перенос: панорама, бой, диалоги, XAudio2. Probe-диагностика в консоли (c 2026-11-14) |
-| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core, native TCP, wgpu-renderer, текстовый HUD, winit-окно, раскладка ввода и hit-testing готовы и проверены на CPU. Аудио и живая GPU-приёмка — в Windows Sandbox |
+| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core, native TCP, wgpu-renderer, текстовый HUD, winit-окно, ввод, hit-testing и боевое WAV-аудио с Null-fallback готовы и проверены на CPU. Живая GPU/аудио-приёмка — в Windows Sandbox |
 | Rust + wgpu (WASM WebGPU/WebGL2) | `render-client-rs/crates/web` | Планируется (Task 8) |
 | DirectX 11 | — | Вне основной линии: `wgpu` его не предоставляет. Только отдельный ADR при доказанной потребности |
 
@@ -23,8 +23,13 @@ cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-native -- \
 # Окно winit + wgpu. На хосте после сбоя dxgmms2.sys запрещено:
 # запускать только в Windows Sandbox с <VGpu>Disable</VGpu> и --adapter warp.
 cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-native \
-  --bin oncraft-window -- --backend dx12 --width 1280 --height 720
+  --bin oncraft-window -- --backend dx12 --width 1280 --height 720 \
+  --audio-dir content/assets/audio
 ```
+
+`--audio-dir` можно не указывать: клиент ищет `content/assets/audio`,
+`../content/assets/audio` или `ONCRAFT_AUDIO_DIR`; без устройства или файлов
+он честно переходит в Null-аудио. `--no-audio` отключает звук явно.
 
 `--connect-seconds` в режиме окна задаёт автоматическое закрытие для приёмки;
 код возврата 0 требует хотя бы одного полученного снапшота. Раскладка ввода
