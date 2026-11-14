@@ -50,6 +50,8 @@ pub enum OverlayAction {
     ChooseDialogue { choice_id: String },
     AcceptActivity { activity_id: String },
     TurnInActivity { activity_id: String },
+    BuyItem { template_id: String },
+    SellItem { instance_id: String },
 }
 
 /// Прямоугольник строки в пикселях: `[x0, y0, x1, y1]`, y растёт вниз.
@@ -174,6 +176,52 @@ pub fn build_overlay(
             &format!("РЫНОК: {} предложений", market.offers.len()),
             MUTED,
         );
+        if market.offers.is_empty() {
+            painter.line("ПРЕДЛОЖЕНИЙ НЕТ", WARNING);
+        }
+        // Рынок интерактивен только на станции и когда его не перекрывает
+        // диалог. Количество всегда 1: строка не должна покупать вслепую
+        // больше, чем игрок видит.
+        let market_active = model.screen == Screen::Facility && model.dialogue.is_none();
+        for offer in &market.offers {
+            let affordable = model.credits.is_none_or(|credits| offer.price <= credits);
+            let in_stock = offer.stock.is_none_or(|stock| stock > 0);
+            let buy_enabled = market_active && offer.can_buy && affordable && in_stock;
+            let stock = offer
+                .stock
+                .map(|stock| format!(", склад {stock}"))
+                .unwrap_or_default();
+            let buy_text = format!(
+                "КУПИТЬ {} — {} кр (есть {}{})",
+                offer.template_id, offer.price, offer.owned_count, stock
+            );
+            if buy_enabled {
+                painter.interactive_line(
+                    &buy_text,
+                    PRIMARY,
+                    OverlayAction::BuyItem {
+                        template_id: offer.template_id.clone(),
+                    },
+                );
+            } else {
+                painter.line(&buy_text, DISABLED);
+            }
+
+            if let Some(instance_id) = offer.sellable_instance_ids.first() {
+                let sell_text = format!("ПРОДАТЬ {} — {} кр", offer.template_id, offer.sell_price);
+                if market_active {
+                    painter.interactive_line(
+                        &sell_text,
+                        PRIMARY,
+                        OverlayAction::SellItem {
+                            instance_id: instance_id.clone(),
+                        },
+                    );
+                } else {
+                    painter.line(&sell_text, DISABLED);
+                }
+            }
+        }
     }
 
     painter.frame
@@ -309,7 +357,7 @@ fn activity_label(status: oncraft_protocol::RenderActivityStatus) -> &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oncraft_client_core::ActivityView;
+    use oncraft_client_core::{ActivityView, MarketView, OfferView};
     use oncraft_protocol::{decode_server_line, RenderActivityStatus, RenderServerMessage};
 
     fn atlas() -> GlyphAtlas {
@@ -494,6 +542,91 @@ mod tests {
             )),
             "an open dialogue must be the only interactive layer"
         );
+    }
+
+    fn offer(
+        template_id: &str,
+        price: i64,
+        can_buy: bool,
+        stock: Option<i32>,
+        sell_price: i64,
+        sellable: &[&str],
+    ) -> OfferView {
+        OfferView {
+            template_id: template_id.to_string(),
+            kind: "module".to_string(),
+            price,
+            owned_count: 0,
+            can_buy,
+            stock,
+            sell_price,
+            sellable_instance_ids: sellable.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    fn market_model() -> PresentationModel {
+        PresentationModel {
+            screen: Screen::Facility,
+            credits: Some(100),
+            market: Some(MarketView {
+                offers: vec![
+                    offer("laser", 50, true, Some(2), 10, &["inst-1"]),
+                    offer("expensive", 500, true, Some(1), 0, &[]),
+                    offer("blocked", 10, false, Some(1), 0, &[]),
+                    offer("empty", 10, true, Some(0), 0, &[]),
+                ],
+            }),
+            ..PresentationModel::default()
+        }
+    }
+
+    #[test]
+    fn market_rows_are_clickable_only_when_affordable_and_available() {
+        let frame = build_overlay(&market_model(), [1280, 720], &atlas());
+        let buys: Vec<&str> = frame
+            .regions
+            .iter()
+            .filter_map(|region| match &region.action {
+                OverlayAction::BuyItem { template_id } => Some(template_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(vec!["laser"], buys, "only the affordable in-stock offer");
+        assert!(frame.regions.iter().any(|region| matches!(
+            &region.action,
+            OverlayAction::SellItem { instance_id } if instance_id == "inst-1"
+        )));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.contains("КУПИТЬ laser") && line.contains("50")));
+        assert!(frame
+            .lines
+            .iter()
+            .any(|line| line.contains("ПРОДАТЬ laser") && line.contains("10")));
+    }
+
+    #[test]
+    fn market_is_text_only_under_dialogue_and_outside_the_facility() {
+        let mut presentation = market_model();
+        presentation.dialogue = model(DIALOGUE).dialogue;
+        let with_dialogue = build_overlay(&presentation, [1280, 720], &atlas());
+        assert!(!with_dialogue.regions.iter().any(|region| matches!(
+            region.action,
+            OverlayAction::BuyItem { .. } | OverlayAction::SellItem { .. }
+        )));
+        assert!(with_dialogue
+            .lines
+            .iter()
+            .any(|line| line.starts_with("КУПИТЬ laser")));
+
+        presentation.screen = Screen::Space;
+        presentation.dialogue = None;
+        let in_space = build_overlay(&presentation, [1280, 720], &atlas());
+        assert!(!in_space.regions.iter().any(|region| matches!(
+            region.action,
+            OverlayAction::BuyItem { .. } | OverlayAction::SellItem { .. }
+        )));
     }
 
     #[test]

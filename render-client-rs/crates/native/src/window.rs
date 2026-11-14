@@ -408,6 +408,16 @@ impl WindowApp {
                     activity_id: activity_id.clone(),
                 })
             }
+            OverlayAction::BuyItem { template_id } => Some(oncraft_client_core::Action::BuyItem {
+                template_id: template_id.clone(),
+                quantity: 1,
+            }),
+            OverlayAction::SellItem { instance_id } => {
+                Some(oncraft_client_core::Action::SellItem {
+                    instance_id: instance_id.clone(),
+                    quantity: 1,
+                })
+            }
         }
     }
 
