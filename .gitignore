@@ -81,3 +81,6 @@ __pycache__/
 sandbox/results/
 sandbox/shader-results/
 !sandbox/*.ps1
+
+# Артефакты DX12-клиента: пишутся в текущий каталог при --probe и --demo
+probe-result.txt
