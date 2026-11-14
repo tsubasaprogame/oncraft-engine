@@ -47,6 +47,7 @@ pub fn visual_bodies(state: &SnapshotState) -> Vec<VisualBody> {
             RenderBodyKind::Moon => BodyKind::Moon,
             RenderBodyKind::Station => BodyKind::Station,
         },
+        model_id: body.model_id.clone(),
     });
     let jumps = state.snapshot.jump_points.iter().map(|jump| VisualBody {
         id: jump.id.clone(),
@@ -54,6 +55,7 @@ pub fn visual_bodies(state: &SnapshotState) -> Vec<VisualBody> {
         position_y: jump.position.y,
         radius: jump.radius,
         kind: BodyKind::JumpPoint,
+        model_id: "jump-point".to_string(),
     });
     bodies.chain(jumps).collect()
 }
@@ -140,12 +142,16 @@ mod tests {
         extra.position.x = 50_000.0;
         state.snapshot.ships.push(extra);
 
-        let camera = camera_following_player(&state, 1920.0, 1080.0);
+        let mut camera = camera_following_player(&state, 1920.0, 1080.0);
+        // Отсечение проверяем на обзорной камере: при рабочем зуме часть
+        // системы заведомо за кадром, и «дальний корабль» не отличить от
+        // планет на краю.
+        camera.zoom = 0.3;
         let frame = frame_for(&state, &camera);
         assert_eq!(16, frame.input_count(), "visible + culled == input");
         assert_eq!(1, frame.visible.len());
-        // Дальний корабль плюс восемь тел за пределами кадра.
-        assert_eq!(9, frame.culled);
+        // Дальний корабль за пределами круга отсечения; тела системы видны.
+        assert_eq!(1, frame.culled);
     }
 
     #[test]
@@ -153,17 +159,26 @@ mod tests {
         let state = fixture_state();
         assert_eq!(14, visual_bodies(&state).len());
 
-        let camera = camera_following_player(&state, 1920.0, 1080.0);
+        let mut camera = camera_following_player(&state, 1920.0, 1080.0);
+        camera.zoom = 0.3;
         let frame = frame_for(&state, &camera);
 
         // 1 корабль + 11 тел + 3 jump points.
         assert_eq!(15, frame.input_count());
-        assert_eq!(6, frame.bodies.len());
-        assert_eq!(8, frame.culled);
+        assert_eq!(14, frame.bodies.len());
+        assert_eq!(0, frame.culled);
         assert_eq!(
             vec![
                 "earth",
+                "jupiter",
+                "mars",
+                "callisto",
+                "deimos",
+                "europa",
+                "ganymede",
+                "io",
                 "luna",
+                "phobos",
                 "earth_station",
                 "jp_ac",
                 "jp_ironhold",
@@ -174,12 +189,12 @@ mod tests {
                 .iter()
                 .map(|body| body.id.as_str())
                 .collect::<Vec<_>>(),
-            "планеты, луна, станция, затем jump points"
+            "планеты, луны, станция, затем jump points"
         );
         assert_eq!(BodyKind::Planet, frame.bodies[0].kind);
-        assert_eq!(BodyKind::Moon, frame.bodies[1].kind);
-        assert_eq!(BodyKind::Station, frame.bodies[2].kind);
-        assert_eq!(BodyKind::JumpPoint, frame.bodies[3].kind);
+        assert_eq!(BodyKind::Moon, frame.bodies[3].kind);
+        assert_eq!(BodyKind::Station, frame.bodies[10].kind);
+        assert_eq!(BodyKind::JumpPoint, frame.bodies[11].kind);
     }
 
     #[test]

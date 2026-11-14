@@ -12,7 +12,8 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use oncraft_client_core::PreparedShip;
+use oncraft_client_core::camera::world_from_map;
+use oncraft_client_core::{PreparedShip, SHIP_WORLD_Y};
 
 /// Цвет корабля игрока.
 pub const PLAYER_COLOR: [f32; 4] = [0.43, 0.78, 1.0, 1.0];
@@ -34,12 +35,15 @@ pub const SHIP_INSTANCE_FLOATS: usize = 20;
 /// Сколько байт занимает один инстанс.
 pub const SHIP_INSTANCE_BYTES: usize = SHIP_INSTANCE_FLOATS * 4;
 
-/// Матрица корабля: перемещение в мировые координаты и поворот вокруг Z.
+/// Матрица корабля: перенос в мир, поворот вокруг вертикали и масштаб.
 ///
-/// Курс приходит в радианах; масштаб пока единичный, но вынесен в формулу,
-/// чтобы LOD и импостеры не меняли сигнатуру позже.
+/// Курс приходит в радианах; модель низкая и вытянутая по курсу, как в
+/// LWJGL-эталоне.
 pub fn ship_model_matrix(x: f32, y: f32, heading: f64) -> Mat4 {
-    Mat4::from_translation(Vec3::new(x, y, 0.0)) * Mat4::from_rotation_z(heading as f32)
+    let translation = world_from_map(x, y) + Vec3::Y * SHIP_WORLD_Y;
+    Mat4::from_translation(translation)
+        * Mat4::from_rotation_y(heading as f32)
+        * Mat4::from_scale(Vec3::new(1.2, 0.5, 2.0))
 }
 
 /// Упаковать видимые корабли в порядке `PreparedFrame`.
@@ -86,22 +90,22 @@ mod tests {
     }
 
     #[test]
-    fn translation_lands_in_the_last_column() {
+    fn translation_lands_in_the_last_column_with_ship_height() {
         let matrix = ship_model_matrix(10.0, -4.0, 0.0);
         let columns = matrix.to_cols_array_2d();
-        assert_eq!([10.0, -4.0, 0.0, 1.0], columns[3]);
-        // Без поворота матрица — единичная с переносом.
-        assert_eq!([1.0, 0.0, 0.0, 0.0], columns[0]);
-        assert_eq!([0.0, 1.0, 0.0, 0.0], columns[1]);
-        assert_eq!([0.0, 0.0, 1.0, 0.0], columns[2]);
+        assert_eq!([1.0, 0.65, 0.4, 1.0], columns[3]);
+        // Без поворота остаётся масштаб LWJGL: 1.2 × 0.5 × 2.0.
+        assert_eq!([1.2, 0.0, 0.0, 0.0], columns[0]);
+        assert_eq!([0.0, 0.5, 0.0, 0.0], columns[1]);
+        assert_eq!([0.0, 0.0, 2.0, 0.0], columns[2]);
     }
 
     #[test]
-    fn quarter_turn_rotates_x_into_y() {
+    fn quarter_turn_rotates_forward_into_x() {
         let matrix = ship_model_matrix(0.0, 0.0, std::f64::consts::FRAC_PI_2);
-        let rotated = matrix * glam::Vec4::new(1.0, 0.0, 0.0, 0.0);
-        assert!((rotated.x - 0.0).abs() < 1e-6);
-        assert!((rotated.y - 1.0).abs() < 1e-6);
+        let rotated = matrix * glam::Vec4::new(0.0, 0.0, 1.0, 0.0);
+        assert!((rotated.x - 2.0).abs() < 1e-5);
+        assert!(rotated.z.abs() < 1e-5);
     }
 
     #[test]
@@ -114,7 +118,7 @@ mod tests {
         assert_eq!(2, packed.len());
         assert_eq!(PLAYER_COLOR, packed[0].color);
         assert_eq!(NPC_COLOR, packed[1].color);
-        assert_eq!([3.0, 4.0, 0.0, 1.0], packed[1].model[3]);
+        assert_eq!([0.3, 0.65, -0.4, 1.0], packed[1].model[3]);
     }
 
     #[test]

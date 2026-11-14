@@ -26,7 +26,11 @@ pub use audio::{
     AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, MusicTrack, NullAudioEngine,
     AUDIO_WORLD_SCALE, DEFAULT_TICK_NANOS, IMPACT_TICKS, MAX_NPC_ENGINE_LOOPS,
 };
-pub use camera::{CameraView, OrbitCamera};
+pub use camera::{
+    map_from_world, world_from_map, CameraView, OrbitCamera, BASE_CAMERA_DISTANCE, CAMERA_FAR,
+    CAMERA_FOV_Y, CAMERA_NEAR, MAP_TO_WORLD, MAX_CAMERA_DISTANCE, MIN_CAMERA_DISTANCE,
+    SHIP_WORLD_Y,
+};
 pub use capabilities::BackendCapabilities;
 pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};
 pub use frame::{

@@ -116,6 +116,8 @@ pub struct VisualBody {
     pub position_y: f32,
     pub radius: f32,
     pub kind: BodyKind,
+    /// Идентификатор модели из снапшота: `habitable`, `moon`, `station`.
+    pub model_id: String,
 }
 
 /// Тело, готовое к отрисовке.
@@ -126,6 +128,7 @@ pub struct PreparedBody {
     pub y: f32,
     pub radius: f32,
     pub kind: BodyKind,
+    pub model_id: String,
 }
 
 /// Корабль, готовый к отрисовке.
@@ -171,7 +174,15 @@ pub const SHIP_CULL_MARGIN: f32 = 24.0;
 /// остальные по `id` — чтобы порядок не зависел от порядка в снапшоте
 /// и кадры совпадали между запусками.
 pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
-    let rect = camera.visible_rect();
+    // 3D-камера смотрит на фокус; объекты вне круга вокруг него заведомо
+    // не попадают в кадр. Точный frustum-cull оставлен GPU.
+    let cull_radius = camera.cull_radius();
+    let in_view = |x: f32, y: f32, margin: f32| {
+        let dx = x - camera.focus_x;
+        let dy = y - camera.focus_y;
+        let limit = cull_radius + margin;
+        dx * dx + dy * dy <= limit * limit
+    };
 
     let mut visible: Vec<PreparedShip> = Vec::with_capacity(input.ships.len());
     let mut culled = 0usize;
@@ -183,7 +194,7 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
             culled += 1;
             continue;
         }
-        if !rect.contains(ship.position_x, ship.position_y, SHIP_CULL_MARGIN) {
+        if !in_view(ship.position_x, ship.position_y, SHIP_CULL_MARGIN) {
             culled += 1;
             continue;
         }
@@ -211,7 +222,7 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
             culled += 1;
             continue;
         }
-        if !rect.contains(body.position_x, body.position_y, body.radius) {
+        if !in_view(body.position_x, body.position_y, body.radius) {
             culled += 1;
             continue;
         }
@@ -221,6 +232,7 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
             y: body.position_y,
             radius: body.radius,
             kind: body.kind,
+            model_id: body.model_id.clone(),
         });
     }
     bodies.sort_by(|a, b| {

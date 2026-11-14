@@ -10,6 +10,7 @@ pub mod body_batch;
 pub mod device;
 pub mod error;
 pub mod instance_batch;
+pub mod model_asset;
 pub mod overlay;
 pub mod renderer;
 pub mod scene;
@@ -25,11 +26,12 @@ pub use device::{
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
+pub use model_asset::{default_models_dir, load_earth, EarthAsset, ModelAsset, TextureAsset};
 pub use overlay::{
-    build_body_labels, build_overlay, hit_test, HitRegion, OverlayAction, OverlayFrame,
-    OverlayVertex, OVERLAY_VERTEX_BYTES,
+    build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
+    OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 pub use renderer::{RenderLifecycle, WgpuRenderer};
-pub use scene::SceneUniform;
+pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use sky::SkyUniform;
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

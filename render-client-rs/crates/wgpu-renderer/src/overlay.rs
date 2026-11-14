@@ -14,7 +14,7 @@
 //! вместо тихого обрезания без следа.
 
 use bytemuck::{Pod, Zeroable};
-use oncraft_client_core::{CameraView, PreparedBody, PresentationModel, Screen};
+use oncraft_client_core::{CameraView, PreparedBody, PresentationModel, Screen, MAP_TO_WORLD};
 
 use crate::text::{self, GlyphAtlas};
 
@@ -30,10 +30,23 @@ pub struct OverlayVertex {
 /// Размер вершины: 8 float = 32 байта.
 pub const OVERLAY_VERTEX_BYTES: usize = std::mem::size_of::<OverlayVertex>();
 
+/// Вершина сплошной панели: готовая clip-позиция и цвет.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct SolidVertex {
+    pub position: [f32; 2],
+    pub color: [f32; 4],
+}
+
+/// Размер вершины панели: 6 float = 24 байта.
+pub const SOLID_VERTEX_BYTES: usize = std::mem::size_of::<SolidVertex>();
+
 /// Готовый кадр оверлея.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverlayFrame {
     pub vertices: Vec<OverlayVertex>,
+    /// Панели и полосы: рисуются до текста.
+    pub solid: Vec<SolidVertex>,
     /// Строки в порядке отрисовки — для тестов и диагностики.
     pub lines: Vec<String>,
     /// Символы, для которых в атласе не нашлось глифа.
@@ -74,6 +87,7 @@ impl OverlayFrame {
     /// поверх: подпись не должна перекрывать интерактивную строку.
     pub fn append(&mut self, mut later: OverlayFrame) {
         self.vertices.append(&mut later.vertices);
+        self.solid.append(&mut later.solid);
         self.lines.append(&mut later.lines);
         for glyph in later.missing_glyphs {
             if !self.missing_glyphs.contains(&glyph) {
@@ -99,15 +113,27 @@ const MARGIN: f32 = 24.0;
 const LINE_GAP: f32 = 4.0;
 
 /// Подписи тел мельче HUD, иначе сцена превращается в список названий.
-const LABEL_SCALE: f32 = 0.7;
-/// Просвет между верхней точкой тела и нижним краем подписи.
-const LABEL_GAP: f32 = 8.0;
+const LABEL_SCALE: f32 = 0.55;
+/// Просвет между верхней точкой тела и нижним краем подписи, в мире.
+const LABEL_GAP: f32 = 0.6;
 const LABEL_COLOR: [f32; 4] = [0.82, 0.90, 1.0, 0.92];
+/// Тёмная подложка: без неё подпись тонет в текстуре планеты.
+const LABEL_BG: [f32; 4] = [0.01, 0.03, 0.02, 0.72];
 
 const PRIMARY: [f32; 4] = [0.95, 0.97, 1.0, 1.0];
 const MUTED: [f32; 4] = [0.68, 0.74, 0.84, 0.9];
 const WARNING: [f32; 4] = [1.0, 0.78, 0.42, 1.0];
 const DISABLED: [f32; 4] = [0.52, 0.56, 0.63, 0.75];
+
+// Палитра B8 `classic-green`, к которой уже приведён live web HUD.
+const B8_PANEL: [f32; 4] = [0.031, 0.055, 0.035, 0.92];
+const B8_RAISED: [f32; 4] = [0.055, 0.086, 0.055, 0.94];
+const B8_ACCENT: [f32; 4] = [0.718, 0.953, 0.420, 1.0];
+const B8_INK: [f32; 4] = [0.929, 0.949, 0.914, 1.0];
+const B8_MUTED: [f32; 4] = [0.553, 0.596, 0.541, 1.0];
+const B8_LINE: [f32; 4] = [0.718, 0.953, 0.420, 0.32];
+const B8_WARN: [f32; 4] = [1.0, 0.55, 0.35, 1.0];
+const BAR_BG: [f32; 4] = [0.075, 0.105, 0.075, 0.95];
 
 /// Построить оверлей для кадра.
 pub fn build_overlay(
@@ -115,6 +141,9 @@ pub fn build_overlay(
     size: [u32; 2],
     atlas: &GlyphAtlas,
 ) -> OverlayFrame {
+    if model.screen == Screen::Space {
+        return build_space_hud(model, size, atlas);
+    }
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
     let max_width = (width - MARGIN * 2.0).max(atlas.measure("Ж") * 4.0);
@@ -335,27 +364,33 @@ pub fn build_overlay(
 
 /// Подписи тел сцены: `id` над верхней точкой тела.
 ///
-/// Позиция берётся из мира через ту же ортографическую камеру, что и сцена,
-/// поэтому подпись остаётся над планетой при движении и зуме. Кликов у
-/// подписей нет: интерактивен только HUD.
+/// Позиция проецируется той же перспективной камерой, что и сцена, поэтому
+/// подпись остаётся над планетой при движении и зуме. Кликов у подписей нет:
+/// интерактивен только HUD. Подписи, которые накладываются друг на друга
+/// (тела на одной линии взгляда), пропускаются: читаемая подпись одного тела
+/// полезнее стопки нечитаемых.
 pub fn build_body_labels(
     bodies: &[PreparedBody],
     camera: &CameraView,
     size: [u32; 2],
     atlas: &GlyphAtlas,
 ) -> OverlayFrame {
+    const PILL_PAD_X: f32 = 4.0;
+    const PILL_PAD_Y: f32 = 2.0;
     let width = size[0].max(1) as f32;
     let height = size[1].max(1) as f32;
-    let rect = camera.visible_rect();
-    let span_x = (rect.max_x - rect.min_x).max(f32::EPSILON);
-    let span_y = (rect.max_y - rect.min_y).max(f32::EPSILON);
     let line_height = atlas.line_height * LABEL_SCALE;
     let mut frame = OverlayFrame::default();
+    let mut occupied: Vec<[f32; 4]> = Vec::new();
 
     for body in bodies {
-        let anchor_y = body.y + body.radius + LABEL_GAP;
-        let screen_x = (body.x - rect.min_x) / span_x * width;
-        let screen_y = (1.0 - (anchor_y - rect.min_y) / span_y) * height;
+        let label_height = body.radius * MAP_TO_WORLD + LABEL_GAP;
+        let Some((screen_x, screen_y)) =
+            camera.project_map_point(body.x, body.y, label_height, width, height)
+        else {
+            // Тело за камерой: подпись без него была бы ложной.
+            continue;
+        };
         let text_width = atlas.measure(&body.id) * LABEL_SCALE;
         let origin = [screen_x - text_width * 0.5, screen_y - line_height];
 
@@ -368,6 +403,17 @@ pub fn build_body_labels(
         {
             continue;
         }
+        let pill = [
+            origin[0] - PILL_PAD_X,
+            origin[1] - PILL_PAD_Y,
+            origin[0] + text_width + PILL_PAD_X,
+            origin[1] + line_height + PILL_PAD_Y,
+        ];
+        if occupied.iter().any(|other| overlaps(*other, pill)) {
+            continue;
+        }
+        occupied.push(pill);
+        push_rect(&mut frame, width, height, pill, LABEL_BG);
         for missing in atlas.missing_glyphs(&body.id) {
             if !frame.missing_glyphs.contains(&missing) {
                 frame.missing_glyphs.push(missing);
@@ -380,6 +426,419 @@ pub fn build_body_labels(
     }
 
     frame
+}
+
+/// Прямоугольники пересекаются хотя бы по площади.
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+fn push_rect(frame: &mut OverlayFrame, width: f32, height: f32, rect: [f32; 4], color: [f32; 4]) {
+    let x0 = clip_x(rect[0], width);
+    let x1 = clip_x(rect[2], width);
+    let y0 = clip_y(rect[1], height);
+    let y1 = clip_y(rect[3], height);
+    for position in [[x0, y0], [x1, y0], [x1, y1], [x0, y0], [x1, y1], [x0, y1]] {
+        frame.solid.push(SolidVertex { position, color });
+    }
+}
+
+fn push_panel(
+    frame: &mut OverlayFrame,
+    width: f32,
+    height: f32,
+    rect: [f32; 4],
+    fill: [f32; 4],
+    border: [f32; 4],
+) {
+    let [x, y, x1, y1] = rect;
+    let w = x1 - x;
+    let h = y1 - y;
+    push_rect(frame, width, height, rect, fill);
+    if border[3] <= 0.0 {
+        return;
+    }
+    let t = 1.0;
+    push_rect(frame, width, height, [x, y, x + w, y + t], border);
+    push_rect(frame, width, height, [x, y + h - t, x + w, y + h], border);
+    push_rect(frame, width, height, [x, y, x + t, y + h], border);
+    push_rect(frame, width, height, [x + w - t, y, x + w, y + h], border);
+}
+
+/// Кисть B8-кокпита: панели, бары и текст в произвольной точке.
+struct Cockpit<'a> {
+    atlas: &'a GlyphAtlas,
+    width: f32,
+    height: f32,
+    frame: OverlayFrame,
+}
+
+impl Cockpit<'_> {
+    fn panel(&mut self, x: f32, y: f32, w: f32, h: f32, fill: [f32; 4], border: [f32; 4]) {
+        push_panel(
+            &mut self.frame,
+            self.width,
+            self.height,
+            [x, y, x + w, y + h],
+            fill,
+            border,
+        );
+    }
+
+    fn rect(&mut self, rect: [f32; 4], color: [f32; 4]) {
+        push_rect(&mut self.frame, self.width, self.height, rect, color);
+    }
+
+    fn bar(&mut self, x: f32, y: f32, w: f32, h: f32, fraction: f32, color: [f32; 4]) {
+        self.rect([x, y, x + w, y + h], BAR_BG);
+        let filled = fraction.clamp(0.0, 1.0) * w;
+        if filled > 0.0 {
+            self.rect([x, y, x + filled, y + h], color);
+        }
+    }
+
+    fn text(&mut self, text: &str, x: f32, y: f32, scale: f32, color: [f32; 4]) -> f32 {
+        let scale = scale.max(0.1);
+        for missing in self.atlas.missing_glyphs(text) {
+            if !self.frame.missing_glyphs.contains(&missing) {
+                self.frame.missing_glyphs.push(missing);
+            }
+        }
+        self.frame.lines.push(text.to_string());
+        let mut right = x;
+        for quad in text::layout(self.atlas, text, [x, y], scale) {
+            right = right.max(quad.x + quad.width);
+            push_quad(
+                &mut self.frame.vertices,
+                quad,
+                color,
+                self.width,
+                self.height,
+            );
+        }
+        right - x
+    }
+
+    fn text_right(&mut self, text: &str, right: f32, y: f32, scale: f32, color: [f32; 4]) {
+        let width = self.atlas.measure(text) * scale;
+        self.text(text, right - width, y, scale, color);
+    }
+
+    fn text_center(&mut self, text: &str, center: f32, y: f32, scale: f32, color: [f32; 4]) {
+        let width = self.atlas.measure(text) * scale;
+        self.text(text, center - width * 0.5, y, scale, color);
+    }
+
+    fn fit(&self, text: &str, max_width: f32, scale: f32) -> String {
+        if self.atlas.measure(text) * scale <= max_width {
+            return text.to_string();
+        }
+        let ellipsis = "…";
+        let ellipsis_width = self.atlas.measure(ellipsis) * scale;
+        let mut result = String::new();
+        let mut width = 0.0;
+        for character in text.chars() {
+            let advance = self.atlas.measure(&character.to_string()) * scale;
+            if width + advance + ellipsis_width > max_width {
+                break;
+            }
+            result.push(character);
+            width += advance;
+        }
+        result.push_str(ellipsis);
+        result
+    }
+}
+
+fn hull_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
+    if ship.max_hull_hp > 0 && i64::from(ship.hull_hp) * 4 <= i64::from(ship.max_hull_hp) {
+        B8_WARN
+    } else {
+        B8_ACCENT
+    }
+}
+
+fn shield_color(ship: &oncraft_client_core::ShipStatusView) -> [f32; 4] {
+    if ship.max_shield_hp > 0 && i64::from(ship.shield_hp) * 4 <= i64::from(ship.max_shield_hp) {
+        B8_WARN
+    } else {
+        [0.55, 0.80, 1.0, 1.0]
+    }
+}
+
+/// B8-кокпит космоса: верхняя строка, корпус/щит, активности, цель,
+/// оружие и нижняя панель. Все числа — из снапшота, без макетных значений.
+pub fn build_space_hud(
+    model: &PresentationModel,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    const TOP_H: f32 = 52.0;
+    const BOTTOM_H: f32 = 46.0;
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let margin = 18.0;
+    let mut hud = Cockpit {
+        atlas,
+        width,
+        height,
+        frame: OverlayFrame::default(),
+    };
+
+    // Верхняя строка: система слева, кредиты и ход справа.
+    hud.panel(0.0, 0.0, width, TOP_H, B8_PANEL, B8_LINE);
+    hud.rect([0.0, TOP_H - 2.0, width, TOP_H], B8_ACCENT);
+    let system = if model.system_id.is_empty() {
+        "—".to_string()
+    } else {
+        model.system_id.to_uppercase()
+    };
+    hud.text(&format!("СИСТЕМА {system}"), margin, 8.0, 0.58, B8_INK);
+    hud.text("СВОБОДНЫЙ ПОЛЁТ", margin, 28.0, 0.38, B8_MUTED);
+    let credits = model
+        .credits
+        .map(|credits| credits.to_string())
+        .unwrap_or_else(|| "—".to_string());
+    hud.text_right(
+        &format!("КРЕДИТЫ {credits}"),
+        width - margin,
+        10.0,
+        0.48,
+        B8_INK,
+    );
+    let turn = model
+        .combat
+        .as_ref()
+        .map(|combat| combat.turn_number.to_string())
+        .unwrap_or_else(|| "—".to_string());
+    hud.text_right(&format!("ХОД {turn}"), width - margin, 30.0, 0.4, B8_MUTED);
+
+    // Корпус и щит.
+    let vx = margin;
+    let vy = TOP_H + 10.0;
+    let vw = 300.0;
+    let vh = 104.0;
+    hud.panel(vx, vy, vw, vh, B8_PANEL, B8_LINE);
+    match &model.ship {
+        Some(ship) => {
+            let hull = hull_color(ship);
+            hud.text("КОРПУС", vx + 12.0, vy + 10.0, 0.4, B8_MUTED);
+            hud.text_right(
+                &format!("{}/{}", ship.hull_hp, ship.max_hull_hp),
+                vx + vw - 12.0,
+                vy + 10.0,
+                0.48,
+                hull,
+            );
+            let hull_fraction = if ship.max_hull_hp > 0 {
+                ship.hull_hp as f32 / ship.max_hull_hp as f32
+            } else {
+                0.0
+            };
+            hud.bar(vx + 12.0, vy + 29.0, vw - 24.0, 5.0, hull_fraction, hull);
+
+            let shield = shield_color(ship);
+            hud.text("ЩИТ", vx + 12.0, vy + 43.0, 0.4, B8_MUTED);
+            hud.text_right(
+                &format!("{}/{}", ship.shield_hp, ship.max_shield_hp),
+                vx + vw - 12.0,
+                vy + 43.0,
+                0.48,
+                shield,
+            );
+            let shield_fraction = if ship.max_shield_hp > 0 {
+                ship.shield_hp as f32 / ship.max_shield_hp as f32
+            } else {
+                0.0
+            };
+            hud.bar(
+                vx + 12.0,
+                vy + 62.0,
+                vw - 24.0,
+                5.0,
+                shield_fraction,
+                shield,
+            );
+        }
+        None => {
+            hud.text("КОРПУС —", vx + 12.0, vy + 12.0, 0.44, B8_MUTED);
+            hud.text("ЩИТ —", vx + 12.0, vy + 42.0, 0.44, B8_MUTED);
+        }
+    }
+    if let Some(target) = &model.pending_landing {
+        hud.text(
+            &format!("ПОСАДКА {}", target),
+            vx + 12.0,
+            vy + 82.0,
+            0.4,
+            B8_WARN,
+        );
+    }
+
+    // Активности.
+    let ay = vy + vh + 10.0;
+    let ah = 142.0;
+    hud.panel(vx, ay, vw, ah, B8_PANEL, B8_LINE);
+    hud.text("АКТИВНОСТИ", vx + 12.0, ay + 9.0, 0.42, B8_ACCENT);
+    if model.activities.is_empty() {
+        hud.text("НЕТ АКТИВНОСТЕЙ", vx + 12.0, ay + 30.0, 0.4, B8_MUTED);
+    } else {
+        for (index, activity) in model.activities.iter().take(5).enumerate() {
+            let y = ay + 30.0 + index as f32 * 18.0;
+            let color = if activity.ready_to_turn_in {
+                B8_WARN
+            } else {
+                B8_INK
+            };
+            let title = hud.fit(&activity.title, vw - 120.0, 0.38);
+            hud.text(&title, vx + 12.0, y, 0.38, color);
+            hud.text_right(
+                activity_label(activity.status),
+                vx + vw - 12.0,
+                y,
+                0.34,
+                B8_MUTED,
+            );
+        }
+        if model.activities.len() > 5 {
+            hud.text(
+                &format!("+{}", model.activities.len() - 5),
+                vx + 12.0,
+                ay + 120.0,
+                0.34,
+                B8_MUTED,
+            );
+        }
+    }
+
+    // Карточка цели.
+    let tw = 240.0;
+    let tx = width - margin - tw;
+    let ty = TOP_H + 10.0;
+    let th = 92.0;
+    hud.panel(tx, ty, tw, th, B8_PANEL, B8_LINE);
+    hud.text("ЦЕЛЬ", tx + 12.0, ty + 9.0, 0.4, B8_ACCENT);
+    if let Some(combat) = &model.combat {
+        let target = combat.target_id.as_deref().unwrap_or("—");
+        let target = hud.fit(target, tw - 24.0, 0.5);
+        hud.text(&target, tx + 12.0, ty + 28.0, 0.5, B8_INK);
+        hud.text(
+            &format!("ТИКИ {}/{}", combat.tick_remaining, combat.ticks_total),
+            tx + 12.0,
+            ty + 50.0,
+            0.38,
+            B8_MUTED,
+        );
+        let targeted = model
+            .weapons
+            .iter()
+            .filter(|weapon| weapon.target_id.is_some())
+            .count();
+        hud.text(
+            &format!("ОРУЖИЕ {}/{}", targeted, model.weapons.len()),
+            tx + 12.0,
+            ty + 68.0,
+            0.38,
+            B8_MUTED,
+        );
+    } else {
+        hud.text("НЕТ ЦЕЛИ", tx + 12.0, ty + 30.0, 0.46, B8_MUTED);
+        hud.text(
+            "ЛКМ ПО КОРАБЛЮ — ВЫБОР",
+            tx + 12.0,
+            ty + 50.0,
+            0.34,
+            B8_MUTED,
+        );
+    }
+
+    // Док оружия.
+    let dock_h = 100.0;
+    let dock_w = (width - margin * 2.0).clamp(320.0, 680.0);
+    let dx = (width - dock_w) * 0.5;
+    let dy = height - BOTTOM_H - 10.0 - dock_h;
+    hud.panel(dx, dy, dock_w, dock_h, B8_RAISED, B8_LINE);
+    hud.text("ОРУЖИЕ", dx + 14.0, dy + 9.0, 0.44, B8_ACCENT);
+    hud.text_right("A — ВСЁ", dx + dock_w - 14.0, dy + 10.0, 0.36, B8_MUTED);
+    if model.weapons.is_empty() {
+        hud.text("НЕ УСТАНОВЛЕНО", dx + 14.0, dy + 34.0, 0.4, B8_MUTED);
+    } else {
+        let columns = 2usize;
+        let column_width = (dock_w - 40.0) / columns as f32;
+        for (index, weapon) in model.weapons.iter().take(8).enumerate() {
+            let column = index % columns;
+            let row = index / columns;
+            let cx = dx + 14.0 + column as f32 * (column_width + 12.0);
+            let cy = dy + 32.0 + row as f32 * 18.0;
+            let label = format!("{}  {}", index + 1, weapon.module_id);
+            let label = hud.fit(&label, column_width - 78.0, 0.38);
+            let color = if weapon.target_id.is_some() {
+                B8_INK
+            } else {
+                B8_MUTED
+            };
+            hud.text(&label, cx, cy, 0.38, color);
+            let target = weapon.target_id.as_deref().unwrap_or("—");
+            let target = hud.fit(target, column_width * 0.32, 0.34);
+            hud.text_right(
+                &target,
+                cx + column_width,
+                cy,
+                0.34,
+                if weapon.target_id.is_some() {
+                    B8_ACCENT
+                } else {
+                    B8_MUTED
+                },
+            );
+        }
+        if model.weapons.len() > 8 {
+            hud.text(
+                &format!("+{}", model.weapons.len() - 8),
+                dx + 14.0,
+                dy + 82.0,
+                0.34,
+                B8_MUTED,
+            );
+        }
+    }
+
+    // Свободный полёт: короткая подсказка слева над доком.
+    if model.combat.is_none() {
+        let mh = 54.0;
+        let my = height - BOTTOM_H - 10.0 - mh;
+        hud.panel(margin, my, 270.0, mh, B8_PANEL, B8_LINE);
+        hud.text("СВОБОДНЫЙ ПОЛЁТ", margin + 12.0, my + 9.0, 0.42, B8_ACCENT);
+        hud.text(
+            "ЛКМ ПО ПРОСТРАНСТВУ — КУРС",
+            margin + 12.0,
+            my + 30.0,
+            0.34,
+            B8_MUTED,
+        );
+    }
+
+    // Нижняя панель.
+    let by = height - BOTTOM_H;
+    hud.panel(0.0, by, width, BOTTOM_H, B8_PANEL, B8_LINE);
+    hud.rect([0.0, by, width, by + 2.0], B8_ACCENT);
+    hud.text("МЕНЮ  ESC", margin, by + 14.0, 0.42, B8_INK);
+    hud.text_center(
+        "ЛКМ КУРС  •  A ОРУЖИЕ  •  L ПОСАДКА",
+        width * 0.5,
+        by + 14.0,
+        0.36,
+        B8_MUTED,
+    );
+    hud.text_right(
+        "ЗАВЕРШИТЬ ХОД  SPACE",
+        width - margin,
+        by + 14.0,
+        0.42,
+        B8_ACCENT,
+    );
+
+    hud.frame
 }
 
 struct Painter<'a> {
@@ -551,31 +1010,37 @@ mod tests {
     }"#;
 
     #[test]
-    fn fixture_overlay_shows_screen_credits_pilot_and_activity() {
+    fn fixture_overlay_shows_system_vitals_weapons_and_activity() {
         let frame = build_overlay(&fixture(), [1280, 720], &atlas());
-        assert!(frame.lines[0].starts_with("ЭКРАН: "));
-        assert!(frame.lines.iter().any(|line| line == "СИСТЕМА: sol"));
-        assert!(frame.lines.iter().any(|line| line == "КРЕДИТЫ: 1000"));
-        assert!(frame.lines.iter().any(|line| line == "ПИЛОТ: Ranger"));
-        assert!(frame.lines.iter().any(|line| line == "КОРПУС: 200/200"));
-        assert!(frame.lines.iter().any(|line| line == "ЩИТ: 100/100"));
+        assert!(frame.lines[0].starts_with("СИСТЕМА "));
+        assert!(frame.lines.iter().any(|line| line == "СИСТЕМА SOL"));
+        assert!(frame.lines.iter().any(|line| line == "КРЕДИТЫ 1000"));
+        assert!(frame.lines.iter().any(|line| line == "КОРПУС"));
+        assert!(frame.lines.iter().any(|line| line == "200/200"));
+        assert!(frame.lines.iter().any(|line| line == "ЩИТ"));
+        assert!(frame.lines.iter().any(|line| line == "100/100"));
         assert!(frame.lines.iter().any(|line| line == "ОРУЖИЕ"));
         assert!(frame
             .lines
             .iter()
-            .any(|line| line == "СЛОТ 0: laser_mk1 • урон 8 • дальность 200 -> —"));
+            .any(|line| line.contains("laser_mk1") && line.starts_with('1')));
         assert!(
             frame
                 .lines
                 .iter()
-                .any(|line| line.contains("Стенд механик") && line.contains("АКТИВНА")),
+                .any(|line| line.contains("Стенд механик")),
             "activity line missing: {:?}",
             frame.lines
         );
+        assert!(frame.lines.iter().any(|line| line == "АКТИВНА"));
         assert!(
             frame.missing_glyphs.is_empty(),
             "{:?}",
             frame.missing_glyphs
+        );
+        assert!(
+            !frame.solid.is_empty(),
+            "B8-панели должны рисоваться отдельными квадами"
         );
     }
 
@@ -615,22 +1080,19 @@ mod tests {
     #[test]
     fn combat_turn_and_target_are_visible() {
         let frame = build_overlay(&model(COMBAT), [1280, 720], &atlas());
-        assert!(frame
-            .lines
-            .iter()
-            .any(|line| line == "ХОД: 12 • ТИКОВ: 4/10"));
-        assert!(frame.lines.iter().any(|line| line == "ЦЕЛЬ: npc-1"));
-        assert!(frame
-            .lines
-            .iter()
-            .any(|line| line == "СЛОТ 0: laser_mk1 • урон 8 • дальность 200 -> npc-1"));
+        assert!(frame.lines.iter().any(|line| line == "ХОД 12"));
+        assert!(frame.lines.iter().any(|line| line == "ЦЕЛЬ"));
+        assert!(frame.lines.iter().any(|line| line == "npc-1"));
+        assert!(frame.lines.iter().any(|line| line == "ТИКИ 4/10"));
+        assert!(frame.lines.iter().any(|line| line == "ОРУЖИЕ 1/1"));
     }
 
     #[test]
     fn planning_has_no_combat_lines() {
-        let frame = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
-        assert!(!frame.lines.iter().any(|line| line.starts_with("ХОД:")));
-        assert!(!frame.lines.iter().any(|line| line.starts_with("ЦЕЛЬ:")));
+        let frame = build_overlay(&fixture(), [1280, 720], &atlas());
+        assert!(frame.lines.iter().any(|line| line == "ХОД —"));
+        assert!(frame.lines.iter().any(|line| line == "НЕТ ЦЕЛИ"));
+        assert!(!frame.lines.iter().any(|line| line.starts_with("ТИКИ ")));
     }
 
     #[test]
@@ -653,10 +1115,10 @@ mod tests {
                         "pendingLanding":{"targetId":"earth","requestTick":42}}
         }"#;
         let frame = build_overlay(&model(json), [1280, 720], &atlas());
-        assert!(frame.lines.iter().any(|line| line == "ПОСАДКА: earth"));
+        assert!(frame.lines.iter().any(|line| line == "ПОСАДКА earth"));
 
-        let idle = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
-        assert!(!idle.lines.iter().any(|line| line.starts_with("ПОСАДКА:")));
+        let idle = build_overlay(&fixture(), [1280, 720], &atlas());
+        assert!(!idle.lines.iter().any(|line| line.starts_with("ПОСАДКА ")));
     }
 
     #[test]
@@ -900,6 +1362,7 @@ mod tests {
             y,
             radius,
             kind: BodyKind::Planet,
+            model_id: "test".to_string(),
         }
     }
 
@@ -935,6 +1398,19 @@ mod tests {
         let earth_quads = text::layout(&atlas(), "earth", [0.0, 0.0], LABEL_SCALE).len();
         let mars_top = labels.vertices[earth_quads * 6].position[1];
         assert!(mars_top > labels.vertices[0].position[1]);
+    }
+
+    #[test]
+    fn overlapping_body_labels_are_not_stacked() {
+        let labels = build_body_labels(
+            &[body("earth", 0.0, 0.0, 10.0), body("near", 0.0, 1.0, 10.0)],
+            &CameraView::default(),
+            [800, 600],
+            &atlas(),
+        );
+
+        assert_eq!(vec!["earth"], labels.lines);
+        assert_eq!(1, labels.solid.len() / 6, "одна подложка на подпись");
     }
 
     #[test]

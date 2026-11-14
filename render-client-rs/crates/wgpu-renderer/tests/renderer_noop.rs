@@ -30,6 +30,7 @@ fn body(id: &str, x: f32, y: f32, radius: f32, kind: BodyKind) -> PreparedBody {
         y,
         radius,
         kind,
+        model_id: "test".to_string(),
     }
 }
 
@@ -147,6 +148,40 @@ fn noop_renderer_draws_body_labels_without_a_hud_model() {
     renderer
         .render(&prepared, &view(640, 360))
         .expect("frame with body labels and no HUD");
+}
+
+#[test]
+fn noop_renderer_draws_the_imported_earth_model() {
+    let models = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../render-lwjgl/src/main/resources/models");
+    if !models.is_dir() {
+        return;
+    }
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            model_dir: Some(models),
+            ..RendererOptions::headless_for_tests()
+        },
+        640,
+        360,
+    )
+    .expect("noop renderer with earth");
+
+    let prepared = PreparedFrame {
+        visible: vec![ship("player", 0.0, 0.0, true)],
+        bodies: vec![PreparedBody {
+            id: "earth".to_string(),
+            x: 0.0,
+            y: 0.0,
+            radius: 100.0,
+            kind: BodyKind::Planet,
+            model_id: "habitable".to_string(),
+        }],
+        culled: 0,
+    };
+    renderer
+        .render(&prepared, &view(640, 360))
+        .expect("frame with textured earth");
 }
 
 #[test]

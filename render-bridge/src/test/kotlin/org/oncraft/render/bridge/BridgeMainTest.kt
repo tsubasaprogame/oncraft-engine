@@ -69,13 +69,18 @@ class BridgeMainTest {
     }
 
     @Test
-    fun `opt-in start places the player in the requested landing zone`() {
+    fun `opt-in start places the player just above the visible planet`() {
         val session = session()
 
         startNearLandingTarget(session, "earth")
 
-        assertEquals(Coordinates(500, 500), session.playerShip()?.coordinates)
-        assertTrue(session.canLand("earth"))
+        // Радиус 100 + зазор 8: корабль снаружи сферы, а не в её центре.
+        assertEquals(Coordinates(500, 392), session.playerShip()?.coordinates)
+        assertFalse(session.canLand("earth"))
+        assertTrue(
+            session.nearestLandingPoint("earth") != null,
+            "посадка остаётся доступной через автопилот",
+        )
     }
 
     private fun session(): SystemSession {

@@ -4,9 +4,41 @@
 //! ни winit: положение камеры — функция от состояния, поэтому её можно
 //! проверять обычными тестами.
 //!
-//! Единицы — мировые, пиксели на метр задаются отдельно при подготовке
-//! кадра: рендер решает, во что превратится мир, камера только говорит,
-//! что видно.
+//! Мир трёхмерный: карта `(x, y)` переходит в `(x/10, 0, -y/10)`, как в
+//! LWJGL-эталоне. Камера смотрит на точку фокуса под углом, поэтому планеты
+//! рисуются сферами, а не экранными кружками.
+
+use glam::camera::rh::{proj::directx, view::look_at_mat4};
+use glam::{Mat4, Vec3, Vec4};
+
+/// Сколько мировых единиц приходится на одну единицу карты.
+pub const MAP_TO_WORLD: f32 = 0.1;
+/// Высота корабля над плоскостью карты.
+pub const SHIP_WORLD_Y: f32 = 0.65;
+/// Дистанция камеры при `zoom = 1`.
+///
+/// 30 мировых единиц — треть карты в поперечнике: планета радиусом 50
+/// единиц карты (5 мировых) занимает заметную часть кадра, а корабль
+/// остаётся читаемым. Дальше камера отъезжает колесом до 250.
+pub const BASE_CAMERA_DISTANCE: f32 = 30.0;
+/// Ближе камера не подходит: иначе корабль закрывает весь экран.
+pub const MIN_CAMERA_DISTANCE: f32 = 10.0;
+/// Дальше камера не отходит: иначе теряется ориентация в системе.
+pub const MAX_CAMERA_DISTANCE: f32 = 250.0;
+/// Вертикальный угол обзора, как у LWJGL-эталона.
+pub const CAMERA_FOV_Y: f32 = std::f32::consts::FRAC_PI_3;
+pub const CAMERA_NEAR: f32 = 0.1;
+pub const CAMERA_FAR: f32 = 2000.0;
+
+/// Точка карты в мировые координаты (y — вверх).
+pub fn world_from_map(x: f32, y: f32) -> Vec3 {
+    Vec3::new(x * MAP_TO_WORLD, 0.0, -y * MAP_TO_WORLD)
+}
+
+/// Мировая точка обратно в координаты карты.
+pub fn map_from_world(point: Vec3) -> (f32, f32) {
+    (point.x / MAP_TO_WORLD, -point.z / MAP_TO_WORLD)
+}
 
 /// Куда смотрит камера и что видит.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,7 +50,7 @@ pub struct CameraView {
     pub zoom: f32,
     /// Поворот в радианах.
     pub yaw: f32,
-    /// Ширина и высота видимой области в мировых единицах.
+    /// Ширина и высота окна в пикселях; из них считается aspect.
     pub view_width: f32,
     pub view_height: f32,
 }
@@ -37,10 +69,10 @@ impl Default for CameraView {
 }
 
 impl CameraView {
-    /// Прямоугольник видимой области с учётом масштаба.
+    /// Аппроксимация видимой области на плоскости карты.
     ///
-    /// Отсечение работает именно по этому прямоугольнику: камера без
-    /// масштаба отсекала бы не то, что видит игрок.
+    /// Нужна только для совместимости с 2D-кодом и тестами масштаба.
+    /// Отсечение кадра считает [`Self::cull_radius`].
     pub fn visible_rect(&self) -> VisibleRect {
         let zoom = if self.zoom > 0.0 { self.zoom } else { 1.0 };
         let half_width = self.view_width * 0.5 / zoom;
@@ -53,41 +85,122 @@ impl CameraView {
         }
     }
 
-    /// Экранная точка (`x` слева, `y` сверху) в мировые координаты.
+    /// Дистанция орбиты в мировых единицах.
+    pub fn distance(&self) -> f32 {
+        let zoom = if self.zoom > 0.0 { self.zoom } else { 1.0 };
+        (BASE_CAMERA_DISTANCE / zoom).clamp(MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE)
+    }
+
+    /// Точка, на которую смотрит камера, в мире.
+    pub fn target(&self) -> Vec3 {
+        world_from_map(self.focus_x, self.focus_y)
+    }
+
+    /// Положение камеры в мире: сзади и сверху от точки фокуса.
+    pub fn eye(&self) -> Vec3 {
+        let distance = self.distance();
+        self.target()
+            + Vec3::new(
+                self.yaw.sin() * distance,
+                0.7 * distance,
+                self.yaw.cos() * distance,
+            )
+    }
+
+    /// Матрица вида.
+    pub fn view(&self) -> Mat4 {
+        look_at_mat4(self.eye(), self.target(), Vec3::Y)
+    }
+
+    fn aspect(&self) -> f32 {
+        if self.view_height > 0.0 && self.view_height.is_finite() {
+            (self.view_width / self.view_height).max(0.1)
+        } else {
+            16.0 / 9.0
+        }
+    }
+
+    /// Матрица мира → clip с глубиной `0..1`, как требует wgpu.
+    pub fn view_projection(&self) -> Mat4 {
+        directx::perspective(CAMERA_FOV_Y, self.aspect(), CAMERA_NEAR, CAMERA_FAR) * self.view()
+    }
+
+    /// Экранная точка (`x` слева, `y` сверху) в точку на плоскости карты.
     ///
-    /// Возвращает `None` для нулевого размера окна: обратной проекции без
-    /// экрана не существует, и подставлять центр вместо клика нельзя —
-    /// игрок отправил бы автопилот не туда, куда нажал.
-    pub fn world_from_screen(&self, x: f32, y: f32, width: f32, height: f32) -> Option<(f32, f32)> {
+    /// Луч идёт из камеры через пиксель и пересекает `y = 0`. Это нужно для
+    /// автопилота: клик по земле должен дать координаты именно на карте.
+    pub fn ground_from_screen(
+        &self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    ) -> Option<(f32, f32)> {
         if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
             return None;
         }
-        let rect = self.visible_rect();
-        let u = x / width;
-        let v = y / height;
+        let ndc_x = x / width * 2.0 - 1.0;
+        let ndc_y = 1.0 - y / height * 2.0;
+        let inverse = self.view_projection().inverse();
+        let near = inverse * Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+        let far = inverse * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        if near.w.abs() <= f32::EPSILON || far.w.abs() <= f32::EPSILON {
+            return None;
+        }
+        let near = near.truncate() / near.w;
+        let far = far.truncate() / far.w;
+        let direction = far - near;
+        if direction.y.abs() <= 1e-6 {
+            return None;
+        }
+        let distance = -near.y / direction.y;
+        if distance < 0.0 {
+            return None;
+        }
+        Some(map_from_world(near + direction * distance))
+    }
+
+    /// Точка карты на высоте `height` (мировые единицы) в пиксели экрана.
+    ///
+    /// `None` означает, что точка за камерой или вне глубины: подпись над
+    /// таким объектом рисовать нельзя.
+    pub fn project_map_point(
+        &self,
+        x: f32,
+        y: f32,
+        height: f32,
+        width: f32,
+        height_px: f32,
+    ) -> Option<(f32, f32)> {
+        if width <= 0.0 || height_px <= 0.0 || !width.is_finite() || !height_px.is_finite() {
+            return None;
+        }
+        let world = world_from_map(x, y) + Vec3::Y * height;
+        let clip = self.view_projection() * world.extend(1.0);
+        if clip.w <= 0.0 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        if !(0.0..=1.0).contains(&ndc.z) {
+            return None;
+        }
         Some((
-            rect.min_x + u * (rect.max_x - rect.min_x),
-            rect.max_y - v * (rect.max_y - rect.min_y),
+            (ndc.x * 0.5 + 0.5) * width,
+            (1.0 - (ndc.y * 0.5 + 0.5)) * height_px,
         ))
     }
 
-    /// Мировая точка в экранные координаты (`x` слева, `y` сверху).
+    /// Радиус круга на карте, внутри которого объекты могут быть видны.
     ///
-    /// Обратна [`Self::world_from_screen`] при том же размере окна.
-    pub fn screen_from_world(&self, x: f32, y: f32, width: f32, height: f32) -> Option<(f32, f32)> {
-        if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
-            return None;
-        }
-        let rect = self.visible_rect();
-        let span_x = rect.max_x - rect.min_x;
-        let span_y = rect.max_y - rect.min_y;
-        if span_x <= 0.0 || span_y <= 0.0 {
-            return None;
-        }
-        Some((
-            (x - rect.min_x) / span_x * width,
-            (rect.max_y - y) / span_y * height,
-        ))
+    /// Точный frustum-cull в 3D дороже и пока не нужен: камера смотрит на
+    /// фокус, а всё лишнее отсекает GPU по глубине. Круг с запасом сохраняет
+    /// инвариант «visible + culled == input» и не теряет объекты у края.
+    pub fn cull_radius(&self) -> f32 {
+        let distance = self.distance();
+        let half_height = distance * (CAMERA_FOV_Y * 0.5).tan();
+        let half_width = half_height * self.aspect();
+        let diagonal = (half_height * half_height + half_width * half_width).sqrt();
+        (diagonal * 2.0 / MAP_TO_WORLD).max(1.0)
     }
 }
 
@@ -194,52 +307,91 @@ mod tests {
     }
 
     #[test]
-    fn screen_center_is_the_focus() {
+    fn screen_center_projects_to_the_focus() {
         let camera = camera();
-        let world = camera.world_from_screen(400.0, 300.0, 800.0, 600.0);
-        assert_eq!(Some((100.0, -50.0)), world);
+        let screen = camera
+            .project_map_point(camera.focus_x, camera.focus_y, 0.0, 800.0, 600.0)
+            .unwrap();
+        assert!((screen.0 - 400.0).abs() < 0.01);
+        assert!((screen.1 - 300.0).abs() < 0.01);
     }
 
     #[test]
-    fn screen_origin_is_the_top_left_world_corner() {
+    fn screen_center_ray_hits_the_focus_on_the_ground() {
         let camera = camera();
-        // zoom=2 ⇒ видимая область 400×300, от (100,-50) это x∈[-100,300], y∈[-200,100].
-        let world = camera.world_from_screen(0.0, 0.0, 800.0, 600.0);
-        assert_eq!(Some((-100.0, 100.0)), world);
-        let world = camera.world_from_screen(800.0, 600.0, 800.0, 600.0);
-        assert_eq!(Some((300.0, -200.0)), world);
+        let ground = camera
+            .ground_from_screen(400.0, 300.0, 800.0, 600.0)
+            .unwrap();
+        assert!((ground.0 - camera.focus_x).abs() < 0.01);
+        assert!((ground.1 - camera.focus_y).abs() < 0.1);
     }
 
     #[test]
-    fn world_and_screen_are_inverse() {
+    fn ground_projection_round_trips_near_the_focus() {
         let camera = camera();
-        for point in [(-100.0, 100.0), (0.0, 0.0), (250.0, -175.0), (100.0, -50.0)] {
+        for point in [(100.0, -50.0), (60.0, -20.0), (140.0, -80.0)] {
             let screen = camera
-                .screen_from_world(point.0, point.1, 800.0, 600.0)
+                .project_map_point(point.0, point.1, 0.0, 800.0, 600.0)
                 .unwrap();
             let back = camera
-                .world_from_screen(screen.0, screen.1, 800.0, 600.0)
+                .ground_from_screen(screen.0, screen.1, 800.0, 600.0)
                 .unwrap();
-            assert!((point.0 - back.0).abs() < 0.001);
-            assert!((point.1 - back.1).abs() < 0.001);
+            assert!(
+                (point.0 - back.0).abs() < 0.05,
+                "x {} != {}",
+                point.0,
+                back.0
+            );
+            assert!(
+                (point.1 - back.1).abs() < 0.05,
+                "y {} != {}",
+                point.1,
+                back.1
+            );
         }
+    }
+
+    #[test]
+    fn camera_sits_above_and_behind_the_target() {
+        let camera = camera();
+        let eye = camera.eye();
+        assert!(eye.y > camera.target().y);
+        assert!(eye.z > camera.target().z);
+    }
+
+    #[test]
+    fn a_point_behind_the_camera_has_no_projection() {
+        let camera = CameraView {
+            yaw: 0.0,
+            zoom: 1.0,
+            ..CameraView::default()
+        };
+        // Камера стоит на +Z и смотрит в начало координат; точка дальше по +Z
+        // находится за ней. Карта y положительна в сторону -Z.
+        let behind = camera.project_map_point(0.0, -2000.0, 0.0, 800.0, 600.0);
+        assert!(behind.is_none());
     }
 
     #[test]
     fn zoom_changes_the_world_span() {
         let mut camera = camera();
         camera.zoom = 4.0;
-        let (left, _) = camera.world_from_screen(0.0, 0.0, 800.0, 600.0).unwrap();
-        assert!((left - 0.0).abs() < 0.001, "half width is 100 at zoom 4");
+        let before = camera.cull_radius();
+        camera.zoom = 0.5;
+        let after = camera.cull_radius();
+        assert!(
+            before < after,
+            "приближение должно уменьшать радиус отсечения"
+        );
     }
 
     #[test]
     fn zero_and_non_finite_sizes_have_no_projection() {
         let camera = camera();
-        assert!(camera.world_from_screen(10.0, 10.0, 0.0, 600.0).is_none());
-        assert!(camera.world_from_screen(10.0, 10.0, 800.0, 0.0).is_none());
+        assert!(camera.ground_from_screen(10.0, 10.0, 0.0, 600.0).is_none());
+        assert!(camera.ground_from_screen(10.0, 10.0, 800.0, 0.0).is_none());
         assert!(camera
-            .screen_from_world(10.0, 10.0, f32::NAN, 600.0)
+            .project_map_point(10.0, 10.0, 0.0, f32::NAN, 600.0)
             .is_none());
     }
 }

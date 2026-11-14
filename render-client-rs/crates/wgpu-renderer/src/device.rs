@@ -10,6 +10,7 @@
 //! (`noop` включён только в dev-dependencies).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use oncraft_client_core::{BackendCapabilities, CullingMode, SubmissionMode};
 
@@ -66,6 +67,9 @@ pub struct RendererOptions {
     pub submission: SubmissionMode,
     pub frames_in_flight: u32,
     pub vsync: bool,
+    /// Каталог с моделями (`.../models`), где лежит `habitable/`.
+    /// `None` — только процедурные сферы.
+    pub model_dir: Option<PathBuf>,
 }
 
 impl Default for RendererOptions {
@@ -77,6 +81,7 @@ impl Default for RendererOptions {
             submission: SubmissionMode::Instanced,
             frames_in_flight: 2,
             vsync: true,
+            model_dir: None,
         }
     }
 }

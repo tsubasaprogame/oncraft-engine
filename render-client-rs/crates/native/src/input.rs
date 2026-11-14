@@ -23,7 +23,9 @@
 
 use std::collections::BTreeSet;
 
-use oncraft_client_core::{Action, CameraView, PresentationModel, Screen, SnapshotState};
+use oncraft_client_core::{
+    Action, CameraView, PresentationModel, Screen, SnapshotState, SHIP_WORLD_Y,
+};
 use oncraft_protocol::{RenderBodyKind, RenderWorldPhase};
 
 /// Радиус попадания по кораблю в пикселях.
@@ -456,7 +458,7 @@ pub fn actions_for_click(
             vec![Action::StartCombat { target_id }]
         }
         PointerButton::Right => camera
-            .world_from_screen(click.x, click.y, click.width, click.height)
+            .ground_from_screen(click.x, click.y, click.width, click.height)
             .map(|(world_x, world_y)| {
                 vec![Action::SetAutopilot {
                     x: world_x.round() as i32,
@@ -500,7 +502,13 @@ pub fn pick_ship(
 ) -> Option<String> {
     let mut best: Option<(f32, &str)> = None;
     for ship in &state.snapshot.ships {
-        let (sx, sy) = camera.screen_from_world(ship.position.x, ship.position.y, width, height)?;
+        let (sx, sy) = camera.project_map_point(
+            ship.position.x,
+            ship.position.y,
+            SHIP_WORLD_Y,
+            width,
+            height,
+        )?;
         let distance = (sx - x).powi(2) + (sy - y).powi(2);
         if distance > PICK_RADIUS_PX * PICK_RADIUS_PX {
             continue;
@@ -613,7 +621,7 @@ mod tests {
     fn click_at(world_x: f32, world_y: f32) -> (f32, f32, f32, f32) {
         let camera = camera();
         let (x, y) = camera
-            .screen_from_world(world_x, world_y, 800.0, 600.0)
+            .project_map_point(world_x, world_y, SHIP_WORLD_Y, 800.0, 600.0)
             .unwrap();
         (800.0, 600.0, x, y)
     }
@@ -760,7 +768,14 @@ mod tests {
             Click::new(0.0, 0.0, 800.0, 600.0),
             &mut input,
         );
-        assert_eq!(vec![Action::SetAutopilot { x: -400, y: 300 }], actions);
+        let (ground_x, ground_y) = camera().ground_from_screen(0.0, 0.0, 800.0, 600.0).unwrap();
+        assert_eq!(
+            vec![Action::SetAutopilot {
+                x: ground_x.round() as i32,
+                y: ground_y.round() as i32,
+            }],
+            actions
+        );
     }
 
     #[test]

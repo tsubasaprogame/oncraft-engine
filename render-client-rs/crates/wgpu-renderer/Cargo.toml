@@ -13,6 +13,7 @@ glam = { workspace = true }
 bytemuck = { workspace = true }
 pollster = { workspace = true }
 fontdue = { workspace = true }
+png = { workspace = true }
 
 [dev-dependencies]
 # NOOP is a CPU-only wgpu backend: it validates API usage and WGSL without

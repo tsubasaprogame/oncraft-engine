@@ -176,6 +176,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         renderer: RendererOptions {
             requested_backend: args.backend,
             vsync: args.vsync,
+            model_dir: oncraft_wgpu_renderer::default_models_dir(),
             ..RendererOptions::default()
         },
         audio: AudioOptions {

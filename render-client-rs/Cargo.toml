@@ -26,6 +26,8 @@ glam = "0.34"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 fontdue = "0.9"
+# PNG-декодер для OCM1-моделей: дневная карта и ночные огни Земли.
+png = "0.17"
 
 [workspace.package]
 version = "0.1.0"

@@ -3,7 +3,8 @@ rem One-click launch of the Rust + wgpu native client.
 rem Starts the Kotlin render bridge near Earth (with a real combat stand NPC),
 rem waits for port 4747, opens the native window and stops the bridge it started.
 rem Extra arguments are passed to oncraft-native, e.g.:
-rem   run-rust-client.bat --backend gl --no-audio
+rem   run-rust-client.bat --no-audio
+rem The client defaults to --backend gl because D3D12 is forbidden on this host.
 setlocal EnableExtensions
 cd /d "%~dp0"
 
@@ -35,17 +36,17 @@ if "%ONCRAFT_LAUNCHER_DRY_RUN%"=="1" (
     set "CLIENT_EXIT=0"
     goto :cleanup
 )
-if not exist "%CLIENT%" (
-    echo Release client is missing; building it once...
-    pushd render-client-rs
-    cargo build --release -p oncraft-native
-    popd
-    if errorlevel 1 goto :cleanup
-)
+echo Building the release client so the window matches the current sources...
+pushd render-client-rs
+cargo build --release -p oncraft-native
+popd
+if errorlevel 1 goto :cleanup
 
 echo Starting the native window. Close it to stop the client.
-echo If D3D12 is unavailable, rerun with: run-rust-client.bat --backend gl
-"%CLIENT%" --window %*
+set "BACKEND=--backend gl"
+echo %* | findstr /C:"--backend" >nul && set "BACKEND="
+if defined BACKEND echo Defaulting to OpenGL after the dxgmms2.sys crash; pass --backend dx12 explicitly to override.
+"%CLIENT%" --window %BACKEND% %*
 set "CLIENT_EXIT=%ERRORLEVEL%"
 
 :cleanup

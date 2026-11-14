@@ -282,6 +282,7 @@ fn body(id: &str, x: f32, y: f32, radius: f32, kind: BodyKind) -> VisualBody {
         position_y: y,
         radius,
         kind,
+        model_id: "test".to_string(),
     }
 }
 
@@ -316,15 +317,17 @@ fn bodies_are_sorted_by_kind_then_id() {
 #[test]
 fn body_radius_extends_the_culling_rect() {
     // Тело у края видно частично: отсекать его по центру рано.
+    let camera = CameraView::default();
+    let cull = camera.cull_radius();
     let input = FrameInput {
         ships: Vec::new(),
         bodies: vec![
-            body("edge", 1000.0, 0.0, 100.0, BodyKind::Planet),
-            body("far", 5000.0, 0.0, 100.0, BodyKind::Planet),
+            body("edge", cull + 50.0, 0.0, 100.0, BodyKind::Planet),
+            body("far", cull + 500.0, 0.0, 100.0, BodyKind::Planet),
         ],
     };
 
-    let prepared = prepare_frame(&input, &CameraView::default());
+    let prepared = prepare_frame(&input, &camera);
 
     assert_eq!(1, prepared.bodies.len());
     assert_eq!("edge", prepared.bodies[0].id);
