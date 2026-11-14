@@ -238,6 +238,8 @@ struct WindowApp {
     hud_atlas: Option<GlyphAtlas>,
     size: [u32; 2],
     cursor: (f32, f32),
+    /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
+    shift: bool,
     started: Instant,
     deadline: Option<Instant>,
     last_connect_attempt: Option<Instant>,
@@ -272,6 +274,7 @@ impl WindowApp {
             audio_scene: AudioScene::new(),
             hud_atlas,
             cursor: (0.0, 0.0),
+            shift: false,
             started: Instant::now(),
             deadline,
             last_connect_attempt: None,
@@ -410,7 +413,7 @@ impl WindowApp {
             }
             OverlayAction::BuyItem { template_id } => Some(oncraft_client_core::Action::BuyItem {
                 template_id: template_id.clone(),
-                quantity: 1,
+                quantity: buy_quantity(presentation, template_id, self.shift),
             }),
             OverlayAction::SellItem { instance_id } => {
                 Some(oncraft_client_core::Action::SellItem {
@@ -609,6 +612,9 @@ impl ApplicationHandler for WindowApp {
                     }
                 }
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.shift = modifiers.state().shift_key();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32, position.y as f32);
             }
@@ -656,6 +662,31 @@ impl ApplicationHandler for WindowApp {
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
     }
+}
+
+/// Сколько экземпляров покупает клик. Shift — единственный ускоритель,
+/// и он подписан в HUD. Количество урезается по stock и кредитам, чтобы не
+/// отправлять команду, которую клиент заведомо отклонит.
+fn buy_quantity(presentation: &PresentationModel, template_id: &str, shift: bool) -> i32 {
+    let requested = if shift { 5 } else { 1 };
+    let Some(offer) = presentation.market.as_ref().and_then(|market| {
+        market
+            .offers
+            .iter()
+            .find(|offer| offer.template_id == template_id)
+    }) else {
+        return requested;
+    };
+    let mut quantity = requested;
+    if let Some(stock) = offer.stock {
+        quantity = quantity.min(stock.max(0));
+    }
+    if offer.price > 0 {
+        if let Some(credits) = presentation.credits {
+            quantity = quantity.min((credits / offer.price).max(0) as i32);
+        }
+    }
+    quantity.max(1)
 }
 
 /// winit-клавиша в независимый [`Key`].
@@ -723,6 +754,41 @@ mod tests {
         assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Numpad5));
         assert_eq!(Some(Key::Enter), key_from_code(KeyCode::NumpadEnter));
         assert_eq!(None, key_from_code(KeyCode::KeyQ));
+    }
+
+    #[test]
+    fn shift_buy_uses_a_visible_stack_size_and_respects_stock_and_credits() {
+        use oncraft_client_core::{MarketView, OfferView};
+
+        let model = |stock: Option<i32>, credits: Option<i64>, price: i64| PresentationModel {
+            credits,
+            market: Some(MarketView {
+                offers: vec![OfferView {
+                    template_id: "laser".to_string(),
+                    kind: "module".to_string(),
+                    price,
+                    owned_count: 0,
+                    can_buy: true,
+                    stock,
+                    sell_price: 0,
+                    sellable_instance_ids: Vec::new(),
+                }],
+            }),
+            ..PresentationModel::default()
+        };
+
+        let plenty = model(None, Some(1000), 10);
+        assert_eq!(1, buy_quantity(&plenty, "laser", false));
+        assert_eq!(5, buy_quantity(&plenty, "laser", true));
+        assert_eq!(
+            2,
+            buy_quantity(&model(Some(2), Some(1000), 10), "laser", true)
+        );
+        assert_eq!(
+            2,
+            buy_quantity(&model(Some(10), Some(100), 50), "laser", true)
+        );
+        assert_eq!(5, buy_quantity(&plenty, "missing", true));
     }
 
     #[test]

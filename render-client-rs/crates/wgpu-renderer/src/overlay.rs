@@ -180,9 +180,12 @@ pub fn build_overlay(
             painter.line("ПРЕДЛОЖЕНИЙ НЕТ", WARNING);
         }
         // Рынок интерактивен только на станции и когда его не перекрывает
-        // диалог. Количество всегда 1: строка не должна покупать вслепую
-        // больше, чем игрок видит.
+        // диалог. Подсказка обязательна: Shift-покупка не должна быть
+        // скрытым жестом.
         let market_active = model.screen == Screen::Facility && model.dialogue.is_none();
+        if market_active && !market.offers.is_empty() {
+            painter.line("Shift+ЛКМ по покупке — до 5 шт.", MUTED);
+        }
         for offer in &market.offers {
             let affordable = model.credits.is_none_or(|credits| offer.price <= credits);
             let in_stock = offer.stock.is_none_or(|stock| stock > 0);
@@ -604,6 +607,13 @@ mod tests {
             .lines
             .iter()
             .any(|line| line.contains("ПРОДАТЬ laser") && line.contains("10")));
+        assert!(
+            frame
+                .lines
+                .iter()
+                .any(|line| line.contains("Shift+ЛКМ") && line.contains("5")),
+            "shift-buy must be visible, not a hidden gesture"
+        );
     }
 
     #[test]
@@ -619,6 +629,13 @@ mod tests {
             .lines
             .iter()
             .any(|line| line.starts_with("КУПИТЬ laser")));
+        assert!(
+            !with_dialogue
+                .lines
+                .iter()
+                .any(|line| line.contains("Shift+ЛКМ")),
+            "no accelerator hint when the market is not interactive"
+        );
 
         presentation.screen = Screen::Space;
         presentation.dialogue = None;
