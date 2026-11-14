@@ -105,9 +105,16 @@ run-rust-client.bat
 ```
 
 Лаунчер поднимает `:render-bridge:run` с посадкой у Земли и боевым стендом,
-ждёт порт `4747`, открывает release-окно и после закрытия останавливает мост,
-который стартовал сам. Аргументы клиента передаются дальше, например
-`run-rust-client.bat --backend gl --no-audio`.
+ждёт порт `4747`, пересобирает release-окно и после закрытия останавливает
+мост, который стартовал сам. Аргументы клиента передаются дальше, например
+`run-rust-client.bat --no-audio`. По умолчанию окно идёт через GL: после
+сбоя `dxgmms2.sys` D3D12 на хосте запрещён.
+
+Проверить все пайплайны и шейдеры без Kotlin-моста можно встроенной сценой:
+
+```bat
+render-client-rs\target\release\oncraft-native.exe --window --backend gl --demo --connect-seconds 6 --no-audio
+```
 
 Управление в окне: ЛКМ по кораблю — выбор, ЛКМ по врагу — старт боя или
 назначение цели; `A` — зарядить всё оружие, `1`–`4` — переключить слот;
@@ -115,9 +122,10 @@ run-rust-client.bat
 `T` — взлёт; `Esc` — закрыть диалог или станцию; колесо мыши — зум.
 
 > После сбоя драйвера `dxgmms2.sys` создавать D3D12 device на хосте нельзя.
-> Живая GPU-приёмка Rust-клиента выполняется в Windows Sandbox с
-> `<VGpu>Disable</VGpu>` и `--adapter warp`; подробности —
-> `docs/render-backends.md`.
+> DX12-приёмка Rust-клиента выполняется только в Windows Sandbox с
+> `<VGpu>Disable</VGpu>` и WARP:
+> `powershell -File sandbox/launch-rust-sandbox.ps1`. Результаты —
+> `sandbox/results/rust-dx12-warp.txt`; подробности — `docs/render-backends.md`.
 
 ### Браузерный HUD
 

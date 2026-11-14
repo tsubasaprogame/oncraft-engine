@@ -1494,6 +1494,7 @@ dependencies = [
  "bytemuck",
  "fontdue",
  "glam",
+ "naga",
  "oncraft-client-core",
  "oncraft-protocol",
  "png",

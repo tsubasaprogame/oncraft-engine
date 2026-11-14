@@ -7,7 +7,7 @@
 |---|---|---|
 | OpenGL 3.3 Core | `:render-lwjgl` (Kotlin/LWJGL) | **Рабочий эталон и fallback.** Instancing, GPU-таймеры, layered sky, overlays, аудио. Приёмка — `docs/render-acceptance.md` |
 | DirectX 12 | `render-dx12` (C++17) | **Рабочий эталон.** Полный перенос: панорама, бой, диалоги, XAudio2. Probe-диагностика в консоли (c 2026-11-14) |
-| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core, native TCP, wgpu-renderer: 3D-камера с перспективой и отсечением, корабли с мешем и поворотом по курсу, сферы планет/лун/станций с Lambert, кольца jump points, импорт OCM1 и текстур Земли (basecolor + night lights), подписи тел, B8-HUD (верхняя строка, корпус/щит, активности, карточка цели, док оружия, нижняя панель), клики по диалогу/активностям/рынку, winit-окно, ввод, hit-testing, боевое WAV-аудио, музыка/эмбиент и UI-клик с Null-fallback готовы и проверены на CPU/GL. Живая GPU-приёмка — в Windows Sandbox. Быстрый запуск — `run-rust-client.bat` |
+| Rust + wgpu (native DX12/Vulkan/GL) | `render-client-rs` | **В работе.** Protocol, client-core, native TCP, wgpu-renderer: 3D-камера с перспективой и отсечением, корабли с мешем и поворотом по курсу, сферы планет/лун/станций с Lambert, кольца jump points, импорт OCM1 и текстур Земли (basecolor + night lights), подписи тел, B8-HUD (верхняя строка, корпус/щит, активности, карточка цели, док оружия, нижняя панель), клики по диалогу/активностям/рынку, winit-окно, ввод, hit-testing, боевое WAV-аудио, музыка/эмбиент и UI-клик с Null-fallback. DX12/WARP-приёмка пройдена в Windows Sandbox (`backend=Dx12`, 426 кадров, demo-сцена); физический DX12/Vulkan и живое аудио ещё не проверялись. Быстрый запуск — `run-rust-client.bat` |
 | Rust + wgpu (WASM WebGPU/WebGL2) | `render-client-rs/crates/web` | Планируется (Task 8) |
 | DirectX 11 | — | Вне основной линии: `wgpu` его не предоставляет. Только отдельный ADR при доказанной потребности |
 
@@ -25,33 +25,41 @@ run-rust-client.bat
 ждёт порт `4747`, собирает release-окно `oncraft-native.exe` и после
 закрытия окна останавливает только тот мост, который стартовал сам. Если мост
 уже слушает порт, лаунчер его не трогает. По умолчанию окно идёт через
-`--backend gl` (после сбоя `dxgmms2.sys` D3D12 на хосте запрещён); явный
-`--backend dx12` переопределяет это. Остальные аргументы передаются дальше:
-`run-rust-client.bat --no-audio`.
+`--backend gl` (после сбоя `dxgmms2.sys` D3D12 на хосте запрещён). Остальные
+аргументы передаются дальше: `run-rust-client.bat --no-audio`.
 
 > После сбоя `dxgmms2.sys` на хосте запрещено создание D3D12 device. Живая
-> GPU-приёмка — только в Windows Sandbox с `<VGpu>Disable</VGpu>` и
-> `--adapter warp`; выбор backend-а остаётся за запускающим.
+> DX12-приёмка — только в Windows Sandbox с `<VGpu>Disable</VGpu>` и
+> `--adapter warp`.
 
 ```bash
 # Диагностика без GPU: снапшот, presentation, переподключение
 cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-native -- \
   --connect-seconds 5 --presentation
 
-# Окно winit + wgpu. На хосте после сбоя dxgmms2.sys запрещено:
-# запускать только в Windows Sandbox с <VGpu>Disable</VGpu> и --adapter warp.
-cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-native \
-  --bin oncraft-window -- --backend dx12 --width 1280 --height 720 \
-  --audio-dir content/assets/audio
+# Все пайплайны и шейдеры без моста, на разрешённом GL
+cargo run --manifest-path render-client-rs/Cargo.toml -p oncraft-native -- \
+  --window --backend gl --demo --connect-seconds 6 --no-audio
+
+# DX12 на WARP: только Windows Sandbox, не на хосте
+powershell -NoProfile -ExecutionPolicy Bypass -File sandbox/launch-rust-sandbox.ps1
 ```
+
+DX12/WARP-прогон 2026-11-14: `backend=Dx12`,
+`adapter=Microsoft Basic Render Driver type=Cpu`, `demo=true`, 426 кадров за
+20 секунд, exit 0. Результаты — `sandbox/results/rust-dx12-warp.txt` и
+`rust-dx12-warp-pass.txt`. Профиль песочницы: `<VGpu>Disable</VGpu>`,
+`<Networking>Disable</Networking>`, исходники read-only, результаты — во
+второй mapped-папке. Лаунчер сам кладёт `vcruntime140.dll` рядом с exe:
+чистая песочница не содержит MSVC runtime.
 
 `--audio-dir` можно не указывать: клиент ищет `content/assets/audio`,
 `../content/assets/audio` или `ONCRAFT_AUDIO_DIR`; без устройства или файлов
 он честно переходит в Null-аудио. `--no-audio` отключает звук явно.
 
 `--connect-seconds` в режиме окна задаёт автоматическое закрытие для приёмки;
-код возврата 0 требует хотя бы одного полученного снапшота. Раскладка ввода
-описана в
+в demo-режиме успех требует хотя бы одного отрисованного кадра, в live —
+хотя бы одного полученного снапшота. Раскладка ввода описана в
 [2026-11-10-rust-wgpu-client-design.md](superpowers/specs/2026-11-10-rust-wgpu-client-design.md#132-раскладка-ввода).
 
 Правила:

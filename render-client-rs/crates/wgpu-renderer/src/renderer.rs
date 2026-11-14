@@ -1043,7 +1043,7 @@ fn request_adapter(
 ) -> Result<wgpu::Adapter, RenderError> {
     pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: options.power_preference,
-        force_fallback_adapter: false,
+        force_fallback_adapter: options.force_fallback_adapter,
         compatible_surface: surface,
         apply_limit_buckets: false,
     }))

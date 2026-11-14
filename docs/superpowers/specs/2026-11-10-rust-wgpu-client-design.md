@@ -900,3 +900,51 @@ FLAC; запись и dithering выключены. Звуки берутся и
   текстового списка;
 - масштабирование HUD под 1080p/1440p;
 - человекочитаемые имена систем, тел и модулей.
+
+## 24. Task 5/7: DX12-приёмка на WARP
+
+### 24.1. Зачем отдельный путь
+
+На хосте после сбоя `dxgmms2.sys` создавать D3D12 device запрещено. Живая
+DX12-проверка возможна только в Windows Sandbox с `<VGpu>Disable</VGpu>`,
+где единственный адаптер — программный WARP. Поэтому блокер снимается не
+«запуском на хосте», а воспроизводимым sandbox-профилем.
+
+### 24.2. Что добавлено
+
+- `RendererOptions.force_fallback_adapter`; `--adapter auto|warp` и
+  `ONCRAFT_FORCE_WARP=1` для sandbox-скрипта. `--adapter warp` разрешён
+  только с `--backend dx12|auto`.
+- Bridge-free demo: `--demo` грузит встроенную сцену
+  `fixtures/demo-scene-v1.json` (Земля, станция, луна, корабль игрока),
+  `--scene FILE` подменяет её, `--hidden` скрывает окно. Сцена проходит
+  через тот же `PreparedFrame`/`PresentationModel`, что и live-снапшот,
+  поэтому проверяются все пайплайны: scene, body, jump, earth, sky,
+  overlay и overlay_solid.
+- `--demo` не подключается к мосту и не отправляет команды; успех —
+  хотя бы один отрисованный кадр.
+- `sandbox/oncraft-rust-warp.wsb`, `launch-rust-sandbox.ps1`,
+  `run-rust-inside.ps1`: VGpu и Networking выключены, исходники read-only,
+  результаты в отдельной папке, в конце гость выключается сам.
+- Лаунчер копирует `vcruntime140.dll` из System32 рядом с exe: чистая
+  песочница не содержит MSVC runtime.
+- `tests/shader_validation.rs`: каждый WGSL разбирается и валидируется
+  naga 30.0.2 (та же версия, что у wgpu) до создания GPU-устройства.
+
+### 24.3. Результат
+
+- DX12/WARP: `backend=Dx12`, `adapter=Microsoft Basic Render Driver`,
+  `type=Cpu`, `demo=true`, 426 кадров за 20 секунд, exit 0. Ошибок
+  валидации WGSL и пайплайнов нет; Земля с двумя текстурами и overlay
+  отработали.
+- **226 тестов** workspace, 0 failed; clippy `-D warnings` и fmt чистые.
+- GL demo на хосте: 943 кадра за 6 секунд, exit 0.
+- sandbox contract test проверяет профиль, флаги и наличие `--adapter`.
+
+### 24.4. Что осталось
+
+- физический DX12 и Vulkan: в песочнице с отключённым vGPU их нет, нужен
+  отдельный прогон на машине с GPU;
+- полный live-gate через мост внутри песочницы (сейчас demo без моста);
+- C++ baseline Task 1 и performance parity Task 6 — отдельные гейты;
+- живая аудио-приёмка.

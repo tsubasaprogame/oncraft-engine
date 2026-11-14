@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oncraft_client_core::{
-    AudioCommand, AudioScene, OrbitCamera, PresentationModel, ViewDescription,
+    AudioCommand, AudioScene, OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
     build_overlay, hit_test, is_surface_recoverable, GlyphAtlas, NativeBackend, OverlayAction,
@@ -40,7 +40,7 @@ use winit::window::{Window, WindowId};
 
 use crate::audio::{AudioOptions, AudioStatus, NativeAudioEngine};
 use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
-use crate::cli::Args;
+use crate::cli::{AdapterPreference, Args};
 use crate::input::{
     actions_for_click, actions_for_key, pending_assignments, Click, InputState, Key, PointerButton,
 };
@@ -63,6 +63,11 @@ pub struct WindowOptions {
     /// Закрыть окно через N секунд. Нужно автоматической приёмке в песочнице;
     /// в ручном запуске остаётся `None`.
     pub exit_after: Option<Duration>,
+    /// Снапшот для bridge-free демо: проверяет все пайплайны и шейдеры без
+    /// Kotlin-моста и сети.
+    pub demo: Option<SnapshotState>,
+    /// Не показывать окно (автоматический smoke).
+    pub hidden: bool,
 }
 
 impl Default for WindowOptions {
@@ -73,6 +78,8 @@ impl Default for WindowOptions {
             renderer: RendererOptions::default(),
             audio: AudioOptions::default(),
             exit_after: None,
+            demo: None,
+            hidden: false,
         }
     }
 }
@@ -86,6 +93,7 @@ pub struct WindowSummary {
     pub frames: u64,
     pub received: u64,
     pub connections: u64,
+    pub demo: bool,
     pub last_error: Option<String>,
 }
 
@@ -95,6 +103,7 @@ pub enum WindowError {
     EventLoop(String),
     Window(String),
     Render(RenderError),
+    Demo(String),
 }
 
 impl std::fmt::Display for WindowError {
@@ -103,6 +112,7 @@ impl std::fmt::Display for WindowError {
             Self::EventLoop(detail) => write!(f, "event loop failed: {detail}"),
             Self::Window(detail) => write!(f, "window creation failed: {detail}"),
             Self::Render(error) => write!(f, "renderer failed: {error}"),
+            Self::Demo(detail) => write!(f, "demo scene failed: {detail}"),
         }
     }
 }
@@ -148,6 +158,7 @@ pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSumm
         frames: app.frames,
         received: app.session.received(),
         connections: app.session.generation(),
+        demo: app.demo.is_some(),
         last_error: app.last_error,
     })
 }
@@ -170,12 +181,20 @@ fn print_audio_status(status: &AudioStatus) {
 
 /// Запустить окно по разобранным аргументам CLI.
 pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
+    let demo = if args.demo {
+        Some(load_demo_state(args.scene.as_deref())?)
+    } else {
+        None
+    };
+    let force_fallback_adapter = args.adapter == AdapterPreference::Warp
+        || std::env::var("ONCRAFT_FORCE_WARP").is_ok_and(|value| value == "1");
     let options = WindowOptions {
         width: args.width,
         height: args.height,
         renderer: RendererOptions {
             requested_backend: args.backend,
             vsync: args.vsync,
+            force_fallback_adapter,
             model_dir: oncraft_wgpu_renderer::default_models_dir(),
             ..RendererOptions::default()
         },
@@ -184,8 +203,34 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             directory: args.audio_dir.clone(),
         },
         exit_after: args.connect_seconds.map(Duration::from_secs),
+        demo,
+        hidden: args.hidden,
     };
     run(options, args.host.clone(), args.port)
+}
+
+/// Встроенная сцена для `--demo`: Земля, станция, луна и корабль игрока.
+const DEMO_SCENE: &str = include_str!("../../../fixtures/demo-scene-v1.json");
+
+fn load_demo_state(path: Option<&std::path::Path>) -> Result<SnapshotState, WindowError> {
+    let text = match path {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|error| WindowError::Demo(format!("{}: {error}", path.display())))?,
+        None => DEMO_SCENE.to_string(),
+    };
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .ok_or_else(|| WindowError::Demo("snapshot is empty".to_string()))?;
+    match oncraft_protocol::decode_server_line(line) {
+        Ok(oncraft_protocol::RenderServerMessage::Snapshot(snapshot)) => {
+            Ok(SnapshotState::from_full(snapshot))
+        }
+        Ok(other) => Err(WindowError::Demo(format!(
+            "expected a SNAPSHOT message, got {other:?}"
+        ))),
+        Err(error) => Err(WindowError::Demo(error.to_string())),
+    }
 }
 
 /// Общий путь `oncraft-native --window` и бинаря `oncraft-window`.
@@ -196,9 +241,10 @@ pub fn run_cli(args: &Args) -> i32 {
     match run_from_args(args) {
         Ok(summary) => {
             println!(
-                "window: backend={} adapter={} audio_ready={} audio={} frames={} received={} connections={}",
+                "window: backend={} adapter={} demo={} audio_ready={} audio={} frames={} received={} connections={}",
                 summary.backend,
                 summary.adapter,
+                summary.demo,
                 summary.audio.ready,
                 summary.audio.detail,
                 summary.frames,
@@ -208,7 +254,14 @@ pub fn run_cli(args: &Args) -> i32 {
             if let Some(error) = &summary.last_error {
                 eprintln!("last connection error: {error}");
             }
-            if summary.received == 0 {
+            if summary.demo {
+                if summary.frames == 0 {
+                    eprintln!("demo rendered no frames");
+                    2
+                } else {
+                    0
+                }
+            } else if summary.received == 0 {
                 eprintln!("no snapshot received");
                 2
             } else {
@@ -230,6 +283,8 @@ struct WindowApp {
     renderer: Option<WgpuRenderer>,
     session: NativeSession,
     client: Option<BridgeClient>,
+    /// Статическая сцена для `--demo`; заменяет мост, но не его состояние.
+    demo: Option<SnapshotState>,
     camera: OrbitCamera,
     input: InputState,
     audio: NativeAudioEngine,
@@ -262,6 +317,7 @@ impl WindowApp {
         };
         Self {
             size: [options.width.max(1), options.height.max(1)],
+            demo: options.demo.clone(),
             options,
             host,
             port,
@@ -294,6 +350,9 @@ impl WindowApp {
     /// `connect_timeout` — три секунды на loopback; при отказе окно
     /// продолжает рисовать пустую сцену и повторяет попытку позже.
     fn poll_connection(&mut self) {
+        if self.demo.is_some() {
+            return;
+        }
         if let Some(client) = &self.client {
             if !client.closed() {
                 return;
@@ -337,6 +396,9 @@ impl WindowApp {
     }
 
     fn live_state(&self) -> Option<oncraft_client_core::SnapshotState> {
+        if let Some(demo) = &self.demo {
+            return Some(demo.clone());
+        }
         if !self.connected() {
             return None;
         }
@@ -344,7 +406,7 @@ impl WindowApp {
     }
 
     fn send_actions(&mut self, actions: Vec<oncraft_client_core::Action>) -> usize {
-        if actions.is_empty() {
+        if actions.is_empty() || self.demo.is_some() {
             return 0;
         }
         let mut sent = 0;
@@ -549,7 +611,8 @@ impl ApplicationHandler for WindowApp {
         let attributes = Window::default_attributes()
             .with_title("OnCraft — Rust/wgpu")
             .with_inner_size(LogicalSize::new(self.options.width, self.options.height))
-            .with_min_inner_size(LogicalSize::new(320, 200));
+            .with_min_inner_size(LogicalSize::new(320, 200))
+            .with_visible(!self.options.hidden);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
@@ -744,6 +807,9 @@ mod tests {
         assert_eq!(720, options.height);
         assert_eq!(NativeBackend::Auto, options.renderer.requested_backend);
         assert!(options.renderer.vsync);
+        assert!(!options.renderer.force_fallback_adapter);
+        assert!(options.demo.is_none());
+        assert!(!options.hidden);
         assert!(options.exit_after.is_none());
     }
 
@@ -797,5 +863,33 @@ mod tests {
         assert_eq!(Some(NativeBackend::Dx12), parse_backend("d3d12"));
         assert_eq!(Some(NativeBackend::Gl), parse_backend("opengl"));
         assert_eq!(None, parse_backend("metal"));
+    }
+
+    #[test]
+    fn embedded_demo_scene_places_the_player_near_earth() {
+        let state = load_demo_state(None).expect("embedded demo scene parses");
+        let player = state
+            .snapshot
+            .ships
+            .iter()
+            .find(|ship| ship.player)
+            .expect("demo has a player ship");
+        assert_eq!((740.0, 442.0), (player.position.x, player.position.y));
+        let earth = state
+            .snapshot
+            .bodies
+            .iter()
+            .find(|body| body.id == "earth")
+            .expect("demo has Earth");
+        assert_eq!((740.0, 500.0), (earth.position.x, earth.position.y));
+        assert_eq!(50.0, earth.radius);
+    }
+
+    #[test]
+    fn demo_scene_rejects_non_snapshot_messages_and_missing_files() {
+        let command =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/command-v1.json");
+        assert!(load_demo_state(Some(&command)).is_err());
+        assert!(load_demo_state(Some(std::path::Path::new("missing-scene.json"))).is_err());
     }
 }

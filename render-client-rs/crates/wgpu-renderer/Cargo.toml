@@ -19,3 +19,5 @@ png = { workspace = true }
 # NOOP is a CPU-only wgpu backend: it validates API usage and WGSL without
 # creating a D3D12 device. Host GPU acceptance stays in the sandbox.
 wgpu = { workspace = true, features = ["noop"] }
+# Same version as wgpu; validates WGSL before any backend device exists.
+naga = "=30.0.2"

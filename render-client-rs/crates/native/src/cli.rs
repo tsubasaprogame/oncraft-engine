@@ -13,10 +13,34 @@ use std::path::PathBuf;
 use oncraft_wgpu_renderer::NativeBackend;
 
 /// Что делать после разбора аргументов.
+///
+/// `Args` живёт в одном экземпляре на процесс и никуда не складывается
+/// коллекцией, поэтому разница размеров вариантов здесь не стоит лишнего
+/// выделения под `Box`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum CliAction {
     Run(Args),
     Help,
+}
+
+/// Какой адаптер просить у wgpu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdapterPreference {
+    /// Обычный выбор бэкенда: физический адаптер, если он есть.
+    Auto,
+    /// Программный WARP: единственный D3D12-адаптер в песочнице без vGPU.
+    Warp,
+}
+
+impl AdapterPreference {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "warp" => Some(Self::Warp),
+            _ => None,
+        }
+    }
 }
 
 /// Параметры запуска.
@@ -42,12 +66,20 @@ pub struct Args {
     pub height: u32,
     /// Запрошенный GPU-бэкенд.
     pub backend: NativeBackend,
+    /// Запрошенный адаптер: обычный или программный WARP.
+    pub adapter: AdapterPreference,
     /// Вертикальная синхронизация.
     pub vsync: bool,
     /// Включён ли звук в окне.
     pub audio: bool,
     /// Каталог звуков; `None` — поиск по умолчанию.
     pub audio_dir: Option<PathBuf>,
+    /// Окно без моста: синтетический снапшот для GPU-приёмки в песочнице.
+    pub demo: bool,
+    /// Не показывать окно (нужно автоматическому smoke-прогону).
+    pub hidden: bool,
+    /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
+    pub scene: Option<PathBuf>,
 }
 
 impl Default for Args {
@@ -64,9 +96,13 @@ impl Default for Args {
             width: 1280,
             height: 720,
             backend: NativeBackend::Auto,
+            adapter: AdapterPreference::Auto,
             vsync: true,
             audio: true,
             audio_dir: None,
+            demo: false,
+            hidden: false,
+            scene: None,
         }
     }
 }
@@ -112,6 +148,10 @@ Window (winit + wgpu):
   --width <PX>             window width, default 1280
   --height <PX>            window height, default 720
   --backend <NAME>         auto, dx12, vulkan or gl; default auto
+  --adapter <NAME>         auto or warp; warp is the DX12 software adapter
+  --demo                   render an embedded snapshot without a bridge
+  --scene <FILE>           snapshot JSON for --demo
+  --hidden                 do not show the demo window
   --no-vsync               disable vertical sync
   --audio-dir <DIR>        directory with combat/*.wav; default auto-detect
   --no-audio               start with the null audio engine
@@ -129,6 +169,7 @@ Exit codes: 0 — success; 2 — failure.
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliError> {
     let mut parsed = Args::default();
     let mut iter = args.into_iter();
+    let mut adapter_set = false;
 
     while let Some(flag) = iter.next() {
         match flag.as_str() {
@@ -163,6 +204,18 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                         value,
                     })?;
             }
+            "--adapter" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.adapter =
+                    AdapterPreference::parse(&value).ok_or_else(|| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value,
+                    })?;
+                adapter_set = true;
+            }
+            "--demo" => parsed.demo = true,
+            "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
+            "--hidden" => parsed.hidden = true,
             "--no-vsync" => parsed.vsync = false,
             "--audio-dir" => {
                 parsed.audio_dir = Some(PathBuf::from(take_value(&mut iter, &flag)?));
@@ -187,12 +240,29 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 )));
             }
         }
+        if parsed.scene.is_some() && !parsed.demo {
+            return Err(CliError::Conflict("--scene requires --demo".to_string()));
+        }
+        if parsed.hidden && !parsed.demo {
+            return Err(CliError::Conflict("--hidden requires --demo".to_string()));
+        }
+        if parsed.adapter == AdapterPreference::Warp
+            && !matches!(parsed.backend, NativeBackend::Auto | NativeBackend::Dx12)
+        {
+            return Err(CliError::Conflict(
+                "--adapter warp is a DX12 adapter; use --backend dx12 or auto".to_string(),
+            ));
+        }
     } else {
-        // Аудио существует только в окне: headless-диагностика не открывает
-        // устройство, поэтому флаги не должны выглядеть принятыми.
+        // Аудио и адаптер существуют только в окне: headless-диагностика не
+        // открывает устройство, поэтому флаги не должны выглядеть принятыми.
         for (set, flag) in [
             (parsed.audio_dir.is_some(), "--audio-dir"),
             (!parsed.audio, "--no-audio"),
+            (adapter_set, "--adapter"),
+            (parsed.demo, "--demo"),
+            (parsed.scene.is_some(), "--scene"),
+            (parsed.hidden, "--hidden"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!("{flag} requires --window")));
@@ -306,6 +376,10 @@ mod tests {
         assert_eq!(1280, defaults.width);
         assert_eq!(720, defaults.height);
         assert_eq!(oncraft_wgpu_renderer::NativeBackend::Auto, defaults.backend);
+        assert_eq!(AdapterPreference::Auto, defaults.adapter);
+        assert!(!defaults.demo);
+        assert!(!defaults.hidden);
+        assert!(defaults.scene.is_none());
         assert!(defaults.vsync);
         assert!(defaults.audio);
         assert!(defaults.audio_dir.is_none());
@@ -336,6 +410,52 @@ mod tests {
             args.audio_dir
         );
         assert_eq!(Some(12), args.connect_seconds);
+    }
+
+    #[test]
+    fn warp_adapter_is_explicit_and_window_only() {
+        let args = run_args(&["--window", "--backend", "dx12", "--adapter", "warp"]);
+        assert_eq!(AdapterPreference::Warp, args.adapter);
+
+        assert!(matches!(
+            parse_args(&["--adapter", "warp"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--window", "--backend", "gl", "--adapter", "warp"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--window", "--adapter", "hardware"]),
+            Err(CliError::InvalidValue { .. })
+        ));
+    }
+
+    #[test]
+    fn demo_flags_are_window_only_and_need_each_other() {
+        let args = run_args(&["--window", "--demo", "--hidden", "--scene", "scene.json"]);
+        assert!(args.demo);
+        assert!(args.hidden);
+        assert_eq!(Some(PathBuf::from("scene.json")), args.scene);
+
+        for items in [
+            vec!["--demo"],
+            vec!["--scene", "scene.json"],
+            vec!["--hidden"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must require --window"
+            );
+        }
+        assert!(matches!(
+            parse_args(&["--window", "--scene", "scene.json"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--window", "--hidden"]),
+            Err(CliError::Conflict(_))
+        ));
     }
 
     #[test]

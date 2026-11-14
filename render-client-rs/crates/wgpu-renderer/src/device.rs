@@ -67,6 +67,11 @@ pub struct RendererOptions {
     pub submission: SubmissionMode,
     pub frames_in_flight: u32,
     pub vsync: bool,
+    /// Запросить программный fallback-адаптер (WARP для DX12).
+    ///
+    /// Нужен приёмке в Windows Sandbox с `<VGpu>Disable</VGpu>`: физического
+    /// D3D12-адаптера там нет, а WARP проверяет те же пайплайны и WGSL.
+    pub force_fallback_adapter: bool,
     /// Каталог с моделями (`.../models`), где лежит `habitable/`.
     /// `None` — только процедурные сферы.
     pub model_dir: Option<PathBuf>,
@@ -81,6 +86,7 @@ impl Default for RendererOptions {
             submission: SubmissionMode::Instanced,
             frames_in_flight: 2,
             vsync: true,
+            force_fallback_adapter: false,
             model_dir: None,
         }
     }
@@ -197,5 +203,6 @@ mod tests {
         assert_eq!(SubmissionMode::Instanced, options.submission);
         assert_eq!(2, options.frames_in_flight);
         assert!(options.vsync);
+        assert!(!options.force_fallback_adapter);
     }
 }
