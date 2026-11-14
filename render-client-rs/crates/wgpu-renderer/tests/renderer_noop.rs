@@ -135,6 +135,21 @@ fn noop_renderer_draws_bodies_behind_ships_and_grows_the_buffer() {
 }
 
 #[test]
+fn noop_renderer_draws_body_labels_without_a_hud_model() {
+    let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 640, 360)
+        .expect("noop renderer");
+    let prepared = PreparedFrame {
+        visible: vec![ship("player", 0.0, 0.0, true)],
+        bodies: vec![body("earth", 0.0, 0.0, 40.0, BodyKind::Planet)],
+        culled: 0,
+    };
+
+    renderer
+        .render(&prepared, &view(640, 360))
+        .expect("frame with body labels and no HUD");
+}
+
+#[test]
 fn noop_renderer_survives_resize_and_growth() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 64, 64)
         .expect("noop renderer");

@@ -26,8 +26,8 @@ pub use device::{
 pub use error::{is_surface_recoverable, RenderError};
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
 pub use overlay::{
-    build_overlay, hit_test, HitRegion, OverlayAction, OverlayFrame, OverlayVertex,
-    OVERLAY_VERTEX_BYTES,
+    build_body_labels, build_overlay, hit_test, HitRegion, OverlayAction, OverlayFrame,
+    OverlayVertex, OVERLAY_VERTEX_BYTES,
 };
 pub use renderer::{RenderLifecycle, WgpuRenderer};
 pub use scene::SceneUniform;

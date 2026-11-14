@@ -368,14 +368,25 @@ impl WgpuRenderer {
             });
         self.encode_sky_pass(&mut encoder, &color_view);
         self.encode_scene_pass(&mut encoder, &color_view, bodies.len(), instances.len());
+        let mut overlay_frame = overlay::build_body_labels(
+            &frame.bodies,
+            &view.current,
+            self.lifecycle.size(),
+            self.overlay.atlas(),
+        );
         if let Some(model) = presentation {
-            let overlay_frame =
-                overlay::build_overlay(model, self.lifecycle.size(), self.overlay.atlas());
+            overlay_frame.append(overlay::build_overlay(
+                model,
+                self.lifecycle.size(),
+                self.overlay.atlas(),
+            ));
+        }
+        if overlay_frame.vertices.is_empty() {
+            self.overlay.clear();
+        } else {
             self.overlay
                 .prepare(&self.device, &self.queue, &overlay_frame.vertices);
             self.encode_overlay_pass(&mut encoder, &color_view);
-        } else {
-            self.overlay.clear();
         }
         self.queue.submit(Some(encoder.finish()));
         if let Some(surface_texture) = surface_frame {

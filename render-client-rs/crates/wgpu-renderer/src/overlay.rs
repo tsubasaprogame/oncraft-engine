@@ -14,7 +14,7 @@
 //! вместо тихого обрезания без следа.
 
 use bytemuck::{Pod, Zeroable};
-use oncraft_client_core::{PresentationModel, Screen};
+use oncraft_client_core::{CameraView, PreparedBody, PresentationModel, Screen};
 
 use crate::text::{self, GlyphAtlas};
 
@@ -67,6 +67,24 @@ impl HitRegion {
     }
 }
 
+impl OverlayFrame {
+    /// Добавить другой слой после текущих вершин.
+    ///
+    /// Подписи тел строятся первыми, HUD добавляется вторым и рисуется
+    /// поверх: подпись не должна перекрывать интерактивную строку.
+    pub fn append(&mut self, mut later: OverlayFrame) {
+        self.vertices.append(&mut later.vertices);
+        self.lines.append(&mut later.lines);
+        for glyph in later.missing_glyphs {
+            if !self.missing_glyphs.contains(&glyph) {
+                self.missing_glyphs.push(glyph);
+            }
+        }
+        self.truncated |= later.truncated;
+        self.regions.append(&mut later.regions);
+    }
+}
+
 /// Найти действие под точкой. Регионы не пересекаются по построению, но
 /// при равенстве выбирается первый — порядок строк стабилен.
 pub fn hit_test(frame: &OverlayFrame, x: f32, y: f32) -> Option<&OverlayAction> {
@@ -79,6 +97,12 @@ pub fn hit_test(frame: &OverlayFrame, x: f32, y: f32) -> Option<&OverlayAction> 
 
 const MARGIN: f32 = 24.0;
 const LINE_GAP: f32 = 4.0;
+
+/// Подписи тел мельче HUD, иначе сцена превращается в список названий.
+const LABEL_SCALE: f32 = 0.7;
+/// Просвет между верхней точкой тела и нижним краем подписи.
+const LABEL_GAP: f32 = 8.0;
+const LABEL_COLOR: [f32; 4] = [0.82, 0.90, 1.0, 0.92];
 
 const PRIMARY: [f32; 4] = [0.95, 0.97, 1.0, 1.0];
 const MUTED: [f32; 4] = [0.68, 0.74, 0.84, 0.9];
@@ -230,6 +254,55 @@ pub fn build_overlay(
     painter.frame
 }
 
+/// Подписи тел сцены: `id` над верхней точкой тела.
+///
+/// Позиция берётся из мира через ту же ортографическую камеру, что и сцена,
+/// поэтому подпись остаётся над планетой при движении и зуме. Кликов у
+/// подписей нет: интерактивен только HUD.
+pub fn build_body_labels(
+    bodies: &[PreparedBody],
+    camera: &CameraView,
+    size: [u32; 2],
+    atlas: &GlyphAtlas,
+) -> OverlayFrame {
+    let width = size[0].max(1) as f32;
+    let height = size[1].max(1) as f32;
+    let rect = camera.visible_rect();
+    let span_x = (rect.max_x - rect.min_x).max(f32::EPSILON);
+    let span_y = (rect.max_y - rect.min_y).max(f32::EPSILON);
+    let line_height = atlas.line_height * LABEL_SCALE;
+    let mut frame = OverlayFrame::default();
+
+    for body in bodies {
+        let anchor_y = body.y + body.radius + LABEL_GAP;
+        let screen_x = (body.x - rect.min_x) / span_x * width;
+        let screen_y = (1.0 - (anchor_y - rect.min_y) / span_y) * height;
+        let text_width = atlas.measure(&body.id) * LABEL_SCALE;
+        let origin = [screen_x - text_width * 0.5, screen_y - line_height];
+
+        // Полностью за кадром — не тратим вершины. Частично видимую подпись
+        // оставляем: её обрежет GPU, а не логика раскладки.
+        if origin[0] > width
+            || origin[0] + text_width < 0.0
+            || origin[1] > height
+            || origin[1] + line_height < 0.0
+        {
+            continue;
+        }
+        for missing in atlas.missing_glyphs(&body.id) {
+            if !frame.missing_glyphs.contains(&missing) {
+                frame.missing_glyphs.push(missing);
+            }
+        }
+        frame.lines.push(body.id.clone());
+        for quad in text::layout(atlas, &body.id, origin, LABEL_SCALE) {
+            push_quad(&mut frame.vertices, quad, LABEL_COLOR, width, height);
+        }
+    }
+
+    frame
+}
+
 struct Painter<'a> {
     atlas: &'a GlyphAtlas,
     width: f32,
@@ -360,7 +433,7 @@ fn activity_label(status: oncraft_protocol::RenderActivityStatus) -> &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oncraft_client_core::{ActivityView, MarketView, OfferView};
+    use oncraft_client_core::{ActivityView, BodyKind, MarketView, OfferView};
     use oncraft_protocol::{decode_server_line, RenderActivityStatus, RenderServerMessage};
 
     fn atlas() -> GlyphAtlas {
@@ -659,5 +732,85 @@ mod tests {
         assert_eq!(Some(&region.action), hit_test(&frame, x, y));
         assert_eq!(None, hit_test(&frame, x, region.rect[3] + 100.0));
         assert_eq!(None, hit_test(&frame, region.rect[2] + 100.0, y));
+    }
+
+    // --- подписи тел ---
+
+    fn body(id: &str, x: f32, y: f32, radius: f32) -> PreparedBody {
+        PreparedBody {
+            id: id.to_string(),
+            x,
+            y,
+            radius,
+            kind: BodyKind::Planet,
+        }
+    }
+
+    #[test]
+    fn body_labels_follow_world_positions_and_stay_above_the_planet() {
+        let camera = CameraView::default();
+        let labels = build_body_labels(
+            &[
+                body("earth", 0.0, 0.0, 20.0),
+                body("mars", 0.0, 200.0, 20.0),
+            ],
+            &camera,
+            [800, 600],
+            &atlas(),
+        );
+
+        assert_eq!(vec!["earth", "mars"], labels.lines);
+        assert_eq!(0, labels.vertices.len() % 6, "two triangles per glyph");
+        assert!(
+            labels
+                .vertices
+                .iter()
+                .all(|vertex| vertex.position[1] > 0.0),
+            "подпись должна быть выше центра тела в clip-пространстве"
+        );
+        for vertex in &labels.vertices {
+            for value in vertex.position {
+                assert!((-1.0..=1.0).contains(&value), "clip {value} outside screen");
+            }
+        }
+
+        // Второе тело выше в мире — подпись выше на экране.
+        let earth_quads = text::layout(&atlas(), "earth", [0.0, 0.0], LABEL_SCALE).len();
+        let mars_top = labels.vertices[earth_quads * 6].position[1];
+        assert!(mars_top > labels.vertices[0].position[1]);
+    }
+
+    #[test]
+    fn labels_far_outside_the_view_are_skipped() {
+        let labels = build_body_labels(
+            &[body("far", 100_000.0, 0.0, 10.0)],
+            &CameraView::default(),
+            [800, 600],
+            &atlas(),
+        );
+
+        assert!(labels.lines.is_empty());
+        assert!(labels.vertices.is_empty());
+    }
+
+    #[test]
+    fn hud_is_appended_after_labels_and_keeps_its_regions() {
+        let mut layer = build_body_labels(
+            &[body("earth", 0.0, 0.0, 10.0)],
+            &CameraView::default(),
+            [1280, 720],
+            &atlas(),
+        );
+        let hud = build_overlay(&model(DIALOGUE), [1280, 720], &atlas());
+        let hud_lines = hud.lines.len();
+        let hud_regions = hud.regions.len();
+        assert!(hud_regions > 0, "dialogue and market must stay clickable");
+
+        layer.append(hud);
+
+        assert_eq!(1 + hud_lines, layer.lines.len());
+        assert_eq!(hud_regions, layer.regions.len());
+        assert_eq!("earth", layer.lines[0]);
+        assert!(layer.lines[1].starts_with("ЭКРАН: "));
     }
 }
