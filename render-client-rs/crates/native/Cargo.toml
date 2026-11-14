@@ -3,12 +3,21 @@ name = "oncraft-native"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+# Keep `cargo run -p oncraft-native` on the diagnostic client now that the
+# window has its own binary.
+default-run = "oncraft-native"
 
 [dependencies]
 oncraft-protocol = { path = "../protocol" }
 oncraft-client-core = { path = "../client-core" }
+oncraft-wgpu-renderer = { path = "../wgpu-renderer" }
 serde_json = { workspace = true }
+winit = { workspace = true }
 
 [[bin]]
 name = "oncraft-native"
 path = "src/main.rs"
+
+[[bin]]
+name = "oncraft-window"
+path = "src/bin/oncraft_window.rs"

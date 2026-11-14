@@ -2,13 +2,15 @@
 //!
 //! ## Почему без `clap`
 //!
-//! У CLI шесть флагов и нет подкоманд. Внешняя зависимость ради этого
-//! добавила бы дерево crate-ов в отчёт `cargo tree` и усложнила pinned
+//! У CLI десяток простых флагов и нет подкоманд. Внешняя зависимость ради
+//! этого добавила бы дерево crate-ов в отчёт `cargo tree` и усложнила pinned
 //! `Cargo.lock` без выгоды. Разбор ручной, но покрыт тестами: ошибка в нём
 //! видна сразу, а не после «почему флаг проигнорирован».
 
 use std::fmt;
 use std::path::PathBuf;
+
+use oncraft_wgpu_renderer::NativeBackend;
 
 /// Что делать после разбора аргументов.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +34,16 @@ pub struct Args {
     pub frames: Option<u64>,
     /// Напечатать модель представления: экран, диалог, активности, рынок.
     pub presentation: bool,
+    /// Открыть окно winit вместо headless-цикла.
+    pub window: bool,
+    /// Ширина окна в физических пикселях.
+    pub width: u32,
+    /// Высота окна в физических пикселях.
+    pub height: u32,
+    /// Запрошенный GPU-бэкенд.
+    pub backend: NativeBackend,
+    /// Вертикальная синхронизация.
+    pub vsync: bool,
 }
 
 impl Default for Args {
@@ -44,6 +56,11 @@ impl Default for Args {
             connect_seconds: None,
             frames: None,
             presentation: false,
+            window: false,
+            width: 1280,
+            height: 720,
+            backend: NativeBackend::Auto,
+            vsync: true,
         }
     }
 }
@@ -53,6 +70,7 @@ pub enum CliError {
     UnknownFlag(String),
     MissingValue(String),
     InvalidValue { flag: String, value: String },
+    Conflict(String),
 }
 
 impl fmt::Display for CliError {
@@ -63,6 +81,7 @@ impl fmt::Display for CliError {
             Self::InvalidValue { flag, value } => {
                 write!(f, "invalid value for {flag}: {value}")
             }
+            Self::Conflict(detail) => write!(f, "{detail}"),
         }
     }
 }
@@ -70,22 +89,32 @@ impl fmt::Display for CliError {
 impl std::error::Error for CliError {}
 
 pub const USAGE: &str = "\
-oncraft-native — protocol client for the OnCraft render bridge (no GPU yet)
+oncraft-native — headless protocol client and wgpu window for the OnCraft bridge
 
 Usage:
   oncraft-native [OPTIONS]
 
-Options:
-  --host <HOST>            bridge host, default 127.0.0.1
-  --port <PORT>            bridge port, default 4747
+Headless diagnostics:
   --snapshot <FILE>        decode a saved snapshot instead of connecting
   --dump-snapshot <FILE>   write the last full snapshot as JSON
   --connect-seconds <N>    stop after N seconds of connection time
   --frames <N>             stop after N received messages
   --presentation           print the derived screen, dialogue, activities and market
+
+Window (winit + wgpu):
+  --window                 open the native window instead of the headless loop
+  --width <PX>             window width, default 1280
+  --height <PX>            window height, default 720
+  --backend <NAME>         auto, dx12, vulkan or gl; default auto
+  --no-vsync               disable vertical sync
+  --connect-seconds <N>    close the window after N seconds (sandbox checks)
+
+Common:
+  --host <HOST>            bridge host, default 127.0.0.1
+  --port <PORT>            bridge port, default 4747
   -h, --help               show this help
 
-Exit codes: 0 — a snapshot was received and parsed; 2 — failure.
+Exit codes: 0 — success; 2 — failure.
 ";
 
 /// Разобрать аргументы без имени программы.
@@ -115,7 +144,36 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--frames" => parsed.frames = Some(parse_positive(&mut iter, &flag)?),
             "--presentation" => parsed.presentation = true,
+            "--window" => parsed.window = true,
+            "--width" => parsed.width = parse_dimension(&mut iter, &flag)?,
+            "--height" => parsed.height = parse_dimension(&mut iter, &flag)?,
+            "--backend" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.backend =
+                    NativeBackend::parse(&value).ok_or_else(|| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value,
+                    })?;
+            }
+            "--no-vsync" => parsed.vsync = false,
             other => return Err(CliError::UnknownFlag(other.to_string())),
+        }
+    }
+
+    if parsed.window {
+        // Эти флаги описывают headless-цикл; в окне они молча ничего не
+        // сделали бы, поэтому отказ лучше тихого игнорирования.
+        for (set, flag) in [
+            (parsed.snapshot.is_some(), "--snapshot"),
+            (parsed.dump_snapshot.is_some(), "--dump-snapshot"),
+            (parsed.frames.is_some(), "--frames"),
+            (parsed.presentation, "--presentation"),
+        ] {
+            if set {
+                return Err(CliError::Conflict(format!(
+                    "{flag} cannot be combined with --window"
+                )));
+            }
         }
     }
 
@@ -125,6 +183,17 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
 fn take_value<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<String, CliError> {
     iter.next()
         .ok_or_else(|| CliError::MissingValue(flag.to_string()))
+}
+
+fn parse_dimension<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u32, CliError> {
+    let value = take_value(iter, flag)?;
+    match value.parse::<u32>() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(CliError::InvalidValue {
+            flag: flag.to_string(),
+            value,
+        }),
+    }
 }
 
 fn parse_positive<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u64, CliError> {
@@ -205,6 +274,68 @@ mod tests {
             CliError::MissingValue("--port".to_string()),
             parse_args(&["--presentation", "--port"]).unwrap_err()
         );
+    }
+
+    #[test]
+    fn window_flags_are_parsed_and_defaults_stay_headless() {
+        let defaults = run_args(&[]);
+        assert!(!defaults.window);
+        assert_eq!(1280, defaults.width);
+        assert_eq!(720, defaults.height);
+        assert_eq!(oncraft_wgpu_renderer::NativeBackend::Auto, defaults.backend);
+        assert!(defaults.vsync);
+
+        let args = run_args(&[
+            "--window",
+            "--width",
+            "1600",
+            "--height",
+            "900",
+            "--backend",
+            "vulkan",
+            "--no-vsync",
+            "--connect-seconds",
+            "12",
+        ]);
+        assert!(args.window);
+        assert_eq!(1600, args.width);
+        assert_eq!(900, args.height);
+        assert_eq!(oncraft_wgpu_renderer::NativeBackend::Vulkan, args.backend);
+        assert!(!args.vsync);
+        assert_eq!(Some(12), args.connect_seconds);
+    }
+
+    #[test]
+    fn window_rejects_headless_only_flags() {
+        for items in [
+            vec!["--window", "--snapshot", "in.json"],
+            vec!["--window", "--dump-snapshot", "out.json"],
+            vec!["--window", "--frames", "3"],
+            vec!["--window", "--presentation"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must conflict with --window"
+            );
+        }
+    }
+
+    #[test]
+    fn window_dimensions_and_backend_are_validated() {
+        for bad in [
+            vec!["--width", "0"],
+            vec!["--height", "-1"],
+            vec!["--width", "px"],
+        ] {
+            assert!(matches!(
+                parse_args(&bad).unwrap_err(),
+                CliError::InvalidValue { .. }
+            ));
+        }
+        assert!(matches!(
+            parse_args(&["--backend", "metal"]).unwrap_err(),
+            CliError::InvalidValue { .. }
+        ));
     }
 
     #[test]

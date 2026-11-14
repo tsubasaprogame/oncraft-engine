@@ -236,7 +236,17 @@ pub fn command_for(
             Ok(command)
         }
         Action::Takeoff => {
-            require_location(snapshot, RenderLocationKind::Planet, "PLANET")?;
+            // LWJGL отправляет TAKEOFF и из ангара: мост принимает взлёт с
+            // PLANET и FACILITY. Клиент не должен быть строже эталона.
+            if !matches!(
+                snapshot.location.kind,
+                RenderLocationKind::Planet | RenderLocationKind::Facility
+            ) {
+                return Err(InputError::WrongLocation {
+                    actual: snapshot.location.kind,
+                    expected: "PLANET or FACILITY",
+                });
+            }
             Ok(RenderCommand::new(command_id, RenderCommandKind::Takeoff))
         }
         Action::EnterFacility { facility_id } => {

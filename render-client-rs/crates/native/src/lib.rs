@@ -1,21 +1,27 @@
-//! `oncraft-native` — тонкий TCP-клиент к `:render-bridge`.
+//! `oncraft-native` — TCP-клиент и winit-окно к `:render-bridge`.
 //!
-//! Задача этого crate на шаге Task 4 — доказать, что протокол, состояние
-//! и переподключение работают на живом мосту без GPU. Рендерер появится
-//! отдельным crate-ом (`oncraft-wgpu-renderer`) и не будет менять транспорт.
+//! Транспорт (`bridge`), CLI и раскладка ввода (`input`) не содержат GPU-типов
+//! и проверяются без устройства. Оконный модуль `window` связывает их с
+//! `oncraft-wgpu-renderer`: на хосте он компилируется и тестируется, но живой
+//! surface создаётся только в Windows Sandbox (см. правило `dxgmms2.sys`).
 //!
 //! Границы:
-//! * игровых правил здесь нет — только транспорт, очередь команд и сводка;
-//! * GPU-типов нет, поэтому весь crate проверяется без устройства;
+//! * игровых правил здесь нет — только транспорт, очередь команд и ввод;
 //! * `:render-lwjgl` и `render-dx12` остаются рабочими эталонами.
 
 pub mod bridge;
 pub mod cli;
+pub mod input;
 pub mod render_loop;
+pub mod window;
 
 pub use bridge::{
     read_snapshot, read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary,
     NativeSession, PlayerSummary, SendError, CONNECT_TIMEOUT,
 };
 pub use cli::{parse, Args, CliAction, CliError, USAGE};
+pub use input::{
+    actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
+    InputState, Key, PointerButton, PICK_RADIUS_PX,
+};
 pub use render_loop::{camera_following_player, frame_for, visual_ships};

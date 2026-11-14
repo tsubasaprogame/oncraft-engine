@@ -52,6 +52,43 @@ impl CameraView {
             max_y: self.focus_y + half_height,
         }
     }
+
+    /// Экранная точка (`x` слева, `y` сверху) в мировые координаты.
+    ///
+    /// Возвращает `None` для нулевого размера окна: обратной проекции без
+    /// экрана не существует, и подставлять центр вместо клика нельзя —
+    /// игрок отправил бы автопилот не туда, куда нажал.
+    pub fn world_from_screen(&self, x: f32, y: f32, width: f32, height: f32) -> Option<(f32, f32)> {
+        if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        let rect = self.visible_rect();
+        let u = x / width;
+        let v = y / height;
+        Some((
+            rect.min_x + u * (rect.max_x - rect.min_x),
+            rect.max_y - v * (rect.max_y - rect.min_y),
+        ))
+    }
+
+    /// Мировая точка в экранные координаты (`x` слева, `y` сверху).
+    ///
+    /// Обратна [`Self::world_from_screen`] при том же размере окна.
+    pub fn screen_from_world(&self, x: f32, y: f32, width: f32, height: f32) -> Option<(f32, f32)> {
+        if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        let rect = self.visible_rect();
+        let span_x = rect.max_x - rect.min_x;
+        let span_y = rect.max_y - rect.min_y;
+        if span_x <= 0.0 || span_y <= 0.0 {
+            return None;
+        }
+        Some((
+            (x - rect.min_x) / span_x * width,
+            (rect.max_y - y) / span_y * height,
+        ))
+    }
 }
 
 /// Видимый прямоугольник в мировых координатах.
@@ -140,3 +177,69 @@ impl OrbitCamera {
 /// Границы масштаба.
 pub const MIN_ZOOM: f32 = 0.05;
 pub const MAX_ZOOM: f32 = 20.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camera() -> CameraView {
+        CameraView {
+            focus_x: 100.0,
+            focus_y: -50.0,
+            zoom: 2.0,
+            yaw: 0.3,
+            view_width: 800.0,
+            view_height: 600.0,
+        }
+    }
+
+    #[test]
+    fn screen_center_is_the_focus() {
+        let camera = camera();
+        let world = camera.world_from_screen(400.0, 300.0, 800.0, 600.0);
+        assert_eq!(Some((100.0, -50.0)), world);
+    }
+
+    #[test]
+    fn screen_origin_is_the_top_left_world_corner() {
+        let camera = camera();
+        // zoom=2 ⇒ видимая область 400×300, от (100,-50) это x∈[-100,300], y∈[-200,100].
+        let world = camera.world_from_screen(0.0, 0.0, 800.0, 600.0);
+        assert_eq!(Some((-100.0, 100.0)), world);
+        let world = camera.world_from_screen(800.0, 600.0, 800.0, 600.0);
+        assert_eq!(Some((300.0, -200.0)), world);
+    }
+
+    #[test]
+    fn world_and_screen_are_inverse() {
+        let camera = camera();
+        for point in [(-100.0, 100.0), (0.0, 0.0), (250.0, -175.0), (100.0, -50.0)] {
+            let screen = camera
+                .screen_from_world(point.0, point.1, 800.0, 600.0)
+                .unwrap();
+            let back = camera
+                .world_from_screen(screen.0, screen.1, 800.0, 600.0)
+                .unwrap();
+            assert!((point.0 - back.0).abs() < 0.001);
+            assert!((point.1 - back.1).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn zoom_changes_the_world_span() {
+        let mut camera = camera();
+        camera.zoom = 4.0;
+        let (left, _) = camera.world_from_screen(0.0, 0.0, 800.0, 600.0).unwrap();
+        assert!((left - 0.0).abs() < 0.001, "half width is 100 at zoom 4");
+    }
+
+    #[test]
+    fn zero_and_non_finite_sizes_have_no_projection() {
+        let camera = camera();
+        assert!(camera.world_from_screen(10.0, 10.0, 0.0, 600.0).is_none());
+        assert!(camera.world_from_screen(10.0, 10.0, 800.0, 0.0).is_none());
+        assert!(camera
+            .screen_from_world(10.0, 10.0, f32::NAN, 600.0)
+            .is_none());
+    }
+}

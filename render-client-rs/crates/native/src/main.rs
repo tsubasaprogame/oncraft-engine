@@ -35,6 +35,9 @@ fn run() -> i32 {
 }
 
 fn run_with(args: Args) -> i32 {
+    if args.window {
+        return oncraft_native::window::run_cli(&args);
+    }
     if let Some(path) = &args.snapshot {
         return match oncraft_native::read_snapshot(path) {
             Ok(snapshot) => {

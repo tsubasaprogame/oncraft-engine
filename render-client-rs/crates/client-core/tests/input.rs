@@ -290,6 +290,23 @@ fn phase_and_screen_guards_reject_stale_frames() {
 }
 
 #[test]
+fn takeoff_works_from_the_planet_and_from_the_hangar() {
+    for state in [snapshot(PLANET), snapshot(FACILITY)] {
+        assert_eq!(
+            oncraft_protocol::RenderCommandKind::Takeoff,
+            build(Action::Takeoff, &state).kind
+        );
+    }
+    assert_eq!(
+        InputError::WrongLocation {
+            actual: oncraft_protocol::RenderLocationKind::Space,
+            expected: "PLANET or FACILITY"
+        },
+        failure(Action::Takeoff, &snapshot(SPACE))
+    );
+}
+
+#[test]
 fn unknown_ids_never_become_commands() {
     let space = snapshot(SPACE);
     let combat = snapshot(COMBAT);

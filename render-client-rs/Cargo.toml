@@ -10,6 +10,9 @@ serde_json = "1"
 # wgpu 30.x pinned exactly: a major or minor bump changes pipeline and surface
 # contracts and must land with its own backend matrix, not with an effect.
 wgpu = "=30.0.2"
+# winit 0.30 pinned exactly: 0.31 is still beta, and window/surface event
+# contracts must not drift with a routine dependency update.
+winit = "=0.30.12"
 glam = "0.34"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"

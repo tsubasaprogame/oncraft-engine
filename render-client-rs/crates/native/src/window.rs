@@ -1,0 +1,616 @@
+//! Окно Rust-клиента: winit + поверхность wgpu.
+//!
+//! ## Что здесь есть
+//!
+//! Создание окна и поверхности, кадровый цикл из [`NativeSession`],
+//! переподключение к мосту, раскладка winit-событий в [`Key`] и передача
+//! готового [`PresentationModel`] в рендерер. Игровых правил нет: намерения
+//! проверяет `client-core`, авторитетное состояние приходит от моста.
+//!
+//! ## Почему нет `unsafe` и ручного EventLoop
+//!
+//! winit 0.30 требует `ApplicationHandler`; мы держим всё состояние окна
+//! в одном `WindowApp`, а рендерер создаём в `resumed`, когда window handle
+//! уже валиден. Пока соединения нет, рисуется пустая сцена, а не последний
+//! устаревший снапшот: молча показывать старые корабли нельзя.
+//!
+//! ## GPU на хосте
+//!
+//! По правилу проекта после сбоя `dxgmms2.sys` создание D3D12 device на
+//! хосте запрещено. Этот модуль компилируется и тестируется на CPU; живой
+//! запуск — только в Windows Sandbox с `<VGpu>Disable</VGpu>` и
+//! `--adapter warp`.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oncraft_client_core::{OrbitCamera, PresentationModel, ViewDescription};
+use oncraft_wgpu_renderer::{
+    is_surface_recoverable, NativeBackend, RenderError, RendererOptions, WgpuRenderer,
+};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
+use crate::cli::Args;
+use crate::input::{
+    actions_for_click, actions_for_key, pending_assignments, Click, InputState, Key, PointerButton,
+};
+use crate::render_loop::frame_for;
+
+/// Пауза перед повторным подключением.
+const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+/// Верхняя граница интервала кадра. Vsync всё равно ограничит презентацию,
+/// но таймер не даёт циклу крутиться без сна при скрытом окне.
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Параметры окна и рендерера.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowOptions {
+    pub width: u32,
+    pub height: u32,
+    pub renderer: RendererOptions,
+    /// Закрыть окно через N секунд. Нужно автоматической приёмке в песочнице;
+    /// в ручном запуске остаётся `None`.
+    pub exit_after: Option<Duration>,
+}
+
+impl Default for WindowOptions {
+    fn default() -> Self {
+        Self {
+            width: 1280,
+            height: 720,
+            renderer: RendererOptions::default(),
+            exit_after: None,
+        }
+    }
+}
+
+/// Итог запуска окна для журнала приёмки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowSummary {
+    pub backend: String,
+    pub adapter: String,
+    pub frames: u64,
+    pub received: u64,
+    pub connections: u64,
+    pub last_error: Option<String>,
+}
+
+/// Почему окно не запустилось или закрылось с ошибкой.
+#[derive(Debug)]
+pub enum WindowError {
+    EventLoop(String),
+    Window(String),
+    Render(RenderError),
+}
+
+impl std::fmt::Display for WindowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EventLoop(detail) => write!(f, "event loop failed: {detail}"),
+            Self::Window(detail) => write!(f, "window creation failed: {detail}"),
+            Self::Render(error) => write!(f, "renderer failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for WindowError {}
+
+impl From<RenderError> for WindowError {
+    fn from(error: RenderError) -> Self {
+        Self::Render(error)
+    }
+}
+
+/// Открыть окно и подключиться к мосту.
+///
+/// Возвращается только после закрытия окна (или `exit_after`). Ошибка
+/// создания окна/рендерера возвращается сразу, а не теряется в event loop.
+pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSummary, WindowError> {
+    let event_loop = EventLoop::new().map_err(|error| WindowError::EventLoop(error.to_string()))?;
+    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
+    let mut app = WindowApp::new(options, host, port);
+    let run_result = event_loop.run_app(&mut app);
+    if let Some(error) = app.startup_error.take() {
+        return Err(error);
+    }
+    run_result.map_err(|error| WindowError::EventLoop(error.to_string()))?;
+
+    let (backend, adapter) = app
+        .renderer
+        .as_ref()
+        .map(|renderer| {
+            let choice = renderer.adapter_choice();
+            (
+                format!("{:?}", choice.backend).to_lowercase(),
+                choice.name.clone(),
+            )
+        })
+        .unwrap_or_else(|| ("none".to_string(), "none".to_string()));
+    Ok(WindowSummary {
+        backend,
+        adapter,
+        frames: app.frames,
+        received: app.session.received(),
+        connections: app.session.generation(),
+        last_error: app.last_error,
+    })
+}
+
+/// Запустить окно по разобранным аргументам CLI.
+pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
+    let options = WindowOptions {
+        width: args.width,
+        height: args.height,
+        renderer: RendererOptions {
+            requested_backend: args.backend,
+            vsync: args.vsync,
+            ..RendererOptions::default()
+        },
+        exit_after: args.connect_seconds.map(Duration::from_secs),
+    };
+    run(options, args.host.clone(), args.port)
+}
+
+/// Общий путь `oncraft-native --window` и бинаря `oncraft-window`.
+///
+/// Ноль возвращается только если окно закрылось и хотя бы один снапшот
+/// был получен: пустое окно без моста — не успешная приёмка.
+pub fn run_cli(args: &Args) -> i32 {
+    match run_from_args(args) {
+        Ok(summary) => {
+            println!(
+                "window: backend={} adapter={} frames={} received={} connections={}",
+                summary.backend,
+                summary.adapter,
+                summary.frames,
+                summary.received,
+                summary.connections
+            );
+            if let Some(error) = &summary.last_error {
+                eprintln!("last connection error: {error}");
+            }
+            if summary.received == 0 {
+                eprintln!("no snapshot received");
+                2
+            } else {
+                0
+            }
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    }
+}
+
+struct WindowApp {
+    options: WindowOptions,
+    host: String,
+    port: u16,
+    window: Option<Arc<Window>>,
+    renderer: Option<WgpuRenderer>,
+    session: NativeSession,
+    client: Option<BridgeClient>,
+    camera: OrbitCamera,
+    input: InputState,
+    size: [u32; 2],
+    cursor: (f32, f32),
+    started: Instant,
+    deadline: Option<Instant>,
+    last_connect_attempt: Option<Instant>,
+    last_error: Option<String>,
+    startup_error: Option<WindowError>,
+    frames: u64,
+}
+
+impl WindowApp {
+    fn new(options: WindowOptions, host: String, port: u16) -> Self {
+        let deadline = options.exit_after.map(|after| Instant::now() + after);
+        Self {
+            size: [options.width.max(1), options.height.max(1)],
+            options,
+            host,
+            port,
+            window: None,
+            renderer: None,
+            session: NativeSession::new(),
+            client: None,
+            camera: OrbitCamera::default(),
+            input: InputState::default(),
+            cursor: (0.0, 0.0),
+            started: Instant::now(),
+            deadline,
+            last_connect_attempt: None,
+            last_error: None,
+            startup_error: None,
+            frames: 0,
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.client.as_ref().is_some_and(|client| !client.closed())
+    }
+
+    /// Подключиться или переподключиться, не блокируя кадр дольше таймаута.
+    ///
+    /// `connect_timeout` — три секунды на loopback; при отказе окно
+    /// продолжает рисовать пустую сцену и повторяет попытку позже.
+    fn poll_connection(&mut self) {
+        if let Some(client) = &self.client {
+            if !client.closed() {
+                return;
+            }
+            let error = client.last_error();
+            let client = self.client.take().expect("client checked above");
+            client.shutdown();
+            if let Some(error) = error {
+                self.last_error = Some(error);
+            }
+            eprintln!("bridge connection closed; reconnecting");
+        }
+        if self
+            .last_connect_attempt
+            .is_some_and(|attempt| attempt.elapsed() < RECONNECT_DELAY)
+        {
+            return;
+        }
+        self.last_connect_attempt = Some(Instant::now());
+        match self.session.connect(&self.host, self.port, CONNECT_TIMEOUT) {
+            Ok(client) => {
+                println!(
+                    "connected to {}:{} (generation {})",
+                    self.host,
+                    self.port,
+                    client.generation()
+                );
+                self.last_error = None;
+                self.client = Some(client);
+            }
+            Err(error) => {
+                let message = format!("cannot connect to {}:{}: {error}", self.host, self.port);
+                // Повтор каждые полсекунды не должен заливать консоль одним
+                // и тем же текстом.
+                if self.last_error.as_deref() != Some(message.as_str()) {
+                    eprintln!("{message}");
+                }
+                self.last_error = Some(message);
+            }
+        }
+    }
+
+    fn live_state(&self) -> Option<oncraft_client_core::SnapshotState> {
+        if !self.connected() {
+            return None;
+        }
+        self.session.snapshot()
+    }
+
+    fn send_actions(&mut self, actions: Vec<oncraft_client_core::Action>) {
+        if actions.is_empty() {
+            return;
+        }
+        let mut connection_lost = false;
+        if let Some(client) = self.client.as_mut() {
+            for action in actions {
+                match client.send_action(&action) {
+                    Ok(_) => {}
+                    Err(SendError::Io(error)) => {
+                        self.last_error = Some(format!("send failed: {error}"));
+                        connection_lost = true;
+                        break;
+                    }
+                    Err(error) => {
+                        // Отказ локальной валидации — не повод рвать связь:
+                        // снапшот мог обновиться между нажатием и отправкой.
+                        eprintln!("input rejected: {error}");
+                    }
+                }
+            }
+        }
+        if connection_lost {
+            if let Some(client) = self.client.take() {
+                client.shutdown();
+            }
+        }
+    }
+
+    fn handle_key(&mut self, code: KeyCode) {
+        let Some(key) = key_from_code(code) else {
+            return;
+        };
+        let Some(state) = self.live_state() else {
+            return;
+        };
+        let presentation = PresentationModel::from_state(&state);
+        let actions = actions_for_key(key, &state, &presentation, &mut self.input);
+        self.send_actions(actions);
+    }
+
+    fn handle_click(&mut self, button: PointerButton) {
+        let Some(state) = self.live_state() else {
+            return;
+        };
+        let presentation = PresentationModel::from_state(&state);
+        let camera = self.camera.view();
+        let actions = actions_for_click(
+            button,
+            &state,
+            &presentation,
+            &camera,
+            Click::new(
+                self.cursor.0,
+                self.cursor.1,
+                self.size[0] as f32,
+                self.size[1] as f32,
+            ),
+            &mut self.input,
+        );
+        self.send_actions(actions);
+    }
+
+    fn zoom(&mut self, lines: f32) {
+        if lines == 0.0 {
+            return;
+        }
+        self.camera.set_zoom(self.camera.zoom * (1.0 - lines * 0.1));
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        // Всё, что нужно кадру, собирается до заимствования рендерера:
+        // так подготовка состояния и GPU-вызовы не смешиваются в одном borrow.
+        let state = self.live_state();
+        // Камера хранит зум, поворот и последний фокус; за игроком она
+        // следует только когда он есть в снапшоте. Иначе экран без корабля
+        // (планета, ангар, пустая система) прыгал бы в (0,0).
+        let mut camera = self.camera.view();
+        camera.view_width = self.size[0] as f32;
+        camera.view_height = self.size[1] as f32;
+        if let Some(state) = &state {
+            if let Some(player) = state.snapshot.ships.iter().find(|ship| ship.player) {
+                camera.focus_x = player.position.x;
+                camera.focus_y = player.position.y;
+                self.camera.focus_on(camera.focus_x, camera.focus_y);
+            }
+        }
+
+        let (frame, presentation) = match state {
+            Some(state) => {
+                self.input
+                    .reconcile(&state, &PresentationModel::from_state(&state));
+                let pending = pending_assignments(&state, &mut self.input);
+                self.send_actions(pending);
+                (
+                    frame_for(&state, &camera),
+                    Some(PresentationModel::from_state(&state)),
+                )
+            }
+            None => (oncraft_client_core::PreparedFrame::default(), None),
+        };
+
+        let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
+        view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        match renderer.render_with_presentation(&frame, &view, presentation.as_ref()) {
+            Ok(_) => self.frames += 1,
+            Err(error) if is_surface_recoverable(&error) => {
+                if let Err(reconfigure) = renderer.reconfigure_surface() {
+                    self.startup_error = Some(reconfigure.into());
+                    event_loop.exit();
+                }
+            }
+            Err(RenderError::Occluded | RenderError::SurfaceTimeout | RenderError::ZeroSize) => {}
+            Err(error) => {
+                self.startup_error = Some(error.into());
+                event_loop.exit();
+            }
+        }
+    }
+}
+
+impl ApplicationHandler for WindowApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attributes = Window::default_attributes()
+            .with_title("OnCraft — Rust/wgpu")
+            .with_inner_size(LogicalSize::new(self.options.width, self.options.height))
+            .with_min_inner_size(LogicalSize::new(320, 200));
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                self.startup_error = Some(WindowError::Window(error.to_string()));
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let size = window.inner_size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+        let renderer = match WgpuRenderer::new_with_surface(
+            self.options.renderer.clone(),
+            window.clone(),
+            width,
+            height,
+        ) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                self.startup_error = Some(error.into());
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let adapter = renderer.adapter_choice();
+        println!(
+            "renderer: backend={:?} adapter={} type={:?}",
+            adapter.backend, adapter.name, adapter.device_type
+        );
+        window.set_title(&format!(
+            "OnCraft — Rust/wgpu {:?} — {}",
+            adapter.backend, adapter.name
+        ));
+
+        self.size = [width, height];
+        self.camera.resize(width as f32, height as f32);
+        self.renderer = Some(renderer);
+        self.window = Some(window.clone());
+        window.request_redraw();
+        self.poll_connection();
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                let width = size.width.max(1);
+                let height = size.height.max(1);
+                self.size = [width, height];
+                self.camera.resize(width as f32, height as f32);
+                if let Some(renderer) = self.renderer.as_mut() {
+                    if let Err(error) = renderer.resize(width, height) {
+                        eprintln!("resize failed: {error}");
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = (position.x as f32, position.y as f32);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
+                };
+                self.zoom(lines);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if state != ElementState::Pressed {
+                    return;
+                }
+                match button {
+                    MouseButton::Left => self.handle_click(PointerButton::Left),
+                    MouseButton::Right => self.handle_click(PointerButton::Right),
+                    _ => {}
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed || event.repeat {
+                    return;
+                }
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    self.handle_key(code);
+                }
+            }
+            WindowEvent::RedrawRequested => self.draw(event_loop),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            event_loop.exit();
+            return;
+        }
+        self.poll_connection();
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
+    }
+}
+
+/// winit-клавиша в независимый [`Key`].
+fn key_from_code(code: KeyCode) -> Option<Key> {
+    match code {
+        KeyCode::Space => Some(Key::Space),
+        KeyCode::KeyA => Some(Key::A),
+        KeyCode::KeyX => Some(Key::X),
+        KeyCode::KeyL => Some(Key::L),
+        KeyCode::KeyT => Some(Key::T),
+        KeyCode::KeyJ => Some(Key::J),
+        KeyCode::Escape => Some(Key::Escape),
+        KeyCode::Enter | KeyCode::NumpadEnter => Some(Key::Enter),
+        KeyCode::Tab => Some(Key::Tab),
+        KeyCode::ArrowUp => Some(Key::Up),
+        KeyCode::ArrowDown => Some(Key::Down),
+        KeyCode::ArrowLeft => Some(Key::Left),
+        KeyCode::ArrowRight => Some(Key::Right),
+        KeyCode::Digit1 => Some(Key::Digit(1)),
+        KeyCode::Digit2 => Some(Key::Digit(2)),
+        KeyCode::Digit3 => Some(Key::Digit(3)),
+        KeyCode::Digit4 => Some(Key::Digit(4)),
+        KeyCode::Digit5 => Some(Key::Digit(5)),
+        KeyCode::Digit6 => Some(Key::Digit(6)),
+        KeyCode::Digit7 => Some(Key::Digit(7)),
+        KeyCode::Digit8 => Some(Key::Digit(8)),
+        KeyCode::Digit9 => Some(Key::Digit(9)),
+        KeyCode::Numpad1 => Some(Key::Digit(1)),
+        KeyCode::Numpad2 => Some(Key::Digit(2)),
+        KeyCode::Numpad3 => Some(Key::Digit(3)),
+        KeyCode::Numpad4 => Some(Key::Digit(4)),
+        KeyCode::Numpad5 => Some(Key::Digit(5)),
+        KeyCode::Numpad6 => Some(Key::Digit(6)),
+        KeyCode::Numpad7 => Some(Key::Digit(7)),
+        KeyCode::Numpad8 => Some(Key::Digit(8)),
+        KeyCode::Numpad9 => Some(Key::Digit(9)),
+        _ => None,
+    }
+}
+
+/// Разобрать backend из строки CLI.
+pub fn parse_backend(value: &str) -> Option<NativeBackend> {
+    NativeBackend::parse(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_window_requests_auto_backend_and_vsync() {
+        let options = WindowOptions::default();
+        assert_eq!(1280, options.width);
+        assert_eq!(720, options.height);
+        assert_eq!(NativeBackend::Auto, options.renderer.requested_backend);
+        assert!(options.renderer.vsync);
+        assert!(options.exit_after.is_none());
+    }
+
+    #[test]
+    fn key_codes_map_to_the_lwjgl_layout() {
+        assert_eq!(Some(Key::Space), key_from_code(KeyCode::Space));
+        assert_eq!(Some(Key::A), key_from_code(KeyCode::KeyA));
+        assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Digit5));
+        assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Numpad5));
+        assert_eq!(Some(Key::Enter), key_from_code(KeyCode::NumpadEnter));
+        assert_eq!(None, key_from_code(KeyCode::KeyQ));
+    }
+
+    #[test]
+    fn backend_names_are_strictly_validated() {
+        assert_eq!(Some(NativeBackend::Dx12), parse_backend("d3d12"));
+        assert_eq!(Some(NativeBackend::Gl), parse_backend("opengl"));
+        assert_eq!(None, parse_backend("metal"));
+    }
+}
