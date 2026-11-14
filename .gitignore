@@ -38,6 +38,13 @@ ui-web/dist/
 ui-web/test-results/
 ui-web/playwright-report/
 
+# Rust workspace (render-client-rs): build artifacts, WASM output, web shell
+render-client-rs/target/
+render-client-rs/pkg*/
+render-client-rs/web-shell/dist/
+render-client-rs/web-shell/node_modules/
+node_modules/
+
 # IDE
 .gigaide/
 

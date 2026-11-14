@@ -18,6 +18,7 @@
 | [CLI.md](CLI.md) | Почему CLI удалён и какие entry points существуют |
 | [content/README.md](../content/README.md) | Каталоги контента, загрузка и валидация |
 | [render-acceptance.md](render-acceptance.md) | Render quality gates, ручной запуск и датированные benchmark-результаты |
+| [render-backends.md](render-backends.md) | Статус бэкендов рендера: OpenGL/DX12 эталоны, Rust+wgpu в работе, DX11 вне линии |
 | [PROJECT_DOCS.md](../PROJECT_DOCS.md) | Компактная карта документации |
 
 ## Планирование и предметные дорожные карты
