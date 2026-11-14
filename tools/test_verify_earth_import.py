@@ -2,7 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from verify_earth_import import validate_capture
+try:
+    from . import verify_earth_import
+except ImportError:  # прямой запуск из каталога tools/
+    import verify_earth_import
+
+validate_capture = verify_earth_import.validate_capture
 
 
 class VerifyEarthImportTest(unittest.TestCase):
@@ -51,15 +56,13 @@ class VerifyEarthImportTest(unittest.TestCase):
             validate_capture("day", self.png, self.report, "BUILD SUCCESSFUL")
 
     def test_bridge_bind_failure_is_rejected(self):
-        from verify_earth_import import validate_bridge_log
-
         with self.assertRaisesRegex(ValueError, "Address already in use"):
-            validate_bridge_log("Exception in thread main: Address already in use: bind\nBUILD FAILED")
-        validate_bridge_log("Bridge ready\nBUILD SUCCESSFUL")
+            verify_earth_import.validate_bridge_log(
+                "Exception in thread main: Address already in use: bind\nBUILD FAILED"
+            )
+        verify_earth_import.validate_bridge_log("Bridge ready\nBUILD SUCCESSFUL")
 
     def test_bridge_readiness_uses_log_without_consuming_single_client_socket(self):
-        from verify_earth_import import _wait_for_bridge
-
         class RunningProcess:
             returncode = None
 
@@ -68,7 +71,7 @@ class VerifyEarthImportTest(unittest.TestCase):
 
         log = Path(self.temp.name) / "bridge.log"
         log.write_text("OnCraft headless bridge: system=sol, loopback port=54122\n", encoding="utf-8")
-        _wait_for_bridge(RunningProcess(), 54122, 0.01, log)
+        verify_earth_import._wait_for_bridge(RunningProcess(), 54122, 0.01, log)
 
 
 if __name__ == "__main__":

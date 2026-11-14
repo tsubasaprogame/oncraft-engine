@@ -6,7 +6,10 @@ import json
 import unittest
 from pathlib import Path
 
-import render_benchmark as rb
+try:
+    from . import render_benchmark as rb
+except ImportError:  # прямой запуск из каталога tools/
+    import render_benchmark as rb
 
 SCENES_DIR = Path(__file__).resolve().parent / "render_scenes"
 
@@ -43,7 +46,8 @@ def minimal_report(**overrides):
 class ValidateTest(unittest.TestCase):
 
     def test_minimal_report_passes(self):
-        self.assertIs(rb.validate_report(minimal_report()), rb.validate_report(minimal_report()))
+        report = minimal_report()
+        self.assertIs(rb.validate_report(report), report)
 
     def test_missing_required_field_is_reported(self):
         report = minimal_report()
@@ -100,14 +104,18 @@ class ValidateTest(unittest.TestCase):
 
 class CompareTest(unittest.TestCase):
 
-    def test_identical_metadata_is_comparable(self):
+    def test_different_client_requires_explicit_mismatch_override(self):
         reference = minimal_report()
         candidate = minimal_report(client="rust-wgpu-native", runtime="native",
                                    frameP95Ms=6.0)
-        result = rb.compare_reports(reference, candidate)
-        # client входит в сравнимые поля: разные клиенты сравнивать нельзя.
+        with self.assertRaises(rb.BenchmarkError):
+            rb.compare_reports(reference, candidate)
+        result = rb.compare_reports(reference, candidate, allow_metadata_mismatch=True)
+        # client и runtime входят в сравнимые поля: без override их нельзя
+        # сравнивать, а с override расхождение должно быть записано.
         self.assertFalse(result["comparable"])
         self.assertIn("client", result["metadataMismatches"])
+        self.assertIn("runtime", result["metadataMismatches"])
 
     def test_same_client_compares_and_reports_delta(self):
         reference = minimal_report(frameP95Ms=7.2)

@@ -180,7 +180,8 @@ def compare_reports(reference: dict[str, Any], candidate: dict[str, Any],
 
     deltas: dict[str, Any] = {}
     for field in ("frameP50Ms", "frameP95Ms", "frameP99Ms",
-                  "renderedAverageFps", "presentedAverageFps", "onePercentLowFps"):
+                  "renderedAverageFps", "presentedAverageFps", "onePercentLowFps",
+                  "gpuP50Ms", "gpuP95Ms"):
         base, candidate_value = reference.get(field), candidate.get(field)
         if base is None or candidate_value is None:
             deltas[field] = None

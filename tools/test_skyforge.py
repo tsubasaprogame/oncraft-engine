@@ -6,7 +6,10 @@ import unittest
 
 import numpy as np
 
-from tools.skyforge import generate_sky, write_sky
+try:
+    from .skyforge import generate_sky, write_sky
+except ImportError:  # прямой запуск из каталога tools/
+    from skyforge import generate_sky, write_sky
 
 
 class SkyforgeTest(unittest.TestCase):
