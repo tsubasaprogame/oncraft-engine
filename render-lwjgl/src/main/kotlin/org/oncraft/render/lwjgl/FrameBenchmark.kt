@@ -13,6 +13,15 @@ class FrameBenchmark(
     private val p95LimitNanos: Long = Long.MAX_VALUE,
     private val safetyGraceNanos: Long = 5_000_000_000L,
     private val safetyWindowNanos: Long = 1_000_000_000L,
+    /**
+     * Условия замера для JSON-компаньона.
+     *
+     * Текстовый отчёт остаётся как есть: его читает приёмка. JSON кладётся
+     * рядом и нужен компаратору, который отвергает отчёт без метаданных.
+     */
+    private val meta: BenchmarkReportMeta = BenchmarkReportMeta(),
+    /** Писать ли JSON-компаньон рядом с текстовым отчётом. */
+    private val writeJson: Boolean = true,
 ) {
     private val frameTimes = mutableListOf<Long>()
     private val gpuTimes = mutableListOf<Long>()
@@ -100,12 +109,61 @@ class FrameBenchmark(
                 appendLine("os=${System.getProperty("os.name")} ${System.getProperty("os.version")}")
             },
         )
+        if (writeJson) writeJsonReport(elapsedNanos, ships, bodies, stopReason, stats)
         written = true
     }
 
-    private fun p95(values: List<Long>): Long {
+    /**
+     * JSON-компаньон для машинного сравнения.
+     *
+     * Недоступные метрики остаются `null`: ноль в GPU-поле выглядел бы
+     * как настоящий замер и испортил бы медиану при сравнении клиентов.
+     */
+    private fun writeJsonReport(
+        elapsedNanos: Long,
+        ships: Int,
+        bodies: Int,
+        stopReason: String,
+        stats: RenderFrameStats,
+    ) {
+        val averageFps = frameTimes.size * 1_000_000_000.0 / elapsedNanos
+        val p50Ms = frameTimes.takeIf { it.isNotEmpty() }?.let { percentile(it, 0.50) / 1_000_000.0 }
+        val p95Ms = frameTimes.takeIf { it.isNotEmpty() }?.let { percentile(it, 0.95) / 1_000_000.0 }
+        val p99Ms = frameTimes.takeIf { it.isNotEmpty() }?.let { percentile(it, 0.99) / 1_000_000.0 }
+        BenchmarkJsonWriter.write(
+            textReport = reportPath,
+            meta = meta,
+            stopReason = stopReason,
+            durationMs = elapsedNanos / 1_000_000.0,
+            frames = frameTimes.size,
+            ships = ships,
+            bodies = bodies,
+            frameP50Ms = p50Ms,
+            frameP95Ms = p95Ms,
+            frameP99Ms = p99Ms,
+            renderedAverageFps = averageFps,
+            // Клиент не отделяет отрисовку от present: числа совпадают,
+            // но поле заполнено честно, а не выдумано из другого источника.
+            presentedAverageFps = averageFps,
+            gpuSamples = gpuTimes.size,
+            gpuP50Ms = gpuTimes.takeIf { it.isNotEmpty() }?.let { percentile(it, 0.50) / 1_000_000.0 },
+            gpuP95Ms = gpuTimes.takeIf { it.isNotEmpty() }?.let { percentile(it, 0.95) / 1_000_000.0 },
+            stats = stats,
+        )
+    }
+
+    private fun p95(values: List<Long>): Long = percentile(values, 0.95)
+
+    /**
+     * Перцентиль по ближайшему рангу.
+     *
+     * Тот же метод, что в `tools/render_benchmark.py`: если два клиента
+     * считают перцентиль по-разному, их числа несравнимы, и виноват будет
+     * тот, кто считает, а не тот, кто медленнее.
+     */
+    private fun percentile(values: List<Long>, fraction: Double): Long {
         val sorted = values.sorted()
-        return sorted[ceil(sorted.size * 0.95).toInt() - 1]
+        return sorted[ceil(sorted.size * fraction).toInt().coerceAtLeast(1) - 1]
     }
 
     private fun format(value: Double): String = String.format(Locale.ROOT, "%.3f", value)

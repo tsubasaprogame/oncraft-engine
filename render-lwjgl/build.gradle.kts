@@ -92,7 +92,7 @@ tasks.named<JavaExec>("run") {
 
 dependencies {
     api(project(":render-api"))
-    implementation(project(":render-client"))
+    implementation(project(":render-snapshot-client"))
     implementation(project(":audio-openal"))
     implementation(libs.lwjgl.core)
     implementation(libs.lwjgl.opengl)
