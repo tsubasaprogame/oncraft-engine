@@ -549,3 +549,24 @@ OpenGL (хост) и на DX12/WARP (песочница): посадка `L`, в
 общим benchmark-отчётом (Task 2). Захват Rust на обоих backend-ах
 использует `capture_best`: `PrintWindow` и экранный `BitBlt`, выбирается
 кадр с большим числом цветных пикселей.
+
+## Native matrix, Vulkan и soak (2026-11-15)
+
+Матрица и конфиг: `render-client-rs/config/backends.json`. Проверено:
+
+| backend | проверка | результат |
+|---|---|---|
+| OpenGL (хост, RX 9070 XT) | capture, live-гейт, 30-мин soak | PASS |
+| Vulkan (хост, RX 9070 XT) | capture, live-гейт | PASS |
+| DX12/WARP (песочница) | benchmark, capture, live-гейт | PASS, не GPU-приёмка |
+
+Живой гейт на Vulkan: `render-client-rs/target/live-vulkan/` — те же пять
+этапов, что на GL/DX12. Soak: 83 цикла, 297 326 кадров, working set
+143.2 → 143.7 МБ, клиент жив.
+
+Сравнение backend-ов (две пары, `demo`, 1280×720, 30 с): Vulkan
+1550.9/1577.3 avg FPS против OpenGL 921.7/927.5; p95 0.855/0.816 мс против
+1.589/1.579 мс. Default остаётся `auto`; `--backend vulkan` — документированный
+override, пока нет физического DX12-замера. Подробности — в
+[docs/render-backends.md](render-backends.md) и
+[docs/PERFORMANCE.md](PERFORMANCE.md).
