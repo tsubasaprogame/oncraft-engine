@@ -6,7 +6,9 @@ import org.oncraft.render.api.RenderLocationKind
 import org.oncraft.render.api.RenderSnapshot
 import org.oncraft.render.client.RenderClient
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
+import kotlin.system.exitProcess
 import org.lwjgl.glfw.GLFW.GLFW_KEY_1
 import org.lwjgl.glfw.GLFW.GLFW_KEY_9
 import org.lwjgl.glfw.GLFW.GLFW_KEY_A
@@ -40,10 +42,63 @@ internal fun combatPresentationForLocation(
     null
 }
 
-fun main() = org.oncraft.audio.AudioLifecycle.run(
-    install = org.oncraft.audio.openal.OpenAlBootstrap::install,
-    block = ::runLwjglApplication,
-)
+fun main() {
+    val probeSeconds = System.getProperty("oncraft.render.probe")?.toIntOrNull()
+    if (probeSeconds != null) {
+        runProbe(probeSeconds)
+        return
+    }
+    org.oncraft.audio.AudioLifecycle.run(
+        install = org.oncraft.audio.openal.OpenAlBootstrap::install,
+        block = ::runLwjglApplication,
+    )
+}
+
+/**
+ * Headless reference probe: decode live bridge snapshots without GLFW/OpenGL.
+ *
+ * Used by `render-client-rs/tests/protocol_parity.py` to prove that the
+ * Kotlin reference and the Rust client accept the same wire messages. It must
+ * not create a window or a GL context, otherwise parity would need a GPU.
+ */
+private fun runProbe(probeSeconds: Int) {
+    require(probeSeconds > 0) { "oncraft.render.probe must be positive" }
+    val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747
+    val runtime = ClientSnapshotRuntime()
+    val received = AtomicInteger()
+    val client = try {
+        RenderClient(
+            port,
+            snapshotSink = { snapshot ->
+                if (runtime.accept(snapshot)) {
+                    received.incrementAndGet()
+                    true
+                } else {
+                    false
+                }
+            },
+        )
+    } catch (error: Exception) {
+        System.err.println("PROBE: FAIL (${error.message})")
+        exitProcess(2)
+    }
+    val deadline = System.nanoTime() + probeSeconds * 1_000_000_000L
+    while (System.nanoTime() < deadline) Thread.sleep(25)
+    val snapshot = runtime.current()
+    client.close()
+    if (snapshot == null) {
+        System.err.println("PROBE: FAIL (no data)")
+        exitProcess(2)
+    }
+    val player = snapshot.ships.firstOrNull { it.player }
+    println(
+        "PROBE: OK snapshots=${received.get()} system=${snapshot.systemId} " +
+            "phase=${snapshot.worldPhase} location=${snapshot.location.kind} " +
+            "ships=${snapshot.ships.size} bodies=${snapshot.bodies.size} " +
+            "player=${player?.id ?: "none"}",
+    )
+    exitProcess(0)
+}
 
 private fun runLwjglApplication() {
     val port = System.getProperty("oncraft.render.port")?.toInt() ?: 4747

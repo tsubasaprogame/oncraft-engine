@@ -470,7 +470,15 @@ fn message_kind(message: &RenderServerMessage) -> RenderMessageType {
 /// получают default-значения контракта. Для диагностики и сравнения полей
 /// этого достаточно; байтовая точность проверяется fixture-тестами.
 pub fn write_snapshot_file(path: &std::path::Path, state: &SnapshotState) -> Result<(), String> {
-    let mut line = serde_json::to_string(&state.snapshot)
+    write_render_snapshot_file(path, &state.snapshot)
+}
+
+/// Записать уже разобранный снапшот (например, из `--snapshot`).
+pub fn write_render_snapshot_file(
+    path: &std::path::Path,
+    snapshot: &RenderSnapshot,
+) -> Result<(), String> {
+    let mut line = serde_json::to_string(snapshot)
         .map_err(|error| format!("cannot encode snapshot: {error}"))?;
     line.push('\n');
     std::fs::write(path, line).map_err(|error| format!("cannot write {}: {error}", path.display()))

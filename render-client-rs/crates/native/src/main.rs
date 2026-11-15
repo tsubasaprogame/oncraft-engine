@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use oncraft_client_core::PresentationModel;
-use oncraft_native::bridge::{write_snapshot_file, BridgeSummary, NativeSession, CONNECT_TIMEOUT};
+use oncraft_native::bridge::{
+    write_render_snapshot_file, write_snapshot_file, BridgeSummary, NativeSession, CONNECT_TIMEOUT,
+};
 use oncraft_native::cli::{self, Args, CliAction, USAGE};
 use oncraft_protocol::{RenderActivityStatus, RenderLocationKind, RenderWorldPhase};
 
@@ -44,6 +46,13 @@ fn run_with(args: Args) -> i32 {
                 print_summary("snapshot", &BridgeSummary::from_snapshot(&snapshot));
                 if args.presentation {
                     print_presentation(&PresentationModel::from_snapshot(&snapshot));
+                }
+                if let Some(dump) = &args.dump_snapshot {
+                    if let Err(error) = write_render_snapshot_file(dump, &snapshot) {
+                        eprintln!("{error}");
+                        return 2;
+                    }
+                    println!("dumped snapshot to {}", dump.display());
                 }
                 0
             }
