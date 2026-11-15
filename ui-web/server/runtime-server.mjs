@@ -9,6 +9,10 @@ import { WebSocketServer, WebSocket } from 'ws'
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url))
 const defaultRoot = path.resolve(moduleDirectory, '..', 'dist')
 const loopback = '127.0.0.1'
+// One render snapshot cannot exceed 8 MiB on either hop. The same bound is
+// used for TCP line buffering and the WebSocket payload limit; a larger
+// message is a protocol failure, not a reason to grow memory silently.
+export const maxRenderMessageBytes = 8 * 1024 * 1024
 const contentTypes = new Map([
   ['.css', 'text/css; charset=utf-8'],
   ['.html', 'text/html; charset=utf-8'],
@@ -37,6 +41,7 @@ export function createRuntimeServer({
   renderPort = Number(process.env.ONCRAFT_RENDER_PORT ?? 4747),
   staticRoot = defaultRoot,
   logger = console,
+  maxMessageBytes = maxRenderMessageBytes,
 } = {}) {
   const renderSockets = new Set()
   const server = createServer(async (request, response) => {
@@ -70,7 +75,7 @@ export function createRuntimeServer({
     }
   })
 
-  const webSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
+  const webSockets = new WebSocketServer({ noServer: true, maxPayload: maxMessageBytes })
   server.on('upgrade', (request, socket, head) => {
     if (request.url !== '/ws') {
       socket.destroy()
@@ -81,7 +86,10 @@ export function createRuntimeServer({
 
   webSockets.on('connection', (webSocket) => {
     const renderSocket = new Socket()
-    let buffer = ''
+    // Buffers, not strings: a multibyte UTF-8 character can be split between
+    // two TCP chunks, and chunk.toString('utf8') would corrupt it.
+    let bufferedChunks = []
+    let bufferedBytes = 0
     let socketConnected = false
     const closeBoth = () => {
       renderSocket.destroy()
@@ -96,16 +104,20 @@ export function createRuntimeServer({
     })
     renderSocket.setNoDelay(true)
     renderSocket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8')
-      if (buffer.length > 1024 * 1024) {
-        logger.error('Render message buffer exceeded 1 MiB')
+      bufferedChunks.push(chunk)
+      bufferedBytes += chunk.length
+      if (bufferedBytes > maxMessageBytes + 1) {
+        // +1 allows the newline terminator of a message exactly at the limit.
+        logger.error(`Render message buffer exceeded ${maxMessageBytes} bytes`)
         closeBoth()
         return
       }
-      let newline = buffer.indexOf('\n')
+      let buffer = bufferedChunks.length === 1 ? bufferedChunks[0] : Buffer.concat(bufferedChunks)
+      let newline = buffer.indexOf(0x0a)
       while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim()
-        buffer = buffer.slice(newline + 1)
+        const line = buffer.subarray(0, newline).toString('utf8').trim()
+        buffer = buffer.subarray(newline + 1)
+        bufferedBytes = buffer.length
         if (line) {
           try {
             sendSocketJson(webSocket, { channel: 'render', message: JSON.parse(line) })
@@ -113,8 +125,9 @@ export function createRuntimeServer({
             logger.error('Render bridge sent invalid JSON')
           }
         }
-        newline = buffer.indexOf('\n')
+        newline = buffer.indexOf(0x0a)
       }
+      bufferedChunks = buffer.length > 0 ? [buffer] : []
     })
     renderSocket.on('close', () => {
       socketConnected = false
