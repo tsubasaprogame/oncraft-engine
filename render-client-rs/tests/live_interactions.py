@@ -170,7 +170,7 @@ def stop_tree(process: subprocess.Popen | None) -> None:
 
 
 def main() -> int:
-    global OUTPUT
+    global OUTPUT, PORT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("auto", "dx12", "vulkan", "gl"), default="auto")
     parser.add_argument(
@@ -179,9 +179,16 @@ def main() -> int:
         default=None,
         help="artifact directory; the sandbox maps a writable results folder",
     )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=PORT,
+        help="loopback port; separate ports allow parallel acceptance runs",
+    )
     args = parser.parse_args()
     if args.output is not None:
         OUTPUT = args.output
+    PORT = args.port
     if not EXE.exists():
         raise SystemExit(f"live_interactions: build the release client first: {EXE}")
     OUTPUT.mkdir(parents=True, exist_ok=True)

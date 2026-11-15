@@ -56,6 +56,70 @@ impl NativeBackend {
             Self::Noop => "noop",
         }
     }
+
+    /// Какой backend должен выбраться при явном запросе.
+    ///
+    /// `Auto` не имеет ожидания: любой доступный backend — это не fallback.
+    pub fn expected_backend(self) -> Option<wgpu::Backend> {
+        match self {
+            Self::Auto => None,
+            Self::Dx12 => Some(wgpu::Backend::Dx12),
+            Self::Vulkan => Some(wgpu::Backend::Vulkan),
+            Self::Gl => Some(wgpu::Backend::Gl),
+            Self::Noop => Some(wgpu::Backend::Noop),
+        }
+    }
+}
+
+/// Что реально выбрал wgpu и был ли это fallback.
+///
+/// Запрошенный DX12 не должен молча оказаться OpenGL: отчёт обязан
+/// содержать фактический backend и причину расхождения. `Auto` fallback не
+/// считается: порядок предпочтений задан самим wgpu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackendSelection {
+    pub requested: NativeBackend,
+    pub actual: wgpu::Backend,
+    pub fallback_reason: Option<String>,
+}
+
+impl BackendSelection {
+    pub fn new(requested: NativeBackend, actual: wgpu::Backend) -> Self {
+        let fallback_reason = requested
+            .expected_backend()
+            .filter(|expected| *expected != actual)
+            .map(|_| {
+                format!(
+                    "requested {} but wgpu selected {}",
+                    requested.name(),
+                    backend_name(actual)
+                )
+            });
+        Self {
+            requested,
+            actual,
+            fallback_reason,
+        }
+    }
+
+    pub fn fallback_used(&self) -> bool {
+        self.fallback_reason.is_some()
+    }
+
+    pub fn actual_name(&self) -> &'static str {
+        backend_name(self.actual)
+    }
+}
+
+/// Стабильное имя backend-а для отчётов, не зависящее от Debug-формата wgpu.
+pub fn backend_name(backend: wgpu::Backend) -> &'static str {
+    match backend {
+        wgpu::Backend::Dx12 => "dx12",
+        wgpu::Backend::Vulkan => "vulkan",
+        wgpu::Backend::Gl => "gl",
+        wgpu::Backend::Noop => "noop",
+        _ => "unknown",
+    }
 }
 
 /// Параметры создания рендерера.
@@ -204,5 +268,36 @@ mod tests {
         assert_eq!(2, options.frames_in_flight);
         assert!(options.vsync);
         assert!(!options.force_fallback_adapter);
+    }
+
+    #[test]
+    fn auto_selection_is_not_a_fallback() {
+        let selection = BackendSelection::new(NativeBackend::Auto, wgpu::Backend::Gl);
+        assert!(!selection.fallback_used());
+        assert_eq!("gl", selection.actual_name());
+    }
+
+    #[test]
+    fn matching_forced_backend_is_not_a_fallback() {
+        let selection = BackendSelection::new(NativeBackend::Dx12, wgpu::Backend::Dx12);
+        assert!(!selection.fallback_used());
+        assert_eq!("dx12", selection.actual_name());
+    }
+
+    #[test]
+    fn forced_backend_mismatch_records_the_reason() {
+        let selection = BackendSelection::new(NativeBackend::Vulkan, wgpu::Backend::Gl);
+        assert!(selection.fallback_used());
+        let reason = selection.fallback_reason.expect("reason is recorded");
+        assert!(reason.contains("vulkan"), "{reason}");
+        assert!(reason.contains("gl"), "{reason}");
+    }
+
+    #[test]
+    fn backend_names_are_report_stable() {
+        assert_eq!("dx12", backend_name(wgpu::Backend::Dx12));
+        assert_eq!("vulkan", backend_name(wgpu::Backend::Vulkan));
+        assert_eq!("gl", backend_name(wgpu::Backend::Gl));
+        assert_eq!("noop", backend_name(wgpu::Backend::Noop));
     }
 }

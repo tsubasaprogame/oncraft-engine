@@ -226,3 +226,25 @@ FPS: 62 | Total: 340 | Rendered: 51 | Culled: 289 | LOD: F 4 / S 12 / D 35
 | **Статус** | сделано | сделано (`WorldAggregateTicker` подключён) |
 
 Оба опираются на `tick`, но не пересекаются.
+
+---
+
+## 9. Rust/wgpu: GL против Vulkan (2026-11-15)
+
+Две пары B→C/C→B на одном адаптере (AMD Radeon RX 9070 XT), сцена `demo`,
+1280×720, vsync off, 30 секунд после 3 секунд прогрева:
+
+| backend | frames | p50, мс | p95, мс | avg FPS |
+|---|---:|---:|---:|---:|
+| OpenGL | 27650 / 27826 | 1.022 / 1.017 | 1.589 / 1.579 | 921.7 / 927.5 |
+| Vulkan | 46528 / 47320 | 0.622 / 0.612 | 0.855 / 0.816 | 1550.9 / 1577.3 |
+
+Vulkan быстрее OpenGL на ~68–70 % по среднему FPS и на ~46–48 % по p95;
+порядок запуска результат не изменил. Это не сравнение с DX12: физический
+DX12 не запускался по правилу AGENTS.md, а WARP-числа недействительны для
+performance acceptance. Поэтому default остаётся `auto`, а документированный
+override — `--backend vulkan`.
+
+Сырые отчёты: `render-client-rs/target/bench/backend-benchmark.json` и
+`render-client-rs/target/bench/reverse/backend-benchmark.json`;
+запуск — `render-client-rs/tests/backend_benchmark.py --backends gl,vulkan`.

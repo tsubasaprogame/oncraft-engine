@@ -22,9 +22,12 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
-sys.path.insert(0, str(ROOT / "render-dx12" / "tests"))
 
+# Import the Rust-client helpers before adding render-dx12/tests: both folders
+# contain live_interactions.py, and the reference script runs on import.
 import live_interactions as live  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "render-dx12" / "tests"))
 from window_capture import capture_best, close_window, wait_window  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)

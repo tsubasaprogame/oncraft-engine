@@ -29,8 +29,8 @@ use oncraft_client_core::{
     ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    build_overlay, hit_test, is_surface_recoverable, AdapterChoice, GlyphAtlas, NativeBackend,
-    OverlayAction, RenderError, RendererOptions, WgpuRenderer,
+    backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
+    GlyphAtlas, NativeBackend, OverlayAction, RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
@@ -157,7 +157,7 @@ pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSumm
         .map(|renderer| {
             let choice = renderer.adapter_choice();
             (
-                format!("{:?}", choice.backend).to_lowercase(),
+                backend_name(choice.backend).to_string(),
                 choice.name.clone(),
             )
         })
@@ -763,10 +763,14 @@ impl WindowApp {
         let Some(settings) = self.options.benchmark.as_ref() else {
             return;
         };
-        let backend = self
+        let requested = self.options.renderer.requested_backend;
+        let selection = self
             .adapter
             .as_ref()
-            .map(|adapter| format!("{:?}", adapter.backend).to_lowercase())
+            .map(|adapter| BackendSelection::new(requested, adapter.backend));
+        let backend = selection
+            .as_ref()
+            .map(|selection| selection.actual_name().to_string())
             .unwrap_or_else(|| "unknown".to_string());
         let gpu = self
             .adapter
@@ -778,15 +782,9 @@ impl WindowApp {
             .as_ref()
             .map(|adapter| adapter.driver.as_str())
             .filter(|driver| !driver.is_empty());
-        let requested = self.options.renderer.requested_backend;
-        let requested_name = match requested {
-            NativeBackend::Auto => None,
-            NativeBackend::Dx12 => Some("dx12"),
-            NativeBackend::Vulkan => Some("vulkan"),
-            NativeBackend::Gl => Some("gl"),
-            NativeBackend::Noop => Some("noop"),
-        };
-        let fallback_used = requested_name.is_some_and(|name| name != backend);
+        let fallback_used = selection
+            .as_ref()
+            .is_some_and(BackendSelection::fallback_used);
         let fallback_capabilities;
         let capabilities = match &self.adapter {
             Some(adapter) => &adapter.capabilities,
@@ -869,12 +867,15 @@ impl ApplicationHandler for WindowApp {
 
         let adapter = renderer.adapter_choice();
         println!(
-            "renderer: backend={:?} adapter={} type={:?}",
-            adapter.backend, adapter.name, adapter.device_type
+            "renderer: backend={} adapter={} type={:?}",
+            backend_name(adapter.backend),
+            adapter.name,
+            adapter.device_type
         );
         window.set_title(&format!(
-            "OnCraft — Rust/wgpu {:?} — {}",
-            adapter.backend, adapter.name
+            "OnCraft — Rust/wgpu {} — {}",
+            backend_name(adapter.backend),
+            adapter.name
         ));
 
         self.size = [width, height];

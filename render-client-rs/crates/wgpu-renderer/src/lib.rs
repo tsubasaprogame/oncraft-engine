@@ -22,7 +22,8 @@ pub use body_batch::{
     BODY_INSTANCE_BYTES, JUMP_COLOR, MOON_COLOR, PLANET_COLOR, STATION_COLOR,
 };
 pub use device::{
-    capabilities_from, create_instance, AdapterChoice, NativeBackend, RendererOptions,
+    backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,
+    NativeBackend, RendererOptions,
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
