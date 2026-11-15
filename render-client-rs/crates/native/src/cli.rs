@@ -80,6 +80,10 @@ pub struct Args {
     pub hidden: bool,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
     pub scene: Option<PathBuf>,
+    /// Начальный поворот камеры в радианах; нужен для сравнимых кадров.
+    pub camera_yaw: Option<f32>,
+    /// Начальная дистанция камеры; переводится в зум `BASE / distance`.
+    pub camera_distance: Option<f32>,
     /// Длительность измеряемого окна после прогрева.
     pub benchmark_seconds: Option<u64>,
     /// Прогрев, исключаемый из статистики.
@@ -113,6 +117,8 @@ impl Default for Args {
             demo: false,
             hidden: false,
             scene: None,
+            camera_yaw: None,
+            camera_distance: None,
             benchmark_seconds: None,
             benchmark_warmup_seconds: None,
             benchmark_report: None,
@@ -166,6 +172,8 @@ Window (winit + wgpu):
   --adapter <NAME>         auto or warp; warp is the DX12 software adapter
   --demo                   render an embedded snapshot without a bridge
   --scene <FILE>           snapshot JSON for --demo
+  --camera-yaw <RAD>       initial camera yaw in radians
+  --camera-distance <N>    initial camera distance (30 = zoom 1)
   --hidden                 do not show the demo window
   --no-vsync               disable vertical sync
   --audio-dir <DIR>        directory with combat/*.wav; default auto-detect
@@ -235,6 +243,12 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             }
             "--demo" => parsed.demo = true,
             "--scene" => parsed.scene = Some(PathBuf::from(take_value(&mut iter, &flag)?)),
+            "--camera-yaw" => {
+                parsed.camera_yaw = Some(parse_finite_float(&mut iter, &flag)?);
+            }
+            "--camera-distance" => {
+                parsed.camera_distance = Some(parse_positive_float(&mut iter, &flag)?);
+            }
             "--hidden" => parsed.hidden = true,
             "--no-vsync" => parsed.vsync = false,
             "--audio-dir" => {
@@ -325,6 +339,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             (parsed.benchmark_seed.is_some(), "--benchmark-seed"),
             (adapter_set, "--adapter"),
             (parsed.scene.is_some(), "--scene"),
+            (parsed.camera_yaw.is_some(), "--camera-yaw"),
+            (parsed.camera_distance.is_some(), "--camera-distance"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!("{flag} requires --window")));
@@ -370,6 +386,35 @@ fn parse_positive<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Resul
             flag: flag.to_string(),
             value,
         }),
+    }
+}
+
+fn parse_finite_float<I: Iterator<Item = String>>(
+    iter: &mut I,
+    flag: &str,
+) -> Result<f32, CliError> {
+    let value = take_value(iter, flag)?;
+    match value.parse::<f32>() {
+        Ok(number) if number.is_finite() => Ok(number),
+        _ => Err(CliError::InvalidValue {
+            flag: flag.to_string(),
+            value,
+        }),
+    }
+}
+
+fn parse_positive_float<I: Iterator<Item = String>>(
+    iter: &mut I,
+    flag: &str,
+) -> Result<f32, CliError> {
+    let value = parse_finite_float(iter, flag)?;
+    if value > 0.0 {
+        Ok(value)
+    } else {
+        Err(CliError::InvalidValue {
+            flag: flag.to_string(),
+            value: value.to_string(),
+        })
     }
 }
 
@@ -528,6 +573,26 @@ mod tests {
         assert!(matches!(
             parse_args(&["--window", "--hidden"]),
             Err(CliError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn camera_flags_are_window_only_and_validated() {
+        let args = run_args(&["--window", "--camera-yaw", "0.6", "--camera-distance", "70"]);
+        assert_eq!(Some(0.6), args.camera_yaw);
+        assert_eq!(Some(70.0), args.camera_distance);
+
+        assert!(matches!(
+            parse_args(&["--camera-yaw", "0.6"]),
+            Err(CliError::Conflict(_))
+        ));
+        assert!(matches!(
+            parse_args(&["--window", "--camera-distance", "0"]),
+            Err(CliError::InvalidValue { .. })
+        ));
+        assert!(matches!(
+            parse_args(&["--window", "--camera-yaw", "nan"]),
+            Err(CliError::InvalidValue { .. })
         ));
     }
 

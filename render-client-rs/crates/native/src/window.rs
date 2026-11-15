@@ -71,6 +71,9 @@ pub struct WindowOptions {
     /// Снапшот для bridge-free демо: проверяет все пайплайны и шейдеры без
     /// Kotlin-моста и сети.
     pub demo: Option<SnapshotState>,
+    /// Начальные параметры камеры для сравнимых с эталоном кадров.
+    pub camera_yaw: Option<f32>,
+    pub camera_distance: Option<f32>,
     /// Не показывать окно (автоматический smoke).
     pub hidden: bool,
     /// Замер кадров и общий отчёт бенчмарка v1.
@@ -86,6 +89,8 @@ impl Default for WindowOptions {
             audio: AudioOptions::default(),
             exit_after: None,
             demo: None,
+            camera_yaw: None,
+            camera_distance: None,
             hidden: false,
             benchmark: None,
         }
@@ -258,6 +263,8 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         },
         exit_after: args.connect_seconds.map(Duration::from_secs),
         demo,
+        camera_yaw: args.camera_yaw,
+        camera_distance: args.camera_distance,
         hidden: args.hidden,
         benchmark,
     };
@@ -396,6 +403,13 @@ impl WindowApp {
             None => options.exit_after.map(|after| started + after),
         };
         let audio = NativeAudioEngine::new(&options.audio);
+        let mut camera = OrbitCamera::default();
+        if let Some(yaw) = options.camera_yaw {
+            camera.yaw = yaw;
+        }
+        if let Some(distance) = options.camera_distance {
+            camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
+        }
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
             Err(error) => {
@@ -413,7 +427,7 @@ impl WindowApp {
             renderer: None,
             session: NativeSession::new(),
             client: None,
-            camera: OrbitCamera::default(),
+            camera,
             input: InputState::default(),
             audio,
             audio_scene: AudioScene::new(),
