@@ -185,6 +185,27 @@ fn noop_renderer_draws_the_imported_earth_model() {
 }
 
 #[test]
+fn noop_renderer_draws_the_layered_sky_with_real_atlases() {
+    let Some(sky_directory) = oncraft_wgpu_renderer::default_layered_sky_dir() else {
+        return;
+    };
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            sky_dir: Some(sky_directory),
+            ..RendererOptions::headless_for_tests()
+        },
+        640,
+        360,
+    )
+    .expect("noop renderer with layered sky");
+
+    // Первый кадр проверяет мип-цепи, восемь привязок неба и живой WGSL.
+    renderer
+        .render(&frame(vec![ship("player", 0.0, 0.0, true)]), &view(640, 360))
+        .expect("frame with layered sky atlases");
+}
+
+#[test]
 fn noop_renderer_survives_resize_and_growth() {
     let mut renderer = WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), 64, 64)
         .expect("noop renderer");

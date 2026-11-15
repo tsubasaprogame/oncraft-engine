@@ -44,7 +44,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_texture, planet_sampler, input.uv);
     let night = textureSample(night_texture, planet_sampler, input.uv).r;
     let normal = normalize(input.normal);
-    let light = normalize(vec3<f32>(0.35, 0.85, 0.45));
+    // То же солнце, что у LWJGL-эталона: lightDirection = (-0.45, -1, -0.3),
+    // в шейдере берётся normalize(-lightDirection). Облака используют этот
+    // же вектор через `cloud::SUN_DIRECTION`.
+    let light = normalize(vec3<f32>(0.45, 1.0, 0.3));
     let sun = dot(normal, light);
     let diffuse = max(sun, 0.0);
     let daylight = 0.08 + 0.92 * diffuse;

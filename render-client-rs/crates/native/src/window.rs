@@ -255,6 +255,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
             vsync: args.vsync,
             force_fallback_adapter,
             model_dir: oncraft_wgpu_renderer::default_models_dir(),
+            sky_dir: oncraft_wgpu_renderer::default_layered_sky_dir(),
             ..RendererOptions::default()
         },
         audio: AudioOptions {

@@ -157,6 +157,88 @@ pub fn default_models_dir() -> Option<std::path::PathBuf> {
     .find(|path| path.is_dir())
 }
 
+/// Имена PNG-атласов слоистого неба в порядке слотов шейдера:
+/// far-haze, main-emission, dust, near-filaments, galaxy.
+pub const SKY_TEXTURE_FILES: [&str; 5] = [
+    "far-haze.png",
+    "main-emission.png",
+    "dust.png",
+    "near-filaments.png",
+    "galaxy.png",
+];
+
+/// Пути к атласам слоистого неба LWJGL относительно корня репозитория.
+pub fn default_layered_sky_dir() -> Option<std::path::PathBuf> {
+    [
+        std::path::PathBuf::from("render-lwjgl/src/main/resources/render/layered"),
+        std::path::PathBuf::from("../render-lwjgl/src/main/resources/render/layered"),
+    ]
+    .into_iter()
+    .find(|path| path.is_dir())
+}
+
+/// Прочитать атласы неба. Отсутствующий файл возвращает `None` в своём слоте:
+/// шейдер продолжит работать на плейсхолдере.
+pub fn load_layered_sky(directory: &Path) -> [Option<TextureAsset>; SKY_TEXTURE_FILES.len()] {
+    SKY_TEXTURE_FILES.map(|name| {
+        let bytes = std::fs::read(directory.join(name)).ok()?;
+        match load_png(&bytes) {
+            Ok(asset) => Some(asset),
+            Err(error) => {
+                eprintln!("sky texture {name} unreadable: {error}");
+                None
+            }
+        }
+    })
+}
+
+/// Сколько уровней мип-цепи у текстуры.
+pub fn mip_level_count(width: u32, height: u32) -> u32 {
+    32 - width.max(height).max(1).leading_zeros()
+}
+
+/// Построить мип-цепь box-фильтром 2×2 — аналог `glGenerateMipmap` на
+/// GL_RGBA8. Эталон сэмплирует атласы через `textureGrad`, поэтому без
+/// мипов звёзды и дальняя дымка алиасят.
+pub fn generate_mip_chain(asset: &TextureAsset) -> Vec<TextureAsset> {
+    let mut levels = vec![asset.clone()];
+    let (mut width, mut height) = (asset.width, asset.height);
+    while width > 1 || height > 1 {
+        let next_width = (width / 2).max(1);
+        let next_height = (height / 2).max(1);
+        let source = levels.last().expect("chain always starts with level zero");
+        let mut rgba = Vec::with_capacity((next_width * next_height * 4) as usize);
+        for y in 0..next_height {
+            for x in 0..next_width {
+                let mut sum = [0u32; 4];
+                let mut count = 0u32;
+                for offset_y in 0..2 {
+                    for offset_x in 0..2 {
+                        let source_x = (x * 2 + offset_x).min(width - 1);
+                        let source_y = (y * 2 + offset_y).min(height - 1);
+                        let index = ((source_y * width + source_x) * 4) as usize;
+                        for channel in 0..4 {
+                            sum[channel] += source.rgba[index + channel] as u32;
+                        }
+                        count += 1;
+                    }
+                }
+                for channel in 0..4 {
+                    rgba.push(((sum[channel] + count / 2) / count) as u8);
+                }
+            }
+        }
+        levels.push(TextureAsset {
+            width: next_width,
+            height: next_height,
+            rgba,
+        });
+        width = next_width;
+        height = next_height;
+    }
+    levels
+}
+
 /// Обёртка для кэша загруженного пакета.
 pub type SharedEarth = Arc<EarthAsset>;
 
@@ -218,5 +300,41 @@ mod tests {
         assert_eq!(37_940, earth.model.vertices.len());
         assert_eq!(2048, earth.base.width);
         assert_eq!(1024, earth.night.width);
+    }
+
+    #[test]
+    fn mip_count_matches_power_of_two_atlases() {
+        assert_eq!(1, mip_level_count(1, 1));
+        assert_eq!(12, mip_level_count(2048, 1024));
+        assert_eq!(11, mip_level_count(1024, 1024));
+    }
+
+    #[test]
+    fn mip_chain_averages_two_by_two_blocks() {
+        let asset = TextureAsset {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                0, 0, 0, 255, 100, 100, 100, 255, // верхний ряд
+                200, 200, 200, 255, 40, 40, 40, 255, // нижний ряд
+            ],
+        };
+        let levels = generate_mip_chain(&asset);
+        assert_eq!(2, levels.len());
+        assert_eq!((1, 1), (levels[1].width, levels[1].height));
+        // (0 + 100 + 200 + 40) / 4 = 85
+        assert_eq!(&[85, 85, 85, 255], levels[1].rgba.as_slice());
+    }
+
+    #[test]
+    fn layered_sky_atlases_are_rgba8() {
+        let Some(directory) = default_layered_sky_dir() else {
+            return;
+        };
+        let textures = load_layered_sky(&directory);
+        for (name, texture) in SKY_TEXTURE_FILES.iter().zip(textures) {
+            let texture = texture.unwrap_or_else(|| panic!("{name} must decode"));
+            assert_eq!(texture.width * texture.height * 4, texture.rgba.len() as u32);
+        }
     }
 }

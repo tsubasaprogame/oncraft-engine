@@ -139,6 +139,9 @@ pub struct RendererOptions {
     /// Каталог с моделями (`.../models`), где лежит `habitable/`.
     /// `None` — только процедурные сферы.
     pub model_dir: Option<PathBuf>,
+    /// Каталог с PNG-атласами слоистого неба (`.../render/layered`).
+    /// `None` — плейсхолдеры: палитра неба без туманностей и звёзд.
+    pub sky_dir: Option<PathBuf>,
 }
 
 impl Default for RendererOptions {
@@ -152,6 +155,7 @@ impl Default for RendererOptions {
             vsync: true,
             force_fallback_adapter: false,
             model_dir: None,
+            sky_dir: None,
         }
     }
 }

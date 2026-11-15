@@ -7,6 +7,7 @@
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
 pub mod body_batch;
+pub mod cloud;
 pub mod device;
 pub mod error;
 pub mod instance_batch;
@@ -27,12 +28,16 @@ pub use device::{
 };
 pub use error::{is_surface_recoverable, RenderError};
 pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
-pub use model_asset::{default_models_dir, load_earth, EarthAsset, ModelAsset, TextureAsset};
+pub use model_asset::{
+    default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,
+    ModelAsset, TextureAsset, SKY_TEXTURE_FILES,
+};
 pub use overlay::{
     build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
     OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 pub use renderer::{RenderLifecycle, WgpuRenderer};
+pub use cloud::CloudUniform;
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use sky::SkyUniform;
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

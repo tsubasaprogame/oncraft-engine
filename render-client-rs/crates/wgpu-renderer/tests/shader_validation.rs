@@ -12,17 +12,43 @@ use std::path::Path;
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
-/// Имя файла и его исходник.
-const SHADERS: &[(&str, &str)] = &[
-    ("scene", include_str!("../src/shaders/scene.wgsl")),
-    ("body", include_str!("../src/shaders/body.wgsl")),
-    ("jump", include_str!("../src/shaders/jump.wgsl")),
-    ("earth", include_str!("../src/shaders/earth.wgsl")),
-    ("sky", include_str!("../src/shaders/sky.wgsl")),
-    ("overlay", include_str!("../src/shaders/overlay.wgsl")),
+/// Какой набор entry point-ов ожидается от шейдера.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// `vs_main` + `fs_main`.
+    Fullscreen,
+    /// `bake` (compute).
+    Compute,
+}
+
+/// Имя файла, исходник и ожидаемые entry point-ы.
+const SHADERS: &[(&str, &str, Kind)] = &[
+    ("scene", include_str!("../src/shaders/scene.wgsl"), Kind::Fullscreen),
+    ("body", include_str!("../src/shaders/body.wgsl"), Kind::Fullscreen),
+    ("jump", include_str!("../src/shaders/jump.wgsl"), Kind::Fullscreen),
+    ("earth", include_str!("../src/shaders/earth.wgsl"), Kind::Fullscreen),
+    ("sky", include_str!("../src/shaders/sky.wgsl"), Kind::Fullscreen),
+    ("overlay", include_str!("../src/shaders/overlay.wgsl"), Kind::Fullscreen),
     (
         "overlay_solid",
         include_str!("../src/shaders/overlay_solid.wgsl"),
+        Kind::Fullscreen,
+    ),
+    ("cloud", include_str!("../src/shaders/cloud.wgsl"), Kind::Fullscreen),
+    (
+        "cloud_composite",
+        include_str!("../src/shaders/cloud_composite.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "cloud_noise",
+        include_str!("../src/shaders/cloud_noise.wgsl"),
+        Kind::Compute,
+    ),
+    (
+        "cloud_weather",
+        include_str!("../src/shaders/cloud_weather.wgsl"),
+        Kind::Compute,
     ),
 ];
 
@@ -38,7 +64,7 @@ fn every_wgsl_file_is_covered() {
     on_disk.sort();
     let mut covered: Vec<String> = SHADERS
         .iter()
-        .map(|(name, _)| format!("{name}.wgsl"))
+        .map(|(name, _, _)| format!("{name}.wgsl"))
         .collect();
     covered.sort();
     assert_eq!(
@@ -49,7 +75,7 @@ fn every_wgsl_file_is_covered() {
 
 #[test]
 fn every_shader_parses_and_validates() {
-    for (name, source) in SHADERS {
+    for (name, source, _) in SHADERS {
         let module = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|error| panic!("{name}.wgsl failed to parse: {error}"));
         let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
@@ -61,18 +87,33 @@ fn every_shader_parses_and_validates() {
 
 #[test]
 fn every_shader_has_the_expected_entry_points() {
-    for (name, source) in SHADERS {
+    for (name, source, kind) in SHADERS {
         let module = naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|error| panic!("{name}.wgsl failed to parse: {error}"));
-        let vertex = module
-            .entry_points
-            .iter()
-            .any(|entry| entry.name == "vs_main" && entry.stage == naga::ShaderStage::Vertex);
-        let fragment = module
-            .entry_points
-            .iter()
-            .any(|entry| entry.name == "fs_main" && entry.stage == naga::ShaderStage::Fragment);
-        assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
-        assert!(fragment, "{name}.wgsl lacks fs_main fragment entry point");
+        match kind {
+            Kind::Fullscreen => {
+                let vertex = module.entry_points.iter().any(|entry| {
+                    entry.name == "vs_main" && entry.stage == naga::ShaderStage::Vertex
+                });
+                let fragment = module.entry_points.iter().any(|entry| {
+                    entry.name == "fs_main" && entry.stage == naga::ShaderStage::Fragment
+                });
+                assert!(vertex, "{name}.wgsl lacks vs_main vertex entry point");
+                assert!(fragment, "{name}.wgsl lacks fs_main fragment entry point");
+            }
+            Kind::Compute => {
+                let compute = module.entry_points.iter().any(|entry| {
+                    entry.name == "bake" && entry.stage == naga::ShaderStage::Compute
+                });
+                assert!(compute, "{name}.wgsl lacks bake compute entry point");
+                assert!(
+                    module
+                        .entry_points
+                        .iter()
+                        .all(|entry| entry.stage == naga::ShaderStage::Compute),
+                    "{name}.wgsl must contain only compute entry points"
+                );
+            }
+        }
     }
 }
