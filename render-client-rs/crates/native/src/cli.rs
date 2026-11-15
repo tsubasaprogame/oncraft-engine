@@ -80,6 +80,16 @@ pub struct Args {
     pub hidden: bool,
     /// JSON-снапшот для `--demo`; `None` — встроенная фикстура.
     pub scene: Option<PathBuf>,
+    /// Длительность измеряемого окна после прогрева.
+    pub benchmark_seconds: Option<u64>,
+    /// Прогрев, исключаемый из статистики.
+    pub benchmark_warmup_seconds: Option<u64>,
+    /// Куда записать общий отчёт бенчмарка v1.
+    pub benchmark_report: Option<PathBuf>,
+    /// Имя сцены для отчёта; по умолчанию берётся из `--scene` или demo.
+    pub benchmark_scene: Option<String>,
+    /// Сид сцены для отчёта; 0 означает «не передан».
+    pub benchmark_seed: Option<i64>,
 }
 
 impl Default for Args {
@@ -103,6 +113,11 @@ impl Default for Args {
             demo: false,
             hidden: false,
             scene: None,
+            benchmark_seconds: None,
+            benchmark_warmup_seconds: None,
+            benchmark_report: None,
+            benchmark_scene: None,
+            benchmark_seed: None,
         }
     }
 }
@@ -156,6 +171,11 @@ Window (winit + wgpu):
   --audio-dir <DIR>        directory with combat/*.wav; default auto-detect
   --no-audio               start with the null audio engine
   --connect-seconds <N>    close the window after N seconds (sandbox checks)
+  --benchmark-seconds <N>  measure frames for N seconds after warmup
+  --warmup-seconds <N>     exclude the first N seconds from statistics
+  --benchmark-report <F>   write the common benchmark report v1 to F
+  --benchmark-scene <S>    scene name recorded in the report
+  --benchmark-seed <N>     scene seed recorded in the report
 
 Common:
   --host <HOST>            bridge host, default 127.0.0.1
@@ -221,6 +241,26 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
                 parsed.audio_dir = Some(PathBuf::from(take_value(&mut iter, &flag)?));
             }
             "--no-audio" => parsed.audio = false,
+            "--benchmark-seconds" => {
+                parsed.benchmark_seconds = Some(parse_positive(&mut iter, &flag)?);
+            }
+            "--warmup-seconds" => {
+                parsed.benchmark_warmup_seconds = Some(parse_non_negative(&mut iter, &flag)?);
+            }
+            "--benchmark-report" => {
+                parsed.benchmark_report = Some(PathBuf::from(take_value(&mut iter, &flag)?));
+            }
+            "--benchmark-scene" => {
+                parsed.benchmark_scene = Some(take_value(&mut iter, &flag)?);
+            }
+            "--benchmark-seed" => {
+                let value = take_value(&mut iter, &flag)?;
+                parsed.benchmark_seed =
+                    Some(value.parse().map_err(|_| CliError::InvalidValue {
+                        flag: flag.clone(),
+                        value,
+                    })?);
+            }
             other => return Err(CliError::UnknownFlag(other.to_string())),
         }
     }
@@ -246,6 +286,20 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
         if parsed.hidden && !parsed.demo {
             return Err(CliError::Conflict("--hidden requires --demo".to_string()));
         }
+        if parsed.benchmark_seconds.is_some() != parsed.benchmark_report.is_some() {
+            return Err(CliError::Conflict(
+                "--benchmark-seconds and --benchmark-report must be used together".to_string(),
+            ));
+        }
+        if parsed.benchmark_seconds.is_none()
+            && (parsed.benchmark_warmup_seconds.is_some()
+                || parsed.benchmark_scene.is_some()
+                || parsed.benchmark_seed.is_some())
+        {
+            return Err(CliError::Conflict(
+                "benchmark options require --benchmark-seconds".to_string(),
+            ));
+        }
         if parsed.adapter == AdapterPreference::Warp
             && !matches!(parsed.backend, NativeBackend::Auto | NativeBackend::Dx12)
         {
@@ -254,15 +308,23 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<CliAction, CliEr
             ));
         }
     } else {
-        // Аудио и адаптер существуют только в окне: headless-диагностика не
-        // открывает устройство, поэтому флаги не должны выглядеть принятыми.
+        // Аудио и окно существуют только в оконном режиме; headless-захват
+        // использует backend/adapter/scene без окна.
         for (set, flag) in [
             (parsed.audio_dir.is_some(), "--audio-dir"),
             (!parsed.audio, "--no-audio"),
-            (adapter_set, "--adapter"),
             (parsed.demo, "--demo"),
-            (parsed.scene.is_some(), "--scene"),
             (parsed.hidden, "--hidden"),
+            (parsed.benchmark_seconds.is_some(), "--benchmark-seconds"),
+            (
+                parsed.benchmark_warmup_seconds.is_some(),
+                "--warmup-seconds",
+            ),
+            (parsed.benchmark_report.is_some(), "--benchmark-report"),
+            (parsed.benchmark_scene.is_some(), "--benchmark-scene"),
+            (parsed.benchmark_seed.is_some(), "--benchmark-seed"),
+            (adapter_set, "--adapter"),
+            (parsed.scene.is_some(), "--scene"),
         ] {
             if set {
                 return Err(CliError::Conflict(format!("{flag} requires --window")));
@@ -287,6 +349,17 @@ fn parse_dimension<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Resu
             value,
         }),
     }
+}
+
+fn parse_non_negative<I: Iterator<Item = String>>(
+    iter: &mut I,
+    flag: &str,
+) -> Result<u64, CliError> {
+    let value = take_value(iter, flag)?;
+    value.parse::<u64>().map_err(|_| CliError::InvalidValue {
+        flag: flag.to_string(),
+        value,
+    })
 }
 
 fn parse_positive<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<u64, CliError> {
@@ -526,6 +599,40 @@ mod tests {
             parse_args(&["--frames", "-3"]).unwrap_err(),
             CliError::InvalidValue { .. }
         ));
+    }
+
+    #[test]
+    fn benchmark_flags_require_the_window_and_a_report() {
+        let args = run_args(&[
+            "--window",
+            "--benchmark-seconds",
+            "5",
+            "--warmup-seconds",
+            "0",
+            "--benchmark-report",
+            "report.json",
+            "--benchmark-scene",
+            "stress-2000",
+            "--benchmark-seed",
+            "0",
+        ]);
+        assert_eq!(Some(5), args.benchmark_seconds);
+        assert_eq!(Some(0), args.benchmark_warmup_seconds);
+        assert_eq!(Some(PathBuf::from("report.json")), args.benchmark_report);
+        assert_eq!(Some("stress-2000".to_string()), args.benchmark_scene);
+        assert_eq!(Some(0), args.benchmark_seed);
+
+        for items in [
+            vec!["--benchmark-seconds", "5", "--benchmark-report", "r.json"],
+            vec!["--window", "--benchmark-seconds", "5"],
+            vec!["--window", "--benchmark-report", "r.json"],
+            vec!["--window", "--warmup-seconds", "1"],
+        ] {
+            assert!(
+                matches!(parse_args(&items), Err(CliError::Conflict(_))),
+                "{items:?} must be a conflict"
+            );
+        }
     }
 
     #[test]

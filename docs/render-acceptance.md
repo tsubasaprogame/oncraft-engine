@@ -484,3 +484,68 @@ DX12, Vulkan и живое аудио в этой приёмке не участ
 
 Артефакты: `sandbox/results/` (`empty-activities.*`, `interaction-*.png`,
 `live-*.png`, `planet-meshlet-*.json`, `render-*.txt`).
+
+## Общий benchmark report v1 (2026-11-15)
+
+Оба эталонных клиента пишут `render-config/benchmark-report-v1.json`:
+LWJGL — JSON-компаньоном рядом с `frame.txt`, DX12 — флагом
+`--benchmark-report`. Недоступная метрика остаётся `null` и объясняется в
+`limitations`; поле вне схемы валидатор отвергает.
+
+Замер `stress-2000` (2000 объектов, общий генератор stress-сцены в Kotlin и
+C++), 1920×1080, vsync off, 60 секунд после прогрева:
+
+| клиент | где | frames | p50, мс | p95, мс | p99, мс | GPU p50, мс | 1% low FPS |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `reference-lwjgl` (OpenGL 3.3) | хост, RX 9070 XT | 61084 | 0.859 | 1.401 | 2.296 | 0.579 | — |
+| `reference-dx12` | Windows Sandbox, WARP | 150 | 365.776 | 503.825 | 521.798 | 364.998 | 1.916 |
+
+Сравнение `tools/render_benchmark.py` даёт ровно два неизбежных расхождения
+метаданных — `client` и `runtime`; `scene`, `seed`, `commit`, размеры кадра,
+`vsync` и `presentMode` совпадают. DX12-отчёт валиден, `gpuSamples=151`
+(реальные timestamp-сэмплы), инвариант `1077 + 923 = 2000` выполнен.
+
+**Что это не доказывает.** WARP — программный растеризатор: 2.5 FPS против
+1018 FPS на GPU не являются сравнением производительности. Отчёт DX12
+содержит limitation «программный WARP-адаптер, отчёт не является
+GPU-приёмкой». Физический DX12/Vulkan по-прежнему требует отдельного
+разрешённого прогона.
+
+Артефакты: `sandbox/results/benchmark-report.json`,
+`render-dx12/build/performance-opengl.json`;
+команда сравнения — `render-dx12/tests/performance_compare.py`.
+
+## Rust/wgpu native vertical slice и живой гейт (2026-11-15)
+
+Единый Rust-клиент (`render-client-rs`) проверен на реальном мосте и на двух
+backend-ах. Замер `demo`, 1280×720, vsync off, 30 секунд после 3 секунд
+прогрева:
+
+| клиент | где | backend | adapter | frames | p50, мс | p95, мс | 1% low FPS |
+|---|---|---|---|---:|---:|---:|---:|
+| `rust-wgpu-native` | Windows Sandbox | DX12 | Microsoft Basic Render Driver (WARP) | 1120 | 26.217 | 27.970 | 34.50 |
+
+Отчёт валиден по `render-config/benchmark-report-v1.json`: инвариант
+`15 = 7 + 8` выполнен, `stopReason=DURATION`; `gpuP50Ms`/`gpuP95Ms` равны
+`null`, потому что wgpu-путь пока не собирает timestamp-сэмплы. WARP —
+программный адаптер, поэтому 37 FPS не являются GPU-приёмкой и не
+сравниваются с физическим DX12.
+
+**Композиция backend-ов.** Один и тот же кадр снят Rust-клиентом на хосте
+(OpenGL, RX 9070 XT) и в песочнице (DX12/WARP), 1600×900: корреляция
+яркостной сетки 32×18 — `0.997`, среднее отклонение — `0.0015`. Сцена,
+камера, HUD и текст совпадают; различия raster-уровня.
+
+**Живой гейт.** `render-client-rs/tests/live_interactions.py` проходит на
+OpenGL (хост) и на DX12/WARP (песочница): посадка `L`, вход в фасилити `1`,
+диалог `J`, выбор реплики `1`, взлёт `T`. ACK читаются из очереди команд
+клиента, а не из последнего события, поэтому снапшоты их не перетирают.
+Артефакты: `target/live/` на хосте и `sandbox/results/live/` в песочнице.
+
+**Ограничение сравнения с C++-эталоном.** Захват C++ DX12 через
+`PrintWindow` в песочнице возвращает уменьшенный кадр на сером фоне даже
+после `SW_RESTORE`; поэтому визуальное сравнение с `render-dx12` в этой
+приёмке не заявляется. Числовая parity того же snapshot/scene проверена
+общим benchmark-отчётом (Task 2). Захват Rust на обоих backend-ах
+использует `capture_best`: `PrintWindow` и экранный `BitBlt`, выбирается
+кадр с большим числом цветных пикселей.

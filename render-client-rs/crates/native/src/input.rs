@@ -533,9 +533,20 @@ pub fn pick_ship(
 /// выбор по id при равном расстоянии.
 pub fn nearest_landable(state: &SnapshotState) -> Option<String> {
     let player = state.snapshot.ships.iter().find(|ship| ship.player)?;
+    let allowed = &state.snapshot.location.landable_target_ids;
     let mut best: Option<(f32, &str)> = None;
     for body in &state.snapshot.bodies {
-        if !matches!(body.kind, RenderBodyKind::Planet | RenderBodyKind::Moon) {
+        // The bridge names the real landing targets; a gas giant can have
+        // kind PLANET but still be unlandable. The kind filter is only a
+        // fallback for old snapshots without the list.
+        if !allowed.is_empty() {
+            if !allowed.iter().any(|id| id == &body.id) {
+                continue;
+            }
+        } else if !matches!(
+            body.kind,
+            RenderBodyKind::Planet | RenderBodyKind::Moon | RenderBodyKind::Station
+        ) {
             continue;
         }
         let dx = body.position.x - player.position.x;
@@ -1009,5 +1020,16 @@ mod tests {
             &mut input
         )
         .is_empty());
+    }
+    #[test]
+    fn landable_target_list_excludes_unlandable_bodies() {
+        let mut state = fixture();
+        // Jupiter is kind PLANET but the bridge does not list it as landable.
+        state.snapshot.location.landable_target_ids = vec!["earth_station".to_string()];
+        assert_eq!(
+            Some("earth_station".to_string()),
+            nearest_landable(&state),
+            "the explicit landing list must win over the nearest planet"
+        );
     }
 }

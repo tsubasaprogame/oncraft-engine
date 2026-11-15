@@ -17,6 +17,16 @@
       <SandboxFolder>C:\oncraft-results</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__PYTHON_ROOT__</HostFolder>
+      <SandboxFolder>C:\python313</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__JDK_ROOT__</HostFolder>
+      <SandboxFolder>C:\jdk21</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
   </MappedFolders>
   <LogonCommand>
     <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\oncraft-src\sandbox\run-rust-inside.ps1</Command>

@@ -9,11 +9,23 @@ $generated = Join-Path $results 'oncraft-rust-warp.current.wsb'
 [xml]$config = Get-Content -Raw -LiteralPath $template
 $sourceNode = $config.SelectSingleNode("/Configuration/MappedFolders/MappedFolder[SandboxFolder='C:\oncraft-src']/HostFolder")
 $resultsNode = $config.SelectSingleNode("/Configuration/MappedFolders/MappedFolder[SandboxFolder='C:\oncraft-results']/HostFolder")
-if ($null -eq $sourceNode -or $null -eq $resultsNode) {
-    throw 'Sandbox source/results mappings are missing.'
+$pythonNode = $config.SelectSingleNode("/Configuration/MappedFolders/MappedFolder[SandboxFolder='C:\python313']/HostFolder")
+$jdkNode = $config.SelectSingleNode("/Configuration/MappedFolders/MappedFolder[SandboxFolder='C:\jdk21']/HostFolder")
+if ($null -eq $sourceNode -or $null -eq $resultsNode -or $null -eq $pythonNode -or $null -eq $jdkNode) {
+    throw 'Sandbox source/results/python/jdk mappings are missing.'
 }
 $sourceNode.InnerText = $root
 $resultsNode.InnerText = $results
+$pythonRoot = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313'
+if (-not (Test-Path $pythonRoot)) {
+    throw "Python 3.13 is missing: $pythonRoot"
+}
+$pythonNode.InnerText = $pythonRoot
+$jdkRoot = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot' }
+if (-not (Test-Path (Join-Path $jdkRoot 'bin\java.exe'))) {
+    throw "JDK 21 is missing: $jdkRoot"
+}
+$jdkNode.InnerText = $jdkRoot
 $config.Save($generated)
 
 if ($PrepareOnly) {
@@ -33,6 +45,17 @@ if (-not (Test-Path $runtime)) {
         throw "vcruntime140.dll is missing on the host: $systemRuntime"
     }
     Copy-Item -LiteralPath $systemRuntime -Destination $runtime
+}
+# Fresh cross-backend visual reference: the same Rust client on the host GPU
+# (OpenGL) is captured before the sandbox starts. The sandbox compares its
+# DX12/WARP capture against this file, so the reference is not a stale image.
+$python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+$reference = Join-Path $results 'reference-gl-demo.png'
+& $python (Join-Path $root 'render-client-rs\tests\capture_native.py') `
+    --client rust --backend gl --scene demo --output $reference `
+    --width 1600 --height 900
+if ($LASTEXITCODE -ne 0) {
+    throw "Host OpenGL reference capture failed: $LASTEXITCODE"
 }
 $sandboxExe = Join-Path $env:WINDIR 'System32\WindowsSandbox.exe'
 if (-not (Test-Path $sandboxExe)) {

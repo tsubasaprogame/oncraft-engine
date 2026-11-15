@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! `oncraft-native` — TCP-клиент и winit-окно к `:render-bridge`.
 //!
 //! Транспорт (`bridge`), CLI и раскладка ввода (`input`) не содержат GPU-типов
@@ -10,12 +12,17 @@
 //! * `:render-lwjgl` и `render-dx12` остаются рабочими эталонами.
 
 pub mod audio;
+pub mod benchmark;
 pub mod bridge;
 pub mod cli;
 pub mod input;
 pub mod render_loop;
 pub mod window;
 
+pub use benchmark::{
+    build_report, percentile, write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder,
+    BenchmarkSnapshot, FrameCounts,
+};
 pub use bridge::{
     read_snapshot, read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary,
     NativeSession, PlayerSummary, SendError, CONNECT_TIMEOUT,

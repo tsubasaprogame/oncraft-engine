@@ -21,6 +21,7 @@
 //! подтверждений. Команды получают id с префиксом поколения, поэтому ACK
 //! старого соединения не может подтвердить команду нового.
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,7 +33,7 @@ use oncraft_client_core::commands::SubmitError;
 use oncraft_client_core::runtime::{ActionError, ClientRuntime, RuntimeEvent};
 use oncraft_client_core::{Action, SnapshotState};
 use oncraft_protocol::{
-    decode_server_line, encode_command_line, JsonLinesDecoder, RenderCommandKind,
+    decode_server_line, encode_command_line, CommandAck, JsonLinesDecoder, RenderCommandKind,
     RenderLocationKind, RenderMessageType, RenderServerMessage, RenderSnapshot, RenderWorldPhase,
 };
 
@@ -79,6 +80,9 @@ impl From<oncraft_protocol::ProtocolError> for SendError {
 struct Shared {
     runtime: Mutex<ClientRuntime>,
     last_event: Mutex<Option<RuntimeEvent>>,
+    /// ACK queue for the window title/acceptance; `last_event` can be
+    /// overwritten by the next snapshot before the frame polls it.
+    acks: Mutex<VecDeque<CommandAck>>,
     last_error: Mutex<Option<String>>,
     received: AtomicU64,
     closed: AtomicBool,
@@ -90,6 +94,7 @@ impl Shared {
         Self {
             runtime: Mutex::new(ClientRuntime::new()),
             last_event: Mutex::new(None),
+            acks: Mutex::new(VecDeque::new()),
             last_error: Mutex::new(None),
             received: AtomicU64::new(0),
             closed: AtomicBool::new(false),
@@ -251,6 +256,16 @@ impl BridgeClient {
         lock(&self.shared.last_error).clone()
     }
 
+    /// Забрать ACK конкретной команды из очереди соединения.
+    ///
+    /// `last_event` перезаписывается каждым снапшотом, поэтому подтверждение
+    /// нужно читать из очереди, а не из последнего события.
+    pub fn take_ack(&self, command_id: &str) -> Option<CommandAck> {
+        let mut acks = lock(&self.shared.acks);
+        let position = acks.iter().position(|ack| ack.command_id == command_id)?;
+        acks.remove(position)
+    }
+
     pub fn summary(&self) -> Option<BridgeSummary> {
         let runtime = lock(&self.shared.runtime);
         runtime
@@ -349,6 +364,13 @@ fn read_loop(mut stream: TcpStream, shared: Arc<Shared>) {
 }
 
 fn handle_message(shared: &Shared, message: RenderServerMessage) {
+    if let RenderServerMessage::CommandAck(ack) = &message {
+        let mut acks = lock(&shared.acks);
+        if acks.len() >= 1024 {
+            acks.pop_front();
+        }
+        acks.push_back(ack.clone());
+    }
     let event = lock(&shared.runtime).accept(message);
     *lock(&shared.last_event) = Some(event);
 }

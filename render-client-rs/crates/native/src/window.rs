@@ -25,20 +25,25 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oncraft_client_core::{
-    AudioCommand, AudioScene, OrbitCamera, PresentationModel, SnapshotState, ViewDescription,
+    AudioCommand, AudioScene, BackendCapabilities, OrbitCamera, PresentationModel, SnapshotState,
+    ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    build_overlay, hit_test, is_surface_recoverable, GlyphAtlas, NativeBackend, OverlayAction,
-    RenderError, RendererOptions, WgpuRenderer,
+    build_overlay, hit_test, is_surface_recoverable, AdapterChoice, GlyphAtlas, NativeBackend,
+    OverlayAction, RenderError, RendererOptions, WgpuRenderer,
 };
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::audio::{AudioOptions, AudioStatus, NativeAudioEngine};
+use crate::benchmark::{
+    write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder, BenchmarkSnapshot,
+    FrameCounts,
+};
 use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
 use crate::cli::{AdapterPreference, Args};
 use crate::input::{
@@ -68,6 +73,8 @@ pub struct WindowOptions {
     pub demo: Option<SnapshotState>,
     /// Не показывать окно (автоматический smoke).
     pub hidden: bool,
+    /// Замер кадров и общий отчёт бенчмарка v1.
+    pub benchmark: Option<BenchmarkOptions>,
 }
 
 impl Default for WindowOptions {
@@ -80,6 +87,7 @@ impl Default for WindowOptions {
             exit_after: None,
             demo: None,
             hidden: false,
+            benchmark: None,
         }
     }
 }
@@ -94,6 +102,7 @@ pub struct WindowSummary {
     pub received: u64,
     pub connections: u64,
     pub demo: bool,
+    pub benchmark_report: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -104,6 +113,7 @@ pub enum WindowError {
     Window(String),
     Render(RenderError),
     Demo(String),
+    Benchmark(String),
 }
 
 impl std::fmt::Display for WindowError {
@@ -113,6 +123,7 @@ impl std::fmt::Display for WindowError {
             Self::Window(detail) => write!(f, "window creation failed: {detail}"),
             Self::Render(error) => write!(f, "renderer failed: {error}"),
             Self::Demo(detail) => write!(f, "demo scene failed: {detail}"),
+            Self::Benchmark(detail) => write!(f, "benchmark failed: {detail}"),
         }
     }
 }
@@ -159,8 +170,20 @@ pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSumm
         received: app.session.received(),
         connections: app.session.generation(),
         demo: app.demo.is_some(),
+        benchmark_report: app
+            .benchmark_written
+            .as_ref()
+            .map(|path| path.display().to_string()),
         last_error: app.last_error,
     })
+}
+
+fn os_name() -> String {
+    if cfg!(windows) {
+        "Windows".to_string()
+    } else {
+        std::env::consts::OS.to_string()
+    }
 }
 
 fn print_audio_status(status: &AudioStatus) {
@@ -186,8 +209,39 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
     } else {
         None
     };
+    if let Some(state) = &demo {
+        println!(
+            "demo: ships={} bodies={} location={:?}",
+            state.snapshot.ships.len(),
+            state.snapshot.bodies.len(),
+            state.snapshot.location.kind
+        );
+    }
     let force_fallback_adapter = args.adapter == AdapterPreference::Warp
         || std::env::var("ONCRAFT_FORCE_WARP").is_ok_and(|value| value == "1");
+    let benchmark_scene = args.benchmark_scene.clone().unwrap_or_else(|| {
+        args.scene
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                if args.demo {
+                    "demo".to_string()
+                } else {
+                    "live-bridge".to_string()
+                }
+            })
+    });
+    let benchmark = args
+        .benchmark_seconds
+        .zip(args.benchmark_report.clone())
+        .map(|(seconds, report)| BenchmarkOptions {
+            report,
+            scene: benchmark_scene,
+            seed: args.benchmark_seed.unwrap_or(0),
+            warmup: Duration::from_secs(args.benchmark_warmup_seconds.unwrap_or(0)),
+            duration: Duration::from_secs(seconds),
+        });
     let options = WindowOptions {
         width: args.width,
         height: args.height,
@@ -205,6 +259,7 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
         exit_after: args.connect_seconds.map(Duration::from_secs),
         demo,
         hidden: args.hidden,
+        benchmark,
     };
     run(options, args.host.clone(), args.port)
 }
@@ -212,7 +267,9 @@ pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
 /// Встроенная сцена для `--demo`: Земля, станция, луна и корабль игрока.
 const DEMO_SCENE: &str = include_str!("../../../fixtures/demo-scene-v1.json");
 
-fn load_demo_state(path: Option<&std::path::Path>) -> Result<SnapshotState, WindowError> {
+pub(crate) fn load_demo_state(
+    path: Option<&std::path::Path>,
+) -> Result<SnapshotState, WindowError> {
     let text = match path {
         Some(path) => std::fs::read_to_string(path)
             .map_err(|error| WindowError::Demo(format!("{}: {error}", path.display())))?,
@@ -253,6 +310,9 @@ pub fn run_cli(args: &Args) -> i32 {
             );
             if let Some(error) = &summary.last_error {
                 eprintln!("last connection error: {error}");
+            }
+            if let Some(report) = &summary.benchmark_report {
+                println!("benchmark-report: {report}");
             }
             if summary.demo {
                 if summary.frames == 0 {
@@ -302,11 +362,39 @@ struct WindowApp {
     last_error: Option<String>,
     startup_error: Option<WindowError>,
     frames: u64,
+    /// Команды, отправленные в текущем соединении: id → имя для заголовка.
+    pending_acks: Vec<(String, String)>,
+    adapter: Option<AdapterChoice>,
+    benchmark: Option<BenchmarkRecorder>,
+    benchmark_written: Option<std::path::PathBuf>,
 }
 
 impl WindowApp {
     fn new(options: WindowOptions, host: String, port: u16) -> Self {
-        let deadline = options.exit_after.map(|after| Instant::now() + after);
+        let started = Instant::now();
+        let benchmark = options
+            .benchmark
+            .as_ref()
+            .map(|settings| BenchmarkRecorder::new(settings.clone(), started));
+        // A benchmark has its own stop condition. Keep a generous safety
+        // deadline so a wedged GPU path cannot leave the window forever; an
+        // explicit --connect-seconds shorter than the benchmark must not cut
+        // the measurement off.
+        let deadline = match &benchmark {
+            Some(recorder) => {
+                let minimum = recorder.options().warmup
+                    + recorder.options().duration
+                    + Duration::from_secs(30);
+                Some(
+                    options
+                        .exit_after
+                        .map(|after| started + after)
+                        .unwrap_or(started + minimum)
+                        .max(started + minimum),
+                )
+            }
+            None => options.exit_after.map(|after| started + after),
+        };
         let audio = NativeAudioEngine::new(&options.audio);
         let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
             Ok(atlas) => Some(atlas),
@@ -332,12 +420,16 @@ impl WindowApp {
             hud_atlas,
             cursor: (0.0, 0.0),
             shift: false,
-            started: Instant::now(),
+            started,
             deadline,
             last_connect_attempt: None,
             last_error: None,
             startup_error: None,
             frames: 0,
+            pending_acks: Vec::new(),
+            adapter: None,
+            benchmark,
+            benchmark_written: None,
         }
     }
 
@@ -350,6 +442,7 @@ impl WindowApp {
     /// `connect_timeout` — три секунды на loopback; при отказе окно
     /// продолжает рисовать пустую сцену и повторяет попытку позже.
     fn poll_connection(&mut self) {
+        self.poll_acks();
         if self.demo.is_some() {
             return;
         }
@@ -395,6 +488,38 @@ impl WindowApp {
         }
     }
 
+    /// Показать ACK в заголовке: автоматическая приёмка ждёт его как
+    /// подтверждение, что команда дошла до моста, а не потерялась в очереди.
+    fn poll_acks(&mut self) {
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        let mut resolved: Vec<(String, bool, Option<String>)> = Vec::new();
+        self.pending_acks
+            .retain(|(command_id, label)| match client.take_ack(command_id) {
+                Some(ack) => {
+                    resolved.push((label.clone(), ack.accepted, ack.code));
+                    false
+                }
+                None => true,
+            });
+        let Some(window) = &self.window else {
+            return;
+        };
+        let adapter = self
+            .adapter
+            .as_ref()
+            .map(|choice| choice.name.as_str())
+            .unwrap_or("unknown");
+        for (label, accepted, code) in resolved {
+            let verdict = if accepted { "ACCEPTED" } else { "REJECTED" };
+            let suffix = code.map(|code| format!(" ({code})")).unwrap_or_default();
+            window.set_title(&format!(
+                "OnCraft — Rust/wgpu — {adapter} — ACK {label}: {verdict}{suffix}"
+            ));
+        }
+    }
+
     fn live_state(&self) -> Option<oncraft_client_core::SnapshotState> {
         if let Some(demo) = &self.demo {
             return Some(demo.clone());
@@ -414,7 +539,10 @@ impl WindowApp {
         if let Some(client) = self.client.as_mut() {
             for action in actions {
                 match client.send_action(&action) {
-                    Ok(_) => sent += 1,
+                    Ok(command_id) => {
+                        self.pending_acks.push((command_id, action_label(&action)));
+                        sent += 1;
+                    }
                     Err(SendError::Io(error)) => {
                         self.last_error = Some(format!("send failed: {error}"));
                         connection_lost = true;
@@ -582,16 +710,45 @@ impl WindowApp {
 
         let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
         view.elapsed_seconds = self.started.elapsed().as_secs_f32();
-
-        let Some(renderer) = self.renderer.as_mut() else {
-            return;
+        let counts = FrameCounts {
+            submitted: frame.input_count() as u64,
+            visible: (frame.visible.len() + frame.bodies.len()) as u64,
+            culled: frame.culled as u64,
         };
-        match renderer.render_with_presentation(&frame, &view, presentation.as_ref()) {
-            Ok(_) => self.frames += 1,
+
+        let render_result = {
+            let Some(renderer) = self.renderer.as_mut() else {
+                return;
+            };
+            renderer.render_with_presentation(&frame, &view, presentation.as_ref())
+        };
+        match render_result {
+            Ok(timings) => {
+                self.frames += 1;
+                if self.frames == 1 {
+                    // Capture scripts wait for this line instead of guessing
+                    // how long WARP needs to compile shaders and present.
+                    eprintln!("window: first frame presented");
+                }
+                let gpu_ms = if timings.gpu_pass_ms.is_empty() {
+                    None
+                } else {
+                    Some(timings.gpu_pass_ms.values().sum())
+                };
+                let snapshot = self
+                    .benchmark
+                    .as_mut()
+                    .and_then(|benchmark| benchmark.on_frame(Instant::now(), gpu_ms, counts));
+                if let Some(snapshot) = snapshot {
+                    self.finish_benchmark(&snapshot, event_loop);
+                }
+            }
             Err(error) if is_surface_recoverable(&error) => {
-                if let Err(reconfigure) = renderer.reconfigure_surface() {
-                    self.startup_error = Some(reconfigure.into());
-                    event_loop.exit();
+                if let Some(renderer) = self.renderer.as_mut() {
+                    if let Err(reconfigure) = renderer.reconfigure_surface() {
+                        self.startup_error = Some(reconfigure.into());
+                        event_loop.exit();
+                    }
                 }
             }
             Err(RenderError::Occluded | RenderError::SurfaceTimeout | RenderError::ZeroSize) => {}
@@ -600,6 +757,77 @@ impl WindowApp {
                 event_loop.exit();
             }
         }
+    }
+
+    fn finish_benchmark(&mut self, snapshot: &BenchmarkSnapshot, event_loop: &ActiveEventLoop) {
+        let Some(settings) = self.options.benchmark.as_ref() else {
+            return;
+        };
+        let backend = self
+            .adapter
+            .as_ref()
+            .map(|adapter| format!("{:?}", adapter.backend).to_lowercase())
+            .unwrap_or_else(|| "unknown".to_string());
+        let gpu = self
+            .adapter
+            .as_ref()
+            .map(|adapter| adapter.name.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        let driver = self
+            .adapter
+            .as_ref()
+            .map(|adapter| adapter.driver.as_str())
+            .filter(|driver| !driver.is_empty());
+        let requested = self.options.renderer.requested_backend;
+        let requested_name = match requested {
+            NativeBackend::Auto => None,
+            NativeBackend::Dx12 => Some("dx12"),
+            NativeBackend::Vulkan => Some("vulkan"),
+            NativeBackend::Gl => Some("gl"),
+            NativeBackend::Noop => Some("noop"),
+        };
+        let fallback_used = requested_name.is_some_and(|name| name != backend);
+        let fallback_capabilities;
+        let capabilities = match &self.adapter {
+            Some(adapter) => &adapter.capabilities,
+            None => {
+                fallback_capabilities = BackendCapabilities::minimal();
+                &fallback_capabilities
+            }
+        };
+        let os = os_name();
+        let meta = BenchmarkMetadata {
+            backend: &backend,
+            requested_backend: requested,
+            scene: &settings.scene,
+            seed: settings.seed,
+            commit: env!("ONCRAFT_GIT_COMMIT"),
+            os: &os,
+            gpu: &gpu,
+            driver,
+            device_uuid: None,
+            client_width: self.size[0],
+            client_height: self.size[1],
+            render_width: self.size[0],
+            render_height: self.size[1],
+            vsync: self.options.renderer.vsync,
+            warmup_ms: settings.warmup.as_millis() as u64,
+            capabilities,
+            fallback_used,
+        };
+        match write_report(&settings.report, &meta, snapshot) {
+            Ok(()) => {
+                println!(
+                    "benchmark: wrote {} frames={} durationMs={}",
+                    settings.report.display(),
+                    snapshot.frames,
+                    snapshot.duration_ms
+                );
+                self.benchmark_written = Some(settings.report.clone());
+            }
+            Err(error) => self.startup_error = Some(WindowError::Benchmark(error)),
+        }
+        event_loop.exit();
     }
 }
 
@@ -610,7 +838,7 @@ impl ApplicationHandler for WindowApp {
         }
         let attributes = Window::default_attributes()
             .with_title("OnCraft — Rust/wgpu")
-            .with_inner_size(LogicalSize::new(self.options.width, self.options.height))
+            .with_inner_size(PhysicalSize::new(self.options.width, self.options.height))
             .with_min_inner_size(LogicalSize::new(320, 200))
             .with_visible(!self.options.hidden);
         let window = match event_loop.create_window(attributes) {
@@ -651,6 +879,7 @@ impl ApplicationHandler for WindowApp {
 
         self.size = [width, height];
         self.camera.resize(width as f32, height as f32);
+        self.adapter = Some(adapter.clone());
         self.renderer = Some(renderer);
         self.window = Some(window.clone());
         window.request_redraw();
@@ -754,6 +983,33 @@ fn buy_quantity(presentation: &PresentationModel, template_id: &str, shift: bool
 }
 
 /// winit-клавиша в независимый [`Key`].
+fn action_label(action: &oncraft_client_core::Action) -> String {
+    use oncraft_client_core::Action;
+    match action {
+        Action::StartTurn => "START_TURN",
+        Action::SetAutopilot { .. } => "SET_AUTOPILOT",
+        Action::Hyperjump { .. } => "HYPERJUMP",
+        Action::StartCombat { .. } => "START_COMBAT",
+        Action::EndCombat => "END_COMBAT",
+        Action::SetWeaponTarget { .. } => "SET_WEAPON_TARGET",
+        Action::ClearWeaponTarget { .. } => "CLEAR_WEAPON_TARGET",
+        Action::RequestLanding { .. } => "REQUEST_LANDING",
+        Action::CompleteLanding { .. } => "COMPLETE_LANDING",
+        Action::Takeoff => "TAKEOFF",
+        Action::EnterFacility { .. } => "ENTER_FACILITY",
+        Action::LeaveFacility => "LEAVE_FACILITY",
+        Action::StartHubDialogue => "START_HUB_DIALOGUE",
+        Action::ChooseDialogue { .. } => "CHOOSE_DIALOGUE",
+        Action::CloseDialogue => "CLOSE_DIALOGUE",
+        Action::AcceptActivity { .. } => "ACCEPT_ACTIVITY",
+        Action::ChooseActivity { .. } => "CHOOSE_ACTIVITY",
+        Action::TurnInActivity { .. } => "TURN_IN_ACTIVITY",
+        Action::BuyItem { .. } => "BUY_ITEM",
+        Action::SellItem { .. } => "SELL_ITEM",
+    }
+    .to_string()
+}
+
 fn key_from_code(code: KeyCode) -> Option<Key> {
     match code {
         KeyCode::Space => Some(Key::Space),

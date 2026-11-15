@@ -12,6 +12,7 @@
 #include <cwchar>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -526,6 +527,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     bool audioEnabled = true;
     bool lightTheme = false;
     std::string demoScene = "space";
+    std::filesystem::path snapshotFile;
     long long demoTick = 30;
     int stressCount = 2000;
     float cameraYaw = 0.6f;
@@ -577,6 +579,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"occlusion" ? "occlusion"
                 : value == L"disocclusion" ? "disocclusion"
                 : value == L"sky" ? "sky" : "space";
+        } else if (wcscmp(argv[index], L"--snapshot") == 0 && index + 1 < argc) {
+            demo = true;
+            snapshotFile = std::filesystem::path(argv[++index]);
         } else if (wcscmp(argv[index], L"--stress-count") == 0 && index + 1 < argc) {
             stressCount = static_cast<int>(wcstol(argv[++index], nullptr, 10));
         } else if (wcscmp(argv[index], L"--demo-tick") == 0 && index + 1 < argc) {
@@ -703,6 +708,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     if (probeSeconds > 0) return runProbe(probeSeconds, port);
     if (hidden) showCommand = SW_HIDE;
 
+    std::optional<Snapshot> fileSnapshot;
+    if (!snapshotFile.empty()) {
+        std::ifstream input(snapshotFile, std::ios::binary);
+        if (!input) {
+            fprintf(stderr, "Cannot open snapshot file: %s\n", snapshotFile.string().c_str());
+            return 2;
+        }
+        try {
+            nlohmann::json json;
+            input >> json;
+            Snapshot parsed = json.get<Snapshot>();
+            if (parsed.sequence <= 0) parsed.sequence = 1;
+            fileSnapshot = std::move(parsed);
+        } catch (const std::exception& error) {
+            fprintf(stderr, "Invalid snapshot file %s: %s\n",
+                    snapshotFile.string().c_str(), error.what());
+            return 2;
+        }
+    }
+
     const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) return 1;
     const bool uninitializeCom = SUCCEEDED(comResult);
@@ -750,7 +775,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         state.camera = &camera;
         state.input = &gameInput;
         g_state = &state;
-        Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick, stressCount) : Snapshot{};
+        Snapshot demoSnapshot = fileSnapshot ? *fileSnapshot
+            : demo ? makeDemoSnapshot(demoScene, demoTick, stressCount) : Snapshot{};
+        if (benchmarkEnabled) {
+            const Ship* demoPlayer = nullptr;
+            for (const auto& ship : demoSnapshot.ships) {
+                if (ship.player) { demoPlayer = &ship; break; }
+            }
+            fprintf(stderr,
+                    "DEMO: ships=%zu bodies=%zu player=%s at (%.1f, %.1f) "
+                    "camera_yaw=%.3f camera_distance=%.3f\n",
+                    demoSnapshot.ships.size(), demoSnapshot.bodies.size(),
+                    demoPlayer ? demoPlayer->id.c_str() : "none",
+                    demoPlayer ? demoPlayer->position.x : 0.0,
+                    demoPlayer ? demoPlayer->position.y : 0.0,
+                    camera.yaw, camera.distance);
+            std::fflush(stderr);
+        }
         gameInput.interactionState().lightTheme = lightTheme;
         gameInput.interactionState().activitiesOpen =
             demoScene == "activities" || demoScene == "activities-empty";
@@ -882,6 +923,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             lastFrameStats = renderer.render(
                 snapshot, renderTarget, camera, vsync, combat,
                 interactionModel ? &*interactionModel : nullptr, &interactionLayout);
+            if (framesRendered == 0) {
+                // Capture scripts wait for a presented frame instead of
+                // accepting the empty gray surface that exists before the
+                // first WARP present.
+                std::fprintf(stderr, "FRAME: first presented\n");
+                std::fflush(stderr);
+            }
             peakLateRestored = std::max(peakLateRestored, lastFrameStats.lateRestored);
             if (lastFrameStats.gpuLod) {
                 const std::uint32_t represented = lastFrameStats.lod0Instances +
