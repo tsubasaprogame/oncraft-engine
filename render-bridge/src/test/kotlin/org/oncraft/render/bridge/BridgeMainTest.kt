@@ -69,10 +69,21 @@ class BridgeMainTest {
     }
 
     @Test
-    fun `opt-in start places the player just above the visible planet`() {
+    fun `opt-in start keeps the reference landing-zone position by default`() {
         val session = session()
 
         startNearLandingTarget(session, "earth")
+
+        // Без clearance поведение прежнее: центр планеты внутри landing zone.
+        assertEquals(Coordinates(500, 500), session.playerShip()?.coordinates)
+        assertTrue(session.canLand("earth"))
+    }
+
+    @Test
+    fun `clearance places the player just above the visible planet`() {
+        val session = session()
+
+        startNearLandingTarget(session, "earth", clearance = 8)
 
         // Радиус 100 + зазор 8: корабль снаружи сферы, а не в её центре.
         assertEquals(Coordinates(500, 392), session.playerShip()?.coordinates)

@@ -6,17 +6,23 @@ import org.oncraft.session.api.FlightSession
 /**
  * Opt-in manual-render convenience; normal starts and saved games are unaffected.
  *
- * Телепорт ставит корабль в центр планеты (в 2D это ленд-зона), но в 3D
- * центр сферы — это внутренность планеты: корабль оказывался за текстурой
- * и не был виден. Сдвигаем его на радиус видимой сферы плюс зазор, сохраняя
- * ту же карту и возможность запросить посадку автопилотом.
+ * [clearance] = 0 сохраняет эталонное поведение: телепорт в центр планеты,
+ * то есть внутрь landing zone; на этом построен live-тест посадки.
+ * Положительный clearance сдвигает корабль на радиус видимой сферы плюс
+ * зазор — так 3D-клиент показывает корабль перед планетой, а не внутри неё.
+ * Посадка из такой точки остаётся доступной через автопилот.
  */
-internal fun startNearLandingTarget(session: FlightSession, targetId: String?) {
+internal fun startNearLandingTarget(
+    session: FlightSession,
+    targetId: String?,
+    clearance: Int = 0,
+) {
     if (targetId == null) return
     session.teleportPlayerTo(targetId).getOrThrow()
+    if (clearance <= 0) return
     val ship = session.playerShip() ?: return
     val radius = targetRadius(session, targetId) ?: return
-    val offset = radius + SURFACE_CLEARANCE
+    val offset = radius + clearance
     session.replaceState(
         session.state.withShip(
             ship.copy(
@@ -33,6 +39,3 @@ private fun targetRadius(session: FlightSession, targetId: String): Int? =
         ?: session.map.planets.firstNotNullOfOrNull { planet ->
             planet.findMoon(targetId)?.radius
         }
-
-/** Зазор над видимой сферой, в единицах карты. */
-private const val SURFACE_CLEARANCE = 8

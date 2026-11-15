@@ -413,7 +413,15 @@ struct Renderer::Impl {
         factoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
 #endif
         ComPtr<IDXGIFactory4> factory;
-        check(CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&factory)), "Create DXGI factory");
+        HRESULT factoryResult = CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&factory));
+        if (FAILED(factoryResult) && factoryFlags != 0) {
+            // The DXGI debug layer is an optional Windows component and is
+            // absent in a clean Windows Sandbox. Fall back to a normal factory
+            // instead of failing the whole client.
+            factoryFlags = 0;
+            factoryResult = CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&factory));
+        }
+        check(factoryResult, "Create DXGI factory");
         ComPtr<IDXGIFactory5> factory5;
         BOOL tearingSupported = FALSE;
         if (SUCCEEDED(factory.As(&factory5)) &&

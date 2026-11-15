@@ -35,10 +35,16 @@ def main() -> None:
     mappings = root.findall("./MappedFolders/MappedFolder")
     source = next(item for item in mappings if item.findtext("SandboxFolder") == r"C:\oncraft-src")
     results = next(item for item in mappings if item.findtext("SandboxFolder") == r"C:\oncraft-results")
+    python = next(item for item in mappings if item.findtext("SandboxFolder") == r"C:\python313")
+    jdk = next(item for item in mappings if item.findtext("SandboxFolder") == r"C:\jdk21")
     assert source.findtext("ReadOnly") == "true"
     assert results.findtext("ReadOnly") == "false"
+    assert python.findtext("ReadOnly") == "true"
+    assert jdk.findtext("ReadOnly") == "true"
     assert source.findtext("HostFolder") == str(ROOT)
     assert results.findtext("HostFolder") == str(ROOT / "sandbox" / "results")
+    assert python.findtext("HostFolder", "").endswith(r"Programs\Python\Python313")
+    assert jdk.findtext("HostFolder", "").endswith(r".jdks\ms-21.0.12.1")
 
     renderer = (ROOT / "render-dx12" / "src" / "dx" / "Renderer.cpp").read_text(encoding="utf-8")
     assert "EnumWarpAdapter" in renderer

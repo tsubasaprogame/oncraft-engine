@@ -440,3 +440,47 @@ render-dx12/build/Debug/oncraft-render-dx12.exe --probe 5
 `render-dx12/build/render-interaction.txt`. Запуск из корня проекта даёт код 2 без вывода,
 потому что файл не создаётся в нужном месте. Запускать надо из `render-dx12/build/Debug`.
 Первый же сбой без лога в консоль диагностировать нечем — это стоит починить.
+
+## DX12 baseline в Windows Sandbox на WARP (2026-11-15)
+
+Живой DX12-прогон после сбоя `dxgmms2.sys` выполнен только в Windows Sandbox:
+`<VGpu>Disable</VGpu>`, `<Networking>Disable</Networking>`, программный
+`Microsoft Basic Render Driver` (WARP). На хосте создавался только Debug-бинарь,
+D3D12 device не создавался.
+
+**Подготовка песочницы.** В профиль добавлены read-only mapping'и Python 3.13
+и JDK 21; Debug CRT (`msvcp140d`, `vcruntime140d`, `vcruntime140_1d`,
+`ucrtbased`) и `vcruntime140.dll` для Rust-клиента копируются рядом с exe
+хост-лаунчером. Мост запускается внутри гостя из `:render-bridge:installDist`,
+контент читается из read-only `C:\oncraft-src`, saves пишутся в `C:\oncraft-work`.
+
+| Проверка | Результат | Факт |
+|---|---|---|
+| CTest | **PASS** | все 11 тестов, включая presentation/audio/meshlet |
+| `capture_empty_activities.py` | **PASS** | `activities=0 choices=0 navigation=0`; `bright_text=52557`, `non_black_ratio=0.8901`; `empty-activities.png` и `.txt` |
+| `capture_interactions.py` | **PASS** | dialogue `68438`, narrow `42837`, activities `60391`, light `950743` bright pixels |
+| `live_interactions.py` | **PASS** | landing → facility → hub dialogue → choice → takeoff; sequence `1->8`; `live-dialogue.png`, `live-activities.png` |
+| `planet_meshlet_hiz_lod_stress.py` | **PASS** | `planet-meshlet-hiz-lod-report.json`, кадры near/medium/far/motion/occlusion |
+| `planet_meshlet_stress.py` | **PASS** | `planet-meshlet-stress-report.json`, indexed/meshlet/legacy/parity кадры |
+
+**Исправления, без которых гейт не проходил.**
+
+- Debug-сборка требовала `DXGI_CREATE_FACTORY_DEBUG`, а в чистой песочнице
+  DXGI debug layer отсутствует: `CreateDXGIFactory2` возвращал
+  `DXGI_ERROR_INVALID_CALL`. Теперь клиент повторяет создание фабрики без
+  debug-флага; на машинах с Graphics Tools поведение не изменилось.
+- Пустой список активностей возвращал `nullopt` и просто не рисовал экран.
+  Добавлен явный empty-state (`Задания` / `Нет активных заданий`) без choices
+  и навигации; presentation-тест сначала падал, затем прошёл.
+- `live_interactions.py` ждал клиентский `COMPLETE_LANDING` ACK, хотя мост
+  сам завершает pending docking и переходит в `PLANET`. Скрипт больше не
+  держит второй `SnapshotMonitor` во время работы клиента (мост
+  single-client) и ждёт PLANET по поведению ввода: `1` отправляется только
+  из PLANET, нажатие повторяется до `ENTER_FACILITY ACCEPTED`.
+
+**Ограничения.** WARP — софтверный растеризатор: результаты подтверждают
+корректность пайплайнов и сценариев, но не производительность. Физический
+DX12, Vulkan и живое аудио в этой приёмке не участвовали.
+
+Артефакты: `sandbox/results/` (`empty-activities.*`, `interaction-*.png`,
+`live-*.png`, `planet-meshlet-*.json`, `render-*.txt`).

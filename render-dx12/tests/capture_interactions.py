@@ -1,5 +1,6 @@
 """Capture synthetic dialogue/activity screens and require native modal layers."""
 import ctypes
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -16,6 +17,8 @@ for scene in ("dialogue", "dialogue-narrow", "activities", "activities-light"):
     REPORT.unlink(missing_ok=True)
     base_scene = "activities" if scene.startswith("activities") else "dialogue"
     arguments = [str(EXE), "--demo-scene", base_scene]
+    if os.environ.get("ONCRAFT_FORCE_WARP") == "1":
+        arguments += ["--adapter", "warp"]
     if scene == "activities-light":
         arguments.append("--light-theme")
     process = subprocess.Popen(arguments, cwd=ROOT)

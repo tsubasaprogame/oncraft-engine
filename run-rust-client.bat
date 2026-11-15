@@ -19,7 +19,7 @@ if not errorlevel 1 (
 )
 
 echo Starting OnCraft render bridge near Earth...
-start "OnCraft bridge" cmd /c "gradlew.bat :render-bridge:run -Doncraft.render.startNear=earth -Doncraft.render.combatStand=true --console=plain"
+start "OnCraft bridge" cmd /c "gradlew.bat :render-bridge:run -Doncraft.render.startNear=earth -Doncraft.render.startNearClearance=8 -Doncraft.render.combatStand=true --console=plain"
 set "STARTED_BRIDGE=1"
 
 echo Waiting for 127.0.0.1:4747 ...

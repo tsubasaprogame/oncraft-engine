@@ -326,7 +326,7 @@ Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCo
         {"market", "Торговый ряд", "MARKET", std::nullopt, std::nullopt},
         {"shipyard", "Верфь", "SHIPYARD", std::nullopt, std::nullopt},
     };
-    if (scene == "dialogue" || scene == "activities") {
+    if (scene == "dialogue" || scene == "activities" || scene == "activities-empty") {
         snapshot.location.kind = "FACILITY";
         snapshot.location.planetId = planet.id;
         snapshot.location.facilityId = "port";
@@ -373,7 +373,9 @@ Snapshot makeDemoSnapshot(const std::string& scene, long long tick, int stressCo
         patrol.canTurnIn = true;
         patrol.progress = 1;
         patrol.reward.credits = 450;
-        interaction.activities = {delivery, patrol};
+        if (scene != "activities-empty") {
+            interaction.activities = {delivery, patrol};
+        }
         snapshot.interaction = std::move(interaction);
     }
     if (scene == "planet" || scene == "planet-motion") {
@@ -536,6 +538,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                 : value == L"combat" ? "combat"
                 : value == L"dialogue" ? "dialogue"
                 : value == L"activities" ? "activities"
+                : value == L"activities-empty" ? "activities-empty"
                 : value == L"stress" ? "stress"
                 : value == L"lod-motion" ? "lod-motion"
                 : value == L"occlusion" ? "occlusion"
@@ -701,7 +704,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         g_state = &state;
         Snapshot demoSnapshot = demo ? makeDemoSnapshot(demoScene, demoTick, stressCount) : Snapshot{};
         gameInput.interactionState().lightTheme = lightTheme;
-        gameInput.interactionState().activitiesOpen = demoScene == "activities";
+        gameInput.interactionState().activitiesOpen =
+            demoScene == "activities" || demoScene == "activities-empty";
         if (demoScene == "dialogue" || demoScene == "activities") {
             gameInput.interactionState().bodyScroll = demoScene == "activities" ? 55.0f : 30.0f;
         }
@@ -860,7 +864,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             if (demo && interactionModel && framesRendered == 0) {
                 gameInput.interactionState().bodyScroll = std::min(55.0f, interactionLayout.maxBodyScroll);
             }
-            if (interactionModel && (demoScene == "dialogue" || demoScene == "activities") && framesRendered == 0) {
+            if (interactionModel &&
+                (demoScene == "dialogue" || demoScene == "activities" || demoScene == "activities-empty") &&
+                framesRendered == 0) {
                 std::filesystem::create_directories("render-dx12/build");
                 FILE* report = nullptr;
                 fopen_s(&report, "render-dx12/build/render-interaction.txt", "w");

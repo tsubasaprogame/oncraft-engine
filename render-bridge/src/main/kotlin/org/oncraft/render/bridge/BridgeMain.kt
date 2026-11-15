@@ -19,7 +19,15 @@ fun main() = runBlocking {
     val systemId = System.getProperty("oncraft.systemId") ?: galaxy.startSystemId
     val session = root.session.sessionLoader(systemId)
         ?: error("System not found: $systemId")
-    startNearLandingTarget(session, System.getProperty("oncraft.render.startNear"))
+    val startClearance = System.getProperty("oncraft.render.startNearClearance")
+        ?.toInt()
+        ?.also { require(it >= 0) { "startNearClearance must be >= 0" } }
+        ?: 0
+    startNearLandingTarget(
+        session,
+        System.getProperty("oncraft.render.startNear"),
+        startClearance,
+    )
     prepareCombatStand(session, System.getProperty("oncraft.render.combatStand").toBoolean()) {
         val instance = root.session.instanceRegistry.all()
             .filter { inst ->

@@ -18,8 +18,13 @@
       <ReadOnly>false</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\Users\User\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv</HostFolder>
-      <SandboxFolder>C:\python</SandboxFolder>
+      <HostFolder>__PYTHON_ROOT__</HostFolder>
+      <SandboxFolder>C:\python313</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__JDK_ROOT__</HostFolder>
+      <SandboxFolder>C:\jdk21</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>

@@ -254,6 +254,29 @@ void testInteractionScrollingKeysAndDisabledChoice() {
     expect(input.onKey(snapshot, Key::Enter).size() == 1, "focused enabled choice activates");
 }
 
+void testEmptyActivitiesPresentation() {
+    auto snapshot = makeSnapshot();
+    snapshot.location.kind = "FACILITY";
+    snapshot.location.facilityId = "port";
+    Interaction interaction;
+    Dialogue dialogue;
+    dialogue.sessionId = "empty-session";
+    dialogue.title = "Диспетчер";
+    dialogue.body = "Выберите задание.";
+    dialogue.choices = {{"ok", "Понятно", true}};
+    interaction.dialogue = dialogue;
+    snapshot.interaction = interaction;
+
+    GameInput input;
+    input.interactionState().activitiesOpen = true;
+    const auto model = presentInteraction(snapshot, input.interactionState());
+    expect(model.has_value(), "empty activities must render an explicit empty state");
+    expect(model->title == "Задания", "empty activities keeps the activities title");
+    expect(!model->body.empty(), "empty activities needs body text");
+    expect(model->choices.empty(), "empty activities must not invent choices");
+    expect(!model->activityNavigation, "empty activities has no navigation");
+}
+
 void testOverlayVisibility() {
     LocationModel location;
     CombatModel combat;
@@ -329,8 +352,9 @@ int main() {
         testInteractionCommandsAndTheme();
         testInteractionMouseAndScroll();
         testInteractionScrollingKeysAndDisabledChoice();
+        testEmptyActivitiesPresentation();
         testOverlayVisibility();
-        std::cout << "presentation_tests: 7 passed\n";
+        std::cout << "presentation_tests: 8 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "presentation_tests: FAIL: " << error.what() << '\n';
