@@ -41,8 +41,6 @@ object BenchmarkJsonWriter {
         stopReason: String,
         durationMs: Double,
         frames: Int,
-        ships: Int,
-        bodies: Int,
         frameP50Ms: Double?,
         frameP95Ms: Double?,
         frameP99Ms: Double?,
@@ -55,7 +53,7 @@ object BenchmarkJsonWriter {
     ) {
         val target = jsonPathFor(textReport)
         Files.createDirectories(target.parent)
-        Files.writeString(target, build(meta, stopReason, durationMs, frames, ships, bodies,
+        Files.writeString(target, build(meta, stopReason, durationMs, frames,
             frameP50Ms, frameP95Ms, frameP99Ms, renderedAverageFps, presentedAverageFps,
             gpuSamples, gpuP50Ms, gpuP95Ms, stats))
     }
@@ -73,8 +71,6 @@ object BenchmarkJsonWriter {
         stopReason: String,
         durationMs: Double,
         frames: Int,
-        ships: Int,
-        bodies: Int,
         frameP50Ms: Double?,
         frameP95Ms: Double?,
         frameP99Ms: Double?,
@@ -105,7 +101,7 @@ object BenchmarkJsonWriter {
         fields["vsync"] = meta.vsync.toString()
         fields["presentMode"] = quote(meta.presentMode)
         fields["warmupMs"] = meta.warmupMs.toString()
-        fields["durationMs"] = number(durationMs)!!
+        fields["durationMs"] = durationMs.toLong().coerceAtLeast(1L).toString()
         fields["frames"] = frames.toString()
         fields["stopReason"] = quote(stopReason)
         fields["renderedAverageFps"] = number(renderedAverageFps) ?: "null"
@@ -121,8 +117,6 @@ object BenchmarkJsonWriter {
         fields["visibleInstances"] = stats.drawnInstances.toString()
         // Инвариант конвейера: вход = видимые + отсечённые. Клиент не считает
         // отсечённые отдельно, поэтому честнее не выдумывать, а не писать вовсе.
-        fields["ships"] = ships.toString()
-        fields["bodies"] = bodies.toString()
         fields["limitations"] = meta.resolvedLimitations()
             .joinToString(", ", prefix = "[", postfix = "]") { quote(it) }
 

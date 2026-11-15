@@ -30,6 +30,34 @@
 
 namespace {
 
+std::string utf8FromWide(const wchar_t* text) {
+    if (!text || !*text) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    if (size <= 1) return {};
+    std::string out(static_cast<std::size_t>(size - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::string formatDriverVersion(const LARGE_INTEGER& version) {
+    const auto value = static_cast<unsigned long long>(version.QuadPart);
+    char buffer[64] = {};
+    std::snprintf(buffer, sizeof(buffer), "%u.%u.%u.%u",
+                  static_cast<unsigned>((value >> 48) & 0xFFFF),
+                  static_cast<unsigned>((value >> 32) & 0xFFFF),
+                  static_cast<unsigned>((value >> 16) & 0xFFFF),
+                  static_cast<unsigned>(value & 0xFFFF));
+    return buffer;
+}
+
+std::string formatLuid(const LUID& luid) {
+    char buffer[40] = {};
+    std::snprintf(buffer, sizeof(buffer), "luid-%08X-%08X",
+                  static_cast<unsigned>(luid.HighPart),
+                  static_cast<unsigned>(luid.LowPart));
+    return buffer;
+}
+
 using Microsoft::WRL::ComPtr;
 using DirectX::XMFLOAT3;
 using DirectX::XMFLOAT4X4;
@@ -209,6 +237,9 @@ struct Renderer::Impl {
     ComPtr<IDXGISwapChain3> swapChain;
     UINT swapChainFlags = 0;
     bool allowTearing = false;
+    std::string adapterName = "unknown";
+    std::string driverVersion;
+    std::string deviceUuid;
     ComPtr<ID3D12DescriptorHeap> rtvHeap;
     ComPtr<ID3D12DescriptorHeap> dsvHeap;
     ComPtr<ID3D12Resource> backBuffers[kFrameCount];
@@ -439,6 +470,42 @@ struct Renderer::Impl {
         } else {
             check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)),
                   "Create D3D12 device");
+        }
+        {
+            // Benchmark metadata: the adapter behind the device, its UMD
+            // version and a stable LUID for cross-run comparison. Asking the
+            // factory by LUID is more reliable than IDXGIDevice::GetAdapter
+            // for an explicitly created WARP device.
+            ComPtr<IDXGIAdapter1> adapter;
+            const LUID luid = device->GetAdapterLuid();
+            HRESULT enumerated = factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter));
+            if (FAILED(enumerated)) {
+                ComPtr<IDXGIDevice> dxgiDevice;
+                if (SUCCEEDED(device.As(&dxgiDevice))) {
+                    ComPtr<IDXGIAdapter> baseAdapter;
+                    if (SUCCEEDED(dxgiDevice->GetAdapter(&baseAdapter))) {
+                        baseAdapter.As(&adapter);
+                    }
+                }
+            }
+            if (adapter) {
+                DXGI_ADAPTER_DESC1 description = {};
+                if (SUCCEEDED(adapter->GetDesc1(&description))) {
+                    adapterName = utf8FromWide(description.Description);
+                    deviceUuid = formatLuid(description.AdapterLuid);
+                }
+                LARGE_INTEGER umdVersion = {};
+                if (SUCCEEDED(adapter->CheckInterfaceSupport(
+                        __uuidof(IDXGIDevice), &umdVersion))) {
+                    driverVersion = formatDriverVersion(umdVersion);
+                }
+            }
+            if (adapterName.empty() || adapterName == "unknown") {
+                std::fprintf(stderr, "ADAPTER: enum=0x%08lX luid=%08X-%08X\n",
+                             static_cast<unsigned long>(enumerated),
+                             static_cast<unsigned>(luid.HighPart),
+                             static_cast<unsigned>(luid.LowPart));
+            }
         }
         D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
         capabilities.meshShaders = SUCCEEDED(device->CheckFeatureSupport(
@@ -1106,3 +1173,7 @@ void Renderer::shutdown() {
     impl_->shutdown();
     impl_.reset();
 }
+const std::string& Renderer::adapterName() const { return impl_->adapterName; }
+const std::string& Renderer::driverVersion() const { return impl_->driverVersion; }
+const std::string& Renderer::deviceUuid() const { return impl_->deviceUuid; }
+bool Renderer::tearingAllowed() const { return impl_->allowTearing; }

@@ -1,9 +1,13 @@
 """Compare live OpenGL and DX12 clients near 1920x1080 without VSync.
 
-The window manager may reduce the DX12 client height to fit the desktop.
-OpenGL reports render-thread frame intervals for 60 seconds. DX12 has no frame
-interval recorder, so this harness measures wall time for a fixed frame count;
-its internal Renderer::render CPU timing is saved separately.
+Both clients now write the common benchmark report v1. The harness validates
+each report with ``tools/render_benchmark.py`` and compares the metrics only
+after checking that the metadata differs solely in the fields that must differ
+between the clients (``client`` and ``runtime``). A scene, seed, resolution or
+present-mode mismatch is an error, not a warning.
+
+The window manager may reduce the DX12 client height to fit the desktop, so
+the script records the real client size and rejects an unexpected one.
 """
 from __future__ import annotations
 
@@ -15,13 +19,19 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "render-dx12" / "build"
 EXE = BUILD / "Debug" / "oncraft-render-dx12.exe"
 PORT = 4765
-DX_FRAMES = 6000
+BENCHMARK_SECONDS = 60
+BENCHMARK_WARMUP_SECONDS = 5
+SCENE = "live-bridge"
+
+sys.path.insert(0, str(ROOT))
+from tools import render_benchmark as rb  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SetProcessDPIAware()
@@ -89,7 +99,7 @@ def resize_dx12_client(process: subprocess.Popen) -> tuple[int, int, float]:
         if hwnd:
             started = time.monotonic()
             user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-            user32.GetWindowLongW.restype = wintypes.DWORD
+            user32.GetWindowLongW.restype = ctypes.DWORD
             style = user32.GetWindowLongW(hwnd, -16)
             window_rect = wintypes.RECT(0, 0, 1920, 1080)
             if not user32.AdjustWindowRect(ctypes.byref(window_rect), style, False):
@@ -109,17 +119,26 @@ def resize_dx12_client(process: subprocess.Popen) -> tuple[int, int, float]:
     raise TimeoutError("DX12 window was not created")
 
 
-def parse_report(path: Path) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for token in path.read_text(encoding="utf-8").split():
-        if "=" in token:
-            key, value = token.split("=", 1)
-            result[key] = value
-    return result
+def git_commit() -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def require_report(path: Path) -> dict:
+    if not path.exists():
+        raise RuntimeError(f"benchmark report was not written: {path}")
+    return rb.validate_report(rb.load_report(path))
 
 
 environment = os.environ.copy()
 environment["JAVA_HOME"] = str(Path.home() / ".jdks" / "ms-21.0.12.1")
+commit = git_commit()
 bridge = None
 opengl = None
 dx12 = None
@@ -142,6 +161,9 @@ try:
                     f"-Doncraft.render.port={PORT}",
                     "-Doncraft.render.benchmark=true",
                     "-Doncraft.render.vsync=false",
+                    f"-Doncraft.render.scene={SCENE}",
+                    "-Doncraft.render.seed=0",
+                    f"-Doncraft.render.commit={commit}",
                     "--console=plain",
                 ],
                 cwd=ROOT,
@@ -149,47 +171,63 @@ try:
                 stdout=opengl_log,
                 stderr=subprocess.STDOUT,
             )
-            opengl.wait(timeout=100)
+            opengl.wait(timeout=180)
             if opengl.returncode != 0:
                 raise RuntimeError(f"OpenGL benchmark failed with code {opengl.returncode}")
         gl_source = ROOT / "build" / "reports" / "render" / "frame.txt"
-        gl_target = BUILD / "performance-opengl.txt"
-        shutil.copyfile(gl_source, gl_target)
-        gl_report = parse_report(gl_target)
+        shutil.copyfile(gl_source, BUILD / "performance-opengl.txt")
+        gl_json_source = ROOT / "build" / "reports" / "render" / "frame.json"
+        shutil.copyfile(gl_json_source, BUILD / "performance-opengl.json")
+        gl_report = require_report(BUILD / "performance-opengl.json")
         if gl_report.get("stopReason") != "DURATION":
-            raise AssertionError(f"unexpected OpenGL stop reason: {gl_report}")
-        print(f"OpenGL: {gl_report}", flush=True)
+            raise AssertionError(f"unexpected OpenGL stop reason: {gl_report.get('stopReason')}")
+        print(f"OpenGL: {json.dumps(gl_report, ensure_ascii=False)}", flush=True)
 
         with (BUILD / "dx12-performance.log").open("w", encoding="utf-8") as dx12_log:
             dx12 = subprocess.Popen(
-                [str(EXE), "--port", str(PORT), "--frames", str(DX_FRAMES)],
+                [
+                    str(EXE),
+                    "--port", str(PORT),
+                    "--benchmark-seconds", str(BENCHMARK_SECONDS),
+                    "--warmup-seconds", str(BENCHMARK_WARMUP_SECONDS),
+                    "--benchmark-scene", SCENE,
+                    "--benchmark-seed", "0",
+                    "--benchmark-report", str(BUILD / "performance-dx12.json"),
+                ],
                 cwd=ROOT,
                 stdout=dx12_log,
                 stderr=subprocess.STDOUT,
             )
             width, height, started = resize_dx12_client(dx12)
-            dx12.wait(timeout=150)
+            dx12.wait(timeout=240)
             elapsed = time.monotonic() - started
             if dx12.returncode != 0:
                 raise RuntimeError(f"DX12 benchmark failed with code {dx12.returncode}")
         if width != 1920 or not 1000 <= height <= 1080:
             raise AssertionError(f"unexpected DX12 client size: {width}x{height}")
-        dx_cpu = parse_report(BUILD / "render-smoke.txt")
-        dx_report = {
-            "frames": DX_FRAMES,
-            "clientWidth": width,
-            "clientHeight": height,
-            "vsync": False,
-            "wallSecondsIncludingRendererInit": round(elapsed, 3),
-            "averageWallFpsIncludingRendererInit": round(DX_FRAMES / elapsed, 3),
-            "rendererCallAverageMs": dx_cpu.get("avg_ms"),
-            "rendererCallP95Ms": dx_cpu.get("p95_ms"),
-        }
-        (BUILD / "performance-dx12.json").write_text(
-            json.dumps(dx_report, indent=2) + "\n", encoding="utf-8"
+        dx_report = require_report(BUILD / "performance-dx12.json")
+        if dx_report.get("stopReason") != "DURATION":
+            raise AssertionError(f"unexpected DX12 stop reason: {dx_report.get('stopReason')}")
+        print(f"DX12: {json.dumps(dx_report, ensure_ascii=False)}", flush=True)
+
+        # client/runtime differ by construction; everything else must match.
+        comparison = rb.compare_reports(
+            gl_report, dx_report, allow_metadata_mismatch=True,
         )
-        print(f"DX12: {dx_report}", flush=True)
-        print("performance_compare: PASS", flush=True)
+        unexpected = set(comparison["metadataMismatches"]) - {"client", "runtime"}
+        if unexpected:
+            raise AssertionError(
+                "reports are not comparable: " + ", ".join(sorted(unexpected)),
+            )
+        summary = {
+            "wallSecondsIncludingRendererInit": round(elapsed, 3),
+            "metadataMismatches": comparison["metadataMismatches"],
+            "deltas": comparison["deltas"],
+        }
+        (BUILD / "performance-dx12-summary.json").write_text(
+            json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        print(f"performance_compare: PASS {json.dumps(summary, ensure_ascii=False)}", flush=True)
 finally:
     stop_tree(dx12)
     stop_tree(opengl)

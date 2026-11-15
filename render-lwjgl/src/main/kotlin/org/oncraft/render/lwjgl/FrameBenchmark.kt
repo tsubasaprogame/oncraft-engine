@@ -109,7 +109,7 @@ class FrameBenchmark(
                 appendLine("os=${System.getProperty("os.name")} ${System.getProperty("os.version")}")
             },
         )
-        if (writeJson) writeJsonReport(elapsedNanos, ships, bodies, stopReason, stats)
+        if (writeJson) writeJsonReport(elapsedNanos, stopReason, stats)
         written = true
     }
 
@@ -121,8 +121,6 @@ class FrameBenchmark(
      */
     private fun writeJsonReport(
         elapsedNanos: Long,
-        ships: Int,
-        bodies: Int,
         stopReason: String,
         stats: RenderFrameStats,
     ) {
@@ -136,8 +134,6 @@ class FrameBenchmark(
             stopReason = stopReason,
             durationMs = elapsedNanos / 1_000_000.0,
             frames = frameTimes.size,
-            ships = ships,
-            bodies = bodies,
             frameP50Ms = p50Ms,
             frameP95Ms = p95Ms,
             frameP99Ms = p99Ms,

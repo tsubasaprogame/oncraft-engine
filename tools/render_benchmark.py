@@ -30,6 +30,13 @@ from typing import Any, Iterable, Sequence
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "render-config" / "benchmark-report-v1.json"
 
+# Схема объявляет additionalProperties: false. Без этой проверки клиент
+# дописывал в отчёт удобные ему поля (`ships`, `bodies`), схема молча
+# расходилась с реальностью, а компаратор их просто игнорировал.
+ALLOWED_FIELDS = frozenset(
+    json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["properties"],
+)
+
 REQUIRED_FIELDS = (
     "renderBenchmarkVersion",
     "client",
@@ -94,6 +101,10 @@ def validate_report(report: dict[str, Any]) -> dict[str, Any]:
     missing = [field for field in REQUIRED_FIELDS if field not in report]
     if missing:
         problems.append("нет обязательных полей: " + ", ".join(missing))
+
+    unknown = sorted(set(report) - ALLOWED_FIELDS)
+    if unknown:
+        problems.append("поля вне схемы: " + ", ".join(unknown))
 
     if report.get("renderBenchmarkVersion") != SUPPORTED_VERSION:
         problems.append(

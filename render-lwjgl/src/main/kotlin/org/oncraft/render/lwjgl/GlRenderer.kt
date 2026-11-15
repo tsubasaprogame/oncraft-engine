@@ -43,6 +43,9 @@ import org.lwjgl.opengl.GL33C.GL_ELEMENT_ARRAY_BUFFER
 import org.lwjgl.opengl.GL33C.GL_FALSE
 import org.lwjgl.opengl.GL33C.GL_FLOAT
 import org.lwjgl.opengl.GL33C.GL_FRAGMENT_SHADER
+import org.lwjgl.opengl.GL33C.GL_RENDERER
+import org.lwjgl.opengl.GL33C.GL_VERSION
+import org.lwjgl.opengl.GL33C.glGetString
 import org.lwjgl.opengl.GL33C.GL_LINK_STATUS
 import org.lwjgl.opengl.GL33C.GL_STATIC_DRAW
 import org.lwjgl.opengl.GL33C.GL_TRIANGLES
@@ -108,14 +111,8 @@ class GlRenderer(width: Int, height: Int) : Closeable {
     private var captureWritten = false
     private var previousCaptureTime = 0L
     private val captureFrameTimes = mutableListOf<Long>()
-    private val frameBenchmark = if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
-        FrameBenchmark(
-            p95LimitNanos = RenderOptions.p95LimitNanos(System.getProperty("oncraft.render.maxP95Ms")),
-        )
-    } else {
-        null
-    }
-    private val gpuFrameTimer = frameBenchmark?.let { GpuFrameTimer(LwjglGpuTimerQueries()) }
+    private var frameBenchmark: FrameBenchmark? = null
+    private var gpuFrameTimer: GpuFrameTimer? = null
     private var lastFrameStats = RenderFrameStats()
     private var closed = false
 
@@ -140,6 +137,36 @@ class GlRenderer(width: Int, height: Int) : Closeable {
             val vsync = RenderOptions.vsyncEnabled(System.getProperty("oncraft.render.vsync"))
             glfwSwapInterval(if (vsync) 1 else 0)
             GL.createCapabilities()
+            if (System.getProperty("oncraft.render.benchmark").toBoolean()) {
+                val framebufferWidth = IntArray(1)
+                val framebufferHeight = IntArray(1)
+                val windowWidth = IntArray(1)
+                val windowHeight = IntArray(1)
+                glfwGetFramebufferSize(window, framebufferWidth, framebufferHeight)
+                glfwGetWindowSize(window, windowWidth, windowHeight)
+                frameBenchmark = FrameBenchmark(
+                    p95LimitNanos = RenderOptions.p95LimitNanos(
+                        System.getProperty("oncraft.render.maxP95Ms"),
+                    ),
+                    meta = BenchmarkReportMeta(
+                        backend = "opengl33",
+                        scene = System.getProperty("oncraft.render.scene")
+                            ?: System.getProperty("oncraft.render.stress")?.let { "stress-$it" }
+                            ?: "live-bridge",
+                        seed = System.getProperty("oncraft.render.seed")?.toLongOrNull() ?: 0L,
+                        commit = System.getProperty("oncraft.render.commit") ?: "unknown",
+                        gpu = glGetString(GL_RENDERER) ?: "unknown",
+                        driver = glGetString(GL_VERSION),
+                        vsync = vsync,
+                        presentMode = if (vsync) "fifo" else "immediate",
+                        clientWidth = windowWidth[0],
+                        clientHeight = windowHeight[0],
+                        renderWidth = framebufferWidth[0],
+                        renderHeight = framebufferHeight[0],
+                    ),
+                )
+                gpuFrameTimer = GpuFrameTimer(LwjglGpuTimerQueries())
+            }
             glEnable(GL_DEPTH_TEST)
             program = createProgram("render/basic.vert")
             shipProgram = createProgram("render/instanced.vert")

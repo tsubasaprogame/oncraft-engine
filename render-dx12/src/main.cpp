@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <winternl.h>
 
 #include <algorithm>
 #include <chrono>
@@ -17,6 +18,7 @@
 #include <string>
 
 #include "audio/AudioEngine.h"
+#include "diagnostics/BenchmarkReport.h"
 #include "dx/Renderer.h"
 #include "input/GameInput.h"
 #include "net/BridgeClient.h"
@@ -53,6 +55,17 @@ std::wstring widen(const std::string& text) {
     if (size <= 0) return std::wstring(text.begin(), text.end());
     std::wstring result(static_cast<size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
+    return result;
+}
+
+std::string narrow(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string result(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        result.data(), size, nullptr, nullptr);
     return result;
 }
 
@@ -249,6 +262,23 @@ bool createWindowInstance(
 std::int64_t nowNanos() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/** Real OS build for benchmark metadata; GetVersionEx lies without a manifest. */
+std::string windowsVersionName() {
+    using RtlGetVersionFn = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto rtlGetVersion = ntdll
+        ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"))
+        : nullptr;
+    RTL_OSVERSIONINFOW info = {};
+    info.dwOSVersionInfoSize = sizeof(info);
+    if (!rtlGetVersion || rtlGetVersion(&info) != 0) return "Windows (unknown build)";
+    const char* name = info.dwBuildNumber >= 22000 ? "11" : "10";
+    char buffer[64] = {};
+    std::snprintf(buffer, sizeof(buffer), "Windows %s %lu", name,
+                  static_cast<unsigned long>(info.dwBuildNumber));
+    return buffer;
 }
 
 DirectX::XMFLOAT3 cameraTarget(const Snapshot* snapshot) {
@@ -508,6 +538,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     MeshShaderMode::Value meshShaderMode = MeshShaderMode::Auto;
     bool forceWarp = false;
     std::filesystem::path benchmarkOutput;
+    std::filesystem::path benchmarkReportPath;
+    std::string benchmarkSceneName;
+    long long benchmarkSeed = 0;
     SkyOptions skyOptions;
 
     int argc = 0;
@@ -609,6 +642,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
             benchmarkSeconds = wcstod(argv[++index], nullptr);
         } else if (wcscmp(argv[index], L"--benchmark-output") == 0 && index + 1 < argc) {
             benchmarkOutput = std::filesystem::path(argv[++index]);
+        } else if (wcscmp(argv[index], L"--benchmark-report") == 0 && index + 1 < argc) {
+            benchmarkReportPath = std::filesystem::path(argv[++index]);
+        } else if (wcscmp(argv[index], L"--benchmark-scene") == 0 && index + 1 < argc) {
+            benchmarkSceneName = narrow(argv[++index]);
+        } else if (wcscmp(argv[index], L"--benchmark-seed") == 0 && index + 1 < argc) {
+            benchmarkSeed = _wcstoi64(argv[++index], nullptr, 10);
         } else if (wcscmp(argv[index], L"--light-theme") == 0) {
             lightTheme = true;
         } else if (wcscmp(argv[index], L"--no-audio") == 0) {
@@ -651,6 +690,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     }
     const bool timedBenchmark = benchmarkSeconds > 0.0;
     const bool benchmarkEnabled = maxFrames > 0 || timedBenchmark;
+    if (!benchmarkReportPath.empty() && !benchmarkEnabled) {
+        fprintf(stderr, "--benchmark-report requires --benchmark-seconds or --frames\n");
+        return 2;
+    }
+    if (benchmarkSceneName.empty()) {
+        benchmarkSceneName = demo
+            ? (demoScene == "stress" ? "stress-" + std::to_string(stressCount) : demoScene)
+            : "live-bridge";
+    }
     if (hidden || benchmarkEnabled) vsync = false;
     if (probeSeconds > 0) return runProbe(probeSeconds, port);
     if (hidden) showCommand = SW_HIDE;
@@ -1113,6 +1161,121 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
                     lastFrameStats.meshletsOccluded, lastFrameStats.meshletRepresentation,
                     peakMeshletLateRestored, lastFrameStats.meshletFallbackReason.c_str());
                 fclose(benchmark);
+            }
+            if (!benchmarkReportPath.empty()) {
+                BenchmarkReportInput input;
+                auto& meta = input.meta;
+                meta.scene = benchmarkSceneName;
+                meta.seed = benchmarkSeed;
+                meta.commit = ONCRAFT_GIT_COMMIT;
+                meta.os = windowsVersionName();
+                meta.gpu = renderer.adapterName().empty() ? "unknown" : renderer.adapterName();
+                if (!renderer.deviceUuid().empty()) meta.deviceUuid = renderer.deviceUuid();
+                if (!renderer.driverVersion().empty()) meta.driver = renderer.driverVersion();
+                RECT clientRect = {};
+                if (GetClientRect(window, &clientRect)) {
+                    meta.clientWidth = std::max(1, static_cast<int>(clientRect.right - clientRect.left));
+                    meta.clientHeight = std::max(1, static_cast<int>(clientRect.bottom - clientRect.top));
+                }
+                meta.renderWidth = meta.clientWidth;
+                meta.renderHeight = meta.clientHeight;
+                meta.displayWidth = GetSystemMetrics(SM_CXSCREEN);
+                meta.displayHeight = GetSystemMetrics(SM_CYSCREEN);
+                meta.vsync = vsync;
+                meta.presentMode = vsync ? "fifo"
+                    : renderer.tearingAllowed() ? "immediate" : "unknown";
+                if (maxFrames > 0) meta.frameLimit = maxFrames;
+                meta.warmupMs = static_cast<long long>(warmupSeconds * 1000.0 + 0.5);
+                meta.durationMs = std::max<long long>(
+                    1, static_cast<long long>(measuredSeconds * 1000.0 + 0.5));
+                meta.frames = static_cast<int>(frameTimesMs.size());
+                meta.stopReason = "DURATION";
+                input.frameTimesMs.assign(frameTimesMs.begin(), frameTimesMs.end());
+                input.gpuTimesMs.assign(gpuTotalTimesMs.begin(), gpuTotalTimesMs.end());
+                if (!gpuTotalTimesMs.empty()) {
+                    input.passGpuMs = {
+                        {"sky", gpuSkyMs},
+                        {"early.cull", gpuEarlyCullMs},
+                        {"early.draw", gpuEarlyDrawMs},
+                        {"hiz", gpuHiZMs},
+                        {"late.cull", gpuLateCullMs},
+                        {"late.draw", gpuLateDrawMs},
+                    };
+                }
+                input.drawCalls = static_cast<int>(lastFrameStats.drawSubmissions);
+                input.submittedInstances = static_cast<int>(lastFrameStats.uploadedInstances);
+                input.visibleInstances = static_cast<int>(lastFrameStats.drawnInstances);
+                input.culledInstances = static_cast<int>(
+                    lastFrameStats.uploadedInstances >= lastFrameStats.drawnInstances
+                        ? lastFrameStats.uploadedInstances - lastFrameStats.drawnInstances : 0);
+                input.submittedPlusCulled = input.submittedInstances;
+                BenchmarkTechnology pipeline;
+                pipeline.id = "pipeline";
+                pipeline.backendAdapter = "d3d12";
+                pipeline.resolvedCapabilities = {
+                    {"computeCulling", lastFrameStats.computeCulling},
+                    {"gpu", lastFrameStats.pipeline == PipelineMode::Gpu},
+                    {"gpuLod", lastFrameStats.gpuLod},
+                    {"gpuOcclusion", lastFrameStats.gpuOcclusion},
+                    {"indirect", lastFrameStats.indexedIndirect},
+                    {"meshShaders", lastFrameStats.meshShaders},
+                    {"synchronousReadback", lastFrameStats.synchronousReadback},
+                };
+                input.technologies.push_back(pipeline);
+                BenchmarkTechnology meshShadersTechnology;
+                meshShadersTechnology.id = "mesh-shaders";
+                meshShadersTechnology.resolvedCapabilities = {
+                    {"available", lastFrameStats.meshShaders},
+                    {"used", lastFrameStats.meshShaders},
+                };
+                meshShadersTechnology.fallbackUsed =
+                    meshShaderMode == MeshShaderMode::On && !lastFrameStats.meshShaders;
+                input.technologies.push_back(meshShadersTechnology);
+                BenchmarkTechnology gpuOcclusionTechnology;
+                gpuOcclusionTechnology.id = "gpu-occlusion";
+                gpuOcclusionTechnology.resolvedCapabilities = {
+                    {"available", lastFrameStats.gpuOcclusion},
+                    {"used", lastFrameStats.gpuOcclusion},
+                };
+                gpuOcclusionTechnology.fallbackUsed = gpuOcclusion && !lastFrameStats.gpuOcclusion;
+                input.technologies.push_back(gpuOcclusionTechnology);
+                BenchmarkTechnology gpuLodTechnology;
+                gpuLodTechnology.id = "gpu-lod";
+                gpuLodTechnology.resolvedCapabilities = {
+                    {"available", lastFrameStats.gpuLod},
+                    {"used", lastFrameStats.gpuLod},
+                };
+                gpuLodTechnology.fallbackUsed = gpuLod && !lastFrameStats.gpuLod;
+                input.technologies.push_back(gpuLodTechnology);
+                input.limitations = {
+                    meta.deviceUuid
+                        ? "deviceUuid: DX12 отдаёт LUID адаптера, а не UUID"
+                        : "deviceUuid/driver: DXGI не сообщает адаптер и версию драйвера",
+                    "presentedAverageFps: клиент не отделяет present от отрисовки",
+                    "inputLatencyMs: задержка ввода не измеряется",
+                    "snapshotBytesMax/ramBytesMax/vramBytesMax: DX12 reference не собирает счётчики памяти",
+                    "assetManifestHash/resolvedQualityHash: у DX12 reference нет манифеста качества",
+                };
+                if (meta.gpu.find("Basic Render") != std::string::npos) {
+                    input.limitations.push_back(
+                        "gpu: программный WARP-адаптер, отчёт не является GPU-приёмкой");
+                }
+                if (meshShadersTechnology.fallbackUsed) {
+                    input.limitations.push_back(
+                        "mesh-shaders: запрошены, но адаптер не подтвердил tier 1");
+                }
+                if (input.frameTimesMs.size() < 2) {
+                    fprintf(stderr,
+                            "BENCHMARK REPORT: недостаточно интервалов кадров (%zu), отчёт не записан\n",
+                            input.frameTimesMs.size());
+                } else {
+                    std::string reportError;
+                    if (!writeBenchmarkReport(benchmarkReportPath.string(), input, &reportError)) {
+                        throw std::runtime_error("Cannot write benchmark report: " + reportError);
+                    }
+                    fprintf(stderr, "BENCHMARK REPORT: %s frames=%d gpu=%s\n",
+                            benchmarkReportPath.string().c_str(), meta.frames, meta.gpu.c_str());
+                }
             }
         }
     } catch (const std::exception& error) {

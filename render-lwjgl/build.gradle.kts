@@ -66,6 +66,10 @@ tasks.named<JavaExec>("run") {
     listOf(
         "oncraft.render.port",
         "oncraft.render.benchmark",
+        "oncraft.render.scene",
+        "oncraft.render.seed",
+        "oncraft.render.commit",
+        "oncraft.render.probe",
         "oncraft.render.stress",
         "oncraft.render.vsync",
         "oncraft.render.maxP95Ms",

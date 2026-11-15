@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include <DirectXMath.h>
 #ifndef NOMINMAX
@@ -47,6 +48,14 @@ public:
         const InteractionModel* interaction = nullptr,
         InteractionLayout* interactionLayout = nullptr);
     void shutdown();
+
+    /** Adapter description recorded in benchmark metadata. */
+    const std::string& adapterName() const;
+    /** UMD driver version, or an empty string when DXGI does not report it. */
+    const std::string& driverVersion() const;
+    /** Stable adapter identifier formatted for the report. */
+    const std::string& deviceUuid() const;
+    bool tearingAllowed() const;
 
 private:
     struct Impl;

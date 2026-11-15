@@ -16,6 +16,21 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+# The common benchmark report records the commit it was taken on. A checkout
+# without git metadata reports "unknown" and adds a limitation instead of a
+# fabricated SHA.
+execute_process(
+    COMMAND git rev-parse HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE ONCRAFT_GIT_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(NOT ONCRAFT_GIT_COMMIT)
+    set(ONCRAFT_GIT_COMMIT "unknown")
+endif()
+add_compile_definitions(ONCRAFT_GIT_COMMIT="${ONCRAFT_GIT_COMMIT}")
+
 # Pinned meshoptimizer v1.3 (9e1f07b159d3cb777f1c67ed31fc11fd117986f4), MIT.
 file(GLOB MESHOPTIMIZER_SOURCES CONFIGURE_DEPENDS third_party/meshoptimizer/*.cpp)
 add_library(oncraft-meshoptimizer STATIC ${MESHOPTIMIZER_SOURCES})
@@ -47,6 +62,7 @@ add_executable(oncraft-render-dx12 WIN32
     src/scene/StressScene.cpp
     src/scene/OrbitCamera.cpp
     src/scene/SnapshotInterpolator.cpp
+    src/diagnostics/BenchmarkReport.cpp
 )
 
 target_compile_definitions(oncraft-render-dx12 PRIVATE NOMINMAX)
@@ -161,4 +177,9 @@ if(BUILD_TESTING)
     )
     target_link_libraries(oncraft-dx12-meshlet-tests PRIVATE oncraft-meshoptimizer)
     add_test(NAME oncraft-dx12-meshlet-tests COMMAND oncraft-dx12-meshlet-tests)
+    add_executable(oncraft-dx12-benchmark-report-tests
+        tests/benchmark_report_tests.cpp
+        src/diagnostics/BenchmarkReport.cpp
+    )
+    add_test(NAME oncraft-dx12-benchmark-report-tests COMMAND oncraft-dx12-benchmark-report-tests)
 endif()

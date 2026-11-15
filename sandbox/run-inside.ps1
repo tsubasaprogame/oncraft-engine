@@ -45,6 +45,19 @@ try {
     $liveLog = Join-Path $results 'live-interactions.log'
     & cmd.exe /d /c "`"$python`" render-dx12\tests\live_interactions.py > `"$liveLog`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw "Live interactions failed: $LASTEXITCODE (see live-interactions.log)" }
+    # Common benchmark report v1 on WARP: real frame intervals and GPU
+    # timestamps, but explicitly not a performance acceptance (see limitations).
+    $benchmarkReport = Join-Path $work 'render-dx12\build\benchmark-report.json'
+    if (Test-Path $benchmarkReport) { Remove-Item $benchmarkReport -Force }
+    $benchmarkLog = Join-Path $results 'dx12-benchmark.log'
+    & cmd.exe /d /c "`"$work\render-dx12\build\Debug\oncraft-render-dx12.exe`" --adapter warp --demo --demo-scene stress --stress-count 2000 --hidden --borderless --no-audio --width 1920 --height 1080 --warmup-seconds 5 --benchmark-seconds 60 --benchmark-scene stress-2000 --benchmark-seed 0 --benchmark-report `"$benchmarkReport`" > `"$benchmarkLog`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "DX12 benchmark failed: $LASTEXITCODE (see dx12-benchmark.log)" }
+    if (-not (Test-Path $benchmarkReport)) { throw 'DX12 benchmark report was not written.' }
+    $report = Get-Content $benchmarkReport -Raw | ConvertFrom-Json
+    if ($report.renderBenchmarkVersion -ne 1 -or $report.backend -ne 'dx12' -or
+        $report.frames -le 0 -or $report.stopReason -ne 'DURATION') {
+        throw 'DX12 benchmark report does not satisfy the v1 contract.'
+    }
     & $python 'render-dx12\tests\planet_meshlet_hiz_lod_stress.py'
     if ($LASTEXITCODE -ne 0) { throw "WARP Hi-Z/LOD acceptance failed with exit code $LASTEXITCODE" }
     & $python 'render-dx12\tests\planet_meshlet_stress.py'

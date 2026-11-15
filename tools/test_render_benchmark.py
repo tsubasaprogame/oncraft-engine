@@ -61,6 +61,14 @@ class ValidateTest(unittest.TestCase):
             rb.validate_report(minimal_report(renderBenchmarkVersion=2))
         self.assertIn("renderBenchmarkVersion", str(ctx.exception))
 
+    def test_field_outside_schema_is_rejected(self):
+        # Клиент не должен дописывать удобные ему поля: схема — контракт,
+        # а не отправная точка для импровизации.
+        with self.assertRaises(rb.BenchmarkError) as ctx:
+            rb.validate_report(minimal_report(ships=30, bodies=4))
+        self.assertIn("поля вне схемы", str(ctx.exception))
+        self.assertIn("ships", str(ctx.exception))
+
     def test_zero_frames_is_rejected(self):
         # Отчёт без кадров выглядит успешным, но ничего не измеряет.
         with self.assertRaises(rb.BenchmarkError) as ctx:
