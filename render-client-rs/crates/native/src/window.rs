@@ -362,6 +362,9 @@ struct WindowApp {
     hud_atlas: Option<GlyphAtlas>,
     size: [u32; 2],
     cursor: (f32, f32),
+    /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
+    right_dragging: bool,
+    last_cursor_x: Option<f32>,
     /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
     shift: bool,
     started: Instant,
@@ -420,6 +423,8 @@ impl WindowApp {
         };
         Self {
             size: [options.width.max(1), options.height.max(1)],
+            right_dragging: false,
+            last_cursor_x: None,
             demo: options.demo.clone(),
             options,
             host,
@@ -925,7 +930,14 @@ impl ApplicationHandler for WindowApp {
                 self.shift = modifiers.state().shift_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = (position.x as f32, position.y as f32);
+                let x = position.x as f32;
+                if self.right_dragging {
+                    if let Some(last_x) = self.last_cursor_x {
+                        self.camera.rotate((x - last_x) * 0.01);
+                    }
+                }
+                self.last_cursor_x = Some(x);
+                self.cursor = (x, position.y as f32);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -935,12 +947,18 @@ impl ApplicationHandler for WindowApp {
                 self.zoom(lines);
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if state != ElementState::Pressed {
-                    return;
-                }
                 match button {
-                    MouseButton::Left => self.handle_click(PointerButton::Left),
-                    MouseButton::Right => self.handle_click(PointerButton::Right),
+                    // Правая кнопка — орбита камеры, как в LWJGL-эталоне.
+                    MouseButton::Right => {
+                        self.right_dragging = state == ElementState::Pressed;
+                        if self.right_dragging {
+                            self.last_cursor_x = Some(self.cursor.0);
+                            self.handle_click(PointerButton::Right);
+                        }
+                    }
+                    MouseButton::Left if state == ElementState::Pressed => {
+                        self.handle_click(PointerButton::Left);
+                    }
                     _ => {}
                 }
             }

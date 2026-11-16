@@ -162,17 +162,60 @@ pub fn sphere_mesh(segments: u32, rings: u32) -> (Vec<Vertex>, Vec<u32>) {
 /// Форма — лента от 0.78 до 1.0 радиуса; нормаль направлена вверх, чтобы
 /// кольцо не исчезало при взгляде сверху.
 pub fn ring_mesh(segments: u32) -> Vec<Vertex> {
+    annulus_mesh(segments, 0.78)
+}
+
+/// Плоский аннулус в плоскости XZ с настраиваемой шириной.
+///
+/// `inner_fraction` — внутренний радиус как доля внешнего. UV.x — доля
+/// радиуса (0 у внутреннего края, 1 у внешнего), UV.y — угол. Кольца
+/// Сатурна используют ту же геометрию, что jump points, но с более
+/// широкой лентой и радиальными полосами в шейдере.
+pub fn annulus_mesh(segments: u32, inner_fraction: f32) -> Vec<Vertex> {
     let segments = segments.max(8);
+    let inner = inner_fraction.clamp(0.01, 0.99);
     let mut vertices = Vec::with_capacity((segments * 6) as usize);
+    let mut push = |position: [f32; 3], radial: f32, angle: f32| {
+        vertices.push(Vertex {
+            position,
+            normal: [0.0, 1.0, 0.0],
+            uv: [radial, angle],
+        });
+    };
     for segment in 0..segments {
-        let a0 = segment as f32 / segments as f32 * TAU;
-        let a1 = (segment + 1) as f32 / segments as f32 * TAU;
-        let inner0 = [a0.sin() * 0.78, 0.0, a0.cos() * 0.78];
+        let t0 = segment as f32 / segments as f32;
+        let t1 = (segment + 1) as f32 / segments as f32;
+        let a0 = t0 * TAU;
+        let a1 = t1 * TAU;
+        let inner0 = [a0.sin() * inner, 0.0, a0.cos() * inner];
         let outer0 = [a0.sin(), 0.0, a0.cos()];
-        let inner1 = [a1.sin() * 0.78, 0.0, a1.cos() * 0.78];
+        let inner1 = [a1.sin() * inner, 0.0, a1.cos() * inner];
         let outer1 = [a1.sin(), 0.0, a1.cos()];
-        push_triangle(&mut vertices, inner0, outer0, outer1);
-        push_triangle(&mut vertices, inner0, outer1, inner1);
+        push(inner0, 0.0, t0);
+        push(outer0, 1.0, t0);
+        push(outer1, 1.0, t1);
+        push(inner0, 0.0, t0);
+        push(outer1, 1.0, t1);
+        push(inner1, 0.0, t1);
+    }
+    vertices
+}
+
+/// Круг орбиты как line-list в плоскости XZ: пары вершин на единичной
+/// окружности. Рисуется с `PrimitiveTopology::LineList` и инстансом,
+/// задающим центр и радиус; цвет и прозрачность — из инстанса.
+pub fn circle_line_mesh(segments: u32) -> Vec<Vertex> {
+    let segments = segments.max(8);
+    let mut vertices = Vec::with_capacity((segments * 2) as usize);
+    for segment in 0..segments {
+        for step in [segment, segment + 1] {
+            let angle = step as f32 / segments as f32 * TAU;
+            vertices.push(Vertex {
+                position: [angle.sin(), 0.0, angle.cos()],
+                normal: [0.0, 1.0, 0.0],
+                uv: [0.0, 0.0],
+            });
+        }
     }
     vertices
 }
@@ -223,6 +266,28 @@ mod tests {
             .fold(f32::MIN, f32::max);
         assert!(max_x >= 0.85, "wingtip x {max_x}");
         assert!(max_z >= 0.85, "nose z {max_z}");
+    }
+
+    #[test]
+    fn circle_line_mesh_is_a_closed_unit_ring_in_xz() {
+        let vertices = circle_line_mesh(64);
+        assert_eq!(128, vertices.len(), "две вершины на сегмент");
+        assert_eq!(0.0, vertices[0].position[1]);
+        let first = Vec3::from(vertices[0].position);
+        let last = Vec3::from(vertices[vertices.len() - 1].position);
+        assert!(
+            (first - last).length() < 1e-4,
+            "кольцо должно замыкаться: {first:?} != {last:?}"
+        );
+        for vertex in &vertices {
+            let radius = (vertex.position[0] * vertex.position[0]
+                + vertex.position[2] * vertex.position[2])
+                .sqrt();
+            assert!((radius - 1.0).abs() < 1e-5, "радиус {radius}");
+            assert_eq!(0.0, vertex.position[1], "орбита лежит в плоскости XZ");
+        }
+        // Слишком грубая окружность выглядела бы многоугольником.
+        assert_eq!(16, circle_line_mesh(1).len());
     }
 
     #[test]

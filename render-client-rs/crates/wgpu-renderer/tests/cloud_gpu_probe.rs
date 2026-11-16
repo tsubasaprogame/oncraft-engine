@@ -3,7 +3,8 @@
 //! `#[ignore]`: тест создаёт устройство, поэтому запускается вручную на
 //! хосте, где Vulkan разрешён (DX12 — только в песочнице). Он рендерит
 //! облака в offscreen-текстуру и сохраняет PPM — это единственный способ
-//! увидеть результат без окна и PrintWindow.
+//! увидеть результат без окна и PrintWindow. Кадр снимается дважды:
+//! землеподобный профиль и профиль газового гиганта (полосы, толстый слой).
 //!
 //! Запуск:
 //! `cargo test -p oncraft-wgpu-renderer --test cloud_gpu_probe -- --ignored --nocapture`
@@ -12,7 +13,7 @@ use std::path::PathBuf;
 
 use glam::Vec3;
 use oncraft_wgpu_renderer::cloud::{
-    cloud_uniform, CloudRenderer, SUN_DIRECTION,
+    cloud_uniform, CloudProfile, CloudRenderer, EARTHLIKE_CLOUDS, GAS_GIANT_CLOUDS, SUN_DIRECTION,
 };
 
 const WIDTH: u32 = 1280;
@@ -40,11 +41,15 @@ fn device() -> (wgpu::Device, wgpu::Queue) {
     .expect("Vulkan device")
 }
 
-#[test]
-#[ignore]
-fn probe_cloud_frame_offscreen() {
-    let (device, queue) = device();
-
+/// Нарисовать одно облачное тело профилем `profile` поверх «океана» и снять
+/// кадр в PPM. Возвращает число пикселей, заметно отличающихся от фона.
+fn render_profile(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    clouds: &CloudRenderer,
+    profile: &CloudProfile,
+    file_name: &str,
+) -> usize {
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("cloud-probe-target"),
         size: wgpu::Extent3d {
@@ -61,12 +66,6 @@ fn probe_cloud_frame_offscreen() {
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let clouds = CloudRenderer::new(
-        &device,
-        &queue,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        [WIDTH, HEIGHT],
-    );
     // Камера из живого кадра: фокус на корабле у Земли, yaw 0.6, distance 70.
     let camera = oncraft_client_core::CameraView {
         focus_x: 740.0,
@@ -80,14 +79,17 @@ fn probe_cloud_frame_offscreen() {
     let view_projection = camera.view_projection();
     let center = oncraft_client_core::camera::world_from_map(740.0, 500.0);
     clouds.update(
-        &queue,
+        queue,
+        0,
         &cloud_uniform(
             view_projection,
             center,
-            5.0,
+            50.0,
             eye,
             Vec3::from(SUN_DIRECTION),
             5.0,
+            profile,
+            1.0,
         ),
     );
 
@@ -116,7 +118,7 @@ fn probe_cloud_frame_offscreen() {
             ..Default::default()
         });
     }
-    clouds.encode(&mut encoder, &view);
+    clouds.encode(&mut encoder, &view, 0);
 
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cloud-probe-readback"),
@@ -162,23 +164,59 @@ fn probe_cloud_frame_offscreen() {
     readback.unmap();
 
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/parity/cloud-probe.ppm");
+        .join("../../target/parity")
+        .join(file_name);
     std::fs::create_dir_all(path.parent().unwrap()).ok();
     std::fs::write(&path, &ppm).expect("write probe image");
 
-    // Сколько пикселей заметно отличается от фона: облака должны покрыть диск.
     // Clear color (0.02, 0.05, 0.15) в линейном пространстве после sRGB-кодирования.
     let background = [39u8, 63u8, 108u8];
-    let covered = ppm[ppm.len() - (WIDTH * HEIGHT * 3) as usize..]
+    ppm[ppm.len() - (WIDTH * HEIGHT * 3) as usize..]
         .chunks_exact(3)
         .filter(|pixel| {
             (pixel[0] as i32 - background[0] as i32).abs() > 8
                 || (pixel[1] as i32 - background[1] as i32).abs() > 8
                 || (pixel[2] as i32 - background[2] as i32).abs() > 8
         })
-        .count();
-    println!("probe: covered={covered} of {}", WIDTH * HEIGHT);
+        .count()
+}
+
+#[test]
+#[ignore]
+fn probe_cloud_frame_offscreen() {
+    let (device, queue) = device();
+    let clouds = CloudRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        [WIDTH, HEIGHT],
+    );
+
     // Камера моста даёт маленький диск планеты; проверяем, что облака есть
     // и заметно отличаются от фона, а не площадь покрытия.
-    assert!(covered > 1_000, "cloud layer must cover part of the frame");
+    let earth = render_profile(
+        &device,
+        &queue,
+        &clouds,
+        &EARTHLIKE_CLOUDS,
+        "cloud-probe.ppm",
+    );
+    println!("probe earthlike: covered={earth} of {}", WIDTH * HEIGHT);
+    assert!(
+        earth > 1_000,
+        "earthlike cloud layer must cover part of the frame"
+    );
+
+    let gas = render_profile(
+        &device,
+        &queue,
+        &clouds,
+        &GAS_GIANT_CLOUDS,
+        "cloud-probe-gas.ppm",
+    );
+    println!("probe gas giant: covered={gas} of {}", WIDTH * HEIGHT);
+    assert!(
+        gas > 1_000,
+        "gas giant cloud layer must cover part of the frame"
+    );
 }

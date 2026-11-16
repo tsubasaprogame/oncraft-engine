@@ -90,6 +90,8 @@ pub struct FrameInput {
 /// Тип тела в сцене. Не зависит от протокола: рендерер получает готовый вид.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BodyKind {
+    /// Звезда системы: эмиссивная сфера с ореолом, а не Lambert-тело.
+    Star,
     Planet,
     Moon,
     Station,
@@ -100,10 +102,11 @@ impl BodyKind {
     /// Порядок отрисовки: сначала крупные тела, jump points поверх них.
     pub fn draw_order(self) -> u8 {
         match self {
-            Self::Planet => 0,
-            Self::Moon => 1,
-            Self::Station => 2,
-            Self::JumpPoint => 3,
+            Self::Star => 0,
+            Self::Planet => 1,
+            Self::Moon => 2,
+            Self::Station => 3,
+            Self::JumpPoint => 4,
         }
     }
 }
@@ -118,6 +121,12 @@ pub struct VisualBody {
     pub kind: BodyKind,
     /// Идентификатор модели из снапшота: `habitable`, `moon`, `station`.
     pub model_id: String,
+    /// Радиус орбиты в единицах карты; `None` — орбиты нет.
+    pub orbit_radius: Option<f32>,
+    /// Для луны — id планеты-родителя; `None` — центр орбиты звезда.
+    pub orbit_parent_id: Option<String>,
+    /// Центр круга орбиты в координатах карты; `None` — старый расчёт.
+    pub orbit_center: Option<(f32, f32)>,
 }
 
 /// Тело, готовое к отрисовке.
@@ -129,6 +138,12 @@ pub struct PreparedBody {
     pub radius: f32,
     pub kind: BodyKind,
     pub model_id: String,
+    /// Радиус орбиты в единицах карты; `None` — орбиты нет.
+    pub orbit_radius: Option<f32>,
+    /// Для луны — id планеты-родителя; `None` — центр орбиты звезда.
+    pub orbit_parent_id: Option<String>,
+    /// Центр круга орбиты в координатах карты; `None` — старый расчёт.
+    pub orbit_center: Option<(f32, f32)>,
 }
 
 /// Корабль, готовый к отрисовке.
@@ -233,6 +248,9 @@ pub fn prepare_frame(input: &FrameInput, camera: &CameraView) -> PreparedFrame {
             radius: body.radius,
             kind: body.kind,
             model_id: body.model_id.clone(),
+            orbit_radius: body.orbit_radius,
+            orbit_parent_id: body.orbit_parent_id.clone(),
+            orbit_center: body.orbit_center,
         });
     }
     bodies.sort_by(|a, b| {

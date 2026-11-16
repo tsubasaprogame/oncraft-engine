@@ -23,18 +23,67 @@ enum Kind {
 
 /// Имя файла, исходник и ожидаемые entry point-ы.
 const SHADERS: &[(&str, &str, Kind)] = &[
-    ("scene", include_str!("../src/shaders/scene.wgsl"), Kind::Fullscreen),
-    ("body", include_str!("../src/shaders/body.wgsl"), Kind::Fullscreen),
-    ("jump", include_str!("../src/shaders/jump.wgsl"), Kind::Fullscreen),
-    ("earth", include_str!("../src/shaders/earth.wgsl"), Kind::Fullscreen),
-    ("sky", include_str!("../src/shaders/sky.wgsl"), Kind::Fullscreen),
-    ("overlay", include_str!("../src/shaders/overlay.wgsl"), Kind::Fullscreen),
+    (
+        "scene",
+        include_str!("../src/shaders/scene.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "body",
+        include_str!("../src/shaders/body.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "jump",
+        include_str!("../src/shaders/jump.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "ring",
+        include_str!("../src/shaders/ring.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        // У звезды два пассива: `vs_main`/`fs_main` и ореол `vs_glow`/`fs_glow`.
+        "star",
+        include_str!("../src/shaders/star.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "orbit",
+        include_str!("../src/shaders/orbit.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "earth",
+        include_str!("../src/shaders/earth.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "sky",
+        include_str!("../src/shaders/sky.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "overlay",
+        include_str!("../src/shaders/overlay.wgsl"),
+        Kind::Fullscreen,
+    ),
     (
         "overlay_solid",
         include_str!("../src/shaders/overlay_solid.wgsl"),
         Kind::Fullscreen,
     ),
-    ("cloud", include_str!("../src/shaders/cloud.wgsl"), Kind::Fullscreen),
+    (
+        "cloud",
+        include_str!("../src/shaders/cloud.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "cloud2d",
+        include_str!("../src/shaders/cloud2d.wgsl"),
+        Kind::Fullscreen,
+    ),
     (
         "cloud_composite",
         include_str!("../src/shaders/cloud_composite.wgsl"),
@@ -102,9 +151,10 @@ fn every_shader_has_the_expected_entry_points() {
                 assert!(fragment, "{name}.wgsl lacks fs_main fragment entry point");
             }
             Kind::Compute => {
-                let compute = module.entry_points.iter().any(|entry| {
-                    entry.name == "bake" && entry.stage == naga::ShaderStage::Compute
-                });
+                let compute = module
+                    .entry_points
+                    .iter()
+                    .any(|entry| entry.name == "bake" && entry.stage == naga::ShaderStage::Compute);
                 assert!(compute, "{name}.wgsl lacks bake compute entry point");
                 assert!(
                     module

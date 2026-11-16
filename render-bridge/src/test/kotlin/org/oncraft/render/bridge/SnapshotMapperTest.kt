@@ -23,6 +23,7 @@ import org.oncraft.render.api.RenderWeapon
 import org.oncraft.render.api.RenderWeaponTarget
 import org.oncraft.ship.model.ShipInstance
 import org.oncraft.space.model.Moon
+import org.oncraft.space.model.Orbit
 import org.oncraft.space.model.Planet
 import org.oncraft.space.model.StarSystem
 import org.oncraft.space.model.StationLocation
@@ -33,6 +34,7 @@ import org.oncraft.tick.model.GameTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SnapshotMapperTest {
@@ -363,6 +365,134 @@ class SnapshotMapperTest {
 
         assertEquals(interaction, snapshot.interaction)
         assertEquals(null, SnapshotMapper().map(combatSession()).interaction)
+    }
+
+    @Test
+    fun `planet visual profile overrides type for the renderer`() {
+        // Юпитер и Сатурн — оба GAS_GIANT, но профили разные; без профиля
+        // рендерер получает тип в нижнем регистре, как раньше.
+        val jupiter = Planet(
+            id = "jupiter",
+            type = org.oncraft.space.model.PlanetType.GAS_GIANT,
+            modelId = "jupiter",
+            radius = 110,
+        )
+        val plain = Planet(
+            id = "mars",
+            type = org.oncraft.space.model.PlanetType.DESERT,
+            radius = 34,
+        )
+        val session = SystemSession(
+            map = StarSystem(id = "sol", planets = listOf(jupiter, plain)),
+            playerShipId = "player",
+            initialState = SystemState("sol", linkedMapOf()),
+        )
+
+        val bodies = SnapshotMapper().map(session).bodies
+
+        assertEquals("jupiter", bodies.single { it.id == "jupiter" }.modelId)
+        assertEquals("desert", bodies.single { it.id == "mars" }.modelId)
+    }
+
+    @Test
+    fun `snapshot carries the central star and orbit circles`() {
+        val earth = Planet(
+            id = "earth",
+            radius = 50,
+            orbit = Orbit(centerX = 500.0, centerY = 500.0, radius = 200.0, periodTicks = 1000),
+            moons = listOf(
+                Moon(
+                    id = "luna",
+                    radius = 8,
+                    orbit = Orbit(radius = 40.0, periodTicks = 100),
+                ),
+            ),
+        )
+        val session = SystemSession(
+            map = StarSystem(
+                id = "sol",
+                starClass = "K",
+                width = 1000,
+                height = 1000,
+                planets = listOf(earth),
+            ),
+            playerShipId = "player",
+            initialState = SystemState("sol", linkedMapOf()),
+        )
+
+        val snapshot = SnapshotMapper().map(session)
+
+        val star = assertNotNull(snapshot.star)
+        assertEquals("K", star.starClass)
+        assertEquals(RenderPoint(500f, 500f), star.position)
+        assertEquals(12f, star.radius)
+
+        val earthBody = snapshot.bodies.single { it.id == "earth" }
+        assertEquals(200f, earthBody.orbitRadius)
+        assertEquals(RenderPoint(500f, 500f), earthBody.orbitCenter)
+        assertNull(earthBody.orbitParentId)
+        val lunaBody = snapshot.bodies.single { it.id == "luna" }
+        assertEquals(40f, lunaBody.orbitRadius)
+        assertEquals("earth", lunaBody.orbitParentId)
+        // Обычная луна: круг вокруг текущей позиции планеты.
+        assertEquals(RenderPoint(700f, 500f), lunaBody.orbitCenter)
+    }
+
+    @Test
+    fun `star radius comes from content when set`() {
+        val session = SystemSession(
+            map = StarSystem(id = "sol", width = 1000, height = 1000, starRadius = 40.0),
+            playerShipId = "player",
+            initialState = SystemState("sol", linkedMapOf()),
+        )
+
+        val star = assertNotNull(SnapshotMapper().map(session).star)
+
+        assertEquals(40f, star.radius)
+    }
+
+    @Test
+    fun `binary pair draws Charon's circle around a barycenter outside Pluto`() {
+        val charon = Moon(
+            id = "charon",
+            radius = 6,
+            orbit = Orbit(radius = 100.0, periodTicks = 100, phase0 = 0.0),
+            barycenterFraction = 0.2,
+        )
+        val pluto = Planet(
+            id = "pluto",
+            radius = 12,
+            orbit = Orbit(
+                centerX = 500.0,
+                centerY = 500.0,
+                radius = 200.0,
+                periodTicks = 1000,
+                phase0 = 0.0,
+            ),
+            moons = listOf(charon),
+        )
+        val session = SystemSession(
+            map = StarSystem(id = "sol", width = 1000, height = 1000, planets = listOf(pluto)),
+            playerShipId = "player",
+            initialState = SystemState("sol", linkedMapOf()),
+        )
+
+        val bodies = SnapshotMapper().map(session).bodies
+        val plutoBody = bodies.single { it.id == "pluto" }
+        val charonBody = bodies.single { it.id == "charon" }
+
+        // tick 0: барицентр в (700, 500); Плутон качается на 20 единиц
+        // назад, Харон стоит на 80 единиц впереди него. Круг гелиоцентрической
+        // орбиты Плутона по-прежнему вокруг центра (500, 500).
+        assertEquals(RenderPoint(500f, 500f), plutoBody.orbitCenter)
+        assertEquals(680f, plutoBody.position.x)
+        assertEquals(RenderPoint(700f, 500f), charonBody.orbitCenter)
+        assertEquals(80f, charonBody.orbitRadius)
+        assertEquals(780f, charonBody.position.x)
+        assertTrue(
+            700f - plutoBody.position.x > pluto.radius,
+            "центр масс должен лежать вне Плутона",
+        )
     }
 
     private fun combatSession(): SystemSession {

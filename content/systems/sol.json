@@ -1,23 +1,63 @@
 {
   "id": "sol",
   "name": "Solar System",
-  "description": "Home system of humanity.",
+  "description": "Home system of humanity: eight planets, the Ceres belt and the Pluto-Charon pair.",
   "starClass": "G",
+  "starRadius": 86.4,
   "galaxyCoordinates": { "x": 0.0, "y": 0.0 },
-  "width": 1000,
-  "height": 1000,
+  "width": 8400,
+  "height": 8400,
   "planets": [
+    {
+      "id": "mercury",
+      "name": "Mercury",
+      "type": "ROCKY",
+      "modelId": "mercury",
+      "description": "Sun-scorched rock. Solar observatories and mining rigs hide in polar craters.",
+      "population": 25000,
+      "coordinates": { "x": 2593, "y": 2482 },
+      "radius": 14,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 315.0, "periodTicks": 2100,
+        "phase0": 0.4, "clockwise": false
+      },
+      "facilities": [
+        { "id": "mercury_spaceport", "name": "Mercury Outpost", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
+      "id": "venus",
+      "name": "Venus",
+      "type": "GREENHOUSE",
+      "modelId": "venus",
+      "description": "Runaway greenhouse under a crushing carbon-dioxide sky. Aerostat cities drift above the acid clouds.",
+      "population": 40000,
+      "coordinates": { "x": 2232, "y": 2631 },
+      "radius": 30,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 643.5, "periodTicks": 5450,
+        "phase0": 2.2, "clockwise": false
+      },
+      "facilities": [
+        { "id": "venus_spaceport", "name": "Venus Cloudport", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": []
+    },
     {
       "id": "earth",
       "name": "Earth",
       "type": "HABITABLE",
+      "modelId": "habitable",
       "description": "Homeworld of humanity.",
       "population": 8000000000,
-      "coordinates": { "x": 680, "y": 500 },
+      "coordinates": { "x": 2781, "y": 2400 },
       "radius": 50,
       "orbit": {
-        "centerX": 500.0, "centerY": 500.0,
-        "radius": 240.0, "periodTicks": 8760,
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 857.25, "periodTicks": 8760,
         "phase0": 0.0, "clockwise": false
       },
       "facilities": [
@@ -38,7 +78,7 @@
           "radius": 10,
           "orbit": {
             "centerX": 0.0, "centerY": 0.0,
-            "radius": 50.0, "periodTicks": 3240,
+            "radius": 66.0, "periodTicks": 3240,
             "phase0": 0.0, "clockwise": false
           },
           "facilities": [
@@ -51,13 +91,14 @@
       "id": "mars",
       "name": "Mars",
       "type": "DESERT",
+      "modelId": "mars",
       "description": "Red planet, partially terraformed.",
       "population": 1200000,
-      "coordinates": { "x": 709, "y": 715 },
-      "radius": 40,
+      "coordinates": { "x": 2755, "y": 2766 },
+      "radius": 34,
       "orbit": {
-        "centerX": 500.0, "centerY": 500.0,
-        "radius": 400.0, "periodTicks": 16488,
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 1147.5, "periodTicks": 16488,
         "phase0": 0.8, "clockwise": false
       },
       "facilities": [
@@ -73,7 +114,7 @@
           "population": 0,
           "radius": 5,
           "image": { "custom": "kenney_space-shooter-remastered/PNG/Meteors/meteorGrey_med1.png" },
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 30.0, "periodTicks": 1200, "phase0": 0.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 48.0, "periodTicks": 1200, "phase0": 0.0, "clockwise": false },
           "facilities": [
             { "id": "phobos_spaceport", "name": "Phobos Station", "type": "SPACEPORT", "description": "", "available": true }
           ]
@@ -86,7 +127,7 @@
           "population": 0,
           "radius": 4,
           "image": { "custom": "kenney_space-shooter-remastered/PNG/Meteors/meteorGrey_med2.png" },
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 45.0, "periodTicks": 3600, "phase0": 1.5, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 60.0, "periodTicks": 3600, "phase0": 1.5, "clockwise": false },
           "facilities": [
             { "id": "deimos_spaceport", "name": "Deimos Dock", "type": "SPACEPORT", "description": "", "available": true }
           ]
@@ -94,27 +135,49 @@
       ]
     },
     {
+      "id": "ceres",
+      "name": "Ceres",
+      "type": "ROCKY",
+      "modelId": "ceres",
+      "description": "Dwarf planet and the largest body in the asteroid belt. An ice-mining waystation.",
+      "population": 12000,
+      "coordinates": { "x": 1858, "y": 2132 },
+      "radius": 10,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 1361.25, "periodTicks": 40300,
+        "phase0": 3.6, "clockwise": false
+      },
+      "facilities": [
+        { "id": "ceres_spaceport", "name": "Ceres Mining Dock", "type": "SPACEPORT", "description": "", "available": true },
+        { "id": "ceres_market",    "name": "Belt Exchange",     "type": "MARKET",    "description": "", "available": true }
+      ],
+      "moons": []
+    },
+    {
       "id": "jupiter",
       "name": "Jupiter",
       "type": "GAS_GIANT",
-      "description": "Massive gas giant with orbital stations.",
+      "modelId": "jupiter",
+      "description": "Massive gas giant with orbital stations. Home of the Great Red Spot.",
       "population": 50000,
-      "coordinates": { "x": 164, "y": 752 },
-      "radius": 130,
+      "coordinates": { "x": 1799, "y": 2849 },
+      "radius": 110,
       "orbit": {
-        "centerX": 500.0, "centerY": 500.0,
-        "radius": 620.0, "periodTicks": 103992,
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 1687.5, "periodTicks": 103992,
         "phase0": 2.5, "clockwise": false
       },
       "facilities": [
-        { "id": "jupiter_hospital", "name": "Jupiter Medical", "type": "HOSPITAL", "description": "", "available": true }
+        { "id": "jupiter_hospital", "name": "Jupiter Medical", "type": "HOSPITAL", "description": "", "available": true },
+        { "id": "jupiter_spaceport", "name": "Jupiter Station", "type": "SPACEPORT", "description": "", "available": true }
       ],
       "moons": [
         {
           "id": "io", "name": "Io", "type": "MOON",
           "description": "Volcanic moon, constantly reshaped by tidal forces.",
           "population": 0, "radius": 10,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 75.0, "periodTicks": 900, "phase0": 0.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 128.0, "periodTicks": 900, "phase0": 0.0, "clockwise": false },
           "facilities": [
             { "id": "io_spaceport", "name": "Io Landing", "type": "SPACEPORT", "description": "", "available": true }
           ]
@@ -123,7 +186,7 @@
           "id": "europa", "name": "Europa", "type": "MOON",
           "description": "Ice-covered ocean world. Possible microbial life below the crust.",
           "population": 0, "radius": 9,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 95.0, "periodTicks": 1800, "phase0": 1.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 145.0, "periodTicks": 1800, "phase0": 1.0, "clockwise": false },
           "facilities": [
             { "id": "europa_spaceport", "name": "Europa Port", "type": "SPACEPORT", "description": "", "available": true }
           ]
@@ -132,7 +195,7 @@
           "id": "ganymede", "name": "Ganymede", "type": "MOON",
           "description": "Largest moon in the solar system. Own magnetic field.",
           "population": 0, "radius": 12,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 120.0, "periodTicks": 2400, "phase0": 2.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 165.0, "periodTicks": 2400, "phase0": 2.0, "clockwise": false },
           "facilities": [
             { "id": "ganymede_spaceport", "name": "Ganymede Dock", "type": "SPACEPORT", "description": "", "available": true }
           ]
@@ -141,9 +204,138 @@
           "id": "callisto", "name": "Callisto", "type": "MOON",
           "description": "Heavily cratered, geologically dead. Oldest surface known.",
           "population": 0, "radius": 11,
-          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 145.0, "periodTicks": 4800, "phase0": 3.0, "clockwise": false },
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 185.0, "periodTicks": 4800, "phase0": 3.0, "clockwise": false },
           "facilities": [
             { "id": "callisto_spaceport", "name": "Callisto Port", "type": "SPACEPORT", "description": "", "available": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saturn",
+      "name": "Saturn",
+      "type": "GAS_GIANT",
+      "modelId": "saturn",
+      "description": "Ringed giant. Helium-3 skimming and a ring station above the cloud tops.",
+      "population": 60000,
+      "coordinates": { "x": 2897, "y": 1464 },
+      "radius": 90,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 2385.0, "periodTicks": 258400,
+        "phase0": 5.2, "clockwise": false
+      },
+      "facilities": [
+        { "id": "saturn_spaceport", "name": "Saturn Ring Station", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "titan", "name": "Titan", "type": "MOON",
+          "description": "Thick orange nitrogen atmosphere. Methane lakes under the haze.",
+          "population": 0, "radius": 10,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 205.0, "periodTicks": 2200, "phase0": 0.6, "clockwise": false },
+          "facilities": [
+            { "id": "titan_spaceport", "name": "Titan Landing", "type": "SPACEPORT", "description": "", "available": true }
+          ]
+        },
+        {
+          "id": "rhea", "name": "Rhea", "type": "MOON",
+          "description": "Icy, cratered moon. A quiet waystation of the outer system.",
+          "population": 0, "radius": 7,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 220.0, "periodTicks": 3200, "phase0": 2.4, "clockwise": false },
+          "facilities": []
+        }
+      ]
+    },
+    {
+      "id": "uranus",
+      "name": "Uranus",
+      "type": "ICE",
+      "modelId": "uranus",
+      "description": "Tilted ice giant. Cold, quiet and rich in volatiles.",
+      "population": 8000,
+      "coordinates": { "x": 2362, "y": 3690 },
+      "radius": 55,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 2970.0, "periodTicks": 736000,
+        "phase0": 1.6, "clockwise": false
+      },
+      "facilities": [
+        { "id": "uranus_spaceport", "name": "Uranus Orbital", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "titania", "name": "Titania", "type": "MOON",
+          "description": "Largest moon of Uranus, scarred by canyons.",
+          "population": 0, "radius": 5,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 66.0, "periodTicks": 2800, "phase0": 0.3, "clockwise": false },
+          "facilities": []
+        },
+        {
+          "id": "oberon", "name": "Oberon", "type": "MOON",
+          "description": "Outer major moon of Uranus, dark and ancient.",
+          "population": 0, "radius": 5,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 76.0, "periodTicks": 3600, "phase0": 2.9, "clockwise": false },
+          "facilities": []
+        }
+      ]
+    },
+    {
+      "id": "neptune",
+      "name": "Neptune",
+      "type": "ICE",
+      "modelId": "neptune",
+      "description": "Deep-blue ice giant, the farthest giant, lashed by supersonic winds.",
+      "population": 5000,
+      "coordinates": { "x": 1355, "y": 1410 },
+      "radius": 50,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 3345.0, "periodTicks": 1445000,
+        "phase0": 3.9, "clockwise": false
+      },
+      "facilities": [
+        { "id": "neptune_spaceport", "name": "Neptune Deep Station", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "triton", "name": "Triton", "type": "MOON",
+          "description": "Retrograde capture. Nitrogen geysers over a frozen surface.",
+          "population": 0, "radius": 8,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 72.0, "periodTicks": 3000, "phase0": 1.2, "clockwise": true },
+          "facilities": [
+            { "id": "triton_spaceport", "name": "Triton Outpost", "type": "SPACEPORT", "description": "", "available": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pluto",
+      "name": "Pluto",
+      "type": "ICE",
+      "modelId": "pluto",
+      "description": "Dwarf planet at the edge of the system. Charon keeps it company in a binary dance.",
+      "population": 900,
+      "coordinates": { "x": 3388, "y": 3646 },
+      "radius": 12,
+      "orbit": {
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 3720.0, "periodTicks": 2173000,
+        "phase0": 0.9, "clockwise": false
+      },
+      "facilities": [
+        { "id": "pluto_spaceport", "name": "Pluto Outpost", "type": "SPACEPORT", "description": "", "available": true }
+      ],
+      "moons": [
+        {
+          "id": "charon", "name": "Charon", "type": "MOON",
+          "description": "Pluto's binary partner, locked face-to-face with the dwarf planet.",
+          "population": 0, "radius": 6,
+          "orbit": { "centerX": 0.0, "centerY": 0.0, "radius": 198.0, "periodTicks": 1900, "phase0": 0.5, "clockwise": false },
+          "barycenterFraction": 0.109,
+          "facilities": [
+            { "id": "charon_spaceport", "name": "Charon Dock", "type": "SPACEPORT", "description": "", "available": true }
           ]
         }
       ]
@@ -157,12 +349,12 @@
   "stations": [
     {
       "stationId": "earth_station",
-      "coordinates": { "x": 678, "y": 527 },
+      "coordinates": { "x": 2764, "y": 2513 },
       "radius": 30,
       "orbit": {
-        "centerX": 500.0, "centerY": 500.0,
-        "radius": 240.0, "periodTicks": 8760,
-        "phase0": 0.15, "clockwise": false
+        "centerX": 4200.0, "centerY": 4200.0,
+        "radius": 857.25, "periodTicks": 8760,
+        "phase0": 0.3, "clockwise": false
       }
     }
   ],

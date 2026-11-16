@@ -263,6 +263,14 @@ impl OrbitCamera {
         }
     }
 
+    /// Повернуть камеру мышью. Дельта — в радианах, как в LWJGL-эталоне:
+    /// правая кнопка + горизонтальное движение даёт `dx * 0.01`.
+    pub fn rotate(&mut self, delta: f32) {
+        if delta.is_finite() {
+            self.yaw += delta;
+        }
+    }
+
     /// Центрировать на точке — обычно на корабле игрока.
     pub fn focus_on(&mut self, x: f32, y: f32) {
         self.focus_x = x;
@@ -288,8 +296,12 @@ impl OrbitCamera {
 }
 
 /// Границы масштаба.
-pub const MIN_ZOOM: f32 = 0.05;
-pub const MAX_ZOOM: f32 = 20.0;
+///
+/// Совпадают с границами дистанции камеры. Иначе после упора колесо
+/// продолжает менять `zoom`, но кадр стоит: `distance()` уже зажат, и
+/// обратное вращение не сразу возвращает картинку — «зум перестал работать».
+pub const MIN_ZOOM: f32 = BASE_CAMERA_DISTANCE / MAX_CAMERA_DISTANCE;
+pub const MAX_ZOOM: f32 = BASE_CAMERA_DISTANCE / MIN_CAMERA_DISTANCE;
 
 #[cfg(test)]
 mod tests {
@@ -304,6 +316,17 @@ mod tests {
             view_width: 800.0,
             view_height: 600.0,
         }
+    }
+
+    #[test]
+    fn rotate_turns_the_orbit_and_ignores_non_finite_deltas() {
+        let mut orbit = OrbitCamera::default();
+        orbit.rotate(0.3);
+        assert!((orbit.yaw - 0.3).abs() < 1e-6);
+        orbit.rotate(f32::NAN);
+        assert!((orbit.yaw - 0.3).abs() < 1e-6, "NaN must not poison yaw");
+        orbit.rotate(-0.1);
+        assert!((orbit.yaw - 0.2).abs() < 1e-6);
     }
 
     #[test]
@@ -383,6 +406,27 @@ mod tests {
             before < after,
             "приближение должно уменьшать радиус отсечения"
         );
+    }
+
+    #[test]
+    fn zoom_limits_match_the_distance_range_without_a_dead_zone() {
+        let mut camera = OrbitCamera::default();
+        camera.set_zoom(MIN_ZOOM);
+        assert!(
+            (camera.view().distance() - MAX_CAMERA_DISTANCE).abs() < 1e-3,
+            "мин. зум должен давать максимальную дистанцию"
+        );
+        // Один шаг колеса назад сразу меняет кадр: упор не съедает ввод.
+        camera.set_zoom(camera.zoom * 1.1);
+        assert!(camera.view().distance() < MAX_CAMERA_DISTANCE);
+
+        camera.set_zoom(MAX_ZOOM);
+        assert!(
+            (camera.view().distance() - MIN_CAMERA_DISTANCE).abs() < 1e-3,
+            "макс. зум должен давать минимальную дистанцию"
+        );
+        camera.set_zoom(camera.zoom * 0.9);
+        assert!(camera.view().distance() > MIN_CAMERA_DISTANCE);
     }
 
     #[test]

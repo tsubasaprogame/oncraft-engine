@@ -174,6 +174,25 @@ pub struct RenderBody {
     pub position: RenderPoint,
     pub radius: f32,
     pub model_id: String,
+    /// Радиус круговой орбиты в единицах карты; `None` — орбиты нет.
+    #[serde(default)]
+    pub orbit_radius: Option<f32>,
+    /// Для луны — id планеты-родителя; `None` у планеты: центр — звезда.
+    #[serde(default)]
+    pub orbit_parent_id: Option<String>,
+    /// Центр круга орбиты в координатах карты. Для барицентрической пары
+    /// это общий центр масс, который может лежать вне планеты.
+    #[serde(default)]
+    pub orbit_center: Option<RenderPoint>,
+}
+
+/// Звезда в центре системы: класс и радиус для отрисовки источника света.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderStar {
+    pub star_class: String,
+    pub position: RenderPoint,
+    pub radius: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -368,6 +387,9 @@ pub struct RenderSnapshot {
     pub interaction: Option<RenderInteraction>,
     #[serde(default)]
     pub jump_points: Vec<RenderJumpPoint>,
+    /// Звезда системы; старые снапшоты её не содержат.
+    #[serde(default)]
+    pub star: Option<RenderStar>,
     #[serde(default = "snapshot_type")]
     pub r#type: RenderMessageType,
 }

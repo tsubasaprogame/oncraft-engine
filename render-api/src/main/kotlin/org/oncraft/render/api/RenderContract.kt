@@ -105,6 +105,33 @@ data class RenderBody(
     val position: RenderPoint,
     val radius: Float,
     val modelId: String,
+    /** Радиус круговой орбиты в единицах карты; null — орбиты нет. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orbitRadius: Float? = null,
+    /**
+     * Для луны — id планеты-родителя, вокруг которой считается орбита.
+     * null у планеты: центром орбиты служит звезда системы.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orbitParentId: String? = null,
+    /**
+     * Центр круга орбиты в координатах карты. Для планеты — центр её
+     * гелиоцентрической орбиты, для обычной луны — позиция планеты,
+     * для барицентрической пары — общий центр масс (может лежать вне
+     * планеты). null — клиент считает центр по [orbitParentId]/звезде.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orbitCenter: RenderPoint? = null,
+)
+
+/**
+ * Звезда в центре системы. Рисуется клиентом как источник света и ореол;
+ * на игровые правила не влияет.
+ */
+data class RenderStar(
+    val starClass: String,
+    val position: RenderPoint,
+    val radius: Float,
 )
 
 data class RenderJumpPoint(
@@ -220,6 +247,9 @@ data class RenderSnapshot(
     val interaction: RenderInteraction? = null,
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val jumpPoints: List<RenderJumpPoint> = emptyList(),
+    /** Звезда в центре системы; null — клиент рисует только тела. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val star: RenderStar? = null,
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 

@@ -8,6 +8,7 @@
 
 pub mod body_batch;
 pub mod cloud;
+pub mod cloud2d;
 pub mod device;
 pub mod error;
 pub mod instance_batch;
@@ -22,6 +23,8 @@ pub use body_batch::{
     as_bytes as body_bytes, pack_bodies, BodyInstance, BODY_INSTANCE_ATTRIBUTES,
     BODY_INSTANCE_BYTES, JUMP_COLOR, MOON_COLOR, PLANET_COLOR, STATION_COLOR,
 };
+pub use cloud::CloudUniform;
+pub use cloud2d::Cloud2dUniform;
 pub use device::{
     backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,
     NativeBackend, RendererOptions,
@@ -37,7 +40,6 @@ pub use overlay::{
     OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
 };
 pub use renderer::{RenderLifecycle, WgpuRenderer};
-pub use cloud::CloudUniform;
 pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
 pub use sky::SkyUniform;
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

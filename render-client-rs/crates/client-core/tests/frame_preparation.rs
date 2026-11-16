@@ -47,6 +47,7 @@ fn snapshot(sequence: i64, ships: Vec<RenderShip>) -> RenderSnapshot {
         location: Default::default(),
         interaction: None,
         jump_points: vec![],
+        star: None,
         r#type: RenderMessageType::Snapshot,
     }
 }
@@ -283,6 +284,9 @@ fn body(id: &str, x: f32, y: f32, radius: f32, kind: BodyKind) -> VisualBody {
         radius,
         kind,
         model_id: "test".to_string(),
+        orbit_radius: None,
+        orbit_parent_id: None,
+        orbit_center: None,
     }
 }
 

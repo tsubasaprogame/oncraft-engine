@@ -16,6 +16,8 @@ pub const MOON_COLOR: [f32; 4] = [0.55, 0.55, 0.62, 1.0];
 pub const STATION_COLOR: [f32; 4] = [0.65, 0.68, 0.72, 1.0];
 /// Цвет jump point (кольцо).
 pub const JUMP_COLOR: [f32; 4] = [0.42, 0.90, 1.0, 0.85];
+/// Цвет звезды по умолчанию (класс G).
+pub const STAR_COLOR: [f32; 4] = [1.0, 0.94, 0.72, 1.0];
 
 /// Один инстанс тела: центр в мире, радиус и цвет.
 #[repr(C)]
@@ -32,11 +34,42 @@ pub const BODY_INSTANCE_BYTES: usize = std::mem::size_of::<BodyInstance>();
 /// Цвет по типу тела.
 pub fn color(kind: BodyKind) -> [f32; 4] {
     match kind {
+        BodyKind::Star => STAR_COLOR,
         BodyKind::Planet => PLANET_COLOR,
         BodyKind::Moon => MOON_COLOR,
         BodyKind::Station => STATION_COLOR,
         BodyKind::JumpPoint => JUMP_COLOR,
     }
+}
+
+/// Цвет планеты по визуальному профилю (`modelId`).
+///
+/// Тип тела один — `Planet`, а планеты Солнечной системы разные: ржавый
+/// Марс, кремовая Венера, голубой Нептун. Профиль приходит из контента и
+/// не влияет на правила. `None` — оставить цвет типа.
+pub fn model_color(model_id: &str) -> Option<[f32; 4]> {
+    Some(match model_id {
+        // Классы звёзд: у звезды в modelId лежит спектральный класс.
+        "O" | "B" => [0.62, 0.74, 1.0, 1.0],
+        "A" => [0.85, 0.90, 1.0, 1.0],
+        "F" => [1.0, 0.97, 0.90, 1.0],
+        "G" => STAR_COLOR,
+        "K" => [1.0, 0.80, 0.52, 1.0],
+        "M" => [1.0, 0.62, 0.42, 1.0],
+        "mercury" => [0.55, 0.50, 0.45, 1.0],
+        "venus" | "greenhouse" => [0.92, 0.82, 0.58, 1.0],
+        "mars" | "desert" => [0.72, 0.36, 0.24, 1.0],
+        "ceres" => [0.48, 0.44, 0.40, 1.0],
+        "jupiter" | "gas_giant" => [0.78, 0.66, 0.50, 1.0],
+        "saturn" => [0.85, 0.77, 0.58, 1.0],
+        "uranus" | "ice" => [0.55, 0.78, 0.82, 1.0],
+        "neptune" => [0.30, 0.45, 0.80, 1.0],
+        "pluto" => [0.65, 0.60, 0.55, 1.0],
+        "ocean" => [0.25, 0.45, 0.75, 1.0],
+        "rocky" => [0.55, 0.50, 0.45, 1.0],
+        "lava" => [0.45, 0.22, 0.18, 1.0],
+        _ => return None,
+    })
 }
 
 /// Минимальный радиус в мире: иначе далёкая луна исчезает в пиксель.
@@ -48,7 +81,7 @@ pub fn pack_body(body: &PreparedBody) -> BodyInstance {
     BodyInstance {
         center: [center.x, center.y, center.z],
         radius: (body.radius * MAP_TO_WORLD).max(MIN_BODY_RADIUS),
-        color: color(body.kind),
+        color: model_color(&body.model_id).unwrap_or_else(|| color(body.kind)),
     }
 }
 
@@ -93,6 +126,9 @@ mod tests {
             radius,
             kind,
             model_id: "test".to_string(),
+            orbit_radius: None,
+            orbit_parent_id: None,
+            orbit_center: None,
         }
     }
 
@@ -127,5 +163,37 @@ mod tests {
     fn bytes_match_the_instance_array() {
         let instances = pack_bodies(&[body("earth", 0.0, 0.0, 20.0, BodyKind::Planet)]);
         assert_eq!(BODY_INSTANCE_BYTES, as_bytes(&instances).len());
+    }
+
+    #[test]
+    fn star_spectral_classes_get_their_own_colors() {
+        // Класс G — цвет звезды по умолчанию, без профиля.
+        assert_eq!(Some(STAR_COLOR), model_color("G"));
+        assert_eq!(STAR_COLOR, color(BodyKind::Star));
+        let mut sun = body("sun", 0.0, 0.0, 90.0, BodyKind::Star);
+        sun.model_id = "G".to_string();
+        assert_eq!(STAR_COLOR, pack_body(&sun).color);
+        // Горячие звёзды синее, холодные краснее.
+        let blue = model_color("B").unwrap();
+        let red = model_color("M").unwrap();
+        assert!(blue[2] > blue[0]);
+        assert!(red[0] > red[2]);
+    }
+
+    #[test]
+    fn solar_system_profiles_give_planets_their_own_colors() {
+        let mut mars = body("mars", 0.0, 0.0, 34.0, BodyKind::Planet);
+        mars.model_id = "mars".to_string();
+        let mut neptune = body("neptune", 0.0, 0.0, 50.0, BodyKind::Planet);
+        neptune.model_id = "neptune".to_string();
+        let packed = pack_bodies(&[mars, neptune]);
+        assert_eq!(model_color("mars"), Some(packed[0].color));
+        assert_eq!(model_color("neptune"), Some(packed[1].color));
+        assert_ne!(packed[0].color, packed[1].color);
+        // Неизвестный профиль остаётся с цветом типа.
+        let plain = body("rock", 0.0, 0.0, 10.0, BodyKind::Planet);
+        assert_eq!(PLANET_COLOR, pack_body(&plain).color);
+        // Луны не перекрашиваются профилем планеты.
+        assert_eq!(None, model_color("moon"));
     }
 }

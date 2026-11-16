@@ -48,6 +48,24 @@ pub fn visual_bodies(state: &SnapshotState) -> Vec<VisualBody> {
             RenderBodyKind::Station => BodyKind::Station,
         },
         model_id: body.model_id.clone(),
+        orbit_radius: body.orbit_radius,
+        orbit_parent_id: body.orbit_parent_id.clone(),
+        orbit_center: body
+            .orbit_center
+            .as_ref()
+            .map(|center| (center.x, center.y)),
+    });
+    // Звезда системы: эмиссивная сфера в центре карты.
+    let star = state.snapshot.star.iter().map(|star| VisualBody {
+        id: "star".to_string(),
+        position_x: star.position.x,
+        position_y: star.position.y,
+        radius: star.radius,
+        kind: BodyKind::Star,
+        model_id: star.star_class.clone(),
+        orbit_radius: None,
+        orbit_parent_id: None,
+        orbit_center: None,
     });
     let jumps = state.snapshot.jump_points.iter().map(|jump| VisualBody {
         id: jump.id.clone(),
@@ -56,8 +74,11 @@ pub fn visual_bodies(state: &SnapshotState) -> Vec<VisualBody> {
         radius: jump.radius,
         kind: BodyKind::JumpPoint,
         model_id: "jump-point".to_string(),
+        orbit_radius: None,
+        orbit_parent_id: None,
+        orbit_center: None,
     });
-    bodies.chain(jumps).collect()
+    bodies.chain(star).chain(jumps).collect()
 }
 
 /// Камера, сфокусированная на корабле игрока.

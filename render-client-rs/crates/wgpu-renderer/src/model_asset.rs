@@ -290,6 +290,29 @@ mod tests {
     }
 
     #[test]
+    fn earth_mesh_is_a_unit_sphere() {
+        let models = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../render-lwjgl/src/main/resources/models");
+        if !models.is_dir() {
+            return;
+        }
+        let earth = load_earth(&models).unwrap();
+        let max_radius = earth
+            .model
+            .vertices
+            .iter()
+            .map(|vertex| {
+                let [x, y, z] = vertex.position;
+                (x * x + y * y + z * z).sqrt()
+            })
+            .fold(0.0f32, f32::max);
+        assert!(
+            (max_radius - 1.0).abs() < 0.01,
+            "earth mesh radius {max_radius}; instance radius must stay in world units"
+        );
+    }
+
+    #[test]
     fn load_earth_reads_the_reference_package() {
         let models = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../render-lwjgl/src/main/resources/models");
@@ -334,7 +357,10 @@ mod tests {
         let textures = load_layered_sky(&directory);
         for (name, texture) in SKY_TEXTURE_FILES.iter().zip(textures) {
             let texture = texture.unwrap_or_else(|| panic!("{name} must decode"));
-            assert_eq!(texture.width * texture.height * 4, texture.rgba.len() as u32);
+            assert_eq!(
+                texture.width * texture.height * 4,
+                texture.rgba.len() as u32
+            );
         }
     }
 }

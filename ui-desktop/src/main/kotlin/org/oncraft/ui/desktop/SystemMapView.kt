@@ -716,6 +716,7 @@ fun SystemMapView(
                     org.oncraft.space.model.PlanetType.OCEAN -> Color(0xFF4FC3F7)
                     org.oncraft.space.model.PlanetType.ROCKY -> Color(0xFFBCAAA4)
                     org.oncraft.space.model.PlanetType.GAS_GIANT -> Color(0xFFCE93D8)
+                    org.oncraft.space.model.PlanetType.GREENHOUSE -> Color(0xFFFFF59D)
                     org.oncraft.space.model.PlanetType.MOON -> Color(0xFF9E9E9E)
                 }
                 drawCircle(

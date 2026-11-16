@@ -31,6 +31,9 @@ fn body(id: &str, x: f32, y: f32, radius: f32, kind: BodyKind) -> PreparedBody {
         radius,
         kind,
         model_id: "test".to_string(),
+        orbit_radius: None,
+        orbit_parent_id: None,
+        orbit_center: None,
     }
 }
 
@@ -176,6 +179,9 @@ fn noop_renderer_draws_the_imported_earth_model() {
             radius: 100.0,
             kind: BodyKind::Planet,
             model_id: "habitable".to_string(),
+            orbit_radius: None,
+            orbit_parent_id: None,
+            orbit_center: None,
         }],
         culled: 0,
     };
@@ -201,7 +207,10 @@ fn noop_renderer_draws_the_layered_sky_with_real_atlases() {
 
     // Первый кадр проверяет мип-цепи, восемь привязок неба и живой WGSL.
     renderer
-        .render(&frame(vec![ship("player", 0.0, 0.0, true)]), &view(640, 360))
+        .render(
+            &frame(vec![ship("player", 0.0, 0.0, true)]),
+            &view(640, 360),
+        )
         .expect("frame with layered sky atlases");
 }
 

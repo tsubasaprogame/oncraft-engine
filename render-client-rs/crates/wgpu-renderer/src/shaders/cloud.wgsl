@@ -1,14 +1,20 @@
-//! Объёмные облака Земли: построчный порт `cloud.frag` из LWJGL-эталона.
+//! Объёмные облака планет: построчный порт `cloud.frag` из LWJGL-эталона,
+//! обобщённый на профили.
 //!
-//! Ray-march идёт по облачной оболочке между `CLOUD_BOTTOM` и `CLOUD_TOP`
-//! в локальных координатах планеты. Покрытие берётся из погодной карты,
-//! форма — из запечённых 3D-объёмов шума (`cloud_noise.wgsl`), эрозия — из
-//! второго объёма. Свет: пять шагов к солнцу, двойной фазовый Хеньи-
-//! Гринштейна, ambient от неба. Композит — отдельным проходом с tent-
+//! Ray-march идёт по облачной оболочке между `cloud_bottom()` и
+//! `cloud_top()` в локальных координатах планеты. Покрытие берётся из
+//! погодной карты, форма — из запечённых 3D-объёмов шума (`cloud_noise.wgsl`),
+//! эрозия — из второго объёма. Свет: пять шагов к солнцу, двойной фазовый
+//! Хеньи-Гринштейна, ambient от неба. Композит — отдельным проходом с tent-
 //! фильтром (`cloud_composite.wgsl`).
 //!
-//! Константы источника совпадают с `VolumetricCloudRenderer.setSourceUniforms`
-//! (coverage 0.42, softness 0.24, density 0.75, towering 0.55 и т.д.).
+//! Профиль планеты приходит из uniform: покрытие, плотность, границы слоя,
+//! цвет и сила широтных полос. Для земного профиля числа совпадают с
+//! `VolumetricCloudRenderer.setSourceUniforms` (coverage 0.42, softness 0.24,
+//! density 0.75, towering 0.55); частоты шума выводятся из толщины слоя, и
+//! при толщине 0.025 получаются ровно константы эталона (41.6667 и т.д.).
+//! Газовый гигант добавляет зональное растяжение шума и модуляцию покрытия
+//! по широте — полосы вместо земных клубов.
 
 struct CloudUniforms {
     inverse_view_projection: mat4x4<f32>,
@@ -16,6 +22,11 @@ struct CloudUniforms {
     sun_direction: vec4<f32>,
     wind_time: vec4<f32>,
     params: vec4<f32>,
+    params2: vec4<f32>,
+    params3: vec4<f32>,
+    tint: vec4<f32>,
+    sky_tint: vec4<f32>,
+    params4: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -31,28 +42,44 @@ var cloud_sampler: sampler;
 
 const PI: f32 = 3.141592653589793;
 const TAU: f32 = 6.283185307179586;
-const CLOUD_TOP: f32 = 1.033;
-const CLOUD_BOTTOM: f32 = 1.008;
 const GROUND_RADIUS: f32 = 1.0;
 const TOP_JITTER: f32 = 0.09;
 
-// setSourceUniforms: thickness = 0.025.
-const SHAPE_FREQ: f32 = 41.666668;
-const DETAIL_FREQ: f32 = 170.83334;
-const CELL_FREQ: f32 = 8.25;
-const SHEAR: f32 = 0.01375;
-const COVERAGE: f32 = 0.42;
-const SOFTNESS: f32 = 0.24;
-const DENSITY: f32 = 0.75;
-const DETAIL: f32 = 0.7;
-const TOWERING: f32 = 0.55;
-const SILVER: f32 = 1.0;
-
-const CLOUD_COLOR: vec3<f32> = vec3<f32>(1.0, 1.0, 1.0);
-const SKY_TINT: vec3<f32> = vec3<f32>(0.78, 0.84, 0.95);
 const SUN_LIGHT: vec3<f32> = vec3<f32>(6.0, 5.64, 4.92);
 const SKY_TOP: vec3<f32> = vec3<f32>(0.22, 0.28, 0.37);
 const SKY_BOTTOM: vec3<f32> = vec3<f32>(0.16, 0.19, 0.26);
+
+// Геометрия слоя приходит из профиля планеты (Земля: 1.008..1.033).
+fn cloud_bottom() -> f32 {
+    return clouds.params3.z;
+}
+
+fn cloud_top() -> f32 {
+    return clouds.params3.w;
+}
+
+fn cloud_thickness() -> f32 {
+    return max(cloud_top() - cloud_bottom(), 0.001);
+}
+
+// Частоты шума эталон выводил из толщины 0.025; для газового гиганта слой
+// толще, поэтому считаем их из фактической толщины (setSourceUniforms).
+fn shape_freq() -> f32 {
+    let billow = sqrt(cloud_thickness() * 0.009);
+    return 1.0 / (billow * 1.6);
+}
+
+fn detail_freq() -> f32 {
+    return shape_freq() * 4.1;
+}
+
+fn cell_freq() -> f32 {
+    return 0.33 / (cloud_thickness() * 1.6);
+}
+
+fn shear_amount() -> f32 {
+    return 0.25 * cloud_thickness() * 2.2;
+}
 
 struct CloudVertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -127,23 +154,130 @@ fn weather_rotated(direction: vec3<f32>) -> vec2<f32> {
 }
 
 fn cloud_cover(weather: vec2<f32>) -> f32 {
-    let cut = 1.0 - COVERAGE;
-    let soft = max(SOFTNESS, 0.01);
+    let cut = 1.0 - clouds.params2.x;
+    let soft = max(clouds.params2.y, 0.01);
     return smoothstep(cut - soft * 0.15, cut + soft + 0.05, weather.x);
 }
 
+// Широтные полосы газового гиганта: модулируют покрытие и тип облаков.
+// Для Земли `params3.y == 0`, функция возвращает вход без изменений.
+fn apply_bands(weather: vec2<f32>, direction: vec3<f32>) -> vec2<f32> {
+    let strength = clouds.params3.y;
+    if (strength <= 0.0) {
+        return weather;
+    }
+    let latitude = asin(clamp(direction.y, -1.0, 1.0));
+    let band = 0.5 + 0.5 * sin(latitude * 14.0 + weather.x * 2.0);
+    let cover_factor = mix(1.0, mix(0.45, 1.25, band), strength);
+    let type_factor = mix(1.0, mix(0.6, 1.15, band), strength);
+    return vec2<f32>(
+        clamp(weather.x * cover_factor, 0.0, 1.0),
+        clamp(weather.y * type_factor, 0.0, 1.0),
+    );
+}
+
 fn cloud_gradient(cloud_type: f32, coverage: f32) -> vec4<f32> {
-    let tt = sat(cloud_type * (0.4 + 1.2 * TOWERING));
+    let tt = sat(cloud_type * (0.4 + 1.2 * clouds.params3.x));
     let top = mix(0.3, 1.0, sat(tt * 0.75 + coverage * 0.45));
     return vec4<f32>(0.0, 0.07, top * mix(0.3, 0.15, tt), top);
 }
 
 fn cloud_column_gradient(weather: vec4<f32>) -> vec4<f32> {
     var gradient = cloud_gradient(weather.y, weather.x);
-    let tt = sat(weather.y * (0.4 + 1.2 * TOWERING));
+    let tt = sat(weather.y * (0.4 + 1.2 * clouds.params3.x));
     gradient.w = min(gradient.w * mix(1.0, mix(0.62, 1.18, weather.w), 0.3 + 0.7 * tt), 1.0);
     gradient.z = min(gradient.z, gradient.w * 0.8);
     return gradient;
+}
+
+// Зональное растяжение газового гиганта: координата по широте сжимается,
+// поэтому шум вытягивается вдоль долготы в полосы, а не в «земные» клубы.
+// Для Земли (`params3.y == 0`) направление не меняется.
+fn zonal_stretch(direction: vec3<f32>) -> vec3<f32> {
+    let bands = clouds.params3.y;
+    if (bands <= 0.0) {
+        return direction;
+    }
+    let latitude_scale = mix(1.0, 2.8, bands);
+    return normalize(vec3<f32>(direction.x, direction.y * latitude_scale, direction.z));
+}
+
+// sin(7·asin(y)) полиномом Чебышёва: 7y − 56y³ + 112y⁵ − 64y⁷.
+// Нужен для профиля зональных ветров без asin/sin на каждый шаг луча.
+fn sin7_of_latitude(y: f32) -> f32 {
+    let y2 = y * y;
+    return y * (7.0 + y2 * (-56.0 + y2 * (112.0 - 64.0 * y2)));
+}
+
+// Зональные ветры газового гиганта: каждая широта вращается со своей
+// скоростью, поэтому полосы перемешиваются линиями, а не дышат целиком.
+//
+// Угол считается один раз на фрагмент по средней точке луча (оболочка
+// тонкая, широта вдоль луча почти не меняется). Иначе asin и две триго-
+// нометрии на каждый шаг съедают больше, чем сам raymarch.
+var<private> wind_cos: f32 = 1.0;
+var<private> wind_sin: f32 = 0.0;
+var<private> atmosphere_spot: f32 = 0.0;
+
+fn prepare_atmosphere(hint: vec3<f32>) {
+    let strength = clouds.params3.y;
+    if (strength > 0.0) {
+        let angle = clouds.wind_time.w
+            * (0.004 + 0.012 * sin7_of_latitude(clamp(hint.y, -1.0, 1.0)))
+            * strength;
+        wind_cos = cos(angle);
+        wind_sin = sin(angle);
+    }
+    atmosphere_spot = spot_factor(hint);
+}
+
+fn zonal_rotate(direction: vec3<f32>) -> vec3<f32> {
+    let strength = clouds.params3.y;
+    if (strength <= 0.0) {
+        return direction;
+    }
+    return vec3<f32>(
+        direction.x * wind_cos - direction.z * wind_sin,
+        direction.y,
+        direction.x * wind_sin + direction.z * wind_cos,
+    );
+}
+
+fn spot_center() -> vec3<f32> {
+    let latitude = clouds.params4.x;
+    let longitude = clouds.params4.y;
+    return vec3<f32>(
+        cos(latitude) * cos(longitude),
+        sin(latitude),
+        cos(latitude) * sin(longitude),
+    );
+}
+
+// Сила большого пятна в направлении: гауссово ядро по углу до центра.
+fn spot_factor(direction: vec3<f32>) -> f32 {
+    let strength = clouds.params4.w;
+    if (strength <= 0.0) {
+        return 0.0;
+    }
+    let size = max(clouds.params4.z, 0.02);
+    // angle² ≈ 2·(1−cos), спад Лоренца вместо exp: без acos и без
+    // экспоненты в горячем цикле шага луча.
+    let t = max(2.0 * (1.0 - dot(direction, spot_center())), 0.0) / (size * size);
+    return strength / (1.0 + t * t);
+}
+
+// Вихрь пятна вращает шум вокруг собственной оси со своей скоростью,
+// независимой от зональных ветров.
+fn spot_swirl(direction: vec3<f32>) -> vec3<f32> {
+    let factor = spot_factor(direction);
+    if (factor <= 0.0) {
+        return direction;
+    }
+    // Снос по касательной к окружности вокруг оси пятна — первый порядок
+    // поворота, локализованный фактором. Без cos/sin на каждый шаг.
+    let tangent = normalize(cross(spot_center(), direction));
+    let amount = factor * (0.8 + clouds.wind_time.w * 0.012);
+    return normalize(direction + tangent * amount);
 }
 
 fn cloud_rotate(direction: vec3<f32>) -> vec3<f32> {
@@ -158,7 +292,7 @@ fn cloud_rotate(direction: vec3<f32>) -> vec3<f32> {
 fn shear_offset(direction: vec3<f32>, height_fraction: f32) -> vec3<f32> {
     let lat = abs(direction.y);
     let s = mix(-1.0, 1.0, smoothstep(0.42, 0.58, lat)) * (1.0 - smoothstep(0.85, 0.97, lat));
-    return vec3<f32>(-direction.z, 0.0, direction.x) * (s * SHEAR * height_fraction);
+    return vec3<f32>(-direction.z, 0.0, direction.x) * (s * shear_amount() * height_fraction);
 }
 
 fn cloud_up(p: vec3<f32>) -> vec3<f32> {
@@ -166,12 +300,18 @@ fn cloud_up(p: vec3<f32>) -> vec3<f32> {
 }
 
 fn height_fraction(p: vec3<f32>) -> f32 {
-    return (length(p) - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
+    return (length(p) - cloud_bottom()) / cloud_thickness();
 }
 
 fn cloud_weather(p: vec3<f32>, height_fraction_value: f32) -> vec4<f32> {
-    let d = normalize(p);
-    let w = weather_rotated(cloud_rotate(d + shear_offset(d, height_fraction_value)));
+    let d = spot_swirl(zonal_rotate(normalize(p)));
+    var w = weather_rotated(cloud_rotate(d + shear_offset(d, height_fraction_value)));
+    w = apply_bands(w, d);
+    // Пятно поднимает покрытие и делает облака плотнее; вихрь уже
+    // провернул шум вокруг своей оси.
+    let spot = atmosphere_spot;
+    w.x = clamp(w.x + spot * 0.35, 0.0, 1.0);
+    w.y = mix(w.y, 0.85, spot);
     return vec4<f32>(cloud_cover(w), w.y, 0.0, -1.0);
 }
 
@@ -183,13 +323,13 @@ fn cloud_weather_light(p: vec3<f32>, height_fraction_value: f32) -> vec4<f32> {
 
 fn billow_position(p: vec3<f32>, height_fraction_value: f32) -> vec3<f32> {
     let r = length(p);
-    let d = p / r;
+    let d = zonal_stretch(spot_swirl(zonal_rotate(p / r)));
     return cloud_rotate(d + shear_offset(d, 0.3) * height_fraction_value) * r;
 }
 
 fn column_noise(p: vec3<f32>, height_fraction_value: f32) -> f32 {
-    let d = normalize(p);
-    let point = cloud_rotate(d + shear_offset(d, height_fraction_value)) * CLOUD_BOTTOM * CELL_FREQ
+    let d = zonal_stretch(spot_swirl(zonal_rotate(normalize(p))));
+    let point = cloud_rotate(d + shear_offset(d, height_fraction_value)) * cloud_bottom() * cell_freq()
         + clouds.wind_time.xyz * 0.2;
     return textureSampleLevel(cloud_noise, cloud_sampler, point, 0.0).r;
 }
@@ -222,7 +362,7 @@ fn cloud_shape(
         || height_fraction_value >= gradient.w + 1.1 * TOP_JITTER) {
         return 0.0;
     }
-    let noise_point = pr * SHAPE_FREQ + clouds.wind_time.xyz * 0.35;
+    let noise_point = pr * shape_freq() + clouds.wind_time.xyz * 0.35;
     let n = textureSampleLevel(cloud_noise, cloud_sampler, noise_point, 0.0).rg;
     let height_top = height_fraction_value + (n.x - 0.55) * (2.0 * TOP_JITTER);
     let profile = smoothstep(gradient.x, max(gradient.y, 0.12), height_fraction_value)
@@ -238,11 +378,11 @@ fn cloud_shape(
     let erosion = textureSampleLevel(
         cloud_erosion,
         cloud_sampler,
-        pr * DETAIL_FREQ + clouds.wind_time.xyz,
+        pr * detail_freq() + clouds.wind_time.xyz,
         0.0,
     ).r;
     let mask = mix(erosion, 1.0 - erosion, sat(height_fraction_value * 4.0));
-    return sat(remap(density, mask * 0.8 * DETAIL * detail, 1.0, 0.0, 1.0));
+    return sat(remap(density, mask * 0.8 * clouds.params2.w * detail, 1.0, 0.0, 1.0));
 }
 
 fn cloud_density_at(p: vec3<f32>, detail: f32) -> f32 {
@@ -260,24 +400,28 @@ fn cloud_density_at(p: vec3<f32>, detail: f32) -> f32 {
 
 @fragment
 fn fs_main(input: CloudVertexOutput) -> @location(0) vec4<f32> {
+    let opacity = clouds.sky_tint.w;
+    if (opacity <= 0.001) {
+        discard;
+    }
     let ro = clouds.camera_local.xyz;
     let near_point = clouds.inverse_view_projection * vec4<f32>(input.ndc, 0.0, 1.0);
     let far_point = clouds.inverse_view_projection * vec4<f32>(input.ndc, 1.0, 1.0);
     // Модель планеты — перенос и равномерный масштаб, поэтому направление
     // луча в локальных координатах совпадает с мировым.
     let rd = normalize(far_point.xyz / far_point.w - near_point.xyz / near_point.w);
-    let thickness = CLOUD_TOP - CLOUD_BOTTOM;
+    let thickness = cloud_thickness();
     var t0 = 0.0;
     var t1 = -1.0;
     let camera_radius = length(ro);
-    let outside = ray_sphere(ro, rd, CLOUD_TOP);
-    let inside = ray_sphere(ro, rd, CLOUD_BOTTOM);
+    let outside = ray_sphere(ro, rd, cloud_top());
+    let inside = ray_sphere(ro, rd, cloud_bottom());
     let hits_inner = inside.x < inside.y && inside.x > 0.0;
     if (outside.x < outside.y && outside.y > 0.0) {
-        if (camera_radius > CLOUD_TOP) {
+        if (camera_radius > cloud_top()) {
             t0 = outside.x;
             t1 = select(outside.y, inside.x, hits_inner);
-        } else if (camera_radius > CLOUD_BOTTOM) {
+        } else if (camera_radius > cloud_bottom()) {
             t0 = 0.0;
             t1 = select(outside.y, inside.x, hits_inner);
         } else {
@@ -297,17 +441,21 @@ fn fs_main(input: CloudVertexOutput) -> @location(0) vec4<f32> {
     let segment_length = t1 - t0;
     var transmittance = 1.0;
     var luminance = vec3<f32>(0.0);
-    let sigma = 14.0 / thickness * DENSITY;
+    let sigma = 14.0 / thickness * clouds.params2.z;
     let cos_theta = dot(rd, clouds.sun_direction.xyz);
-    let tint = srgb_to_linear(CLOUD_COLOR);
-    let ambient_tint = srgb_to_linear(SKY_TINT);
+    let tint = srgb_to_linear(clouds.tint.rgb);
+    let ambient_tint = srgb_to_linear(clouds.sky_tint.rgb);
     let multi_scatter = vec3<f32>(
         mix(phase_hg(cos_theta, 0.7), phase_hg(cos_theta, -0.25), 0.4)
-            + phase_hg(cos_theta, 0.88) * 0.3 * SILVER,
+            + phase_hg(cos_theta, 0.88) * 0.3 * clouds.tint.w,
         mix(phase_hg(cos_theta, 0.35), phase_hg(cos_theta, -0.125), 0.4) * 0.5,
         mix(phase_hg(cos_theta, 0.175), phase_hg(cos_theta, -0.0625), 0.4) * 0.25,
     );
     let powder_view = 1.0 - 0.7 * sat(cos_theta);
+    // Широтный ветер и пятно считаем один раз на фрагмент по средней
+    // точке луча: оболочка тонкая, вдоль луча они почти не меняются.
+    prepare_atmosphere(normalize(ro + rd * (t0 + t1) * 0.5));
+    let spot_hint = atmosphere_spot;
 
     for (var i = 0u; i < 128u; i = i + 1u) {
         let interval_start = t0 + segment_length * f32(i) / steps;
@@ -325,7 +473,7 @@ fn fs_main(input: CloudVertexOutput) -> @location(0) vec4<f32> {
             if (weather.x > 0.01) {
                 weather.w = column_noise(p, hf);
                 gradient = cloud_column_gradient(weather);
-                let detail_weight = sat(2.0 - ds * DETAIL_FREQ * 4.0);
+                let detail_weight = sat(2.0 - ds * detail_freq() * 4.0);
                 let offset = rd * (ds * 0.288675);
                 density = 0.5 * (
                     cloud_density_at(p - offset, detail_weight)
@@ -367,12 +515,18 @@ fn fs_main(input: CloudVertexOutput) -> @location(0) vec4<f32> {
                 let ambient = sky_irradiance(p, hf) / PI * sky_visibility * ambient_tint;
                 let bounce = sun_color
                     * (max(dot(up, clouds.sun_direction.xyz), 0.0) * 0.05 * (1.0 - hf));
+                // Пятно теплее остальных полос: красная воронка не
+                // смешивается с зональным потоком и живёт своим цветом.
+                // Гасим только зелёный и синий, яркость сохраняем: иначе
+                // пятно читается как чёрная дыра.
+                let step_tint = tint
+                    * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.55, 0.42), spot_hint * 0.8);
                 let scattering = (
                     sun_color * multi_scatter_light
                         * mix(1.0, mix(0.45, 1.0, powder), powder_view) * 2.8
                     + ambient * 1.1
                     + bounce
-                ) * tint;
+                ) * step_tint;
                 let step_transmittance = exp(-density * sigma * ds);
                 luminance = luminance + transmittance * scattering * (1.0 - step_transmittance);
                 transmittance = transmittance * step_transmittance;
@@ -385,5 +539,5 @@ fn fs_main(input: CloudVertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
     let color = aces(luminance / alpha * clouds.params.z * 0.85);
-    return vec4<f32>(color, alpha);
+    return vec4<f32>(color, alpha * opacity);
 }

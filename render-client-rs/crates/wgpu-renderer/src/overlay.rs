@@ -14,7 +14,9 @@
 //! вместо тихого обрезания без следа.
 
 use bytemuck::{Pod, Zeroable};
-use oncraft_client_core::{CameraView, PreparedBody, PresentationModel, Screen, MAP_TO_WORLD};
+use oncraft_client_core::{
+    BodyKind, CameraView, PreparedBody, PresentationModel, Screen, MAP_TO_WORLD,
+};
 
 use crate::text::{self, GlyphAtlas};
 
@@ -384,6 +386,11 @@ pub fn build_body_labels(
     let mut occupied: Vec<[f32; 4]> = Vec::new();
 
     for body in bodies {
+        // Звезда — фон системы, а не объект навигации: её подпись только
+        // заслоняла бы центр карты.
+        if body.kind == BodyKind::Star {
+            continue;
+        }
         let label_height = body.radius * MAP_TO_WORLD + LABEL_GAP;
         let Some((screen_x, screen_y)) =
             camera.project_map_point(body.x, body.y, label_height, width, height)
@@ -1363,7 +1370,24 @@ mod tests {
             radius,
             kind: BodyKind::Planet,
             model_id: "test".to_string(),
+            orbit_radius: None,
+            orbit_parent_id: None,
+            orbit_center: None,
         }
+    }
+
+    #[test]
+    fn star_gets_no_label() {
+        let camera = CameraView::default();
+        let mut star = body("star", 0.0, 0.0, 40.0);
+        star.kind = BodyKind::Star;
+        let labels = build_body_labels(
+            &[star, body("earth", 0.0, 200.0, 20.0)],
+            &camera,
+            [800, 600],
+            &atlas(),
+        );
+        assert_eq!(vec!["earth"], labels.lines);
     }
 
     #[test]
