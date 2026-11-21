@@ -1,0 +1,1 @@
+{"schemaVersion":1,"code":"INVALID_MESSAGE","message":"Unrecognized token 'this': was expecting (JSON String, Number, Array, Object or token 'null', 'true' or 'false')\n at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 5]","type":"PROTOCOL_ERROR"}

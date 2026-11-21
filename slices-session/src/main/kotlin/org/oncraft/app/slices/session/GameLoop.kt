@@ -57,6 +57,17 @@ class GameLoop(
     private val onTick: (FlightSession) -> Unit,
     private val onWorldTick: (FlightSession, Long) -> Unit = { _, _ -> },
     private val onTickBatchDone: (ranTicks: Boolean) -> Unit = {},
+    /**
+     * Сетевые действия других участников.
+     *
+     * Вызывается **между** пачками тиков, а не внутри них: правила
+     * активности идут через `Mutex`, и вызов из середины тика дал бы
+     * вложенный захват или ожидание на том же потоке.
+     *
+     * Ошибка приёма не останавливает цикл: сеть может отвалиться,
+     * а игра должна продолжать тикать.
+     */
+    private val onNetworkDrain: suspend () -> Unit = {},
     private var accumulator: TickAccumulator = TickAccumulator(),
 ) {
 
@@ -100,6 +111,7 @@ class GameLoop(
             ranTicks++
             lastTicked = current
             onTick(current)
+            if (current.pendingPlayerDocking != null) break
         }
 
         lastTicked?.let { onWorldTick(it, it.gameTime.tick) }
@@ -116,6 +128,9 @@ class GameLoop(
         while (!stopped) {
             delay(TickConfig.LOGIC_INTERVAL_MS)
             if (stopped) break
+            // Сеть обрабатывается до тика: действие, пришедшее от другого
+            // участника, должно успеть повлиять на этот тик, а не на следующий.
+            runCatching { onNetworkDrain() }
             runOnce()
         }
     }

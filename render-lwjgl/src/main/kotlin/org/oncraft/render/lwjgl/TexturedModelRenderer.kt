@@ -6,10 +6,14 @@ import org.lwjgl.opengl.GL33C
 import org.lwjgl.system.MemoryStack
 import java.io.Closeable
 
+internal fun shouldAttemptModelLoad(modelId: String): Boolean = modelId.isNotBlank()
+
 /** GL-thread owner of imported model meshes and their textures. */
 class TexturedModelRenderer : Closeable {
     private val program = GlShaderProgram("render/model.vert", "render/model.frag")
     private val models = mutableMapOf<String, LoadedModel?>()
+    var lastDrawStats = RenderFrameStats()
+        private set
     private var closed = false
 
     fun draw(
@@ -18,8 +22,10 @@ class TexturedModelRenderer : Closeable {
         viewProjection: Matrix4f,
         lightDirection: Vector3f,
     ): Boolean {
-        if (closed) return false
+        lastDrawStats = RenderFrameStats()
+        if (closed || !shouldAttemptModelLoad(modelId)) return false
         val model = models.getOrPut(modelId) { loadModel(modelId) } ?: return false
+        lastDrawStats = RenderFrameStats(drawnInstances = 1)
         program.use()
         program.setMatrix(program.uniform("uModel"), transform.model)
         program.setMatrix(program.uniform("uNormalMatrix"), transform.normal)
@@ -48,6 +54,10 @@ class TexturedModelRenderer : Closeable {
                 GL33C.glDepthMask(false)
             }
             primitive.mesh.draw()
+            lastDrawStats = lastDrawStats.copy(
+                drawnTriangles = lastDrawStats.drawnTriangles + primitive.mesh.triangleCount,
+                drawSubmissions = lastDrawStats.drawSubmissions + 1,
+            )
             if (alphaMode == 2) {
                 GL33C.glDepthMask(true)
                 GL33C.glDisable(GL33C.GL_BLEND)
@@ -113,6 +123,7 @@ class TexturedModelRenderer : Closeable {
         private val vbo = GL33C.glGenBuffers()
         private val ebo = GL33C.glGenBuffers()
         private val indexCount = data.indices.size
+        val triangleCount: Int = indexCount / 3
         private var closed = false
 
         init {

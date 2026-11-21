@@ -15,6 +15,7 @@ import org.oncraft.render.api.RenderPoint
 import org.oncraft.render.api.RenderShip
 import org.oncraft.render.api.RenderShot
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.RenderStar
 import org.oncraft.render.api.RenderWeapon
 import org.oncraft.render.api.RenderWeaponTarget
 import org.oncraft.render.api.RenderWorldPhase
@@ -39,17 +40,35 @@ class SnapshotMapper(
         val bodies = buildList {
             session.map.planets.forEach { planet ->
                 val position = planet.positionAtFloat(tick)
+                // База гелиоцентрической орбиты — барицентр пары; сама
+                // планета может быть смещена от него качанием.
+                val base = planet.orbit?.positionAtFloat(tick)
+                    ?: Pair(planet.coordinates.x.toFloat(), planet.coordinates.y.toFloat())
                 add(
                     RenderBody(
                         planet.id,
                         RenderBodyKind.PLANET,
                         RenderPoint(position.first, position.second),
                         planet.radius.toFloat(),
-                        planet.type.name.lowercase(),
+                        // Явный визуальный профиль важнее типа: Юпитер и
+                        // Сатурн оба GAS_GIANT, но рисуются по-разному.
+                        planet.modelId ?: planet.type.name.lowercase(),
+                        // Планета обращается вокруг центра своей орбиты.
+                        orbitRadius = planet.orbit?.radius?.toFloat(),
+                        orbitCenter = planet.orbit?.let {
+                            RenderPoint(it.centerX.toFloat(), it.centerY.toFloat())
+                        },
                     ),
                 )
                 planet.moons.forEach { moon ->
                     val moonPosition = planet.positionOfMoonFloat(moon, tick)
+                    val moonOrbit = moon.orbit
+                    val barycentric = moon.barycenterFraction > 0.0
+                    // У барицентрической пары круг рисуется вокруг общего
+                    // центра масс, у обычной луны — вокруг планеты.
+                    val center = if (barycentric) base else position
+                    val centerX = center.first + (moonOrbit?.centerX?.toFloat() ?: 0f)
+                    val centerY = center.second + (moonOrbit?.centerY?.toFloat() ?: 0f)
                     add(
                         RenderBody(
                             moon.id,
@@ -57,6 +76,18 @@ class SnapshotMapper(
                             RenderPoint(moonPosition.first, moonPosition.second),
                             moon.radius.toFloat(),
                             "moon",
+                            // Для барицентрической пары orbit.radius — это
+                            // разделение тел, а видимый круг вокруг
+                            // барицентра меньше на долю планеты.
+                            orbitRadius = moonOrbit?.let { orbit ->
+                                (orbit.radius * (1.0 - moon.barycenterFraction)).toFloat()
+                            },
+                            orbitParentId = planet.id,
+                            orbitCenter = if (moonOrbit == null) {
+                                null
+                            } else {
+                                RenderPoint(centerX, centerY)
+                            },
                         ),
                     )
                 }
@@ -178,6 +209,18 @@ class SnapshotMapper(
                     radius = jumpPoint.radius.toFloat(),
                 )
             },
+            // Звезда в центре карты. Радиус задаёт контент; без него —
+            // 1.2 % меньшей стороны карты. Ореол рисуется в 2.4 радиуса
+            // и не достаёт до Меркурия.
+            star = RenderStar(
+                starClass = session.map.starClass,
+                position = RenderPoint(
+                    session.map.width / 2f,
+                    session.map.height / 2f,
+                ),
+                radius = session.map.starRadius?.toFloat()
+                    ?: (minOf(session.map.width, session.map.height) * 0.012f),
+            ),
         )
     }
 }

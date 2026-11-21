@@ -606,13 +606,14 @@ class NpcBehaviorTest {
     }
 
     @Test
-    fun `phaseStartTick fixed on Landing entry`() {
-        // TD-79b-anim: при переходе DockAt -> Landing фиксируется phaseStartTick = tick.
+    fun `DockAt inside zone waits for domain without starting animation phase`() {
         val registry = InstanceRegistry()
         val tick = findMatchingTick("npc-1")
+        val goal = NpcGoal.DockAt("station-1", reason = DockReason.TRADE)
         registry.updateState("npc-1", NpcState(
             role = NpcRole.TRADER,
-            goal = NpcGoal.DockAt("station-1", reason = DockReason.TRADE)
+            goal = goal,
+            phaseStartTick = tick - 7,
         ))
 
         NpcBehavior.update(
@@ -627,8 +628,8 @@ class NpcBehaviorTest {
         )
 
         val st = registry.getState("npc-1")!!
-        assertTrue(st.goal is NpcGoal.Landing, "DockAt must become Landing. Got: ${st.goal}")
-        assertEquals(tick, st.phaseStartTick, "phaseStartTick must equal entry tick")
+        assertEquals(goal, st.goal)
+        assertEquals(tick - 7, st.phaseStartTick)
     }
 
     private fun findMatchingTick(instanceId: String): Long {

@@ -1,0 +1,41 @@
+{
+  "sceneVersion": 1,
+  "name": "planet-100k",
+  "description": "Планета крупным планом: около ста тысяч треугольников поверхности плюс обломки на переднем плане. Проверяет стоимость геометрии планеты и мешей, а не число кораблей.",
+  "seed": 20261116,
+  "domainAiSimulated": false,
+  "camera": {
+    "x": 0.0,
+    "y": 0.0,
+    "zoom": 2.5,
+    "followPlayer": true
+  },
+  "ships": {
+    "count": 12,
+    "playerIndex": 0,
+    "spawnRadius": 800.0,
+    "proportions": {
+      "full": 0.8,
+      "sprite": 0.2,
+      "dot": 0.0
+    }
+  },
+  "bodies": {
+    "count": 3,
+    "kinds": {
+      "planet": 1,
+      "moon": 1,
+      "station": 1,
+      "jumpPoint": 0
+    },
+    "planetTriangles": 100000
+  },
+  "sky": {
+    "layers": 4,
+    "density": "low"
+  },
+  "debris": {
+    "count": 500,
+    "nearCamera": true
+  }
+}

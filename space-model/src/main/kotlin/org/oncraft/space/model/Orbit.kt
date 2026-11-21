@@ -44,6 +44,20 @@ data class Orbit(
     }
 
     /**
+     * Единичное направление от центра орбиты к телу на тике [tick].
+     *
+     * Нужно барицентрическим парам: планета и её крупная луна качаются
+     * вокруг общего центра масс в противоположные стороны, и обоим нужен
+     * один и тот же угол без повторного расчёта радиуса.
+     */
+    fun directionAtFloat(tick: Long): Pair<Float, Float> {
+        val t = ((tick % periodTicks) + periodTicks) % periodTicks
+        val dir = if (clockwise) -1.0 else 1.0
+        val angle = phase0 + dir * 2.0 * PI * t.toDouble() / periodTicks.toDouble()
+        return Pair(cos(angle).toFloat(), sin(angle).toFloat())
+    }
+
+    /**
      * Float-версия positionAt. Без округления до Int.
      * Используется для рендера с интерполяцией.
      */

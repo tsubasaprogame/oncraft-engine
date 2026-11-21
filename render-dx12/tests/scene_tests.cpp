@@ -6,6 +6,8 @@
 
 #include "scene/MeshFactory.h"
 #include "scene/OrbitCamera.h"
+#include "scene/RenderOrigin.h"
+#include "scene/SceneOrigin.h"
 #include "scene/SnapshotInterpolator.h"
 
 namespace {
@@ -58,6 +60,32 @@ void testMeshFactoryPortsKotlinGeometry() {
         rejected = true;
     }
     expect(rejected, "sphere must reject fewer than three segments");
+}
+
+void testReducedMeshesAndImpostorQuad() {
+    const Mesh fullShip = MeshFactory::createShip();
+    const Mesh reducedShip = MeshFactory::createShipLod();
+    expect(!reducedShip.vertices.empty(), "reduced ship must contain vertices");
+    expect(reducedShip.indices.size() < fullShip.indices.size(), "reduced ship must use fewer indices");
+    expect(reducedShip.indices.size() % 3 == 0, "reduced ship must contain triangles");
+    for (const MeshVertex& vertex : reducedShip.vertices) {
+        const float length = std::sqrt(
+            vertex.normal.x * vertex.normal.x + vertex.normal.y * vertex.normal.y +
+            vertex.normal.z * vertex.normal.z);
+        expectNear(length, 1.0, 1e-5, "reduced ship normals must be unit length");
+    }
+    for (const std::uint32_t index : reducedShip.indices) {
+        expect(index < reducedShip.vertices.size(), "reduced ship index must be valid");
+    }
+
+    const Mesh quad = MeshFactory::createQuad();
+    expect(quad.vertices.size() == 4, "impostor quad must have four vertices");
+    expect(quad.indices.size() == 6, "impostor quad must have two triangles");
+    for (const MeshVertex& vertex : quad.vertices) {
+        expect(std::abs(vertex.position.x) == 0.5f && std::abs(vertex.position.y) == 0.5f,
+               "impostor quad must span XY -0.5 to 0.5");
+        expectNear(vertex.position.z, 0.0, 0.0, "impostor quad must be flat");
+    }
 }
 
 Snapshot makeSnapshot(const char* system, long long sequence, double x, double heading) {
@@ -137,6 +165,17 @@ void testCameraRoundTripAndZoomLimits() {
         expectNear(ground.y, 0.0, 0.001, "ground round-trip y");
         expectNear(ground.z, point.z, 0.001, "ground round-trip z");
     }
+    camera.heightFactor = 2.5f;
+    camera.distance = 40.0f;
+    expectNear(camera.position(target).y, 100.0, 1e-6, "configurable camera height");
+    DirectX::XMFLOAT2 elevatedScreen{};
+    expect(camera.worldToScreen(point, 1280, 720, target, elevatedScreen), "elevated point projection");
+    DirectX::XMFLOAT3 elevatedGround{};
+    expect(camera.screenToGround(elevatedScreen.x, elevatedScreen.y, 1280, 720, target, elevatedGround),
+           "elevated ground round-trip");
+    expectNear(elevatedGround.x, point.x, 0.001, "elevated ground x");
+    expectNear(elevatedGround.z, point.z, 0.001, "elevated ground z");
+
     DirectX::XMFLOAT3 ground{};
     expect(!camera.screenToGround(10.0, 10.0, 0, 720, target, ground),
            "invalid viewport must be rejected");
@@ -202,17 +241,56 @@ void testFullSnapshotJson() {
            "activity reward must be decoded");
 }
 
+void testRenderOriginRetainsPrecision() {
+    const auto origin = RenderOrigin::at(1'000'000'000.0, -2'000'000'000.0);
+    const auto point = origin.relative(1'000'000'025.0, -2'000'000'040.0, 0.65);
+    expectNear(point.x, 2.5f, 0.0001f, "relative x");
+    expectNear(point.y, 0.65f, 0.0001f, "relative height");
+    expectNear(point.z, 4.0f, 0.0001f, "relative z");
+    expectNear(origin.relative(origin.x, origin.y).x, 0.0f, 0.0f, "origin x");
+}
+
+void testReversedDepthAndSnapshotOrigin() {
+    OrbitCamera camera;
+    const auto conventional = camera.projection(16.0f / 9.0f, false);
+    const auto reversed = camera.projection(16.0f / 9.0f, true);
+    auto depthAt = [](const DirectX::XMMATRIX& matrix, float viewZ) {
+        const DirectX::XMVECTOR clip = DirectX::XMVector4Transform(
+            DirectX::XMVectorSet(0, 0, viewZ, 1), matrix);
+        return DirectX::XMVectorGetZ(clip) / DirectX::XMVectorGetW(clip);
+    };
+    expectNear(depthAt(conventional, -0.1f), 0.0, 1e-6, "conventional near");
+    expectNear(depthAt(conventional, -2000.0f), 1.0, 1e-6, "conventional far");
+    expectNear(depthAt(reversed, -0.1f), 1.0, 1e-6, "reversed near");
+    expectNear(depthAt(reversed, -2000.0f), 0.0, 1e-6, "reversed far");
+
+    Snapshot snapshot;
+    Ship player;
+    player.player = true;
+    player.position = {1'000'000'000.0, -2'000'000'000.0};
+    snapshot.ships.push_back(player);
+    const auto origin = SceneOrigin::fromSnapshot(snapshot);
+    const auto target = SceneOrigin::target(snapshot, origin);
+    expectNear(target.x, 0.0, 0.0, "origin target x");
+    expectNear(target.y, 0.0, 0.0, "origin target height preserves legacy camera");
+    expectNear(origin.relative(player.position.x + 25, player.position.y - 40).z, 4.0, 1e-6,
+               "origin relative z");
+}
+
 } // namespace
 
 int main() {
     try {
         testMeshFactoryPortsKotlinGeometry();
+        testReducedMeshesAndImpostorQuad();
         testInterpolatorMatchesKotlinRules();
         testSnapshotLocationJson();
         testFullSnapshotJson();
         testCameraRoundTripAndZoomLimits();
         testCameraMatchesOpenGlHandedness();
-        std::cout << "scene_tests: 6 passed\n";
+        testRenderOriginRetainsPrecision();
+        testReversedDepthAndSnapshotOrigin();
+        std::cout << "scene_tests: 9 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "scene_tests: FAIL: " << error.what() << '\n';

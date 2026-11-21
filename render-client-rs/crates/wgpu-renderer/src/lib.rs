@@ -1,0 +1,45 @@
+//! `oncraft-wgpu-renderer` — единственный crate с wgpu.
+//!
+//! Границы (план Task 5):
+//! * окно, TCP и ввод живут в `oncraft-native`; здесь device/queue/surface,
+//!   пайплайны, WGSL и GPU-ресурсы;
+//! * игровых правил нет: рендерер получает `PreparedFrame` из client-core;
+//! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
+
+pub mod body_batch;
+pub mod cloud;
+pub mod cloud2d;
+pub mod device;
+pub mod error;
+pub mod instance_batch;
+pub mod model_asset;
+pub mod overlay;
+pub mod renderer;
+pub mod scene;
+pub mod sky;
+pub mod text;
+
+pub use body_batch::{
+    as_bytes as body_bytes, pack_bodies, BodyInstance, BODY_INSTANCE_ATTRIBUTES,
+    BODY_INSTANCE_BYTES, JUMP_COLOR, MOON_COLOR, PLANET_COLOR, STATION_COLOR,
+};
+pub use cloud::CloudUniform;
+pub use cloud2d::Cloud2dUniform;
+pub use device::{
+    backend_name, capabilities_from, create_instance, AdapterChoice, BackendSelection,
+    NativeBackend, RendererOptions,
+};
+pub use error::{is_surface_recoverable, RenderError};
+pub use instance_batch::{ShipInstance, NPC_COLOR, PLAYER_COLOR, SHIP_INSTANCE_BYTES};
+pub use model_asset::{
+    default_layered_sky_dir, default_models_dir, load_earth, load_layered_sky, EarthAsset,
+    ModelAsset, TextureAsset, SKY_TEXTURE_FILES,
+};
+pub use overlay::{
+    build_body_labels, build_overlay, build_space_hud, hit_test, HitRegion, OverlayAction,
+    OverlayFrame, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES,
+};
+pub use renderer::{RenderLifecycle, WgpuRenderer};
+pub use scene::{SceneUniform, Vertex, VERTEX_BYTES};
+pub use sky::SkyUniform;
+pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};

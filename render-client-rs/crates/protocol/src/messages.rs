@@ -1,0 +1,566 @@
+//! DTO-слой: байтово-совместимое зеркало `RenderContract.kt`.
+//!
+//! Правило совместимости (см. docs/superpowers/specs/2026-11-10-rust-wgpu-client-design.md):
+//! имена полей и default-значения — 1:1 из Kotlin-контракта. Jackson моста
+//! работает с `FAIL_ON_UNKNOWN_PROPERTIES = false`, поэтому serde здесь тоже
+//! игнорирует неизвестные поля (никаких `deny_unknown_fields`), а отсутствующий
+//! ключ опционального поля — норма, а не ошибка.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const RENDER_SCHEMA_VERSION: u32 = 1;
+pub const MAX_RENDER_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderMessageType {
+    Snapshot,
+    Command,
+    CommandAck,
+    ProtocolError,
+    SnapshotDelta,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderWorldPhase {
+    Planning,
+    Resolving,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderBodyKind {
+    Planet,
+    Moon,
+    Station,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderLocationKind {
+    #[default]
+    Space,
+    Planet,
+    Facility,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderCommandKind {
+    StartTurn,
+    SetAutopilot,
+    Hyperjump,
+    StartCombat,
+    EndCombat,
+    SetWeaponTarget,
+    ClearWeaponTarget,
+    RequestLanding,
+    CompleteLanding,
+    Takeoff,
+    EnterFacility,
+    LeaveFacility,
+    StartHubDialogue,
+    ChooseDialogue,
+    CloseDialogue,
+    AcceptActivity,
+    ChooseActivity,
+    TurnInActivity,
+    BuyMarketItem,
+    SellMarketItem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RenderActivityStatus {
+    Available,
+    Active,
+    ReadyToTurnIn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderModuleState {
+    pub slot_index: i32,
+    pub module_id: String,
+    pub enabled: bool,
+    pub energy_allocation: i32,
+    #[serde(default)]
+    pub broken: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderWeapon {
+    pub slot_index: i32,
+    pub module_id: String,
+    pub damage: i32,
+    pub range: i32,
+    pub initiative: i32,
+    pub damage_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderWeaponTarget {
+    pub slot_index: i32,
+    pub target_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderShot {
+    pub shooter_id: String,
+    pub target_id: String,
+    pub from: RenderPoint,
+    pub to: RenderPoint,
+    pub damage: i32,
+    pub module_id: String,
+    pub slot_index: i32,
+    pub damage_type: String,
+    pub volley_index: i32,
+    pub delay_ticks: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderCombat {
+    pub turn_number: i32,
+    pub resolution_ticks_total: i32,
+    pub tick_remaining: i32,
+    pub shared_target_id: Option<String>,
+    #[serde(default)]
+    pub weapon_targets: Vec<RenderWeaponTarget>,
+    #[serde(default)]
+    pub last_shots: Vec<RenderShot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderShip {
+    pub id: String,
+    pub player: bool,
+    pub position: RenderPoint,
+    pub heading: f64,
+    pub speed: f64,
+    pub hull_hp: i32,
+    pub max_hull_hp: i32,
+    pub shield_hp: i32,
+    pub max_shield_hp: i32,
+    pub model_id: String,
+    #[serde(default)]
+    pub modules: Vec<RenderModuleState>,
+    #[serde(default)]
+    pub weapons: Vec<RenderWeapon>,
+    #[serde(default)]
+    pub shield_reduction_percent: i32,
+    #[serde(default)]
+    pub autopilot_target: Option<RenderPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderBody {
+    pub id: String,
+    pub kind: RenderBodyKind,
+    pub position: RenderPoint,
+    pub radius: f32,
+    pub model_id: String,
+    /// Радиус круговой орбиты в единицах карты; `None` — орбиты нет.
+    #[serde(default)]
+    pub orbit_radius: Option<f32>,
+    /// Для луны — id планеты-родителя; `None` у планеты: центр — звезда.
+    #[serde(default)]
+    pub orbit_parent_id: Option<String>,
+    /// Центр круга орбиты в координатах карты. Для барицентрической пары
+    /// это общий центр масс, который может лежать вне планеты.
+    #[serde(default)]
+    pub orbit_center: Option<RenderPoint>,
+}
+
+/// Звезда в центре системы: класс и радиус для отрисовки источника света.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderStar {
+    pub star_class: String,
+    pub position: RenderPoint,
+    pub radius: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderJumpPoint {
+    pub id: String,
+    pub target_system_id: String,
+    pub position: RenderPoint,
+    pub radius: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderFacility {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    #[serde(default)]
+    pub hub_dialogue_id: Option<String>,
+    #[serde(default)]
+    pub hub_npc_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderLanding {
+    pub target_id: String,
+    pub request_tick: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderLocation {
+    #[serde(default)]
+    pub kind: RenderLocationKind,
+    #[serde(default)]
+    pub system_id: String,
+    #[serde(default)]
+    pub planet_id: Option<String>,
+    #[serde(default)]
+    pub facility_id: Option<String>,
+    #[serde(default)]
+    pub facilities: Vec<RenderFacility>,
+    #[serde(default)]
+    pub landable_target_ids: Vec<String>,
+    #[serde(default)]
+    pub pending_landing: Option<RenderLanding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPlayer {
+    pub player_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub reputation: BTreeMap<String, i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderInteraction {
+    pub credits: i64,
+    #[serde(default)]
+    pub player: Option<RenderPlayer>,
+    #[serde(default)]
+    pub dialogue: Option<RenderDialogue>,
+    #[serde(default)]
+    pub activities: Vec<RenderActivitySummary>,
+    #[serde(default)]
+    pub market: Option<RenderMarket>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderMarket {
+    #[serde(default)]
+    pub offers: Vec<RenderMarketOffer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderMarketOffer {
+    pub template_id: String,
+    pub kind: String,
+    pub price: i64,
+    pub owned_count: i32,
+    pub can_buy: bool,
+    #[serde(default)]
+    pub stock: Option<i32>,
+    #[serde(default)]
+    pub sell_price: i64,
+    #[serde(default)]
+    pub sellable_instance_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderDialogue {
+    pub session_id: String,
+    pub dialogue_id: String,
+    pub npc_id: String,
+    pub title: String,
+    pub speaker: String,
+    pub body: String,
+    #[serde(default)]
+    pub image_id: Option<String>,
+    #[serde(default)]
+    pub choices: Vec<RenderChoice>,
+    #[serde(default)]
+    pub terminal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderChoice {
+    pub id: String,
+    pub text: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderActivitySummary {
+    pub activity_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub objective: Option<String>,
+    pub status: RenderActivityStatus,
+    #[serde(default)]
+    pub ready_to_turn_in: bool,
+    #[serde(default)]
+    pub can_accept: bool,
+    #[serde(default)]
+    pub can_turn_in: bool,
+    #[serde(default)]
+    pub current_step_id: Option<String>,
+    #[serde(default)]
+    pub progress: i32,
+    #[serde(default)]
+    pub image_id: Option<String>,
+    #[serde(default)]
+    pub choices: Vec<RenderChoice>,
+    #[serde(default)]
+    pub reward: RenderReward,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderReward {
+    #[serde(default)]
+    pub credits: i64,
+    #[serde(default)]
+    pub items: Vec<RenderItemReward>,
+    #[serde(default)]
+    pub reputation: BTreeMap<String, i32>,
+    #[serde(default)]
+    pub unlocks: Vec<String>,
+    #[serde(default)]
+    pub next_activity_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderItemReward {
+    pub item_id: String,
+    pub count: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderSnapshot {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub sequence: i64,
+    pub tick: i64,
+    pub system_id: String,
+    pub world_phase: RenderWorldPhase,
+    pub ships: Vec<RenderShip>,
+    pub bodies: Vec<RenderBody>,
+    #[serde(default)]
+    pub combat: Option<RenderCombat>,
+    #[serde(default)]
+    pub location: RenderLocation,
+    #[serde(default)]
+    pub interaction: Option<RenderInteraction>,
+    #[serde(default)]
+    pub jump_points: Vec<RenderJumpPoint>,
+    /// Звезда системы; старые снапшоты её не содержат.
+    #[serde(default)]
+    pub star: Option<RenderStar>,
+    #[serde(default = "snapshot_type")]
+    pub r#type: RenderMessageType,
+}
+
+fn default_schema_version() -> u32 {
+    RENDER_SCHEMA_VERSION
+}
+
+fn snapshot_type() -> RenderMessageType {
+    RenderMessageType::Snapshot
+}
+
+fn command_type() -> RenderMessageType {
+    RenderMessageType::Command
+}
+
+fn command_ack_type() -> RenderMessageType {
+    RenderMessageType::CommandAck
+}
+
+fn protocol_error_type() -> RenderMessageType {
+    RenderMessageType::ProtocolError
+}
+
+fn snapshot_delta_type() -> RenderMessageType {
+    RenderMessageType::SnapshotDelta
+}
+
+/// Сообщение сервер → клиент. Дискриминатор `type` разбирается в
+/// [`crate::decode_server_line`], поэтому варианты не несут serde-тега.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RenderServerMessage {
+    Snapshot(RenderSnapshot),
+    SnapshotDelta(RenderSnapshotDelta),
+    CommandAck(CommandAck),
+    ProtocolError(RenderProtocolError),
+}
+
+impl RenderServerMessage {
+    pub fn schema_version(&self) -> u32 {
+        match self {
+            Self::Snapshot(m) => m.schema_version,
+            Self::SnapshotDelta(m) => m.schema_version,
+            Self::CommandAck(m) => m.schema_version,
+            Self::ProtocolError(m) => m.schema_version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderCommand {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub command_id: String,
+    pub kind: RenderCommandKind,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default)]
+    pub slot_index: Option<i32>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub choice_id: Option<String>,
+    #[serde(default)]
+    pub quantity: Option<i32>,
+    #[serde(default = "command_type")]
+    pub r#type: RenderMessageType,
+}
+
+impl RenderCommand {
+    pub fn new(command_id: impl Into<String>, kind: RenderCommandKind) -> Self {
+        Self {
+            schema_version: RENDER_SCHEMA_VERSION,
+            command_id: command_id.into(),
+            kind,
+            x: None,
+            y: None,
+            slot_index: None,
+            target_id: None,
+            session_id: None,
+            choice_id: None,
+            quantity: None,
+            r#type: RenderMessageType::Command,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandAck {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub command_id: String,
+    pub accepted: bool,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default = "command_ack_type")]
+    pub r#type: RenderMessageType,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderProtocolError {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub code: String,
+    pub message: String,
+    #[serde(default = "protocol_error_type")]
+    pub r#type: RenderMessageType,
+}
+
+/// Изменение одного корабля внутри дельты: передаются только поля, которые
+/// могут меняться на тике. Паспорт корабля (id, modelId, maxHullHp, modules,
+/// weapons) в дельту не входит — он приходит полным снапшотом.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderShipDelta {
+    pub id: String,
+    #[serde(default)]
+    pub position: Option<RenderPoint>,
+    #[serde(default)]
+    pub heading: Option<f64>,
+    #[serde(default)]
+    pub speed: Option<f64>,
+    #[serde(default)]
+    pub hull_hp: Option<i32>,
+    #[serde(default)]
+    pub shield_hp: Option<i32>,
+    #[serde(default)]
+    pub autopilot_target: Option<RenderPoint>,
+    /// `true` — поле `autopilotTarget` в этой дельте задано и его надо заменить.
+    #[serde(default)]
+    pub clears_autopilot: bool,
+}
+
+/// Дельта полного снапшота (`SNAPSHOT_DELTA`).
+///
+/// Клиент обязан держать последний полный снапшот по `baseSequence`; дельта на
+/// неизвестную базу не применяется. Само правило применения живёт в Task 4
+/// (`client-core`), здесь только декодирование.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderSnapshotDelta {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    pub sequence: i64,
+    pub base_sequence: i64,
+    pub tick: i64,
+    #[serde(default)]
+    pub ships: Vec<RenderShipDelta>,
+    #[serde(default)]
+    pub added_ships: Vec<RenderShip>,
+    #[serde(default)]
+    pub removed_ship_ids: Vec<String>,
+    #[serde(default)]
+    pub combat: Option<RenderCombat>,
+    #[serde(default)]
+    pub clears_combat: bool,
+    #[serde(default)]
+    pub location: Option<RenderLocation>,
+    #[serde(default)]
+    pub interaction: Option<RenderInteraction>,
+    #[serde(default)]
+    pub clears_interaction: bool,
+    #[serde(default = "snapshot_delta_type")]
+    pub r#type: RenderMessageType,
+}

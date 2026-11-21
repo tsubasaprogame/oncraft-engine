@@ -604,7 +604,7 @@ class CommandGateTest {
     }
 
     @Test
-    fun `location commands complete the full landing facility and takeoff cycle`() {
+    fun `location commands complete the full landing facility and takeoff cycle without waiting`() {
         val fixture = locationFixture()
         val gate = CommandGate(fixture.transitions)
 
@@ -612,8 +612,8 @@ class CommandGateTest {
         val request = drain(gate, fixture.session).single()
 
         assertTrue(request.accepted)
-        assertEquals(PendingLanding("earth", 0), gate.pendingLanding())
-        fixture.session.delegate.tick(90)
+        assertEquals(0L, fixture.session.landingIntent?.startedAtTick)
+        assertEquals("earth", fixture.session.pendingPlayerDocking?.targetId)
         gate.submit(RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
         val complete = drain(gate, fixture.session).single()
         gate.submit(RenderCommand(commandId = "enter", kind = RenderCommandKind.ENTER_FACILITY, targetId = "spaceport"))
@@ -625,9 +625,12 @@ class CommandGateTest {
         val takeoff = drain(gate, fixture.session).single()
 
         assertTrue(listOf(complete, enter, leave, takeoff).all { it.accepted })
-        assertNull(gate.pendingLanding())
+        assertNull(fixture.session.landingIntent)
+        assertNull(fixture.session.pendingPlayerDocking)
         assertEquals("spaceport", enteredFacility)
         assertNull(runBlocking { fixture.engine.current().getOrThrow().currentPlanetId })
+        assertEquals(180L, fixture.session.gameTime.tick)
+        assertEquals(0L, fixture.session.state.tick)
     }
 
     @Test
@@ -657,7 +660,7 @@ class CommandGateTest {
     }
 
     @Test
-    fun `request requires planning and a single pending landing and survives duplicates`() {
+    fun `request requires planning and a single domain landing and survives duplicates`() {
         val fixture = locationFixture()
         val gate = CommandGate(fixture.transitions)
         fixture.session.phase = WorldPhase.RESOLVING
@@ -667,7 +670,7 @@ class CommandGateTest {
         val request = RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth")
         gate.submit(request)
         val accepted = drain(gate, fixture.session).single()
-        val pending = gate.pendingLanding()
+        val pending = fixture.session.landingIntent
         val duplicate = gate.submit(request)
         gate.submit(RenderCommand(commandId = "second", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
         val second = drain(gate, fixture.session).single()
@@ -676,11 +679,12 @@ class CommandGateTest {
         assertTrue(accepted.accepted)
         assertEquals(accepted, duplicate)
         assertEquals("LANDING_IN_PROGRESS", second.code)
-        assertEquals(pending, gate.pendingLanding())
+        assertEquals("earth", pending?.targetId)
+        assertEquals(pending, fixture.session.landingIntent)
     }
 
     @Test
-    fun `request domain rejection does not create pending landing`() {
+    fun `request domain rejection does not create domain landing state`() {
         val fixture = locationFixture()
         val gate = CommandGate(fixture.transitions)
         gate.submit(RenderCommand(commandId = "unknown", kind = RenderCommandKind.REQUEST_LANDING, targetId = "missing"))
@@ -688,29 +692,32 @@ class CommandGateTest {
         val ack = drain(gate, fixture.session).single()
 
         assertEquals("DOMAIN_REJECTED", ack.code)
-        assertNull(gate.pendingLanding())
+        assertNull(fixture.session.landingIntent)
+        assertNull(fixture.session.pendingPlayerDocking)
     }
 
     @Test
-    fun `complete rejects missing early resolving and mismatched sequences and clears pending`() {
-        val missingFixture = locationFixture()
-        val missingGate = CommandGate(missingFixture.transitions)
-        missingGate.submit(RenderCommand(commandId = "missing", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
-        val missing = drain(missingGate, missingFixture.session).single()
+    fun `manual complete works without request inside the zone`() {
+        val fixture = locationFixture()
+        val gate = CommandGate(fixture.transitions)
+        gate.submit(RenderCommand(commandId = "manual", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
 
-        val earlyFixture = locationFixture()
-        val earlyGate = CommandGate(earlyFixture.transitions)
-        earlyGate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
-        drain(earlyGate, earlyFixture.session)
-        earlyFixture.session.delegate.tick(89)
-        earlyFixture.session.phase = WorldPhase.PLANNING
-        earlyGate.submit(RenderCommand(commandId = "early", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
-        val early = drain(earlyGate, earlyFixture.session).single()
+        val completed = drain(gate, fixture.session).single()
 
+        assertTrue(completed.accepted)
+        assertEquals("earth", runBlocking { fixture.engine.current().getOrThrow().currentPlanetId })
+        assertEquals(90L, fixture.session.gameTime.tick)
+        assertNull(fixture.session.landingIntent)
+        assertNull(fixture.session.pendingPlayerDocking)
+    }
+
+    @Test
+    fun `complete rejection never applies gate owned cancellation`() {
         val resolvingFixture = locationFixture()
         val resolvingGate = CommandGate(resolvingFixture.transitions)
         resolvingGate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
         drain(resolvingGate, resolvingFixture.session)
+        resolvingFixture.session.phase = WorldPhase.RESOLVING
         resolvingGate.submit(RenderCommand(commandId = "resolving", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth"))
         val resolving = drain(resolvingGate, resolvingFixture.session).single()
 
@@ -718,21 +725,19 @@ class CommandGateTest {
         val mismatchGate = CommandGate(mismatchFixture.transitions)
         mismatchGate.submit(RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
         drain(mismatchGate, mismatchFixture.session)
-        mismatchFixture.session.delegate.tick(90)
         mismatchGate.submit(RenderCommand(commandId = "mismatch", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "other"))
         val mismatch = drain(mismatchGate, mismatchFixture.session).single()
 
-        assertEquals("INVALID_LANDING_SEQUENCE", missing.code)
-        assertEquals("LANDING_NOT_READY", early.code)
         assertEquals("INVALID_WORLD_PHASE", resolving.code)
-        assertEquals("INVALID_LANDING_SEQUENCE", mismatch.code)
-        assertNull(earlyGate.pendingLanding())
-        assertNull(resolvingGate.pendingLanding())
-        assertNull(mismatchGate.pendingLanding())
+        assertEquals("earth", resolvingFixture.session.landingIntent?.targetId)
+        assertEquals("earth", resolvingFixture.session.pendingPlayerDocking?.targetId)
+        assertEquals("DOMAIN_REJECTED", mismatch.code)
+        assertNull(mismatchFixture.session.landingIntent)
+        assertNull(mismatchFixture.session.pendingPlayerDocking)
     }
 
     @Test
-    fun `domain rejected complete clears pending and duplicate does not clear a new request`() {
+    fun `domain rejected complete clears domain intent and duplicate preserves a new request`() {
         val fixture = locationFixture(target = Coordinates(1_000, 1_000))
         val gate = CommandGate(fixture.transitions)
         gate.submit(RenderCommand(commandId = "first-request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
@@ -741,16 +746,17 @@ class CommandGateTest {
         val complete = RenderCommand(commandId = "complete", kind = RenderCommandKind.COMPLETE_LANDING, targetId = "earth")
         gate.submit(complete)
         val rejected = drain(gate, fixture.session).single()
-        assertNull(gate.pendingLanding())
+        assertNull(fixture.session.landingIntent)
         gate.submit(RenderCommand(commandId = "second-request", kind = RenderCommandKind.REQUEST_LANDING, targetId = "earth"))
         drain(gate, fixture.session)
-        val pending = gate.pendingLanding()
+        val pending = fixture.session.landingIntent
 
         val duplicate = gate.submit(complete)
 
         assertEquals("DOMAIN_REJECTED", rejected.code)
         assertEquals(rejected, duplicate)
-        assertEquals(pending, gate.pendingLanding())
+        assertEquals("earth", pending?.targetId)
+        assertEquals(pending, fixture.session.landingIntent)
     }
 
     @Test

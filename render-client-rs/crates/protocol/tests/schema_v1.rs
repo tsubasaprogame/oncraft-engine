@@ -1,0 +1,234 @@
+//! Fixture-контракт schema v1: тесты читают реальные байты с провода
+//! (`render-client-rs/fixtures/`) и фиксируют каждое значение, которое
+//! использует Rust-клиент. Молчаливое изменение контракта должно ронять
+//! эти тесты, а не всплывать в рендере.
+
+use oncraft_protocol::{
+    decode_command_line, decode_server_line, encode_command_line, ProtocolError, RenderCommand,
+    RenderCommandKind, RenderLocationKind, RenderMessageType, RenderServerMessage,
+    RenderWorldPhase, RENDER_SCHEMA_VERSION,
+};
+use serde_json::Value;
+use std::path::PathBuf;
+
+fn fixture(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read fixture {}: {error}", path.display()))
+        .trim_end()
+        .to_string()
+}
+
+#[test]
+fn snapshot_fixture_is_the_real_wire_contract() {
+    let line = fixture("snapshot-v1.json");
+    let message = decode_server_line(&line).unwrap();
+    let RenderServerMessage::Snapshot(snapshot) = message else {
+        panic!("fixture must decode as SNAPSHOT");
+    };
+    assert_eq!(snapshot.schema_version, RENDER_SCHEMA_VERSION);
+    assert_eq!(snapshot.r#type, RenderMessageType::Snapshot);
+    assert_eq!(snapshot.system_id, "sol");
+    assert_eq!(snapshot.sequence, 1);
+    assert_eq!(snapshot.tick, 0);
+    assert_eq!(snapshot.world_phase, RenderWorldPhase::Planning);
+    assert_eq!(snapshot.bodies.len(), 11);
+    assert_eq!(snapshot.ships.len(), 1);
+    let player = snapshot.ships.iter().find(|ship| ship.player).unwrap();
+    assert!(player
+        .modules
+        .iter()
+        .any(|module| module.module_id == "laser_mk1"));
+    assert_eq!(snapshot.location.kind, RenderLocationKind::Space);
+    // Одна строка без переводов: framing JSON Lines — часть контракта.
+    assert!(!line.contains('\n'));
+}
+
+/// Убирает ключи со значением `null`: Kotlin-энкодер моста пишет
+/// null-поля явно, наш serde их опускает; для Jackson-декодера моста
+/// missing и null эквивалентны (спека §3.2).
+fn drop_null_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, drop_null_keys(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+#[test]
+fn command_fixture_round_trips() {
+    let line = fixture("command-v1.json");
+    let command = decode_command_line(&line).unwrap();
+    assert_eq!(command.r#type, RenderMessageType::Command);
+    assert_eq!(command.schema_version, RENDER_SCHEMA_VERSION);
+    assert_eq!(command.kind, RenderCommandKind::SetAutopilot);
+    // Фикстура команды семантически совпадает с тем, что кодирует наш
+    // энкодер для той же команды, с точностью до явных null-полей.
+    let encoded = encode_command_line(&command).unwrap();
+    let fixture_value: Value = serde_json::from_str(&line).unwrap();
+    let encoded_value: Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(drop_null_keys(fixture_value), drop_null_keys(encoded_value));
+}
+
+#[test]
+fn command_ack_fixture_matches_command_id() {
+    let command = decode_command_line(&fixture("command-v1.json")).unwrap();
+    let message = decode_server_line(&fixture("command-ack-v1.json")).unwrap();
+    let RenderServerMessage::CommandAck(ack) = message else {
+        panic!("fixture must decode as COMMAND_ACK");
+    };
+    assert_eq!(ack.r#type, RenderMessageType::CommandAck);
+    assert!(ack.accepted);
+    assert_eq!(ack.command_id, command.command_id);
+}
+
+#[test]
+fn protocol_error_fixture_is_a_real_bridge_error() {
+    let message = decode_server_line(&fixture("protocol-error-v1.json")).unwrap();
+    let RenderServerMessage::ProtocolError(error) = message else {
+        panic!("fixture must decode as PROTOCOL_ERROR");
+    };
+    assert_eq!(error.r#type, RenderMessageType::ProtocolError);
+    assert_eq!(error.schema_version, RENDER_SCHEMA_VERSION);
+    assert!(!error.code.is_empty());
+    assert!(!error.message.is_empty());
+}
+
+#[test]
+fn every_command_kind_round_trips() {
+    let kinds = [
+        RenderCommandKind::StartTurn,
+        RenderCommandKind::SetAutopilot,
+        RenderCommandKind::Hyperjump,
+        RenderCommandKind::StartCombat,
+        RenderCommandKind::EndCombat,
+        RenderCommandKind::SetWeaponTarget,
+        RenderCommandKind::ClearWeaponTarget,
+        RenderCommandKind::RequestLanding,
+        RenderCommandKind::CompleteLanding,
+        RenderCommandKind::Takeoff,
+        RenderCommandKind::EnterFacility,
+        RenderCommandKind::LeaveFacility,
+        RenderCommandKind::StartHubDialogue,
+        RenderCommandKind::ChooseDialogue,
+        RenderCommandKind::CloseDialogue,
+        RenderCommandKind::AcceptActivity,
+        RenderCommandKind::ChooseActivity,
+        RenderCommandKind::TurnInActivity,
+        RenderCommandKind::BuyMarketItem,
+        RenderCommandKind::SellMarketItem,
+    ];
+    assert_eq!(kinds.len(), 20);
+    for kind in kinds {
+        let mut command = RenderCommand::new("round-trip", kind);
+        command.x = Some(1);
+        command.y = Some(-2);
+        command.slot_index = Some(0);
+        command.target_id = Some("target".into());
+        command.session_id = Some("session".into());
+        command.choice_id = Some("choice".into());
+        command.quantity = Some(3);
+        let line = encode_command_line(&command).unwrap();
+        assert_eq!(decode_command_line(&line).unwrap(), command);
+    }
+}
+
+#[test]
+fn enum_wire_names_are_screaming_snake_case() {
+    let cases: [(RenderCommandKind, &str); 3] = [
+        (RenderCommandKind::StartTurn, "START_TURN"),
+        (RenderCommandKind::SetWeaponTarget, "SET_WEAPON_TARGET"),
+        (RenderCommandKind::BuyMarketItem, "BUY_MARKET_ITEM"),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(serde_json::to_value(value).unwrap(), expected);
+    }
+    assert_eq!(
+        serde_json::to_value(RenderMessageType::SnapshotDelta).unwrap(),
+        "SNAPSHOT_DELTA"
+    );
+}
+
+#[test]
+fn activity_status_wire_names() {
+    use oncraft_protocol::RenderActivityStatus;
+    assert_eq!(
+        serde_json::to_value(RenderActivityStatus::ReadyToTurnIn).unwrap(),
+        "READY_TO_TURN_IN"
+    );
+    assert_eq!(
+        serde_json::to_value(RenderActivityStatus::Available).unwrap(),
+        "AVAILABLE"
+    );
+    assert_eq!(
+        serde_json::to_value(RenderActivityStatus::Active).unwrap(),
+        "ACTIVE"
+    );
+}
+
+#[test]
+fn unknown_additive_fields_do_not_break_decode() {
+    let mut value: Value = serde_json::from_str(&fixture("snapshot-v1.json")).unwrap();
+    let object = value.as_object_mut().unwrap();
+    object.insert(
+        "futureField".into(),
+        serde_json::json!({"nested": [1, 2, 3], "flag": true}),
+    );
+    object.get_mut("ships").unwrap().as_array_mut().unwrap()[0]
+        .as_object_mut()
+        .unwrap()
+        .insert("anotherFutureField".into(), Value::String("x".into()));
+    let line = serde_json::to_string(&value).unwrap();
+    assert!(decode_server_line(&line).is_ok());
+}
+
+#[test]
+fn defaults_match_kotlin_data_class_defaults() {
+    let line = r#"{
+        "type":"SNAPSHOT",
+        "sequence":5,"tick":7,"systemId":"sol",
+        "worldPhase":"RESOLVING",
+        "ships":[{"id":"s1","player":false,"position":{"x":1.5,"y":-2.5},
+                  "heading":0.25,"speed":10.0,"hullHp":50,"maxHullHp":100,
+                  "shieldHp":0,"maxShieldHp":10,"modelId":"m"}],
+        "bodies":[]
+    }"#;
+    let RenderServerMessage::Snapshot(snapshot) = decode_server_line(line).unwrap() else {
+        panic!("expected snapshot");
+    };
+    // schemaVersion отсутствует — дефолт 1, как в Kotlin.
+    assert_eq!(snapshot.schema_version, 1);
+    // location отсутствует — дефолт SPACE/пустая система.
+    assert_eq!(snapshot.location.kind, RenderLocationKind::Space);
+    assert_eq!(snapshot.location.system_id, "");
+    assert!(snapshot.jump_points.is_empty());
+    assert!(snapshot.interaction.is_none());
+    assert!(snapshot.combat.is_none());
+    let ship = &snapshot.ships[0];
+    assert!(ship.modules.is_empty());
+    assert!(ship.weapons.is_empty());
+    assert_eq!(ship.shield_reduction_percent, 0);
+    assert!(ship.autopilot_target.is_none());
+}
+
+#[test]
+fn malformed_json_is_rejected() {
+    let error = decode_server_line("{ not json").unwrap_err();
+    assert!(matches!(error, ProtocolError::MalformedJson(_)));
+}
+
+#[test]
+fn malformed_snapshot_body_is_rejected() {
+    // type есть, но обязательное поле systemId отсутствует.
+    let line = r#"{"type":"SNAPSHOT","sequence":1,"tick":0,"worldPhase":"PLANNING","ships":[],"bodies":[]}"#;
+    assert!(matches!(
+        decode_server_line(line).unwrap_err(),
+        ProtocolError::MalformedJson(_)
+    ));
+}

@@ -1,0 +1,1035 @@
+//! Раскладка окна: клавиши и мышь превращаются в [`Action`].
+//!
+//! ## Границы
+//!
+//! Здесь нет ни `winit`, ни GPU: [`Key`] и [`PointerButton`] — собственные
+//! типы, поэтому раскладку и hit-testing можно проверить обычными тестами.
+//! Оконный слой (`window`) только переводит события winit в эти типы.
+//!
+//! Раскладка повторяет `:render-lwjgl`: `Space` — ход, `A` — взять все
+//! орудия, `X` — снять цели, цифры — оружие/реплики/объекты, `L` — посадка,
+//! `T` — взлёт, `J` — диалог в ангаре, `Tab`/`←`/`→` — активности,
+//! `Esc` — закрыть/выйти. Мышь: ЛКМ — выбрать цель или назначить оружие,
+//! ПКМ — автопилот в точку под курсором, колесо — масштаб.
+//!
+//! ## Почему назначение оружия отложено
+//!
+//! Если боя ещё нет, клик по врагу должен сначала отправить `START_COMBAT`,
+//! а `SET_WEAPON_TARGET` — только когда следующий снапшот принесёт бой.
+//! `command_for` сверяет действие с последним снапшотом, поэтому отправить
+//! обе команды сразу нельзя: вторая не пройдёт проверку по устаревшему
+//! состоянию. Очередь намерения живёт в [`InputState`] и разбирается в
+//! [`pending_assignments`] на следующем кадре.
+
+use std::collections::BTreeSet;
+
+use oncraft_client_core::{
+    Action, CameraView, PresentationModel, Screen, SnapshotState, SHIP_WORLD_Y,
+};
+use oncraft_protocol::{RenderBodyKind, RenderWorldPhase};
+
+/// Радиус попадания по кораблю в пикселях.
+pub const PICK_RADIUS_PX: f32 = 24.0;
+
+/// Клавиша, независимая от оконной библиотеки.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Key {
+    Space,
+    A,
+    X,
+    L,
+    T,
+    J,
+    Escape,
+    Enter,
+    Tab,
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Цифры 1..=9.
+    Digit(u8),
+}
+
+/// Кнопка мыши.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Right,
+}
+
+/// Локальное состояние интерфейса, которое не приходит от ядра.
+///
+/// Здесь только выбор игрока: какие орудия он «взял», какой корабль выбрал,
+/// какая активность в фокусе. Игровые правила сюда не попадают.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InputState {
+    armed_slots: BTreeSet<i32>,
+    pub selected_ship: Option<String>,
+    pub activity_index: usize,
+    pub dialogue_focus: usize,
+    pending_assignment: Option<PendingAssignment>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct PendingAssignment {
+    target_id: String,
+    slots: BTreeSet<i32>,
+}
+
+impl InputState {
+    /// Взятые орудия в порядке слотов.
+    pub fn armed_slots(&self) -> &BTreeSet<i32> {
+        &self.armed_slots
+    }
+
+    /// Убрать локальный выбор, который исчез из нового снапшота.
+    ///
+    /// Устаревший id не должен пережить смену системы или лоадаута: иначе
+    /// клик отправит команду по кораблю, которого уже нет.
+    pub fn reconcile(&mut self, state: &SnapshotState, presentation: &PresentationModel) {
+        let player = state.snapshot.ships.iter().find(|ship| ship.player);
+        let weapon_slots: BTreeSet<i32> = player
+            .map(|ship| {
+                ship.weapons
+                    .iter()
+                    .map(|weapon| weapon.slot_index)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.armed_slots.retain(|slot| weapon_slots.contains(slot));
+
+        if let Some(selected) = &self.selected_ship {
+            if !state.snapshot.ships.iter().any(|ship| &ship.id == selected) {
+                self.selected_ship = None;
+            }
+        }
+
+        if let Some(pending) = &self.pending_assignment {
+            let exists = state
+                .snapshot
+                .ships
+                .iter()
+                .any(|ship| ship.id == pending.target_id && !ship.player);
+            if !exists {
+                self.pending_assignment = None;
+            }
+        }
+
+        if presentation.activities.is_empty() {
+            self.activity_index = 0;
+        } else {
+            self.activity_index = self
+                .activity_index
+                .min(presentation.activities.len().saturating_sub(1));
+        }
+
+        let choices = presentation
+            .dialogue
+            .as_ref()
+            .map(|dialogue| dialogue.choices.len())
+            .unwrap_or(0);
+        if choices == 0 {
+            self.dialogue_focus = 0;
+        } else {
+            self.dialogue_focus = self.dialogue_focus.min(choices - 1);
+        }
+    }
+
+    fn clear_local(&mut self) {
+        self.armed_slots.clear();
+        self.selected_ship = None;
+        self.pending_assignment = None;
+    }
+}
+
+/// Клавиша → команды. Пустой вектор означает, что клавиша либо меняет
+/// только локальное состояние, либо в этом экране ничего не делает.
+pub fn actions_for_key(
+    key: Key,
+    state: &SnapshotState,
+    presentation: &PresentationModel,
+    input: &mut InputState,
+) -> Vec<Action> {
+    input.reconcile(state, presentation);
+
+    if presentation.dialogue.is_some() {
+        return dialogue_actions(key, presentation, input);
+    }
+
+    match presentation.screen {
+        Screen::Space => space_actions(key, state, input),
+        Screen::Planet => planet_actions(key, state),
+        Screen::Facility => facility_actions(key, state, presentation, input),
+    }
+}
+
+fn dialogue_actions(
+    key: Key,
+    presentation: &PresentationModel,
+    input: &mut InputState,
+) -> Vec<Action> {
+    let Some(dialogue) = &presentation.dialogue else {
+        return Vec::new();
+    };
+    let len = dialogue.choices.len();
+    match key {
+        Key::Escape => vec![Action::CloseDialogue],
+        Key::Up if len > 0 => {
+            input.dialogue_focus = (input.dialogue_focus + len - 1) % len;
+            Vec::new()
+        }
+        Key::Down if len > 0 => {
+            input.dialogue_focus = (input.dialogue_focus + 1) % len;
+            Vec::new()
+        }
+        Key::Enter => {
+            let choice = dialogue.choices.get(input.dialogue_focus);
+            match choice {
+                Some(choice) if choice.enabled => vec![Action::ChooseDialogue {
+                    choice_id: choice.id.clone(),
+                }],
+                _ => Vec::new(),
+            }
+        }
+        Key::Digit(digit) => dialogue
+            .choices
+            .get(usize::from(digit) - 1)
+            .filter(|choice| choice.enabled)
+            .map(|choice| {
+                vec![Action::ChooseDialogue {
+                    choice_id: choice.id.clone(),
+                }]
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+fn space_actions(key: Key, state: &SnapshotState, input: &mut InputState) -> Vec<Action> {
+    match key {
+        Key::Escape => {
+            input.clear_local();
+            Vec::new()
+        }
+        Key::Space => {
+            if state.snapshot.world_phase == RenderWorldPhase::Planning {
+                vec![Action::StartTurn]
+            } else {
+                Vec::new()
+            }
+        }
+        Key::A => {
+            if let Some(player) = state.snapshot.ships.iter().find(|ship| ship.player) {
+                for weapon in &player.weapons {
+                    input.armed_slots.insert(weapon.slot_index);
+                }
+            }
+            Vec::new()
+        }
+        Key::X => {
+            let actions = state
+                .snapshot
+                .combat
+                .as_ref()
+                .map(|combat| {
+                    let mut slots: Vec<i32> = combat
+                        .weapon_targets
+                        .iter()
+                        .map(|target| target.slot_index)
+                        .collect();
+                    slots.sort_unstable();
+                    slots
+                        .into_iter()
+                        .map(|slot_index| Action::ClearWeaponTarget { slot_index })
+                        .collect()
+                })
+                .unwrap_or_default();
+            input.clear_local();
+            actions
+        }
+        Key::Digit(digit) => {
+            let Some(player) = state.snapshot.ships.iter().find(|ship| ship.player) else {
+                return Vec::new();
+            };
+            let mut slots: Vec<i32> = player
+                .weapons
+                .iter()
+                .map(|weapon| weapon.slot_index)
+                .collect();
+            slots.sort_unstable();
+            if let Some(slot_index) = slots.get(usize::from(digit) - 1).copied() {
+                if !input.armed_slots.remove(&slot_index) {
+                    input.armed_slots.insert(slot_index);
+                }
+            }
+            Vec::new()
+        }
+        Key::L => {
+            if state.snapshot.world_phase != RenderWorldPhase::Planning {
+                return Vec::new();
+            }
+            if let Some(pending) = &state.snapshot.location.pending_landing {
+                return vec![Action::CompleteLanding {
+                    target_id: pending.target_id.clone(),
+                }];
+            }
+            nearest_landable(state)
+                .map(|target_id| vec![Action::RequestLanding { target_id }])
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn planet_actions(key: Key, state: &SnapshotState) -> Vec<Action> {
+    match key {
+        Key::T => vec![Action::Takeoff],
+        Key::Digit(digit) => state
+            .snapshot
+            .location
+            .facilities
+            .get(usize::from(digit) - 1)
+            .map(|facility| {
+                vec![Action::EnterFacility {
+                    facility_id: facility.id.clone(),
+                }]
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+fn facility_actions(
+    key: Key,
+    state: &SnapshotState,
+    presentation: &PresentationModel,
+    input: &mut InputState,
+) -> Vec<Action> {
+    let activities = &presentation.activities;
+    match key {
+        Key::Escape => vec![Action::LeaveFacility],
+        Key::T => vec![Action::Takeoff],
+        Key::J => {
+            let available = state
+                .snapshot
+                .location
+                .facility_id
+                .as_deref()
+                .and_then(|current| {
+                    state
+                        .snapshot
+                        .location
+                        .facilities
+                        .iter()
+                        .find(|facility| facility.id == current)
+                })
+                .is_some_and(|facility| facility.hub_dialogue_id.is_some());
+            if available {
+                vec![Action::StartHubDialogue]
+            } else {
+                Vec::new()
+            }
+        }
+        Key::Tab | Key::Down if !activities.is_empty() => {
+            input.activity_index = (input.activity_index + 1) % activities.len();
+            Vec::new()
+        }
+        Key::Up if !activities.is_empty() => {
+            input.activity_index = (input.activity_index + activities.len() - 1) % activities.len();
+            Vec::new()
+        }
+        Key::Right if !activities.is_empty() => {
+            input.activity_index = (input.activity_index + 1) % activities.len();
+            Vec::new()
+        }
+        Key::Left if !activities.is_empty() => {
+            input.activity_index = (input.activity_index + activities.len() - 1) % activities.len();
+            Vec::new()
+        }
+        Key::Enter => activities
+            .get(input.activity_index)
+            .and_then(|activity| {
+                if activity.can_accept {
+                    Some(Action::AcceptActivity {
+                        activity_id: activity.id.clone(),
+                    })
+                } else if activity.can_turn_in {
+                    Some(Action::TurnInActivity {
+                        activity_id: activity.id.clone(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .map(|action| vec![action])
+            .unwrap_or_default(),
+        Key::Digit(digit) => {
+            let Some(activity) = activities.get(input.activity_index) else {
+                return Vec::new();
+            };
+            activity
+                .choices
+                .get(usize::from(digit) - 1)
+                .filter(|choice| choice.enabled)
+                .map(|choice| {
+                    vec![Action::ChooseActivity {
+                        activity_id: activity.id.clone(),
+                        choice_id: choice.id.clone(),
+                    }]
+                })
+                .unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Клик мыши в физических пикселях окна.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Click {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Click {
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+/// Клик мышью → команды. Экранные координаты — физические пиксели окна.
+pub fn actions_for_click(
+    button: PointerButton,
+    state: &SnapshotState,
+    presentation: &PresentationModel,
+    camera: &CameraView,
+    click: Click,
+    input: &mut InputState,
+) -> Vec<Action> {
+    if presentation.screen != Screen::Space || presentation.dialogue.is_some() {
+        return Vec::new();
+    }
+
+    match button {
+        PointerButton::Left => {
+            let Some(target_id) =
+                pick_ship(state, camera, click.width, click.height, click.x, click.y)
+            else {
+                input.selected_ship = None;
+                return Vec::new();
+            };
+            let is_player = state
+                .snapshot
+                .ships
+                .iter()
+                .any(|ship| ship.id == target_id && ship.player);
+            input.selected_ship = Some(target_id.clone());
+            if is_player || input.armed_slots.is_empty() {
+                return Vec::new();
+            }
+
+            let slots = input.armed_slots.clone();
+            if state.snapshot.combat.is_some() {
+                input.armed_slots.clear();
+                return slots
+                    .into_iter()
+                    .map(|slot_index| Action::SetWeaponTarget {
+                        slot_index,
+                        target_id: target_id.clone(),
+                    })
+                    .collect();
+            }
+
+            if state.snapshot.world_phase != RenderWorldPhase::Planning {
+                return Vec::new();
+            }
+            input.armed_slots.clear();
+            input.pending_assignment = Some(PendingAssignment {
+                target_id: target_id.clone(),
+                slots,
+            });
+            vec![Action::StartCombat { target_id }]
+        }
+        PointerButton::Right => camera
+            .ground_from_screen(click.x, click.y, click.width, click.height)
+            .map(|(world_x, world_y)| {
+                vec![Action::SetAutopilot {
+                    x: world_x.round() as i32,
+                    y: world_y.round() as i32,
+                }]
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Дозавершить назначение оружия, когда бой появился в снапшоте.
+///
+/// Вызывать раз в кадр после [`InputState::reconcile`]. Пока боя нет,
+/// намерение остаётся в очереди; если цель исчезла, оно отбрасывается.
+pub fn pending_assignments(state: &SnapshotState, input: &mut InputState) -> Vec<Action> {
+    let Some(pending) = input.pending_assignment.clone() else {
+        return Vec::new();
+    };
+    if state.snapshot.combat.is_none() {
+        return Vec::new();
+    }
+    input.pending_assignment = None;
+    pending
+        .slots
+        .into_iter()
+        .map(|slot_index| Action::SetWeaponTarget {
+            slot_index,
+            target_id: pending.target_id.clone(),
+        })
+        .collect()
+}
+
+/// Ближайший корабль под курсором в радиусе [`PICK_RADIUS_PX`].
+pub fn pick_ship(
+    state: &SnapshotState,
+    camera: &CameraView,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+) -> Option<String> {
+    let mut best: Option<(f32, &str)> = None;
+    for ship in &state.snapshot.ships {
+        let (sx, sy) = camera.project_map_point(
+            ship.position.x,
+            ship.position.y,
+            SHIP_WORLD_Y,
+            width,
+            height,
+        )?;
+        let distance = (sx - x).powi(2) + (sy - y).powi(2);
+        if distance > PICK_RADIUS_PX * PICK_RADIUS_PX {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some((best_distance, best_id)) => {
+                distance < best_distance
+                    || (distance == best_distance && ship.id.as_str() < best_id)
+            }
+        };
+        if better {
+            best = Some((distance, ship.id.as_str()));
+        }
+    }
+    best.map(|(_, id)| id.to_string())
+}
+
+/// Ближайшая планета или луна к кораблю игрока.
+///
+/// Повторяет `LandingTargetSelector` из LWJGL, включая детерминированный
+/// выбор по id при равном расстоянии.
+pub fn nearest_landable(state: &SnapshotState) -> Option<String> {
+    let player = state.snapshot.ships.iter().find(|ship| ship.player)?;
+    let allowed = &state.snapshot.location.landable_target_ids;
+    let mut best: Option<(f32, &str)> = None;
+    for body in &state.snapshot.bodies {
+        // The bridge names the real landing targets; a gas giant can have
+        // kind PLANET but still be unlandable. The kind filter is only a
+        // fallback for old snapshots without the list.
+        if !allowed.is_empty() {
+            if !allowed.iter().any(|id| id == &body.id) {
+                continue;
+            }
+        } else if !matches!(
+            body.kind,
+            RenderBodyKind::Planet | RenderBodyKind::Moon | RenderBodyKind::Station
+        ) {
+            continue;
+        }
+        let dx = body.position.x - player.position.x;
+        let dy = body.position.y - player.position.y;
+        let distance = dx * dx + dy * dy;
+        let better = match best {
+            None => true,
+            Some((best_distance, best_id)) => {
+                distance < best_distance
+                    || (distance == best_distance && body.id.as_str() < best_id)
+            }
+        };
+        if better {
+            best = Some((distance, body.id.as_str()));
+        }
+    }
+    best.map(|(_, id)| id.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oncraft_client_core::{
+        ActivityView, ChoiceView, DialogueView, MarketView, PresentationModel, Screen,
+    };
+    use oncraft_protocol::{
+        decode_server_line, RenderCombat, RenderLocationKind, RenderServerMessage,
+    };
+
+    fn fixture() -> SnapshotState {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/snapshot-v1.json");
+        let line = std::fs::read_to_string(path).unwrap();
+        match decode_server_line(line.trim_end()).unwrap() {
+            RenderServerMessage::Snapshot(snapshot) => SnapshotState::from_full(snapshot),
+            other => panic!("fixture must be a snapshot, got {other:?}"),
+        }
+    }
+
+    fn presentation(screen: Screen) -> PresentationModel {
+        PresentationModel {
+            screen,
+            ..PresentationModel::default()
+        }
+    }
+
+    fn add_enemy(state: &mut SnapshotState) {
+        let mut enemy = state.snapshot.ships[0].clone();
+        enemy.id = "npc".to_string();
+        enemy.player = false;
+        enemy.position.x = 40.0;
+        enemy.position.y = 0.0;
+        state.snapshot.ships.push(enemy);
+    }
+
+    fn player_slots(state: &SnapshotState) -> Vec<i32> {
+        let player = state
+            .snapshot
+            .ships
+            .iter()
+            .find(|ship| ship.player)
+            .unwrap();
+        let mut slots: Vec<i32> = player
+            .weapons
+            .iter()
+            .map(|weapon| weapon.slot_index)
+            .collect();
+        slots.sort_unstable();
+        slots
+    }
+
+    fn camera() -> CameraView {
+        CameraView {
+            focus_x: 0.0,
+            focus_y: 0.0,
+            zoom: 1.0,
+            yaw: 0.0,
+            view_width: 800.0,
+            view_height: 600.0,
+        }
+    }
+
+    fn click_at(world_x: f32, world_y: f32) -> (f32, f32, f32, f32) {
+        let camera = camera();
+        let (x, y) = camera
+            .project_map_point(world_x, world_y, SHIP_WORLD_Y, 800.0, 600.0)
+            .unwrap();
+        (800.0, 600.0, x, y)
+    }
+
+    #[test]
+    fn space_starts_the_turn_and_arms_every_weapon() {
+        let state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+
+        assert_eq!(
+            vec![Action::StartTurn],
+            actions_for_key(Key::Space, &state, &model, &mut input)
+        );
+        assert!(actions_for_key(Key::A, &state, &model, &mut input).is_empty());
+        assert_eq!(
+            &player_slots(&state).into_iter().collect::<BTreeSet<_>>(),
+            input.armed_slots()
+        );
+
+        actions_for_key(Key::Escape, &state, &model, &mut input);
+        assert!(input.armed_slots().is_empty());
+    }
+
+    #[test]
+    fn digit_toggles_a_single_weapon_slot() {
+        let state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+        let slot = player_slots(&state)[0];
+
+        actions_for_key(Key::Digit(1), &state, &model, &mut input);
+        assert_eq!(
+            &[slot].into_iter().collect::<BTreeSet<_>>(),
+            input.armed_slots()
+        );
+        actions_for_key(Key::Digit(1), &state, &model, &mut input);
+        assert!(input.armed_slots().is_empty());
+    }
+
+    #[test]
+    fn clicking_an_enemy_starts_combat_then_assigns_weapons_when_it_arrives() {
+        let mut state = fixture();
+        add_enemy(&mut state);
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+        actions_for_key(Key::A, &state, &model, &mut input);
+
+        let (width, height, x, y) = click_at(40.0, 0.0);
+        let actions = actions_for_click(
+            PointerButton::Left,
+            &state,
+            &model,
+            &camera(),
+            Click::new(x, y, width, height),
+            &mut input,
+        );
+        assert_eq!(
+            vec![Action::StartCombat {
+                target_id: "npc".to_string()
+            }],
+            actions
+        );
+        assert_eq!(Some("npc".to_string()), input.selected_ship);
+        assert!(
+            pending_assignments(&state, &mut input).is_empty(),
+            "combat has not arrived yet"
+        );
+
+        state.snapshot.combat = Some(RenderCombat {
+            turn_number: 1,
+            resolution_ticks_total: 90,
+            tick_remaining: 90,
+            shared_target_id: Some("npc".to_string()),
+            weapon_targets: Vec::new(),
+            last_shots: Vec::new(),
+        });
+        let actions = pending_assignments(&state, &mut input);
+        assert_eq!(player_slots(&state).len(), actions.len());
+        for action in actions {
+            match action {
+                Action::SetWeaponTarget { target_id, .. } => assert_eq!("npc", target_id),
+                other => panic!("unexpected action {other:?}"),
+            }
+        }
+        assert!(pending_assignments(&state, &mut input).is_empty());
+    }
+
+    #[test]
+    fn escape_cancels_a_weapon_assignment_queued_before_combat() {
+        let mut state = fixture();
+        add_enemy(&mut state);
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+        actions_for_key(Key::A, &state, &model, &mut input);
+
+        let (width, height, x, y) = click_at(40.0, 0.0);
+        actions_for_click(
+            PointerButton::Left,
+            &state,
+            &model,
+            &camera(),
+            Click::new(x, y, width, height),
+            &mut input,
+        );
+        actions_for_key(Key::Escape, &state, &model, &mut input);
+
+        state.snapshot.combat = Some(RenderCombat {
+            turn_number: 1,
+            resolution_ticks_total: 90,
+            tick_remaining: 90,
+            shared_target_id: None,
+            weapon_targets: Vec::new(),
+            last_shots: Vec::new(),
+        });
+        assert!(pending_assignments(&state, &mut input).is_empty());
+    }
+
+    #[test]
+    fn clicking_the_empty_void_clears_the_selection_and_right_click_flies() {
+        let state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState {
+            selected_ship: Some("old".to_string()),
+            ..InputState::default()
+        };
+
+        let actions = actions_for_click(
+            PointerButton::Left,
+            &state,
+            &model,
+            &camera(),
+            Click::new(799.0, 599.0, 800.0, 600.0),
+            &mut input,
+        );
+        assert!(actions.is_empty());
+        assert_eq!(None, input.selected_ship);
+
+        let actions = actions_for_click(
+            PointerButton::Right,
+            &state,
+            &model,
+            &camera(),
+            Click::new(0.0, 0.0, 800.0, 600.0),
+            &mut input,
+        );
+        let (ground_x, ground_y) = camera().ground_from_screen(0.0, 0.0, 800.0, 600.0).unwrap();
+        assert_eq!(
+            vec![Action::SetAutopilot {
+                x: ground_x.round() as i32,
+                y: ground_y.round() as i32,
+            }],
+            actions
+        );
+    }
+
+    #[test]
+    fn landing_uses_nearest_body_then_completes_the_pending_request() {
+        let mut state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState::default();
+
+        assert_eq!(
+            vec![Action::RequestLanding {
+                target_id: "jupiter".to_string()
+            }],
+            actions_for_key(Key::L, &state, &model, &mut input)
+        );
+
+        state.snapshot.location.pending_landing = Some(oncraft_protocol::RenderLanding {
+            target_id: "jupiter".to_string(),
+            request_tick: 5,
+        });
+        assert_eq!(
+            vec![Action::CompleteLanding {
+                target_id: "jupiter".to_string()
+            }],
+            actions_for_key(Key::L, &state, &model, &mut input)
+        );
+    }
+
+    #[test]
+    fn dialogue_keys_choose_only_enabled_core_choices() {
+        let state = fixture();
+        let mut model = presentation(Screen::Space);
+        model.dialogue = Some(DialogueView {
+            session_id: "s1".to_string(),
+            dialogue_id: "d1".to_string(),
+            title: "Диспетчер".to_string(),
+            speaker: "Диспетчер".to_string(),
+            body: "Привет".to_string(),
+            image_id: None,
+            choices: vec![
+                ChoiceView {
+                    id: "one".to_string(),
+                    text: "Первый".to_string(),
+                    enabled: true,
+                },
+                ChoiceView {
+                    id: "two".to_string(),
+                    text: "Второй".to_string(),
+                    enabled: false,
+                },
+            ],
+            terminal: false,
+        });
+        let mut input = InputState::default();
+
+        assert_eq!(
+            vec![Action::ChooseDialogue {
+                choice_id: "one".to_string()
+            }],
+            actions_for_key(Key::Digit(1), &state, &model, &mut input)
+        );
+        assert!(
+            actions_for_key(Key::Digit(2), &state, &model, &mut input).is_empty(),
+            "disabled choice must not become a command"
+        );
+        assert_eq!(
+            vec![Action::CloseDialogue],
+            actions_for_key(Key::Escape, &state, &model, &mut input)
+        );
+    }
+
+    #[test]
+    fn planet_digits_enter_the_listed_facility_only() {
+        let mut state = fixture();
+        state.snapshot.location.kind = RenderLocationKind::Planet;
+        state.snapshot.location.facilities = vec![oncraft_protocol::RenderFacility {
+            id: "port".to_string(),
+            name: "Port".to_string(),
+            kind: "spaceport".to_string(),
+            hub_dialogue_id: Some("hub".to_string()),
+            hub_npc_id: None,
+        }];
+        let model = presentation(Screen::Planet);
+        let mut input = InputState::default();
+
+        assert_eq!(
+            vec![Action::EnterFacility {
+                facility_id: "port".to_string()
+            }],
+            actions_for_key(Key::Digit(1), &state, &model, &mut input)
+        );
+        assert!(actions_for_key(Key::Digit(2), &state, &model, &mut input).is_empty());
+        assert_eq!(
+            vec![Action::Takeoff],
+            actions_for_key(Key::T, &state, &model, &mut input)
+        );
+    }
+
+    fn facility_presentation() -> PresentationModel {
+        PresentationModel {
+            screen: Screen::Facility,
+            activities: vec![
+                ActivityView {
+                    id: "accept".to_string(),
+                    title: "A".to_string(),
+                    body: String::new(),
+                    objective: None,
+                    status: oncraft_protocol::RenderActivityStatus::Available,
+                    ready_to_turn_in: false,
+                    can_accept: true,
+                    can_turn_in: false,
+                    current_step_id: None,
+                    progress: 0,
+                    choices: Vec::new(),
+                    reward_credits: 0,
+                },
+                ActivityView {
+                    id: "turn-in".to_string(),
+                    title: "B".to_string(),
+                    body: String::new(),
+                    objective: None,
+                    status: oncraft_protocol::RenderActivityStatus::ReadyToTurnIn,
+                    ready_to_turn_in: true,
+                    can_accept: false,
+                    can_turn_in: true,
+                    current_step_id: None,
+                    progress: 0,
+                    choices: Vec::new(),
+                    reward_credits: 0,
+                },
+            ],
+            market: Some(MarketView::default()),
+            ..PresentationModel::default()
+        }
+    }
+
+    fn facility_state() -> SnapshotState {
+        let mut state = fixture();
+        state.snapshot.location.kind = RenderLocationKind::Facility;
+        state.snapshot.location.facility_id = Some("port".to_string());
+        state.snapshot.location.facilities = vec![oncraft_protocol::RenderFacility {
+            id: "port".to_string(),
+            name: "Port".to_string(),
+            kind: "spaceport".to_string(),
+            hub_dialogue_id: Some("hub".to_string()),
+            hub_npc_id: None,
+        }];
+        state
+    }
+
+    #[test]
+    fn facility_keys_open_dialogue_cycle_activities_and_leave() {
+        let state = facility_state();
+        let model = facility_presentation();
+        let mut input = InputState::default();
+
+        assert_eq!(
+            vec![Action::StartHubDialogue],
+            actions_for_key(Key::J, &state, &model, &mut input)
+        );
+        let mut no_hub = facility_state();
+        no_hub.snapshot.location.facilities[0].hub_dialogue_id = None;
+        assert!(
+            actions_for_key(Key::J, &no_hub, &model, &mut input).is_empty(),
+            "J must not queue a dialogue the facility does not have"
+        );
+        assert!(actions_for_key(Key::Tab, &state, &model, &mut input).is_empty());
+        assert_eq!(1, input.activity_index);
+        assert_eq!(
+            vec![Action::TurnInActivity {
+                activity_id: "turn-in".to_string()
+            }],
+            actions_for_key(Key::Enter, &state, &model, &mut input)
+        );
+        assert_eq!(
+            vec![Action::LeaveFacility],
+            actions_for_key(Key::Escape, &state, &model, &mut input)
+        );
+        assert_eq!(
+            vec![Action::Takeoff],
+            actions_for_key(Key::T, &state, &model, &mut input)
+        );
+    }
+
+    #[test]
+    fn stale_selection_is_dropped_by_reconcile() {
+        let state = fixture();
+        let model = presentation(Screen::Space);
+        let mut input = InputState {
+            selected_ship: Some("gone".to_string()),
+            activity_index: 9,
+            dialogue_focus: 9,
+            ..InputState::default()
+        };
+        input.reconcile(&state, &model);
+        assert_eq!(None, input.selected_ship);
+        assert_eq!(0, input.activity_index);
+        assert_eq!(0, input.dialogue_focus);
+    }
+
+    #[test]
+    fn pick_prefers_the_nearest_ship_within_radius() {
+        let mut state = fixture();
+        add_enemy(&mut state);
+        let mut second = state.snapshot.ships[1].clone();
+        second.id = "npc-far".to_string();
+        second.position.x = 400.0;
+        state.snapshot.ships.push(second);
+
+        let (width, height, x, y) = click_at(40.0, 0.0);
+        assert_eq!(
+            Some("npc".to_string()),
+            pick_ship(&state, &camera(), width, height, x, y)
+        );
+        assert_eq!(
+            None,
+            pick_ship(&state, &camera(), width, height, 790.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn clicks_do_not_reach_other_screens() {
+        let state = fixture();
+        let model = presentation(Screen::Facility);
+        let mut input = InputState::default();
+        assert!(actions_for_click(
+            PointerButton::Right,
+            &state,
+            &model,
+            &camera(),
+            Click::new(100.0, 100.0, 800.0, 600.0),
+            &mut input
+        )
+        .is_empty());
+    }
+    #[test]
+    fn landable_target_list_excludes_unlandable_bodies() {
+        let mut state = fixture();
+        // Jupiter is kind PLANET but the bridge does not list it as landable.
+        state.snapshot.location.landable_target_ids = vec!["earth_station".to_string()];
+        assert_eq!(
+            Some("earth_station".to_string()),
+            nearest_landable(&state),
+            "the explicit landing list must win over the nearest planet"
+        );
+    }
+}

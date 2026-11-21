@@ -7,6 +7,7 @@ import org.oncraft.render.api.RenderJson
 import org.oncraft.render.api.RenderProtocolError
 import org.oncraft.render.api.RenderServerMessage
 import org.oncraft.render.api.RenderSnapshot
+import org.oncraft.render.api.SnapshotDeltaBuilder
 import java.io.BufferedWriter
 import java.io.OutputStreamWriter
 import java.net.InetAddress
@@ -15,7 +16,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal fun logUnexpectedTransportFailure(
@@ -27,25 +27,50 @@ internal fun logUnexpectedTransportFailure(
     sink("Render TCP $context failed: ${error.message ?: error.javaClass.simpleName}")
 }
 
-/** Loopback transport. Legacy mode replaces its client; opt-in multi-client keeps independent sessions. */
+/**
+ * Single-client loopback transport. Socket I/O never runs on the game thread.
+ * Each client retains only the newest snapshot not yet sent; on reconnect, the client receives
+ * the latest snapshot.
+ */
 class RenderTcpServer(
     private val port: Int,
     private val onCommand: (RenderCommand) -> CommandAck?,
-    disconnectedAckRetention: Int = 256,
-    private val multiClient: Boolean = false,
-    private val onClientCommand: (Long, RenderCommand) -> CommandAck? = { _, _ -> null },
-    private val onClientConnected: (Long) -> Unit = {},
-    private val onClientDisconnected: (Long) -> Unit = {},
-    private val snapshotForClient: (RenderSnapshot, Long) -> RenderSnapshot = { snapshot, _ -> snapshot },
+    disconnectedAckRetention: Int,
+    /**
+     * Включать ли дельта-снапшоты.
+     *
+     * По умолчанию выключено: старый клиент не знает про SNAPSHOT_DELTA
+     * и отбросит такое сообщение. Дельта — это оптимизация протокола,
+     * и её включают осознанно, вместе с обновлённым клиентом.
+     */
+    private val deltaEnabled: Boolean = false,
 ) : AutoCloseable {
     constructor(
         port: Int,
         onCommand: (RenderCommand) -> CommandAck?,
-    ) : this(port, onCommand, disconnectedAckRetention = 256)
+    ) : this(port, onCommand, disconnectedAckRetention = 256, deltaEnabled = false)
 
-    private class ClientConnection(val id: Long, val socket: Socket) {
+    private class ClientConnection(val socket: Socket) {
         val pendingSnapshot = AtomicReference<RenderSnapshot?>()
         val outbound = ArrayBlockingQueue<RenderServerMessage>(256)
+
+        /**
+         * База для дельт этого клиента.
+         *
+         * Живёт в соединении, а не в сервере: у каждого клиента своя
+         * точка отсчёта, и после переподключения она сбрасывается.
+         */
+        val deltaBuilder = SnapshotDeltaBuilder()
+
+        /**
+         * Требование прислать полный снапшот.
+         *
+         * Выставляется при подключении и когда клиент не смог применить
+         * дельту; сбрасывается после отправки полного снапшота.
+         */
+        @Volatile
+        var needsFullSnapshot = true
+
         private val work = ArrayBlockingQueue<Unit>(1)
 
         @Volatile
@@ -62,8 +87,6 @@ class RenderTcpServer(
 
     private val latestSnapshot = AtomicReference<RenderSnapshot?>()
     private val activeClient = AtomicReference<ClientConnection?>()
-    private val clients = LinkedHashMap<Long, ClientConnection>()
-    private val nextClientId = AtomicLong(0)
     private val clientLock = Any()
     private val pendingAcks: ArrayBlockingQueue<CommandAck>
 
@@ -92,26 +115,10 @@ class RenderTcpServer(
 
     fun publish(snapshot: RenderSnapshot) {
         latestSnapshot.set(snapshot)
-        val recipients = if (multiClient) {
-            synchronized(clientLock) { clients.values.toList() }
-        } else {
-            listOfNotNull(activeClient.get())
+        activeClient.get()?.let { client ->
+            client.pendingSnapshot.set(snapshot)
+            client.signal()
         }
-        recipients.forEach { client -> offerSnapshot(client, snapshot) }
-    }
-
-    /** Republishes the latest shared world state with this client's current interaction projection. */
-    fun publish(clientId: Long) {
-        if (!multiClient) return
-        val snapshot = latestSnapshot.get() ?: return
-        val client = synchronized(clientLock) { clients[clientId] } ?: return
-        offerSnapshot(client, snapshot)
-    }
-
-    private fun offerSnapshot(client: ClientConnection, snapshot: RenderSnapshot) {
-        val projected = if (multiClient) snapshotForClient(snapshot, client.id) else snapshot
-        client.pendingSnapshot.set(projected)
-        client.signal()
     }
 
     fun sendAck(ack: CommandAck) {
@@ -130,23 +137,15 @@ class RenderTcpServer(
         }
     }
 
-    fun sendAck(clientId: Long, ack: CommandAck) {
-        if (!multiClient) return sendAck(ack)
-        val client = synchronized(clientLock) { clients[clientId] } ?: return
-        if (!client.outbound.offer(ack)) closeClient(client) else client.signal()
-    }
-
     fun sendError(error: RenderProtocolError) {
         latestSnapshot.set(null)
-        val recipients = if (multiClient) {
-            synchronized(clientLock) { clients.values.toList() }
-        } else {
-            listOfNotNull(activeClient.get())
-        }
-        recipients.forEach { client ->
-            client.pendingSnapshot.set(null)
-            if (!client.outbound.offer(error)) closeClient(client) else client.signal()
-        }
+        val client = activeClient.get() ?: return
+        client.pendingSnapshot.set(null)
+        // После ошибки протокола клиент сбрасывает состояние —
+        // следующий кадр обязан быть полным.
+        client.needsFullSnapshot = true
+        client.deltaBuilder.reset()
+        if (!client.outbound.offer(error)) closeClient(client) else client.signal()
     }
 
     private fun acceptLoop(server: ServerSocket) {
@@ -154,26 +153,19 @@ class RenderTcpServer(
             try {
                 val socket = server.accept()
                 socket.tcpNoDelay = true
-                val client = ClientConnection(nextClientId.incrementAndGet(), socket)
-                if (multiClient) onClientConnected(client.id)
+                val client = ClientConnection(socket)
                 val previous = synchronized(clientLock) {
-                    val replaced = if (multiClient) {
-                        clients[client.id] = client
-                        activeClient.compareAndSet(null, client)
-                        null
-                    } else {
-                        activeClient.getAndSet(client)
-                    }
-                    client.pendingSnapshot.set(latestSnapshot.get()?.let { snapshot ->
-                        if (multiClient) snapshotForClient(snapshot, client.id) else snapshot
-                    })
-                    if (activeClient.get() === client) pendingAcks.drainTo(client.outbound)
+                    val replaced = activeClient.getAndSet(client)
+                    client.pendingSnapshot.set(latestSnapshot.get())
+                    // Новое соединение всегда начинается с полного снапшота.
+                    client.needsFullSnapshot = true
+                    client.deltaBuilder.reset()
+                    pendingAcks.drainTo(client.outbound)
                     replaced
                 }
                 if (previous != null) closeClient(previous)
-                val suffix = if (multiClient) "-${client.id}" else ""
-                daemonThread("render-tcp-writer$suffix") { writerLoop(client) }
-                daemonThread("render-tcp-reader$suffix") { readerLoop(client) }
+                daemonThread("render-tcp-writer") { writerLoop(client) }
+                daemonThread("render-tcp-reader") { readerLoop(client) }
             } catch (_: SocketException) {
                 if (running && serverSocket === server) continue
                 break
@@ -190,8 +182,7 @@ class RenderTcpServer(
             while (running && client.running) {
                 val line = reader.readLine() ?: break
                 try {
-                    val command = RenderJson.decodeCommand(line)
-                    val ack = if (multiClient) onClientCommand(client.id, command) else onCommand(command)
+                    val ack = onCommand(RenderJson.decodeCommand(line))
                     if (ack != null) {
                         if (!client.outbound.offer(ack)) break
                         client.signal()
@@ -224,7 +215,16 @@ class RenderTcpServer(
                 }
                 val snapshot = client.pendingSnapshot.getAndSet(null)
                 if (snapshot != null) {
-                    writeMessage(writer, snapshot)
+                    val useDelta = deltaEnabled && !client.needsFullSnapshot && client.deltaBuilder.base() != null
+                    val delta = if (useDelta) client.deltaBuilder.build(snapshot) else null
+                    if (delta == null) {
+                        writeMessage(writer, snapshot)
+                        client.deltaBuilder.rememberFull(snapshot)
+                        client.needsFullSnapshot = false
+                    } else {
+                        writeMessage(writer, delta)
+                        client.deltaBuilder.commit(delta, snapshot)
+                    }
                 } else {
                     client.awaitWork()
                 }
@@ -243,35 +243,17 @@ class RenderTcpServer(
     }
 
     private fun closeClient(client: ClientConnection) {
-        val wasRunning = client.running
         client.running = false
         client.signal()
         activeClient.compareAndSet(client, null)
-        val removed = if (multiClient) {
-            synchronized(clientLock) { clients.remove(client.id, client) }
-        } else {
-            false
-        }
         runCatching { client.socket.close() }
-        if (multiClient && wasRunning && removed) {
-            runCatching { onClientDisconnected(client.id) }
-                .onFailure { logUnexpectedTransportFailure("disconnect", it as? Exception ?: Exception(it)) }
-        }
     }
 
     override fun close() {
         running = false
         runCatching { serverSocket?.close() }
         serverSocket = null
-        val connected = synchronized(clientLock) {
-            val values = clients.values.toList()
-            clients.clear()
-            values
-        }
-        activeClient.getAndSet(null)?.let { primary ->
-            if (primary !in connected) closeClient(primary)
-        }
-        connected.forEach(::closeClient)
+        activeClient.getAndSet(null)?.let(::closeClient)
     }
 
     private fun daemonThread(name: String, action: () -> Unit) {

@@ -8,6 +8,7 @@
 #include "presentation/LocationPresentation.h"
 #include "presentation/InteractionPresentation.h"
 #include "scene/OrbitCamera.h"
+#include "scene/RenderOrigin.h"
 
 class OverlayRenderer {
 public:
@@ -25,6 +26,7 @@ public:
         const InteractionModel* interaction,
         const OrbitCamera& camera,
         const DirectX::XMFLOAT3& cameraTarget,
+        const RenderOrigin& origin,
         int width,
         int height,
         InteractionLayout* interactionLayout = nullptr);

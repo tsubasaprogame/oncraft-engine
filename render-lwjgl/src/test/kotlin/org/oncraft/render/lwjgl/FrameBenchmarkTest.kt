@@ -117,6 +117,30 @@ class FrameBenchmarkTest {
     }
 
     @Test
+    fun `writes measured draw counters`() {
+        val report = temporaryDirectory.resolve("frame-stats.txt")
+        val benchmark = FrameBenchmark(report, durationNanos = 500_000_000L)
+        benchmark.record(0L, ships = 1000, bodies = 1000)
+        benchmark.record(
+            500_000_000L,
+            ships = 1000,
+            bodies = 1000,
+            stats = RenderFrameStats(
+                candidates = 2000,
+                drawnInstances = 2000,
+                drawnTriangles = 24000,
+                drawSubmissions = 2,
+            ),
+        )
+
+        val text = Files.readString(report)
+        assertTrue(text.contains("candidates=2000"), text)
+        assertTrue(text.contains("drawnInstances=2000"), text)
+        assertTrue(text.contains("drawnTriangles=24000"), text)
+        assertTrue(text.contains("drawSubmissions=2"), text)
+    }
+
+    @Test
     fun `writes gpu percentiles only from completed asynchronous samples`() {
         val report = temporaryDirectory.resolve("frame-gpu.txt")
         val benchmark = FrameBenchmark(report, durationNanos = 500_000_000L)

@@ -69,7 +69,6 @@ class LocationInteractionE2ETest {
             val initialSeconds = flight.gameTime.totalSeconds
 
             f.session.locationTransitions.plan(PLANET_ID).getOrThrow()
-            flight.tick(90).getOrThrow()
             f.session.locationTransitions.completeLanding(PLANET_ID).getOrThrow()
             f.session.locationTransitions.enterFacility(HUB_FACILITY_ID).getOrThrow()
             val dialogue = f.session.interactions.startDialogue(DIALOGUE_ID, NPC_ID).getOrThrow()
@@ -137,7 +136,7 @@ class LocationInteractionE2ETest {
             systemsDir = contentRoot.resolve("systems"),
             npcPerHangar = 0,
         )
-        val core = CoreSlices.load(TickConfig, Random(config.gameSeed))
+        val core = CoreSlices.load(TickConfig)
         val content = ContentSlices(
             templateSource = FileTemplateSource(contentRoot.resolve("templates")),
             itemSource = FileItemSource(contentRoot.resolve("items")),

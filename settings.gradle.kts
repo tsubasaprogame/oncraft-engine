@@ -81,7 +81,7 @@ include(":minigame-model")
 
 // Внешний рендер: контракт без доменных и UI-зависимостей.
 include(":render-api")
-include(":render-client")
+include(":render-snapshot-client")
 include(":demo-bot")
 include(":render-bridge")
 include(":render-lwjgl")

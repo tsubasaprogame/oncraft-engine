@@ -290,7 +290,7 @@ class BridgeRuntimeTest {
     }
 
     @Test
-    fun `accepted location command refreshes and publishes host pending`() {
+    fun `accepted location command refreshes and publishes domain pending`() {
         val fixture = locationFixture()
         val gate = CommandGate(fixture.transitions)
         val server = RenderTcpServer(0, gate::submit)
@@ -324,7 +324,7 @@ class BridgeRuntimeTest {
     }
 
     @Test
-    fun `rejected complete clears pending and publishes invalidating snapshot`() {
+    fun `rejected complete clears domain intent and publishes invalidating snapshot`() {
         val fixture = locationFixture(target = Coordinates(1_000, 1_000))
         val gate = CommandGate(fixture.transitions)
         val server = RenderTcpServer(0, gate::submit)
@@ -353,7 +353,7 @@ class BridgeRuntimeTest {
 
                 assertEquals("DOMAIN_REJECTED", ack.code)
                 assertNull(snapshot.location.pendingLanding)
-                assertNull(gate.pendingLanding())
+                assertNull(fixture.session.landingIntent)
             }
         } finally {
             server.close()
@@ -361,7 +361,7 @@ class BridgeRuntimeTest {
     }
 
     @Test
-    fun `structurally rejected complete invalidates once and duplicate does not publish again`() {
+    fun `structurally rejected complete preserves domain pending and stays quiet`() {
         val fixture = locationFixture()
         val gate = CommandGate(fixture.transitions)
         val server = RenderTcpServer(0, gate::submit)
@@ -386,10 +386,8 @@ class BridgeRuntimeTest {
                 val rejection = gate.submit(rejected)
 
                 assertEquals("INVALID_TARGET_ID", rejection?.code)
-                assertNull(gate.pendingLanding())
-                drain(runtime)
-                val invalidated = assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(reader.readLine()))
-                assertNull(invalidated.location.pendingLanding)
+                assertEquals("earth", fixture.session.landingIntent?.targetId)
+                assertEquals("earth", fixture.session.pendingPlayerDocking?.targetId)
                 assertEquals(rejection, gate.submit(rejected))
                 socket.soTimeout = 200
                 drain(runtime)
@@ -532,7 +530,7 @@ class BridgeRuntimeTest {
                 drain(runtime)
                 val ack = assertIs<CommandAck>(RenderJson.decodeServerMessage(reader.readLine()))
                 assertTrue(ack.accepted)
-                assertEquals("earth", gate.pendingLanding()?.targetId)
+                assertEquals("earth", fixture.session.landingIntent?.targetId)
             }
         } finally {
             server.close()

@@ -138,15 +138,27 @@ class SnapshotMonitor:
 
 
 environment = os.environ.copy()
-environment["JAVA_HOME"] = str(Path.home() / ".jdks" / "ms-21.0.12.1")
+environment.setdefault("JAVA_HOME", str(Path.home() / ".jdks" / "ms-21.0.12.1"))
 bridge = client = monitor = None
 hwnd = None
 try:
     with LOG.open("w", encoding="utf-8") as log:
+        bridge_exe = os.environ.get("ONCRAFT_BRIDGE_EXE")
+        if bridge_exe:
+            # Sandbox: no Gradle, run the prebuilt application distribution.
+            properties = f" -Doncraft.render.port={PORT} -Doncraft.render.startNear=earth"
+            environment["JAVA_OPTS"] = environment.get("JAVA_OPTS", "") + properties
+            bridge_command = [bridge_exe]
+            bridge_cwd = os.environ.get("ONCRAFT_BRIDGE_CWD", str(ROOT))
+        else:
+            bridge_command = [
+                "cmd", "/c", "gradlew.bat", ":render-bridge:run", f"-Doncraft.render.port={PORT}",
+                "-Doncraft.render.startNear=earth", "--console=plain",
+            ]
+            bridge_cwd = ROOT
         bridge = subprocess.Popen(
-            ["cmd", "/c", "gradlew.bat", ":render-bridge:run", f"-Doncraft.render.port={PORT}",
-             "-Doncraft.render.startNear=earth", "--console=plain"],
-            cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT,
+            bridge_command,
+            cwd=bridge_cwd, env=environment, stdout=log, stderr=subprocess.STDOUT,
         )
         wait_for_bridge(bridge)
         monitor = SnapshotMonitor()
@@ -154,14 +166,35 @@ try:
         monitor.close()
         monitor = None
 
-        client = subprocess.Popen([str(EXE), "--port", str(PORT)], cwd=ROOT)
+        client_command = [str(EXE), "--port", str(PORT)]
+        if os.environ.get("ONCRAFT_FORCE_WARP") == "1":
+            client_command += ["--adapter", "warp"]
+        client = subprocess.Popen(client_command, cwd=ROOT)
         hwnd = wait_window(client)
         time.sleep(1)
         key(hwnd, ord("L"))
         print(wait_for_title(client, hwnd, "REQUEST_LANDING"))
-        print(wait_for_title(client, hwnd, "COMPLETE_LANDING", timeout=35))
-        key(hwnd, ord("1"))
-        print(wait_for_title(client, hwnd, "ENTER_FACILITY"))
+        # Мост single-client и завершает pending docking сам. Второй
+        # SnapshotMonitor во время работы клиента выбил бы его соединение,
+        # а COMPLETE_LANDING может не появиться вовсе. Ждём PLANET по
+        # поведению клиента: `1` уходит в ENTER_FACILITY только из PLANET.
+        landing_ack = wait_for_title(
+            client, hwnd, "COMPLETE_LANDING", timeout=4, optional=True,
+        )
+        print(landing_ack or "live_interactions: bridge completed landing directly")
+        deadline = time.monotonic() + 25
+        while True:
+            key(hwnd, ord("1"))
+            facility_ack = wait_for_title(
+                client, hwnd, "ENTER_FACILITY", timeout=1, optional=True,
+            )
+            if facility_ack:
+                print(facility_ack)
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"facility did not open; title={window_title(hwnd)!r}"
+                )
         time.sleep(0.5)
         key(hwnd, ord("J"))
         print(wait_for_title(client, hwnd, "START_HUB_DIALOGUE"))
@@ -210,6 +243,7 @@ finally:
         monitor.close()
     if bridge is not None:
         stop_tree(bridge)
-    subprocess.run(["cmd", "/c", "gradlew.bat", "--stop", "--console=plain"],
-                   cwd=ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   check=False, timeout=30)
+    if not os.environ.get("ONCRAFT_BRIDGE_EXE"):
+        subprocess.run(["cmd", "/c", "gradlew.bat", "--stop", "--console=plain"],
+                       cwd=ROOT, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=False, timeout=30)

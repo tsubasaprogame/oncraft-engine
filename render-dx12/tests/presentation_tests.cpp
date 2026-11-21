@@ -6,6 +6,7 @@
 #include "input/GameInput.h"
 #include "presentation/CombatPresentation.h"
 #include "presentation/LocationPresentation.h"
+#include "presentation/OverlayVisibility.h"
 #include "timeline/CombatTimelines.h"
 
 namespace {
@@ -253,6 +254,94 @@ void testInteractionScrollingKeysAndDisabledChoice() {
     expect(input.onKey(snapshot, Key::Enter).size() == 1, "focused enabled choice activates");
 }
 
+void testEmptyActivitiesPresentation() {
+    auto snapshot = makeSnapshot();
+    snapshot.location.kind = "FACILITY";
+    snapshot.location.facilityId = "port";
+    Interaction interaction;
+    Dialogue dialogue;
+    dialogue.sessionId = "empty-session";
+    dialogue.title = "Диспетчер";
+    dialogue.body = "Выберите задание.";
+    dialogue.choices = {{"ok", "Понятно", true}};
+    interaction.dialogue = dialogue;
+    snapshot.interaction = interaction;
+
+    GameInput input;
+    input.interactionState().activitiesOpen = true;
+    const auto model = presentInteraction(snapshot, input.interactionState());
+    expect(model.has_value(), "empty activities must render an explicit empty state");
+    expect(model->title == "Задания", "empty activities keeps the activities title");
+    expect(!model->body.empty(), "empty activities needs body text");
+    expect(model->choices.empty(), "empty activities must not invent choices");
+    expect(!model->activityNavigation, "empty activities has no navigation");
+}
+
+void testOverlayVisibility() {
+    LocationModel location;
+    CombatModel combat;
+    expect(!hasOverlayContent(location, nullptr, nullptr), "empty space needs no overlay");
+    expect(!hasOverlayContent(location, &combat, nullptr), "idle combat presentation needs no overlay");
+
+    InteractionModel interaction;
+    expect(hasOverlayContent(location, nullptr, &interaction), "interaction needs overlay");
+
+    location.landingProgress = 1;
+    expect(hasOverlayContent(location, nullptr, nullptr), "landing progress needs overlay");
+    location = {};
+    location.facilityPips.push_back({});
+    expect(hasOverlayContent(location, nullptr, nullptr), "facility pips need overlay");
+    location = {};
+
+    combat.inCombat = true;
+    expect(hasOverlayContent(location, &combat, nullptr), "combat HUD needs overlay");
+    expect(hasDynamicOverlayContent(location, &combat, nullptr), "combat HUD stays dynamic");
+    combat = {};
+    combat.autopilot = AutopilotRouteModel{};
+    expect(hasOverlayContent(location, &combat, nullptr), "autopilot route needs overlay");
+    combat = {};
+    combat.slotPips.push_back({});
+    expect(hasOverlayContent(location, &combat, nullptr), "weapon pips need overlay");
+    combat = {};
+    combat.targetMarkers.push_back({});
+    expect(hasOverlayContent(location, &combat, nullptr), "target markers need overlay");
+    expect(hasDynamicOverlayContent(location, &combat, nullptr), "target markers stay dynamic");
+    combat = {};
+    combat.rangeRings.push_back({});
+    expect(hasOverlayContent(location, &combat, nullptr), "range rings need overlay");
+    expect(hasDynamicOverlayContent(location, &combat, nullptr), "range rings stay dynamic");
+    combat = {};
+    combat.beams.push_back({});
+    expect(hasOverlayContent(location, &combat, nullptr), "beams need overlay");
+    expect(hasDynamicOverlayContent(location, &combat, nullptr), "beams stay dynamic");
+    combat = {};
+    combat.destructions.push_back({});
+    expect(hasOverlayContent(location, &combat, nullptr), "destructions need overlay");
+    expect(hasDynamicOverlayContent(location, &combat, nullptr), "destructions stay dynamic");
+
+    combat = {};
+    combat.slotPips.push_back({});
+    LocationModel cachedLocation = location;
+    CombatModel cachedCombat = combat;
+    expect(!hasDynamicOverlayContent(location, &combat, nullptr), "weapon pips are static");
+    expect(hasSameStaticOverlayContent(location, &combat, cachedLocation, &cachedCombat),
+           "unchanged static overlay can be cached");
+    combat.ships.push_back({"ship", {100, 200}, 1.0f});
+    expect(hasSameStaticOverlayContent(location, &combat, cachedLocation, &cachedCombat),
+           "offscreen ship state does not invalidate static pips");
+    combat.slotPips[0].ordinal = 3;
+    expect(!hasSameStaticOverlayContent(location, &combat, cachedLocation, &cachedCombat),
+           "pip change invalidates cached overlay");
+    combat = cachedCombat;
+    location.landingProgress = 4;
+    expect(!hasSameStaticOverlayContent(location, &combat, cachedLocation, &cachedCombat),
+           "landing progress invalidates cached overlay");
+    expect(hasDynamicOverlayContent(location, &combat, &interaction), "interaction stays dynamic");
+    location = cachedLocation;
+    combat.autopilot = AutopilotRouteModel{};
+    expect(hasDynamicOverlayContent(location, &combat, nullptr), "autopilot stays dynamic");
+}
+
 } // namespace
 
 int main() {
@@ -263,7 +352,9 @@ int main() {
         testInteractionCommandsAndTheme();
         testInteractionMouseAndScroll();
         testInteractionScrollingKeysAndDisabledChoice();
-        std::cout << "presentation_tests: 6 passed\n";
+        testEmptyActivitiesPresentation();
+        testOverlayVisibility();
+        std::cout << "presentation_tests: 8 passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "presentation_tests: FAIL: " << error.what() << '\n';

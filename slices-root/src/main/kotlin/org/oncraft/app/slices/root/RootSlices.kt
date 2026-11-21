@@ -32,7 +32,6 @@ data class RootSlices(
 
             val core = CoreSlices.load(
                 tickConfig = TickConfig,
-                rng = Random(config.gameSeed),
             )
             val content = ContentSlices.load(config, core)
             val registry = RegistrySlices.load(config, core, content)

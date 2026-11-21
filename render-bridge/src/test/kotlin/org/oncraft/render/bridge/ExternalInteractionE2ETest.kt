@@ -96,10 +96,8 @@ class ExternalInteractionE2ETest {
                     RenderCommand(commandId = "request", kind = RenderCommandKind.REQUEST_LANDING, targetId = PLANET),
                 )
                 assertTrue(requested.ack.accepted)
-                assertEquals(RenderWorldPhase.RESOLVING, requested.snapshot.worldPhase)
-                fixture.session.tick(90).getOrThrow()
-                fixture.runtime.publishSnapshot()
-                assertEquals(RenderWorldPhase.PLANNING, client.readSnapshot().worldPhase)
+                assertEquals(RenderWorldPhase.PLANNING, requested.snapshot.worldPhase)
+                assertEquals("earth", requested.snapshot.location.pendingLanding?.targetId)
 
                 val landed = fixture.command(
                     client,

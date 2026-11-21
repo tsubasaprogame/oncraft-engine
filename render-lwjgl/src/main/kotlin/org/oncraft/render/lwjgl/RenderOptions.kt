@@ -1,9 +1,15 @@
 package org.oncraft.render.lwjgl
 
+enum class SkyMode { LAYERED, TEXTURE }
+
 data class SkyOptions(
     val skyEnabled: Boolean = true,
     val brightness: Float = 1f,
     val saturation: Float = 1f,
+    val mode: SkyMode = SkyMode.LAYERED,
+    val quality: SkyQuality = SkyQuality.HIGH,
+    val profilePath: String? = null,
+    val watchProfile: Boolean = false,
 )
 
 data class EarthRenderOptions(
@@ -32,6 +38,10 @@ object RenderOptions {
         skyEnabled = vsyncEnabled(property("oncraft.render.sky")),
         brightness = floatOption(property, "oncraft.render.skyBrightness", 1f, 0f..3f),
         saturation = floatOption(property, "oncraft.render.skySaturation", 1f, 0f..2f),
+        mode = enumOption<SkyMode>(property("oncraft.render.skyMode"), SkyMode.LAYERED),
+        quality = enumOption<SkyQuality>(property("oncraft.render.skyQuality"), SkyQuality.HIGH),
+        profilePath = property("oncraft.render.skyProfile")?.takeIf { it.isNotBlank() },
+        watchProfile = property("oncraft.render.skyWatch")?.toBooleanStrict() ?: false,
     )
 
     fun earth(property: (String) -> String?): EarthRenderOptions {
@@ -44,6 +54,9 @@ object RenderOptions {
             cloudQuality = CloudQuality.parse(property("oncraft.render.cloudQuality")),
         )
     }
+
+    private inline fun <reified T : Enum<T>> enumOption(raw: String?, default: T): T =
+        if (raw == null) default else enumValueOf<T>(raw.uppercase())
 
     private fun floatOption(
         property: (String) -> String?,

@@ -1,0 +1,268 @@
+//! Точка входа диагностического клиента.
+
+use std::time::{Duration, Instant};
+
+use oncraft_client_core::PresentationModel;
+use oncraft_native::bridge::{
+    write_render_snapshot_file, write_snapshot_file, BridgeSummary, NativeSession, CONNECT_TIMEOUT,
+};
+use oncraft_native::cli::{self, Args, CliAction, USAGE};
+use oncraft_protocol::{RenderActivityStatus, RenderLocationKind, RenderWorldPhase};
+
+/// Пауза между попытками переподключения.
+const RECONNECT_DELAY: Duration = Duration::from_millis(250);
+/// Сколько подряд неудачных подключений терпеть.
+const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+/// Как часто проверять дедлайн и счётчик сообщений.
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+fn main() {
+    std::process::exit(run());
+}
+
+fn run() -> i32 {
+    match cli::parse(std::env::args().skip(1)) {
+        Ok(CliAction::Help) => {
+            print!("{USAGE}");
+            0
+        }
+        Ok(CliAction::Run(args)) => run_with(args),
+        Err(error) => {
+            eprintln!("error: {error}");
+            eprintln!();
+            eprint!("{USAGE}");
+            2
+        }
+    }
+}
+
+fn run_with(args: Args) -> i32 {
+    if args.window {
+        return oncraft_native::window::run_cli(&args);
+    }
+    if let Some(path) = &args.snapshot {
+        return match oncraft_native::read_snapshot(path) {
+            Ok(snapshot) => {
+                print_summary("snapshot", &BridgeSummary::from_snapshot(&snapshot));
+                if args.presentation {
+                    print_presentation(&PresentationModel::from_snapshot(&snapshot));
+                }
+                if let Some(dump) = &args.dump_snapshot {
+                    if let Err(error) = write_render_snapshot_file(dump, &snapshot) {
+                        eprintln!("{error}");
+                        return 2;
+                    }
+                    println!("dumped snapshot to {}", dump.display());
+                }
+                0
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
+
+    let deadline = args
+        .connect_seconds
+        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let mut session = NativeSession::new();
+    let mut failures = 0u32;
+
+    loop {
+        if deadline_passed(deadline) || frames_reached(&session, args.frames) {
+            break;
+        }
+
+        match session.connect(&args.host, args.port, CONNECT_TIMEOUT) {
+            Ok(client) => {
+                failures = 0;
+                println!(
+                    "connected to {}:{} (generation {})",
+                    args.host,
+                    args.port,
+                    client.generation()
+                );
+
+                while !deadline_passed(deadline)
+                    && !frames_reached(&session, args.frames)
+                    && !client.closed()
+                {
+                    std::thread::sleep(POLL_INTERVAL);
+                }
+
+                if let Some(summary) = client.summary() {
+                    print_summary("state", &summary);
+                }
+                let error = client.last_error();
+                client.shutdown();
+
+                if deadline_passed(deadline) || frames_reached(&session, args.frames) {
+                    break;
+                }
+                if let Some(error) = error {
+                    eprintln!("connection error: {error}");
+                }
+                eprintln!("connection closed; reconnecting");
+            }
+            Err(error) => {
+                failures += 1;
+                eprintln!("cannot connect to {}:{}: {error}", args.host, args.port);
+                if failures >= MAX_CONSECUTIVE_FAILURES {
+                    eprintln!("giving up after {MAX_CONSECUTIVE_FAILURES} failed attempts");
+                    break;
+                }
+                std::thread::sleep(RECONNECT_DELAY);
+            }
+        }
+    }
+
+    finish(&session, &args)
+}
+
+fn finish(session: &NativeSession, args: &Args) -> i32 {
+    let Some(summary) = session.summary() else {
+        eprintln!("no snapshot received");
+        return 2;
+    };
+    print_summary("final", &summary);
+    println!(
+        "received {} message(s) across {} connection(s)",
+        session.received(),
+        session.generation()
+    );
+
+    if args.presentation {
+        if let Some(state) = session.snapshot() {
+            print_presentation(&PresentationModel::from_state(&state));
+        }
+    }
+
+    if let Some(path) = &args.dump_snapshot {
+        let Some(state) = session.snapshot() else {
+            eprintln!("no snapshot to dump");
+            return 2;
+        };
+        if let Err(error) = write_snapshot_file(path, &state) {
+            eprintln!("{error}");
+            return 2;
+        }
+        println!("dumped snapshot to {}", path.display());
+    }
+    0
+}
+
+fn deadline_passed(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+fn frames_reached(session: &NativeSession, frames: Option<u64>) -> bool {
+    frames.is_some_and(|frames| session.received() >= frames)
+}
+
+fn print_summary(label: &str, summary: &BridgeSummary) {
+    println!(
+        "{label}: sequence={} tick={} system={} phase={} location={} ships={} bodies={}",
+        summary.sequence,
+        summary.tick,
+        summary.system_id,
+        phase_name(summary.world_phase),
+        location_name(summary.location_kind),
+        summary.ships,
+        summary.bodies
+    );
+    if let Some(planet) = &summary.planet_id {
+        println!("  planet: {planet}");
+    }
+    if let Some(facility) = &summary.facility_id {
+        println!("  facility: {facility}");
+    }
+    if let Some(player) = &summary.player {
+        let name = player.name.as_deref().unwrap_or("<unnamed>");
+        println!(
+            "  player: id={} name={name} hull={}/{} pos=({:.1}, {:.1})",
+            player.id, player.hull_hp, player.max_hull_hp, player.position_x, player.position_y
+        );
+    }
+}
+
+fn print_presentation(model: &PresentationModel) {
+    let credits = model
+        .credits
+        .map(|credits| credits.to_string())
+        .unwrap_or_else(|| "n/a".to_string());
+    let player = model.player_name.as_deref().unwrap_or("n/a");
+    println!(
+        "presentation: screen={} credits={credits} player={player} activities={} empty_activities={}",
+        model.screen.name(),
+        model.activities.len(),
+        model.empty_activities()
+    );
+    if let Some(dialogue) = &model.dialogue {
+        println!(
+            "  dialogue: \"{}\" speaker={} choices={} terminal={}",
+            dialogue.title,
+            dialogue.speaker,
+            dialogue.choices.len(),
+            dialogue.terminal
+        );
+    }
+    if let Some(combat) = &model.combat {
+        println!(
+            "  combat: turn={} ticks={}/{} target={}",
+            combat.turn_number,
+            combat.tick_remaining,
+            combat.ticks_total,
+            combat.target_id.as_deref().unwrap_or("none")
+        );
+    }
+    if !model.weapons.is_empty() {
+        let targeted = model
+            .weapons
+            .iter()
+            .filter(|weapon| weapon.target_id.is_some())
+            .count();
+        println!("  weapons: {} (targeted {targeted})", model.weapons.len());
+    }
+    for activity in &model.activities {
+        println!(
+            "  activity: id={} status={} can_accept={} can_turn_in={} progress={}",
+            activity.id,
+            status_name(activity.status),
+            activity.can_accept,
+            activity.can_turn_in,
+            activity.progress
+        );
+    }
+    if let Some(market) = &model.market {
+        let buyable = market.offers.iter().filter(|offer| offer.can_buy).count();
+        println!(
+            "  market: offers={} buyable={}",
+            market.offers.len(),
+            buyable
+        );
+    }
+}
+
+fn status_name(status: RenderActivityStatus) -> &'static str {
+    match status {
+        RenderActivityStatus::Available => "AVAILABLE",
+        RenderActivityStatus::Active => "ACTIVE",
+        RenderActivityStatus::ReadyToTurnIn => "READY_TO_TURN_IN",
+    }
+}
+
+fn phase_name(phase: RenderWorldPhase) -> &'static str {
+    match phase {
+        RenderWorldPhase::Planning => "PLANNING",
+        RenderWorldPhase::Resolving => "RESOLVING",
+    }
+}
+
+fn location_name(kind: RenderLocationKind) -> &'static str {
+    match kind {
+        RenderLocationKind::Space => "SPACE",
+        RenderLocationKind::Planet => "PLANET",
+        RenderLocationKind::Facility => "FACILITY",
+    }
+}

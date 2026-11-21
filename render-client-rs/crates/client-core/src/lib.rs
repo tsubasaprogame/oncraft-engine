@@ -1,0 +1,46 @@
+//! `oncraft-client-core` — состояние клиента без GPU.
+//!
+//! Задача crate — превратить поток серверных сообщений в то, что рендерер
+//! рисует на этом кадре: сборка состояния из снапшота и дельт, интерполяция
+//! между двумя состояниями и отсечение невидимого.
+//!
+//! Границы:
+//! * нет `wgpu`, `winit` и любых GPU/аудио-устройств — всё проверяется без
+//!   железа: звуковая сцена выдаёт команды, устройство подключает native-слой;
+//! * нет решений правил игры: чей ход и что можно нажимать, решает ядро
+//!   на Kotlin, клиент только показывает;
+//! * авторитетные поля (id, hull, модули) интерполяция не трогает: сглаживается
+//!   только то, что видит глаз, — позиция, курс, скорость.
+
+pub mod audio;
+pub mod camera;
+pub mod capabilities;
+pub mod commands;
+pub mod frame;
+pub mod input;
+pub mod interpolation;
+pub mod presentation;
+pub mod runtime;
+
+pub use audio::{
+    AudioCommand, AudioCue, AudioEngine, AudioPosition, AudioScene, MusicTrack, NullAudioEngine,
+    AUDIO_WORLD_SCALE, DEFAULT_TICK_NANOS, IMPACT_TICKS, MAX_NPC_ENGINE_LOOPS,
+};
+pub use camera::{
+    map_from_world, world_from_map, CameraView, OrbitCamera, BASE_CAMERA_DISTANCE, CAMERA_FAR,
+    CAMERA_FOV_Y, CAMERA_NEAR, MAP_TO_WORLD, MAX_CAMERA_DISTANCE, MIN_CAMERA_DISTANCE,
+    SHIP_WORLD_Y,
+};
+pub use capabilities::BackendCapabilities;
+pub use commands::{CommandRuntime, PendingCommand, SubmitError, MAX_PENDING_COMMANDS};
+pub use frame::{
+    prepare_frame, BodyKind, CullingMode, FrameInput, FrameTimings, PreparedBody, PreparedFrame,
+    PreparedShip, SubmissionMode, ViewDescription, VisualBody,
+};
+pub use input::{command_for, Action, InputError};
+pub use interpolation::{interpolate, SnapshotState, VisualShip, VisualState};
+pub use presentation::{
+    ActivityView, ChoiceView, CombatView, DialogueView, MarketView, OfferView, PresentationModel,
+    Screen, ShipStatusView, WeaponView,
+};
+pub use runtime::{ActionError, ClientRuntime, RuntimeEvent};

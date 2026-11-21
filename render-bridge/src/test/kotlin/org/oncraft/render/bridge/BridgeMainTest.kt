@@ -69,13 +69,55 @@ class BridgeMainTest {
     }
 
     @Test
-    fun `opt-in start places the player in the requested landing zone`() {
+    fun `opt-in start keeps the reference landing-zone position by default`() {
         val session = session()
 
         startNearLandingTarget(session, "earth")
 
+        // Без clearance поведение прежнее: центр планеты внутри landing zone.
         assertEquals(Coordinates(500, 500), session.playerShip()?.coordinates)
         assertTrue(session.canLand("earth"))
+    }
+
+    @Test
+    fun `clearance places the player just above the visible planet`() {
+        val session = session()
+
+        startNearLandingTarget(session, "earth", clearance = 8)
+
+        // Радиус 100 + зазор 8: корабль снаружи сферы, а не в её центре.
+        assertEquals(Coordinates(500, 392), session.playerShip()?.coordinates)
+        assertFalse(session.canLand("earth"))
+        assertTrue(
+            session.nearestLandingPoint("earth") != null,
+            "посадка остаётся доступной через автопилот",
+        )
+    }
+
+    @Test
+    fun `clearance handles moons and rejects unknown targets`() {
+        val base = session()
+        val moon = org.oncraft.space.model.Moon(
+            id = "moon",
+            name = "Moon",
+            radius = 40,
+            orbit = org.oncraft.space.model.Orbit(radius = 200.0, periodTicks = 100),
+        )
+        val map = base.map.copy(planets = listOf(base.map.planets.single().copy(moons = listOf(moon))))
+        val ship = base.playerShip()!!
+        val session = SystemSession(
+            map = map,
+            playerShipId = ship.shipId,
+            initialState = SystemState(systemId = map.id, ships = mapOf(ship.shipId to ship)),
+        )
+
+        startNearLandingTarget(session, "moon", clearance = 5)
+        assertEquals(Coordinates(700, 455), session.playerShip()?.coordinates)
+
+        startNearLandingTarget(session, "moon", clearance = 5)
+        assertFailsWith<org.oncraft.core.errors.OnCraftError.EngineError> {
+            startNearLandingTarget(session, "missing", 5)
+        }
     }
 
     private fun session(): SystemSession {

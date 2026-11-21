@@ -1,0 +1,2583 @@
+//! wgpu-рендерер: устройство, пайплайны и кадр.
+//!
+//! ## Два режима цели
+//!
+//! * `Offscreen` — цвет в текстуру; он же используется тестами на NOOP.
+//! * `Surface` — окно; создаётся native-shell-ом и передаётся сюда как
+//!   `SurfaceTarget`. Рендерер владеет surface и конфигурацией, но не окном.
+//!
+//! ## Почему lifecycle отдельным типом
+//!
+//! Проверки «нулевой размер», «кадров в полёте не больше трёх» и
+//! «shutdown идемпотентен» не требуют GPU. Вынесенные в [`RenderLifecycle`],
+//! они проверяются на хосте без создания устройства — это важно, пока
+//! GPU-приёмка разрешена только в песочнице.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
+
+use glam::Vec3;
+use oncraft_client_core::{
+    world_from_map, BodyKind, FrameTimings, PreparedFrame, PresentationModel, ViewDescription,
+    MAP_TO_WORLD,
+};
+
+use crate::body_batch;
+use crate::cloud;
+use crate::cloud2d;
+use crate::device::{create_instance, AdapterChoice, RendererOptions};
+use crate::error::RenderError;
+use crate::instance_batch;
+use crate::model_asset;
+use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
+use crate::scene::{self, SceneUniform};
+use crate::sky::{self, SkyUniform};
+use crate::text::{self, GlyphAtlas};
+
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+const INITIAL_INSTANCE_CAPACITY: usize = 64;
+const INITIAL_BODY_CAPACITY: usize = 64;
+const MAX_FRAMES_IN_FLIGHT: u32 = 3;
+
+/// Состояние, не зависящее от GPU.
+#[derive(Debug, Clone)]
+pub struct RenderLifecycle {
+    frames_in_flight: u32,
+    size: [u32; 2],
+    frame_index: u64,
+    history_generation: u64,
+    shut_down: bool,
+}
+
+impl RenderLifecycle {
+    pub fn new(frames_in_flight: u32, size: [u32; 2]) -> Result<Self, RenderError> {
+        if !(1..=MAX_FRAMES_IN_FLIGHT).contains(&frames_in_flight) {
+            return Err(RenderError::InvalidFramesInFlight(frames_in_flight));
+        }
+        if size[0] == 0 || size[1] == 0 {
+            return Err(RenderError::ZeroSize);
+        }
+        Ok(Self {
+            frames_in_flight,
+            size,
+            frame_index: 0,
+            history_generation: 0,
+            shut_down: false,
+        })
+    }
+
+    pub fn frames_in_flight(&self) -> u32 {
+        self.frames_in_flight
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    pub fn frame_index(&self) -> u64 {
+        self.frame_index
+    }
+
+    pub fn history_generation(&self) -> u64 {
+        self.history_generation
+    }
+
+    pub fn is_shut_down(&self) -> bool {
+        self.shut_down
+    }
+
+    /// Изменить размер. Возвращает `true`, если ресурсы нужно пересоздать.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(RenderError::ZeroSize);
+        }
+        if self.size == [width, height] {
+            return Ok(false);
+        }
+        self.size = [width, height];
+        Ok(true)
+    }
+
+    /// Начать кадр: проверка shutdown и монотонный номер.
+    pub fn next_frame(&mut self) -> Result<u64, RenderError> {
+        if self.shut_down {
+            return Err(RenderError::Shutdown);
+        }
+        self.frame_index += 1;
+        Ok(self.frame_index)
+    }
+
+    /// Сбросить историю временных технологий. Возвращает новое поколение.
+    pub fn reset_history(&mut self) -> u64 {
+        self.history_generation += 1;
+        self.history_generation
+    }
+
+    /// Идемпотентная остановка. `true` — остановка произошла сейчас.
+    pub fn shutdown(&mut self) -> bool {
+        if self.shut_down {
+            return false;
+        }
+        self.shut_down = true;
+        true
+    }
+}
+
+struct RenderPipelines {
+    scene: wgpu::RenderPipeline,
+    bodies: wgpu::RenderPipeline,
+    jumps: wgpu::RenderPipeline,
+    rings: wgpu::RenderPipeline,
+    stars: wgpu::RenderPipeline,
+    star_glow: wgpu::RenderPipeline,
+    orbits: wgpu::RenderPipeline,
+    earth: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+}
+
+/// Uniform звезды: позиция камеры для лимбового потемнения.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct StarUniform {
+    camera: [f32; 4],
+}
+
+struct MeshBuffers {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+}
+
+struct EarthResources {
+    mesh: MeshBuffers,
+    bind_group: wgpu::BindGroup,
+}
+
+struct InstanceBuffer {
+    buffer: wgpu::Buffer,
+    capacity: usize,
+}
+
+struct RenderResources {
+    scene_bgl: wgpu::BindGroupLayout,
+    sky_bgl: wgpu::BindGroupLayout,
+    earth_bgl: wgpu::BindGroupLayout,
+    scene_uniform: wgpu::Buffer,
+    sky_uniform: wgpu::Buffer,
+    scene_bind_group: wgpu::BindGroup,
+    sky_bind_group: wgpu::BindGroup,
+    ship_vertices: wgpu::Buffer,
+    ship_vertex_count: u32,
+    ship_instances: InstanceBuffer,
+    sphere: MeshBuffers,
+    ring_vertices: wgpu::Buffer,
+    ring_vertex_count: u32,
+    planet_ring_vertices: wgpu::Buffer,
+    planet_ring_vertex_count: u32,
+    planet_ring_instances: InstanceBuffer,
+    body_instances: InstanceBuffer,
+    jump_instances: InstanceBuffer,
+    earth: Option<EarthResources>,
+    earth_instances: InstanceBuffer,
+    star_bgl: wgpu::BindGroupLayout,
+    star_uniform: wgpu::Buffer,
+    star_bind_group: wgpu::BindGroup,
+    star_instances: InstanceBuffer,
+    orbit_vertices: wgpu::Buffer,
+    orbit_vertex_count: u32,
+    orbit_instances: InstanceBuffer,
+    cloud: cloud::CloudRenderer,
+    cloud2d: cloud2d::Cloud2dRenderer,
+}
+
+enum RenderTarget {
+    Surface {
+        surface: wgpu::Surface<'static>,
+        config: wgpu::SurfaceConfiguration,
+    },
+    Offscreen {
+        texture: wgpu::Texture,
+    },
+}
+
+struct DepthTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+/// Единственный тип, владеющий GPU-ресурсами.
+pub struct WgpuRenderer {
+    adapter: AdapterChoice,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    lifecycle: RenderLifecycle,
+    pipelines: RenderPipelines,
+    resources: RenderResources,
+    target: RenderTarget,
+    depth: DepthTarget,
+    overlay: OverlayGpu,
+}
+
+impl WgpuRenderer {
+    /// Headless-рендерер: цвет уходит в текстуру. Используется тестами
+    /// (NOOP) и будущими offscreen-захватами.
+    pub fn new_headless(
+        options: RendererOptions,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RenderError> {
+        let lifecycle = RenderLifecycle::new(options.frames_in_flight, [width, height])?;
+        let instance = create_instance(options.requested_backend);
+        let adapter = request_adapter(&instance, &options, None)?;
+        let (device, queue) = request_device(&adapter)?;
+        let adapter = AdapterChoice::from_adapter(&adapter);
+
+        let target = RenderTarget::Offscreen {
+            texture: create_texture(
+                &device,
+                "oncraft-offscreen",
+                OFFSCREEN_FORMAT,
+                width,
+                height,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            ),
+        };
+        let depth = DepthTarget::new(&device, width, height);
+        let resources = RenderResources::new(
+            &device,
+            &queue,
+            options.model_dir.as_deref(),
+            options.sky_dir.as_deref(),
+            OFFSCREEN_FORMAT,
+            [width, height],
+        );
+        let pipelines = create_pipelines(
+            &device,
+            OFFSCREEN_FORMAT,
+            &resources.scene_bgl,
+            &resources.sky_bgl,
+            &resources.earth_bgl,
+            &resources.star_bgl,
+        );
+        let overlay = OverlayGpu::new(&device, &queue, OFFSCREEN_FORMAT)?;
+
+        Ok(Self {
+            adapter,
+            device,
+            queue,
+            lifecycle,
+            pipelines,
+            resources,
+            target,
+            depth,
+            overlay,
+        })
+    }
+
+    /// Рендерер в окно. `window` — всё, что wgpu принимает как surface target
+    /// (в native это `Arc<winit::window::Window>`).
+    pub fn new_with_surface<W>(
+        options: RendererOptions,
+        window: W,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RenderError>
+    where
+        W: Into<wgpu::SurfaceTarget<'static>>,
+    {
+        let lifecycle = RenderLifecycle::new(options.frames_in_flight, [width, height])?;
+        let instance = create_instance(options.requested_backend);
+        let surface = instance.create_surface(window)?;
+        let adapter = request_adapter(&instance, &options, Some(&surface))?;
+        let (device, queue) = request_device(&adapter)?;
+        let adapter_choice = AdapterChoice::from_adapter(&adapter);
+
+        let capabilities = surface.get_capabilities(&adapter);
+        let format = capabilities
+            .formats
+            .iter()
+            .copied()
+            .find(wgpu::TextureFormat::is_srgb)
+            .or_else(|| capabilities.formats.first().copied())
+            .ok_or_else(|| RenderError::CreateSurface("surface has no formats".to_string()))?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width,
+            height,
+            present_mode: if options.vsync {
+                wgpu::PresentMode::AutoVsync
+            } else {
+                wgpu::PresentMode::AutoNoVsync
+            },
+            desired_maximum_frame_latency: options.frames_in_flight,
+            alpha_mode: capabilities.alpha_modes[0],
+            view_formats: vec![],
+        };
+        surface.configure(&device, &config);
+
+        let depth = DepthTarget::new(&device, width, height);
+        let resources = RenderResources::new(
+            &device,
+            &queue,
+            options.model_dir.as_deref(),
+            options.sky_dir.as_deref(),
+            format,
+            [width, height],
+        );
+        let pipelines = create_pipelines(
+            &device,
+            format,
+            &resources.scene_bgl,
+            &resources.sky_bgl,
+            &resources.earth_bgl,
+            &resources.star_bgl,
+        );
+        let overlay = OverlayGpu::new(&device, &queue, format)?;
+
+        Ok(Self {
+            adapter: adapter_choice,
+            device,
+            queue,
+            lifecycle,
+            pipelines,
+            resources,
+            target: RenderTarget::Surface { surface, config },
+            depth,
+            overlay,
+        })
+    }
+
+    pub fn adapter_choice(&self) -> &AdapterChoice {
+        &self.adapter
+    }
+
+    pub fn size(&self) -> [u32; 2] {
+        self.lifecycle.size()
+    }
+
+    pub fn frame_index(&self) -> u64 {
+        self.lifecycle.frame_index()
+    }
+
+    pub fn is_shut_down(&self) -> bool {
+        self.lifecycle.is_shut_down()
+    }
+
+    /// Нарисовать кадр без оверлея.
+    pub fn render(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_with_presentation(frame, view, None)
+    }
+
+    /// Нарисовать кадр и, если передана модель, текст HUD поверх сцены.
+    pub fn render_with_presentation(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+    ) -> Result<FrameTimings, RenderError> {
+        self.lifecycle.next_frame()?;
+        let started = Instant::now();
+
+        if view.render_size != self.lifecycle.size() {
+            self.resize(view.render_size[0], view.render_size[1])?;
+        }
+
+        let view_proj = scene::view_projection(&view.current);
+        let scene_uniform = SceneUniform {
+            view_proj: view_proj.to_cols_array_2d(),
+        };
+        self.queue.write_buffer(
+            &self.resources.scene_uniform,
+            0,
+            bytemuck::bytes_of(&scene_uniform),
+        );
+        let sky_uniform = sky::sky_uniform(
+            &sky::DEFAULT_PROFILE,
+            &view.current,
+            view_proj.inverse(),
+            view.elapsed_seconds,
+        );
+        self.queue.write_buffer(
+            &self.resources.sky_uniform,
+            0,
+            bytemuck::bytes_of(&sky_uniform),
+        );
+        let star_eye = view.current.eye();
+        self.queue.write_buffer(
+            &self.resources.star_uniform,
+            0,
+            bytemuck::bytes_of(&StarUniform {
+                camera: [star_eye.x, star_eye.y, star_eye.z, 0.0],
+            }),
+        );
+
+        let instances = instance_batch::pack_ships(&frame.visible);
+        self.ensure_ship_capacity(instances.len());
+        if !instances.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.ship_instances.buffer,
+                0,
+                instance_batch::as_bytes(&instances),
+            );
+        }
+
+        let earth_available = self.resources.earth.is_some();
+        let fallback_bodies: Vec<_> = frame
+            .bodies
+            .iter()
+            .filter(|body| {
+                body.kind != BodyKind::JumpPoint
+                    && body.kind != BodyKind::Star
+                    && !(earth_available && body.model_id == "habitable")
+            })
+            .map(body_batch::pack_body)
+            .collect();
+        let earth_bodies: Vec<_> = frame
+            .bodies
+            .iter()
+            .filter(|body| earth_available && body.model_id == "habitable")
+            .map(body_batch::pack_body)
+            .collect();
+        let jump_bodies: Vec<_> = frame
+            .bodies
+            .iter()
+            .filter(|body| body.kind == BodyKind::JumpPoint)
+            .map(body_batch::pack_body)
+            .collect();
+        // Кольца планет: пока только Сатурн (`modelId = "saturn"`).
+        // Внешний радиус кольца — 2R планеты, внутренний — 1.1R.
+        let ring_bodies: Vec<_> = frame
+            .bodies
+            .iter()
+            .filter(|body| body.model_id == "saturn")
+            .map(|body| {
+                let mut instance = body_batch::pack_body(body);
+                instance.radius *= 2.0;
+                instance
+            })
+            .collect();
+        // Звезда системы: эмиссивное ядро плюс аддитивный ореол.
+        let star_bodies: Vec<_> = frame
+            .bodies
+            .iter()
+            .filter(|body| body.kind == BodyKind::Star)
+            .map(body_batch::pack_body)
+            .collect();
+        // Круги орбит: у планеты центр — звезда, у луны — её планета.
+        let star_center = star_bodies.first().map(|star| star.center);
+        let body_centers: BTreeMap<&str, [f32; 3]> = frame
+            .bodies
+            .iter()
+            .map(|body| (body.id.as_str(), body_batch::pack_body(body).center))
+            .collect();
+        let mut orbit_instances = Vec::new();
+        for body in &frame.bodies {
+            let Some(orbit_radius) = body.orbit_radius else {
+                continue;
+            };
+            // Снапшот присылает точный центр: у барицентрической пары
+            // (Плутон-Харон) он лежит вне планеты и не совпадает ни со
+            // звездой, ни с позицией родителя.
+            let center = match body.orbit_center {
+                Some((x, y)) => {
+                    let point = world_from_map(x, y);
+                    Some([point.x, point.y, point.z])
+                }
+                None => match &body.orbit_parent_id {
+                    Some(parent) => body_centers.get(parent.as_str()).copied(),
+                    None => star_center,
+                },
+            };
+            let Some(center) = center else {
+                continue;
+            };
+            let mut instance = body_batch::pack_body(body);
+            instance.center = center;
+            instance.radius = (orbit_radius * MAP_TO_WORLD).max(0.1);
+            // Луны рисуются бледнее планетных орбит.
+            instance.color[3] = if body.kind == BodyKind::Moon {
+                0.16
+            } else {
+                0.26
+            };
+            orbit_instances.push(instance);
+        }
+        self.ensure_body_capacity(fallback_bodies.len());
+        self.ensure_earth_capacity(earth_bodies.len());
+        self.ensure_jump_capacity(jump_bodies.len());
+        self.ensure_ring_capacity(ring_bodies.len());
+        self.ensure_star_capacity(star_bodies.len());
+        self.ensure_orbit_capacity(orbit_instances.len());
+        if !ring_bodies.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.planet_ring_instances.buffer,
+                0,
+                body_batch::as_bytes(&ring_bodies),
+            );
+        }
+        if !star_bodies.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.star_instances.buffer,
+                0,
+                body_batch::as_bytes(&star_bodies),
+            );
+        }
+        if !orbit_instances.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.orbit_instances.buffer,
+                0,
+                body_batch::as_bytes(&orbit_instances),
+            );
+        }
+        if !fallback_bodies.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.body_instances.buffer,
+                0,
+                body_batch::as_bytes(&fallback_bodies),
+            );
+        }
+        if !earth_bodies.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.earth_instances.buffer,
+                0,
+                body_batch::as_bytes(&earth_bodies),
+            );
+        }
+        // Облака — у каждой планеты с атмосферой: свой профиль (Земля или
+        // газовый гигант), свой uniform. Бюджет `MAX_CLOUD_BODIES` ограничен,
+        // поэтому берём ближайшие тела, а рисуем дальние первыми: ближние
+        // композитятся поверх. Uniform пишется до submit.
+        //
+        // Слой выбирается по радиусу диска на экране: вблизи — объёмный
+        // raymarch, издалека — 2D-погодная карта, в зоне 90..140 px оба
+        // смешиваются. Так мелкий диск не рябит высокочастотным шумом.
+        let eye = view.current.eye();
+        let viewport_height = self.lifecycle.size()[1] as f32;
+        let mut cloud_bodies: Vec<(body_batch::BodyInstance, cloud::CloudProfile, f32)> = frame
+            .bodies
+            .iter()
+            .filter(|body| body.kind == BodyKind::Planet)
+            .filter(|body| body.model_id != "habitable" || earth_available)
+            .filter_map(|body| {
+                cloud::CloudProfile::for_model(&body.model_id).map(|profile| {
+                    let instance = body_batch::pack_body(body);
+                    let radius_px = cloud::projected_radius_px(
+                        view_proj,
+                        Vec3::from(instance.center),
+                        instance.radius,
+                        viewport_height,
+                    );
+                    (instance, profile, radius_px)
+                })
+            })
+            .collect();
+        cloud_bodies.sort_by(|left, right| {
+            let left_distance = (Vec3::from(left.0.center) - eye).length_squared();
+            let right_distance = (Vec3::from(right.0.center) - eye).length_squared();
+            left_distance.total_cmp(&right_distance)
+        });
+        cloud_bodies.truncate(cloud::MAX_CLOUD_BODIES);
+        cloud_bodies.reverse();
+        let mut volumetric_count = 0;
+        let mut flat_count = 0;
+        for (body, profile, radius_px) in &cloud_bodies {
+            let (volumetric, flat) = cloud::cloud_layer_weights(*radius_px);
+            if volumetric > 0.001 {
+                let uniform = cloud::cloud_uniform(
+                    view_proj,
+                    Vec3::from(body.center),
+                    body.radius,
+                    eye,
+                    Vec3::from(cloud::SUN_DIRECTION),
+                    view.elapsed_seconds,
+                    profile,
+                    volumetric,
+                );
+                self.resources
+                    .cloud
+                    .update(&self.queue, volumetric_count, &uniform);
+                volumetric_count += 1;
+            }
+            if flat > 0.001 {
+                let uniform = cloud2d::cloud2d_uniform(
+                    Vec3::from(body.center),
+                    body.radius,
+                    profile,
+                    view.elapsed_seconds,
+                    flat,
+                    Vec3::from(cloud::SUN_DIRECTION),
+                    *radius_px,
+                );
+                self.resources
+                    .cloud2d
+                    .update(&self.queue, flat_count, &uniform);
+                flat_count += 1;
+            }
+        }
+        if !jump_bodies.is_empty() {
+            self.queue.write_buffer(
+                &self.resources.jump_instances.buffer,
+                0,
+                body_batch::as_bytes(&jump_bodies),
+            );
+        }
+
+        let surface_frame = self.acquire_surface_texture()?;
+        let color_view = match (&surface_frame, &self.target) {
+            (Some(surface_texture), _) => surface_texture
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+            (None, RenderTarget::Offscreen { texture, .. }) => {
+                texture.create_view(&wgpu::TextureViewDescriptor::default())
+            }
+            (None, RenderTarget::Surface { .. }) => {
+                return Err(RenderError::CreateSurface(
+                    "surface frame was not acquired".to_string(),
+                ))
+            }
+        };
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("oncraft-frame"),
+            });
+        self.encode_sky_pass(&mut encoder, &color_view);
+        self.encode_earth_pass(
+            &mut encoder,
+            &color_view,
+            earth_bodies.len(),
+            fallback_bodies.len(),
+            jump_bodies.len(),
+            ring_bodies.len(),
+            star_bodies.len(),
+            orbit_instances.len(),
+        );
+        // Порядок как в LWJGL: небо → планеты → облака → корабли → HUD.
+        // Дальние планеты получают 2D-слой поверх твёрдой поверхности,
+        // ближние — объёмный raymarch (по телу на проход).
+        if flat_count > 0 {
+            self.resources.cloud2d.encode(
+                &mut encoder,
+                &color_view,
+                &self.depth.view,
+                &self.resources.scene_bind_group,
+                &self.resources.sphere.vertices,
+                &self.resources.sphere.indices,
+                self.resources.sphere.index_count,
+                flat_count,
+            );
+        }
+        for index in 0..volumetric_count {
+            self.resources
+                .cloud
+                .encode(&mut encoder, &color_view, index);
+        }
+        self.encode_ship_pass(&mut encoder, &color_view, instances.len());
+        let mut overlay_frame = overlay::build_body_labels(
+            &frame.bodies,
+            &view.current,
+            self.lifecycle.size(),
+            self.overlay.atlas(),
+        );
+        if let Some(model) = presentation {
+            overlay_frame.append(overlay::build_overlay(
+                model,
+                self.lifecycle.size(),
+                self.overlay.atlas(),
+            ));
+        }
+        if overlay_frame.vertices.is_empty() && overlay_frame.solid.is_empty() {
+            self.overlay.clear();
+        } else {
+            self.overlay.prepare(
+                &self.device,
+                &self.queue,
+                &overlay_frame.vertices,
+                &overlay_frame.solid,
+            );
+            self.encode_overlay_pass(&mut encoder, &color_view);
+        }
+        self.queue.submit(Some(encoder.finish()));
+        if let Some(surface_texture) = surface_frame {
+            self.queue.present(surface_texture);
+        }
+
+        Ok(FrameTimings {
+            cpu_submit_ms: started.elapsed().as_secs_f64() * 1000.0,
+            // GPU-таймеры появятся только вместе с TIMESTAMP_QUERY и A/B.
+            // Пустая карта честнее нулевых значений.
+            gpu_pass_ms: BTreeMap::new(),
+        })
+    }
+
+    /// Прочитать offscreen-кадр в RGBA8. Только для headless-рендерера:
+    /// это инструмент приёмки и тестов, а не путь отрисовки.
+    pub fn read_offscreen_rgba(&self) -> Result<(u32, u32, Vec<u8>), RenderError> {
+        let RenderTarget::Offscreen { texture } = &self.target else {
+            return Err(RenderError::CreateSurface(
+                "read_offscreen_rgba requires an offscreen target".to_string(),
+            ));
+        };
+        let [width, height] = self.lifecycle.size();
+        let unpadded = width * 4;
+        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("oncraft-readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|_| RenderError::Shutdown)?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|_| RenderError::Shutdown)?;
+        let mut rgba = Vec::with_capacity((unpadded * height) as usize);
+        for row in 0..height {
+            let start = (row * padded) as usize;
+            rgba.extend_from_slice(&mapped[start..start + unpadded as usize]);
+        }
+        drop(mapped);
+        staging.unmap();
+        Ok((width, height, rgba))
+    }
+
+    fn acquire_surface_texture(&self) -> Result<Option<wgpu::SurfaceTexture>, RenderError> {
+        let RenderTarget::Surface { surface, .. } = &self.target else {
+            return Ok(None);
+        };
+        match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Ok(Some(texture)),
+            wgpu::CurrentSurfaceTexture::Timeout => Err(RenderError::SurfaceTimeout),
+            wgpu::CurrentSurfaceTexture::Occluded => Err(RenderError::Occluded),
+            wgpu::CurrentSurfaceTexture::Outdated => Err(RenderError::SurfaceOutdated),
+            wgpu::CurrentSurfaceTexture::Lost => Err(RenderError::SurfaceLost),
+            wgpu::CurrentSurfaceTexture::Validation => Err(RenderError::Validation(
+                "surface texture validation failed".to_string(),
+            )),
+        }
+    }
+
+    fn encode_overlay_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+    ) {
+        if !self.overlay.has_vertices() {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-overlay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        self.overlay.draw(&mut pass);
+    }
+
+    fn encode_sky_pass(&self, encoder: &mut wgpu::CommandEncoder, color_view: &wgpu::TextureView) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-sky"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.01,
+                        g: 0.01,
+                        b: 0.02,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipelines.sky);
+        pass.set_bind_group(0, &self.resources.sky_bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Тела и планеты. Глубина очищается здесь: корабли рисуются отдельным
+    /// проходом после облачного композита, чтобы облака не ложились на них.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_earth_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        earth_count: usize,
+        body_count: usize,
+        jump_count: usize,
+        ring_count: usize,
+        star_count: usize,
+        orbit_count: usize,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-scene"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        // Звезда: сначала ядро (пишет глубину), затем аддитивный ореол.
+        if star_count > 0 {
+            pass.set_pipeline(&self.pipelines.stars);
+            pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+            pass.set_bind_group(1, &self.resources.star_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.resources.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.resources.star_instances.buffer.slice(..));
+            pass.set_index_buffer(
+                self.resources.sphere.indices.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            pass.draw_indexed(
+                0..self.resources.sphere.index_count,
+                0,
+                0..star_count as u32,
+            );
+            pass.set_pipeline(&self.pipelines.star_glow);
+            pass.draw_indexed(
+                0..self.resources.sphere.index_count,
+                0,
+                0..star_count as u32,
+            );
+        }
+        if earth_count > 0 {
+            if let Some(earth) = &self.resources.earth {
+                pass.set_pipeline(&self.pipelines.earth);
+                pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+                pass.set_bind_group(1, &earth.bind_group, &[]);
+                pass.set_vertex_buffer(0, earth.mesh.vertices.slice(..));
+                pass.set_vertex_buffer(1, self.resources.earth_instances.buffer.slice(..));
+                pass.set_index_buffer(earth.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..earth.mesh.index_count, 0, 0..earth_count as u32);
+            }
+        }
+        if body_count > 0 {
+            pass.set_pipeline(&self.pipelines.bodies);
+            pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.resources.sphere.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.resources.body_instances.buffer.slice(..));
+            pass.set_index_buffer(
+                self.resources.sphere.indices.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            pass.draw_indexed(
+                0..self.resources.sphere.index_count,
+                0,
+                0..body_count as u32,
+            );
+        }
+        // Кольца после тел: задняя дуга отсекается их глубиной, передняя
+        // ложится поверх планеты. Глубину кольцо не пишет.
+        if ring_count > 0 {
+            pass.set_pipeline(&self.pipelines.rings);
+            pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.resources.planet_ring_vertices.slice(..));
+            pass.set_vertex_buffer(1, self.resources.planet_ring_instances.buffer.slice(..));
+            pass.draw(
+                0..self.resources.planet_ring_vertex_count,
+                0..ring_count as u32,
+            );
+        }
+        // Круги орбит поверх тел: линия только читает глубину.
+        if orbit_count > 0 {
+            pass.set_pipeline(&self.pipelines.orbits);
+            pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.resources.orbit_vertices.slice(..));
+            pass.set_vertex_buffer(1, self.resources.orbit_instances.buffer.slice(..));
+            pass.draw(0..self.resources.orbit_vertex_count, 0..orbit_count as u32);
+        }
+        if jump_count > 0 {
+            pass.set_pipeline(&self.pipelines.jumps);
+            pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.resources.ring_vertices.slice(..));
+            pass.set_vertex_buffer(1, self.resources.jump_instances.buffer.slice(..));
+            pass.draw(0..self.resources.ring_vertex_count, 0..jump_count as u32);
+        }
+    }
+
+    /// Корабли поверх планет и облаков; глубина загружается из прошлого прохода.
+    fn encode_ship_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_view: &wgpu::TextureView,
+        ship_count: usize,
+    ) {
+        if ship_count == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oncraft-ships"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipelines.scene);
+        pass.set_bind_group(0, &self.resources.scene_bind_group, &[]);
+        pass.set_vertex_buffer(0, self.resources.ship_vertices.slice(..));
+        pass.set_vertex_buffer(1, self.resources.ship_instances.buffer.slice(..));
+        pass.draw(0..self.resources.ship_vertex_count, 0..ship_count as u32);
+    }
+
+    fn ensure_ship_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.ship_instances,
+            needed,
+            "oncraft-ship-instances",
+            instance_batch::SHIP_INSTANCE_BYTES,
+            INITIAL_INSTANCE_CAPACITY,
+        );
+    }
+
+    fn ensure_body_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.body_instances,
+            needed,
+            "oncraft-body-instances",
+            body_batch::BODY_INSTANCE_BYTES,
+            INITIAL_BODY_CAPACITY,
+        );
+    }
+
+    fn ensure_earth_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.earth_instances,
+            needed,
+            "oncraft-earth-instances",
+            body_batch::BODY_INSTANCE_BYTES,
+            INITIAL_BODY_CAPACITY,
+        );
+    }
+
+    fn ensure_jump_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.jump_instances,
+            needed,
+            "oncraft-jump-instances",
+            body_batch::BODY_INSTANCE_BYTES,
+            INITIAL_BODY_CAPACITY,
+        );
+    }
+
+    fn ensure_ring_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.planet_ring_instances,
+            needed,
+            "oncraft-planet-ring-instances",
+            body_batch::BODY_INSTANCE_BYTES,
+            INITIAL_BODY_CAPACITY,
+        );
+    }
+
+    fn ensure_star_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.star_instances,
+            needed,
+            "oncraft-star-instances",
+            body_batch::BODY_INSTANCE_BYTES,
+            INITIAL_BODY_CAPACITY,
+        );
+    }
+
+    fn ensure_orbit_capacity(&mut self, needed: usize) {
+        Self::ensure_instance_capacity(
+            &self.device,
+            &mut self.resources.orbit_instances,
+            needed,
+            "oncraft-orbit-instances",
+            body_batch::BODY_INSTANCE_BYTES,
+            INITIAL_BODY_CAPACITY,
+        );
+    }
+
+    fn ensure_instance_capacity(
+        device: &wgpu::Device,
+        instances: &mut InstanceBuffer,
+        needed: usize,
+        label: &str,
+        bytes_per_instance: usize,
+        initial_capacity: usize,
+    ) {
+        if needed <= instances.capacity {
+            return;
+        }
+        let capacity = needed.next_power_of_two().max(initial_capacity);
+        *instances = InstanceBuffer::new(device, label, capacity, bytes_per_instance);
+    }
+
+    /// Пересоздать ресурсы под новый размер.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        if !self.lifecycle.resize(width, height)? {
+            return Ok(());
+        }
+        match &mut self.target {
+            RenderTarget::Surface { surface, config } => {
+                config.width = width;
+                config.height = height;
+                surface.configure(&self.device, config);
+            }
+            RenderTarget::Offscreen { texture } => {
+                *texture = create_texture(
+                    &self.device,
+                    "oncraft-offscreen",
+                    OFFSCREEN_FORMAT,
+                    width,
+                    height,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                );
+            }
+        }
+        self.depth = DepthTarget::new(&self.device, width, height);
+        self.resources.cloud.resize(
+            &self.device,
+            &self.queue,
+            cloud::cloud_target_size(width, height),
+        );
+        Ok(())
+    }
+
+    /// Повторить `configure` после `SurfaceOutdated`, не меняя размер.
+    pub fn reconfigure_surface(&mut self) -> Result<(), RenderError> {
+        match &self.target {
+            RenderTarget::Surface { surface, config } => {
+                surface.configure(&self.device, config);
+                Ok(())
+            }
+            RenderTarget::Offscreen { .. } => Ok(()),
+        }
+    }
+
+    pub fn reset_history(&mut self) -> u64 {
+        self.lifecycle.reset_history()
+    }
+
+    /// Остановить рендерер. Повторный вызов безопасен.
+    pub fn shutdown(&mut self) {
+        self.lifecycle.shutdown();
+    }
+}
+
+const INITIAL_OVERLAY_VERTICES: usize = 4096;
+
+const OVERLAY_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 8,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 2,
+    },
+];
+
+/// GPU-часть оверлея: атлас, пайплайн и буфер вершин.
+struct OverlayGpu {
+    atlas: GlyphAtlas,
+    _texture: wgpu::Texture,
+    pipeline: wgpu::RenderPipeline,
+    bind_group: wgpu::BindGroup,
+    vertices: wgpu::Buffer,
+    capacity: usize,
+    count: u32,
+    solid_pipeline: wgpu::RenderPipeline,
+    solid_vertices: wgpu::Buffer,
+    solid_capacity: usize,
+    solid_count: u32,
+}
+
+impl OverlayGpu {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color_format: wgpu::TextureFormat,
+    ) -> Result<Self, RenderError> {
+        let atlas = GlyphAtlas::embedded(text::DEFAULT_FONT_PX)
+            .map_err(|error| RenderError::Text(error.to_string()))?;
+
+        let texture = create_texture(
+            device,
+            "oncraft-glyph-atlas",
+            wgpu::TextureFormat::R8Unorm,
+            atlas.width,
+            atlas.height,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &atlas.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas.width),
+                rows_per_image: Some(atlas.height),
+            },
+            wgpu::Extent3d {
+                width: atlas.width,
+                height: atlas.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-glyph-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-overlay-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-overlay-bg"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-overlay-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-overlay-layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let vertex_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: OVERLAY_VERTEX_BYTES as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &OVERLAY_ATTRIBUTES,
+        })];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-overlay-pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &vertex_buffers,
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let solid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("oncraft-overlay-solid-shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay_solid.wgsl").into()),
+        });
+        let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-overlay-solid-layout"),
+            bind_group_layouts: &[],
+            immediate_size: 0,
+        });
+        let solid_attributes = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 0,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 8,
+                shader_location: 1,
+            },
+        ];
+        let solid_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: SOLID_VERTEX_BYTES as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &solid_attributes,
+        })];
+        let solid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oncraft-overlay-solid-pipeline"),
+            layout: Some(&solid_layout),
+            vertex: wgpu::VertexState {
+                module: &solid_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &solid_buffers,
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &solid_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let vertices = create_overlay_buffer(device, INITIAL_OVERLAY_VERTICES);
+        let solid_vertices = create_solid_buffer(device, INITIAL_OVERLAY_VERTICES);
+        Ok(Self {
+            atlas,
+            _texture: texture,
+            pipeline,
+            bind_group,
+            vertices,
+            capacity: INITIAL_OVERLAY_VERTICES,
+            count: 0,
+            solid_pipeline,
+            solid_vertices,
+            solid_capacity: INITIAL_OVERLAY_VERTICES,
+            solid_count: 0,
+        })
+    }
+
+    fn atlas(&self) -> &GlyphAtlas {
+        &self.atlas
+    }
+
+    fn has_vertices(&self) -> bool {
+        self.count > 0 || self.solid_count > 0
+    }
+
+    fn clear(&mut self) {
+        self.count = 0;
+        self.solid_count = 0;
+    }
+
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vertices: &[OverlayVertex],
+        solid: &[SolidVertex],
+    ) {
+        if vertices.len() > self.capacity {
+            self.capacity = vertices
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_OVERLAY_VERTICES);
+            self.vertices = create_overlay_buffer(device, self.capacity);
+        }
+        if !vertices.is_empty() {
+            queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(vertices));
+        }
+        self.count = vertices.len() as u32;
+
+        if solid.len() > self.solid_capacity {
+            self.solid_capacity = solid
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_OVERLAY_VERTICES);
+            self.solid_vertices = create_solid_buffer(device, self.solid_capacity);
+        }
+        if !solid.is_empty() {
+            queue.write_buffer(&self.solid_vertices, 0, bytemuck::cast_slice(solid));
+        }
+        self.solid_count = solid.len() as u32;
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.solid_count > 0 {
+            pass.set_pipeline(&self.solid_pipeline);
+            pass.set_vertex_buffer(0, self.solid_vertices.slice(..));
+            pass.draw(0..self.solid_count, 0..1);
+        }
+        if self.count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.draw(0..self.count, 0..1);
+    }
+}
+
+fn create_solid_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-overlay-solid-vertices"),
+        size: (capacity * SOLID_VERTEX_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_overlay_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-overlay-vertices"),
+        size: (capacity * OVERLAY_VERTEX_BYTES) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn request_adapter(
+    instance: &wgpu::Instance,
+    options: &RendererOptions,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, RenderError> {
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: options.power_preference,
+        force_fallback_adapter: options.force_fallback_adapter,
+        compatible_surface: surface,
+        apply_limit_buckets: false,
+    }))
+    .map_err(RenderError::from)
+}
+
+fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), RenderError> {
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("oncraft-wgpu"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    }))
+    .map_err(RenderError::from)
+}
+
+fn create_texture(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+impl DepthTarget {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let texture = create_texture(
+            device,
+            "oncraft-depth",
+            DEPTH_FORMAT,
+            width,
+            height,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            _texture: texture,
+            view,
+        }
+    }
+}
+
+fn create_vertex_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    bytes: &[u8],
+) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes.len().max(4) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    if !bytes.is_empty() {
+        queue.write_buffer(&buffer, 0, bytes);
+    }
+    buffer
+}
+
+fn create_index_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    indices: &[u32],
+) -> wgpu::Buffer {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (indices.len().max(1) * 4) as u64,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    if !indices.is_empty() {
+        queue.write_buffer(&buffer, 0, bytemuck::cast_slice(indices));
+    }
+    buffer
+}
+
+impl InstanceBuffer {
+    fn new(device: &wgpu::Device, label: &str, capacity: usize, bytes_per_instance: usize) -> Self {
+        Self {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (capacity.max(1) * bytes_per_instance) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            capacity,
+        }
+    }
+}
+
+impl MeshBuffers {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        vertices: &[scene::Vertex],
+        indices: &[u32],
+    ) -> Self {
+        Self {
+            vertices: create_vertex_buffer(
+                device,
+                queue,
+                &format!("{label}-vertices"),
+                bytemuck::cast_slice(vertices),
+            ),
+            indices: create_index_buffer(device, queue, &format!("{label}-indices"), indices),
+            index_count: indices.len() as u32,
+        }
+    }
+}
+
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 0,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: 12,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: 24,
+        shader_location: 2,
+    },
+];
+
+const SHIP_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 0,
+        shader_location: 3,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 16,
+        shader_location: 4,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 32,
+        shader_location: 5,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 48,
+        shader_location: 6,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 64,
+        shader_location: 7,
+    },
+];
+
+fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: scene::VERTEX_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &VERTEX_ATTRIBUTES,
+    }
+}
+
+fn ship_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: instance_batch::SHIP_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &SHIP_INSTANCE_ATTRIBUTES,
+    }
+}
+
+fn body_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: body_batch::BODY_INSTANCE_BYTES as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &body_batch::BODY_INSTANCE_ATTRIBUTES,
+    }
+}
+
+impl RenderResources {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        models_dir: Option<&Path>,
+        sky_dir: Option<&Path>,
+        color_format: wgpu::TextureFormat,
+        size: [u32; 2],
+    ) -> Self {
+        let scene_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-scene-uniform"),
+            size: std::mem::size_of::<SceneUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-sky-uniform"),
+            size: std::mem::size_of::<SkyUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let scene_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-scene-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        // Звезда: позиция камеры для лимбового потемнения и ореола.
+        let star_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-star-uniform"),
+            size: std::mem::size_of::<StarUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let star_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-star-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-sky-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let earth_bgl = create_earth_bgl(device);
+
+        let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-scene-bg"),
+            layout: &scene_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &scene_uniform,
+                    offset: 0,
+                    size: None,
+                }),
+            }],
+        });
+        let star_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oncraft-star-bg"),
+            layout: &star_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &star_uniform,
+                    offset: 0,
+                    size: None,
+                }),
+            }],
+        });
+        let sky_bind_group = create_sky_bind_group(device, queue, &sky_bgl, &sky_uniform, sky_dir);
+
+        let ship_mesh = scene::ship_mesh();
+        let ship_vertex_count = ship_mesh.len() as u32;
+        let ship_vertices = create_vertex_buffer(
+            device,
+            queue,
+            "oncraft-ship-vertices",
+            bytemuck::cast_slice(&ship_mesh),
+        );
+        let (sphere_vertices, sphere_indices) =
+            scene::sphere_mesh(scene::SPHERE_SEGMENTS, scene::SPHERE_RINGS);
+        let sphere = MeshBuffers::new(
+            device,
+            queue,
+            "oncraft-sphere",
+            &sphere_vertices,
+            &sphere_indices,
+        );
+        let ring = scene::ring_mesh(scene::RING_SEGMENTS);
+        let ring_vertices = create_vertex_buffer(
+            device,
+            queue,
+            "oncraft-ring-vertices",
+            bytemuck::cast_slice(&ring),
+        );
+        // Кольца планет: широкий аннулус (внешний радиус 2.0 R, внутренний
+        // 1.1 R) — Сатурн и будущие кольцевые миры.
+        let planet_ring = scene::annulus_mesh(scene::RING_SEGMENTS, 0.55);
+        let planet_ring_vertices = create_vertex_buffer(
+            device,
+            queue,
+            "oncraft-planet-ring-vertices",
+            bytemuck::cast_slice(&planet_ring),
+        );
+        // Круги орбит: line-list единичной окружности, радиус — из инстанса.
+        let orbit_circle = scene::circle_line_mesh(scene::RING_SEGMENTS);
+        let orbit_vertices = create_vertex_buffer(
+            device,
+            queue,
+            "oncraft-orbit-vertices",
+            bytemuck::cast_slice(&orbit_circle),
+        );
+
+        let cloud = cloud::CloudRenderer::new(
+            device,
+            queue,
+            color_format,
+            cloud::cloud_target_size(size[0], size[1]),
+        );
+        let weather_view = cloud
+            .weather_texture()
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let cloud2d =
+            cloud2d::Cloud2dRenderer::new(device, color_format, &scene_bgl, &weather_view);
+
+        Self {
+            scene_bgl,
+            sky_bgl,
+            earth_bgl: earth_bgl.clone(),
+            scene_uniform,
+            sky_uniform,
+            scene_bind_group,
+            sky_bind_group,
+            ship_vertices,
+            ship_vertex_count,
+            ship_instances: InstanceBuffer::new(
+                device,
+                "oncraft-ship-instances",
+                INITIAL_INSTANCE_CAPACITY,
+                instance_batch::SHIP_INSTANCE_BYTES,
+            ),
+            sphere,
+            ring_vertices,
+            ring_vertex_count: ring.len() as u32,
+            planet_ring_vertices,
+            planet_ring_vertex_count: planet_ring.len() as u32,
+            planet_ring_instances: InstanceBuffer::new(
+                device,
+                "oncraft-planet-ring-instances",
+                INITIAL_BODY_CAPACITY,
+                body_batch::BODY_INSTANCE_BYTES,
+            ),
+            body_instances: InstanceBuffer::new(
+                device,
+                "oncraft-body-instances",
+                INITIAL_BODY_CAPACITY,
+                body_batch::BODY_INSTANCE_BYTES,
+            ),
+            jump_instances: InstanceBuffer::new(
+                device,
+                "oncraft-jump-instances",
+                INITIAL_BODY_CAPACITY,
+                body_batch::BODY_INSTANCE_BYTES,
+            ),
+            earth: create_earth_resources(device, queue, &earth_bgl, models_dir),
+            earth_instances: InstanceBuffer::new(
+                device,
+                "oncraft-earth-instances",
+                INITIAL_BODY_CAPACITY,
+                body_batch::BODY_INSTANCE_BYTES,
+            ),
+            star_bgl,
+            star_uniform,
+            star_bind_group,
+            star_instances: InstanceBuffer::new(
+                device,
+                "oncraft-star-instances",
+                INITIAL_BODY_CAPACITY,
+                body_batch::BODY_INSTANCE_BYTES,
+            ),
+            orbit_vertices,
+            orbit_vertex_count: orbit_circle.len() as u32,
+            orbit_instances: InstanceBuffer::new(
+                device,
+                "oncraft-orbit-instances",
+                INITIAL_BODY_CAPACITY,
+                body_batch::BODY_INSTANCE_BYTES,
+            ),
+            cloud,
+            cloud2d,
+        }
+    }
+}
+
+fn create_earth_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("oncraft-earth-bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    })
+}
+
+fn create_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("oncraft-planet-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        // Эталон сэмплирует планету с анизотропией: на шаре у горизонта
+        // тексели сжаты сильнее всего, и без этого они «звенят».
+        anisotropy_clamp: 4,
+        ..Default::default()
+    })
+}
+
+/// Сэмплер атласов неба: U повторяется по долготе, V прижат к полюсам.
+fn create_sky_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("oncraft-sky-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// Сэмплер галактики: атлас не повторяется ни по одной оси.
+fn create_galaxy_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("oncraft-galaxy-sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// Создать атлас неба с полной мип-цепью (box-фильтр на CPU).
+fn create_layered_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    asset: &model_asset::TextureAsset,
+) -> wgpu::TextureView {
+    create_mip_texture(
+        device,
+        queue,
+        label,
+        asset,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    )
+}
+
+/// Пять атласов неба плюс uniform и два сэмплера.
+fn create_sky_bind_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    sky_dir: Option<&Path>,
+) -> wgpu::BindGroup {
+    let mut assets: [Option<model_asset::TextureAsset>; model_asset::SKY_TEXTURE_FILES.len()] =
+        match sky_dir {
+            Some(directory) => model_asset::load_layered_sky(directory),
+            None => std::array::from_fn(|_| None),
+        };
+    let placeholder = model_asset::TextureAsset {
+        width: 1,
+        height: 1,
+        rgba: vec![0, 0, 0, 0],
+    };
+    let views: [wgpu::TextureView; model_asset::SKY_TEXTURE_FILES.len()] =
+        std::array::from_fn(|index| {
+            let asset = assets[index].take().unwrap_or_else(|| placeholder.clone());
+            create_layered_texture(device, queue, model_asset::SKY_TEXTURE_FILES[index], &asset)
+        });
+    let layered_sampler = create_sky_sampler(device);
+    let galaxy_sampler = create_galaxy_sampler(device);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-sky-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: uniform,
+                    offset: 0,
+                    size: None,
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&views[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&views[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&views[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&views[3]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&views[4]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::Sampler(&layered_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::Sampler(&galaxy_sampler),
+            },
+        ],
+    })
+}
+
+/// Создать текстуру с полной мип-цепью (box-фильтр на CPU).
+///
+/// Эталон на JVM отдаёт PNG через `StbTexture`, а тот зовёт
+/// `glGenerateMipmap`. Без мипов линейный сэмплер на minification читает
+/// только нулевой уровень — отсюда «пиксельная» Земля при движении камеры.
+fn create_mip_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    asset: &model_asset::TextureAsset,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let levels = model_asset::generate_mip_chain(asset);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: asset.width,
+            height: asset.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, data) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(data.width * 4),
+                rows_per_image: Some(data.height),
+            },
+            wgpu::Extent3d {
+                width: data.width,
+                height: data.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_earth_resources(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    earth_bgl: &wgpu::BindGroupLayout,
+    models_dir: Option<&Path>,
+) -> Option<EarthResources> {
+    let models_dir = models_dir?;
+    let asset = match model_asset::load_earth(models_dir) {
+        Ok(asset) => asset,
+        Err(error) => {
+            eprintln!("earth model unavailable: {error}");
+            return None;
+        }
+    };
+    let mesh = MeshBuffers::new(
+        device,
+        queue,
+        "oncraft-earth",
+        &asset.model.vertices,
+        &asset.model.indices,
+    );
+    let base = create_mip_texture(
+        device,
+        queue,
+        "oncraft-earth-base",
+        &asset.base,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
+    let night = create_mip_texture(
+        device,
+        queue,
+        "oncraft-earth-night",
+        &asset.night,
+        wgpu::TextureFormat::Rgba8Unorm,
+    );
+    let sampler = create_sampler(device);
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-earth-bg"),
+        layout: earth_bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&base),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&night),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    });
+    Some(EarthResources { mesh, bind_group })
+}
+
+fn create_pipelines(
+    device: &wgpu::Device,
+    color_format: wgpu::TextureFormat,
+    scene_bgl: &wgpu::BindGroupLayout,
+    sky_bgl: &wgpu::BindGroupLayout,
+    earth_bgl: &wgpu::BindGroupLayout,
+    star_bgl: &wgpu::BindGroupLayout,
+) -> RenderPipelines {
+    let scene_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-scene-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/scene.wgsl").into()),
+    });
+    let body_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-body-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/body.wgsl").into()),
+    });
+    let ring_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-ring-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ring.wgsl").into()),
+    });
+    let star_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-star-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/star.wgsl").into()),
+    });
+    let orbit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-orbit-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/orbit.wgsl").into()),
+    });
+    let jump_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-jump-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/jump.wgsl").into()),
+    });
+    let earth_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-earth-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/earth.wgsl").into()),
+    });
+    let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-sky-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sky.wgsl").into()),
+    });
+
+    let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oncraft-scene-layout"),
+        bind_group_layouts: &[Some(scene_bgl)],
+        immediate_size: 0,
+    });
+    let earth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oncraft-earth-layout"),
+        bind_group_layouts: &[Some(scene_bgl), Some(earth_bgl)],
+        immediate_size: 0,
+    });
+    let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oncraft-sky-layout"),
+        bind_group_layouts: &[Some(sky_bgl)],
+        immediate_size: 0,
+    });
+    let star_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oncraft-star-layout"),
+        bind_group_layouts: &[Some(scene_bgl), Some(star_bgl)],
+        immediate_size: 0,
+    });
+    let orbit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oncraft-orbit-layout"),
+        bind_group_layouts: &[Some(scene_bgl)],
+        immediate_size: 0,
+    });
+
+    let ship_buffers = [Some(vertex_layout()), Some(ship_instance_layout())];
+    let body_buffers = [Some(vertex_layout()), Some(body_instance_layout())];
+
+    let scene = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-scene-pipeline"),
+        layout: Some(&scene_layout),
+        vertex: wgpu::VertexState {
+            module: &scene_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &ship_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(depth_state()),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &scene_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let bodies = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-body-pipeline"),
+        layout: Some(&scene_layout),
+        vertex: wgpu::VertexState {
+            module: &body_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(depth_state()),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &body_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let jumps = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-jump-pipeline"),
+        layout: Some(&scene_layout),
+        vertex: wgpu::VertexState {
+            module: &jump_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(depth_state()),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &jump_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let earth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-earth-pipeline"),
+        layout: Some(&earth_layout),
+        vertex: wgpu::VertexState {
+            module: &earth_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(depth_state()),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &earth_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let rings = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-planet-ring-pipeline"),
+        layout: Some(&scene_layout),
+        vertex: wgpu::VertexState {
+            module: &ring_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            // Кольцо видно с обеих сторон: задняя дуга прячется за планетой
+            // по depth-тесту, а не отсекается намоткой.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            // Глубину не пишем: кольцо полупрозрачное и не должно
+            // отсекать облака и корабли.
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &ring_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let stars = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-star-pipeline"),
+        layout: Some(&star_layout),
+        vertex: wgpu::VertexState {
+            module: &star_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(depth_state()),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &star_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let star_glow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-star-glow-pipeline"),
+        layout: Some(&star_layout),
+        vertex: wgpu::VertexState {
+            module: &star_shader,
+            entry_point: Some("vs_glow"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            // Ореол аддитивный и не пишет глубину.
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &star_shader,
+            entry_point: Some("fs_glow"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let orbits = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-orbit-pipeline"),
+        layout: Some(&orbit_layout),
+        vertex: wgpu::VertexState {
+            module: &orbit_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &body_buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            // Линия орбиты только читает глубину: за телами прячется,
+            // но ничего не перекрывает для следующих проходов.
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &orbit_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-sky-pipeline"),
+        layout: Some(&sky_layout),
+        vertex: wgpu::VertexState {
+            module: &sky_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &sky_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    RenderPipelines {
+        scene,
+        bodies,
+        jumps,
+        rings,
+        stars,
+        star_glow,
+        orbits,
+        earth,
+        sky,
+    }
+}
+
+fn depth_state() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(true),
+        // Тела и корабли могут стоять на одной глубине; стабильный порядок
+        // подготовки кадра решает, кто окажется сверху.
+        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}

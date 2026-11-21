@@ -29,12 +29,18 @@ data class StarSystem @JsonCreator constructor(
     @JsonProperty("jumpPoints") val jumpPoints: List<JumpPoint> = emptyList(),
     @JsonProperty("stations") val stations: List<StationLocation> = emptyList(),
     @JsonProperty("asteroidFields") val asteroidFields: List<AsteroidField> = emptyList(),
-    @JsonProperty("image") val image: AssetRef? = null
+    @JsonProperty("image") val image: AssetRef? = null,
+    /**
+     * Визуальный радиус звезды в единицах карты для рендера. Не задан —
+     * клиент берёт долю от меньшей стороны карты. На правила не влияет.
+     */
+    @JsonProperty("starRadius") val starRadius: Double? = null
 ) {
     init {
         require(id.isNotBlank()) { "systemId must not be blank" }
         require(width > 0) { "width must be > 0" }
         require(height > 0) { "height must be > 0" }
+        require(starRadius == null || starRadius > 0.0) { "starRadius must be > 0" }
     }
 
     fun contains(x: Int, y: Int): Boolean =

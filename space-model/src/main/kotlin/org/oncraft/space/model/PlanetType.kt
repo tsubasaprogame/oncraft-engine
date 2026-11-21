@@ -8,5 +8,8 @@ enum class PlanetType {
     ICE,
     DESERT,
     OCEAN,
+
+    /** Планета с плотной парниковой атмосферой (Венера). */
+    GREENHOUSE,
     MOON
 }

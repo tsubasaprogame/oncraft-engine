@@ -8,21 +8,16 @@ import org.oncraft.render.api.CommandAck
 import org.oncraft.render.api.RENDER_SCHEMA_VERSION
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
-import org.oncraft.render.api.RenderLandingTiming
 import org.oncraft.session.api.FlightSession
 import org.oncraft.session.api.WorldPhase
-
-data class PendingLanding(val targetId: String, val requestTick: Long)
 
 /** Network threads submit; only the game thread drains at a tick boundary. */
 class CommandGate(
     private val locationTransitions: LocationTransitionService? = null,
     private val interactionBoundary: InteractionBoundary? = null,
-    private val itemTransferBoundary: ItemTransferBoundary? = null,
     private val completedRetention: Int = 1024,
     private val pendingRetention: Int = 1024,
     private val hyperjumpBoundary: HyperjumpBoundary? = null,
-    private val allowedKinds: Set<RenderCommandKind>? = null,
 ) {
     private val lock = Any()
     private val pending = LinkedHashMap<String, RenderCommand>()
@@ -30,7 +25,6 @@ class CommandGate(
     private val completed = LinkedHashMap<String, CommandAck>()
     private val locationCommandIds = mutableSetOf<String>()
     private val interactionCommandIds = mutableSetOf<String>()
-    private val locationState = LocationStateMachine()
 
     init {
         require(completedRetention > 0) { "completedRetention must be positive" }
@@ -47,17 +41,12 @@ class CommandGate(
                     code = "ALREADY_PENDING",
                 )
             }
-            if (command.kind == RenderCommandKind.COMPLETE_LANDING) {
-                locationState.reserveCompletion(command.commandId)
-            }
             val validation = validate(command)
             if (validation != null) {
-                locationState.releaseCompletion(command.commandId)
                 completeLocked(validation)
                 return validation
             }
             if (pending.size >= pendingRetention) {
-                locationState.releaseCompletion(command.commandId)
                 val ack = rejection(command.commandId, "COMMAND_QUEUE_FULL")
                 completeLocked(ack)
                 return ack
@@ -68,10 +57,6 @@ class CommandGate(
             return null
         }
     }
-
-    fun pendingLanding(): PendingLanding? = synchronized(lock) { locationState.pendingLanding }
-
-    internal fun locationRevision(): Long = synchronized(lock) { locationState.revision }
 
     internal fun isLocationCommand(commandId: String): Boolean = synchronized(lock) {
         commandId in locationCommandIds
@@ -100,8 +85,6 @@ class CommandGate(
                         rejection(command.commandId, "INVALID_WORLD_PHASE")
 
                     command.kind == RenderCommandKind.HYPERJUMP -> drainHyperjump(command)
-
-                    command.kind == RenderCommandKind.TRANSFER_ITEM -> drainItemTransfer(command)
 
                     command.kind in LOCATION_COMMANDS -> drainLocation(command, session)
 
@@ -143,10 +126,7 @@ class CommandGate(
                 synchronized(lock) { completeLocked(ack) }
                 ack
             } finally {
-                synchronized(lock) {
-                    inFlight -= command.commandId
-                    locationState.releaseCompletion(command.commandId)
-                }
+                synchronized(lock) { inFlight -= command.commandId }
             }
         }
     }
@@ -158,7 +138,6 @@ class CommandGate(
             completed.remove(eldest.key)
             locationCommandIds -= eldest.key
             interactionCommandIds -= eldest.key
-            locationState.releaseCompletion(eldest.key)
         }
     }
 
@@ -172,49 +151,21 @@ class CommandGate(
         return resultAck(command.commandId, handler.dispatch(command))
     }
 
-    private suspend fun drainItemTransfer(command: RenderCommand): CommandAck {
-        val handler = itemTransferBoundary ?: return rejection(command.commandId, "ITEM_TRANSFER_UNAVAILABLE")
-        return resultAck(command.commandId, handler.transfer(command))
-    }
-
     private suspend fun drainLocation(command: RenderCommand, session: FlightSession): CommandAck {
-        val completionLanding = if (command.kind == RenderCommandKind.COMPLETE_LANDING) {
-            synchronized(lock) { locationState.takeCompletion(command.commandId) }
-        } else {
-            null
-        }
         val transitions = locationTransitions
             ?: return rejection(command.commandId, "LOCATION_UNAVAILABLE")
         val ack = when (command.kind) {
-            RenderCommandKind.REQUEST_LANDING -> {
-                when {
-                    synchronized(lock) { locationState.pendingLanding != null } ->
-                        rejection(command.commandId, "LANDING_IN_PROGRESS")
-                    session.worldPhase != WorldPhase.PLANNING ->
-                        rejection(command.commandId, "INVALID_WORLD_PHASE")
-                    else -> {
-                        val targetId = command.targetId!!
-                        val result = transitions.plan(targetId)
-                        if (result is Result.Success) {
-                            synchronized(lock) {
-                                locationState.startLanding(targetId, session.gameTime.tick)
-                            }
-                        }
-                        resultAck(command.commandId, result)
-                    }
-                }
+            RenderCommandKind.REQUEST_LANDING -> when {
+                session.landingIntent != null || session.pendingPlayerDocking != null ->
+                    rejection(command.commandId, "LANDING_IN_PROGRESS")
+                session.worldPhase != WorldPhase.PLANNING ->
+                    rejection(command.commandId, "INVALID_WORLD_PHASE")
+                else -> resultAck(command.commandId, transitions.plan(command.targetId!!))
             }
 
             RenderCommandKind.COMPLETE_LANDING -> when {
-                completionLanding == null || completionLanding.targetId != command.targetId ->
-                    rejection(command.commandId, "INVALID_LANDING_SEQUENCE")
                 session.worldPhase != WorldPhase.PLANNING ->
                     rejection(command.commandId, "INVALID_WORLD_PHASE")
-                !RenderLandingTiming.isReady(
-                    session.gameTime.tick,
-                    completionLanding.requestTick,
-                ) ->
-                    rejection(command.commandId, "LANDING_NOT_READY")
                 else -> resultAck(
                     command.commandId,
                     transitions.completeLanding(command.targetId!!),
@@ -253,11 +204,10 @@ class CommandGate(
         val code = when {
             command.commandId.isBlank() -> "INVALID_COMMAND_ID"
             command.schemaVersion != RENDER_SCHEMA_VERSION -> "INCOMPATIBLE_SCHEMA"
-            allowedKinds?.contains(command.kind) == false -> "COMMAND_NOT_ALLOWED"
             command.kind == RenderCommandKind.SET_AUTOPILOT &&
                 (command.x == null || command.y == null) -> "INVALID_COORDINATES"
             command.kind in TARGET_COMMANDS && command.targetId.isNullOrBlank() -> "INVALID_TARGET_ID"
-            command.kind in QUANTITY_COMMANDS && (command.quantity ?: 0) <= 0 -> "INVALID_QUANTITY"
+            command.kind in MARKET_COMMANDS && (command.quantity ?: 0) <= 0 -> "INVALID_QUANTITY"
             command.kind in SESSION_COMMANDS && command.sessionId.isNullOrBlank() -> "INVALID_SESSION_ID"
             command.kind in CHOICE_COMMANDS && command.choiceId.isNullOrBlank() -> "INVALID_CHOICE_ID"
             (command.kind == RenderCommandKind.SET_WEAPON_TARGET ||
@@ -288,7 +238,6 @@ class CommandGate(
             RenderCommandKind.BUY_MARKET_ITEM,
             RenderCommandKind.SELL_MARKET_ITEM,
         )
-        val QUANTITY_COMMANDS = MARKET_COMMANDS + RenderCommandKind.TRANSFER_ITEM
         val INTERACTION_COMMANDS = setOf(
             RenderCommandKind.START_HUB_DIALOGUE,
             RenderCommandKind.CHOOSE_DIALOGUE,
@@ -296,7 +245,6 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
-            RenderCommandKind.TRANSFER_ITEM,
         ) + MARKET_COMMANDS
         val SESSION_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
@@ -305,7 +253,6 @@ class CommandGate(
         val CHOICE_COMMANDS = setOf(
             RenderCommandKind.CHOOSE_DIALOGUE,
             RenderCommandKind.CHOOSE_ACTIVITY,
-            RenderCommandKind.TRANSFER_ITEM,
         )
         val TARGET_COMMANDS = LOCATION_COMMANDS + MARKET_COMMANDS + setOf(
             RenderCommandKind.SET_WEAPON_TARGET,
@@ -313,7 +260,6 @@ class CommandGate(
             RenderCommandKind.ACCEPT_ACTIVITY,
             RenderCommandKind.CHOOSE_ACTIVITY,
             RenderCommandKind.TURN_IN_ACTIVITY,
-            RenderCommandKind.TRANSFER_ITEM,
         ) - setOf(RenderCommandKind.TAKEOFF, RenderCommandKind.LEAVE_FACILITY)
     }
 }

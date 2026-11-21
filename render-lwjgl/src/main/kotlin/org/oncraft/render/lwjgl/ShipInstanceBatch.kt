@@ -22,16 +22,19 @@ object ShipInstanceBatch {
 object InstancePacker {
     const val FLOATS_PER_INSTANCE = 28
 
-    fun pack(instances: List<MeshInstance>): FloatArray {
-        val result = FloatArray(instances.size * FLOATS_PER_INSTANCE)
+    fun pack(instances: List<MeshInstance>): FloatArray =
+        packInto(instances, FloatArray(instances.size * FLOATS_PER_INSTANCE))
+
+    fun packInto(instances: List<MeshInstance>, output: FloatArray): FloatArray {
+        require(output.size >= instances.size * FLOATS_PER_INSTANCE) { "Insufficient instance packing storage" }
         instances.forEachIndexed { index, instance ->
             val offset = index * FLOATS_PER_INSTANCE
-            instance.model.get(result, offset)
-            instance.normal.get(result, offset + 16)
-            result[offset + 25] = instance.color.x
-            result[offset + 26] = instance.color.y
-            result[offset + 27] = instance.color.z
+            instance.model.get(output, offset)
+            instance.normal.get(output, offset + 16)
+            output[offset + 25] = instance.color.x
+            output[offset + 26] = instance.color.y
+            output[offset + 27] = instance.color.z
         }
-        return result
+        return output
     }
 }

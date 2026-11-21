@@ -92,9 +92,27 @@ std::optional<InteractionModel> presentInteraction(const Snapshot& snapshot, Int
     } else if (state.activitiesOpen) {
         const auto* activity = selectedActivity(snapshot, state);
         if (!activity) {
+            // Пустой список — валидное состояние, а не отсутствие экрана.
+            // Явный empty state не даёт клиенту показать старую активность
+            // или подставить демо-задание.
             state.currentSessionId.clear();
             state.currentTargetId.clear();
-            return std::nullopt;
+            state.focusedChoiceIndex = -1;
+            state.hoveredChoiceIndex = -1;
+            state.bodyScroll = 0;
+            state.choicesScroll = 0;
+            model.title = "Задания";
+            model.subtitle = "Нет активных заданий";
+            model.status = "Пусто";
+            model.body = "У вас пока нет активных заданий. Новые поручения "
+                         "появятся после разговора с NPC или на станции.";
+            model.summaryTitle = "Активности";
+            model.summaryLines.push_back("Активных заданий: 0");
+            model.activityNavigation = false;
+            model.focusedChoiceIndex = -1;
+            model.hoveredChoiceIndex = -1;
+            model.lightTheme = state.lightTheme;
+            return model;
         }
         model.title = "Задания";
         model.subtitle = activity->title;

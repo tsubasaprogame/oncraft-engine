@@ -45,6 +45,44 @@ class RenderOptionsTest {
     }
 
     @Test
+    fun `layered sky is the default and texture mode is the minimum preset`() {
+        val defaults = RenderOptions.sky { null }
+        assertEquals(SkyMode.LAYERED, defaults.mode)
+        assertEquals(SkyQuality.HIGH, defaults.quality)
+        assertEquals(null, defaults.profilePath)
+        assertFalse(defaults.watchProfile)
+
+        val values = mapOf(
+            "oncraft.render.skyMode" to "texture",
+            "oncraft.render.skyQuality" to "lite",
+            "oncraft.render.skyProfile" to "C:/tmp/sky.json",
+            "oncraft.render.skyWatch" to "true",
+        )
+        val custom = RenderOptions.sky(values::get)
+        assertEquals(SkyMode.TEXTURE, custom.mode)
+        assertEquals(SkyQuality.LITE, custom.quality)
+        assertEquals("C:/tmp/sky.json", custom.profilePath)
+        assertTrue(custom.watchProfile)
+        assertFailsWith<IllegalArgumentException> {
+            RenderOptions.sky { if (it == "oncraft.render.skyMode") "procedural" else null }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RenderOptions.sky { if (it == "oncraft.render.skyMode") "cubic" else null }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RenderOptions.sky { if (it == "oncraft.render.skyQuality") "ultra" else null }
+        }
+    }
+
+    @Test
+    fun `layered mode parses case insensitively`() {
+        val options = RenderOptions.sky { key ->
+            if (key == "oncraft.render.skyMode") "layered" else null
+        }
+        assertEquals(SkyMode.LAYERED, options.mode)
+    }
+
+    @Test
     fun `sky rejects non finite and out of range values`() {
         listOf("NaN", "Infinity", "-1", "3.1").forEach { raw ->
             assertFailsWith<IllegalArgumentException> {

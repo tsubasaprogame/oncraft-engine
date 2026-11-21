@@ -29,6 +29,7 @@ class InstancedMesh(mesh: Mesh) : Closeable {
     private val instanceVbo = glGenBuffers()
     private val indexCount = mesh.indices.size
     private var instanceCapacityBytes = 0
+    private var packedInstances = FloatArray(0)
     private var closed = false
 
     init {
@@ -66,11 +67,11 @@ class InstancedMesh(mesh: Mesh) : Closeable {
         glBindBuffer(GL_ARRAY_BUFFER, 0)
     }
 
-    fun draw(instances: List<MeshInstance>) {
-        if (instances.isEmpty()) return
+    fun draw(instances: List<MeshInstance>): RenderFrameStats {
+        if (instances.isEmpty()) return RenderFrameStats()
         check(!closed) { "Mesh is closed" }
-        val packed = InstancePacker.pack(instances)
-        val requiredBytes = packed.size * Float.SIZE_BYTES
+        val requiredFloats = instances.size * InstancePacker.FLOATS_PER_INSTANCE
+        val requiredBytes = requiredFloats * Float.SIZE_BYTES
         glBindVertexArray(vao)
         glBindBuffer(GL_ARRAY_BUFFER, instanceVbo)
         if (requiredBytes > instanceCapacityBytes) {
@@ -78,11 +79,18 @@ class InstancedMesh(mesh: Mesh) : Closeable {
             while (newCapacity < requiredBytes) newCapacity *= 2
             glBufferData(GL_ARRAY_BUFFER, newCapacity.toLong(), GL_DYNAMIC_DRAW)
             instanceCapacityBytes = newCapacity
+            packedInstances = FloatArray(newCapacity / Float.SIZE_BYTES)
         }
+        val packed = InstancePacker.packInto(instances, packedInstances)
         glBufferSubData(GL_ARRAY_BUFFER, 0L, packed)
         glDrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0L, instances.size)
         glBindVertexArray(0)
         glBindBuffer(GL_ARRAY_BUFFER, 0)
+        return RenderFrameStats(
+            drawnInstances = instances.size,
+            drawnTriangles = indexCount / 3L * instances.size,
+            drawSubmissions = 1,
+        )
     }
 
     override fun close() {

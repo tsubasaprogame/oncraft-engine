@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "default": "auto",
+  "recommendedOverride": "vulkan",
+  "autoOrder": ["dx12", "vulkan", "gl"],
+  "overrideFlag": "--backend auto|dx12|vulkan|gl",
+  "defaultRationale": "Physical DX12 has not been measured, so auto stays the default. Vulkan beat OpenGL by 68-70% FPS and 46-48% p95 on the same adapter; --backend vulkan is the documented override until a physical DX12 row exists.",
+  "policy": {
+    "dx12Host": "forbidden",
+    "dx12Sandbox": "required-with-VGpu-Disable-and-warp",
+    "warpPerformanceValid": false,
+    "vulkan": "host run allowed (not D3D12); no Vulkan adapter in the WARP sandbox"
+  },
+  "rows": [
+    {
+      "backend": "dx12",
+      "status": "functional",
+      "where": "Windows Sandbox (VGpu Disable)",
+      "adapter": "Microsoft Basic Render Driver (WARP)",
+      "checks": ["benchmark-report-v1", "capture", "live-interactions"],
+      "performanceValid": false,
+      "note": "WARP is a software adapter; frame times are not GPU acceptance."
+    },
+    {
+      "backend": "vulkan",
+      "status": "functional",
+      "where": "host",
+      "adapter": "AMD Radeon RX 9070 XT",
+      "checks": ["capture", "live-interactions"],
+      "performanceValid": true,
+      "note": "Physical Vulkan device. A same-session benchmark against OpenGL is recorded in docs/render-acceptance.md."
+    },
+    {
+      "backend": "gl",
+      "status": "functional",
+      "where": "host",
+      "adapter": "AMD Radeon RX 9070 XT",
+      "checks": ["benchmark-report-v1", "capture", "live-interactions", "soak"],
+      "performanceValid": true,
+      "note": "Downlevel fallback; no compute culling or GPU timestamp path is claimed."
+    }
+  ],
+  "referenceRetirementGate": "C++ DX12 and LWJGL stay available until WASM parity and a physical-GPU matrix pass; see docs/render-backends.md."
+}

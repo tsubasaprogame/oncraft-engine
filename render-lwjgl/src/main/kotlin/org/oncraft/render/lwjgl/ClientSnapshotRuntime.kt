@@ -31,6 +31,10 @@ internal class ClientSnapshotRuntime(
         return true
     }
 
+    /** Latest accepted snapshot without consuming it; used by the CLI probe. */
+    @Synchronized
+    fun current(): RenderSnapshot? = newest
+
     fun advance(nowNanos: Long): ClientSnapshotFrame {
         latest.getAndSet(null)?.let { snapshot ->
             spatialAudioListener.update(snapshot)

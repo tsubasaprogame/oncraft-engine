@@ -6,16 +6,25 @@ import kotlin.test.assertEquals
 
 class AppConfigSeedTest {
     private val key = "oncraft.seed"
+    private val newKey = "oncraft.gameSeed"
 
     @AfterEach
     fun cleanup() {
         System.clearProperty(key)
+        System.clearProperty(newKey)
     }
 
     @Test
     fun `valid property overrides fallback and is trimmed`() {
         System.setProperty(key, "  -42  ")
         assertEquals(-42L, AppConfig.readGameSeed { error("fallback must not run") })
+    }
+
+    @Test
+    fun `gameSeed property takes precedence over legacy seed`() {
+        System.setProperty(key, "111")
+        System.setProperty(newKey, "222")
+        assertEquals(222L, AppConfig.readGameSeed { error("fallback must not run") })
     }
 
     @Test

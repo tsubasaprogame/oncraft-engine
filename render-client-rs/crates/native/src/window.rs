@@ -1,0 +1,1185 @@
+//! Окно Rust-клиента: winit + поверхность wgpu.
+//!
+//! ## Что здесь есть
+//!
+//! Создание окна и поверхности, кадровый цикл из [`NativeSession`],
+//! переподключение к мосту, раскладка winit-событий в [`Key`] и передача
+//! готового [`PresentationModel`] в рендерер. Игровых правил нет: намерения
+//! проверяет `client-core`, авторитетное состояние приходит от моста.
+//!
+//! ## Почему нет `unsafe` и ручного EventLoop
+//!
+//! winit 0.30 требует `ApplicationHandler`; мы держим всё состояние окна
+//! в одном `WindowApp`, а рендерер создаём в `resumed`, когда window handle
+//! уже валиден. Пока соединения нет, рисуется пустая сцена, а не последний
+//! устаревший снапшот: молча показывать старые корабли нельзя.
+//!
+//! ## GPU на хосте
+//!
+//! По правилу проекта после сбоя `dxgmms2.sys` создание D3D12 device на
+//! хосте запрещено. Этот модуль компилируется и тестируется на CPU; живой
+//! запуск — только в Windows Sandbox с `<VGpu>Disable</VGpu>` и
+//! `--adapter warp`.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oncraft_client_core::{
+    AudioCommand, AudioScene, BackendCapabilities, OrbitCamera, PresentationModel, SnapshotState,
+    ViewDescription,
+};
+use oncraft_wgpu_renderer::{
+    backend_name, build_overlay, hit_test, is_surface_recoverable, AdapterChoice, BackendSelection,
+    GlyphAtlas, NativeBackend, OverlayAction, RenderError, RendererOptions, WgpuRenderer,
+};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+use crate::audio::{AudioOptions, AudioStatus, NativeAudioEngine};
+use crate::benchmark::{
+    write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder, BenchmarkSnapshot,
+    FrameCounts,
+};
+use crate::bridge::{BridgeClient, NativeSession, SendError, CONNECT_TIMEOUT};
+use crate::cli::{AdapterPreference, Args};
+use crate::input::{
+    actions_for_click, actions_for_key, pending_assignments, Click, InputState, Key, PointerButton,
+};
+use crate::render_loop::frame_for;
+
+/// Пауза перед повторным подключением.
+const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+/// Верхняя граница интервала кадра. Vsync всё равно ограничит презентацию,
+/// но таймер не даёт циклу крутиться без сна при скрытом окне.
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Параметры окна и рендерера.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowOptions {
+    pub width: u32,
+    pub height: u32,
+    pub renderer: RendererOptions,
+    /// Звук: включён, каталог файлов, `--no-audio`.
+    pub audio: AudioOptions,
+    /// Закрыть окно через N секунд. Нужно автоматической приёмке в песочнице;
+    /// в ручном запуске остаётся `None`.
+    pub exit_after: Option<Duration>,
+    /// Снапшот для bridge-free демо: проверяет все пайплайны и шейдеры без
+    /// Kotlin-моста и сети.
+    pub demo: Option<SnapshotState>,
+    /// Начальные параметры камеры для сравнимых с эталоном кадров.
+    pub camera_yaw: Option<f32>,
+    pub camera_distance: Option<f32>,
+    /// Не показывать окно (автоматический smoke).
+    pub hidden: bool,
+    /// Замер кадров и общий отчёт бенчмарка v1.
+    pub benchmark: Option<BenchmarkOptions>,
+}
+
+impl Default for WindowOptions {
+    fn default() -> Self {
+        Self {
+            width: 1280,
+            height: 720,
+            renderer: RendererOptions::default(),
+            audio: AudioOptions::default(),
+            exit_after: None,
+            demo: None,
+            camera_yaw: None,
+            camera_distance: None,
+            hidden: false,
+            benchmark: None,
+        }
+    }
+}
+
+/// Итог запуска окна для журнала приёмки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowSummary {
+    pub backend: String,
+    pub adapter: String,
+    pub audio: AudioStatus,
+    pub frames: u64,
+    pub received: u64,
+    pub connections: u64,
+    pub demo: bool,
+    pub benchmark_report: Option<String>,
+    pub last_error: Option<String>,
+}
+
+/// Почему окно не запустилось или закрылось с ошибкой.
+#[derive(Debug)]
+pub enum WindowError {
+    EventLoop(String),
+    Window(String),
+    Render(RenderError),
+    Demo(String),
+    Benchmark(String),
+}
+
+impl std::fmt::Display for WindowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EventLoop(detail) => write!(f, "event loop failed: {detail}"),
+            Self::Window(detail) => write!(f, "window creation failed: {detail}"),
+            Self::Render(error) => write!(f, "renderer failed: {error}"),
+            Self::Demo(detail) => write!(f, "demo scene failed: {detail}"),
+            Self::Benchmark(detail) => write!(f, "benchmark failed: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for WindowError {}
+
+impl From<RenderError> for WindowError {
+    fn from(error: RenderError) -> Self {
+        Self::Render(error)
+    }
+}
+
+/// Открыть окно и подключиться к мосту.
+///
+/// Возвращается только после закрытия окна (или `exit_after`). Ошибка
+/// создания окна/рендерера возвращается сразу, а не теряется в event loop.
+pub fn run(options: WindowOptions, host: String, port: u16) -> Result<WindowSummary, WindowError> {
+    let event_loop = EventLoop::new().map_err(|error| WindowError::EventLoop(error.to_string()))?;
+    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
+    let mut app = WindowApp::new(options, host, port);
+    print_audio_status(app.audio.status());
+    let run_result = event_loop.run_app(&mut app);
+    if let Some(error) = app.startup_error.take() {
+        return Err(error);
+    }
+    run_result.map_err(|error| WindowError::EventLoop(error.to_string()))?;
+
+    let (backend, adapter) = app
+        .renderer
+        .as_ref()
+        .map(|renderer| {
+            let choice = renderer.adapter_choice();
+            (
+                backend_name(choice.backend).to_string(),
+                choice.name.clone(),
+            )
+        })
+        .unwrap_or_else(|| ("none".to_string(), "none".to_string()));
+    Ok(WindowSummary {
+        backend,
+        adapter,
+        audio: app.audio.status().clone(),
+        frames: app.frames,
+        received: app.session.received(),
+        connections: app.session.generation(),
+        demo: app.demo.is_some(),
+        benchmark_report: app
+            .benchmark_written
+            .as_ref()
+            .map(|path| path.display().to_string()),
+        last_error: app.last_error,
+    })
+}
+
+fn os_name() -> String {
+    if cfg!(windows) {
+        "Windows".to_string()
+    } else {
+        std::env::consts::OS.to_string()
+    }
+}
+
+fn print_audio_status(status: &AudioStatus) {
+    if status.ready {
+        println!(
+            "audio: {} ({})",
+            status.detail,
+            status
+                .directory
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "no directory".to_string())
+        );
+    } else {
+        eprintln!("audio: null — {}", status.detail);
+    }
+}
+
+/// Запустить окно по разобранным аргументам CLI.
+pub fn run_from_args(args: &Args) -> Result<WindowSummary, WindowError> {
+    let demo = if args.demo {
+        Some(load_demo_state(args.scene.as_deref())?)
+    } else {
+        None
+    };
+    if let Some(state) = &demo {
+        println!(
+            "demo: ships={} bodies={} location={:?}",
+            state.snapshot.ships.len(),
+            state.snapshot.bodies.len(),
+            state.snapshot.location.kind
+        );
+    }
+    let force_fallback_adapter = args.adapter == AdapterPreference::Warp
+        || std::env::var("ONCRAFT_FORCE_WARP").is_ok_and(|value| value == "1");
+    let benchmark_scene = args.benchmark_scene.clone().unwrap_or_else(|| {
+        args.scene
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                if args.demo {
+                    "demo".to_string()
+                } else {
+                    "live-bridge".to_string()
+                }
+            })
+    });
+    let benchmark = args
+        .benchmark_seconds
+        .zip(args.benchmark_report.clone())
+        .map(|(seconds, report)| BenchmarkOptions {
+            report,
+            scene: benchmark_scene,
+            seed: args.benchmark_seed.unwrap_or(0),
+            warmup: Duration::from_secs(args.benchmark_warmup_seconds.unwrap_or(0)),
+            duration: Duration::from_secs(seconds),
+        });
+    let options = WindowOptions {
+        width: args.width,
+        height: args.height,
+        renderer: RendererOptions {
+            requested_backend: args.backend,
+            vsync: args.vsync,
+            force_fallback_adapter,
+            model_dir: oncraft_wgpu_renderer::default_models_dir(),
+            sky_dir: oncraft_wgpu_renderer::default_layered_sky_dir(),
+            ..RendererOptions::default()
+        },
+        audio: AudioOptions {
+            enabled: args.audio,
+            directory: args.audio_dir.clone(),
+        },
+        exit_after: args.connect_seconds.map(Duration::from_secs),
+        demo,
+        camera_yaw: args.camera_yaw,
+        camera_distance: args.camera_distance,
+        hidden: args.hidden,
+        benchmark,
+    };
+    run(options, args.host.clone(), args.port)
+}
+
+/// Встроенная сцена для `--demo`: Земля, станция, луна и корабль игрока.
+const DEMO_SCENE: &str = include_str!("../../../fixtures/demo-scene-v1.json");
+
+pub(crate) fn load_demo_state(
+    path: Option<&std::path::Path>,
+) -> Result<SnapshotState, WindowError> {
+    let text = match path {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|error| WindowError::Demo(format!("{}: {error}", path.display())))?,
+        None => DEMO_SCENE.to_string(),
+    };
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .ok_or_else(|| WindowError::Demo("snapshot is empty".to_string()))?;
+    match oncraft_protocol::decode_server_line(line) {
+        Ok(oncraft_protocol::RenderServerMessage::Snapshot(snapshot)) => {
+            Ok(SnapshotState::from_full(snapshot))
+        }
+        Ok(other) => Err(WindowError::Demo(format!(
+            "expected a SNAPSHOT message, got {other:?}"
+        ))),
+        Err(error) => Err(WindowError::Demo(error.to_string())),
+    }
+}
+
+/// Общий путь `oncraft-native --window` и бинаря `oncraft-window`.
+///
+/// Ноль возвращается только если окно закрылось и хотя бы один снапшот
+/// был получен: пустое окно без моста — не успешная приёмка.
+pub fn run_cli(args: &Args) -> i32 {
+    match run_from_args(args) {
+        Ok(summary) => {
+            println!(
+                "window: backend={} adapter={} demo={} audio_ready={} audio={} frames={} received={} connections={}",
+                summary.backend,
+                summary.adapter,
+                summary.demo,
+                summary.audio.ready,
+                summary.audio.detail,
+                summary.frames,
+                summary.received,
+                summary.connections
+            );
+            if let Some(error) = &summary.last_error {
+                eprintln!("last connection error: {error}");
+            }
+            if let Some(report) = &summary.benchmark_report {
+                println!("benchmark-report: {report}");
+            }
+            if summary.demo {
+                if summary.frames == 0 {
+                    eprintln!("demo rendered no frames");
+                    2
+                } else {
+                    0
+                }
+            } else if summary.received == 0 {
+                eprintln!("no snapshot received");
+                2
+            } else {
+                0
+            }
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            2
+        }
+    }
+}
+
+struct WindowApp {
+    options: WindowOptions,
+    host: String,
+    port: u16,
+    window: Option<Arc<Window>>,
+    renderer: Option<WgpuRenderer>,
+    session: NativeSession,
+    client: Option<BridgeClient>,
+    /// Статическая сцена для `--demo`; заменяет мост, но не его состояние.
+    demo: Option<SnapshotState>,
+    camera: OrbitCamera,
+    input: InputState,
+    audio: NativeAudioEngine,
+    audio_scene: AudioScene,
+    /// Тот же атлас, что у рендерера: hit-testing обязан использовать ту же
+    /// раскладку строк, иначе клик попадёт в соседнюю реплику.
+    hud_atlas: Option<GlyphAtlas>,
+    size: [u32; 2],
+    cursor: (f32, f32),
+    /// Правая кнопка держит вращение камеры; отпускание прекращает drag.
+    right_dragging: bool,
+    last_cursor_x: Option<f32>,
+    /// Shift превращает покупку 1 в покупку 5; подсказка есть в HUD.
+    shift: bool,
+    started: Instant,
+    deadline: Option<Instant>,
+    last_connect_attempt: Option<Instant>,
+    last_error: Option<String>,
+    startup_error: Option<WindowError>,
+    frames: u64,
+    /// Команды, отправленные в текущем соединении: id → имя для заголовка.
+    pending_acks: Vec<(String, String)>,
+    adapter: Option<AdapterChoice>,
+    benchmark: Option<BenchmarkRecorder>,
+    benchmark_written: Option<std::path::PathBuf>,
+}
+
+impl WindowApp {
+    fn new(options: WindowOptions, host: String, port: u16) -> Self {
+        let started = Instant::now();
+        let benchmark = options
+            .benchmark
+            .as_ref()
+            .map(|settings| BenchmarkRecorder::new(settings.clone(), started));
+        // A benchmark has its own stop condition. Keep a generous safety
+        // deadline so a wedged GPU path cannot leave the window forever; an
+        // explicit --connect-seconds shorter than the benchmark must not cut
+        // the measurement off.
+        let deadline = match &benchmark {
+            Some(recorder) => {
+                let minimum = recorder.options().warmup
+                    + recorder.options().duration
+                    + Duration::from_secs(30);
+                Some(
+                    options
+                        .exit_after
+                        .map(|after| started + after)
+                        .unwrap_or(started + minimum)
+                        .max(started + minimum),
+                )
+            }
+            None => options.exit_after.map(|after| started + after),
+        };
+        let audio = NativeAudioEngine::new(&options.audio);
+        let mut camera = OrbitCamera::default();
+        if let Some(yaw) = options.camera_yaw {
+            camera.yaw = yaw;
+        }
+        if let Some(distance) = options.camera_distance {
+            camera.set_zoom(oncraft_client_core::BASE_CAMERA_DISTANCE / distance);
+        }
+        let hud_atlas = match GlyphAtlas::embedded(oncraft_wgpu_renderer::text::DEFAULT_FONT_PX) {
+            Ok(atlas) => Some(atlas),
+            Err(error) => {
+                eprintln!("HUD click hit-testing disabled: {error}");
+                None
+            }
+        };
+        Self {
+            size: [options.width.max(1), options.height.max(1)],
+            right_dragging: false,
+            last_cursor_x: None,
+            demo: options.demo.clone(),
+            options,
+            host,
+            port,
+            window: None,
+            renderer: None,
+            session: NativeSession::new(),
+            client: None,
+            camera,
+            input: InputState::default(),
+            audio,
+            audio_scene: AudioScene::new(),
+            hud_atlas,
+            cursor: (0.0, 0.0),
+            shift: false,
+            started,
+            deadline,
+            last_connect_attempt: None,
+            last_error: None,
+            startup_error: None,
+            frames: 0,
+            pending_acks: Vec::new(),
+            adapter: None,
+            benchmark,
+            benchmark_written: None,
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.client.as_ref().is_some_and(|client| !client.closed())
+    }
+
+    /// Подключиться или переподключиться, не блокируя кадр дольше таймаута.
+    ///
+    /// `connect_timeout` — три секунды на loopback; при отказе окно
+    /// продолжает рисовать пустую сцену и повторяет попытку позже.
+    fn poll_connection(&mut self) {
+        self.poll_acks();
+        if self.demo.is_some() {
+            return;
+        }
+        if let Some(client) = &self.client {
+            if !client.closed() {
+                return;
+            }
+            let error = client.last_error();
+            let client = self.client.take().expect("client checked above");
+            client.shutdown();
+            if let Some(error) = error {
+                self.last_error = Some(error);
+            }
+            eprintln!("bridge connection closed; reconnecting");
+        }
+        if self
+            .last_connect_attempt
+            .is_some_and(|attempt| attempt.elapsed() < RECONNECT_DELAY)
+        {
+            return;
+        }
+        self.last_connect_attempt = Some(Instant::now());
+        match self.session.connect(&self.host, self.port, CONNECT_TIMEOUT) {
+            Ok(client) => {
+                println!(
+                    "connected to {}:{} (generation {})",
+                    self.host,
+                    self.port,
+                    client.generation()
+                );
+                self.last_error = None;
+                self.client = Some(client);
+            }
+            Err(error) => {
+                let message = format!("cannot connect to {}:{}: {error}", self.host, self.port);
+                // Повтор каждые полсекунды не должен заливать консоль одним
+                // и тем же текстом.
+                if self.last_error.as_deref() != Some(message.as_str()) {
+                    eprintln!("{message}");
+                }
+                self.last_error = Some(message);
+            }
+        }
+    }
+
+    /// Показать ACK в заголовке: автоматическая приёмка ждёт его как
+    /// подтверждение, что команда дошла до моста, а не потерялась в очереди.
+    fn poll_acks(&mut self) {
+        let Some(client) = self.client.as_ref() else {
+            return;
+        };
+        let mut resolved: Vec<(String, bool, Option<String>)> = Vec::new();
+        self.pending_acks
+            .retain(|(command_id, label)| match client.take_ack(command_id) {
+                Some(ack) => {
+                    resolved.push((label.clone(), ack.accepted, ack.code));
+                    false
+                }
+                None => true,
+            });
+        let Some(window) = &self.window else {
+            return;
+        };
+        let adapter = self
+            .adapter
+            .as_ref()
+            .map(|choice| choice.name.as_str())
+            .unwrap_or("unknown");
+        for (label, accepted, code) in resolved {
+            let verdict = if accepted { "ACCEPTED" } else { "REJECTED" };
+            let suffix = code.map(|code| format!(" ({code})")).unwrap_or_default();
+            window.set_title(&format!(
+                "OnCraft — Rust/wgpu — {adapter} — ACK {label}: {verdict}{suffix}"
+            ));
+        }
+    }
+
+    fn live_state(&self) -> Option<oncraft_client_core::SnapshotState> {
+        if let Some(demo) = &self.demo {
+            return Some(demo.clone());
+        }
+        if !self.connected() {
+            return None;
+        }
+        self.session.snapshot()
+    }
+
+    fn send_actions(&mut self, actions: Vec<oncraft_client_core::Action>) -> usize {
+        if actions.is_empty() || self.demo.is_some() {
+            return 0;
+        }
+        let mut sent = 0;
+        let mut connection_lost = false;
+        if let Some(client) = self.client.as_mut() {
+            for action in actions {
+                match client.send_action(&action) {
+                    Ok(command_id) => {
+                        self.pending_acks.push((command_id, action_label(&action)));
+                        sent += 1;
+                    }
+                    Err(SendError::Io(error)) => {
+                        self.last_error = Some(format!("send failed: {error}"));
+                        connection_lost = true;
+                        break;
+                    }
+                    Err(error) => {
+                        // Отказ локальной валидации — не повод рвать связь:
+                        // снапшот мог обновиться между нажатием и отправкой.
+                        eprintln!("input rejected: {error}");
+                    }
+                }
+            }
+        }
+        if connection_lost {
+            if let Some(client) = self.client.take() {
+                client.shutdown();
+            }
+        }
+        sent
+    }
+
+    fn handle_key(&mut self, code: KeyCode) {
+        let Some(key) = key_from_code(code) else {
+            return;
+        };
+        let Some(state) = self.live_state() else {
+            return;
+        };
+        let presentation = PresentationModel::from_state(&state);
+        let actions = actions_for_key(key, &state, &presentation, &mut self.input);
+        if self.send_actions(actions) > 0 {
+            self.audio.apply(&AudioCommand::PlayUi);
+        }
+    }
+
+    fn overlay_action(
+        &self,
+        presentation: &PresentationModel,
+        x: f32,
+        y: f32,
+    ) -> Option<oncraft_client_core::Action> {
+        let atlas = self.hud_atlas.as_ref()?;
+        let frame = build_overlay(presentation, self.size, atlas);
+        match hit_test(&frame, x, y)? {
+            OverlayAction::ChooseDialogue { choice_id } => {
+                Some(oncraft_client_core::Action::ChooseDialogue {
+                    choice_id: choice_id.clone(),
+                })
+            }
+            OverlayAction::AcceptActivity { activity_id } => {
+                Some(oncraft_client_core::Action::AcceptActivity {
+                    activity_id: activity_id.clone(),
+                })
+            }
+            OverlayAction::TurnInActivity { activity_id } => {
+                Some(oncraft_client_core::Action::TurnInActivity {
+                    activity_id: activity_id.clone(),
+                })
+            }
+            OverlayAction::BuyItem { template_id } => Some(oncraft_client_core::Action::BuyItem {
+                template_id: template_id.clone(),
+                quantity: buy_quantity(presentation, template_id, self.shift),
+            }),
+            OverlayAction::SellItem { instance_id } => {
+                Some(oncraft_client_core::Action::SellItem {
+                    instance_id: instance_id.clone(),
+                    quantity: 1,
+                })
+            }
+        }
+    }
+
+    fn handle_click(&mut self, button: PointerButton) {
+        let Some(state) = self.live_state() else {
+            return;
+        };
+        let presentation = PresentationModel::from_state(&state);
+        // HUD выше сцены: клик по реплике или активности не должен улетать
+        // в автопилот под текстом.
+        if button == PointerButton::Left {
+            if let Some(action) = self.overlay_action(&presentation, self.cursor.0, self.cursor.1) {
+                if self.send_actions(vec![action]) > 0 {
+                    self.audio.apply(&AudioCommand::PlayUi);
+                }
+                return;
+            }
+        }
+        let camera = self.camera.view();
+        let actions = actions_for_click(
+            button,
+            &state,
+            &presentation,
+            &camera,
+            Click::new(
+                self.cursor.0,
+                self.cursor.1,
+                self.size[0] as f32,
+                self.size[1] as f32,
+            ),
+            &mut self.input,
+        );
+        if self.send_actions(actions) > 0 {
+            self.audio.apply(&AudioCommand::PlayUi);
+        }
+    }
+
+    fn zoom(&mut self, lines: f32) {
+        if lines == 0.0 {
+            return;
+        }
+        self.camera.set_zoom(self.camera.zoom * (1.0 - lines * 0.1));
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        // Всё, что нужно кадру, собирается до заимствования рендерера:
+        // так подготовка состояния и GPU-вызовы не смешиваются в одном borrow.
+        let state = self.live_state();
+        // Камера хранит зум, поворот и последний фокус; за игроком она
+        // следует только когда он есть в снапшоте. Иначе экран без корабля
+        // (планета, ангар, пустая система) прыгал бы в (0,0).
+        let mut camera = self.camera.view();
+        camera.view_width = self.size[0] as f32;
+        camera.view_height = self.size[1] as f32;
+        if let Some(state) = &state {
+            if let Some(player) = state.snapshot.ships.iter().find(|ship| ship.player) {
+                camera.focus_x = player.position.x;
+                camera.focus_y = player.position.y;
+                self.camera.focus_on(camera.focus_x, camera.focus_y);
+            }
+        }
+
+        // Звук обновляется до заимствования рендерера: сцена выдаёт команды,
+        // engine применяет их к устройству или Null. Состояние и звук не
+        // смешиваются с GPU-вызовами.
+        let now_nanos = self.started.elapsed().as_nanos().min(i64::MAX as u128) as i64;
+        if let Some(state) = &state {
+            for command in self.audio_scene.update(&state.snapshot, now_nanos) {
+                self.audio.apply(&command);
+            }
+        } else {
+            for command in self.audio_scene.clear() {
+                self.audio.apply(&command);
+            }
+        }
+        for command in self.audio_scene.sample(now_nanos) {
+            self.audio.apply(&command);
+        }
+
+        let (frame, presentation) = match state {
+            Some(state) => {
+                self.input
+                    .reconcile(&state, &PresentationModel::from_state(&state));
+                let pending = pending_assignments(&state, &mut self.input);
+                self.send_actions(pending);
+                (
+                    frame_for(&state, &camera),
+                    Some(PresentationModel::from_state(&state)),
+                )
+            }
+            None => (oncraft_client_core::PreparedFrame::default(), None),
+        };
+
+        let mut view = ViewDescription::new(camera, self.size[0], self.size[1]);
+        view.elapsed_seconds = self.started.elapsed().as_secs_f32();
+        let counts = FrameCounts {
+            submitted: frame.input_count() as u64,
+            visible: (frame.visible.len() + frame.bodies.len()) as u64,
+            culled: frame.culled as u64,
+        };
+
+        let render_result = {
+            let Some(renderer) = self.renderer.as_mut() else {
+                return;
+            };
+            renderer.render_with_presentation(&frame, &view, presentation.as_ref())
+        };
+        match render_result {
+            Ok(timings) => {
+                self.frames += 1;
+                if self.frames == 1 {
+                    // Capture scripts wait for this line instead of guessing
+                    // how long WARP needs to compile shaders and present.
+                    eprintln!("window: first frame presented");
+                }
+                let gpu_ms = if timings.gpu_pass_ms.is_empty() {
+                    None
+                } else {
+                    Some(timings.gpu_pass_ms.values().sum())
+                };
+                let snapshot = self
+                    .benchmark
+                    .as_mut()
+                    .and_then(|benchmark| benchmark.on_frame(Instant::now(), gpu_ms, counts));
+                if let Some(snapshot) = snapshot {
+                    self.finish_benchmark(&snapshot, event_loop);
+                }
+            }
+            Err(error) if is_surface_recoverable(&error) => {
+                if let Some(renderer) = self.renderer.as_mut() {
+                    if let Err(reconfigure) = renderer.reconfigure_surface() {
+                        self.startup_error = Some(reconfigure.into());
+                        event_loop.exit();
+                    }
+                }
+            }
+            Err(RenderError::Occluded | RenderError::SurfaceTimeout | RenderError::ZeroSize) => {}
+            Err(error) => {
+                self.startup_error = Some(error.into());
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn finish_benchmark(&mut self, snapshot: &BenchmarkSnapshot, event_loop: &ActiveEventLoop) {
+        let Some(settings) = self.options.benchmark.as_ref() else {
+            return;
+        };
+        let requested = self.options.renderer.requested_backend;
+        let selection = self
+            .adapter
+            .as_ref()
+            .map(|adapter| BackendSelection::new(requested, adapter.backend));
+        let backend = selection
+            .as_ref()
+            .map(|selection| selection.actual_name().to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        let gpu = self
+            .adapter
+            .as_ref()
+            .map(|adapter| adapter.name.clone())
+            .unwrap_or_else(|| "unknown".to_string());
+        let driver = self
+            .adapter
+            .as_ref()
+            .map(|adapter| adapter.driver.as_str())
+            .filter(|driver| !driver.is_empty());
+        let fallback_used = selection
+            .as_ref()
+            .is_some_and(BackendSelection::fallback_used);
+        let fallback_capabilities;
+        let capabilities = match &self.adapter {
+            Some(adapter) => &adapter.capabilities,
+            None => {
+                fallback_capabilities = BackendCapabilities::minimal();
+                &fallback_capabilities
+            }
+        };
+        let os = os_name();
+        let meta = BenchmarkMetadata {
+            backend: &backend,
+            requested_backend: requested,
+            scene: &settings.scene,
+            seed: settings.seed,
+            commit: env!("ONCRAFT_GIT_COMMIT"),
+            os: &os,
+            gpu: &gpu,
+            driver,
+            device_uuid: None,
+            client_width: self.size[0],
+            client_height: self.size[1],
+            render_width: self.size[0],
+            render_height: self.size[1],
+            vsync: self.options.renderer.vsync,
+            warmup_ms: settings.warmup.as_millis() as u64,
+            capabilities,
+            fallback_used,
+        };
+        match write_report(&settings.report, &meta, snapshot) {
+            Ok(()) => {
+                println!(
+                    "benchmark: wrote {} frames={} durationMs={}",
+                    settings.report.display(),
+                    snapshot.frames,
+                    snapshot.duration_ms
+                );
+                self.benchmark_written = Some(settings.report.clone());
+            }
+            Err(error) => self.startup_error = Some(WindowError::Benchmark(error)),
+        }
+        event_loop.exit();
+    }
+}
+
+impl ApplicationHandler for WindowApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attributes = Window::default_attributes()
+            .with_title("OnCraft — Rust/wgpu")
+            .with_inner_size(PhysicalSize::new(self.options.width, self.options.height))
+            .with_min_inner_size(LogicalSize::new(320, 200))
+            .with_visible(!self.options.hidden);
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                self.startup_error = Some(WindowError::Window(error.to_string()));
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let size = window.inner_size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+        let renderer = match WgpuRenderer::new_with_surface(
+            self.options.renderer.clone(),
+            window.clone(),
+            width,
+            height,
+        ) {
+            Ok(renderer) => renderer,
+            Err(error) => {
+                self.startup_error = Some(error.into());
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let adapter = renderer.adapter_choice();
+        println!(
+            "renderer: backend={} adapter={} type={:?}",
+            backend_name(adapter.backend),
+            adapter.name,
+            adapter.device_type
+        );
+        window.set_title(&format!(
+            "OnCraft — Rust/wgpu {} — {}",
+            backend_name(adapter.backend),
+            adapter.name
+        ));
+
+        self.size = [width, height];
+        self.camera.resize(width as f32, height as f32);
+        self.adapter = Some(adapter.clone());
+        self.renderer = Some(renderer);
+        self.window = Some(window.clone());
+        window.request_redraw();
+        self.poll_connection();
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                let width = size.width.max(1);
+                let height = size.height.max(1);
+                self.size = [width, height];
+                self.camera.resize(width as f32, height as f32);
+                if let Some(renderer) = self.renderer.as_mut() {
+                    if let Err(error) = renderer.resize(width, height) {
+                        eprintln!("resize failed: {error}");
+                    }
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.shift = modifiers.state().shift_key();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let x = position.x as f32;
+                if self.right_dragging {
+                    if let Some(last_x) = self.last_cursor_x {
+                        self.camera.rotate((x - last_x) * 0.01);
+                    }
+                }
+                self.last_cursor_x = Some(x);
+                self.cursor = (x, position.y as f32);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
+                };
+                self.zoom(lines);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                match button {
+                    // Правая кнопка — орбита камеры, как в LWJGL-эталоне.
+                    MouseButton::Right => {
+                        self.right_dragging = state == ElementState::Pressed;
+                        if self.right_dragging {
+                            self.last_cursor_x = Some(self.cursor.0);
+                            self.handle_click(PointerButton::Right);
+                        }
+                    }
+                    MouseButton::Left if state == ElementState::Pressed => {
+                        self.handle_click(PointerButton::Left);
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed || event.repeat {
+                    return;
+                }
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    self.handle_key(code);
+                }
+            }
+            WindowEvent::RedrawRequested => self.draw(event_loop),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            event_loop.exit();
+            return;
+        }
+        self.poll_connection();
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME_INTERVAL));
+    }
+}
+
+/// Сколько экземпляров покупает клик. Shift — единственный ускоритель,
+/// и он подписан в HUD. Количество урезается по stock и кредитам, чтобы не
+/// отправлять команду, которую клиент заведомо отклонит.
+fn buy_quantity(presentation: &PresentationModel, template_id: &str, shift: bool) -> i32 {
+    let requested = if shift { 5 } else { 1 };
+    let Some(offer) = presentation.market.as_ref().and_then(|market| {
+        market
+            .offers
+            .iter()
+            .find(|offer| offer.template_id == template_id)
+    }) else {
+        return requested;
+    };
+    let mut quantity = requested;
+    if let Some(stock) = offer.stock {
+        quantity = quantity.min(stock.max(0));
+    }
+    if offer.price > 0 {
+        if let Some(credits) = presentation.credits {
+            quantity = quantity.min((credits / offer.price).max(0) as i32);
+        }
+    }
+    quantity.max(1)
+}
+
+/// winit-клавиша в независимый [`Key`].
+fn action_label(action: &oncraft_client_core::Action) -> String {
+    use oncraft_client_core::Action;
+    match action {
+        Action::StartTurn => "START_TURN",
+        Action::SetAutopilot { .. } => "SET_AUTOPILOT",
+        Action::Hyperjump { .. } => "HYPERJUMP",
+        Action::StartCombat { .. } => "START_COMBAT",
+        Action::EndCombat => "END_COMBAT",
+        Action::SetWeaponTarget { .. } => "SET_WEAPON_TARGET",
+        Action::ClearWeaponTarget { .. } => "CLEAR_WEAPON_TARGET",
+        Action::RequestLanding { .. } => "REQUEST_LANDING",
+        Action::CompleteLanding { .. } => "COMPLETE_LANDING",
+        Action::Takeoff => "TAKEOFF",
+        Action::EnterFacility { .. } => "ENTER_FACILITY",
+        Action::LeaveFacility => "LEAVE_FACILITY",
+        Action::StartHubDialogue => "START_HUB_DIALOGUE",
+        Action::ChooseDialogue { .. } => "CHOOSE_DIALOGUE",
+        Action::CloseDialogue => "CLOSE_DIALOGUE",
+        Action::AcceptActivity { .. } => "ACCEPT_ACTIVITY",
+        Action::ChooseActivity { .. } => "CHOOSE_ACTIVITY",
+        Action::TurnInActivity { .. } => "TURN_IN_ACTIVITY",
+        Action::BuyItem { .. } => "BUY_ITEM",
+        Action::SellItem { .. } => "SELL_ITEM",
+    }
+    .to_string()
+}
+
+fn key_from_code(code: KeyCode) -> Option<Key> {
+    match code {
+        KeyCode::Space => Some(Key::Space),
+        KeyCode::KeyA => Some(Key::A),
+        KeyCode::KeyX => Some(Key::X),
+        KeyCode::KeyL => Some(Key::L),
+        KeyCode::KeyT => Some(Key::T),
+        KeyCode::KeyJ => Some(Key::J),
+        KeyCode::Escape => Some(Key::Escape),
+        KeyCode::Enter | KeyCode::NumpadEnter => Some(Key::Enter),
+        KeyCode::Tab => Some(Key::Tab),
+        KeyCode::ArrowUp => Some(Key::Up),
+        KeyCode::ArrowDown => Some(Key::Down),
+        KeyCode::ArrowLeft => Some(Key::Left),
+        KeyCode::ArrowRight => Some(Key::Right),
+        KeyCode::Digit1 => Some(Key::Digit(1)),
+        KeyCode::Digit2 => Some(Key::Digit(2)),
+        KeyCode::Digit3 => Some(Key::Digit(3)),
+        KeyCode::Digit4 => Some(Key::Digit(4)),
+        KeyCode::Digit5 => Some(Key::Digit(5)),
+        KeyCode::Digit6 => Some(Key::Digit(6)),
+        KeyCode::Digit7 => Some(Key::Digit(7)),
+        KeyCode::Digit8 => Some(Key::Digit(8)),
+        KeyCode::Digit9 => Some(Key::Digit(9)),
+        KeyCode::Numpad1 => Some(Key::Digit(1)),
+        KeyCode::Numpad2 => Some(Key::Digit(2)),
+        KeyCode::Numpad3 => Some(Key::Digit(3)),
+        KeyCode::Numpad4 => Some(Key::Digit(4)),
+        KeyCode::Numpad5 => Some(Key::Digit(5)),
+        KeyCode::Numpad6 => Some(Key::Digit(6)),
+        KeyCode::Numpad7 => Some(Key::Digit(7)),
+        KeyCode::Numpad8 => Some(Key::Digit(8)),
+        KeyCode::Numpad9 => Some(Key::Digit(9)),
+        _ => None,
+    }
+}
+
+/// Разобрать backend из строки CLI.
+pub fn parse_backend(value: &str) -> Option<NativeBackend> {
+    NativeBackend::parse(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_window_requests_auto_backend_and_vsync() {
+        let options = WindowOptions::default();
+        assert_eq!(1280, options.width);
+        assert_eq!(720, options.height);
+        assert_eq!(NativeBackend::Auto, options.renderer.requested_backend);
+        assert!(options.renderer.vsync);
+        assert!(!options.renderer.force_fallback_adapter);
+        assert!(options.demo.is_none());
+        assert!(!options.hidden);
+        assert!(options.exit_after.is_none());
+    }
+
+    #[test]
+    fn key_codes_map_to_the_lwjgl_layout() {
+        assert_eq!(Some(Key::Space), key_from_code(KeyCode::Space));
+        assert_eq!(Some(Key::A), key_from_code(KeyCode::KeyA));
+        assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Digit5));
+        assert_eq!(Some(Key::Digit(5)), key_from_code(KeyCode::Numpad5));
+        assert_eq!(Some(Key::Enter), key_from_code(KeyCode::NumpadEnter));
+        assert_eq!(None, key_from_code(KeyCode::KeyQ));
+    }
+
+    #[test]
+    fn shift_buy_uses_a_visible_stack_size_and_respects_stock_and_credits() {
+        use oncraft_client_core::{MarketView, OfferView};
+
+        let model = |stock: Option<i32>, credits: Option<i64>, price: i64| PresentationModel {
+            credits,
+            market: Some(MarketView {
+                offers: vec![OfferView {
+                    template_id: "laser".to_string(),
+                    kind: "module".to_string(),
+                    price,
+                    owned_count: 0,
+                    can_buy: true,
+                    stock,
+                    sell_price: 0,
+                    sellable_instance_ids: Vec::new(),
+                }],
+            }),
+            ..PresentationModel::default()
+        };
+
+        let plenty = model(None, Some(1000), 10);
+        assert_eq!(1, buy_quantity(&plenty, "laser", false));
+        assert_eq!(5, buy_quantity(&plenty, "laser", true));
+        assert_eq!(
+            2,
+            buy_quantity(&model(Some(2), Some(1000), 10), "laser", true)
+        );
+        assert_eq!(
+            2,
+            buy_quantity(&model(Some(10), Some(100), 50), "laser", true)
+        );
+        assert_eq!(5, buy_quantity(&plenty, "missing", true));
+    }
+
+    #[test]
+    fn backend_names_are_strictly_validated() {
+        assert_eq!(Some(NativeBackend::Dx12), parse_backend("d3d12"));
+        assert_eq!(Some(NativeBackend::Gl), parse_backend("opengl"));
+        assert_eq!(None, parse_backend("metal"));
+    }
+
+    #[test]
+    fn embedded_demo_scene_places_the_player_near_earth() {
+        let state = load_demo_state(None).expect("embedded demo scene parses");
+        let player = state
+            .snapshot
+            .ships
+            .iter()
+            .find(|ship| ship.player)
+            .expect("demo has a player ship");
+        assert_eq!((740.0, 442.0), (player.position.x, player.position.y));
+        let earth = state
+            .snapshot
+            .bodies
+            .iter()
+            .find(|body| body.id == "earth")
+            .expect("demo has Earth");
+        assert_eq!((740.0, 500.0), (earth.position.x, earth.position.y));
+        assert_eq!(50.0, earth.radius);
+    }
+
+    #[test]
+    fn demo_scene_rejects_non_snapshot_messages_and_missing_files() {
+        let command =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/command-v1.json");
+        assert!(load_demo_state(Some(&command)).is_err());
+        assert!(load_demo_state(Some(std::path::Path::new("missing-scene.json"))).is_err());
+    }
+}

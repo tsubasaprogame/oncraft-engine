@@ -1,0 +1,35 @@
+#![recursion_limit = "256"]
+
+//! `oncraft-native` — TCP-клиент и winit-окно к `:render-bridge`.
+//!
+//! Транспорт (`bridge`), CLI и раскладка ввода (`input`) не содержат GPU-типов
+//! и проверяются без устройства. Оконный модуль `window` связывает их с
+//! `oncraft-wgpu-renderer`: на хосте он компилируется и тестируется, но живой
+//! surface создаётся только в Windows Sandbox (см. правило `dxgmms2.sys`).
+//!
+//! Границы:
+//! * игровых правил здесь нет — только транспорт, очередь команд и ввод;
+//! * `:render-lwjgl` и `render-dx12` остаются рабочими эталонами.
+
+pub mod audio;
+pub mod benchmark;
+pub mod bridge;
+pub mod cli;
+pub mod input;
+pub mod render_loop;
+pub mod window;
+
+pub use benchmark::{
+    build_report, percentile, write_report, BenchmarkMetadata, BenchmarkOptions, BenchmarkRecorder,
+    BenchmarkSnapshot, FrameCounts,
+};
+pub use bridge::{
+    read_snapshot, read_snapshot_file, write_snapshot_file, BridgeClient, BridgeSummary,
+    NativeSession, PlayerSummary, SendError, CONNECT_TIMEOUT,
+};
+pub use cli::{parse, Args, CliAction, CliError, USAGE};
+pub use input::{
+    actions_for_click, actions_for_key, nearest_landable, pending_assignments, pick_ship, Click,
+    InputState, Key, PointerButton, PICK_RADIUS_PX,
+};
+pub use render_loop::{camera_following_player, frame_for, visual_bodies, visual_ships};

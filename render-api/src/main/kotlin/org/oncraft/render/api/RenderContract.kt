@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 
 const val RENDER_SCHEMA_VERSION: Int = 1
 
-enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR }
+enum class RenderMessageType { SNAPSHOT, COMMAND, COMMAND_ACK, PROTOCOL_ERROR, SNAPSHOT_DELTA }
 enum class RenderWorldPhase { PLANNING, RESOLVING }
 enum class RenderBodyKind { PLANET, MOON, STATION }
 enum class RenderLocationKind { SPACE, PLANET, FACILITY }
@@ -29,7 +29,6 @@ enum class RenderCommandKind {
     TURN_IN_ACTIVITY,
     BUY_MARKET_ITEM,
     SELL_MARKET_ITEM,
-    TRANSFER_ITEM,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -106,6 +105,33 @@ data class RenderBody(
     val position: RenderPoint,
     val radius: Float,
     val modelId: String,
+    /** Радиус круговой орбиты в единицах карты; null — орбиты нет. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orbitRadius: Float? = null,
+    /**
+     * Для луны — id планеты-родителя, вокруг которой считается орбита.
+     * null у планеты: центром орбиты служит звезда системы.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orbitParentId: String? = null,
+    /**
+     * Центр круга орбиты в координатах карты. Для планеты — центр её
+     * гелиоцентрической орбиты, для обычной луны — позиция планеты,
+     * для барицентрической пары — общий центр масс (может лежать вне
+     * планеты). null — клиент считает центр по [orbitParentId]/звезде.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val orbitCenter: RenderPoint? = null,
+)
+
+/**
+ * Звезда в центре системы. Рисуется клиентом как источник света и ореол;
+ * на игровые правила не влияет.
+ */
+data class RenderStar(
+    val starClass: String,
+    val position: RenderPoint,
+    val radius: Float,
 )
 
 data class RenderJumpPoint(
@@ -141,19 +167,12 @@ data class RenderPlayer(
     val reputation: Map<String, Int> = emptyMap(),
 )
 
-data class RenderInventoryItem(
-    val templateId: String,
-    val count: Int,
-)
-
 data class RenderInteraction(
     val credits: Long,
     val player: RenderPlayer? = null,
     val dialogue: RenderDialogue? = null,
     val activities: List<RenderActivitySummary> = emptyList(),
     val market: RenderMarket? = null,
-    val inventory: List<RenderInventoryItem> = emptyList(),
-    val tradePartners: List<RenderPlayer> = emptyList(),
 )
 
 data class RenderMarket(
@@ -228,6 +247,9 @@ data class RenderSnapshot(
     val interaction: RenderInteraction? = null,
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
     val jumpPoints: List<RenderJumpPoint> = emptyList(),
+    /** Звезда в центре системы; null — клиент рисует только тела. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val star: RenderStar? = null,
     val type: RenderMessageType = RenderMessageType.SNAPSHOT,
 ) : RenderServerMessage
 
@@ -259,4 +281,62 @@ data class RenderProtocolError(
     val code: String,
     val message: String,
     val type: RenderMessageType = RenderMessageType.PROTOCOL_ERROR,
+) : RenderServerMessage
+
+/**
+ * Изменение одного корабля внутри дельты.
+ *
+ * Передаются только поля, которые могут меняться на тике. Паспорт корабля
+ * (id, modelId, maxHullHp, modules, weapons) в дельту не входит: он приходит
+ * полным снапшотом и живёт на клиенте до его смены.
+ */
+data class RenderShipDelta(
+    val id: String,
+    val position: RenderPoint? = null,
+    val heading: Double? = null,
+    val speed: Double? = null,
+    val hullHp: Int? = null,
+    val shieldHp: Int? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val autopilotTarget: RenderPoint? = null,
+    /** `true` — поле `autopilotTarget` в этой дельте задано и его надо заменить. */
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val clearsAutopilot: Boolean = false,
+)
+
+/**
+ * Дельта полного [RenderSnapshot].
+ *
+ * ## Зачем
+ *
+ * Полный снапшот на 40 000 кораблях упирается в лимит строки TCP-сообщения
+ * (8 388 608 байт) раньше, чем в возможности GPU. Дельта снимает этот
+ * потолок: на тике меняются позиции и HP, а не модель и не модули.
+ *
+ * ## Правило применения
+ *
+ * Клиент обязан держать последний полный снапшот по `baseSequence`.
+ * Дельта на неизвестную базовую последовательность не применяется — клиент
+ * запрашивает полный снапшот. Это же правило спасает после переподключения.
+ *
+ * @param baseSequence `sequence` полного снапшота, к которому применима дельта
+ * @param removedShipIds корабли, покинувшие систему с прошлого полного снапшота
+ * @param addedShips корабли, вошедшие в систему; приходят целиком
+ */
+data class RenderSnapshotDelta(
+    val schemaVersion: Int = RENDER_SCHEMA_VERSION,
+    val sequence: Long,
+    val baseSequence: Long,
+    val tick: Long,
+    val ships: List<RenderShipDelta> = emptyList(),
+    val addedShips: List<RenderShip> = emptyList(),
+    val removedShipIds: List<String> = emptyList(),
+    val combat: RenderCombat? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val clearsCombat: Boolean = false,
+    val location: RenderLocation? = null,
+    val interaction: RenderInteraction? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val clearsInteraction: Boolean = false,
+    val type: RenderMessageType = RenderMessageType.SNAPSHOT_DELTA,
 ) : RenderServerMessage

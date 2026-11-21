@@ -75,6 +75,29 @@ class RenderTcpServerTest {
     }
 
     @Test
+    fun `sendError without active client prevents new connection from receiving stale snapshot`() {
+        // Arrange
+        val server = RenderTcpServer(0) { null }
+        server.start()
+        try {
+            server.publish(snapshot(9))
+            // Act
+            server.sendError(RenderProtocolError(code = "PROTOCOL_VIOLATION", message = "protocol error"))
+            // Assert: new connection must NOT receive the stale snapshot(9)
+            connect(server.localPort).use { client ->
+                client.socket.soTimeout = 300
+                val line = runCatching { client.reader.readLine() }.getOrNull()
+                if (line != null) {
+                    val message = RenderJson.decodeServerMessage(line)
+                    assertTrue(message !is RenderSnapshot, "New connection must not receive stale snapshot")
+                }
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
     fun `reconnect receives newest full snapshot once`() {
         // Arrange
         val server = RenderTcpServer(0) { null }
@@ -143,79 +166,6 @@ class RenderTcpServerTest {
                     assertEquals("connected", assertIs<CommandAck>(ack).commandId)
                 }
                 assertEquals(null, first.reader.readLine())
-            }
-        } finally {
-            server.close()
-        }
-    }
-
-    @Test
-    fun `multi client mode keeps both connections and personalizes snapshots and acknowledgements`() {
-        val connected = java.util.concurrent.CopyOnWriteArrayList<Long>()
-        val server = RenderTcpServer(
-            port = 0,
-            onCommand = { null },
-            multiClient = true,
-            onClientConnected = connected::add,
-            snapshotForClient = { snapshot, clientId -> snapshot.copy(systemId = "client-$clientId") },
-        )
-        server.start()
-        try {
-            server.publish(snapshot(1))
-            connect(server.localPort).use { first ->
-                connect(server.localPort).use { second ->
-                    assertEquals("client-1", assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(first.reader.readLine())).systemId)
-                    assertEquals("client-2", assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(second.reader.readLine())).systemId)
-                    assertEquals(2, connected.size)
-
-                    server.publish(snapshot(2))
-                    assertEquals(2, assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(first.reader.readLine())).sequence)
-                    assertEquals(2, assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(second.reader.readLine())).sequence)
-
-                    server.sendAck(connected[1], CommandAck(commandId = "second-only", accepted = true))
-                    assertEquals("second-only", assertIs<CommandAck>(RenderJson.decodeServerMessage(second.reader.readLine())).commandId)
-                    first.socket.soTimeout = 200
-                    assertEquals(null, runCatching { first.reader.readLine() }.getOrNull())
-                }
-            }
-        } finally {
-            server.close()
-        }
-    }
-
-    @Test
-    fun `targeted operations preserve legacy behavior and tolerate missing multi client recipients`() {
-        val legacy = RenderTcpServer(0) { null }
-        legacy.publish(1L)
-        legacy.sendAck(1L, CommandAck(commandId = "legacy-target", accepted = true))
-        legacy.start()
-        try {
-            connect(legacy.localPort).use { client ->
-                val ack = assertIs<CommandAck>(RenderJson.decodeServerMessage(client.reader.readLine()))
-                assertEquals("legacy-target", ack.commandId)
-            }
-        } finally {
-            legacy.close()
-        }
-
-        val server = RenderTcpServer(
-            port = 0,
-            onCommand = { null },
-            multiClient = true,
-        )
-        server.publish(1L)
-        server.sendAck(1L, CommandAck(commandId = "nobody", accepted = true))
-        server.sendError(RenderProtocolError(code = "offline", message = "No clients"))
-        server.start()
-        try {
-            server.publish(snapshot(3))
-            server.publish(99L)
-            server.sendAck(99L, CommandAck(commandId = "unknown", accepted = true))
-            connect(server.localPort).use { client ->
-                assertEquals(3, assertIs<RenderSnapshot>(RenderJson.decodeServerMessage(client.reader.readLine())).sequence)
-                server.sendError(RenderProtocolError(code = "refresh", message = "Refresh failed"))
-                val error = assertIs<RenderProtocolError>(RenderJson.decodeServerMessage(client.reader.readLine()))
-                assertEquals("refresh", error.code)
             }
         } finally {
             server.close()

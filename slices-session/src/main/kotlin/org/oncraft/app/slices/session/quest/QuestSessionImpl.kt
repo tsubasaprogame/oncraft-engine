@@ -65,11 +65,13 @@ class QuestSessionImpl(
             is QuestCommand.ToggleTracked -> activities.toggleTracked(command.activityId)
             is QuestCommand.CompleteTurnIn -> activities.completeTurnIn(command.activityId)
             is QuestCommand.AdvanceHour -> {
+                val currentTick = activities.currentTick + 1
+                activities.currentTick = currentTick
                 activities.enqueue(
                     TimeHourPassedEvent(
                         eventId = command.commandId,
                         timestampMs = 0L,
-                        currentTick = activities.currentTick,
+                        currentTick = currentTick,
                         totalHoursElapsed = command.totalHoursElapsed,
                     )
                 )

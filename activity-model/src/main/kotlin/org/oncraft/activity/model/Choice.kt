@@ -48,6 +48,10 @@ data class Choice @JsonCreator constructor(
      * с локацией — смысл автора, а не следствие структуры графа.
      */
     @JsonProperty("kind") val kind: ChoiceKind = ChoiceKind.AUTO,
+    // TD-195: выбор считается СОЦИАЛЬНЫМ действием — показывается в панели
+    // СОЦИАЛЬНОЕ отдельно от остальных кнопок сцены и засчитывается
+    // как действие дня. Нужно для квестов БЕЗ socialConfigId (там нет ботов).
+    @JsonProperty("isSocial") val isSocial: Boolean = false,
 ) {
     @get:JsonIgnore
     val isAlwaysAvailable: Boolean get() = condition == null

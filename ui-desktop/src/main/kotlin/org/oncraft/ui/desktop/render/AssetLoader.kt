@@ -67,9 +67,10 @@ object AssetLoader {
             org.oncraft.space.model.PlanetType.LAVA      -> "planets/lava.png"
             org.oncraft.space.model.PlanetType.ICE       -> "kenney_planets/Planets/planet03.png"
             org.oncraft.space.model.PlanetType.OCEAN     -> "kenney_planets/Planets/planet05.png"
-            org.oncraft.space.model.PlanetType.ROCKY     -> "kenney_planets/Planets/planet06.png"
-            org.oncraft.space.model.PlanetType.GAS_GIANT -> "kenney_planets/Planets/planet02.png"
-            org.oncraft.space.model.PlanetType.MOON      -> "kenney_planets/Planets/planet07.png"
+            org.oncraft.space.model.PlanetType.ROCKY     -> "kenney_planets/Planets/planet09.png"
+            org.oncraft.space.model.PlanetType.GAS_GIANT -> "kenney_planets/Planets/planet01.png"
+            org.oncraft.space.model.PlanetType.GREENHOUSE -> "kenney_planets/Planets/planet04.png"
+            org.oncraft.space.model.PlanetType.MOON      -> "kenney_planets/Planets/planet08.png"
         }
         return load(path)
     }
