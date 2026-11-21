@@ -97,10 +97,13 @@ vec4 kovanyeMaterial(vec2 p, vec2 uv, float mask, float flow) {
   float eventActive = 1.0 - step(1.8, age);
   float strike = eventActive * exp(-age * 3.4);
   float cooling = eventActive * (1.0 - smoothstep(0.35, 1.8, age));
-  float pointerDistance = length((uv - uPointer.xy) * uRect.zw);
-  float hoverHeat = uPointer.z * uState.x * exp(-pointerDistance * pointerDistance / 900.0);
+  vec2 pointerDelta = (uv - uPointer.xy) * uRect.zw;
+  float pointerDistance2 = dot(pointerDelta, pointerDelta);
+  float hoverHeat = uPointer.z * uState.x * exp(-pointerDistance2 / 900.0);
+  float strikeFocus = exp(-pointerDistance2 / 2400.0);
+  float coolingFocus = exp(-pointerDistance2 / 4200.0);
   float ambient = 0.07 + 0.035 * sin((flow - uTime * 0.09 + uPhase) * 6.28318);
-  float heat = clamp(ambient + hoverHeat * 0.85 + cooling * 0.58 + strike * 0.42, 0.0, 1.0);
+  float heat = clamp(ambient + hoverHeat * 0.85 + cooling * 0.58 * coolingFocus + strike * 0.42 * strikeFocus, 0.0, 1.0);
   float directional = 0.5 + 0.5 * sin((uv.x * 0.8 + uv.y * 0.2) * 3.14159);
   float reflection = pow(max(0.0, sin((uv.x - uTime * 0.075 + uPhase) * 6.28318)), 18.0);
   float brushed = 0.5 + 0.5 * sin(p.x * 2.3 + p.y * 0.17);

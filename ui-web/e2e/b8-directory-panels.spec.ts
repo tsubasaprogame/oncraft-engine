@@ -4,7 +4,7 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 test('residents use a compact centered directory panel', async ({ page }) => {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).openBuilding('residents'))
+  await page.evaluate(() => window.openBuilding('residents'))
   const panel = (await page.locator('#popover').boundingBox())!
   expect(panel.width).toBeLessThanOrEqual(960)
   expect(panel.height).toBeLessThanOrEqual(500)
@@ -14,7 +14,7 @@ test('residents use a compact centered directory panel', async ({ page }) => {
 
 test('spaceport keeps own ship service left and pages six undistorted ship cards', async ({ page }) => {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).openBuilding('spaceport'))
+  await page.evaluate(() => window.openBuilding('spaceport'))
   await expect(page.locator('.port-card')).toHaveCount(6)
   const service = (await page.locator('.port-service-sidebar').boundingBox())!
   const directory = (await page.locator('.spaceport-directory').boundingBox())!

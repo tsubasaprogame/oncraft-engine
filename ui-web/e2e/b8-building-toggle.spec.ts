@@ -46,7 +46,7 @@ test(`${race} buildings keep their connector pinned and retract it on the second
 
   await page.locator('.head h1').hover()
   await expect(connector).toHaveClass(/visible/)
-  await expect(path).toHaveAttribute('d', pinnedPath)
+  await expect(path).toHaveAttribute('d', pinnedPath!)
 
   await marketButton.click()
   await expect(page.locator('#popover')).toBeHidden()
@@ -101,7 +101,7 @@ test('right-clicking a Ksi dock building and the panorama persists a custom conn
   await page.reload()
   await expect(marketHotspot).toHaveAttribute('data-custom-anchor', 'true')
   await marketButton.hover()
-  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', pinnedTarget)
+  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', pinnedTarget!)
 })
 
 test('residents support the same persisted right-click panorama binding as other buildings', async ({ page }) => {
@@ -129,7 +129,7 @@ test('residents support the same persisted right-click panorama binding as other
   await page.reload()
   await expect(residentsHotspot).toHaveAttribute('data-custom-anchor', 'true')
   await residentsButton.hover()
-  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', pinnedTarget)
+  await expect(page.locator('#city-connector-target')).toHaveAttribute('transform', pinnedTarget!)
 })
 
 test('a manually bound building keeps its full panorama hitbox', async ({ page }) => {

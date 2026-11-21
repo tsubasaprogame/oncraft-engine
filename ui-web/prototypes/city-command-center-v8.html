@@ -16,10 +16,22 @@
 <script src="b8-hud-layout.cjs"></script>
 <script>
 window.b8PaletteStore = B8Palette.createPaletteStore()
+const b8Query = new URLSearchParams(location.search)
+const b8RaceIds = ['human', 'ksi', 'reglane', 'morn', 'tikhie', 'kovanye']
+const b8HasRaceOverride = b8RaceIds.includes(b8Query.get('race'))
+const b8PreviewRaceId = b8HasRaceOverride ? b8Query.get('race') : 'human'
+const b8AnimatedPreview = b8Query.get('animate') === '1'
+const b8StoredPalettes = b8PaletteStore.load()
+const b8InitialPalettes = b8HasRaceOverride
+  ? {
+    space: b8AnimatedPreview || b8StoredPalettes.space === 'auto' ? b8PreviewRaceId : b8StoredPalettes.space,
+    planet: b8AnimatedPreview || b8StoredPalettes.planet === 'auto' ? b8PreviewRaceId : b8StoredPalettes.planet,
+  }
+  : b8StoredPalettes
 window.b8PaletteState = {
-  playerRaceId: 'human',
-  planetRaceId: new URLSearchParams(location.search).get('race') === 'ksi' ? 'ksi' : 'human',
-  settings: b8PaletteStore.load(),
+  playerRaceId: b8PreviewRaceId,
+  planetRaceId: b8PreviewRaceId,
+  settings: b8InitialPalettes,
 }
 window.b8ReducedMotion = () => document.documentElement.dataset.reducedMotion === 'true' || matchMedia('(prefers-reduced-motion: reduce)').matches
 window.refreshB8Palette = function (context) {
@@ -1012,7 +1024,7 @@ function appearanceSetting(kind) {
   }).join('')
   return `<label class="settings-row" data-setting="appearance-${kind}"><span>${title}<small>${hint}</small></span><select data-appearance="${kind}" onchange="changeB8Appearance('${kind}',this.value)">${options}</select></label>`
 }
-function changeB8Appearance(key,value){B8UI.apply({appearance:{[key]:value}})}
+function changeB8Appearance(key,value){B8UI.apply({appearance:{[key]:value},paletteSettings:b8PaletteState.settings})}
 let b8EditorMode=false,settingsActiveTab='general';
 const hudUtilityIds=[...document.querySelectorAll('.utility.icon-button[data-utility]')].map(button=>button.dataset.utility);
 let hudLayoutStorage=null;try{hudLayoutStorage=localStorage;}catch{}
@@ -1575,6 +1587,7 @@ document.addEventListener('keydown',e=>{
  if(e.defaultPrevented&&!(e.key===' '&&document.activeElement.classList.contains('space-object')))return;
  const key=e.key.toLocaleLowerCase('ru-RU'),radialClosed=document.getElementById('radial-menu').classList.contains('hidden');if(panel.classList.contains('hidden')&&radialClosed&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){if(key==='/'){e.preventDefault();openBuilding('search');}if(key==='m'||key==='ь'){e.preventDefault();openBuilding('galaxy');}if(key==='i'||key==='ш'){e.preventDefault();openBuilding('inventory');}if(key==='j'||key==='о'){e.preventDefault();openBuilding('journal');}if(key===' '){e.preventDefault();skipTurn();}if(viewMode==='space'&&(key==='w'||key==='ц')){e.preventDefault();toggleWeaponPanel();}if(viewMode==='space'&&weaponPanelOpen&&['Digit1','Digit2','Numpad1','Numpad2'].includes(e.code)){e.preventDefault();selectWeaponForAim(Object.keys(spaceWeapons)[Number(e.code.slice(-1))-1]);}if(viewMode==='space'&&weaponPanelOpen&&(key==='a'||key==='ф')){e.preventDefault();armAllWeapons();}if(viewMode==='space'&&weaponPanelOpen&&(key==='x'||key==='ч')){e.preventDefault();clearWeaponTargets();}}
 });
+if(b8Query.get('animate')==='1')B8UI.apply({appearance:{raceAnimation:true},paletteSettings:b8PaletteState.settings});
 window.b8RaceAnimation=B8RaceAnimation.create({root:document.documentElement,frame:document.querySelector('.frame'),getConfig:b8UiConfig});
 refreshB8UI();
 syncInventoryResource();

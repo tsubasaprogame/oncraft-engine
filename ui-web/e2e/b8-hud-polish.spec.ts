@@ -4,11 +4,11 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 test('location stays visible throughout the panel close transition', async ({ page }) => {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).openBuilding('bar'))
+  await page.evaluate(() => window.openBuilding('bar'))
   await expect(page.locator('#popover')).toBeVisible()
 
   const duringClose = await page.evaluate(() => {
-    (window as any).closeBuilding()
+    window.closeBuilding()
     return {
       closing: document.querySelector('#popover')!.classList.contains('hud-closing'),
       visibility: getComputedStyle(document.querySelector('.system')!).visibility,

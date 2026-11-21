@@ -4,7 +4,7 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 async function enterSpace(page: Page) {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).eval('enterSpace()'))
+  await page.evaluate(() => window.eval('enterSpace()'))
   await expect(page.locator('#space-scene')).toBeVisible()
 }
 
@@ -19,7 +19,7 @@ test('turn action stays right and space noise is hidden on both scenes', async (
     await page.setViewportSize(viewport)
     await enterSpace(page)
     for (const scene of ['space', 'city']) {
-      if (scene === 'city') await page.evaluate(() => (window as any).eval('landOnEarth()'))
+      if (scene === 'city') await page.evaluate(() => window.eval('landOnEarth()'))
       await expect(page.locator('#context-action')).toBeVisible()
       await expect(page.locator('#context-action')).toHaveText(scene === 'space' ? 'К Земле ↓' : 'На орбиту ↑')
       await expect(page.locator('.space-mode')).toBeHidden()
@@ -31,7 +31,7 @@ test('turn action stays right and space noise is hidden on both scenes', async (
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
     if (viewport.width === 1440) {
-      await page.evaluate(() => (window as any).eval('enterSpace()'))
+      await page.evaluate(() => window.eval('enterSpace()'))
       await page.screenshot({ path: 'test-results/visual/b8-space-hud-right-turn.png', fullPage: true, animations: 'disabled' })
     }
   }

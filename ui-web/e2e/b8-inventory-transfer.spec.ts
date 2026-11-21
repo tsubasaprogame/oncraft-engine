@@ -29,9 +29,9 @@ test('B8 inventory uses the available height and never invents transfer recipien
     expect(dimensions.panelHeight).toBeGreaterThanOrEqual(dimensions.frameHeight - 200)
     expect(dimensions.scrollHeight).toBeLessThanOrEqual(dimensions.clientHeight + 1)
 
-    const inventoryBefore = await page.evaluate(() => JSON.stringify((window as any).shipInventory))
+    const inventoryBefore = await page.evaluate(() => JSON.stringify(window.shipInventory))
     await panel.getByRole('button', { name: 'Передать предметы' }).evaluate((button: HTMLButtonElement) => button.click())
-    expect(await page.evaluate(() => JSON.stringify((window as any).shipInventory))).toBe(inventoryBefore)
+    expect(await page.evaluate(() => JSON.stringify(window.shipInventory))).toBe(inventoryBefore)
     await page.locator('#popover > .close').click()
   }
 })

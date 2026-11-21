@@ -6,9 +6,9 @@ test('WebGL renderer compiles links and draws every race without GL errors', asy
   await page.goto(prototype)
   const result = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
-    const renderer = (window as any).B8WebGLRenderer.create({ canvas, onError: String })
+    const renderer = window.B8WebGLRenderer.create({ canvas, onError: String })
     renderer.resize(320, 180, 1)
-    const regions = Object.entries((window as any).B8RaceAnimationModel.EFFECT_IDS).map(([motion, effect], index) => ({
+    const regions = Object.entries(window.B8RaceAnimationModel.EFFECT_IDS).map(([motion, effect], index) => ({
       id: motion, x: index * 42, y: 10, width: 38, height: 80, kind: 0,
       effect, color: [0.5, 0.8, 0.4], phase: index / 7, intensity: 0.16,
       hover: 0, open: 0, eventAge: 99,
@@ -27,35 +27,35 @@ test('WebGL renderer compiles links and draws every race without GL errors', asy
 test('race animation is off by default and one transparent layer collects modular regions', async ({ page }) => {
   await page.goto(prototype)
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
-  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
+  await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: true } }))
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(1)
   await expect(page.locator('html')).toHaveAttribute('data-race-animation', 'true')
-  const debug = await page.evaluate(() => (window as any).b8RaceAnimation.debug())
+  const debug = await page.evaluate(() => window.b8RaceAnimation.debug())
   expect(debug.rafActive).toBe(true)
   expect(debug.dpr).toBeLessThanOrEqual(1.5)
   expect(debug.regionCount).toBeGreaterThan(8)
   expect(await page.locator('.b8-race-animation-canvas').evaluate(el => getComputedStyle(el).pointerEvents)).toBe('none')
-  await page.evaluate(() => (window as any).openBuilding('journal'))
-  await expect.poll(() => page.evaluate(() => (window as any).b8RaceAnimation.debug().openPanels)).toBe(1)
-  await page.evaluate(() => (window as any).openBuilding('settings'))
+  await page.evaluate(() => window.openBuilding('journal'))
+  await expect.poll(() => page.evaluate(() => window.b8RaceAnimation.debug().openPanels)).toBe(1)
+  await page.evaluate(() => window.openBuilding('settings'))
   await expect(page.locator('[data-setting="race-animation"]')).toBeVisible()
   await page.locator('[data-setting="race-animation"] input').uncheck()
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
-  expect((await page.evaluate(() => (window as any).b8RaceAnimation.debug())).rafActive).toBe(false)
+  expect((await page.evaluate(() => window.b8RaceAnimation.debug())).rafActive).toBe(false)
 })
 
 test('closed panels release their animated regions after the exit transition', async ({ page }) => {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
-  await page.evaluate(() => (window as any).openBuilding('journal'))
-  await expect.poll(() => page.evaluate(() => (window as any).b8RaceAnimation.debug().openPanels)).toBe(1)
+  await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: true } }))
+  await page.evaluate(() => window.openBuilding('journal'))
+  await expect.poll(() => page.evaluate(() => window.b8RaceAnimation.debug().openPanels)).toBe(1)
   await page.evaluate(() => {
-    ;(window as any).closeBuilding()
-    ;(window as any).b8RaceAnimation.renderAt(1)
+    ;window.closeBuilding()
+    ;window.b8RaceAnimation.renderAt(1)
   })
   await expect(page.locator('#popover')).toBeHidden()
-  await page.evaluate(() => (window as any).b8RaceAnimation.renderAt(3))
-  expect((await page.evaluate(() => (window as any).b8RaceAnimation.debug())).openPanels).toBe(0)
+  await page.evaluate(() => window.b8RaceAnimation.renderAt(3))
+  expect((await page.evaluate(() => window.b8RaceAnimation.debug())).openPanels).toBe(0)
 })
 
 test('frame coordinates remain in CSS pixels when DPR is 1.5', async ({ page }) => {
@@ -70,7 +70,7 @@ test('frame coordinates remain in CSS pixels when DPR is 1.5', async ({ page }) 
     }
     const renderAtDpr = (dpr: number) => {
       const canvas = document.createElement('canvas')
-      const renderer = (window as any).B8WebGLRenderer.create({ canvas, onError: String })
+      const renderer = window.B8WebGLRenderer.create({ canvas, onError: String })
       renderer.resize(width, height, dpr)
       renderer.render({ time: 1.25, regions: [region] })
       const gl = canvas.getContext('webgl2')!
@@ -101,14 +101,14 @@ test('connector follows the existing building path and all races have distinct f
   const signatures = new Set<string>()
   for (const race of ['human', 'reglane', 'ksi', 'morn', 'tikhie', 'kovanye', 'classic-green']) {
     await page.goto(prototype)
-    await page.evaluate(raceId => (window as any).B8UI.apply({
+    await page.evaluate(raceId => window.B8UI.apply({
       appearance: { motion: raceId, raceAnimation: true },
       paletteSettings: { space: raceId, planet: raceId },
     }), race)
-    await page.evaluate(() => (window as any).setCityActive('bar'))
-    await expect.poll(() => page.evaluate(() => (window as any).b8RaceAnimation.debug().connectorCount)).toBe(1)
+    await page.evaluate(() => window.setCityActive('bar'))
+    await expect.poll(() => page.evaluate(() => window.b8RaceAnimation.debug().connectorCount)).toBe(1)
     const signature = await page.evaluate(() => {
-      ;(window as any).b8RaceAnimation.renderAt(2.5)
+      ;window.b8RaceAnimation.renderAt(2.5)
       return (document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement).toDataURL()
     })
     expect(signature.length).toBeGreaterThan(1000)
@@ -120,7 +120,7 @@ test('connector follows the existing building path and all races have distinct f
 
 test('reduced motion and context loss preserve static B8 and context restoration recovers once', async ({ page }) => {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
+  await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: true } }))
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(1)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
@@ -129,38 +129,38 @@ test('reduced motion and context loss preserve static B8 and context restoration
   await page.evaluate(() => {
     const canvas = document.querySelector('.b8-race-animation-canvas') as HTMLCanvasElement
     const extension = canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!
-    ;(window as any).__restoreB8Context = () => extension.restoreContext()
+    ;window.__restoreB8Context = () => extension.restoreContext()
     extension.loseContext()
   })
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
-  await page.evaluate(() => (window as any).openBuilding('journal'))
+  await page.evaluate(() => window.openBuilding('journal'))
   await expect(page.locator('#popover')).toHaveAttribute('data-panel-id', 'journal')
   await page.locator('#popover .close').click()
   await expect(page.locator('#popover')).toBeHidden()
-  await page.evaluate(() => (window as any).__restoreB8Context())
+  await page.evaluate(() => window.__restoreB8Context())
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(1)
-  expect((await page.evaluate(() => (window as any).b8RaceAnimation.debug())).rafActive).toBe(true)
+  expect((await page.evaluate(() => window.b8RaceAnimation.debug())).rafActive).toBe(true)
 })
 
 test('repeated toggles create no duplicate canvas observers or animation loops', async ({ page }) => {
   await page.goto(prototype)
   for (let index = 0; index < 6; index += 1) {
-    await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
-    await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: false } }))
+    await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: true } }))
+    await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: false } }))
   }
-  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
+  await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: true } }))
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(1)
-  const first = await page.evaluate(() => (window as any).b8RaceAnimation.debug())
+  const first = await page.evaluate(() => window.b8RaceAnimation.debug())
   await page.waitForTimeout(1200)
-  const second = await page.evaluate(() => (window as any).b8RaceAnimation.debug())
+  const second = await page.evaluate(() => window.b8RaceAnimation.debug())
   expect(second.frameCount).toBeGreaterThan(first.frameCount)
   expect(second.frameCount - first.frameCount).toBeLessThanOrEqual(45)
-  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { motion: 'off' } }))
+  await page.evaluate(() => window.B8UI.apply({ appearance: { motion: 'off' } }))
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
-  expect((await page.evaluate(() => (window as any).b8RaceAnimation.debug())).rafActive).toBe(false)
+  expect((await page.evaluate(() => window.b8RaceAnimation.debug())).rafActive).toBe(false)
   await page.evaluate(() => {
-    ;(window as any).b8RaceAnimation.destroy()
-    ;(window as any).b8RaceAnimation.destroy()
+    ;window.b8RaceAnimation.destroy()
+    ;window.b8RaceAnimation.destroy()
   })
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
 })
@@ -168,18 +168,18 @@ test('repeated toggles create no duplicate canvas observers or animation loops',
 test('no WebGL2 leaves settings and building controls fully usable', async ({ page }) => {
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext
-    HTMLCanvasElement.prototype.getContext = function (type: string, ...args: any[]) {
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
       if (type === 'webgl2') return null
       return original.call(this, type, ...args)
     } as typeof original
   })
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).B8UI.apply({ appearance: { raceAnimation: true } }))
+  await page.evaluate(() => window.B8UI.apply({ appearance: { raceAnimation: true } }))
   await expect(page.locator('.b8-race-animation-canvas')).toHaveCount(0)
-  expect((await page.evaluate(() => (window as any).b8RaceAnimation.debug())).lastError).toContain('WebGL2 unavailable')
-  await page.evaluate(() => (window as any).openBuilding('settings'))
+  expect((await page.evaluate(() => window.b8RaceAnimation.debug())).lastError).toContain('WebGL2 unavailable')
+  await page.evaluate(() => window.openBuilding('settings'))
   await expect(page.locator('[data-setting="race-animation"]')).toBeVisible()
-  await page.evaluate(() => (window as any).openBuilding('journal'))
+  await page.evaluate(() => window.openBuilding('journal'))
   await expect(page.locator('#popover')).toHaveAttribute('data-panel-id', 'journal')
   await page.locator('#popover .close').click()
   await expect(page.locator('#popover')).toBeHidden()
@@ -191,13 +191,13 @@ test('visual acceptance covers every race panels mixed presets and responsive fa
   await page.setViewportSize({ width: 1440, height: 900 })
   for (const race of races) {
     await page.goto(prototype)
-    await page.evaluate(raceId => (window as any).B8UI.apply({
+    await page.evaluate(raceId => window.B8UI.apply({
       appearance: { motion: raceId, raceAnimation: true, reducedMotion: false },
       paletteSettings: { space: raceId, planet: raceId },
     }), race)
     await page.evaluate(() => {
-      ;(window as any).openBuilding('journal')
-      ;(window as any).b8RaceAnimation.renderAt(2.5)
+      ;window.openBuilding('journal')
+      ;window.b8RaceAnimation.renderAt(2.5)
     })
     await expect(page.locator('#popover')).toHaveAttribute('data-panel-id', 'journal')
     await page.screenshot({ path: `test-results/visual/b8-webgl-${race}-journal.png`, fullPage: true })
@@ -206,24 +206,24 @@ test('visual acceptance covers every race panels mixed presets and responsive fa
     await page.setViewportSize(viewport)
     const size = `${viewport.width}x${viewport.height}`
     await page.goto(prototype)
-    await page.evaluate(() => (window as any).B8UI.apply({
+    await page.evaluate(() => window.B8UI.apply({
       appearance: { frame: 'ksi', motion: 'kovanye', raceAnimation: true, reducedMotion: false },
       paletteSettings: { space: 'morn', planet: 'morn' },
     }))
     await expect(page.locator('html')).toHaveAttribute('data-hud-frame', 'ksi')
     await expect(page.locator('html')).toHaveAttribute('data-hud-motion', 'kovanye')
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'morn')
-    await page.evaluate(() => (window as any).setCityActive('bar'))
-    await expect.poll(() => page.evaluate(() => (window as any).b8RaceAnimation.debug().connectorCount)).toBe(1)
+    await page.evaluate(() => window.setCityActive('bar'))
+    await expect.poll(() => page.evaluate(() => window.b8RaceAnimation.debug().connectorCount)).toBe(1)
     await page.screenshot({ path: `test-results/visual/b8-webgl-mixed-${size}.png`, fullPage: true })
 
-    await page.evaluate(() => (window as any).B8UI.apply({
+    await page.evaluate(() => window.B8UI.apply({
       appearance: { frame: 'auto', motion: 'classic-green', raceAnimation: true, reducedMotion: false },
       paletteSettings: { space: 'classic-green', planet: 'classic-green' },
     }))
     await page.screenshot({ path: `test-results/visual/b8-webgl-classic-${size}.png`, fullPage: true })
 
-    await page.evaluate(() => (window as any).B8UI.apply({
+    await page.evaluate(() => window.B8UI.apply({
       appearance: { frame: 'auto', motion: 'ksi', raceAnimation: true, reducedMotion: true },
       paletteSettings: { space: 'ksi', planet: 'ksi' },
     }))
@@ -232,13 +232,13 @@ test('visual acceptance covers every race panels mixed presets and responsive fa
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).B8UI.apply({
+  await page.evaluate(() => window.B8UI.apply({
     appearance: { motion: 'ksi', raceAnimation: true, reducedMotion: false },
     paletteSettings: { space: 'ksi', planet: 'ksi' },
   }))
-  await page.evaluate(() => (window as any).openBuilding('bar'))
+  await page.evaluate(() => window.openBuilding('bar'))
   await page.screenshot({ path: 'test-results/visual/b8-webgl-mobile-social-390x844.png', fullPage: true })
-  await page.evaluate(() => (window as any).openBuilding('settings'))
+  await page.evaluate(() => window.openBuilding('settings'))
   await page.screenshot({ path: 'test-results/visual/b8-webgl-mobile-settings-390x844.png', fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

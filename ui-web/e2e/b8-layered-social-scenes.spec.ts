@@ -278,7 +278,7 @@ test('default NPC anchors match the visual 10px reference grid', async ({ page }
     const point = await page.locator(`[data-social-npc="${id}"]`).evaluate((element, bounds) => ({
       x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
       y: parseFloat((element as HTMLElement).style.top) * bounds.height / 100,
-    }), bar)
+    }), bar!)
     expect(point.x).toBeCloseTo(x, 0)
     expect(point.y).toBeCloseTo(y, 0)
   }
@@ -289,7 +289,7 @@ test('default NPC anchors match the visual 10px reference grid', async ({ page }
     const point = await page.locator(`[data-placement="${placement}"]`).evaluate((element, bounds) => ({
       x: parseFloat((element as HTMLElement).style.left) * bounds.width / 100,
       y: parseFloat((element as HTMLElement).style.top) * bounds.height / 100,
-    }), bar)
+    }), bar!)
     expect(point.x).toBeCloseTo(x, 0)
     expect(point.y).toBeCloseTo(y, 0)
   }
@@ -313,7 +313,7 @@ test('answer accents follow action semantics rather than list position', async (
   )
   expect(new Set(neutralStyles.map(style => `${style.border}|${style.color}`)).size).toBe(1)
 
-  await page.evaluate(() => (window as any).eval(`
+  await page.evaluate(() => window.eval(`
     const keeper = socialScenes.bar.npcs.find(npc => npc.id === 'barkeeper');
     keeper.actions = [keeper.actions[2], keeper.actions[0], keeper.actions[1]];
     openBuilding('bar');

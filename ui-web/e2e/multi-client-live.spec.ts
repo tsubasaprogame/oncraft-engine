@@ -65,17 +65,20 @@ test.beforeAll(async () => {
   }
   await writeFile(path.join(saveDir, 'player.json'), JSON.stringify(player, null, 2))
 
+  const isWindows = process.platform === 'win32'
+  const gradleArguments = [
+    '--no-daemon', ':render-bridge:run', '--console=plain',
+    `-Doncraft.render.port=${renderPort}`,
+    `-Doncraft.saves.dir=${saveDir}`,
+  ]
   bridge = spawn(
-    path.join(projectRoot, 'gradlew.bat'),
-    [
-      '--no-daemon', ':render-bridge:run', '--console=plain',
-      `-Doncraft.render.port=${renderPort}`,
-      `-Doncraft.saves.dir=${saveDir}`,
-    ],
+    isWindows ? (process.env.ComSpec ?? 'cmd.exe') : path.join(projectRoot, 'gradlew'),
+    isWindows
+      ? ['/d', '/s', '/c', path.join(projectRoot, 'gradlew.bat'), ...gradleArguments]
+      : gradleArguments,
     {
       cwd: projectRoot,
       env: { ...process.env, JAVA_HOME: process.env.JAVA_HOME ?? 'C:\\Users\\User\\.jdks\\ms-21.0.12.1' },
-      shell: process.platform === 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )

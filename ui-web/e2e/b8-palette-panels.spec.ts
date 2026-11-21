@@ -16,7 +16,7 @@ test('every panel and canvas color source follows the selected lavender palette'
   await page.goto(prototype)
 
   for (const id of panels) {
-    await page.evaluate(panelId => (window as any).openBuilding(panelId), id)
+    await page.evaluate(panelId => window.openBuilding(panelId), id)
     await expect(page.locator('#popover')).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'morn')
     await expect(page.locator('#popover')).toHaveCSS('background-color', 'rgb(24, 23, 34)')
@@ -24,9 +24,9 @@ test('every panel and canvas color source follows the selected lavender palette'
   }
 
   const canvasColors = await page.evaluate(() => ({
-    accent: (window as any).b8RgbToken('--accent-rgb'),
-    panel: (window as any).b8RgbToken('--panel'),
-    selectedFace: (window as any).b8CanvasColor('--accent-rgb', .48),
+    accent: window.b8RgbToken('--accent-rgb'),
+    panel: window.b8RgbToken('--panel'),
+    selectedFace: window.b8CanvasColor('--accent-rgb', .48),
   }))
   expect(canvasColors.accent).toEqual([183, 183, 242])
   expect(canvasColors.panel).toEqual([24, 23, 34])

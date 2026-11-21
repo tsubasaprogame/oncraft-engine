@@ -99,7 +99,7 @@ test('B8 journal opens from navigation and keyboard with collapsible categories'
 
 test('B8 journal selects branches without changing the window geometry', async ({ page }) => {
   await page.evaluate(() => openBuilding('journal'))
-  const before = await page.locator('#popover').evaluate((element) => ({
+  const before = await page.locator('#popover').evaluate((element: HTMLElement) => ({
     width: element.offsetWidth,
     height: element.offsetHeight,
   }))
@@ -109,7 +109,7 @@ test('B8 journal selects branches without changing the window geometry', async (
   await expect(page.locator('#journal-detail')).toContainText('Сигнал над Вегой')
   await expect(page.locator('#journal-detail')).toContainText('Прибыть в систему Вега')
 
-  const after = await page.locator('#popover').evaluate((element) => ({
+  const after = await page.locator('#popover').evaluate((element: HTMLElement) => ({
     width: element.offsetWidth,
     height: element.offsetHeight,
   }))

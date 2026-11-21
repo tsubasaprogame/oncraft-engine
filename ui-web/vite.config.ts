@@ -31,6 +31,19 @@ const b8DefaultDevelopmentHud = (): Plugin => ({
 export default defineConfig({
   base: './',
   plugins: [b8DefaultDevelopmentHud(), inspectAttr(), react()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor'
+          if (id.includes('node_modules/@radix-ui/')) return 'radix-vendor'
+          if (/node_modules\/(recharts|d3-[^/]+)\//.test(id)) return 'chart-vendor'
+          return 'vendor'
+        },
+      },
+    },
+  },
   server: {
     port: 3000,
   },

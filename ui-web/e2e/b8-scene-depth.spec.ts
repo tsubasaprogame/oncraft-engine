@@ -4,7 +4,7 @@ const prototype = '/prototypes/city-command-center-v8.html'
 
 test('space depth is decorative and existing targets remain usable', async ({ page }) => {
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).enterSpace())
+  await page.evaluate(() => window.enterSpace())
   await expect(page.locator('.space-depth-haze')).toHaveCSS('pointer-events', 'none')
   await expect(page.locator('.planet-atmosphere')).toHaveCSS('pointer-events', 'none')
   await expect(page.locator('.planet-clouds')).toHaveCSS('pointer-events', 'none')
@@ -44,33 +44,33 @@ test('city atmosphere does not intercept building controls', async ({ page }) =>
 test('scene depth visual matrix covers races panels and responsive layouts', async ({ page }) => {
   for (const race of ['human', 'ksi']) {
     await page.goto(`${prototype}?race=${race}`)
-    await page.evaluate(raceId => (window as any).B8UI.apply({
+    await page.evaluate(raceId => window.B8UI.apply({
       appearance: { frame: raceId, motion: raceId },
       paletteSettings: { space: raceId, planet: raceId },
     }), race)
     await page.screenshot({ path: `test-results/visual/b8-depth-${race}-city.png`, fullPage: true, animations: 'disabled' })
-    await page.evaluate(() => (window as any).enterSpace())
+    await page.evaluate(() => window.enterSpace())
     await page.screenshot({ path: `test-results/visual/b8-depth-${race}-space.png`, fullPage: true, animations: 'disabled' })
-    await page.evaluate(() => { (window as any).landOnEarth(); (window as any).openBuilding('bar') })
+    await page.evaluate(() => { window.landOnEarth(); window.openBuilding('bar') })
     await page.waitForFunction(() => [...document.querySelectorAll('.social-stage img')].every(image => (image as HTMLImageElement).complete))
     await page.screenshot({ path: `test-results/visual/b8-depth-${race}-bar.png`, fullPage: true, animations: 'disabled' })
-    await page.evaluate(() => { (window as any).closeBuilding(); (window as any).openBuilding('archive') })
+    await page.evaluate(() => { window.closeBuilding(); window.openBuilding('archive') })
     await page.waitForFunction(() => [...document.querySelectorAll('.social-stage img')].every(image => (image as HTMLImageElement).complete))
     await page.screenshot({ path: `test-results/visual/b8-depth-${race}-government.png`, fullPage: true, animations: 'disabled' })
   }
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).B8UI.apply({
+  await page.evaluate(() => window.B8UI.apply({
     appearance: { frame: 'ksi', motion: 'kovanye' },
     paletteSettings: { space: 'morn', planet: 'morn' },
   }))
-  await page.evaluate(() => (window as any).enterSpace())
+  await page.evaluate(() => window.enterSpace())
   await page.screenshot({ path: 'test-results/visual/b8-depth-mixed-space.png', fullPage: true, animations: 'disabled' })
   await page.setViewportSize({ width: 1024, height: 768 })
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).enterSpace())
+  await page.evaluate(() => window.enterSpace())
   await page.screenshot({ path: 'test-results/visual/b8-depth-space-1024.png', fullPage: true, animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(prototype)
-  await page.evaluate(() => (window as any).openBuilding('bar'))
+  await page.evaluate(() => window.openBuilding('bar'))
   await page.screenshot({ path: 'test-results/visual/b8-depth-bar-390.png', fullPage: true, animations: 'disabled' })
 })

@@ -33,11 +33,11 @@ test('settings enable and disable a session editor without changing view mode', 
   await expect(page.locator('#editor-mode-bar')).toBeHidden()
   await openEditorSettings(page)
   await expect(page.locator('[data-settings-tab]')).toHaveCount(4)
-  const before = await page.evaluate(() => (window as any).eval('viewMode'))
+  const before = await page.evaluate(() => window.eval('viewMode'))
   await page.locator('[data-editor-toggle]').click()
   await expect(page.locator('#popover')).toBeHidden()
   await expect(page.locator('#editor-mode-bar')).toBeVisible()
-  expect(await page.evaluate(() => (window as any).eval('viewMode'))).toBe(before)
+  expect(await page.evaluate(() => window.eval('viewMode'))).toBe(before)
 
   await openEditorSettings(page)
   await expect(page.locator('[data-editor-toggle]')).toHaveText('Выключить режим редактора')

@@ -21,14 +21,14 @@ test('space and planet palettes persist independently across transitions and rel
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'classic-green')
   await page.locator('#popover .close').click()
 
-  await page.evaluate(() => (window as any).eval('enterSpace()'))
+  await page.evaluate(() => window.eval('enterSpace()'))
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'ksi')
-  await page.evaluate(() => (window as any).eval('landOnEarth()'))
+  await page.evaluate(() => window.eval('landOnEarth()'))
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'classic-green')
 
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'classic-green')
-  await page.evaluate(() => (window as any).eval('enterSpace()'))
+  await page.evaluate(() => window.eval('enterSpace()'))
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'ksi')
 
   await openSettings(page)
@@ -36,7 +36,7 @@ test('space and planet palettes persist independently across transitions and rel
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'human')
   await page.locator('#popover .close').click()
   await page.screenshot({ path: 'test-results/visual/b8-human-space.png', fullPage: true, animations: 'disabled' })
-  await page.evaluate(() => (window as any).eval('landOnEarth()'))
+  await page.evaluate(() => window.eval('landOnEarth()'))
   await openSettings(page)
   await choosePalette(page, 'planet', 'auto')
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'human')
