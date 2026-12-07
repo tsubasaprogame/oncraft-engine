@@ -93,6 +93,21 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::Fullscreen,
     ),
     (
+        "ssao",
+        include_str!("../src/shaders/ssao.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "ssao_blur",
+        include_str!("../src/shaders/ssao_blur.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
+        "bloom",
+        include_str!("../src/shaders/bloom.wgsl"),
+        Kind::Fullscreen,
+    ),
+    (
         "city",
         include_str!("../src/shaders/city.wgsl"),
         Kind::Fullscreen,

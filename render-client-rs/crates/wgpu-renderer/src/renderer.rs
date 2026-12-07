@@ -23,6 +23,7 @@ use oncraft_client_core::{
     MAP_TO_WORLD,
 };
 
+use crate::bloom::BloomRenderer;
 use crate::body_batch;
 use crate::city_background::CityBackground;
 use crate::cloud;
@@ -34,12 +35,14 @@ use crate::instance_batch;
 use crate::model_asset;
 use crate::overlay::{self, OverlayVertex, SolidVertex, OVERLAY_VERTEX_BYTES, SOLID_VERTEX_BYTES};
 use crate::pbr::{PbrFrame, PbrRenderer};
+use crate::post::HdrPostSettings;
 use crate::render_graph::{
     RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc, TextureExtent,
 };
 use crate::scene::{self, SceneUniform};
 use crate::shadow::{CsmFrame, CsmSettings, ShadowRenderer};
 use crate::sky::{self, SkyUniform};
+use crate::ssao::SsaoRenderer;
 use crate::text::{self, GlyphAtlas};
 use crate::tonemap::{TonemapRenderer, TonemapSettings};
 
@@ -233,6 +236,11 @@ pub struct WgpuRenderer {
     /// renderer and resized with the frame, but never bound by default calls.
     hdr: HdrTarget,
     tonemap: TonemapRenderer,
+    /// Half-res depth-based AO plus blur/composite. Only the HDR graph
+    /// dispatches it; the default path never prepares or encodes a pass.
+    ssao: SsaoRenderer,
+    /// Threshold + mip-chain bloom. Only the HDR graph dispatches it.
+    bloom: BloomRenderer,
     overlay: OverlayGpu,
     background: CityBackground,
     /// PBR baseline: one pipeline, one frame uniform and the built-in meshes.
@@ -303,6 +311,8 @@ impl WgpuRenderer {
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, OFFSCREEN_FORMAT, HDR_FORMAT, &shadow);
         let tonemap = TonemapRenderer::new(&device, OFFSCREEN_FORMAT, hdr.view());
+        let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
+        let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
         let frame_graph = build_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
         let hdr_frame_graph = build_hdr_frame_graph(OFFSCREEN_FORMAT, shadow.settings().resolution);
 
@@ -318,6 +328,8 @@ impl WgpuRenderer {
             depth,
             hdr,
             tonemap,
+            ssao,
+            bloom,
             overlay,
             background,
             pbr,
@@ -401,6 +413,8 @@ impl WgpuRenderer {
         let shadow = ShadowRenderer::new(&device, CsmSettings::default());
         let pbr = PbrRenderer::new(&device, &queue, format, HDR_FORMAT, &shadow);
         let tonemap = TonemapRenderer::new(&device, format, hdr.view());
+        let ssao = SsaoRenderer::new(&device, &queue, width, height, &depth.view, HDR_FORMAT);
+        let bloom = BloomRenderer::new(&device, width, height, hdr.view(), HDR_FORMAT);
         let frame_graph = build_frame_graph(format, shadow.settings().resolution);
         let hdr_frame_graph = build_hdr_frame_graph(format, shadow.settings().resolution);
 
@@ -416,6 +430,8 @@ impl WgpuRenderer {
             depth,
             hdr,
             tonemap,
+            ssao,
+            bloom,
             overlay,
             background,
             pbr,
@@ -483,25 +499,33 @@ impl WgpuRenderer {
         self.render_frame(frame, view, None, Some(pbr), None)
     }
 
-    /// Opt-in HDR: 3D-проходы пишут линейный `Rgba16Float`, затем ACES
-    /// tonemap переносит кадр в `frame-color`. Оверлей/UI остаются на
-    /// финальной sRGB-цели и не тонизируются.
+    /// Opt-in HDR: 3D-проходы пишут линейный `Rgba16Float`, затем SSAO и
+    /// bloom добавляются до ACES tonemap, который переносит кадр в
+    /// `frame-color`. Оверлей/UI остаются на финальной sRGB-цели и не
+    /// тонизируются.
     pub fn render_with_pbr_hdr(
         &mut self,
         frame: &PreparedFrame,
         view: &ViewDescription,
         pbr: &PbrFrame,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(
-            frame,
-            view,
-            None,
-            Some(pbr),
-            Some(TonemapSettings::default()),
-        )
+        self.render_with_pbr_hdr_post(frame, view, pbr, HdrPostSettings::default())
     }
 
-    /// HDR-путь для кадра с HUD-моделью: tonemap выполняется до оверлея.
+    /// HDR-путь с явными настройками post-цепочки (экспозиция, SSAO, bloom).
+    /// `enabled = false` у стадии пропускает её проходы, не меняя граф.
+    pub fn render_with_pbr_hdr_post(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        pbr: &PbrFrame,
+        post: HdrPostSettings,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, None, Some(pbr), Some(post))
+    }
+
+    /// HDR-путь для кадра с HUD-моделью: post и tonemap выполняются до
+    /// оверлея.
     pub fn render_with_presentation_and_pbr_hdr(
         &mut self,
         frame: &PreparedFrame,
@@ -509,13 +533,25 @@ impl WgpuRenderer {
         presentation: Option<&PresentationModel>,
         pbr: &PbrFrame,
     ) -> Result<FrameTimings, RenderError> {
-        self.render_frame(
+        self.render_with_presentation_and_pbr_hdr_post(
             frame,
             view,
             presentation,
-            Some(pbr),
-            Some(TonemapSettings::default()),
+            pbr,
+            HdrPostSettings::default(),
         )
+    }
+
+    /// HDR-путь с HUD-моделью и явными настройками post-цепочки.
+    pub fn render_with_presentation_and_pbr_hdr_post(
+        &mut self,
+        frame: &PreparedFrame,
+        view: &ViewDescription,
+        presentation: Option<&PresentationModel>,
+        pbr: &PbrFrame,
+        post: HdrPostSettings,
+    ) -> Result<FrameTimings, RenderError> {
+        self.render_frame(frame, view, presentation, Some(pbr), Some(post))
     }
 
     /// Полный путь: HUD-модель и PBR-сцена в одном кадре.
@@ -530,14 +566,15 @@ impl WgpuRenderer {
     }
 
     /// Общий путь исполнения кадра. `hdr = None` — существующий sRGB-путь
-    /// без tonemap; `Some(settings)` выбирает HDR-граф и HDR-цель.
+    /// без post-обработки; `Some(settings)` выбирает HDR-граф, HDR-цель и
+    /// post-цепочку SSAO → bloom → tonemap.
     fn render_frame(
         &mut self,
         frame: &PreparedFrame,
         view: &ViewDescription,
         presentation: Option<&PresentationModel>,
         pbr: Option<&PbrFrame>,
-        hdr: Option<TonemapSettings>,
+        hdr: Option<HdrPostSettings>,
     ) -> Result<FrameTimings, RenderError> {
         self.lifecycle.next_frame()?;
         let started = Instant::now();
@@ -815,9 +852,10 @@ impl WgpuRenderer {
             }
         };
 
-        // В HDR-режиме 3D-проходы пишут в offscreen `Rgba16Float`, а tonemap
-        // переносит результат в `frame-color`. Оверлей всегда остаётся на
-        // финальной цели и поэтому не тонизируется.
+        // В HDR-режиме 3D-проходы пишут в offscreen `Rgba16Float`, затем SSAO
+        // и bloom добавляются до tonemap, а tonemap переносит результат в
+        // `frame-color`. Оверлей всегда остаётся на финальной цели и поэтому
+        // не тонизируется.
         let hdr_settings = hdr;
         let scene_color_view: &wgpu::TextureView = if hdr_settings.is_some() {
             self.hdr.view()
@@ -825,7 +863,21 @@ impl WgpuRenderer {
             &color_view
         };
         if let Some(settings) = hdr_settings {
-            self.tonemap.prepare(&self.queue, settings);
+            self.tonemap
+                .prepare(&self.queue, TonemapSettings::new(settings.exposure));
+            // SSAO reconstructs view-space positions from depth. The frame
+            // uniform is built from `view_proj`, so recovering the projection
+            // from the rigid view matrix keeps both matrices consistent.
+            let view_matrix = view.current.view();
+            let projection = view_proj * view_matrix.inverse();
+            self.ssao.prepare(
+                &self.queue,
+                settings.ssao,
+                projection,
+                projection.inverse(),
+                self.lifecycle.size(),
+            );
+            self.bloom.prepare(&self.queue, settings.bloom);
         }
 
         // CPU-подготовка оверлея и фона остаётся до кодирования: все
@@ -990,6 +1042,11 @@ impl WgpuRenderer {
                     &self.depth.view,
                     hdr_settings.is_some(),
                 ),
+                FRAME_PASS_SSAO => self.ssao.encode_raw(&mut encoder),
+                FRAME_PASS_SSAO_BLUR => self
+                    .ssao
+                    .encode_blur_composite(&mut encoder, self.hdr.view()),
+                FRAME_PASS_BLOOM => self.bloom.encode(&mut encoder, self.hdr.view()),
                 FRAME_PASS_TONEMAP => self.tonemap.encode(&mut encoder, &color_view),
                 FRAME_PASS_OVERLAY => self.encode_overlay_pass(&mut encoder, &color_view),
                 pass => unreachable!("unregistered frame graph pass {pass}"),
@@ -1416,6 +1473,10 @@ impl WgpuRenderer {
         // новое представление текстуры.
         self.hdr = HdrTarget::new(&self.device, width, height);
         self.tonemap.rebind(&self.device, self.hdr.view());
+        self.ssao
+            .resize(&self.device, width, height, &self.depth.view);
+        self.bloom
+            .resize(&self.device, width, height, self.hdr.view());
         self.resources.cloud.resize(
             &self.device,
             &self.queue,
@@ -1453,8 +1514,11 @@ const FRAME_PASS_CLOUDS: usize = 2;
 const FRAME_PASS_SHIPS: usize = 3;
 const FRAME_PASS_SHADOW: usize = 4;
 const FRAME_PASS_PBR: usize = 5;
-const FRAME_PASS_TONEMAP: usize = 6;
-const FRAME_PASS_OVERLAY: usize = 7;
+const FRAME_PASS_SSAO: usize = 6;
+const FRAME_PASS_SSAO_BLUR: usize = 7;
+const FRAME_PASS_BLOOM: usize = 8;
+const FRAME_PASS_TONEMAP: usize = 9;
+const FRAME_PASS_OVERLAY: usize = 10;
 
 /// Дефолтный sRGB-граф: существующий путь без HDR и tonemap.
 fn build_frame_graph(color_format: wgpu::TextureFormat, shadow_resolution: u32) -> RenderGraphPlan {
@@ -1482,13 +1546,14 @@ fn build_hdr_frame_graph(
 /// если кадр не передал ни одного `PbrDraw`. Так включение PBR не меняет
 /// существующую картинку и не требует перестраивать граф на каждый кадр.
 ///
-/// В HDR-варианте (`hdr = true`) добавляется external `hdr-color` формата
-/// [`HDR_FORMAT`] и узел `tonemap` между `pbr` и `overlay`. Дефолтный граф
-/// строится той же функцией с `hdr = false`, поэтому остаётся без изменений.
+/// В HDR-варианте (`hdr = true`) добавляются external `hdr-color` и
+/// `ssao-ao`, а между `pbr` и `overlay` идут узлы
+/// `ssao` → `ssao-blur` → `bloom` → `tonemap`. Дефолтный граф строится той
+/// же функцией с `hdr = false`, поэтому остаётся без изменений.
 ///
-/// Transient-текстуры/буферы здесь не создаются: shadow map — external
-/// ресурс рендерера (он живёт между кадрами), пост-обработка появится
-/// отдельной волной.
+/// Transient-текстуры/буферы здесь не создаются: shadow map, HDR-цель,
+/// SSAO-таргеты и bloom-мипы — external-ресурсы рендерера (они живут между
+/// кадрами и пересоздаются при resize).
 fn build_graph(
     color_format: wgpu::TextureFormat,
     hdr: bool,
@@ -1530,6 +1595,21 @@ fn build_graph(
             .expect("hdr frame graph: hdr-color must be unique")
     } else {
         frame_color
+    };
+    // Half-resolution AO target. External because the renderer owns it and
+    // resizes it with the frame; the graph only orders its writer/reader.
+    let ssao_ao = if hdr {
+        Some(
+            builder
+                .add_resource(ResourceDesc::external_texture(
+                    "ssao-ao",
+                    wgpu::TextureFormat::R8Unorm,
+                    TextureExtent::Target,
+                ))
+                .expect("hdr frame graph: ssao-ao must be unique"),
+        )
+    } else {
+        None
     };
 
     builder
@@ -1576,11 +1656,37 @@ fn build_graph(
         )
         .expect("frame graph: pbr node");
     if hdr {
+        let ssao_ao = ssao_ao.expect("hdr frame graph: ssao-ao must exist");
+        let ssao = builder
+            .add_node(
+                RenderNode::new("ssao", FRAME_PASS_SSAO)
+                    .read(depth)
+                    .write(ssao_ao),
+            )
+            .expect("frame graph: ssao node");
+        let ssao_blur = builder
+            .add_node(
+                RenderNode::new("ssao-blur", FRAME_PASS_SSAO_BLUR)
+                    .read(ssao_ao)
+                    .read(scene_color)
+                    .write(scene_color)
+                    .after(ssao),
+            )
+            .expect("frame graph: ssao-blur node");
+        let bloom = builder
+            .add_node(
+                RenderNode::new("bloom", FRAME_PASS_BLOOM)
+                    .read(scene_color)
+                    .write(scene_color)
+                    .after(ssao_blur),
+            )
+            .expect("frame graph: bloom node");
         builder
             .add_node(
                 RenderNode::new("tonemap", FRAME_PASS_TONEMAP)
                     .read(scene_color)
-                    .write(frame_color),
+                    .write(frame_color)
+                    .after(bloom),
             )
             .expect("frame graph: tonemap node");
     }
@@ -1962,7 +2068,9 @@ impl DepthTarget {
             DEPTH_FORMAT,
             width,
             height,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            // SSAO samples the completed depth buffer in HDR mode. The
+            // default sRGB path still only uses it as an attachment.
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
@@ -3072,17 +3180,33 @@ mod tests {
             ],
             plan.pass_indices()
         );
-        // Дефолтный граф не знает ни HDR-цели, ни tonemap-узла.
+        // Дефолтный граф не знает ни HDR-цели, ни post-узлов.
         assert!(plan.resource_id("hdr-color").is_none());
+        assert!(plan.resource_id("ssao-ao").is_none());
         assert!(plan.node_by_name("tonemap").is_none());
+        assert!(plan.node_by_name("ssao").is_none());
+        assert!(plan.node_by_name("ssao-blur").is_none());
+        assert!(plan.node_by_name("bloom").is_none());
         assert_eq!(Ok(()), plan.validate());
     }
 
     #[test]
-    fn hdr_graph_inserts_tonemap_between_shadow_pbr_and_overlay() {
+    fn hdr_graph_runs_ssao_bloom_tonemap_before_overlay() {
         let plan = build_hdr_frame_graph(OFFSCREEN_FORMAT, DEFAULT_SHADOW_RESOLUTION);
         assert_eq!(
-            vec!["sky", "scene", "clouds", "ships", "shadow", "pbr", "tonemap", "overlay"],
+            vec![
+                "sky",
+                "scene",
+                "clouds",
+                "ships",
+                "shadow",
+                "pbr",
+                "ssao",
+                "ssao-blur",
+                "bloom",
+                "tonemap",
+                "overlay",
+            ],
             plan.ordered_names().collect::<Vec<_>>()
         );
         assert_eq!(
@@ -3093,6 +3217,9 @@ mod tests {
                 FRAME_PASS_SHIPS,
                 FRAME_PASS_SHADOW,
                 FRAME_PASS_PBR,
+                FRAME_PASS_SSAO,
+                FRAME_PASS_SSAO_BLUR,
+                FRAME_PASS_BLOOM,
                 FRAME_PASS_TONEMAP,
                 FRAME_PASS_OVERLAY,
             ],
@@ -3100,13 +3227,22 @@ mod tests {
         );
 
         let hdr = plan.resource_id("hdr-color").expect("hdr-color");
+        let ao = plan.resource_id("ssao-ao").expect("ssao-ao");
         let color = plan.resource_id("frame-color").expect("frame-color");
+        let depth = plan.resource_id("depth").expect("depth");
         assert_eq!(
             ResourceKind::Texture {
                 format: HDR_FORMAT,
                 extent: TextureExtent::Target,
             },
             plan.resources()[hdr.index()].kind()
+        );
+        assert_eq!(
+            ResourceKind::Texture {
+                format: wgpu::TextureFormat::R8Unorm,
+                extent: TextureExtent::Target,
+            },
+            plan.resources()[ao.index()].kind()
         );
 
         let pbr = plan.node_by_name("pbr").expect("pbr node");
@@ -3116,6 +3252,17 @@ mod tests {
             !pbr.writes().contains(&color),
             "3D passes must not write the final sRGB target in HDR mode"
         );
+
+        let ssao = plan.node_by_name("ssao").expect("ssao node");
+        assert!(ssao.reads().contains(&depth));
+        assert!(ssao.writes().contains(&ao));
+        let ssao_blur = plan.node_by_name("ssao-blur").expect("ssao-blur node");
+        assert!(ssao_blur.reads().contains(&ao));
+        assert!(ssao_blur.reads().contains(&hdr));
+        assert!(ssao_blur.writes().contains(&hdr));
+        let bloom = plan.node_by_name("bloom").expect("bloom node");
+        assert!(bloom.reads().contains(&hdr));
+        assert!(bloom.writes().contains(&hdr));
 
         let tonemap = plan.node_by_name("tonemap").expect("tonemap node");
         assert!(tonemap.reads().contains(&hdr));
@@ -3129,11 +3276,17 @@ mod tests {
         );
 
         let names: Vec<&str> = plan.ordered_names().collect();
-        let pbr_position = names.iter().position(|name| *name == "pbr").unwrap();
-        let tonemap_position = names.iter().position(|name| *name == "tonemap").unwrap();
-        let overlay_position = names.iter().position(|name| *name == "overlay").unwrap();
-        assert!(pbr_position < tonemap_position);
-        assert!(tonemap_position < overlay_position);
+        let position = |name: &str| {
+            names
+                .iter()
+                .position(|candidate| *candidate == name)
+                .unwrap_or_else(|| panic!("{name} missing from {names:?}"))
+        };
+        assert!(position("pbr") < position("ssao"));
+        assert!(position("ssao") < position("ssao-blur"));
+        assert!(position("ssao-blur") < position("bloom"));
+        assert!(position("bloom") < position("tonemap"));
+        assert!(position("tonemap") < position("overlay"));
         assert_eq!(Ok(()), plan.validate());
     }
 
@@ -3185,8 +3338,8 @@ mod tests {
             plan.resources()[shadow_map.index()].kind()
         );
 
-        // Shadow map and HDR target are external (owned by the renderer);
-        // transient post-processing targets arrive with SSAO/bloom.
+        // Shadow map, HDR, SSAO and bloom targets are external (owned by the
+        // renderer); the graph allocates no transient resources.
         assert_eq!(0, plan.transient_resources().count());
     }
 

@@ -6,6 +6,7 @@
 //! * игровых правил нет: рендерер получает `PreparedFrame` из client-core;
 //! * ни одного `unsafe` и ни одного vendor-расширения в baseline.
 
+pub mod bloom;
 pub mod body_batch;
 mod city_background;
 pub mod cloud;
@@ -18,16 +19,19 @@ pub mod instance_batch;
 pub mod model_asset;
 pub mod overlay;
 pub mod pbr;
+mod post;
 pub mod render_graph;
 pub mod renderer;
 pub mod scene;
 pub mod shadow;
 pub mod sky;
 pub mod sprite_batch;
+mod ssao;
 pub mod text;
 mod tonemap;
 pub mod ui_kit;
 
+pub use bloom::{bloom_mip_extent, BloomSettings, BLOOM_MIP_COUNT};
 pub use body_batch::{
     as_bytes as body_bytes, pack_bodies, BodyInstance, BODY_INSTANCE_ATTRIBUTES,
     BODY_INSTANCE_BYTES, JUMP_COLOR, MOON_COLOR, PLANET_COLOR, STATION_COLOR,
@@ -59,6 +63,7 @@ pub use pbr::{
     cube_mesh, sphere_mesh, srgb_to_linear_channel, DirectionalLight, Material, MaterialUniform,
     PbrDraw, PbrFrame, PbrFrameUniform, PbrInstance, PbrMesh, PBR_INSTANCE_BYTES,
 };
+pub use post::HdrPostSettings;
 pub use render_graph::{
     GraphError, NodeId, PlannedNode, RenderGraphBuilder, RenderGraphPlan, RenderNode, ResourceDesc,
     ResourceId, ResourceKind, ResourceLifetime, ResourceLifetimeSpan, TextureExtent,
@@ -74,5 +79,9 @@ pub use sprite_batch::{
     as_bytes as sprite_bytes, AtlasId, PixelRect, SpriteBatch, SpriteBatches, SpriteDrawBatch,
     SpriteInstance, UvRect, SPRITE_INSTANCE_ATTRIBUTES, SPRITE_INSTANCE_BYTES,
     SPRITE_QUAD_VERTICES,
+};
+pub use ssao::{
+    ssao_half_extent, ssao_kernel, ssao_noise_texels, SsaoSettings, SSAO_KERNEL_SAMPLES,
+    SSAO_NOISE_SIZE,
 };
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};
