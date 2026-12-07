@@ -29,6 +29,7 @@ enum class RenderCommandKind {
     TURN_IN_ACTIVITY,
     BUY_MARKET_ITEM,
     SELL_MARKET_ITEM,
+    REFUEL,
 }
 
 data class RenderPoint(val x: Float, val y: Float)
@@ -173,6 +174,24 @@ data class RenderInteraction(
     val dialogue: RenderDialogue? = null,
     val activities: List<RenderActivitySummary> = emptyList(),
     val market: RenderMarket? = null,
+    /** Топливо галактического прыжка; null — клиент не знает запаса. */
+    val fuel: RenderFuel? = null,
+    /** Трюм: занятые единицы груза и вместимость корпуса. */
+    val cargo: RenderCargo? = null,
+)
+
+/** Занятость трюма в единицах груза (`cargoCapacity` корпуса). */
+data class RenderCargo(
+    val used: Int,
+    val capacity: Int,
+)
+
+/** Запас топлива для прыжков. [canRefuel] — игрок в порту и бак не полон. */
+data class RenderFuel(
+    val amount: Int,
+    val capacity: Int,
+    val refuelCost: Long = 0,
+    val canRefuel: Boolean = false,
 )
 
 data class RenderMarket(

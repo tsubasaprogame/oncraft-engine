@@ -248,7 +248,7 @@ internal fun ActivityDetailHost(
 
                         if (currentFlags.none { it.startsWith("finale_") }) {
                             scope.launch {
-                                root.session.playerEngine.updateActive { state ->
+                                root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                                     state.copy(flags = state.flags + "finale_${result.type.name}")
                                 }
                             }
@@ -270,7 +270,7 @@ internal fun ActivityDetailHost(
         val result = FinaleResolver.createResultByType(FinaleType.BURNED_OUT)
         if ((player?.flags ?: emptySet()).none { it.startsWith("finale_") }) {
             scope.launch {
-                root.session.playerEngine.updateActive { state ->
+                root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                     state.copy(flags = state.flags + "finale_${result.type.name}")
                 }
             }
@@ -303,7 +303,7 @@ internal fun ActivityDetailHost(
         val botDelayMs = pc.botReactions.size * botMessageDelayMs
         val estimatedMs = printMs + botDelayMs + 500L
         kotlinx.coroutines.delay(estimatedMs)
-        root.session.socialOrchestrator.flushPendingChat(pc)
+        root.session.socialOrchestrator.flushPendingChat(pc, root.session.currentTick())
     }
 
     QuestActivityScreen(
@@ -328,13 +328,13 @@ internal fun ActivityDetailHost(
         onPendingPhraseTyped = {
             val pc = root.session.socialOrchestrator.pendingChat
             if (pc != null) {
-                scope.launch { root.session.socialOrchestrator.flushPendingChat(pc) }
+                scope.launch { root.session.socialOrchestrator.flushPendingChat(pc, root.session.currentTick()) }
             }
         },
         botMessageDelayMs = botMessageDelayMs,
         onSendChatMessage = { text ->
             scope.launch {
-                root.session.playerEngine.updateActive { state ->
+                root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                     val act = state.activities.active[activityId] ?: return@updateActive state
                     val msg = org.oncraft.activity.model.Chat.player(
                         day = currentStepDay,
@@ -354,7 +354,7 @@ internal fun ActivityDetailHost(
         onAccept = {
             scope.launch {
                 // TD-136: снимаем старый финальный флаг при повторном приёме.
-                root.session.playerEngine.updateActive { state ->
+                root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                     state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
                 }
                 root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
@@ -378,7 +378,7 @@ internal fun ActivityDetailHost(
 
                     if (currentFlags.none { it.startsWith("finale_") }) {
                         scope.launch {
-                            root.session.playerEngine.updateActive { state ->
+                            root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                                 state.copy(flags = state.flags + "finale_${result.type.name}")
                             }
                         }
@@ -397,7 +397,7 @@ internal fun ActivityDetailHost(
             botReplies.clear()
             // TD-135: без очистки флага finale_* он остаётся в PlayerState.flags.
             scope.launch {
-                root.session.playerEngine.updateActive { state ->
+                root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                     state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
                 }
             }
@@ -408,7 +408,7 @@ internal fun ActivityDetailHost(
                 root.session.quests.dispatchAtCurrentRevision(activityId) { id, activity, revision ->
                     QuestCommand.Abandon(id, activity, revision)
                 }
-                root.session.playerEngine.updateActive { state ->
+                root.session.playerEngine.updateActive(root.session.currentTick()) { state ->
                     state.copy(flags = state.flags.filterNot { it.startsWith("finale_") }.toSet())
                 }
                 navigateTo(returnTo)
@@ -429,7 +429,7 @@ internal fun ActivityDetailHost(
                     // Раньше здесь стоял `Random.Default` — социальное действие
                     // давало разные последствия (и разные реплики в `chatLog`)
                     // при воспроизведении одного и того же сейва.
-                    val tick = root.core.worldClock.currentTick()
+                    val tick = root.session.currentTick()
                     val seed = ("${activity.id}|${action.id}|$tick").hashCode()
                     root.session.socialOrchestrator.applySocialAction(
                         actionId = action.id,

@@ -50,13 +50,13 @@ object EventFactory {
 
     /**
      * @deprecated TD-230: wall clock нарушает детерминизм реплея.
-     *   Используй [at] с текущим тиком. Оставлено, чтобы не ломать все вызовы
-     *   одним махом — каждый перевод должен быть осознанным.
+     *   Используй [at] с текущим тиком. Уровень [DeprecationLevel.ERROR]:
+     *   в рабочем коде и тестах вызовов быть не должно.
      */
     @Deprecated(
         message = "Wall clock breaks replay determinism. Use EventFactory.at(tick).",
         replaceWith = ReplaceWith("EventFactory.at(tick)"),
-        level = DeprecationLevel.WARNING,
+        level = DeprecationLevel.ERROR,
     )
     fun now(): Long = System.currentTimeMillis()
 

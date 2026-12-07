@@ -13,6 +13,8 @@ import org.oncraft.dialogue.engine.DialogueEngineAPI
 import org.oncraft.dialogue.engine.DialogueExecutionResult
 import org.oncraft.dialogue.engine.DialogueSession
 import org.oncraft.galaxy.engine.GalaxyEngineAPI
+import org.oncraft.galaxy.engine.RefuelPricing
+import org.oncraft.galaxy.model.GalaxyState
 import org.oncraft.market.engine.BuyResult
 import org.oncraft.market.engine.MarketAccess
 import org.oncraft.market.engine.SellResult
@@ -20,10 +22,12 @@ import org.oncraft.player.engine.PlayerEngine
 import org.oncraft.player.model.PlayerState
 import org.oncraft.render.api.RenderActivityStatus
 import org.oncraft.render.api.RenderActivitySummary
+import org.oncraft.render.api.RenderCargo
 import org.oncraft.render.api.RenderChoice
 import org.oncraft.render.api.RenderCommand
 import org.oncraft.render.api.RenderCommandKind
 import org.oncraft.render.api.RenderDialogue
+import org.oncraft.render.api.RenderFuel
 import org.oncraft.render.api.RenderInteraction
 import org.oncraft.render.api.RenderItemReward
 import org.oncraft.render.api.RenderMarket
@@ -35,6 +39,8 @@ import org.oncraft.session.api.quest.QuestCommand
 import org.oncraft.session.api.quest.QuestSession
 import org.oncraft.session.api.quest.QuestSnapshot
 import org.oncraft.session.api.quest.QuestStatus
+import org.oncraft.space.model.Facility
+import org.oncraft.space.model.FacilityType
 import kotlin.math.roundToLong
 
 /** Renderer-facing owner of interaction commands, dialogue identity and projection. */
@@ -51,12 +57,13 @@ class InteractionBoundary(
     private var cached = RenderInteraction(credits = 0)
     private var activeDialogueSessionId: String? = null
 
-    suspend fun dispatch(command: RenderCommand): Result<*> = when (command.kind) {
+    suspend fun dispatch(command: RenderCommand, tick: Long = 0L): Result<*> = when (command.kind) {
         RenderCommandKind.START_HUB_DIALOGUE -> startHubDialogue()
         RenderCommandKind.CHOOSE_DIALOGUE -> chooseDialogue(command.sessionId!!, command.choiceId!!)
         RenderCommandKind.CLOSE_DIALOGUE -> closeDialogue(command.sessionId!!)
-        RenderCommandKind.BUY_MARKET_ITEM -> buyMarketItem(command)
-        RenderCommandKind.SELL_MARKET_ITEM -> sellMarketItem(command)
+        RenderCommandKind.BUY_MARKET_ITEM -> buyMarketItem(command, tick)
+        RenderCommandKind.SELL_MARKET_ITEM -> sellMarketItem(command, tick)
+        RenderCommandKind.REFUEL -> refuel(tick)
         RenderCommandKind.ACCEPT_ACTIVITY,
         RenderCommandKind.CHOOSE_ACTIVITY,
         RenderCommandKind.TURN_IN_ACTIVITY,
@@ -133,6 +140,8 @@ class InteractionBoundary(
             dialogue = dialogue,
             activities = projectedActivities,
             market = projectedMarket,
+            fuel = projectFuel(location),
+            cargo = projectCargo(player),
         )
         null
     } catch (error: CancellationException) {
@@ -152,13 +161,13 @@ class InteractionBoundary(
         if (sessionId != null) interactions.closeDialogue(sessionId)
     }
 
-    private suspend fun buyMarketItem(command: RenderCommand): Result<*> {
+    private suspend fun buyMarketItem(command: RenderCommand, tick: Long): Result<*> {
         val facilityId = when (val current = galaxy.current()) {
             is Result.Failure -> return current
             is Result.Success -> current.value.currentFacilityId
                 ?: return Result.Failure(OnCraftError.WrongLocation("Market purchase requires a facility"))
         }
-        return when (val result = markets.buy(facilityId, command.targetId!!, command.quantity!!)) {
+        return when (val result = markets.buy(facilityId, command.targetId!!, command.quantity!!, tick)) {
             is BuyResult.Success -> Result.Success(Unit)
             else -> Result.Failure(
                 OnCraftError.ValidationError("Market purchase rejected: ${result::class.simpleName}"),
@@ -166,13 +175,62 @@ class InteractionBoundary(
         }
     }
 
-    private suspend fun sellMarketItem(command: RenderCommand): Result<*> {
+    private suspend fun projectFuel(location: GalaxyState): RenderFuel {
+        val capacity = galaxy.galaxy().getOrThrow().startFuel
+        val missing = capacity - location.fuel
+        return RenderFuel(
+            amount = location.fuel,
+            capacity = capacity,
+            refuelCost = RefuelPricing.costOf(missing),
+            canRefuel = missing > 0 && currentSpaceport(location) != null,
+        )
+    }
+
+    private fun projectCargo(player: PlayerState.Active): RenderCargo? {
+        val ship = player.activeShip ?: return null
+        return RenderCargo(
+            used = player.inventory.all().sumOf { it.count },
+            capacity = ship.cargoCapacity,
+        )
+    }
+
+    private suspend fun currentSpaceport(location: GalaxyState): Facility? {
+        val facilityId = location.currentFacilityId ?: return null
+        val body = galaxy.currentCelestialBody().getOrThrow() ?: return null
+        return body.facilities.firstOrNull { it.id == facilityId && it.type == FacilityType.SPACEPORT }
+    }
+
+    private suspend fun refuel(tick: Long): Result<*> {
+        val location = when (val current = galaxy.current()) {
+            is Result.Failure -> return current
+            is Result.Success -> current.value
+        }
+        if (currentSpaceport(location) == null) {
+            return Result.Failure(OnCraftError.WrongLocation("Refuel requires a spaceport"))
+        }
+        val missing = galaxy.galaxy().getOrThrow().startFuel - location.fuel
+        if (missing <= 0) {
+            return Result.Failure(OnCraftError.ValidationError("Fuel tank is already full"))
+        }
+        val cost = RefuelPricing.costOf(missing)
+        when (val paid = players.spendCredits(cost, tick)) {
+            is Result.Failure -> return paid
+            is Result.Success -> Unit
+        }
+        val refueled = galaxy.refuel()
+        if (refueled is Result.Failure) {
+            players.addCredits(cost, tick)
+        }
+        return refueled
+    }
+
+    private suspend fun sellMarketItem(command: RenderCommand, tick: Long): Result<*> {
         val facilityId = when (val current = galaxy.current()) {
             is Result.Failure -> return current
             is Result.Success -> current.value.currentFacilityId
                 ?: return Result.Failure(OnCraftError.WrongLocation("Market sale requires a facility"))
         }
-        return when (val result = markets.sell(facilityId, command.targetId!!, command.quantity!!)) {
+        return when (val result = markets.sell(facilityId, command.targetId!!, command.quantity!!, tick)) {
             is SellResult.Success -> Result.Success(Unit)
             else -> Result.Failure(
                 OnCraftError.ValidationError("Market sale rejected: ${result::class.simpleName}"),

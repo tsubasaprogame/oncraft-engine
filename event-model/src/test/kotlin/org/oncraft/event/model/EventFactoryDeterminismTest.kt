@@ -44,6 +44,18 @@ class EventFactoryDeterminismTest {
     }
 
     @Test
+    fun `event built from factory time uses tick length`() {
+        val tick = 77L
+        val event = PlayerStateChangedEvent(
+            eventId = EventFactory.nextId(),
+            timestampMs = EventFactory.at(tick),
+            playerId = "player-1",
+        )
+
+        assertEquals(tick * EventFactory.MILLIS_PER_TICK, event.timestampMs)
+    }
+
+    @Test
     fun `id is monotonic and unique within a run`() {
         val first = EventFactory.nextId()
         val second = EventFactory.nextId()
@@ -63,13 +75,5 @@ class EventFactoryDeterminismTest {
 
         assertEquals(run1, run2, "последовательность воспроизводима при сбросе")
         assertEquals(listOf("evt-1", "evt-2", "evt-3", "evt-4", "evt-5"), run1)
-    }
-
-    @Test
-    fun `deprecated now still compiles for legacy callers`() {
-        @Suppress("DEPRECATION")
-        val wall = EventFactory.now()
-
-        assertTrue(wall > 0L, "старый метод работает, чтобы не ломать вызовы разом")
     }
 }

@@ -63,7 +63,7 @@ class HyperjumpBoundary(
             ?: Coordinates(target.map.width / 2, target.map.height / 2)
 
         dematerializeSystem(source.map.id)
-        return when (val travelled = galaxy.travel(route.id)) {
+        return when (val travelled = galaxy.travel(route.id, source.gameTime.tick)) {
             is Result.Failure -> travelled
             is Result.Success -> {
                 target.replaceState(

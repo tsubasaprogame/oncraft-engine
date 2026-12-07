@@ -20,9 +20,10 @@ object ActivityEventFactory {
     fun started(
         playerId: String,
         activity: Activity,
+        tick: Long,
     ): ActivityStartedEvent = ActivityStartedEvent(
         eventId = EventFactory.nextId(),
-        timestampMs = EventFactory.now(),
+        timestampMs = EventFactory.at(tick),
         playerId = playerId,
         activityId = activity.id,
         title = activity.title,
@@ -33,9 +34,10 @@ object ActivityEventFactory {
         activityId: String,
         stepId: String,
         nextStepId: String?,
+        tick: Long,
     ): ActivityStepCompletedEvent = ActivityStepCompletedEvent(
         eventId = EventFactory.nextId(),
-        timestampMs = EventFactory.now(),
+        timestampMs = EventFactory.at(tick),
         playerId = playerId,
         activityId = activityId,
         stepId = stepId,
@@ -46,9 +48,10 @@ object ActivityEventFactory {
         playerId: String,
         activity: Activity,
         reward: Reward,
+        tick: Long,
     ): ActivityCompletedEvent = ActivityCompletedEvent(
         eventId = EventFactory.nextId(),
-        timestampMs = EventFactory.now(),
+        timestampMs = EventFactory.at(tick),
         playerId = playerId,
         activityId = activity.id,
         creditsReward = reward.credits,
@@ -57,9 +60,10 @@ object ActivityEventFactory {
     fun abandoned(
         playerId: String,
         activityId: String,
+        tick: Long,
     ): ActivityAbandonedEvent = ActivityAbandonedEvent(
         eventId = EventFactory.nextId(),
-        timestampMs = EventFactory.now(),
+        timestampMs = EventFactory.at(tick),
         playerId = playerId,
         activityId = activityId,
     )
@@ -68,9 +72,10 @@ object ActivityEventFactory {
         playerId: String,
         activityId: String,
         giverId: String?,
+        tick: Long,
     ): ActivityReadyToTurnInEvent = ActivityReadyToTurnInEvent(
         eventId = EventFactory.nextId(),
-        timestampMs = EventFactory.now(),
+        timestampMs = EventFactory.at(tick),
         playerId = playerId,
         activityId = activityId,
         giverId = giverId,
@@ -84,10 +89,11 @@ object ActivityEventFactory {
         playerId: String,
         activity: Activity,
         sourceId: String? = null,
+        tick: Long,
     ): org.oncraft.event.model.ActivityOfferedEvent =
         org.oncraft.event.model.ActivityOfferedEvent(
             eventId = org.oncraft.event.model.EventFactory.nextId(),
-            timestampMs = org.oncraft.event.model.EventFactory.now(),
+            timestampMs = org.oncraft.event.model.EventFactory.at(tick),
             playerId = playerId,
             activityId = activity.id,
             source = activity.source.name,

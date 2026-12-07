@@ -130,13 +130,13 @@ class DialogueEngine(
         )
     }
 
-    override fun closeSession(sessionId: String): Boolean {
+    override fun closeSession(sessionId: String, tick: Long): Boolean {
         val session = sessions[sessionId]
         if (session != null && eventBus != null) {
             eventBus.publish(
                 org.oncraft.event.model.DialogueCompletedEvent(
                     eventId = org.oncraft.event.model.EventFactory.nextId(),
-                    timestampMs = org.oncraft.event.model.EventFactory.now(),
+                    timestampMs = org.oncraft.event.model.EventFactory.at(tick),
                     playerId = session.playerId,
                     npcId = session.npcId,
                     dialogueId = session.dialogueId,

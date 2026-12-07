@@ -6,6 +6,10 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.market.model.Market
+import org.oncraft.market.model.MarketKind
+import org.oncraft.market.model.MarketOffer
+import org.oncraft.market.model.MarketTab
 import org.oncraft.world.model.HangarLocation
 import org.oncraft.world.model.InstanceLocation
 import org.oncraft.world.model.InstanceState
@@ -32,7 +36,39 @@ class NpcEconomyTest {
 
     private val hangar = HangarLocation("station-1", "sys")
 
-    private fun state(credits: Int) = NpcState(role = NpcRole.TRADER, goal = NpcGoal.Idle, credits = credits)
+    private fun state(
+        credits: Int,
+        cargo: Map<String, Int> = emptyMap(),
+        cargoCapacity: Int = 0,
+    ) = NpcState(
+        role = NpcRole.TRADER,
+        goal = NpcGoal.Idle,
+        cargo = cargo,
+        credits = credits,
+        cargoCapacity = cargoCapacity,
+    )
+
+    private fun market(vararg offers: MarketOffer) = Market(
+        facilityId = hangar.objectId,
+        tabs = listOf(
+            MarketTab(
+                id = "goods",
+                labelKey = "ui.market.tab_goods",
+                offers = offers.toList(),
+            ),
+        ),
+    )
+
+    private fun itemOffer(
+        templateId: String = "food",
+        price: Long = 20L,
+        stock: Int? = 20,
+    ) = MarketOffer(
+        kind = MarketKind.ITEM,
+        templateId = templateId,
+        price = price,
+        stock = stock,
+    )
 
     @Test
     fun `poor npc earns credits over time`() {
@@ -127,5 +163,119 @@ class NpcEconomyTest {
         val a = NpcEconomy.stepFor(10, "npc", "station-1", 64L)
         val b = NpcEconomy.stepFor(10, "npc", "station-2", 64L)
         assertTrue(a in 1..3 && b in 1..3)
+    }
+
+    @Test
+    fun `rich npc buys cargo at a station with a market`() {
+        val inst = instance("npc-buy")
+        val offer = itemOffer(templateId = "food", price = 20L)
+        val before = state(NpcEconomy.RICH_CREDITS + 1_000, cargoCapacity = 20)
+
+        val after = NpcEconomy.tick(before, inst, hangar, 64L, market(offer))
+
+        assertNotNull(after, "богатый NPC с рынком обязан купить товар")
+        assertTrue(after!!.cargo.isNotEmpty(), "cargo должен заполниться, было ${before.cargo}")
+        assertTrue(after.credits < before.credits, "покупка должна списать кредиты")
+        val units = after.cargo.values.sum()
+        assertEquals(
+            (units * offer.price).toLong(),
+            (before.credits - after.credits).toLong(),
+            "кредиты должны уменьшиться ровно на цену купленных единиц",
+        )
+    }
+
+    @Test
+    fun `purchase never exceeds cargo capacity`() {
+        val inst = instance("npc-capacity")
+        val before = state(
+            credits = NpcEconomy.RICH_CREDITS + 10_000,
+            cargo = mapOf("ore" to 4),
+            cargoCapacity = 5,
+        )
+
+        val after = NpcEconomy.tick(before, inst, hangar, 64L, market(itemOffer(price = 10L)))
+
+        assertNotNull(after)
+        assertEquals(5, after!!.cargo.values.sum(), "трюм не должен превышать вместимость")
+    }
+
+    @Test
+    fun `full cargo means no purchase`() {
+        val inst = instance("npc-full")
+        // Средний баланс (дрейф 0) — состояние обязано остаться нетронутым.
+        val before = state(
+            credits = 1_000,
+            cargo = mapOf("ore" to 10),
+            cargoCapacity = 10,
+        )
+
+        assertNull(
+            NpcEconomy.tick(before, inst, hangar, 64L, market(itemOffer(price = 10L))),
+            "полный трюм — покупать некуда, а средний баланс не двигается",
+        )
+    }
+
+    @Test
+    fun `poor npc does not buy cargo`() {
+        val inst = instance("npc-poor-buy")
+        val before = state(credits = 50, cargoCapacity = 20)
+
+        val after = NpcEconomy.tick(before, inst, hangar, 64L, market(itemOffer(price = 20L)))
+
+        assertNotNull(after)
+        assertTrue(after!!.cargo.isEmpty(), "бедный должен зарабатывать, а не покупать")
+        assertTrue(after.credits > before.credits, "бедный по-прежнему зарабатывает")
+    }
+
+    @Test
+    fun `unaffordable offers are not purchased`() {
+        val inst = instance("npc-unaffordable")
+        val before = state(
+            credits = NpcEconomy.RICH_CREDITS + 100,
+            cargoCapacity = 20,
+        )
+
+        val after = NpcEconomy.tick(
+            before,
+            inst,
+            hangar,
+            64L,
+            market(itemOffer(price = 100_000L)),
+        )
+
+        assertTrue(after?.cargo?.isEmpty() ?: true, "товар дороже баланса покупать нельзя")
+    }
+
+    @Test
+    fun `market without goods still sells an affordable offer`() {
+        val inst = instance("npc-module-market")
+        val before = state(NpcEconomy.RICH_CREDITS + 1_000, cargoCapacity = 20)
+        val module = MarketOffer(
+            kind = MarketKind.MODULE,
+            templateId = "laser_mk1",
+            price = 100L,
+            stock = 3,
+        )
+
+        val after = NpcEconomy.tick(before, inst, hangar, 64L, market(module))
+
+        assertNotNull(after, "рынок без goods-вкладки всё равно должен продавать")
+        assertTrue(after!!.cargo.isNotEmpty(), "fallback-покупка должна попасть в cargo")
+    }
+
+    @Test
+    fun `same seed and state give the same purchase`() {
+        val inst = instance("npc-deterministic")
+        val before = state(NpcEconomy.RICH_CREDITS + 10_000, cargoCapacity = 50)
+        val market = market(
+            itemOffer(templateId = "food", price = 20L),
+            itemOffer(templateId = "water", price = 15L),
+            itemOffer(templateId = "ore", price = 40L),
+        )
+
+        val first = NpcEconomy.tick(before, inst, hangar, 64L, market)
+        val second = NpcEconomy.tick(before, inst, hangar, 64L, market)
+
+        assertEquals(first, second, "один seed и состояние — одна и та же покупка")
     }
 }

@@ -120,13 +120,13 @@ class SocialSessionOrchestrator(
     /**
      * Записать отложенные сообщения в лог (вызывается UI после анимации).
      */
-    suspend fun appendChatMessages(messages: List<ChatMessage>): Boolean =
-        appendChatMessages(pendingChat?.activityId, messages)
+    suspend fun appendChatMessages(messages: List<ChatMessage>, tick: Long = 0L): Boolean =
+        appendChatMessages(pendingChat?.activityId, messages, tick)
 
-    suspend fun appendChatMessages(activityId: String?, messages: List<ChatMessage>): Boolean {
+    suspend fun appendChatMessages(activityId: String?, messages: List<ChatMessage>, tick: Long = 0L): Boolean {
         if (activityId == null || messages.isEmpty()) return false
         var ok = false
-        playerEngine.updateActive { state ->
+        playerEngine.updateActive(tick) { state ->
             val act = state.activities.active[activityId] ?: return@updateActive state
             ok = true
             // TD-205: НИКАКОГО дедупа по тексту.
@@ -171,10 +171,10 @@ class SocialSessionOrchestrator(
      * и обнуляет его в том же вызове. Двойная запись невозможна по построению:
      * второй вызов найдёт pendingChat == null и выйдет без действий.
      */
-    suspend fun flushPendingChat(pending: PendingChat): Boolean {
+    suspend fun flushPendingChat(pending: PendingChat, tick: Long = 0L): Boolean {
         if (pendingChat !== pending) return false   // уже записано или заменено
         pendingChat = null
-        return appendChatMessages(pending.activityId, listOf(pending.phrase) + pending.botReactions)
+        return appendChatMessages(pending.activityId, listOf(pending.phrase) + pending.botReactions, tick)
     }
 
     /**
@@ -271,7 +271,7 @@ class SocialSessionOrchestrator(
 
         var applied = false
         try {
-            playerEngine.updateActive { state ->
+            playerEngine.updateActive(tick) { state ->
                 val act = state.activities.active[activityId] ?: return@updateActive state
                 
                 val socialApplied = SocialApplier.apply(
@@ -374,7 +374,7 @@ class SocialSessionOrchestrator(
         // Публикуем СНАРУЖИ updateActive: внутри лямбды был бы рекурсивный
         // захват того же mutex → дедлок.
         if (pendingChat != null) {
-            playerEngine.updateActive { it }
+            playerEngine.updateActive(tick) { it }
         }
 
         return if (applied) Result.success(result) else Result.failure(IllegalStateException("Failed to update activity"))

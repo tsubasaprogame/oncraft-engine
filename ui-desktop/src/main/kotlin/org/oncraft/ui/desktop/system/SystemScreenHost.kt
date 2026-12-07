@@ -178,7 +178,7 @@ internal fun SystemScreenHost(
                     root.core.eventBus.publish(
                         org.oncraft.event.model.SystemJumpedEvent(
                             eventId = org.oncraft.event.model.EventFactory.nextId(),
-                            timestampMs = org.oncraft.event.model.EventFactory.now(),
+                            timestampMs = org.oncraft.event.model.EventFactory.at(sysSession.gameTime.tick),
                             fromSystemId = fromSystemId,
                             toSystemId = systemId,
                             fuelCost = 0,

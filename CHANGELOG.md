@@ -4,6 +4,39 @@
 
 ---
 
+## [Unreleased] — 2026-12-07 — Детерминизм событий, валидаторы ссылок, экономика NPC
+
+### Детерминизм (ROADMAP §4.8)
+
+- Все 25 боевых вызовов `EventFactory.now()` в рабочем коде переведены на `EventFactory.at(tick)`; wall clock в событиях больше нет.
+- `tick` прокинут через `ActivityEventFactory`, `PlayerEngineAPI`, `GalaxyEngineAPI`, `DialogueActionApplier`, `MarketSlices.buy/sell`, `InteractionBoundary.dispatch`, социальный чат и loot-путь.
+- `EventFactory.now()` поднят до `DeprecationLevel.ERROR`: вернуть wall clock молча нельзя.
+- Тесты: `EventFactoryDeterminismTest` (длина тика), `:event-model`, `:player-engine`, `:galaxy-engine`, `:activity-engine`, `:social-engine`, `:dialogue-engine`, `:render-bridge`, `:slices-session`, `:ui-desktop`, `:app` — зелёные.
+- Долг: `SessionSlices.currentTick()` берёт максимум по кэшу систем, а не тик активной системы. Детерминированно, но является приближением.
+
+### Валидаторы (ROADMAP §4.19)
+
+- Новый `ActivityReferenceValidator`: `Step.imageId` по манифесту картинок, `Step.locationId` по системам, facility и станциям; `CHECK_LOCATION.locationId` — строго по `system:`/`facility:`.
+- Подключён в `RegistrySlices.runValidators`.
+- `ContentSnapshot.stationIds`: станции принимаются как сценические локации (`Step.locationId`), но не как runtime-условия.
+- Долги: `ObjectiveSpec.target` не проверяется; `CHECK_LOCATION` вне `Step` (если появится) нужно добавить в валидатор.
+
+### Экономика NPC (ROADMAP §4.2)
+
+- Богатый NPC в ангаре покупает товар с рынка объекта: списывает кредиты, пишет `NpcState.cargo`, соблюдает свободное место, бюджет, склад и `MAX_UNITS_PER_PURCHASE = 3`.
+- `NpcState.cargoCapacity` — снимок вместимости при посадке, поле аддитивное с дефолтом 0 (старые сейвы не ломаются, покупки ждут следующей посадки).
+- Выбор детерминирован от `(instanceId, objectId, tick)` с отдельными солями; предложения и груз сортируются.
+- `MarketSlices.marketSnapshot` даёт синхронное чтение `@Volatile`-карты для ангарного тика.
+- Тесты: `:world-engine`, `:world-model`, `:slices-session` (447 + новый `NpcHangarPurchaseTest`).
+- Долги: NPC не продаёт груз, покупка не уменьшает склад рынка и не публикует `TradeCompletedEvent`, цены статические, у старых сейвов `cargoCapacity = 0` до первой посадки.
+
+### Проверки
+
+- Целевой прогон 13 модулей и отдельно `:ui-desktop:test :app:test :render-api:test` — BUILD SUCCESSFUL.
+- `git diff --check` — без ошибок (только предупреждения Git о CRLF).
+
+---
+
 ## [Unreleased] — 2026-11-02 — Render hardening и синхронизация документации
 
 ### Изменено

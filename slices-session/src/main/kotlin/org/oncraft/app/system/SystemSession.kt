@@ -11,6 +11,7 @@ import org.oncraft.combat.model.CombatState
 import org.oncraft.entity.model.Coordinates
 import org.oncraft.flight.engine.FlightEngine
 import org.oncraft.flight.engine.ShipCommand
+import org.oncraft.market.model.Market
 import org.oncraft.space.model.GridNavigator
 import org.oncraft.space.model.StarSystem
 import org.oncraft.ship.model.ShipFactory
@@ -80,6 +81,13 @@ class SystemSession(
     private val moduleDurability: (String) -> Int? = { null },
     dynamicBodyDefinitions: List<org.oncraft.physics.BodyDef> = emptyList(),
     physicsEventSink: (SystemPhysicsEvent) -> Unit = {},
+    /**
+     * Рынок по facilityId для экономики NPC в ангаре.
+     *
+     * Передаётся из `:slices-session`; `null` — NPC двигает только кредиты,
+     * как до подключения торговли. `:world-engine` не зависит от `MarketSlices`.
+     */
+    private val npcMarketFor: (String) -> Market? = { null },
 ) : FlightSession {
 
     /**
@@ -262,6 +270,7 @@ class SystemSession(
             rng = { instanceId -> navigation.rngFor(instanceId) },
             tradeTargets = { navigation.tradeTargetIds() },
             npcShipFactory = { instance, coords -> npcShipFactory?.invoke(instance, coords) },
+            marketFor = npcMarketFor,
         )
     }
 

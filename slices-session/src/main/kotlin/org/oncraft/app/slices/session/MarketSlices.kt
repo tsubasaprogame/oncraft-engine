@@ -57,6 +57,15 @@ class MarketSlices(
         markets[facilityId]
     }
 
+    /**
+     * Non-suspending read for the NPC hangar economy.
+     *
+     * Returns the current snapshot (player trades mutate the same map), so
+     * NPCs see up-to-date prices/stock. NPC purchases do not mutate stock
+     * yet; player trades must still go through [buy]/[sell] under the mutex.
+     */
+    fun marketSnapshot(facilityId: String): Market? = markets[facilityId]
+
     fun stockSnapshot(): MarketStockSnapshot {
         val snapshot = markets
         return snapshot.toSortedMap().mapNotNull { (facilityId, market) ->
@@ -94,7 +103,7 @@ class MarketSlices(
      * On Success the PlayerState has already been restored.
      * Публикует TradeCompletedEvent.
      */
-    suspend fun buy(facilityId: String, templateId: String, qty: Int): BuyResult =
+    suspend fun buy(facilityId: String, templateId: String, qty: Int, tick: Long = 0L): BuyResult =
         mutex.withLock {
             val market = markets[facilityId] ?: return@withLock BuyResult.NotFound
             val state  = readPlayerState()      ?: return@withLock BuyResult.NotFound
@@ -102,9 +111,9 @@ class MarketSlices(
             val result = engine.buy(state, market, templateId, qty, playerTier(state))
             if (result is BuyResult.Success) {
                 val updated = markets.withStockDelta(facilityId, templateId, -qty)
-                playerEngine.restore(result.newState)
+                playerEngine.restore(result.newState, tick)
                 markets = updated
-                publishTradeEvent(result, market, "buy")
+                publishTradeEvent(result, market, "buy", tick)
             }
             result
         }
@@ -114,16 +123,16 @@ class MarketSlices(
      * On Success the PlayerState has already been restored.
      * Публикует TradeCompletedEvent.
      */
-    suspend fun sell(facilityId: String, instanceId: String, qty: Int): SellResult =
+    suspend fun sell(facilityId: String, instanceId: String, qty: Int, tick: Long = 0L): SellResult =
         mutex.withLock {
             val market = markets[facilityId] ?: return@withLock SellResult.NotFound
             val state  = readPlayerState()      ?: return@withLock SellResult.NotFound
             val result = engine.sell(state, market, instanceId, qty, playerTier(state))
             if (result is SellResult.Success) {
                 val updated = markets.withStockDelta(facilityId, result.templateId, result.qty)
-                playerEngine.restore(result.newState)
+                playerEngine.restore(result.newState, tick)
                 markets = updated
-                publishTradeEvent(result, market, "sell")
+                publishTradeEvent(result, market, "sell", tick)
             }
             result
         }
@@ -154,7 +163,8 @@ class MarketSlices(
     private fun publishTradeEvent(
         result: BuyResult.Success,
         market: Market,
-        type: String
+        type: String,
+        tick: Long
     ) {
         val systemId = systemIdResolver() ?: return
         val marketFaction = market.factionId
@@ -162,7 +172,7 @@ class MarketSlices(
         eventBus?.publish(
             TradeCompletedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerEngine.playerId,
                 marketFaction = marketFaction,
                 systemId = systemId,
@@ -176,7 +186,8 @@ class MarketSlices(
     private fun publishTradeEvent(
         result: SellResult.Success,
         market: Market,
-        type: String
+        type: String,
+        tick: Long
     ) {
         val systemId = systemIdResolver() ?: return
         val marketFaction = market.factionId
@@ -184,7 +195,7 @@ class MarketSlices(
         eventBus?.publish(
             TradeCompletedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 playerId = playerEngine.playerId,
                 marketFaction = marketFaction,
                 systemId = systemId,

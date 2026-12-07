@@ -194,7 +194,7 @@ private fun runComposeApplication() {
                                             PlayerState::class.java,
                                         )
                                         kotlinx.coroutines.runBlocking {
-                                            root.session.playerEngine.restore(state)
+                                            root.session.playerEngine.restore(state, 0L)
                                         }
                                         restored += "player"
                                     }.onFailure {

@@ -16,10 +16,12 @@ interface GalaxyEngineAPI {
     suspend fun currentSystem(): Result<StarSystem>
     suspend fun currentCelestialBody(): Result<CelestialBody?>
     suspend fun availableRoutes(): Result<List<Route>>
-    suspend fun travel(routeId: String): Result<GalaxyState>
-    suspend fun land(planetId: String): Result<GalaxyState>
-    suspend fun takeOff(): Result<GalaxyState>
-    suspend fun enterFacility(facilityId: String): Result<Facility>
-    suspend fun exitFacility(): Result<GalaxyState>
+    suspend fun travel(routeId: String, tick: Long = 0L): Result<GalaxyState>
+    suspend fun land(planetId: String, tick: Long = 0L): Result<GalaxyState>
+    suspend fun takeOff(tick: Long = 0L): Result<GalaxyState>
+    suspend fun enterFacility(facilityId: String, tick: Long = 0L): Result<Facility>
+    suspend fun exitFacility(tick: Long = 0L): Result<GalaxyState>
     suspend fun restore(galaxy: Galaxy, state: GalaxyState): Result<GalaxyState>
+    suspend fun refuel(): Result<GalaxyState> =
+        Result.Failure(org.oncraft.core.errors.OnCraftError.GalaxyError("Refuel is not supported"))
 }

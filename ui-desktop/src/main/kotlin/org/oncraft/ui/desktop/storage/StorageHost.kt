@@ -61,7 +61,8 @@ internal fun StorageHost(
                 ) ?: return@launch
                 root.session.playerEngine.restore(
                     cur.copy(inventory = moved.first, version = cur.version + 1)
-                        .withLocationInventory(locationId, moved.second)
+                        .withLocationInventory(locationId, moved.second),
+                    root.session.currentTick(),
                 )
             }
         },
@@ -77,7 +78,8 @@ internal fun StorageHost(
                 ) ?: return@launch
                 root.session.playerEngine.restore(
                     cur.copy(inventory = moved.first, version = cur.version + 1)
-                        .withLocationInventory(locationId, moved.second)
+                        .withLocationInventory(locationId, moved.second),
+                    root.session.currentTick(),
                 )
             }
         },

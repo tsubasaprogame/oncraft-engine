@@ -113,7 +113,7 @@ class GalaxyEngine(
         }
     }
 
-    override suspend fun travel(routeId: String): Result<GalaxyState> {
+    override suspend fun travel(routeId: String, tick: Long): Result<GalaxyState> {
         return try {
             val state = requireState()
             val galaxy = requireGalaxy()
@@ -140,7 +140,7 @@ class GalaxyEngine(
 
             eventBus?.publish(SystemJumpedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 fromSystemId = state.currentSystemId,
                 toSystemId = route.toSystemId,
                 fuelCost = route.fuelCost,
@@ -155,7 +155,28 @@ class GalaxyEngine(
         }
     }
 
-    override suspend fun land(planetId: String): Result<GalaxyState> {
+    override suspend fun refuel(): Result<GalaxyState> {
+        return try {
+            val state = requireState()
+            val galaxy = requireGalaxy()
+            val newState = GalaxyState.Active(
+                galaxyId = state.galaxyId,
+                currentSystemId = state.currentSystemId,
+                currentPlanetId = state.currentPlanetId,
+                currentFacilityId = state.currentFacilityId,
+                fuel = galaxy.startFuel,
+                visitedSystemIds = state.visitedSystemIds
+            )
+            currentState = newState
+            Result.Success(newState)
+        } catch (e: OnCraftError.GalaxyError) {
+            Result.Failure(e)
+        } catch (e: Exception) {
+            Result.Failure(e)
+        }
+    }
+
+    override suspend fun land(planetId: String, tick: Long): Result<GalaxyState> {
         return try {
             val state = requireState()
 
@@ -179,7 +200,7 @@ class GalaxyEngine(
 
             eventBus?.publish(PlanetLandedEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 systemId = state.currentSystemId,
                 planetId = planetId,
                 planetName = body.name
@@ -193,7 +214,7 @@ class GalaxyEngine(
         }
     }
 
-    override suspend fun takeOff(): Result<GalaxyState> {
+    override suspend fun takeOff(tick: Long): Result<GalaxyState> {
         return try {
             val state = requireState()
 
@@ -214,7 +235,7 @@ class GalaxyEngine(
 
             eventBus?.publish(PlanetTookOffEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 planetId = planetId
             ))
 
@@ -226,7 +247,7 @@ class GalaxyEngine(
         }
     }
 
-    override suspend fun enterFacility(facilityId: String): Result<Facility> {
+    override suspend fun enterFacility(facilityId: String, tick: Long): Result<Facility> {
         return try {
             val state = requireState()
 
@@ -256,7 +277,7 @@ class GalaxyEngine(
 
             eventBus?.publish(FacilityEnteredEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 planetId = state.currentPlanetId ?: "",
                 facilityId = facilityId,
                 facilityType = facility.type.name
@@ -270,7 +291,7 @@ class GalaxyEngine(
         }
     }
 
-    override suspend fun exitFacility(): Result<GalaxyState> {
+    override suspend fun exitFacility(tick: Long): Result<GalaxyState> {
         return try {
             val state = requireState()
 
@@ -291,7 +312,7 @@ class GalaxyEngine(
 
             eventBus?.publish(FacilityLeftEvent(
                 eventId = EventFactory.nextId(),
-                timestampMs = EventFactory.now(),
+                timestampMs = EventFactory.at(tick),
                 facilityId = facilityId
             ))
 

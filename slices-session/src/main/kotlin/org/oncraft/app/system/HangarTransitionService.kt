@@ -3,6 +3,8 @@ package org.oncraft.app.system
 import org.oncraft.app.slices.session.location.DockingGeometry
 import org.oncraft.combat.model.ai.NpcAiMath
 import org.oncraft.entity.model.Coordinates
+import org.oncraft.market.model.Market
+import org.oncraft.space.model.FacilityType
 import org.oncraft.space.model.StarSystem
 import org.oncraft.system.state.ShipInSpace
 import org.oncraft.system.state.SystemState
@@ -46,6 +48,13 @@ class HangarTransitionService(
     private val rng: (String) -> Random,
     private val tradeTargets: () -> List<String>,
     private val npcShipFactory: (((instance: PersistentInstance, coords: Coordinates) -> ShipInSpace?))?,
+    /**
+     * Рынок по facilityId для ангарной экономики.
+     *
+     * Передаётся из `SystemSession` (`:slices-session`), чтобы `:world-engine`
+     * не знал про `MarketSlices`. `null` — покупок нет, только кредитный дрейф.
+     */
+    private val marketFor: (String) -> Market? = { null },
 ) {
 
     /** Итог обработки: новое состояние системы и число переходов. */
@@ -100,15 +109,25 @@ class HangarTransitionService(
                     val location = instance.location as? InstanceLocation.InHangar ?: continue
                     // Экономика двигается, пока NPC стоит в ангаре. null означает
                     // «менять нечего» — лишний updateState не нужен.
-                    NpcEconomy.tick(npcState, instance, location.hangar, currentTick)
-                        ?.let { registry.updateState(instance.instanceId, it) }
+                    val traded = NpcEconomy.tick(
+                        state = npcState,
+                        instance = instance,
+                        hangar = location.hangar,
+                        tick = currentTick,
+                        market = marketAt(location.hangar.objectId),
+                    ) ?: npcState
+                    if (traded !== npcState) {
+                        registry.updateState(instance.instanceId, traded)
+                    }
                     if (currentTick < goal.untilTick) continue
                     if (targetsCache == null) targetsCache = tradeTargets()
                     val target = targetsCache.randomOrNull(rng(instance.instanceId)) ?: continue
                     // TD-79b-anim: фиксируем старт фазы вылета для alpha-анимации.
+                    // Берём traded, а не исходный npcState: покупка на последнем
+                    // тике стоянки не должна теряться при смене goal.
                     registry.updateState(
                         instance.instanceId,
-                        npcState.copy(
+                        traded.copy(
                             goal = NpcGoal.Takeoff(target),
                             phaseStartTick = currentTick,
                         ),
@@ -223,9 +242,31 @@ class HangarTransitionService(
                 goal = NpcGoal.WaitInHangar(state.tick + waitTime),
                 isFleeing = false,
                 hullPercent = HullPercent.fromHp(ship.ship.hullHp, ship.ship.maxHullHp),
+                // Корабль исчезает из системы на время стоянки: сохраняем
+                // вместимость трюма, иначе ангарная экономика не сможет
+                // проверить, влезет ли покупка.
+                cargoCapacity = ship.ship.cargoCapacity,
             ),
         )
         return next
+    }
+
+    /**
+     * Рынок, доступный в ангаре объекта.
+     *
+     * У планеты/луны рынок — facility типа [FacilityType.MARKET] на этом
+     * объекте. У станции facilities в модели нет, поэтому пробуем сам
+     * objectId: так станция-рынок заработает без изменения модели.
+     */
+    private fun marketAt(objectId: String): Market? {
+        val facilityIds = map.facilitiesOf(objectId)
+            .filter { it.type == FacilityType.MARKET && it.available }
+            .map { it.id }
+            .sorted()
+        for (facilityId in facilityIds) {
+            marketFor(facilityId)?.let { return it }
+        }
+        return marketFor(objectId)
     }
 
     companion object {

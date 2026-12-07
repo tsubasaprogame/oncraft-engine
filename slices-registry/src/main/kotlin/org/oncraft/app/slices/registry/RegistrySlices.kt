@@ -20,6 +20,7 @@ import org.oncraft.social.model.SocialConfig
 import org.oncraft.stat.model.StatConfig
 import org.oncraft.template.model.TemplateRegistry
 import org.oncraft.validator.filterDuplicates
+import org.oncraft.content.validator.ActivityReferenceValidator
 import org.oncraft.content.validator.AudioIdValidator
 import org.oncraft.content.validator.BlueprintValidator
 import org.oncraft.content.validator.GraphValidator
@@ -178,24 +179,13 @@ data class RegistrySlices(
             System.err.println("Loaded ${dialogue.size()} dialogues")
             System.err.println("Loaded ${activity.size()} activities")
 
-            // TD-6c: buildContentSnapshot + валидация контента.
-            // Skip битого, warning в stderr (ERROR-only + top warnings).
-            try {
-                val snapshot = buildContentSnapshot(content, core, faction,
-                    blueprint, dialogue)
-                val assetsRoot = Paths.get(System.getProperty("oncraft.assets.dir") ?: "content/assets")
-                    .toAbsolutePath().normalize()
-                val contentRoot = System.getProperty("oncraft.content.dir")?.let(Paths::get)
-                    ?: assetsRoot.parent
-                runValidators(blueprint, snapshot, activity, contentRoot, assetsRoot)
-            } catch (e: Exception) {
-                System.err.println("Warning: content validation failed: ${e.message}")
-            }
-
             // ACTIVITY Фаза 4a: каталог картинок.
             // Отсутствие манифеста — норма (квест работает без картинок).
             // Битый манифест или пропавшие файлы — предупреждение в stderr,
             // а не молчание: без этого ссылки на картинки мертвы без следов.
+            //
+            // Манифест загружается ДО валидации: ActivityReferenceValidator
+            // сверяет Step.imageId с уже загруженными id, а не читает файлы сам.
             val imageManifest: ImageManifest = try {
                 when (val r = content.imageManifestSource.load()) {
                     is Result.Success -> {
@@ -221,6 +211,27 @@ data class RegistrySlices(
             } catch (e: Exception) {
                 System.err.println("Warning: failed to load image manifest: ${e.message}")
                 ImageManifest()
+            }
+
+            // TD-6c: buildContentSnapshot + валидация контента.
+            // Skip битого, warning в stderr (ERROR-only + top warnings).
+            try {
+                val snapshot = buildContentSnapshot(content, core, faction,
+                    blueprint, dialogue)
+                val assetsRoot = Paths.get(System.getProperty("oncraft.assets.dir") ?: "content/assets")
+                    .toAbsolutePath().normalize()
+                val contentRoot = System.getProperty("oncraft.content.dir")?.let(Paths::get)
+                    ?: assetsRoot.parent
+                runValidators(
+                    blueprint,
+                    snapshot,
+                    activity,
+                    contentRoot,
+                    assetsRoot,
+                    imageManifest.ids(),
+                )
+            } catch (e: Exception) {
+                System.err.println("Warning: content validation failed: ${e.message}")
             }
 
             return RegistrySlices(
@@ -256,6 +267,7 @@ data class RegistrySlices(
             var systemIds: Set<String> = emptySet()
             var planetIds: Set<String> = emptySet()
             var facilityIds: Set<String> = emptySet()
+            var stationIds: Set<String> = emptySet()
 
             try {
                 val galaxyResult = kotlinx.coroutines.runBlocking {
@@ -273,6 +285,10 @@ data class RegistrySlices(
                         .flatMap { it.facilities }
                         .map { it.id }
                         .toSet()
+                    stationIds = galaxy.systems.values
+                        .flatMap { it.stations }
+                        .map { it.stationId }
+                        .toSet()
                 }
             } catch (e: Exception) {
                 System.err.println("Warning: galaxy load for snapshot failed: ${e.message}")
@@ -285,6 +301,7 @@ data class RegistrySlices(
                 factionIds = faction.ids(),
                 blueprintIds = blueprint.all().map { it.id }.toSet(),
                 dialogueIds = dialogue.all().map { it.id }.toSet(),
+                stationIds = stationIds,
             )
         }
 
@@ -298,6 +315,7 @@ data class RegistrySlices(
             activity: ActivityRegistry,
             contentRoot: java.nio.file.Path,
             assetsRoot: java.nio.file.Path,
+            imageIds: Set<String>,
         ) {
             val allIssues = mutableListOf<org.oncraft.content.validator.ValidationIssue>()
 
@@ -348,6 +366,21 @@ data class RegistrySlices(
                 }
             } catch (e: Exception) {
                 System.err.println("Warning: MechanicsValidator failed: ${e.message}")
+            }
+
+            // ACTIVITY: ссылки шагов на каталог картинок и на системы/facility.
+            // До этого Step.imageId проверялся только документацией, а опечатка
+            // доходила до игрока как placeholder «Нет в каталоге».
+            try {
+                allIssues += ActivityReferenceValidator.validate(
+                    activities = activity.all(),
+                    knownImageIds = imageIds,
+                    knownSystemIds = snapshot.systemIds,
+                    knownFacilityIds = snapshot.facilityIds,
+                    knownStationIds = snapshot.stationIds,
+                )
+            } catch (e: Exception) {
+                System.err.println("Warning: ActivityReferenceValidator failed: ${e.message}")
             }
 
             val errors = allIssues.filter { it.severity == Severity.ERROR }

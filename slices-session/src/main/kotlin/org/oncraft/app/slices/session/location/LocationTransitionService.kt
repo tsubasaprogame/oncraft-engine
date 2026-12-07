@@ -26,10 +26,10 @@ class LocationTransitionService(
         transitionMutex.withLock { takeoffLocked() }
 
     suspend fun enterFacility(facilityId: String): Result<Facility> =
-        transitionMutex.withLock { galaxy.enterFacility(facilityId) }
+        transitionMutex.withLock { galaxy.enterFacility(facilityId, currentSessionTick()) }
 
     suspend fun leaveFacility(): Result<GalaxyState> =
-        transitionMutex.withLock { galaxy.exitFacility() }
+        transitionMutex.withLock { galaxy.exitFacility(currentSessionTick()) }
 
     private suspend fun planLocked(targetId: String): Result<LandingPlan> {
         val state = when (val current = currentSpace()) {
@@ -96,7 +96,7 @@ class LocationTransitionService(
             }
             is Result.Success -> Unit
         }
-        val landed = when (val result = galaxy.land(targetId)) {
+        val landed = when (val result = galaxy.land(targetId, session.gameTime.tick)) {
             is Result.Failure -> {
                 session.cancelLanding()
                 return result
@@ -119,12 +119,23 @@ class LocationTransitionService(
         }
         val session = sessionLoader(state.currentSystemId)
             ?: return failure("No flight session for system ${state.currentSystemId}")
-        val space = when (val result = galaxy.takeOff()) {
+        val space = when (val result = galaxy.takeOff(session.gameTime.tick)) {
             is Result.Failure -> return result
             is Result.Success -> result.value
         }
         session.advanceTime(GameTime.SECONDS_PER_HOUR.toDouble())
         return Result.Success(space)
+    }
+
+    /**
+     * Тик активной системы. Нужен событиям входа/выхода из заведения:
+     * у [GalaxyEngineAPI.enterFacility]/[GalaxyEngineAPI.exitFacility]
+     * нет собственного состояния тика. Если сессии нет (ошибка/загрузка),
+     * остаётся 0 — метка детерминирована, а событие в этом случае не публикуется.
+     */
+    private suspend fun currentSessionTick(): Long {
+        val state = (galaxy.current() as? Result.Success)?.value ?: return 0L
+        return sessionLoader(state.currentSystemId)?.gameTime?.tick ?: 0L
     }
 
     private suspend fun currentSpace(): Result<GalaxyState> {

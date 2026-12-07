@@ -148,7 +148,7 @@ internal fun MarketHost(
         sellables = sellables,
         onBuy = { id, q ->
             scope.launch {
-                val r = root.session.marketSlices.buy(marketId, id, q)
+                val r = root.session.marketSlices.buy(marketId, id, q, root.session.currentTick())
                 if (r !is BuyResult.Success) {
                     System.err.println("[Market] buy failed: $r")
                 }
@@ -156,7 +156,7 @@ internal fun MarketHost(
         },
         onSell = { id, q ->
             scope.launch {
-                val r = root.session.marketSlices.sell(marketId, id, q)
+                val r = root.session.marketSlices.sell(marketId, id, q, root.session.currentTick())
                 if (r !is SellResult.Success) {
                     System.err.println("[Market] sell failed: $r")
                 }

@@ -81,6 +81,29 @@ class ImageManifestWiringTest {
     }
 
     @Test
+    fun `RegistrySlices validates activity references against loaded ids`() {
+        val source = readSource(
+            "slices-registry/src/main/kotlin/org/oncraft/app/slices/registry/RegistrySlices.kt",
+        )
+        assertTrue(
+            source.contains("ActivityReferenceValidator.validate("),
+            "RegistrySlices must call ActivityReferenceValidator",
+        )
+        assertTrue(
+            source.contains("imageManifest.ids()"),
+            "image ids must come from the already loaded manifest",
+        )
+        assertTrue(
+            source.contains("knownSystemIds = snapshot.systemIds"),
+            "system ids must come from ContentSnapshot",
+        )
+        assertTrue(
+            source.contains("knownFacilityIds = snapshot.facilityIds"),
+            "facility ids must come from ContentSnapshot",
+        )
+    }
+
+    @Test
     fun `real manifest has at least one folder per quest`() {
         val base = projectRoot().resolve("content/images")
         val source = FileImageManifestSource(base)
