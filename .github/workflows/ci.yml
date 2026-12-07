@@ -43,6 +43,8 @@ jobs:
           workspaces: render-client-rs
       - name: Test
         run: cargo test --manifest-path render-client-rs/Cargo.toml
+      - name: Clippy (core and protocol)
+        run: cargo clippy --manifest-path render-client-rs/Cargo.toml -p oncraft-client-core -p oncraft-protocol --all-targets -- -D warnings
       - name: Format
         run: cargo fmt --manifest-path render-client-rs/Cargo.toml --all -- --check
 
