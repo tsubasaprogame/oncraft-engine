@@ -74,4 +74,17 @@ ui-desktop-log.txt
 # Isolated agent workspaces
 .worktrees/
 
+# Rust render client build output and local caches
+render-client-rs/target/
+render-client-rs/pkg*/
+render-client-rs/web-shell/dist/
+render-client-rs/node_modules/
+**/__pycache__/
+*.pyc
+
+# Local diagnostics and sandbox runs
+sandbox/results/
+probe-result.txt
+
+# Leftover filter-branch metadata (removed from the tree, never re-add)
 .git-rewrite/
