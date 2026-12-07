@@ -13,10 +13,15 @@
 // and the colour-only result is unchanged.
 //
 // Lighting is deliberately simple: the same directional light and ambient
-// colour as the PBR frame plus a small roughness-driven specular lobe. There is
-// no shadow map, IBL or SSAO sampling here. Output is linear radiance; the
-// default `Rgba8UnormSrgb` target encodes it, while the opt-in HDR path writes
-// `Rgba16Float` and lets the existing tonemap handle it.
+// colour as the PBR frame plus a small roughness-driven specular lobe. Opt-in
+// cascaded self-shadows live in group 1: four camera-relative light
+// view-projections, view-space splits, a forward axis, texel size, receiver
+// bias and the active cascade count. Group 1 is always bound; the unshadowed
+// path uses a 1x1x1 fallback with cascade count 0 and keeps the original
+// arithmetic byte-for-byte. Only direct light is attenuated; ambient stays
+// unshadowed. There is no IBL or SSAO sampling here. Output is linear radiance;
+// the default `Rgba8UnormSrgb` target encodes it, while the opt-in HDR path
+// writes `Rgba16Float` and lets the existing tonemap handle it.
 
 struct TerrainUniforms {
     view_proj: mat4x4<f32>,
@@ -41,6 +46,23 @@ var<uniform> terrain: TerrainUniforms;
 var terrain_albedo: texture_2d_array<f32>;
 @group(0) @binding(2)
 var terrain_albedo_sampler: sampler;
+
+// Terrain self-shadow cascade data. The layout matches `TerrainShadowUniform`:
+// four light view-projection matrices, one split vec4, the camera-relative
+// forward axis, then `(texel_uv, depth_bias, reserved, cascade_count)`.
+struct TerrainShadowUniforms {
+    light_view_proj: array<mat4x4<f32>, 4>,
+    cascade_splits: vec4<f32>,
+    forward: vec4<f32>,
+    params: vec4<f32>,
+};
+
+@group(1) @binding(0)
+var<uniform> terrain_shadow: TerrainShadowUniforms;
+@group(1) @binding(1)
+var terrain_shadow_map: texture_depth_2d_array;
+@group(1) @binding(2)
+var terrain_shadow_sampler: sampler_comparison;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -68,6 +90,74 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.splat = max(input.splat, vec4<f32>(0.0));
     output.relative_position = relative_position;
     return output;
+}
+
+/// Cascade whose far split is the first one beyond `view_depth`.
+///
+/// Returns -1 when sampling is disabled (`count == 0`), the fragment is behind
+/// the camera, or it lies beyond the last split. Unused uniform slots repeat the
+/// final split, so the loop stays bounded by the same four entries as PBR.
+fn shadow_cascade(view_depth: f32) -> i32 {
+    let count = i32(terrain_shadow.params.w);
+    if (count <= 0) {
+        return -1;
+    }
+    if (view_depth < 0.0 || view_depth > terrain_shadow.cascade_splits[count - 1]) {
+        return -1;
+    }
+    for (var i = 0; i < 4; i = i + 1) {
+        if (i < count && view_depth < terrain_shadow.cascade_splits[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/// 3x3 comparison PCF at one camera-relative position.
+///
+/// The light matrix was built with the eye at the origin, so the same relative
+/// position used by the colour shader is the correct input here. A point
+/// outside the cascade is fully lit so the map edge never darkens the frame.
+fn shadow_visibility(relative_position: vec3<f32>, n_dot_l: f32) -> f32 {
+    let count = i32(terrain_shadow.params.w);
+    if (count <= 0) {
+        return 1.0;
+    }
+    let view_depth = dot(relative_position, terrain_shadow.forward.xyz);
+    let cascade = shadow_cascade(view_depth);
+    if (cascade < 0) {
+        return 1.0;
+    }
+    let light_clip = terrain_shadow.light_view_proj[cascade] * vec4<f32>(relative_position, 1.0);
+    if (light_clip.w <= 1e-6) {
+        return 1.0;
+    }
+    let ndc = light_clip.xyz / light_clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return 1.0;
+    }
+    if (ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    let texel = terrain_shadow.params.x;
+    let slope = clamp(1.0 - n_dot_l, 0.0, 1.0);
+    let bias = terrain_shadow.params.y * (1.0 + 2.0 * slope);
+    let reference = ndc.z - bias;
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            sum = sum + textureSampleCompare(
+                terrain_shadow_map,
+                terrain_shadow_sampler,
+                uv + offset,
+                cascade,
+                reference,
+            );
+        }
+    }
+    return sum / 9.0;
 }
 
 @fragment
@@ -106,7 +196,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     let light = normalize(terrain.light_direction.xyz);
     let n_dot_l = max(dot(normal, light), 0.0);
-    let direct = albedo * terrain.light_color.rgb * n_dot_l;
+    var direct = albedo * terrain.light_color.rgb * n_dot_l;
     let ambient = albedo * terrain.ambient.rgb;
 
     // Camera-relative positions put the eye at the origin. A small Blinn
@@ -122,9 +212,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let gloss = 1.0 - clamp(terrain.params.x, 0.04, 1.0);
     let specular_power = 8.0 + 56.0 * gloss;
     let specular_strength = (0.015 + 0.035 * gloss) * n_dot_l;
-    let specular = terrain.light_color.rgb
+    var specular = terrain.light_color.rgb
         * pow(max(dot(normal, half_vector), 0.0), specular_power)
         * specular_strength;
+
+    // Only direct light is attenuated. Ambient stays unshadowed, matching the
+    // PBR shader. The disabled branch is exactly the old expression, so frames
+    // without shadows stay pixel-identical.
+    if (terrain_shadow.params.w > 0.0) {
+        let visibility = shadow_visibility(input.relative_position, n_dot_l);
+        direct = direct * visibility;
+        specular = specular * visibility;
+    }
 
     // Subtle slope/height shaping: steeper faces darken a little, high ground
     // picks up a faint uplift. This is not a second lighting model and does

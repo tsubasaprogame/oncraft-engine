@@ -672,6 +672,23 @@ impl WgpuRenderer {
         self.terrain.textures_bound()
     }
 
+    /// Active cascades for the last prepared terrain frame; `0` when terrain
+    /// self-shadows are off, empty, or invalid.
+    pub fn terrain_shadow_cascades(&self) -> u32 {
+        self.terrain.shadow_cascades()
+    }
+
+    /// Whether the full terrain shadow map has been allocated. Default terrain
+    /// frames never allocate it.
+    pub fn terrain_shadow_map_allocated(&self) -> bool {
+        self.terrain.shadow_map_allocated()
+    }
+
+    /// Number of full terrain shadow-map allocations since renderer creation.
+    pub fn terrain_shadow_map_allocations(&self) -> u64 {
+        self.terrain.shadow_map_allocations()
+    }
+
     /// Drop cached terrain meshes and remembered LODs. Call this after
     /// replacing the heightmap or terrain configuration.
     pub fn clear_terrain_cache(&mut self) {

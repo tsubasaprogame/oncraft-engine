@@ -19,7 +19,8 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    HdrPostSettings, NativeBackend, RendererOptions, TerrainFrame, TerrainTextures, WgpuRenderer,
+    CsmSettings, DirectionalLight, HdrPostSettings, NativeBackend, RendererOptions, TerrainFrame,
+    TerrainTextures, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -406,5 +407,268 @@ fn terrain_is_visible_precise_at_16_km_and_hdr_is_readable() {
     assert_eq!(
         baseline, final_default,
         "the default path must stay identical after terrain frames"
+    );
+}
+
+fn ridge_terrain() -> Terrain {
+    let mut config = TerrainConfig::new(4096.0, 16, 16, 150.0, 3).unwrap();
+    config.base_segments = 4;
+    // A 300 m wide ridge runs along Z with ripples so the grazing sun produces
+    // a long, visible shadow on its west slope.
+    let heightmap = Heightmap::from_fn(129, 129, |x, z| {
+        let distance = (x as f32 - 64.0) / 10.0;
+        let ridge = (-distance * distance).exp();
+        let ripple = 0.012 * ((x as f32 * 0.7).sin() + (z as f32 * 0.31).cos());
+        (0.28 + 0.55 * ridge + ripple).clamp(0.0, 1.0)
+    })
+    .unwrap();
+    Terrain::new(config, heightmap).unwrap()
+}
+
+/// Opt-in terrain self-shadows: a ridge under a grazing sun must darken its
+/// west slope, empty/disabled frames must stay pixel-identical, and the HDR,
+/// camera-relative precision and mesh-cache guarantees must survive.
+#[test]
+#[ignore]
+fn terrain_self_shadows_are_visible_and_keep_the_default_path_identical() {
+    let mut renderer = WgpuRenderer::new_headless(
+        RendererOptions {
+            requested_backend: NativeBackend::Vulkan,
+            model_dir: None,
+            sky_dir: None,
+            ..RendererOptions::default()
+        },
+        WIDTH,
+        HEIGHT,
+    )
+    .expect("Vulkan headless renderer");
+
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let total = (WIDTH * HEIGHT) as usize;
+
+    renderer.render(&prepared, &view).expect("baseline frame");
+    let baseline = renderer.read_offscreen_rgba().expect("baseline readback").2;
+
+    let terrain = ridge_terrain();
+    let camera_world = Vec3::new(-850.0, 300.0, 350.0);
+    let target_world = Vec3::new(0.0, 60.0, 0.0);
+    let view_proj = relative_view(target_world - camera_world);
+    let base_frame = TerrainFrame::new(
+        &terrain,
+        [
+            f64::from(camera_world.x),
+            f64::from(camera_world.y),
+            f64::from(camera_world.z),
+        ],
+        view_proj,
+        LodCamera::new(camera_world),
+    )
+    .with_max_chunks(256)
+    .with_light(DirectionalLight {
+        // Light comes from +X at ~16 degrees above the horizon: a grazing sun
+        // that throws the ridge shadow onto the side facing the camera.
+        direction: [1.0, 0.28, 0.12],
+        color: [1.0, 0.97, 0.92],
+        intensity: 3.2,
+        ambient: [0.06, 0.07, 0.08],
+    });
+    let shadowed = base_frame.clone().with_shadows(CsmSettings::default());
+    assert!(base_frame.shadows.is_none());
+    assert_eq!(4, shadowed.shadow_csm_frame().unwrap().cascade_count);
+
+    // Empty terrain with shadows enabled selects the graph variant but opens
+    // no pass and must leave every pixel untouched.
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed.clone().empty())
+        .expect("empty shadowed terrain frame");
+    let empty = renderer
+        .read_offscreen_rgba()
+        .expect("empty shadowed readback")
+        .2;
+    assert_eq!(
+        baseline, empty,
+        "an empty terrain frame with shadows must not change a single pixel"
+    );
+
+    // Unshadowed and shadowed ridge, same light and camera.
+    renderer
+        .render_with_terrain(&prepared, &view, &base_frame)
+        .expect("unshadowed ridge frame");
+    let unshadowed = renderer
+        .read_offscreen_rgba()
+        .expect("unshadowed ridge readback")
+        .2;
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed)
+        .expect("shadowed ridge frame");
+    let with_shadows = renderer
+        .read_offscreen_rgba()
+        .expect("shadowed ridge readback")
+        .2;
+    let shadow_changed = changed_pixels(&unshadowed, &with_shadows, 8);
+    println!("terrain self-shadow changed pixels: {shadow_changed}/{total}");
+    assert!(
+        shadow_changed > 500,
+        "the ridge shadow must be visible; changed {shadow_changed} pixels"
+    );
+    assert!(
+        shadow_changed < total / 2,
+        "terrain shadows must stay local; changed {shadow_changed}/{total}"
+    );
+
+    // On the pixels that changed, the shadowed image must be darker: count
+    // per-pixel luminance changes and compare the means of the changed set.
+    let (mut darker, mut lighter, mut before_sum, mut after_sum) = (0usize, 0usize, 0f64, 0f64);
+    for (left, right) in unshadowed
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(with_shadows.as_chunks::<4>().0)
+    {
+        let difference = (0..3)
+            .map(|channel| (i32::from(left[channel]) - i32::from(right[channel])).abs())
+            .sum::<i32>();
+        if difference <= 8 {
+            continue;
+        }
+        let before =
+            0.2126 * f64::from(left[0]) + 0.7152 * f64::from(left[1]) + 0.0722 * f64::from(left[2]);
+        let after = 0.2126 * f64::from(right[0])
+            + 0.7152 * f64::from(right[1])
+            + 0.0722 * f64::from(right[2]);
+        before_sum += before;
+        after_sum += after;
+        if after + 1.0 < before {
+            darker += 1;
+        } else if before + 1.0 < after {
+            lighter += 1;
+        }
+    }
+    println!(
+        "shadow pixels darker: {darker}, lighter: {lighter}, mean before/after: {:.2}/{:.2}",
+        before_sum / shadow_changed.max(1) as f64,
+        after_sum / shadow_changed.max(1) as f64
+    );
+    assert!(darker > 300, "the shadowed side must darken: {darker}");
+    assert!(
+        darker > lighter * 2,
+        "shadow pixels must mostly darken: {darker} darker vs {lighter} lighter"
+    );
+    assert!(
+        after_sum < before_sum,
+        "the changed set must be darker with shadows"
+    );
+
+    // HDR path uses the same shadow group and must stay readable.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &shadowed, HdrPostSettings::default())
+        .expect("HDR shadowed ridge frame");
+    let hdr = renderer
+        .read_offscreen_rgba()
+        .expect("HDR shadow readback")
+        .2;
+    let non_black = non_black_pixels(&hdr);
+    let blown_out = blown_out_pixels(&hdr);
+    println!("HDR shadowed terrain non-black: {non_black}/{total}, blown out: {blown_out}");
+    assert!(
+        non_black > total / 4,
+        "HDR shadowed terrain must not be black: {non_black}/{total}"
+    );
+    assert!(
+        blown_out < total / 4,
+        "HDR shadowed terrain must not be blown out: {blown_out}"
+    );
+
+    // Camera-relative 16 km precision with shadows enabled: identical relative
+    // view from two chunk-aligned cameras must rasterise identically.
+    let large = flat_large_terrain();
+    let direction = Vec3::new(-1.0, -0.28, 0.0);
+    let precision_view = relative_view(direction);
+    let render_precise = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 300.0, 0.0);
+        let frame = TerrainFrame::new(
+            &large,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            precision_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_chunks(128)
+        .with_shadows(CsmSettings::default());
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("precision shadowed terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("precision shadowed readback")
+            .2
+    };
+    let near_camera = render_precise(&mut renderer, -256.0);
+    let far_camera = render_precise(&mut renderer, 15_616.0);
+    let precision_changed = changed_pixels(&near_camera, &far_camera, 2);
+    println!("camera-relative 16 km with shadows changed pixels: {precision_changed}");
+    assert!(
+        precision_changed <= 16,
+        "camera-relative shadows must not jitter at 15.9 km, changed {precision_changed}"
+    );
+
+    // Camera movement must still reuse cached chunk meshes when shadows are on.
+    renderer.clear_terrain_cache();
+    let builds_before = renderer.terrain_mesh_builds();
+    let cache_view = relative_view(Vec3::new(0.2, -1.0, 0.2));
+    let render_moved = |renderer: &mut WgpuRenderer, camera_x: f32| {
+        let camera = Vec3::new(camera_x, 500.0, camera_x);
+        let frame = TerrainFrame::new(
+            &terrain,
+            [
+                f64::from(camera.x),
+                f64::from(camera.y),
+                f64::from(camera.z),
+            ],
+            cache_view,
+            LodCamera::new(camera),
+        )
+        .without_frustum()
+        .with_max_lod(0)
+        .with_max_chunks(1)
+        .with_shadows(CsmSettings::default());
+        renderer
+            .render_with_terrain(&prepared, &view, &frame)
+            .expect("moved shadowed terrain frame");
+        renderer
+            .read_offscreen_rgba()
+            .expect("moved shadowed readback")
+            .2
+    };
+    let _ = render_moved(&mut renderer, 40.0);
+    let builds_after_first = renderer.terrain_mesh_builds();
+    let _ = render_moved(&mut renderer, 80.0);
+    let builds_after_second = renderer.terrain_mesh_builds();
+    assert_eq!(
+        builds_before + 1,
+        builds_after_first,
+        "the first moved shadowed frame uploads exactly one chunk mesh"
+    );
+    assert_eq!(
+        builds_after_first, builds_after_second,
+        "camera movement must reuse the cached chunk mesh with shadows enabled"
+    );
+
+    // The default path after terrain + HDR + shadows stays byte-identical.
+    renderer
+        .render(&prepared, &view)
+        .expect("final default frame");
+    let final_default = renderer
+        .read_offscreen_rgba()
+        .expect("final default readback")
+        .2;
+    assert_eq!(
+        baseline, final_default,
+        "the default path must stay identical after shadowed terrain frames"
     );
 }

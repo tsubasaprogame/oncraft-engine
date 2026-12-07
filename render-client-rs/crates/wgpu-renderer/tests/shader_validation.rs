@@ -93,6 +93,12 @@ const SHADERS: &[(&str, &str, Kind)] = &[
         Kind::VertexOnly,
     ),
     (
+        // Depth-only terrain self-shadow pass: terrain vertex/instance layouts.
+        "shadow_terrain",
+        include_str!("../src/shaders/shadow_terrain.wgsl"),
+        Kind::VertexOnly,
+    ),
+    (
         "tonemap",
         include_str!("../src/shaders/tonemap.wgsl"),
         Kind::Fullscreen,

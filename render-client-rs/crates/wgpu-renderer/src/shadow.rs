@@ -83,7 +83,10 @@ impl Default for CsmSettings {
 }
 
 impl CsmSettings {
-    fn sanitized(self) -> Self {
+    /// Clamp every field into the range the GPU resources and shader support.
+    /// Reused by other shadow consumers (terrain) so they allocate exactly the
+    /// map the [`CsmFrame`] math uses.
+    pub fn sanitized(self) -> Self {
         let cascade_count = self.cascade_count.clamp(1, CASCADE_COUNT as u32);
         let resolution = self.resolution.clamp(16, 8192);
         let lambda = if self.lambda.is_finite() {

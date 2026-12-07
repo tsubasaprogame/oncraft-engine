@@ -1,9 +1,10 @@
 # GPU terrain: чанки, LOD и camera-relative метры
 
-Дата: 2026-12-07. Статус: первый GPU-срез terrain и tiling splat-текстуры
-реализованы в `wgpu-renderer`. Документ фиксирует координатную схему, кэш и
-границы; общий план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md),
-единицы мира — [WORLD-UNITS.md](WORLD-UNITS.md).
+Дата: 2026-12-08. Статус: первый GPU-срез terrain, tiling splat-текстуры и
+opt-in каскадные self-тени реализованы в `wgpu-renderer`. Документ фиксирует
+координатную схему, кэш и границы; общий план —
+[RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
+[WORLD-UNITS.md](WORLD-UNITS.md).
 
 ## 1. Координатная схема
 
@@ -41,6 +42,11 @@ let frame = TerrainFrame::new(
 .with_material(material)
 .with_textures(&textures)      // без вызова — прежний colour-only путь
 .with_light(light)             // тот же DirectionalLight, что у PBR
+.with_shadows(CsmSettings::default()) // opt-in; без вызова теней нет
+.with_shadow_camera(TerrainShadowCamera {
+    far: 8_000.0,              // near/far/forward каскадов
+    ..TerrainShadowCamera::from_view_proj(view_proj)
+})
 .with_max_chunks(128);
 
 renderer.render_with_terrain(&prepared, &view, &frame)?;
@@ -58,7 +64,14 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
   детерминированный процедурный `default()`.
 - `TerrainFrame`: terrain, camera origin, view-proj, LOD-камера, свет,
   материал, optional `TerrainTextures`, `max_lod`, `max_chunks`, optional
-  `TerrainFrustum`. `with_textures`/`without_textures` переключают путь.
+  `TerrainFrustum`, optional `CsmSettings` теней и `TerrainShadowCamera`.
+  `with_textures`/`without_textures` переключают путь; `with_shadows` включает
+  каскадные self-тени, `without_shadows` возвращает fallback без сэмплинга.
+- `TerrainShadowCamera { forward, aspect, near, far }` задаёт вход для
+  `CsmFrame::compute`. `TerrainFrame::new` выводит `forward`/`aspect` из
+  обратной camera-relative view-proj, а near/far берёт из
+  `CAMERA_NEAR`/`CAMERA_FAR` client-core. Eye всегда `Vec3::ZERO`: позиции
+  вершин camera-relative. Невалидные значения отключают тени, а не дают NaN.
 - `empty()` отключает draws, не меняя кадр; `without_frustum()` отключает
   CPU-куллинг для тестов/отладки.
 - `clear_terrain_cache()` нужен только при смене heightmap/конфигурации, не при
@@ -73,10 +86,14 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
 
 - `terrain` пишет color и depth, поэтому последующие проходы видят рельеф в
   depth-буфере.
+- Если у кадра включены self-тени, узел `terrain` сначала кодирует depth-only
+  проходы в каждый активный каскад собственной shadow-карты, затем основной
+  color-pass. Это внутренние проходы узла, отдельного узла графа нет.
 - Дефолтный граф без terrain не содержит узла `terrain`; старые методы
   рендерера не меняются.
 - Пустой `TerrainFrame` выбирает terrain-вариант графа, но не открывает pass;
-  пиксели идентичны кадру без terrain.
+  пиксели идентичны кадру без terrain. Пустой кадр с включёнными тенями также
+  не аллоцирует shadow-карту и не открывает shadow-pass.
 
 ## 4. LOD, куллинг и кэш
 
@@ -106,19 +123,46 @@ binding 1 — `texture_2d_array<f32>` из четырёх albedo-слоёв, bin
 colour-only формула. Выход линейный: sRGB-цель кодирует его сама, HDR-путь
 пишет в `Rgba16Float` и идёт через ACES.
 
+## 5.1 Self-тени terrain
+
+- Group 1 (layout неизменен между кадрами): binding 0 — uniform с четырьмя
+  camera-relative light view-proj, splits, forward и
+  `(texel_uv, bias, reserved, cascade_count)`; binding 1 —
+  `texture_depth_2d_array`; binding 2 — comparison sampler.
+- Каскады считает существующий `CsmFrame::compute(Vec3::ZERO, forward, light,
+  aspect, near, far, settings)`: practical splits, bounding sphere слайса и
+  texel-snap не дублируются. Разрешение по умолчанию 2048², 4 слоя
+  `Depth32Float`, аллокация ленивая — на первом непустом кадре с тенями.
+- `shadow_terrain.wgsl` — depth-only pipeline на существующих terrain
+  vertex/instance layouts; `cull_mode: None`, потому что heightfield
+  односторонний. Acne снимают slope-scaled pipeline bias (constant 2,
+  slope 2.0) и receiver compare bias `CsmFrame::depth_bias` в шейдере.
+- В color-шейдере cascade выбирается по
+  `dot(relative_position, forward)`, затем 3×3 comparison PCF. Затухает только
+  direct+specular; ambient не затеняется. За последним split, вне UV или при
+  `cascade_count = 0` visibility = 1.
+- Без теней bind-ится fallback `1×1×1` depth array + comparison sampler и
+  `cascade_count = 0`; pipeline layout не меняется, старая арифметика
+  сохраняется. Полная shadow-карта в этом случае не создаётся.
+
 Пока нет:
 
 - normal maps и PBR-каналов (roughness/AO/metalness) для terrain;
-- CSM-теней и IBL для terrain (terrain не пишет в shadow map и не сэмплит IBL);
+- IBL для terrain и перехода на общую PBR-формулу;
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
-- растительности и воды.
+- растительности и воды;
+- теней от объектов вне выбранных terrain-чанков: карта пишет только текущий
+  draw list. Для каскада дальнего плана это осознанное ограничение среза;
+- общей shadow-карты с PBR CSM: корабли/объекты не отбрасывают тень на terrain
+  и наоборот. Это унификация следующего среза, не второй directional light.
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: 183 unit-теста и все интеграционные,
-  включая layout'ы, LOD-план, бюджет, frustum, camera-relative математику,
-  мип-цепи и id-кэш текстур.
+- `cargo test -p oncraft-wgpu-renderer`: unit-тесты (188 в lib) и
+  интеграционные, включая layout'ы, LOD-план, бюджет, frustum, camera-relative
+  математику, мип-цепи и id-кэш текстур, uniform/group-1 layout теней,
+  `CsmFrame`-интеграцию и NOOP-конструирование shadow pipeline.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
   - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
@@ -132,10 +176,20 @@ colour-only формула. Выход линейный: sRGB-цель коди�
   - движение камеры на 40 м переиспользует кэш-меш (0 новых сборок) и меняет
     75 144 пикселя через instance translation;
   - дефолтный sRGB-путь после terrain/HDR побайтово идентичен.
+- `terrain_gpu_probe::terrain_self_shadows...` (Vulkan, `--ignored`):
+  - ridge под скользящим солнцем: self-тени меняют 2 409 / 307 200 пикселей,
+    все 2 409 темнее (средняя яркость 80.34 → 70.17);
+  - пустой terrain с включёнными тенями — 0 отличий от baseline;
+  - HDR с тенями: 307 169 / 307 200 непустых, 0 пересвеченных;
+  - camera-relative 16 км с тенями — 0 изменённых пикселей;
+  - движение камеры с тенями переиспользует кэш-меш (0 новых сборок);
+  - дефолтный кадр после shadowed terrain/HDR побайтово идентичен baseline.
 
 ## 7. Следующий шаг
 
-Провести terrain через общий CSM/PBR-путь: сэмплировать существующий shadow
-map и IBL, переиспользовать PBR-освещение вместо отдельной упрощённой модели.
-После этого — normal maps (нужен tangent basis в вершинном формате) и только
-затем vegetation instancing на том же chunk/LOD-потоке.
+Terrain уже пишет и сэмплит собственные CSM-тени, но освещение остаётся
+упрощённым. Следующий срез — провести terrain через общий PBR/IBL-путь:
+сэмплировать существующий IBL (SH + prefiltered cubemap) и переиспользовать
+PBR-освещение вместо отдельной модели. После этого — normal maps (нужен tangent
+basis в вершинном формате) и только затем vegetation instancing на том же
+chunk/LOD-потоке.

@@ -9,7 +9,8 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    HdrPostSettings, RendererOptions, TerrainFrame, TerrainTextures, WgpuRenderer,
+    CsmSettings, HdrPostSettings, RendererOptions, TerrainFrame, TerrainShadowCamera,
+    TerrainTextures, WgpuRenderer,
 };
 
 const WIDTH: u32 = 320;
@@ -103,6 +104,88 @@ fn noop_renderer_constructs_terrain_pipelines_and_reuses_cached_meshes() {
         .expect("terrain frame after cache clear");
     assert_eq!(16, renderer.terrain_draw_count());
     assert_eq!(36, renderer.terrain_mesh_builds());
+}
+
+#[test]
+fn noop_terrain_self_shadows_allocate_lazily_and_only_when_enabled() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with terrain shadow pipeline layout");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+
+    // Default frames carry no shadow settings: no map, no cascades.
+    let plain = frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4);
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("unshadowed terrain frame");
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+    assert!(!renderer.terrain_shadow_map_allocated());
+    assert_eq!(0, renderer.terrain_shadow_map_allocations());
+
+    // First shadowed non-empty frame creates the depth array and its pass
+    // pipeline; all four cascades are active.
+    let shadowed = plain.clone().with_shadows(CsmSettings::default());
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed)
+        .expect("shadowed terrain frame");
+    assert_eq!(4, renderer.terrain_shadow_cascades());
+    assert!(renderer.terrain_shadow_map_allocated());
+    assert_eq!(1, renderer.terrain_shadow_map_allocations());
+
+    // Stable settings reuse the same map.
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed)
+        .expect("cached shadowed terrain frame");
+    assert_eq!(1, renderer.terrain_shadow_map_allocations());
+
+    // An empty frame with shadows enabled opens no pass and reports no active
+    // cascades, but the already allocated map stays cached for a later frame.
+    renderer
+        .render_with_terrain(&prepared, &view, &shadowed.clone().empty())
+        .expect("empty shadowed terrain frame");
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+    assert_eq!(1, renderer.terrain_shadow_map_allocations());
+
+    // Invalid camera input disables cascades instead of allocating/NaN.
+    let invalid = plain
+        .clone()
+        .with_shadows(CsmSettings::default())
+        .with_shadow_camera(TerrainShadowCamera {
+            forward: Vec3::NAN,
+            ..TerrainShadowCamera::default()
+        });
+    renderer
+        .render_with_terrain(&prepared, &view, &invalid)
+        .expect("invalid shadow camera frame");
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+
+    // Toggling shadows off keeps the map but disables the pass.
+    renderer
+        .render_with_terrain(&prepared, &view, &plain)
+        .expect("shadows disabled again");
+    assert_eq!(0, renderer.terrain_shadow_cascades());
+    assert!(renderer.terrain_shadow_map_allocated());
+
+    // A different resolution rebuilds once.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &plain.clone().with_shadows(CsmSettings {
+                resolution: 512,
+                ..CsmSettings::default()
+            }),
+        )
+        .expect("resized shadow map");
+    assert_eq!(2, renderer.terrain_shadow_map_allocations());
+
+    // HDR shares the same prepared cascades and shadow group.
+    renderer
+        .render_with_terrain_hdr(&prepared, &view, &shadowed, HdrPostSettings::default())
+        .expect("HDR shadowed terrain frame");
+    assert_eq!(4, renderer.terrain_shadow_cascades());
 }
 
 #[test]

@@ -89,8 +89,9 @@ pub use ssao::{
 pub use terrain_render::{
     camera_relative_position, pack_terrain_vertices, TerrainCacheKey, TerrainDrawPlan,
     TerrainFrame, TerrainFrameError, TerrainFrameUniform, TerrainFrustum, TerrainLodState,
-    TerrainMaterial, TerrainRenderError, TerrainVertex, DEFAULT_MAX_TERRAIN_CHUNKS,
-    DEFAULT_TERRAIN_CACHE_MESHES, TERRAIN_VERTEX_BYTES,
+    TerrainMaterial, TerrainRenderError, TerrainShadowCamera, TerrainShadowUniform, TerrainVertex,
+    DEFAULT_MAX_TERRAIN_CHUNKS, DEFAULT_TERRAIN_CACHE_MESHES, TERRAIN_INSTANCE_BYTES,
+    TERRAIN_VERTEX_BYTES,
 };
 pub use terrain_texture::{
     TerrainTextureError, TerrainTextureMip, TerrainTextures, DEFAULT_TERRAIN_TEXTURE_SIZE,

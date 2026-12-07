@@ -4,8 +4,9 @@
 //! chunks and draws them with one directional light, an ambient term and four
 //! splat base colours. An optional [`TerrainTextures`] material adds four
 //! tiling albedo layers sampled through one `texture_2d_array`; without it the
-//! original colour-only path is used unchanged. There are no normal maps,
-//! CSM/IBL/SSAO sampling and no vegetation/water yet; those are later slices.
+//! original colour-only path is used unchanged. There are no normal maps, IBL
+//! or SSAO sampling and no vegetation/water yet; those are later slices. Terrain
+//! self-shadows are opt-in through [`TerrainFrame::with_shadows`].
 //!
 //! ## Camera-relative meters
 //!
@@ -62,6 +63,31 @@
 //! should pass the same light to both frames. The defaults match
 //! [`DirectionalLight::default`], so a caller that does not care sees the same
 //! sun in both passes.
+//!
+//! ## Opt-in self-shadows
+//!
+//! [`TerrainFrame::shadows`] is `None` by default. A frame that never calls
+//! [`TerrainFrame::with_shadows`] allocates no full shadow map and keeps the
+//! original colour arithmetic (only the tiny group-1 fallback exists). When enabled, the renderer lazily builds a four-layer
+//! `Depth32Float` array (2048² by default), renders the selected chunk draws
+//! into each active cascade with [`CsmFrame::compute`] at eye `Vec3::ZERO`, and
+//! binds group 1 to the main terrain pipeline. Group 1 contains the four light
+//! view-projections, cascade splits, camera forward, texel size, receiver bias
+//! and active cascade count plus the comparison sampler and depth array. The
+//! unshadowed path binds a `1x1x1` fallback depth array with cascade count `0`,
+//! so the pipeline layout never changes and the shader returns visibility `1`
+//! without touching the shadow map.
+//!
+//! Light matrices are camera-relative just like the vertices: the eye is the
+//! origin, the chunk-local position plus the per-draw instance translation is
+//! the only input. Shadow maps therefore inherit the same 16 km camera-relative
+//! precision as the colour pass.
+//!
+//! The depth pass uses `cull_mode: None` because a heightfield is a single-sided
+//! sheet; front-face culling (used for closed PBR meshes) would discard half of a
+//! slope depending on its winding. Acne is handled by a constant plus
+//! slope-scaled pipeline depth bias and the same receiver-space compare bias as
+//! PBR, not by back-face storage.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -70,10 +96,14 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use oncraft_client_core::{
     ChunkBounds, LodCamera, SplatWeights, Terrain, TerrainChunk, TerrainError, TerrainMesh,
+    CAMERA_FAR, CAMERA_NEAR,
 };
 
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
+use crate::shadow::{
+    CsmFrame, CsmSettings, CASCADE_COUNT, DEFAULT_DEPTH_BIAS, DEFAULT_SHADOW_RESOLUTION,
+};
 use crate::terrain_texture::{TerrainTextures, TERRAIN_TEXTURE_LAYERS};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
@@ -345,6 +375,60 @@ impl Default for TerrainFrameUniform {
     }
 }
 
+/// Group-1 uniform shared by the terrain colour shader.
+///
+/// Four `vec4` rows per matrix (256 bytes), the split vector at 256, the camera
+/// forward axis at 272 and `(texel_uv, depth_bias, reserved, cascade_count)` at
+/// 288. The total is 304 bytes and 16-byte aligned.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct TerrainShadowUniform {
+    /// Camera-relative light view-projection for each cascade. Unused slots
+    /// stay identity.
+    pub light_view_proj: [[[f32; 4]; 4]; CASCADE_COUNT],
+    /// Far view-space distance of each cascade, `w` unused.
+    pub cascade_splits: [f32; 4],
+    /// Unit camera forward in camera-relative space, `w` unused.
+    pub forward: [f32; 4],
+    /// `x` texel UV, `y` compare bias, `z` reserved, `w` active cascade count.
+    pub params: [f32; 4],
+}
+
+impl TerrainShadowUniform {
+    fn new(camera: &TerrainShadowCamera, csm: &CsmFrame) -> Self {
+        let forward = camera.unit_forward();
+        Self {
+            light_view_proj: csm.light_view_proj.map(|matrix| matrix.to_cols_array_2d()),
+            cascade_splits: csm.splits,
+            forward: [forward.x, forward.y, forward.z, 0.0],
+            params: [csm.texel_uv, csm.depth_bias, 0.0, csm.cascade_count as f32],
+        }
+    }
+}
+
+impl Default for TerrainShadowUniform {
+    fn default() -> Self {
+        Self {
+            light_view_proj: [Mat4::IDENTITY.to_cols_array_2d(); CASCADE_COUNT],
+            cascade_splits: [0.0; 4],
+            forward: [0.0, 0.0, -1.0, 0.0],
+            params: [
+                1.0 / DEFAULT_SHADOW_RESOLUTION as f32,
+                DEFAULT_DEPTH_BIAS,
+                0.0,
+                0.0,
+            ],
+        }
+    }
+}
+
+/// One uniform per cascade for the depth-only terrain shadow pass.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct TerrainShadowPassUniform {
+    view_proj: [[f32; 4]; 4],
+}
+
 /// Validation error for a terrain frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TerrainFrameError {
@@ -497,8 +581,106 @@ impl TerrainFrustum {
     }
 }
 
+/// Camera inputs required by [`CsmFrame::compute`] for terrain self-shadows.
+///
+/// Terrain positions are camera-relative, so the shadow eye is always
+/// [`Vec3::ZERO`]; this struct carries only the direction and projection
+/// distances that shape the cascade splits. [`TerrainFrame::new`] derives it
+/// from the camera-relative view-projection and the client-core near/far
+/// constants. Invalid values make [`TerrainFrame::shadow_csm_frame`] return
+/// `None` instead of producing NaN light matrices.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainShadowCamera {
+    /// Unit camera look direction in camera-relative space.
+    pub forward: Vec3,
+    /// Viewport aspect ratio (width / height).
+    pub aspect: f32,
+    /// Positive near distance used for the first cascade split.
+    pub near: f32,
+    /// Positive far distance used for the last cascade split.
+    pub far: f32,
+}
+
+impl Default for TerrainShadowCamera {
+    fn default() -> Self {
+        Self {
+            forward: Vec3::NEG_Z,
+            aspect: 16.0 / 9.0,
+            near: CAMERA_NEAR,
+            far: CAMERA_FAR,
+        }
+    }
+}
+
+impl TerrainShadowCamera {
+    /// Derive forward and aspect from a camera-relative view-projection.
+    ///
+    /// Forward comes from unprojecting the NDC centre at both depth ends;
+    /// aspect is the ratio of the horizontal and vertical near-plane extents.
+    /// Degenerate matrices fall back to [`Self::default`]'s forward and aspect,
+    /// while near/far always use [`CAMERA_NEAR`] / [`CAMERA_FAR`].
+    pub fn from_view_proj(view_proj: Mat4) -> Self {
+        let default = Self::default();
+        let inverse = view_proj.inverse();
+        if !inverse.is_finite() {
+            return default;
+        }
+        let unproject = |x: f32, y: f32, z: f32| {
+            let point = inverse * glam::Vec4::new(x, y, z, 1.0);
+            if !point.is_finite() || point.w.abs() <= 1e-9 {
+                None
+            } else {
+                Some(point.truncate() / point.w)
+            }
+        };
+        let Some(near_center) = unproject(0.0, 0.0, 0.0) else {
+            return default;
+        };
+        let Some(far_center) = unproject(0.0, 0.0, 1.0) else {
+            return default;
+        };
+        let direction = far_center - near_center;
+        let forward = if direction.is_finite() && direction.length_squared() > 1e-12 {
+            direction.normalize()
+        } else {
+            default.forward
+        };
+
+        let aspect = match (unproject(1.0, 0.0, 0.0), unproject(0.0, 1.0, 0.0)) {
+            (Some(right_point), Some(up_point)) => {
+                let right = (right_point - near_center).reject_from(forward).length();
+                let up = (up_point - near_center).reject_from(forward).length();
+                let aspect = right / up;
+                if aspect.is_finite() && (0.1..=32.0).contains(&aspect) {
+                    aspect
+                } else {
+                    default.aspect
+                }
+            }
+            _ => default.aspect,
+        };
+
+        Self {
+            forward,
+            aspect,
+            near: CAMERA_NEAR,
+            far: CAMERA_FAR,
+        }
+    }
+
+    /// Normalized forward used by the shader's view-depth projection.
+    pub(crate) fn unit_forward(self) -> Vec3 {
+        if self.forward.is_finite() && self.forward.length_squared() > 1e-12 {
+            self.forward.normalize()
+        } else {
+            Vec3::NEG_Z
+        }
+    }
+}
+
 /// One terrain frame. Construct with [`Self::new`], then optionally adjust the
-/// material, light, budgets or frustum with the builder methods.
+/// material, light, budgets, frustum or opt-in self-shadows with the builder
+/// methods.
 ///
 /// `view_proj` is camera-relative; `camera_origin` is the corresponding world
 /// position in metres. See the module docs for the exact convention.
@@ -523,6 +705,12 @@ pub struct TerrainFrame<'a> {
     /// Optional visibility test. [`Self::new`] derives it from `view_proj`;
     /// use [`Self::without_frustum`] to disable culling.
     pub frustum: Option<TerrainFrustum>,
+    /// Opt-in cascaded terrain self-shadows. `None` is the default and allocates
+    /// no shadow map.
+    pub shadows: Option<CsmSettings>,
+    /// Camera inputs for [`CsmFrame::compute`]. [`Self::new`] derives forward
+    /// and aspect from `view_proj`; eye is always [`Vec3::ZERO`].
+    pub shadow_camera: TerrainShadowCamera,
 }
 
 impl<'a> TerrainFrame<'a> {
@@ -545,6 +733,8 @@ impl<'a> TerrainFrame<'a> {
             max_lod: terrain.config().max_lod(),
             max_chunks: DEFAULT_MAX_TERRAIN_CHUNKS,
             frustum: Some(TerrainFrustum::from_view_proj(view_proj)),
+            shadows: None,
+            shadow_camera: TerrainShadowCamera::from_view_proj(view_proj),
         }
     }
 
@@ -579,6 +769,59 @@ impl<'a> TerrainFrame<'a> {
     pub fn with_light(mut self, light: DirectionalLight) -> Self {
         self.light = light;
         self
+    }
+
+    /// Enable cascaded terrain self-shadows with the given CSM settings.
+    ///
+    /// Settings are sanitized here: a zero cascade count disables shadows
+    /// instead of allocating an unusable map, resolution/lambda/bias are
+    /// clamped, and non-finite values fall back to the documented defaults.
+    /// The first shadowed non-empty frame lazily builds the GPU resources.
+    pub fn with_shadows(mut self, settings: CsmSettings) -> Self {
+        self.shadows = if settings.cascade_count == 0 {
+            None
+        } else {
+            Some(settings.sanitized())
+        };
+        self
+    }
+
+    /// Disable terrain self-shadows. Uses the fallback group-1 bind and keeps
+    /// the previous pixel arithmetic; an already allocated map is retained for
+    /// a later shadowed frame.
+    pub fn without_shadows(mut self) -> Self {
+        self.shadows = None;
+        self
+    }
+
+    /// Override the camera inputs used by the cascade math. The eye stays at
+    /// [`Vec3::ZERO`] because terrain positions are camera-relative.
+    pub fn with_shadow_camera(mut self, camera: TerrainShadowCamera) -> Self {
+        self.shadow_camera = camera;
+        self
+    }
+
+    /// Compute the cascades for this frame, or `None` when shadows are off or
+    /// the camera inputs cannot produce finite light matrices.
+    ///
+    /// This is the single place terrain calls [`CsmFrame::compute`]; it reuses
+    /// the exact split and texel-snap math of the PBR CSM instead of
+    /// duplicating it.
+    pub fn shadow_csm_frame(&self) -> Option<CsmFrame> {
+        let settings = self.shadows?.sanitized();
+        if settings.cascade_count == 0 {
+            return None;
+        }
+        let frame = CsmFrame::compute(
+            Vec3::ZERO,
+            self.shadow_camera.forward,
+            self.light.unit_direction(),
+            self.shadow_camera.aspect,
+            self.shadow_camera.near,
+            self.shadow_camera.far,
+            settings,
+        );
+        frame.is_enabled().then_some(frame)
     }
 
     pub fn with_max_lod(mut self, max_lod: u32) -> Self {
@@ -945,6 +1188,365 @@ fn create_terrain_bind_group(
     })
 }
 
+fn terrain_shadow_bind_group_layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+    [
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+            count: None,
+        },
+    ]
+}
+
+fn create_terrain_shadow_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    depth_view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-terrain-shadow-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(depth_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// `1x1x1` depth array bound whenever a frame has no active shadows.
+///
+/// Cascade count in the fallback uniform is `0`, so the shader returns
+/// visibility `1` before any sample. The tiny texture only exists to keep the
+/// group-1 layout and the pipeline layout independent of the shadow toggle.
+fn create_fallback_terrain_shadow(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+) -> (
+    wgpu::Texture,
+    wgpu::TextureView,
+    wgpu::Buffer,
+    wgpu::BindGroup,
+) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-terrain-shadow-fallback"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("oncraft-terrain-shadow-fallback-view"),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("oncraft-terrain-shadow-fallback-uniform"),
+        size: std::mem::size_of::<TerrainShadowUniform>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(
+        &uniform,
+        0,
+        bytemuck::bytes_of(&TerrainShadowUniform::default()),
+    );
+    let bind_group = create_terrain_shadow_bind_group(device, layout, &uniform, &view, sampler);
+    (texture, view, uniform, bind_group)
+}
+
+// Depth bias for the terrain shadow map. Heightfield triangles are single-sided
+// and often seen at a grazing angle, so only the constant part of the bias is
+// enough for flat ground; `slope_scale` covers the long depth slope of hills.
+// The receiver adds `CsmFrame::depth_bias` in normalized light depth on top of
+// this pipeline bias, matching PBR's two-stage approach.
+const TERRAIN_SHADOW_BIAS_CONSTANT: i32 = 2;
+const TERRAIN_SHADOW_BIAS_SLOPE: f32 = 2.0;
+
+fn create_terrain_shadow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("oncraft-terrain-shadow-shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_terrain.wgsl").into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("oncraft-terrain-shadow-pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[
+                Some(terrain_vertex_layout()),
+                Some(terrain_instance_layout()),
+            ],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            // A heightfield is a single-sided sheet; front-face culling would
+            // drop casters depending on slope winding. Biases below handle
+            // self-shadow acne instead of back-face storage.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState {
+                constant: TERRAIN_SHADOW_BIAS_CONSTANT,
+                slope_scale: TERRAIN_SHADOW_BIAS_SLOPE,
+                clamp: 0.0,
+            },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        // Depth-only: no fragment stage and no color targets.
+        fragment: None,
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// Lazily created GPU resources for terrain self-shadows.
+pub(crate) struct TerrainShadowGpu {
+    settings: CsmSettings,
+    _texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+    layer_views: Vec<wgpu::TextureView>,
+    /// Group-1 uniform sampled by the colour shader.
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    /// One uniform/bind group per cascade for the depth-only pass.
+    pass_uniforms: Vec<wgpu::Buffer>,
+    pass_bind_groups: Vec<wgpu::BindGroup>,
+    pipeline: wgpu::RenderPipeline,
+}
+
+impl TerrainShadowGpu {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame_layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        settings: CsmSettings,
+    ) -> Self {
+        let settings = settings.sanitized();
+        debug_assert!(settings.cascade_count >= 1);
+        // The texture always has all four layers: the shader declares a
+        // four-entry matrix array and group-1 layout is static. Only
+        // `cascade_count` layers are rendered and sampled.
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("oncraft-terrain-shadow-map"),
+            size: wgpu::Extent3d {
+                width: settings.resolution,
+                height: settings.resolution,
+                depth_or_array_layers: CASCADE_COUNT as u32,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("oncraft-terrain-shadow-map-view"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let layer_views = (0..CASCADE_COUNT)
+            .map(|layer| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("oncraft-terrain-shadow-layer"),
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: layer as u32,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oncraft-terrain-shadow-uniform"),
+            size: std::mem::size_of::<TerrainShadowUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Define the buffer before the bind group is sampled; the next
+        // prepare overwrites it with the frame's cascades.
+        queue.write_buffer(
+            &uniform,
+            0,
+            bytemuck::bytes_of(&TerrainShadowUniform::default()),
+        );
+        let bind_group =
+            create_terrain_shadow_bind_group(device, frame_layout, &uniform, &view, sampler);
+
+        let pass_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("oncraft-terrain-shadow-pass-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("oncraft-terrain-shadow-layout"),
+            bind_group_layouts: &[Some(&pass_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = create_terrain_shadow_pipeline(device, &pipeline_layout);
+
+        let mut pass_uniforms = Vec::with_capacity(CASCADE_COUNT);
+        let mut pass_bind_groups = Vec::with_capacity(CASCADE_COUNT);
+        for _ in 0..CASCADE_COUNT {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("oncraft-terrain-shadow-pass-uniform"),
+                size: std::mem::size_of::<TerrainShadowPassUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(
+                &buffer,
+                0,
+                bytemuck::bytes_of(&TerrainShadowPassUniform {
+                    view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+                }),
+            );
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("oncraft-terrain-shadow-pass-bg"),
+                layout: &pass_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
+            pass_uniforms.push(buffer);
+            pass_bind_groups.push(bind_group);
+        }
+
+        Self {
+            settings,
+            _texture: texture,
+            _view: view,
+            layer_views,
+            uniform,
+            bind_group,
+            pass_uniforms,
+            pass_bind_groups,
+            pipeline,
+        }
+    }
+
+    fn write(&self, queue: &wgpu::Queue, camera: &TerrainShadowCamera, csm: &CsmFrame) {
+        queue.write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::bytes_of(&TerrainShadowUniform::new(camera, csm)),
+        );
+        for (cascade, buffer) in self.pass_uniforms.iter().enumerate() {
+            let uniform = TerrainShadowPassUniform {
+                view_proj: csm.light_view_proj[cascade].to_cols_array_2d(),
+            };
+            queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
+        }
+    }
+
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        cascade_count: u32,
+        draws: &[TerrainDraw],
+        cache: &BTreeMap<TerrainCacheKey, GpuTerrainMesh>,
+        instance_buffer: &wgpu::Buffer,
+    ) {
+        let cascades = (cascade_count as usize).min(CASCADE_COUNT);
+        for cascade in 0..cascades {
+            let (Some(layer_view), Some(bind_group)) = (
+                self.layer_views.get(cascade),
+                self.pass_bind_groups.get(cascade),
+            ) else {
+                continue;
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("oncraft-terrain-shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: layer_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_vertex_buffer(1, instance_buffer.slice(..));
+            for (index, draw) in draws.iter().enumerate() {
+                let Some(mesh) = cache.get(&draw.key) else {
+                    continue;
+                };
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let instance = index as u32;
+                pass.draw_indexed(0..draw.index_count, 0, instance..instance + 1);
+            }
+        }
+    }
+}
 /// White `1x1x4` array used whenever a frame has no [`TerrainTextures`].
 ///
 /// Sampling it and multiplying by the material tints reproduces the tinted
@@ -1099,6 +1701,19 @@ pub(crate) struct TerrainRenderer {
     /// `true` when the last prepared frame selects the textured shader branch.
     textures_bound: bool,
     texture_uploads: u64,
+    /// Group-1 layout: shadow uniform, depth array, comparison sampler.
+    terrain_shadow_bgl: wgpu::BindGroupLayout,
+    terrain_shadow_sampler: wgpu::Sampler,
+    /// Group-1 bind used whenever no shadow map is active.
+    fallback_shadow_bind_group: wgpu::BindGroup,
+    _fallback_shadow_uniform: wgpu::Buffer,
+    _fallback_shadow_texture: wgpu::Texture,
+    _fallback_shadow_view: wgpu::TextureView,
+    /// Lazily allocated by the first shadowed non-empty frame.
+    shadow: Option<TerrainShadowGpu>,
+    /// Cascades prepared for the current frame; disabled when shadows are off.
+    shadow_csm: CsmFrame,
+    shadow_map_allocations: u64,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     cache: BTreeMap<TerrainCacheKey, GpuTerrainMesh>,
@@ -1177,9 +1792,39 @@ impl TerrainRenderer {
             &fallback_view,
             &texture_sampler,
         );
+        // Group 1 is always present in the layout. Without a shadowed frame it
+        // binds a 1x1x1 depth array with cascade count 0, so shader visibility
+        // is 1 and the old arithmetic is unchanged.
+        let terrain_shadow_bgl =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-terrain-shadow-bgl"),
+                entries: &terrain_shadow_bind_group_layout_entries(),
+            });
+        let terrain_shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-terrain-shadow-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let (
+            fallback_shadow_texture,
+            fallback_shadow_view,
+            fallback_shadow_uniform,
+            fallback_shadow_bind_group,
+        ) = create_fallback_terrain_shadow(
+            device,
+            queue,
+            &terrain_shadow_bgl,
+            &terrain_shadow_sampler,
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-terrain-layout"),
-            bind_group_layouts: &[Some(&texture_bind_group_layout)],
+            bind_group_layouts: &[Some(&texture_bind_group_layout), Some(&terrain_shadow_bgl)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1221,6 +1866,15 @@ impl TerrainRenderer {
             active_textures: None,
             textures_bound: false,
             texture_uploads: 0,
+            terrain_shadow_bgl,
+            terrain_shadow_sampler,
+            fallback_shadow_bind_group,
+            _fallback_shadow_uniform: fallback_shadow_uniform,
+            _fallback_shadow_texture: fallback_shadow_texture,
+            _fallback_shadow_view: fallback_shadow_view,
+            shadow: None,
+            shadow_csm: CsmFrame::default(),
+            shadow_map_allocations: 0,
             pipeline,
             hdr_pipeline,
             cache: BTreeMap::new(),
@@ -1238,6 +1892,7 @@ impl TerrainRenderer {
     /// reuse next frame.
     pub(crate) fn clear(&mut self) {
         self.draws.clear();
+        self.shadow_csm = CsmFrame::default();
     }
 
     /// Forget selected draws, cached meshes and remembered LODs.
@@ -1245,6 +1900,7 @@ impl TerrainRenderer {
         self.draws.clear();
         self.cache.clear();
         self.lod_state.clear();
+        self.shadow_csm = CsmFrame::default();
     }
 
     pub(crate) fn cache_len(&self) -> usize {
@@ -1274,6 +1930,25 @@ impl TerrainRenderer {
         self.textures_bound
     }
 
+    /// Active terrain shadow cascades for the last prepared frame; `0` means
+    /// the colour pass binds the fallback group and no shadow pass runs.
+    pub(crate) fn shadow_cascades(&self) -> u32 {
+        self.shadow_csm.cascade_count
+    }
+
+    /// Whether a full terrain shadow map has been allocated. A renderer that
+    /// never enables shadows keeps this `false`; the tiny group-1 fallback is
+    /// not counted.
+    pub(crate) fn shadow_map_allocated(&self) -> bool {
+        self.shadow.is_some()
+    }
+
+    /// Number of full shadow-map allocations since creation. Settings changes
+    /// can increase it; a stable settings value allocates once.
+    pub(crate) fn shadow_map_allocations(&self) -> u64 {
+        self.shadow_map_allocations
+    }
+
     /// Select chunks, upload new meshes and write the frame uniform. Existing
     /// meshes are reused by `(chunk, lod)` key. Called before encoding.
     pub(crate) fn prepare(
@@ -1283,6 +1958,9 @@ impl TerrainRenderer {
         frame: &TerrainFrame<'_>,
     ) -> Result<(), TerrainRenderError> {
         frame.validate()?;
+        // Any early return leaves the shadow path disabled for this frame, so
+        // no shadow pass is encoded for empty frames or frames without draws.
+        self.shadow_csm = CsmFrame::default();
         if frame.is_empty() {
             self.draws.clear();
             return Ok(());
@@ -1393,8 +2071,48 @@ impl TerrainRenderer {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
 
+        // Cascades are recomputed from the camera-relative frame only when the
+        // caller opted in. `shadow_csm_frame` returns None for invalid camera
+        // inputs, so an enabled-but-unusable frame allocates nothing and keeps
+        // the fallback group bound.
+        if let Some(settings) = frame.shadows {
+            let settings = settings.sanitized();
+            if let Some(csm) = frame.shadow_csm_frame() {
+                self.ensure_shadow_resources(device, queue, settings);
+                if let Some(shadow) = &self.shadow {
+                    shadow.write(queue, &frame.shadow_camera, &csm);
+                    self.shadow_csm = csm;
+                }
+            }
+        }
+
         self.evict();
         Ok(())
+    }
+
+    /// Allocate (or rebuild after a settings change) the full terrain shadow
+    /// map. Called only for a non-empty frame with at least one valid cascade.
+    fn ensure_shadow_resources(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        settings: CsmSettings,
+    ) {
+        if self
+            .shadow
+            .as_ref()
+            .is_some_and(|shadow| shadow.settings == settings)
+        {
+            return;
+        }
+        self.shadow = Some(TerrainShadowGpu::new(
+            device,
+            queue,
+            &self.terrain_shadow_bgl,
+            &self.terrain_shadow_sampler,
+            settings,
+        ));
+        self.shadow_map_allocations = self.shadow_map_allocations.saturating_add(1);
     }
 
     fn ensure_textures(
@@ -1458,6 +2176,20 @@ impl TerrainRenderer {
         if self.draws.is_empty() {
             return;
         }
+        // Self-shadow depth first: each active cascade layer is cleared and
+        // filled with the selected chunk draws before the colour pass samples
+        // the array. This is a no-op when `prepare` found no valid cascades.
+        if self.shadow_csm.is_enabled() {
+            if let Some(shadow) = &self.shadow {
+                shadow.encode(
+                    encoder,
+                    self.shadow_csm.cascade_count,
+                    &self.draws,
+                    &self.cache,
+                    &self.instance_buffer,
+                );
+            }
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("oncraft-terrain"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1493,6 +2225,17 @@ impl TerrainRenderer {
             &self.fallback_bind_group
         };
         pass.set_bind_group(0, bind_group, &[]);
+        // The shadow pipeline layout is static: a disabled frame binds the
+        // 1x1x1 fallback so group 1 is always complete.
+        let shadow_bind_group = if self.shadow_csm.is_enabled() {
+            self.shadow
+                .as_ref()
+                .map(|shadow| &shadow.bind_group)
+                .unwrap_or(&self.fallback_shadow_bind_group)
+        } else {
+            &self.fallback_shadow_bind_group
+        };
+        pass.set_bind_group(1, shadow_bind_group, &[]);
         pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         for (index, draw) in self.draws.iter().enumerate() {
             let Some(mesh) = self.cache.get(&draw.key) else {
@@ -1510,7 +2253,7 @@ impl TerrainRenderer {
 mod tests {
     use super::*;
     use glam::camera::rh::{proj::directx, view::look_at_mat4};
-    use oncraft_client_core::{Heightmap, TerrainConfig};
+    use oncraft_client_core::{Heightmap, TerrainConfig, CAMERA_FOV_Y};
 
     fn test_terrain() -> Terrain {
         let mut config = TerrainConfig::new(1024.0, 4, 4, 100.0, 3).unwrap();
@@ -1581,6 +2324,171 @@ mod tests {
         assert_eq!(160, std::mem::offset_of!(TerrainFrameUniform, rock));
         assert_eq!(176, std::mem::offset_of!(TerrainFrameUniform, snow));
         assert_eq!(192, std::mem::offset_of!(TerrainFrameUniform, params));
+    }
+
+    #[test]
+    fn terrain_shadow_uniform_matches_the_group_one_wgsl_layout() {
+        assert_eq!(304, std::mem::size_of::<TerrainShadowUniform>());
+        assert_eq!(16, std::mem::align_of::<TerrainShadowUniform>());
+        assert_eq!(
+            0,
+            std::mem::offset_of!(TerrainShadowUniform, light_view_proj)
+        );
+        assert_eq!(
+            256,
+            std::mem::offset_of!(TerrainShadowUniform, cascade_splits)
+        );
+        assert_eq!(272, std::mem::offset_of!(TerrainShadowUniform, forward));
+        assert_eq!(288, std::mem::offset_of!(TerrainShadowUniform, params));
+
+        let terrain = test_terrain();
+        let frame = test_frame(&terrain).with_shadows(CsmSettings::default());
+        let csm = frame.shadow_csm_frame().expect("valid cascades");
+        let uniform = TerrainShadowUniform::new(&frame.shadow_camera, &csm);
+        assert_eq!(4.0, uniform.params[3]);
+        for (packed, matrix) in uniform.light_view_proj.iter().zip(csm.light_view_proj) {
+            assert_eq!(matrix.to_cols_array_2d(), *packed);
+        }
+        assert_eq!(csm.splits, uniform.cascade_splits);
+        let forward = Vec3::from_slice(&uniform.forward[..3]);
+        assert!((forward.length() - 1.0).abs() < 1e-5);
+        assert!(uniform
+            .forward
+            .iter()
+            .chain(uniform.params.iter())
+            .all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn terrain_shadows_are_opt_in_and_zero_cascades_disable_them() {
+        let terrain = test_terrain();
+        let frame = test_frame(&terrain);
+        assert!(frame.shadows.is_none());
+        assert!(frame.shadow_csm_frame().is_none());
+
+        let enabled = frame.clone().with_shadows(CsmSettings::default());
+        assert_eq!(Some(CsmSettings::default()), enabled.shadows);
+        assert_eq!(
+            CASCADE_COUNT as u32,
+            enabled.shadow_csm_frame().unwrap().cascade_count
+        );
+
+        let disabled = enabled.clone().without_shadows();
+        assert!(disabled.shadows.is_none());
+        assert!(disabled.shadow_csm_frame().is_none());
+
+        let zero = frame.clone().with_shadows(CsmSettings {
+            cascade_count: 0,
+            ..CsmSettings::default()
+        });
+        assert!(zero.shadows.is_none(), "zero cascades disable shadows");
+        assert!(zero.shadow_csm_frame().is_none());
+
+        // Invalid scalar settings are sanitized, not passed to the GPU.
+        let sanitized = frame.clone().with_shadows(CsmSettings {
+            cascade_count: 9,
+            resolution: 0,
+            lambda: f32::NAN,
+            depth_bias: -1.0,
+        });
+        assert_eq!(
+            Some(CsmSettings {
+                cascade_count: CASCADE_COUNT as u32,
+                resolution: 16,
+                lambda: crate::shadow::DEFAULT_SPLIT_LAMBDA,
+                depth_bias: 0.0,
+            }),
+            sanitized.shadows
+        );
+    }
+
+    #[test]
+    fn csm_integration_produces_finite_matrices_and_monotonic_splits() {
+        let terrain = test_terrain();
+        let projection = directx::perspective(CAMERA_FOV_Y, 4.0 / 3.0, CAMERA_NEAR, CAMERA_FAR);
+        let view = look_at_mat4(Vec3::ZERO, Vec3::new(0.3, -0.4, 1.0), Vec3::Y);
+        let frame = TerrainFrame::new(
+            &terrain,
+            [0.0, 0.0, 0.0],
+            projection * view,
+            LodCamera::new(Vec3::ZERO),
+        )
+        .without_frustum()
+        .with_shadows(CsmSettings::default());
+
+        let csm = frame.shadow_csm_frame().expect("enabled frame");
+        assert_eq!(CASCADE_COUNT as u32, csm.cascade_count);
+        assert!(csm.is_enabled());
+        assert!(csm.light_view_proj.iter().all(|matrix| matrix.is_finite()));
+        for pair in csm.splits.windows(2) {
+            assert!(pair[1] >= pair[0], "splits must be monotonic");
+        }
+        assert_eq!(CAMERA_FAR, csm.splits[CASCADE_COUNT - 1]);
+        assert!(csm.texel_uv > 0.0 && csm.texel_uv.is_finite());
+
+        // The derived shadow camera follows the view direction.
+        assert!(
+            frame
+                .shadow_camera
+                .forward
+                .dot(Vec3::new(0.3, -0.4, 1.0).normalize())
+                > 0.999,
+            "forward must come from the view-projection inverse"
+        );
+        assert!((frame.shadow_camera.aspect - 4.0 / 3.0).abs() < 1e-3);
+
+        // An invalid forward disables the frame instead of returning NaNs.
+        let mut invalid = frame.shadow_camera;
+        invalid.forward = Vec3::NAN;
+        let invalid = frame.with_shadow_camera(invalid);
+        assert!(invalid.shadow_csm_frame().is_none());
+    }
+
+    #[test]
+    fn shadow_camera_defaults_are_safe() {
+        let camera = TerrainShadowCamera::default();
+        assert_eq!(Vec3::NEG_Z, camera.forward);
+        assert_eq!(16.0 / 9.0, camera.aspect);
+        assert_eq!(CAMERA_NEAR, camera.near);
+        assert_eq!(CAMERA_FAR, camera.far);
+
+        let derived = TerrainShadowCamera::from_view_proj(Mat4::IDENTITY);
+        assert!(derived.forward.is_finite());
+        assert!(derived.aspect.is_finite() && derived.aspect >= 0.1);
+        assert_eq!(CAMERA_NEAR, derived.near);
+        assert_eq!(CAMERA_FAR, derived.far);
+    }
+
+    #[test]
+    fn group_one_layout_keeps_group_zero_unchanged() {
+        assert_eq!(3, terrain_shadow_bind_group_layout_entries().len());
+        let entries = terrain_shadow_bind_group_layout_entries();
+        assert_eq!(0, entries[0].binding);
+        assert!(matches!(
+            entries[0].ty,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                ..
+            }
+        ));
+        assert_eq!(wgpu::ShaderStages::FRAGMENT, entries[0].visibility);
+
+        assert_eq!(1, entries[1].binding);
+        assert!(matches!(
+            entries[1].ty,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            }
+        ));
+
+        assert_eq!(2, entries[2].binding);
+        assert!(matches!(
+            entries[2].ty,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)
+        ));
     }
 
     #[test]
