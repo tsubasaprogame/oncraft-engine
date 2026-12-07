@@ -19,7 +19,7 @@ use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
 use oncraft_wgpu_renderer::{
-    HdrPostSettings, NativeBackend, RendererOptions, TerrainFrame, WgpuRenderer,
+    HdrPostSettings, NativeBackend, RendererOptions, TerrainFrame, TerrainTextures, WgpuRenderer,
 };
 
 const WIDTH: u32 = 640;
@@ -169,6 +169,98 @@ fn terrain_is_visible_precise_at_16_km_and_hdr_is_readable() {
         "terrain should leave the sky alone, changed {changed}/{total}"
     );
 
+    // Texturing: four tiling albedo layers must change the terrain interior,
+    // stay visible and not blow out in the default sRGB path.
+    let textures = TerrainTextures::default();
+    let textured_frame = terrain_frame.clone().with_textures(&textures);
+    renderer
+        .render_with_terrain(&prepared, &view, &textured_frame)
+        .expect("textured terrain frame");
+    let textured = renderer.read_offscreen_rgba().expect("textured readback").2;
+    let texture_changed = changed_pixels(&with_terrain, &textured, 12);
+    println!("textured terrain changed pixels vs untextured: {texture_changed}/{total}");
+    assert!(
+        texture_changed > 2_000,
+        "splat textures must visibly alter the terrain, changed {texture_changed}"
+    );
+    assert!(
+        texture_changed < total * 9 / 10,
+        "texturing must not repaint the whole frame, changed {texture_changed}/{total}"
+    );
+    let textured_non_black = non_black_pixels(&textured);
+    let textured_blown_out = blown_out_pixels(&textured);
+    println!(
+        "textured terrain non-black: {textured_non_black}/{total}, blown out: {textured_blown_out}"
+    );
+    assert!(
+        textured_non_black > total / 4,
+        "textured terrain frame must not be black: {textured_non_black}/{total}"
+    );
+    assert!(
+        textured_blown_out < total / 4,
+        "textured terrain frame must not be blown out: {textured_blown_out}/{total}"
+    );
+    assert_eq!(
+        1,
+        renderer.terrain_texture_uploads(),
+        "the first textured frame uploads one array"
+    );
+    assert_eq!(Some(textures.id()), renderer.terrain_texture_id());
+
+    // The same id on the next frame reuses the GPU array.
+    renderer
+        .render_with_terrain(&prepared, &view, &textured_frame)
+        .expect("cached textured terrain frame");
+    assert_eq!(
+        1,
+        renderer.terrain_texture_uploads(),
+        "unchanged texture id must not re-upload"
+    );
+
+    // A white array through the textured branch reproduces the untextured
+    // albedo; any difference must be at most rounding noise.
+    let white_layers =
+        std::array::from_fn(|_| vec![255u8; (textures.width() * textures.height() * 4) as usize]);
+    let white = TerrainTextures::from_rgba8(
+        textures.width(),
+        textures.height(),
+        white_layers,
+        textures.id().wrapping_add(1),
+    )
+    .unwrap();
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &terrain_frame.clone().with_textures(&white),
+        )
+        .expect("white-textured terrain frame");
+    let white_textured = renderer.read_offscreen_rgba().expect("white readback").2;
+    let white_changed = changed_pixels(&with_terrain, &white_textured, 2);
+    println!("white texture changed pixels vs untextured: {white_changed}/{total}");
+    assert!(
+        white_changed <= 64,
+        "a white texture must keep the untextured result, changed {white_changed}"
+    );
+
+    // Empty terrain stays pixel-identical even when a texture material and the
+    // textured shader branch are selected.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &terrain_frame.clone().with_textures(&textures).empty(),
+        )
+        .expect("empty textured terrain frame");
+    let empty_textured = renderer
+        .read_offscreen_rgba()
+        .expect("empty textured readback")
+        .2;
+    assert_eq!(
+        baseline, empty_textured,
+        "an empty textured terrain frame must not change a single pixel"
+    );
+
     // HDR terrain frame: non-black and not blown out after ACES.
     renderer
         .render_with_terrain_hdr(&prepared, &view, &terrain_frame, HdrPostSettings::default())
@@ -184,6 +276,34 @@ fn terrain_is_visible_precise_at_16_km_and_hdr_is_readable() {
     assert!(
         blown_out < total / 4,
         "HDR terrain frame must not be blown out: {blown_out}/{total}"
+    );
+
+    // HDR + textures: the albedo layers survive ACES without going black or
+    // clipping.
+    renderer
+        .render_with_terrain_hdr(
+            &prepared,
+            &view,
+            &textured_frame,
+            HdrPostSettings::default(),
+        )
+        .expect("HDR textured terrain frame");
+    let hdr_textured = renderer
+        .read_offscreen_rgba()
+        .expect("HDR textured readback")
+        .2;
+    let hdr_textured_non_black = non_black_pixels(&hdr_textured);
+    let hdr_textured_blown_out = blown_out_pixels(&hdr_textured);
+    println!(
+        "HDR textured non-black: {hdr_textured_non_black}/{total}, blown out: {hdr_textured_blown_out}"
+    );
+    assert!(
+        hdr_textured_non_black > total / 4,
+        "HDR textured frame must not be black: {hdr_textured_non_black}/{total}"
+    );
+    assert!(
+        hdr_textured_blown_out < total / 4,
+        "HDR textured frame must not be blown out: {hdr_textured_blown_out}/{total}"
     );
 
     // Camera-relative precision: the same relative view from two chunk-aligned

@@ -1,9 +1,9 @@
 # GPU terrain: чанки, LOD и camera-relative метры
 
-Дата: 2026-12-07. Статус: первый GPU-срез terrain реализован в
-`wgpu-renderer`. Документ фиксирует координатную схему, кэш и границы; общий
-план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md), единицы мира —
-[WORLD-UNITS.md](WORLD-UNITS.md).
+Дата: 2026-12-07. Статус: первый GPU-срез terrain и tiling splat-текстуры
+реализованы в `wgpu-renderer`. Документ фиксирует координатную схему, кэш и
+границы; общий план — [RENDER-HIGH-END-PLAN.md](RENDER-HIGH-END-PLAN.md),
+единицы мира — [WORLD-UNITS.md](WORLD-UNITS.md).
 
 ## 1. Координатная схема
 
@@ -31,6 +31,7 @@ render_position = local_f32 + translation_f32
 ## 2. API
 
 ```rust
+let textures = TerrainTextures::default(); // или from_png_bytes / from_rgba8
 let frame = TerrainFrame::new(
     &terrain,
     [eye.x as f64, eye.y as f64, eye.z as f64],
@@ -38,6 +39,7 @@ let frame = TerrainFrame::new(
     LodCamera::new(eye),
 )
 .with_material(material)
+.with_textures(&textures)      // без вызова — прежний colour-only путь
 .with_light(light)             // тот же DirectionalLight, что у PBR
 .with_max_chunks(128);
 
@@ -48,13 +50,19 @@ renderer.render_with_pbr_and_terrain_hdr(&prepared, &view, &pbr, &frame, post)?;
 ```
 
 - `TerrainMaterial`: четыре линейных splat-цвета (sand/grass/rock/snow),
-  roughness, ambient multiplier, UV scale.
+  roughness, ambient multiplier, UV scale. Цвета остаются множителями и при
+  текстурах.
+- `TerrainTextures`: четыре RGBA8 sRGB albedo-слоя одного размера
+  (sand/grass/rock/snow), CPU box-filter мип-цепь, стабильный `id`. Есть
+  `from_rgba8`, `from_rgba8_hashed`, `from_png_bytes`, `from_png` и
+  детерминированный процедурный `default()`.
 - `TerrainFrame`: terrain, camera origin, view-proj, LOD-камера, свет,
-  материал, `max_lod`, `max_chunks`, optional `TerrainFrustum`.
+  материал, optional `TerrainTextures`, `max_lod`, `max_chunks`, optional
+  `TerrainFrustum`. `with_textures`/`without_textures` переключают путь.
 - `empty()` отключает draws, не меняя кадр; `without_frustum()` отключает
   CPU-куллинг для тестов/отладки.
 - `clear_terrain_cache()` нужен только при смене heightmap/конфигурации, не при
-  движении камеры.
+  движении камеры. Кэш текстур живёт отдельно и зависит только от `id`.
 
 ## 3. Граф проходов
 
@@ -80,6 +88,9 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
   ключ и пересборку; движение камеры — нет.
 - LRU-лимит 256 мешей; меши текущего кадра не вытесняются, превышение
   подчищается на следующем prepare.
+- Текстурный массив кэшируется по `TerrainTextures::id`: один активный набор,
+  повторная загрузка только при смене id. Кадры без текстур не уничтожают
+  кэш — они сэмплируют белую `1×1×4` заглушку.
 - Вершина: 48 байт, 16-byte alignment: position/normal `vec3`, uv `vec2`,
   splat `vec4`. Translation — отдельный instance-буфер `vec4`, 16 байт на
   draw.
@@ -87,12 +98,17 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
 ## 5. Шейдер и ограничения
 
 `terrain.wgsl` использует splat-цвета, один directional light, ambient и
-небольшой roughness-зависимый specular. Выход линейный: sRGB-цель кодирует его
-сама, HDR-путь пишет в `Rgba16Float` и идёт через ACES.
+небольшой roughness-зависимый specular. Group 0: binding 0 — прежний uniform,
+binding 1 — `texture_2d_array<f32>` из четырёх albedo-слоёв, binding 2 —
+линейный repeat-сэмплер с мип-фильтрацией. При `params.w = 1` каждый слой
+сэмплируется по `uv * uv_scale`, умножается на свой tint, смешивается по splat
+весам и нормализуется по их сумме. При `params.w = 0` работает прежняя
+colour-only формула. Выход линейный: sRGB-цель кодирует его сама, HDR-путь
+пишет в `Rgba16Float` и идёт через ACES.
 
 Пока нет:
 
-- splat/base-color текстур и normal maps;
+- normal maps и PBR-каналов (roughness/AO/metalness) для terrain;
 - CSM-теней и IBL для terrain (terrain не пишет в shadow map и не сэмплит IBL);
 - SSAO-сэмплинга в шейдере (но post-SSAO затемняет terrain как часть HDR-кадра);
 - GPU-куллинга, indirect draw, стриминга и асинхронной загрузки;
@@ -100,12 +116,18 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
 
 ## 6. Проверка
 
-- `cargo test -p oncraft-wgpu-renderer`: 175 unit-тестов и все интеграционные,
-  включая layout'ы, LOD-план, бюджет, frustum и camera-relative математику.
+- `cargo test -p oncraft-wgpu-renderer`: 183 unit-теста и все интеграционные,
+  включая layout'ы, LOD-план, бюджет, frustum, camera-relative математику,
+  мип-цепи и id-кэш текстур.
 - `terrain_gpu_probe` (Vulkan, `--ignored`):
   - terrain меняет 195 895 / 307 200 пикселей;
-  - пустой terrain — 0 изменённых пикселей;
-  - HDR: 307 200 / 307 200 непустых, 0 пересвеченных;
+  - текстуры меняют те же 195 895 пикселей относительно untextured terrain,
+    кадр 307 200 / 307 200 непустых, 0 пересвеченных;
+  - белая текстура через textured-ветку даёт 0 отличий от untextured;
+  - пустой terrain (в том числе с текстурным материалом) — 0 изменённых
+    пикселей;
+  - HDR: 307 200 / 307 200 непустых, 0 пересвеченных; с текстурами также
+    307 200 / 307 200 непустых, 0 пересвеченных;
   - камеры на 0 и 15.9 км при одинаковом относительном виде — 0 отличий;
   - движение камеры на 40 м переиспользует кэш-меш (0 новых сборок) и меняет
     75 144 пикселя через instance translation;
@@ -113,6 +135,7 @@ sky → scene → clouds → ships → terrain → shadow → pbr → ssao → s
 
 ## 7. Следующий шаг
 
-Добавить material bind group с четырьмя splat-текстурами и splat-маской,
-затем провести terrain через общий PBR/CSM-путь, чтобы он принимал тени и IBL.
-После этого — vegetation instancing на том же chunk/LOD-потоке.
+Провести terrain через общий CSM/PBR-путь: сэмплировать существующий shadow
+map и IBL, переиспользовать PBR-освещение вместо отдельной упрощённой модели.
+После этого — normal maps (нужен tangent basis в вершинном формате) и только
+затем vegetation instancing на том же chunk/LOD-потоке.

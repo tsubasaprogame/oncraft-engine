@@ -8,7 +8,9 @@ use glam::{Mat4, Vec3};
 use oncraft_client_core::{
     CameraView, Heightmap, LodCamera, PreparedFrame, Terrain, TerrainConfig, ViewDescription,
 };
-use oncraft_wgpu_renderer::{HdrPostSettings, RendererOptions, TerrainFrame, WgpuRenderer};
+use oncraft_wgpu_renderer::{
+    HdrPostSettings, RendererOptions, TerrainFrame, TerrainTextures, WgpuRenderer,
+};
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 200;
@@ -101,6 +103,83 @@ fn noop_renderer_constructs_terrain_pipelines_and_reuses_cached_meshes() {
         .expect("terrain frame after cache clear");
     assert_eq!(16, renderer.terrain_draw_count());
     assert_eq!(36, renderer.terrain_mesh_builds());
+}
+
+#[test]
+fn noop_terrain_texture_cache_reuses_and_rebuilds_by_id() {
+    let mut renderer =
+        WgpuRenderer::new_headless(RendererOptions::headless_for_tests(), WIDTH, HEIGHT)
+            .expect("NOOP renderer with terrain textures");
+    let terrain = terrain();
+    let prepared = PreparedFrame::default();
+    let view = view();
+    let textures = TerrainTextures::default();
+    let textured = frame(&terrain, [0.0, 0.0, 0.0])
+        .with_max_chunks(4)
+        .with_textures(&textures);
+
+    renderer
+        .render_with_terrain(&prepared, &view, &textured)
+        .expect("first textured terrain frame");
+    assert_eq!(1, renderer.terrain_texture_uploads());
+    assert_eq!(Some(textures.id()), renderer.terrain_texture_id());
+    assert!(renderer.terrain_textures_bound());
+
+    // Same id: no upload, even for a different TerrainTextures value.
+    let cloned = textures.clone();
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &frame(&terrain, [0.0, 0.0, 0.0])
+                .with_max_chunks(4)
+                .with_textures(&cloned),
+        )
+        .expect("cached textured terrain frame");
+    assert_eq!(1, renderer.terrain_texture_uploads());
+
+    // Same pixels with a new id must rebuild the GPU array.
+    let layers = textures.mip(0).unwrap().layers().to_owned();
+    let new_id = textures.id().wrapping_add(1);
+    let renamed =
+        TerrainTextures::from_rgba8(textures.width(), textures.height(), layers, new_id).unwrap();
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &frame(&terrain, [0.0, 0.0, 0.0])
+                .with_max_chunks(4)
+                .with_textures(&renamed),
+        )
+        .expect("new-id textured terrain frame");
+    assert_eq!(2, renderer.terrain_texture_uploads());
+    assert_eq!(Some(new_id), renderer.terrain_texture_id());
+
+    // The untextured path selects the white fallback but keeps the cache.
+    renderer
+        .render_with_terrain(
+            &prepared,
+            &view,
+            &frame(&terrain, [0.0, 0.0, 0.0]).with_max_chunks(4),
+        )
+        .expect("untextured terrain frame");
+    assert_eq!(2, renderer.terrain_texture_uploads());
+    assert_eq!(Some(new_id), renderer.terrain_texture_id());
+    assert!(!renderer.terrain_textures_bound());
+
+    // HDR reuses the same id without another upload.
+    renderer
+        .render_with_terrain_hdr(
+            &prepared,
+            &view,
+            &frame(&terrain, [0.0, 0.0, 0.0])
+                .with_max_chunks(4)
+                .with_textures(&renamed),
+            HdrPostSettings::default(),
+        )
+        .expect("HDR textured terrain frame");
+    assert_eq!(2, renderer.terrain_texture_uploads());
+    assert!(renderer.terrain_textures_bound());
 }
 
 #[test]

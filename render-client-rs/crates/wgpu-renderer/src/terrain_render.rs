@@ -2,8 +2,10 @@
 //!
 //! This is the first terrain slice. It consumes [`oncraft_client_core::terrain`]
 //! chunks and draws them with one directional light, an ambient term and four
-//! splat base colours. There are no textures, no CSM/IBL/SSAO sampling and no
-//! vegetation/water yet; those are later slices.
+//! splat base colours. An optional [`TerrainTextures`] material adds four
+//! tiling albedo layers sampled through one `texture_2d_array`; without it the
+//! original colour-only path is used unchanged. There are no normal maps,
+//! CSM/IBL/SSAO sampling and no vegetation/water yet; those are later slices.
 //!
 //! ## Camera-relative meters
 //!
@@ -72,6 +74,7 @@ use oncraft_client_core::{
 
 use crate::pbr::DirectionalLight;
 use crate::renderer::DEPTH_FORMAT;
+use crate::terrain_texture::{TerrainTextures, TERRAIN_TEXTURE_LAYERS};
 
 /// Bytes per packed terrain vertex. The struct is 16-byte aligned so one
 /// vertex spans exactly three `vec4` rows.
@@ -172,8 +175,8 @@ pub struct TerrainMaterial {
     pub roughness: f32,
     /// Multiplier applied to the shared directional light's ambient colour.
     pub ambient: f32,
-    /// UV multiplier for future splat textures. The current shader only scales
-    /// the interpolated UV; it does not sample textures.
+    /// UV multiplier for the tiling splat albedo layers. The shader scales the
+    /// interpolated chunk UV by this value before sampling the texture array.
     pub uv_scale: f32,
 }
 
@@ -240,7 +243,8 @@ pub struct TerrainFrameUniform {
     pub grass: [f32; 4],
     pub rock: [f32; 4],
     pub snow: [f32; 4],
-    /// `x` roughness, `y` UV scale, `z` height scale in metres, `w` reserved.
+    /// `x` roughness, `y` UV scale, `z` height scale in metres, `w` texture
+    /// flag: `0` colour-only, `1` sample the splat texture array.
     pub params: [f32; 4],
 }
 
@@ -300,7 +304,12 @@ impl TerrainFrameUniform {
             grass: finite_color(frame.material.grass, TerrainMaterial::default().grass),
             rock: finite_color(frame.material.rock, TerrainMaterial::default().rock),
             snow: finite_color(frame.material.snow, TerrainMaterial::default().snow),
-            params: [roughness, uv_scale, height_scale, 0.0],
+            params: [
+                roughness,
+                uv_scale,
+                height_scale,
+                if frame.textures.is_some() { 1.0 } else { 0.0 },
+            ],
         }
     }
 }
@@ -503,6 +512,9 @@ pub struct TerrainFrame<'a> {
     /// mixed scene; this is not a second global light.
     pub light: DirectionalLight,
     pub material: TerrainMaterial,
+    /// Optional tiling albedo layers. `None` keeps the colour-only path and
+    /// samples the built-in white fallback array with the texture flag off.
+    pub textures: Option<&'a TerrainTextures>,
     /// Highest LOD index this frame may use, clamped by the terrain config.
     pub max_lod: u32,
     /// Maximum number of chunk meshes drawn this frame. `0` is a safe empty
@@ -529,6 +541,7 @@ impl<'a> TerrainFrame<'a> {
             lod_camera,
             light: DirectionalLight::default(),
             material: TerrainMaterial::default(),
+            textures: None,
             max_lod: terrain.config().max_lod(),
             max_chunks: DEFAULT_MAX_TERRAIN_CHUNKS,
             frustum: Some(TerrainFrustum::from_view_proj(view_proj)),
@@ -544,6 +557,21 @@ impl<'a> TerrainFrame<'a> {
 
     pub fn with_material(mut self, material: TerrainMaterial) -> Self {
         self.material = material;
+        self
+    }
+
+    /// Use four tiling albedo layers instead of colour-only splat shading.
+    ///
+    /// The material's four tint colours still apply: each sampled layer is
+    /// multiplied by its matching tint before the weights are blended.
+    pub fn with_textures(mut self, textures: &'a TerrainTextures) -> Self {
+        self.textures = Some(textures);
+        self
+    }
+
+    /// Explicitly use the colour-only path with the white fallback array.
+    pub fn without_textures(mut self) -> Self {
+        self.textures = None;
         self
     }
 
@@ -890,6 +918,158 @@ fn create_terrain_pipeline(
     })
 }
 
+fn create_terrain_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    texture_view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("oncraft-terrain-bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(texture_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// White `1x1x4` array used whenever a frame has no [`TerrainTextures`].
+///
+/// Sampling it and multiplying by the material tints reproduces the tinted
+/// albedo exactly, so group 0 is always complete and the untextured shader
+/// branch keeps its old arithmetic.
+fn create_white_terrain_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-terrain-white"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: TERRAIN_TEXTURE_LAYERS as u32,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let white = [255u8; TERRAIN_TEXTURE_LAYERS * 4];
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &white,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: TERRAIN_TEXTURE_LAYERS as u32,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("oncraft-terrain-white-view"),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (texture, view)
+}
+
+struct GpuTerrainTextures {
+    id: u64,
+    _texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
+fn upload_terrain_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    sampler: &wgpu::Sampler,
+    textures: &TerrainTextures,
+) -> GpuTerrainTextures {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oncraft-terrain-albedo"),
+        size: wgpu::Extent3d {
+            width: textures.width(),
+            height: textures.height(),
+            depth_or_array_layers: TERRAIN_TEXTURE_LAYERS as u32,
+        },
+        mip_level_count: textures.mip_level_count().max(1),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    for (level, mip) in textures.mips().iter().enumerate() {
+        for (layer, bytes) in mip.layers().iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(mip.width() * 4),
+                    rows_per_image: Some(mip.height()),
+                },
+                wgpu::Extent3d {
+                    width: mip.width(),
+                    height: mip.height(),
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("oncraft-terrain-albedo-view"),
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let bind_group = create_terrain_bind_group(device, layout, uniform, &view, sampler);
+    GpuTerrainTextures {
+        id: textures.id(),
+        _texture: texture,
+        _view: view,
+        bind_group,
+    }
+}
+
 struct GpuTerrainMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -909,7 +1089,16 @@ struct TerrainDraw {
 /// [`Self::encode`].
 pub(crate) struct TerrainRenderer {
     frame_uniform: wgpu::Buffer,
-    frame_bind_group: wgpu::BindGroup,
+    texture_bind_group_layout: wgpu::BindGroupLayout,
+    texture_sampler: wgpu::Sampler,
+    fallback_bind_group: wgpu::BindGroup,
+    _fallback_texture: wgpu::Texture,
+    _fallback_view: wgpu::TextureView,
+    /// One cached textured material set. Rebuilt only when the id changes.
+    active_textures: Option<GpuTerrainTextures>,
+    /// `true` when the last prepared frame selects the textured shader branch.
+    textures_bound: bool,
+    texture_uploads: u64,
     pipeline: wgpu::RenderPipeline,
     hdr_pipeline: wgpu::RenderPipeline,
     cache: BTreeMap<TerrainCacheKey, GpuTerrainMesh>,
@@ -936,30 +1125,61 @@ impl TerrainRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("oncraft-terrain-frame-bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+        let texture_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("oncraft-terrain-frame-bgl"),
+                entries: &[
+                    // Binding 0 stays the frame uniform: the old layout is a
+                    // prefix of the textured layout.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let texture_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("oncraft-terrain-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
         });
-        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("oncraft-terrain-frame-bg"),
-            layout: &frame_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_uniform.as_entire_binding(),
-            }],
-        });
+        let (fallback_texture, fallback_view) = create_white_terrain_texture(device, queue);
+        let fallback_bind_group = create_terrain_bind_group(
+            device,
+            &texture_bind_group_layout,
+            &frame_uniform,
+            &fallback_view,
+            &texture_sampler,
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("oncraft-terrain-layout"),
-            bind_group_layouts: &[Some(&frame_bgl)],
+            bind_group_layouts: &[Some(&texture_bind_group_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -993,7 +1213,14 @@ impl TerrainRenderer {
 
         Self {
             frame_uniform,
-            frame_bind_group,
+            texture_bind_group_layout,
+            texture_sampler,
+            fallback_bind_group,
+            _fallback_texture: fallback_texture,
+            _fallback_view: fallback_view,
+            active_textures: None,
+            textures_bound: false,
+            texture_uploads: 0,
             pipeline,
             hdr_pipeline,
             cache: BTreeMap::new(),
@@ -1032,6 +1259,21 @@ impl TerrainRenderer {
         self.draws.len()
     }
 
+    /// Number of GPU terrain texture arrays uploaded since renderer creation.
+    pub(crate) fn texture_uploads(&self) -> u64 {
+        self.texture_uploads
+    }
+
+    /// Cached texture id, even while the current frame is untextured.
+    pub(crate) fn active_texture_id(&self) -> Option<u64> {
+        self.active_textures.as_ref().map(|textures| textures.id)
+    }
+
+    /// Whether the last prepared frame sampled terrain textures.
+    pub(crate) fn textures_bound(&self) -> bool {
+        self.textures_bound
+    }
+
     /// Select chunks, upload new meshes and write the frame uniform. Existing
     /// meshes are reused by `(chunk, lod)` key. Called before encoding.
     pub(crate) fn prepare(
@@ -1050,6 +1292,15 @@ impl TerrainRenderer {
         if plans.is_empty() {
             self.draws.clear();
             return Ok(());
+        }
+
+        // The texture cache is keyed by the caller-provided id; the same id
+        // reuses the bind group even across untextured frames.
+        if let Some(textures) = frame.textures {
+            self.ensure_textures(device, queue, textures);
+            self.textures_bound = true;
+        } else {
+            self.textures_bound = false;
         }
 
         queue.write_buffer(
@@ -1146,6 +1397,31 @@ impl TerrainRenderer {
         Ok(())
     }
 
+    fn ensure_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        textures: &TerrainTextures,
+    ) {
+        if self
+            .active_textures
+            .as_ref()
+            .is_some_and(|active| active.id == textures.id())
+        {
+            return;
+        }
+        let uploaded = upload_terrain_textures(
+            device,
+            queue,
+            &self.texture_bind_group_layout,
+            &self.frame_uniform,
+            &self.texture_sampler,
+            textures,
+        );
+        self.active_textures = Some(uploaded);
+        self.texture_uploads = self.texture_uploads.saturating_add(1);
+    }
+
     /// LRU trim. Meshes referenced by the current frame stay resident even if
     /// one frame selects more than the cache limit; they are trimmed on a
     /// later prepare.
@@ -1208,7 +1484,15 @@ impl TerrainRenderer {
         } else {
             &self.pipeline
         });
-        pass.set_bind_group(0, &self.frame_bind_group, &[]);
+        let bind_group = if self.textures_bound {
+            self.active_textures
+                .as_ref()
+                .map(|textures| &textures.bind_group)
+                .unwrap_or(&self.fallback_bind_group)
+        } else {
+            &self.fallback_bind_group
+        };
+        pass.set_bind_group(0, bind_group, &[]);
         pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
         for (index, draw) in self.draws.iter().enumerate() {
             let Some(mesh) = self.cache.get(&draw.key) else {
@@ -1297,6 +1581,23 @@ mod tests {
         assert_eq!(160, std::mem::offset_of!(TerrainFrameUniform, rock));
         assert_eq!(176, std::mem::offset_of!(TerrainFrameUniform, snow));
         assert_eq!(192, std::mem::offset_of!(TerrainFrameUniform, params));
+    }
+
+    #[test]
+    fn textures_select_the_shader_branch_and_are_optional() {
+        let terrain = test_terrain();
+        let textures = TerrainTextures::default();
+        let plain = test_frame(&terrain);
+        assert!(plain.textures.is_none());
+        assert_eq!(0.0, TerrainFrameUniform::new(&plain).params[3]);
+
+        let textured = test_frame(&terrain).with_textures(&textures);
+        assert_eq!(Some(&textures), textured.textures);
+        assert_eq!(1.0, TerrainFrameUniform::new(&textured).params[3]);
+
+        let removed = textured.without_textures();
+        assert!(removed.textures.is_none());
+        assert_eq!(0.0, TerrainFrameUniform::new(&removed).params[3]);
     }
 
     #[test]

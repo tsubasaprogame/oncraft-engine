@@ -6,6 +6,12 @@
 // The shader never reconstructs an absolute world-space f32 position, so a
 // 16 km world does not lose precision in the vertex stage.
 //
+// Albedo can come from four tiling RGBA8 sRGB layers in one texture array.
+// `params.w` selects that path; when it is 0 the shader uses the original
+// colour-only splat formula. The texture array is always bound: without a
+// caller material it is a white 1x1x4 fallback, so the bind group stays valid
+// and the colour-only result is unchanged.
+//
 // Lighting is deliberately simple: the same directional light and ambient
 // colour as the PBR frame plus a small roughness-driven specular lobe. There is
 // no shadow map, IBL or SSAO sampling here. Output is linear radiance; the
@@ -23,12 +29,18 @@ struct TerrainUniforms {
     grass: vec4<f32>,
     rock: vec4<f32>,
     snow: vec4<f32>,
-    // x roughness, y uv scale, z height scale in metres, w reserved.
+    // x roughness, y uv scale, z height scale in metres, w texture flag.
     params: vec4<f32>,
 };
 
 @group(0) @binding(0)
 var<uniform> terrain: TerrainUniforms;
+
+// Layers: sand, grass, rock, snow. The sampler repeats and filters linearly.
+@group(0) @binding(1)
+var terrain_albedo: texture_2d_array<f32>;
+@group(0) @binding(2)
+var terrain_albedo_sampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -67,11 +79,30 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Four linear splat colours. Weights are normalized by terrain core.
+    // Sampling happens outside the branch so derivatives are uniform even if a
+    // backend does not see the uniform-buffer flag as uniform control flow.
     let weights = input.splat;
-    let albedo = terrain.sand.rgb * weights.x
+    let sand_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 0).rgb;
+    let grass_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 1).rgb;
+    let rock_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 2).rgb;
+    let snow_sample = textureSample(terrain_albedo, terrain_albedo_sampler, input.uv, 3).rgb;
+
+    var albedo = terrain.sand.rgb * weights.x
         + terrain.grass.rgb * weights.y
         + terrain.rock.rgb * weights.z
         + terrain.snow.rgb * weights.w;
+    if (terrain.params.w >= 0.5) {
+        // Apply the matching tint per layer, blend by splat weight and
+        // normalize by the total weight. Splat weights normally sum to one;
+        // normalization keeps the result stable if a mesh is packed with a
+        // different convention.
+        let textured = sand_sample * terrain.sand.rgb * weights.x
+            + grass_sample * terrain.grass.rgb * weights.y
+            + rock_sample * terrain.rock.rgb * weights.z
+            + snow_sample * terrain.snow.rgb * weights.w;
+        let weight_total = weights.x + weights.y + weights.z + weights.w;
+        albedo = textured / max(weight_total, 1e-6);
+    }
 
     let light = normalize(terrain.light_direction.xyz);
     let n_dot_l = max(dot(normal, light), 0.0);

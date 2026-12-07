@@ -654,6 +654,24 @@ impl WgpuRenderer {
         self.terrain.draw_count()
     }
 
+    /// Number of GPU terrain albedo texture arrays uploaded since renderer
+    /// creation. Reusing the same [`crate::TerrainTextures::id`] does not
+    /// increase this counter.
+    pub fn terrain_texture_uploads(&self) -> u64 {
+        self.terrain.texture_uploads()
+    }
+
+    /// Cached terrain texture id. Survives untextured frames; the GPU array is
+    /// dropped only when a different id replaces it.
+    pub fn terrain_texture_id(&self) -> Option<u64> {
+        self.terrain.active_texture_id()
+    }
+
+    /// Whether the last prepared terrain frame used the textured shader path.
+    pub fn terrain_textures_bound(&self) -> bool {
+        self.terrain.textures_bound()
+    }
+
     /// Drop cached terrain meshes and remembered LODs. Call this after
     /// replacing the heightmap or terrain configuration.
     pub fn clear_terrain_cache(&mut self) {

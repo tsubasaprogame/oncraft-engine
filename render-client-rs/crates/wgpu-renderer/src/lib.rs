@@ -28,6 +28,7 @@ pub mod sky;
 pub mod sprite_batch;
 mod ssao;
 pub mod terrain_render;
+mod terrain_texture;
 pub mod text;
 mod tonemap;
 pub mod ui_kit;
@@ -90,5 +91,9 @@ pub use terrain_render::{
     TerrainFrame, TerrainFrameError, TerrainFrameUniform, TerrainFrustum, TerrainLodState,
     TerrainMaterial, TerrainRenderError, TerrainVertex, DEFAULT_MAX_TERRAIN_CHUNKS,
     DEFAULT_TERRAIN_CACHE_MESHES, TERRAIN_VERTEX_BYTES,
+};
+pub use terrain_texture::{
+    TerrainTextureError, TerrainTextureMip, TerrainTextures, DEFAULT_TERRAIN_TEXTURE_SIZE,
+    TERRAIN_TEXTURE_LAYERS,
 };
 pub use text::{GlyphAtlas, GlyphInfo, TextError, TextQuad};
